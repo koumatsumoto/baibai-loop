@@ -24,7 +24,6 @@ from tools.experiments.us_research_report import (
 
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
 from baibai_engine.data_collection.providers.alpaca_http import BARS_BODY_MAX_BYTES
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
 )
@@ -98,6 +97,7 @@ def _captures(
     as_of: date,
     cutoff: datetime,
     sample: USTechnicalSampleKey | None,
+    closed_session_pin: bool,
 ) -> Iterator[BarsCapture]:
     for ordinal, digest in enumerate(digests, 1):
         batch = f"batch-{ordinal:03d}"
@@ -114,7 +114,12 @@ def _captures(
         if (
             spec["request_id"]
             != technical_request_id(
-                attempt, listing_sha=listing_sha, as_of=as_of, ordinal=ordinal, sample=sample
+                attempt,
+                listing_sha=listing_sha,
+                as_of=as_of,
+                ordinal=ordinal,
+                sample=sample,
+                closed_session_pin=closed_session_pin,
             )
             or not isinstance(symbols := spec["symbols"], list)
             or not isinstance(pages := spec["pages"], list)
@@ -144,8 +149,14 @@ def _captures(
 
 
 def _check_packet(
-    directory: Path, listing: Path, *, sample: USTechnicalSampleKey | None
+    directory: Path,
+    listing: Path,
+    *,
+    sample: USTechnicalSampleKey | None,
+    closed_session_pin: bool = False,
 ) -> USTechnicalInput | USTechnicalTrial | None:
+    if closed_session_pin and sample is not None:
+        raise ValueError("closed-session replay cannot be used for a trial")
     directory = directory.resolve()
     report = _decode(_member(directory, "result.json", _RESULT_MAX_BYTES))
     fields = {
@@ -159,8 +170,12 @@ def _check_packet(
     }
     if sample is not None:
         fields.add("technical_sample")
+    if closed_session_pin:
+        fields.add("closed_session_pin")
     if not isinstance(report, dict) or set(report) != fields:
         raise ValueError("invalid technical packet fields")
+    if closed_session_pin and report["closed_session_pin"] is not True:
+        raise ValueError("invalid closed-session technical mode")
     if sample is not None and report["technical_sample"] != technical_sample_text(sample):
         raise ValueError("technical trial does not match the requested asset")
     if report["source"] != SOURCE:
@@ -188,7 +203,7 @@ def _check_packet(
         for index, digest in enumerate(calendar_shas, 1)
     )
     admit = (
-        admit_us_technical_input
+        partial(admit_us_technical_input, closed_session_pin=closed_session_pin)
         if sample is None
         else partial(admit_us_technical_trial, sample=sample)
     )
@@ -204,6 +219,7 @@ def _check_packet(
             as_of=as_of,
             cutoff=cutoff,
             sample=sample,
+            closed_session_pin=closed_session_pin,
         ),
         cutoff=cutoff,
     )
@@ -212,9 +228,11 @@ def _check_packet(
     return result
 
 
-def check_packet(directory: Path, listing: Path) -> USTechnicalInput | None:
-    """Only accept a full-scope attempt's committed proofs."""
-    result = _check_packet(directory, listing, sample=None)
+def check_packet(
+    directory: Path, listing: Path, *, closed_session_pin: bool = False
+) -> USTechnicalInput | None:
+    """Only accept a full-scope attempt's committed proofs in the requested mode."""
+    result = _check_packet(directory, listing, sample=None, closed_session_pin=closed_session_pin)
     assert result is None or isinstance(result, USTechnicalInput)
     return result
 
@@ -226,6 +244,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--technical-sample", metavar="MIC=UUID", action="append", help="replay a matching trial"
     )
+    parser.add_argument(
+        "--closed-session-pin", action="store_true", help="replay a matching closed-session packet"
+    )
     return parser
 
 
@@ -233,7 +254,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         sample = parse_technical_sample(args.technical_sample)
-        result = _check_packet(args.packet, args.current_listing_master, sample=sample)
+        result = _check_packet(
+            args.packet,
+            args.current_listing_master,
+            sample=sample,
+            closed_session_pin=args.closed_session_pin,
+        )
     except (
         OSError,
         ValueError,
@@ -248,19 +274,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     if result is None:
         print(json.dumps({"status": "unavailable" if sample is None else "trial_unavailable"}))
         return 1
-    models: tuple[GeneratedModel, ...]
     if isinstance(result, USTechnicalTrial):
-        status, models = "trial_admitted", (result.model,)
+        status, model_count, missing = "trial_admitted", 1, 0
+        trial = evaluate_us_technical_strategy(
+            result.model.subject, model=result.model, price_session=result.price_session
+        )
+        discoveries = Counter((trial.state,))
     else:
-        status, models = "admitted", result.models
-    discoveries: Counter[str] = Counter(
-        evaluate_us_technical_strategy(
-            model.subject, model=model, price_session=result.price_session
-        ).state
-        for model in models
-    )
-    missing = len(result.missing_current) if isinstance(result, USTechnicalInput) else 0
-    discoveries["unavailable"] += missing
+        status, model_count = "admitted", len(result.models)
+        missing = len(result.missing_current)
+        discoveries = Counter(row.technical.state for row in result.rows)
     print(
         canonical_json(
             {
@@ -268,7 +291,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 **({"missing_current": missing} if missing else {}),
                 "listing_session": result.listing_session,
                 "price_session": result.price_session,
-                "models": len(models),
+                "models": model_count,
                 "technical_discovery": {
                     state: discoveries[state] for state in ("matched", "not_matched", "unavailable")
                 },

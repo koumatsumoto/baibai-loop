@@ -47,6 +47,7 @@ from baibai_jobs.integration.us_daily_handoff import (
 )
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_CALENDAR_CHUNKS,
+    TECHNICAL_CLOSED_REQUEST_PREFIX,
     TECHNICAL_TRIAL_REQUEST_PREFIX,
     TECHNICAL_WINDOW_SESSIONS,
     USTechnicalSampleKey,
@@ -74,13 +75,16 @@ def technical_request_id(
     as_of: date,
     ordinal: int,
     sample: USTechnicalSampleKey | None = None,
+    closed_session_pin: bool = False,
 ) -> str:
-    """Bind captures to their frozen master, intended NY session and trial when selected."""
+    """Bind captures to the fixed roster, NY session and chosen mode."""
     scope = [SOURCE, str(attempt_id), listing_sha, as_of]
     prefix = "us-technical-"
     if sample is not None:
         scope.append(technical_sample_text(sample))
         prefix = TECHNICAL_TRIAL_REQUEST_PREFIX
+    elif closed_session_pin:
+        prefix = TECHNICAL_CLOSED_REQUEST_PREFIX
     digest = sha256(canonical_json(scope).encode()).hexdigest()
     return f"{prefix}{digest}-{ordinal}"
 
@@ -181,7 +185,12 @@ def acquire_us_technical(
     transport: BaseTransport,
     clock: Callable[[], datetime],
     sample: USTechnicalSampleKey | None = None,
+    closed_session_pin: bool = False,
 ) -> dict[str, object]:
+    if closed_session_pin and (expected_session is None or sample is not None):
+        raise ValueError(
+            "closed-session acquisition requires --asof and cannot be used for a trial"
+        )
     if directory.exists(follow_symlinks=False):
         raise FileExistsError("US technical handoff requires a new private directory")
     with listing_master.open("rb") as stream:
@@ -198,7 +207,9 @@ def acquire_us_technical(
     if not received:
         return {"source": SOURCE, "status": "calendar_unavailable"}
     calendars = tuple(reading for reading, _ in received)
-    scope = plan_us_technical_scope(current, calendars, cutoff=clock(), sample=sample)
+    scope = plan_us_technical_scope(
+        current, calendars, cutoff=clock(), sample=sample, closed_session_pin=closed_session_pin
+    )
     if scope is None:
         return {"source": SOURCE, "status": "scope_unavailable"}
     as_of = scope.calendar.as_of
@@ -227,7 +238,12 @@ def acquire_us_technical(
                 packet / f"batch-{index:03d}",
                 batch,
                 request_id=technical_request_id(
-                    attempt, listing_sha=listing_sha, as_of=as_of, ordinal=index, sample=sample
+                    attempt,
+                    listing_sha=listing_sha,
+                    as_of=as_of,
+                    ordinal=index,
+                    sample=sample,
+                    closed_session_pin=closed_session_pin,
                 ),
                 require_current=sample is not None,
                 no_earlier_than=scope.not_before,
@@ -241,7 +257,16 @@ def acquire_us_technical(
             batch_keys.append(digest)
             observed_current += observed
         cutoff = clock()
-        if plan_us_technical_scope(current, calendars, cutoff=cutoff, sample=sample) != scope:
+        if (
+            plan_us_technical_scope(
+                current,
+                calendars,
+                cutoff=cutoff,
+                sample=sample,
+                closed_session_pin=closed_session_pin,
+            )
+            != scope
+        ):
             return {"source": SOURCE, "status": "session_changed"}
         if observed_current == 0:
             return {
@@ -260,6 +285,7 @@ def acquire_us_technical(
                 "cutoff_at": cutoff.isoformat(),
                 "calendars": calendar_keys,
                 "batches": batch_keys,
+                **({"closed_session_pin": True} if closed_session_pin else {}),
                 **(
                     {"technical_sample": technical_sample_text(sample)}
                     if sample is not None
@@ -290,6 +316,7 @@ def acquire_us_technical_from_env(
     directory: Path,
     expected_session: date | None,
     sample: USTechnicalSampleKey | None = None,
+    closed_session_pin: bool = False,
 ) -> dict[str, object]:
     credentials = alpaca_paper_credentials_from_env()
     with HTTPTransport(trust_env=False, retries=0) as transport:
@@ -301,4 +328,5 @@ def acquire_us_technical_from_env(
             transport=transport,
             clock=_now,
             sample=sample,
+            closed_session_pin=closed_session_pin,
         )

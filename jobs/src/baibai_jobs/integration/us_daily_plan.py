@@ -40,6 +40,7 @@ from baibai_engine.machine_analysis.observations.stocks.us_universe import (
 TECHNICAL_WINDOW_SESSIONS = 253
 TECHNICAL_CALENDAR_CHUNKS = 16
 TECHNICAL_TRIAL_REQUEST_PREFIX = "us-technical-trial-"
+TECHNICAL_CLOSED_REQUEST_PREFIX = "us-technical-closed-"
 _NY = ZoneInfo("America/New_York")
 _ONE_DAY = timedelta(days=1)
 
@@ -172,7 +173,7 @@ def plan_current_alpaca_research_prices(
     if closed_session_pin and (
         current.slice.session != price_session
         or price_close_at is None
-        or current.received_at > price_close_at
+        or current.received_at >= price_close_at
     ):
         return None
     targets = [USPriceTarget(key, instrument_id) for key, instrument_id in identities]
@@ -253,6 +254,7 @@ class USTechnicalScope:
     calendar: PriceCalendar
     targets: tuple[USPriceTarget, ...]
     first: Mapping[str, int]
+    closed_at: datetime
     not_before: datetime
 
 
@@ -262,8 +264,11 @@ def plan_us_technical_scope(
     *,
     cutoff: datetime,
     sample: USTechnicalSampleKey | None = None,
+    closed_session_pin: bool = False,
 ) -> USTechnicalScope | None:
-    """Share the same qualified current universe and continuity floor across both ends."""
+    """Keep the ordinary scope unless using the exact previous finished session's pin."""
+    if closed_session_pin and sample is not None:
+        raise ValueError("closed-session technical scope cannot be used for a trial")
     if cutoff.utcoffset() is None:
         raise ValueError("US technical cutoff requires a timezone")
     window = _verified_window(calendars, cutoff=cutoff)
@@ -277,6 +282,7 @@ def plan_us_technical_scope(
         price_close_at=closes[-1],
         cutoff=cutoff,
         adjustment="split",
+        closed_session_pin=closed_session_pin,
     )
     if plan is None:
         return None
@@ -315,5 +321,6 @@ def plan_us_technical_scope(
         calendar,
         targets,
         first,
+        closes[-1],
         max(start_clock, current.received_at, *broker_clocks),
     )

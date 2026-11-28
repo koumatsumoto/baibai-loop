@@ -463,6 +463,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="private one-asset Alpaca split trial only",
     )
+    parser.add_argument(
+        "--closed-session-pin",
+        action="store_true",
+        help="private Alpaca technical acquire for an explicit NY session's pre-close roster",
+    )
     return parser
 
 
@@ -475,6 +480,14 @@ def main(argv: list[str] | None = None) -> int:
             "alpaca-us-technical",
         ):
             raise ValueError("--technical-sample requires alpaca-us-technical acquire")
+        if args.closed_session_pin and (
+            (args.command, args.source) != ("acquire", "alpaca-us-technical")
+            or args.asof is None
+            or args.technical_sample is not None
+        ):
+            raise ValueError(
+                "--closed-session-pin requires technical acquire --asof without a trial"
+            )
         if args.source == "alpaca-us-assets":
             if args.command != "acquire":
                 raise ValueError("Alpaca Assets is a private local acquire-only handoff")
@@ -513,6 +526,7 @@ def main(argv: list[str] | None = None) -> int:
                     directory=directory,
                     expected_session=args.asof,
                     sample=sample,
+                    closed_session_pin=args.closed_session_pin,
                 )
                 expected_status = "complete" if sample is None else "trial_complete"
             print(json.dumps(us_report, sort_keys=True))

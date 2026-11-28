@@ -26,10 +26,16 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
     inspect_alpaca_sip_daily_batch,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
     decode_current_listing_master,
+)
+from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
+    TechnicalDiscovery,
+    evaluate_us_technical_strategy,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import (
+    TECHNICAL_CLOSED_REQUEST_PREFIX,
     TECHNICAL_TRIAL_REQUEST_PREFIX,
     USPriceTarget,
     USTechnicalSampleKey,
@@ -40,11 +46,37 @@ _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
 
 
 @dataclass(frozen=True, slots=True)
+class USDiscoveryRow:
+    target: USPriceTarget
+    technical: TechnicalDiscovery
+    missing_current: bool
+
+
+@dataclass(frozen=True, slots=True)
 class USTechnicalInput:
     listing_session: date
     price_session: date
+    closed_at: datetime
+    cutoff_at: datetime
+    listing_sha256: str
+    listing_source: str
+    listing_received_at: datetime
     models: tuple[GeneratedModel, ...]
-    missing_current: tuple[USPriceTarget, ...]
+    rows: tuple[USDiscoveryRow, ...]
+
+    @property
+    def missing_current(self) -> tuple[USPriceTarget, ...]:
+        return tuple(row.target for row in self.rows if row.missing_current)
+
+    def candidate_targets(self) -> tuple[USPriceTarget, ...]:
+        """Return matches only from the Alpaca scope observed before this session closed."""
+        if (
+            self.listing_source != ALPACA_ASSETS_SOURCE
+            or self.listing_session != self.price_session
+            or self.listing_received_at >= self.closed_at
+        ):
+            raise ValueError("US discovery candidates require the exact pre-close Alpaca scope")
+        return tuple(row.target for row in self.rows if row.technical.state == "matched")
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +94,7 @@ def _fixed_panel(
     not_before: datetime,
     cutoff: datetime,
     trial: bool,
+    closed_session_pin: bool,
 ) -> dict[str, list[PriceBar]] | None:
     by_day = {day: index for index, day in enumerate(days)}
     bars: dict[str, list[PriceBar]] = {symbol: [] for symbol in first}
@@ -71,6 +104,7 @@ def _fixed_panel(
         lo = by_day.get(query.start)
         if (
             capture.request_id.startswith(TECHNICAL_TRIAL_REQUEST_PREFIX) != trial
+            or capture.request_id.startswith(TECHNICAL_CLOSED_REQUEST_PREFIX) != closed_session_pin
             or query.feed != "sip"
             or query.adjustment != "split"
             or query.symbol_asof != "-"
@@ -110,14 +144,17 @@ def _admit_models(
     cutoff: datetime,
     last_admitted_session: date | None = None,
     sample: USTechnicalSampleKey | None = None,
-) -> USTechnicalInput | None:
+    closed_session_pin: bool = False,
+) -> USTechnicalInput | USTechnicalTrial | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US technical cutoff requires a timezone")
     if sha256(listing_bytes).hexdigest() != captured_listing_sha256:
         return None
     current = decode_current_listing_master(listing_bytes).get("US")
-    scope = plan_us_technical_scope(current, calendars, cutoff=cutoff, sample=sample)
-    if scope is None:
+    scope = plan_us_technical_scope(
+        current, calendars, cutoff=cutoff, sample=sample, closed_session_pin=closed_session_pin
+    )
+    if scope is None or current is None:
         return None
     session = scope.calendar.as_of
     if last_admitted_session is not None and session <= last_admitted_session:
@@ -129,24 +166,43 @@ def _admit_models(
         not_before=scope.not_before,
         cutoff=cutoff,
         trial=sample is not None,
+        closed_session_pin=closed_session_pin,
     )
     if bars is None:
         return None
+    models = {
+        target: _technical_model(
+            target.listing_key,
+            target.instrument_id,
+            bars[target.listing_key[1]],
+            scope.calendar,
+            scope.first[target.listing_key[1]],
+        )
+        for target in scope.targets
+        if target.listing_key[1] in bars
+    }
+    if sample is not None:
+        (model,) = models.values()
+        return USTechnicalTrial(scope.listing_session, session, model)
     return USTechnicalInput(
-        scope.listing_session,
-        session,
-        tuple(
-            _technical_model(
-                target.listing_key,
-                target.instrument_id,
-                bars[target.listing_key[1]],
-                scope.calendar,
-                scope.first[target.listing_key[1]],
+        listing_session=scope.listing_session,
+        price_session=session,
+        closed_at=scope.closed_at,
+        cutoff_at=cutoff,
+        listing_sha256=captured_listing_sha256,
+        listing_source=current.source,
+        listing_received_at=current.received_at,
+        models=tuple(models.values()),
+        rows=tuple(
+            USDiscoveryRow(
+                target,
+                evaluate_us_technical_strategy(
+                    target.instrument_id, model=models.get(target), price_session=session
+                ),
+                missing_current=target not in models,
             )
             for target in scope.targets
-            if target.listing_key[1] in bars
         ),
-        tuple(target for target in scope.targets if target.listing_key[1] not in bars),
     )
 
 
@@ -158,16 +214,20 @@ def admit_us_technical_input(
     captures: Iterable[BarsCapture],
     cutoff: datetime,
     last_admitted_session: date | None = None,
+    closed_session_pin: bool = False,
 ) -> USTechnicalInput | None:
     """Use fixed full-scope split captures, not a trial or the one-day raw L3 packet."""
-    return _admit_models(
+    result = _admit_models(
         listing_bytes=listing_bytes,
         captured_listing_sha256=captured_listing_sha256,
         calendars=calendars,
         captures=captures,
         cutoff=cutoff,
         last_admitted_session=last_admitted_session,
+        closed_session_pin=closed_session_pin,
     )
+    assert result is None or isinstance(result, USTechnicalInput)
+    return result
 
 
 def admit_us_technical_trial(
@@ -188,10 +248,8 @@ def admit_us_technical_trial(
         cutoff=cutoff,
         sample=sample,
     )
-    if result is None:
-        return None
-    (model,) = result.models
-    return USTechnicalTrial(result.listing_session, result.price_session, model)
+    assert result is None or isinstance(result, USTechnicalTrial)
+    return result
 
 
 def _technical_model(
