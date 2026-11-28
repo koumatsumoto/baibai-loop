@@ -1,6 +1,5 @@
 """An optional export failure must not hide an already committed research record."""
 
-import importlib
 import json
 import sqlite3
 from contextlib import closing
@@ -9,6 +8,7 @@ from datetime import date, datetime
 import pytest
 from tests.helpers.assessment_v1 import assessment_id, pair_payload
 
+from baibai_engine.cli import _record_output
 from baibai_engine.cli.app import main
 from baibai_engine.investment_judgment.company_research.document import scaffold_research
 from baibai_engine.investment_judgment.judgment_retrospective.query import scaffold_retrospective
@@ -62,8 +62,7 @@ def test_committed_record_is_reported_and_exactly_recoverable_after_export_failu
     db, draft, table, identity = _case(tmp_path, domain)
     output = tmp_path / "export" / "record.json"
     sentinel = "another writer or a partial export"
-    module = importlib.import_module(f"baibai_engine.cli.{domain.replace('-', '_')}")
-    original_write = module.write_text_new
+    original_write = _record_output.write_text_new
     if failure == "blocked_parent":
         output.parent.write_text(sentinel)
     else:
@@ -77,7 +76,7 @@ def test_committed_record_is_reported_and_exactly_recoverable_after_export_failu
                 return original_write(path, content)
             raise OSError("synthetic-private-os-detail")
 
-        monkeypatch.setattr(module, "write_text_new", fail_after_commit)
+        monkeypatch.setattr(_record_output, "write_text_new", fail_after_commit)
     args = ["investment-judgment", domain, "save", str(draft), "--db", str(db)]
 
     assert main([*args, "--out", str(output)]) == (3 if failure == "partial_io" else 4)
