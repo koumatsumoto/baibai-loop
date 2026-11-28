@@ -109,6 +109,9 @@ class _JpxHtmlIndexer(HTMLParser):
         self._last_h3: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # Nested tables must not replace an open cell on the outer row.
+        if len(self._table_stack) > 1 and tag != "table":
+            return
         attrs_by_name = dict(attrs)
         if tag in {"h2", "h3"}:
             self._heading_buffer = []
@@ -145,6 +148,10 @@ class _JpxHtmlIndexer(HTMLParser):
             self._cell_fragments.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        if len(self._table_stack) > 1:
+            if tag == "table":
+                self._table_stack.pop()
+            return
         if tag in {"h2", "h3"} and self._heading_buffer is not None:
             text = re.sub(r"\s+", " ", "".join(self._heading_buffer)).strip()
             if self._heading_tag == "h2":
@@ -220,6 +227,8 @@ class _JpxHtmlIndexer(HTMLParser):
                 self.tables.append(parsed)
 
     def handle_data(self, data: str) -> None:
+        if len(self._table_stack) > 1:
+            return
         if self._last_h2 is not None and self._heading_buffer is None:
             self.section_text[self._last_h2].append(data)
             if self._last_h2 == self._subsections_of and self._last_h3 is not None:
