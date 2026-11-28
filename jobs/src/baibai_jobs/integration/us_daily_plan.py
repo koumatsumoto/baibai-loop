@@ -70,12 +70,15 @@ def plan_current_us_daily_prices(
     cutoff: datetime,
     adjustment: Literal["raw", "split"],
     price_close_at: datetime | None = None,
+    closed_session_pin: bool = False,
 ) -> USDailyPricePlan | None:
     """Use today's scope on an open NY day, even before its close.
 
     Use the explicitly supplied pin's source, not an automatic provider fallback.
     A weekend does not create a retroactive listing, broker decision or price.
     """
+    if closed_session_pin and (current is None or current.source != ALPACA_ASSETS_SOURCE):
+        return None
     if current is not None and current.source == ALPACA_ASSETS_SOURCE:
         return plan_current_alpaca_research_prices(
             current,
@@ -84,6 +87,7 @@ def plan_current_us_daily_prices(
             cutoff=cutoff,
             adjustment=adjustment,
             price_close_at=price_close_at,
+            closed_session_pin=closed_session_pin,
         )
     if cutoff.utcoffset() is None:
         raise ValueError("US daily price plan requires a timezone")
@@ -126,16 +130,23 @@ def plan_current_alpaca_research_prices(
     cutoff: datetime,
     adjustment: Literal["raw", "split"],
     price_close_at: datetime | None = None,
+    closed_session_pin: bool = False,
 ) -> USDailyPricePlan | None:
     """Plan explicit current research coverage without making broker-order claims."""
     identities = alpaca_research_ids_for_close(
         current,
-        today_open=today_open,
+        today_open=today_open and not closed_session_pin,
         price_session=price_session,
         price_close_at=price_close_at,
         cutoff=cutoff,
     )
     if current is None or not identities:
+        return None
+    if closed_session_pin and (
+        current.slice.session != price_session
+        or price_close_at is None
+        or current.received_at > price_close_at
+    ):
         return None
     targets = [USPriceTarget(key, instrument_id) for key, instrument_id in identities]
     return _daily_plan(current.slice.session, price_session, targets, adjustment)
