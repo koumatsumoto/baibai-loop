@@ -303,7 +303,7 @@ schemaが合わない・台帳を読めない場合に初期化や変換はし�
 <a id="rakuten-us-universe-intake"></a>
 ### 旧楽天CSVの限定照合
 
-現行の米国株対象は[Alpaca Assets](#米国株の日次入力)。楽天の全件調査やNasdaqの上場CSVとの照合は日次の条件ではない。既存の私有入力を明示的に照合する場合だけ `uv run --offline baibai-jobs rakuten-universe-check --help` を参照する。照合結果を現行銘柄の採用・注文可否の根拠にしない。
+現行の米国株対象は[Alpaca Assets](#米国株の日次入力)。楽天の全件調査やNasdaqの上場CSVとの照合は日次の条件ではない。既存の私有入力を明示的に照合する場合だけ [照合CLIの入力契約](src/baibai_jobs/acquisition/rakuten_universe_check.py)を参照する。照合結果を現行銘柄の採用・注文可否の根拠にしない。
 
 <a id="economic-acquisition"></a>
 ### 経済原本
