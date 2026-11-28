@@ -9,6 +9,7 @@ import pytest
 from tests.helpers.model_generation import publish_machine_generation
 from tests.jobs.integration.test_us_technical_handoff import _CLOSE, _CUTOFF, _preclose_test_roster
 from tests.jobs.integration.test_us_technical_handoff import run as run
+from tests.jobs.integration.test_us_technical_input import _DAYS
 from tools.experiments.us_technical_check import check_packet
 
 from baibai_engine.cli.investment_judgment import main
@@ -19,6 +20,8 @@ from baibai_engine.machine_analysis.generation.contracts import (
     ModelGenerationStream,
 )
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
+from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
@@ -28,9 +31,13 @@ from baibai_engine.machine_analysis.screening.contracts import (
     us_technical_publication_id,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
+from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
+    evaluate_us_technical_strategy,
+)
 from baibai_engine.machine_analysis.screening.selection_query import read_case_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
+from baibai_jobs.integration.us_technical_input import _technical_model
 
 _PUBLISHED = _CUTOFF + timedelta(seconds=1)
 _GEN = "us-full-technical"
@@ -133,7 +140,8 @@ def test_mixed_cli_us_reads_exact_split_and_default_is_still_jp(mixed, capsys):
     assert obj["price_session"] == replay.price_session.isoformat()
     assert obj["purpose"] == "technical_discovery_only"
     assert obj["universe_count"] == len(replay.rows)
-    assert obj["matched_count"] == 1
+    assert (obj["matched_count"], obj["not_matched_count"], obj["unavailable_count"]) == (1, 0, 2)
+    assert obj["price_ready_count"] == 1
     assert obj["missing_current_count"] == 2
     assert obj["next_page"] is None
     assert obj["page"] == 0
@@ -230,6 +238,13 @@ def test_finite_stable_pages_and_empty_result_are_not_proposals(mixed, capsys, t
     assert [r["instrument_id"] for r in first["candidates"] + last["candidates"]] == [
         r.instrument_id for r in rows
     ]
+    for page in (first, last):
+        assert (page["matched_count"], page["not_matched_count"], page["unavailable_count"]) == (
+            25,
+            0,
+            0,
+        )
+        assert page["price_ready_count"] == 25
     assert last["candidates"][0]["primary_mic"] == "ARCX"
     assert last["purpose"] == "technical_discovery_only"
     empty_gen = "us-no-matches"
@@ -250,7 +265,55 @@ def test_finite_stable_pages_and_empty_result_are_not_proposals(mixed, capsys, t
     empty = json.loads(capsys.readouterr().out)
     assert (
         empty["matched_count"],
+        empty["not_matched_count"],
+        empty["unavailable_count"],
+        empty["price_ready_count"],
         empty["missing_current_count"],
         empty["candidates"],
         empty["next_page"],
-    ) == (0, 1, [], None)
+    ) == (0, 0, 1, 0, 1, [], None)
+
+
+@pytest.mark.parametrize(
+    ("step", "not_matched", "unavailable"), [(0, 1, 0), (1, 0, 1)], ids=["flat", "rising"]
+)
+def test_zero_candidates_separates_negative_from_unknown_with_current_price(
+    mixed, capsys, step, not_matched, unavailable
+):
+    db, replay = mixed
+    target = replay.candidate_targets()[0]
+    days = _DAYS[-21:]
+    civil = (days[0] + timedelta(days=n) for n in range((days[-1] - days[0]).days + 1))
+    calendar = price_calendar({day: day in days for day in civil}, as_of=days[-1])
+    model = _technical_model(
+        target.listing_key,
+        target.instrument_id,
+        [PriceBar(day, 100 + i * step, None) for i, day in enumerate(days)],
+        calendar,
+        0,
+        starter=True,
+    )
+    decision = evaluate_us_technical_strategy(
+        target.instrument_id, model=model, price_session=days[-1]
+    )
+    row = USSelectionRow(
+        instrument_id=target.instrument_id,
+        primary_mic=target.listing_key[0],
+        symbol=target.listing_key[1],
+        technical_state=decision.state,
+        price_ready=decision.price_ready,
+        missing_current=False,
+    )
+    gen = "us-zero"
+    _publish(db, gen, days[-1], (row,), (model,))
+    capsys.readouterr()
+    assert (
+        _run(db, "--market", "US", "--screening-selection-id", us_technical_publication_id(gen))
+        == 0
+    )
+    obj = json.loads(capsys.readouterr().out)
+    assert obj["status"] == "ready"
+    assert obj["candidates"] == []
+    assert (obj["universe_count"], obj["matched_count"], obj["missing_current_count"]) == (1, 0, 0)
+    assert (obj["not_matched_count"], obj["unavailable_count"]) == (not_matched, unavailable)
+    assert obj["price_ready_count"] == 1

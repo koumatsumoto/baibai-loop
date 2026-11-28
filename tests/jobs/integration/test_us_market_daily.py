@@ -194,6 +194,34 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
     assert store.put_keys == before
 
 
+@pytest.mark.parametrize("stamp", [_MON_ORIGIN, _FRI_ORIGIN + timedelta(days=1)])
+def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(run, stamp):
+    code, report, _, store = run(stamp, quoted=())
+    assert code == 1
+    prices = {
+        "status": "no_observations",
+        "session": _FRI.isoformat(),
+        "expected": 2,
+        "observed": 0,
+        "missing": 2,
+        "unverified": 0,
+    }
+    assert report["sip_prices"] == prices
+    assert report["split_technical"] == "raw_unavailable"
+    saved = read_alpaca_sip_day(store, session=_FRI)
+    assert saved is not None
+    assert len(saved.day.missing) == 2
+    assert not saved.day.unverified
+
+    writes = store.put_keys.copy()
+    code, replay, calls, _ = run(stamp, received_at=None)
+    assert code == 1
+    assert replay["sip_prices"] == prices
+    assert calls == ["/v2/calendar"]
+    assert store.put_keys == writes
+    assert read_alpaca_sip_day(store, session=_FRI) == saved
+
+
 @pytest.fixture
 def partial_day(run):
     stamp = datetime(2026, 11, 28, 13, 43, tzinfo=UTC)

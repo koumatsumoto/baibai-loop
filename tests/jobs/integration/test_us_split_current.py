@@ -229,6 +229,59 @@ def test_optional_unavailable_distinct_from_corruption_and_global_stop(capture, 
     assert not store.delete_keys
 
 
+@pytest.mark.parametrize("missing_header", [None, "etag", "content-length"])
+def test_optional_get_rejects_incomplete_success_metadata(capture, monkeypatch, missing_header):
+    _, raw, source, _, _ = capture
+    payload = encode_source(source, raw=raw)
+    requests = []
+
+    class Raw(BytesIO):
+        read_count = 0
+
+        def read(self, size=-1):
+            self.read_count += 1
+            return super().read(size)
+
+    body = Raw(payload)
+    store = Boto3R2Store(
+        bucket="offline-test",
+        env={
+            "R2_ACCOUNT_ID": "a" * 32,
+            "R2_ACCESS_KEY_ID": "example",
+            "R2_SECRET_ACCESS_KEY": "example",
+        },
+        socket_timeout_seconds=5,
+    )
+
+    def send(_client, request):
+        requests.append((request.method, request.url))
+        assert request.headers["Authorization"].startswith(b"AWS4-HMAC-SHA256")
+        headers = {
+            "etag": '"0123456789abcdef0123456789abcdef"',
+            "content-length": str(len(payload)),
+            "content-type": "application/zstd",
+            "x-amz-meta-sha256": sha256(payload).hexdigest(),
+        }
+        if missing_header is not None:
+            del headers[missing_header]
+        return AWSResponse(request.url, 200, headers, body)
+
+    monkeypatch.setattr(URLLib3Session, "send", send)
+    try:
+        accepted = read_current_us_technical(store, cutoff=source.cutoff_at)
+    finally:
+        store.close()
+    if missing_header is None:
+        assert accepted is not None
+        assert accepted.sha256 == sha256(payload).hexdigest()
+        assert body.read_count == 1
+    else:
+        assert accepted is None
+        assert body.read_count == 0
+    assert body.closed
+    assert requests == [("GET", store.endpoint + "/offline-test/" + SPLIT_CURRENT_KEY)]
+
+
 def test_exact_previous_digest_performs_one_checked_get_and_no_decode_or_replay(
     capture, monkeypatch
 ):
