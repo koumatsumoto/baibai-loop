@@ -108,6 +108,7 @@ def _save_previous_prices(
         clock=clock,
         attempt_id=uuid4(),
         expected_session=day,
+        previous_day=saved.day if saved is not None else None,
     )
     if received is None:
         return {"status": "prices_unavailable", "session": day.isoformat()}

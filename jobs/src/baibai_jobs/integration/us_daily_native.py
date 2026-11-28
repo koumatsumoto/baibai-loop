@@ -1,8 +1,6 @@
 """Commit the existing validated US daily capture to native L1, not Market SQLite."""
 
 from datetime import UTC
-from hashlib import sha256
-from uuid import UUID
 
 from baibai_engine.data_collection.providers.alpaca_sip_native import (
     AlpacaSIPDay,
@@ -10,11 +8,8 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
     SavedAlpacaSIPDay,
     save_alpaca_sip_day,
 )
-from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.r2 import ObjectStore
-from baibai_jobs.integration.us_daily_prices import USDailyPriceCollection
-
-_INSTRUMENT_PREFIX = "us:alpaca:"
+from baibai_jobs.integration.us_daily_prices import USDailyPriceCollection, native_sip_scope
 
 
 def write_alpaca_sip_day(
@@ -22,16 +17,7 @@ def write_alpaca_sip_day(
     collection: USDailyPriceCollection,
 ) -> SavedAlpacaSIPDay | None:
     plan = collection.plan
-    by_symbol: dict[str, UUID] = {}
-    scope: list[tuple[str, str, str]] = []
-    for target in plan.targets:
-        mic, symbol = target.listing_key
-        identity = target.instrument_id
-        if not identity.startswith(_INSTRUMENT_PREFIX):
-            raise ValueError("native SIP history requires Alpaca asset UUIDs")
-        asset = UUID(identity.removeprefix(_INSTRUMENT_PREFIX))
-        by_symbol[symbol] = asset
-        scope.append((str(asset), mic, symbol))
+    by_symbol, digest = native_sip_scope(plan)
     bars = []
     for target, row in collection.observations:
         mic, symbol = target.listing_key
@@ -55,7 +41,7 @@ def write_alpaca_sip_day(
     day = AlpacaSIPDay(
         session=plan.price_session,
         closed_at=collection.session_close_at.astimezone(UTC),
-        scope_sha256=sha256(canonical_json(sorted(scope))).hexdigest(),
+        scope_sha256=digest,
         bars=tuple(sorted(bars, key=lambda bar: bar.asset_id)),
         missing=tuple(
             sorted(

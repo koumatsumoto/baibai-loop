@@ -23,6 +23,7 @@ from baibai_engine.data_collection.providers.alpaca_http import (
     receive_alpaca,
     receive_paper_calendar,
 )
+from baibai_engine.data_collection.providers.alpaca_sip_native import AlpacaSIPDay
 from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     parse_retry_after_deadline,
@@ -76,6 +77,7 @@ def receive_us_daily_prices(
     clock: Callable[[], datetime],
     attempt_id: UUID,
     expected_session: date | None = None,
+    previous_day: AlpacaSIPDay | None = None,
     wait: Callable[[float], None] = wait_for_read_retry,
     monotonic_clock: Callable[[], float] = monotonic,
 ) -> USDailyPriceCollection | None:
@@ -139,6 +141,7 @@ def receive_us_daily_prices(
         expected_price_session=expected_session,
         closed_session_pin=True,
         wait_and_retry=wait_and_retry,
+        previous_day=previous_day,
     )
 
 

@@ -111,6 +111,8 @@ def test_all_unverified_or_different_listing_evidence_does_not_replace_day():
     scope = prepare_alpaca_research_inventory(_receipt(_asset(1, "NEW"))).current
     with pytest.raises(ValueError, match="different close or asset scope"):
         write_alpaca_sip_day(store, _collect(scope=scope))
+    with pytest.raises(ValueError, match="different close or asset scope"):
+        write_alpaca_sip_day(store, _collect(scope=scope, failure="all"))
     assert read_alpaca_sip_day(store, session=_FRI) == saved
     assert store.put_keys == [_KEY]
     before_close = replace(initial, session_close_at=_CLOSE + timedelta(hours=1))
