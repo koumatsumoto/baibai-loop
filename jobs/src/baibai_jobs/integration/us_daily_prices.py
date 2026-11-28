@@ -83,6 +83,21 @@ def native_sip_scope(plan: USDailyPricePlan) -> tuple[dict[str, UUID], str]:
     return by_symbol, sha256(canonical_json(sorted(scope))).hexdigest()
 
 
+def require_native_sip_scope(
+    day: AlpacaSIPDay, plan: USDailyPricePlan, *, closed_at: datetime
+) -> dict[str, UUID]:
+    """Check the actual saved membership, not just its stated digest and count."""
+    by_symbol, digest = native_sip_scope(plan)
+    day.require_scope(plan.price_session, closed_at, len(plan.targets), digest)
+    by_id = {by_symbol[target.listing_key[1]]: target.listing_key for target in plan.targets}
+    actual = {bar.asset_id for bar in day.bars} | set(day.missing) | set(day.unverified)
+    if actual != by_id.keys() or any(
+        by_id[bar.asset_id] != (bar.mic, bar.symbol) for bar in day.bars
+    ):
+        raise ValueError("saved SIP membership differs from the pinned listing")
+    return by_symbol
+
+
 def latest_closed_us_session(
     calendar: AlpacaCalendarReading,
     *,
@@ -143,12 +158,9 @@ def collect_current_us_daily_prices(
 
     retry_symbols: set[str] | None = None
     if previous_day is not None:
-        by_symbol, digest = native_sip_scope(plan)
-        previous_day.require_scope(plan.price_session, session.close_at, len(plan.targets), digest)
+        by_symbol = require_native_sip_scope(previous_day, plan, closed_at=session.close_at)
         pending = set(previous_day.unverified)
         retry_symbols = {symbol for symbol, asset in by_symbol.items() if asset in pending}
-        if len(retry_symbols) != len(pending):
-            raise ValueError("unverified SIP asset is outside the pinned scope")
 
     receipts: list[USPriceBatchReceipt] = []
     stop = False

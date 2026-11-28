@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 import pytest
 from httpx2 import MockTransport
@@ -14,7 +15,7 @@ from tests.jobs.integration.test_us_daily_handoff import _ENV, _PRIVATE_HEADER, 
 from tests.jobs.integration.test_us_daily_prices import _payload
 
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
-from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
+from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX, read_alpaca_sip_day
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
@@ -317,3 +318,63 @@ def test_master_receipt_crossing_the_close_is_not_saved_for_that_day(run):
     assert report["sip_prices"]["status"] == "saved"
     assert report["listing_master"]["status"] == "refresh_window_closed"
     assert read_current_listing_master(store)["US"].slice.session == _FRI
+
+
+def test_complete_same_pin_must_match_the_actual_current_members(run):
+    stamp = _FRI_ORIGIN + timedelta(days=1)
+    code, _, _, store = run(stamp)
+    assert code == 0
+    changed = AlpacaAssetsReceipt(
+        _FRI_ORIGIN + timedelta(minutes=1), json.dumps([_asset(999, "AAPL"), *_ROWS[1:]]).encode()
+    )
+    apply_listing_market_update(
+        store,
+        "US",
+        lambda prior: prepare_alpaca_research_inventory(changed, previous=prior).current,
+    )
+    puts = store.put_keys.copy()
+    code, report, calls, _ = run(stamp, received_at=None)
+    assert code == 1
+    assert report["sip_prices"]["status"] == "failed"
+    assert calls == ["/v2/calendar"]
+    assert store.put_keys == puts
+
+
+@pytest.mark.parametrize("field", ["asset_id", "mic", "symbol", "missing", "unverified"])
+def test_saved_actual_rows_not_just_their_declared_scope_must_match(run, field):
+    stamp = _FRI_ORIGIN + timedelta(days=1)
+    code, _, _, store = run(stamp, quoted=("AAPL",))
+    assert code == 0
+    key = f"{PREFIX}{_FRI}.json"
+    day = json.loads(store.values[key].body)
+    if field == "unverified":
+        day["missing"], day[field] = [], [str(UUID(int=999))]
+    elif field == "missing":
+        day[field] = [str(UUID(int=999))]
+    else:
+        day["bars"][0][field] = {"asset_id": str(UUID(int=999)), "mic": "XNYS", "symbol": "NEW"}[
+            field
+        ]
+    store.store_object(key, json.dumps(day).encode())
+    puts = store.put_keys.copy()
+    code, report, calls, _ = run(stamp, received_at=None)
+    assert code == 1
+    assert report["sip_prices"]["status"] == "failed"
+    assert calls == ["/v2/calendar"]
+    assert store.put_keys == puts
+
+
+def test_partial_receipt_with_wrong_observed_listing_does_not_request_its_valid_pending_group(
+    run, partial_day
+):
+    stamp, _, store, _ = partial_day
+    key = f"{PREFIX}{_FRI}.json"
+    day = json.loads(store.values[key].body)
+    day["bars"][0]["mic"] = "XNYS"
+    store.store_object(key, json.dumps(day).encode())
+    puts = store.put_keys.copy()
+    code, report, calls, _ = run(stamp, received_at=None)
+    assert code == 1
+    assert report["sip_prices"]["status"] == "failed"
+    assert calls == ["/v2/calendar"]
+    assert store.put_keys == puts
