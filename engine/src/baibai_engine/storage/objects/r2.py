@@ -545,9 +545,14 @@ class Boto3R2Store:
                 response = client.get_object(Bucket=self.bucket, Key=key)
                 body = response["Body"]
                 try:
-                    if "ETag" not in response or "ContentLength" not in response:
-                        raise LakePublishError("fixed object is missing or changed")
-                    metadata = _remote_object(response)
+                    try:
+                        metadata = _remote_object(response)
+                    except KeyError as error:
+                        # The optional checked read treats incomplete GET metadata as unusable.
+                        # Required digest-pinned callers retain the original header failure.
+                        if sha256 is not None:
+                            raise
+                        raise LakePublishError("fixed object is missing or changed") from error
                     digest = metadata.metadata.get("sha256", "")
                     if (
                         not metadata.etag
