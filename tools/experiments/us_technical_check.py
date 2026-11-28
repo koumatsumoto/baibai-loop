@@ -259,10 +259,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         ).state
         for model in models
     )
+    missing = len(result.missing_current) if isinstance(result, USTechnicalInput) else 0
+    discoveries["unavailable"] += missing
     print(
         canonical_json(
             {
                 "status": status,
+                **({"missing_current": missing} if missing else {}),
                 "listing_session": result.listing_session,
                 "price_session": result.price_session,
                 "models": len(models),

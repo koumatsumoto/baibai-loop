@@ -31,6 +31,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_TRIAL_REQUEST_PREFIX,
+    USPriceTarget,
     USTechnicalSampleKey,
     plan_us_technical_scope,
 )
@@ -43,6 +44,7 @@ class USTechnicalInput:
     listing_session: date
     price_session: date
     models: tuple[GeneratedModel, ...]
+    missing_current: tuple[USPriceTarget, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,11 +90,15 @@ def _fixed_panel(
             if not isfinite(price) or price <= 0:
                 return None
             bars[row.returned_symbol].append(PriceBar(row.trade_date, price, None))
-    # Only one terminal split capture per symbol: don't stitch adjustment
-    # vintages. Missing prior observations are allowed; no stale current close.
-    if any(not series or series[-1].traded_at != days[-1] for series in bars.values()):
+    # Failed/unattempted requests cannot establish absence. Complete requests can:
+    # retain only the subjects with a current close, never promote older prices.
+    if seen != first.keys():
         return None
-    return bars
+    return {
+        symbol: series
+        for symbol, series in bars.items()
+        if series and series[-1].traded_at == days[-1]
+    } or None
 
 
 def _admit_models(
@@ -138,7 +144,9 @@ def _admit_models(
                 scope.first[target.listing_key[1]],
             )
             for target in scope.targets
+            if target.listing_key[1] in bars
         ),
+        tuple(target for target in scope.targets if target.listing_key[1] not in bars),
     )
 
 

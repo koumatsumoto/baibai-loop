@@ -134,7 +134,12 @@ def _provider(
             (symbol, day)
             for symbol in symbols
             for day in _DAILY_OPEN
-            if start <= day <= end and not (failure == "missing_last" and day == end)
+            if start <= day <= end
+            and not (failure == "missing_last" and day == end)
+            and not (
+                failure == "mixed_missing"
+                and (symbol == "EXT" or (symbol == "BRK.B" and day == end))
+            )
         ]
         count = TECHNICAL_PAGE_LIMIT + int(failure == "oversized_page")
         values = expected[:count] if first else expected[TECHNICAL_PAGE_LIMIT:]
@@ -432,9 +437,45 @@ def test_no_packet_when_an_authoritative_chain_is_not_complete(run, failure):
         assert len(calendars) == 1
         assert not bars
         assert json.loads(output.out)["status"] == "calendar_unavailable"
+    elif failure == "missing_latest":
+        assert len(bars) == 3  # An empty first group cannot decide whether another group has bars.
+        assert json.loads(output.out) == {
+            "source": "alpaca-us-technical",
+            "status": "no_current_prices",
+            "asof": _FRI.isoformat(),
+            "missing_current": 3,
+        }
     else:
-        assert len(bars) == (2 if failure == "missing_latest" else 1)
+        assert len(bars) == 1
         assert json.loads(output.out)["status"] == "incomplete"
+
+
+def test_full_split_admits_observed_peer_not_old_or_absent_prices(run, capsys):
+    status, output, packet, listing, _, _, _ = run(failure="mixed_missing")
+    assert status == 0
+    assert json.loads(output.out)["missing_current"] == 2
+    result = check_packet(packet, listing)
+    assert result is not None
+    assert [model.payload["ticker"] for model in result.models] == ["GOOGL"]
+    assert {(target.listing_key, target.instrument_id) for target in result.missing_current} == {
+        (("XNYS", "BRK.B"), "id-B"),
+        (("XNAS", "EXT"), "id-newer"),
+    }
+    assert check(["--packet", str(packet), "--current-listing-master", str(listing)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["models"] == 1
+    assert report["missing_current"] == 2
+    assert report["technical_discovery"] == {"matched": 1, "not_matched": 0, "unavailable": 2}
+
+
+def test_trial_without_current_price_still_has_no_packet(run):
+    selector = f"XNAS={UUID(int=1)}"
+    status, output, packet, _, _, _, _ = run(
+        pin_bytes=_alpaca_research_pin(), sample=selector, failure="missing_last"
+    )
+    assert status == 1
+    assert json.loads(output.out)["status"] == "incomplete"
+    assert not packet.exists()
 
 
 def test_later_group_rate_limit_does_not_publish_earlier_completed_group(run):
