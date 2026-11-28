@@ -280,6 +280,11 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 現行の完全なAlpacaマスターを同じまま指定する。立会・銘柄の条件を満たした1件だけを
 `trial_complete` / `trial_admitted` として返す。サンプルは通常入力としては受け付けない。
 
+次のNY立会日の朝に前回立会を調べる場合、マスター更新前に固定した前回のAlpacaマスターを渡す。
+取得に `--closed-session-pin --asof YYYY-MM-DD`、再読にも `--closed-session-pin` を明示する。
+対象は実暦で直近に完了した同じNY日で、引けと同時または引け後に受領した一覧は使わない。
+通常診断や単一銘柄の試験とは別の受領であり、日次への自動接続はしない。
+
 ## Nasdaqの公式終値を固定受領から読む
 
 Alpaca SIP経由でNasdaqの公式値を比較価格に採用する場合だけ追加する。対象はNasdaq上場（XNAS）で、同一銘柄・株式クラス・NY立会日とその終了時刻を別の証拠で確認済みのもの。[UTPのQ/M](https://www.utpplan.com/DOC/UtpBinaryOutputSpec-4.1b.pdf)に当たるNasdaqの無調整公式終値であり、取引所からの直接受領、約定値、統合終値、IEX観測ではない。
