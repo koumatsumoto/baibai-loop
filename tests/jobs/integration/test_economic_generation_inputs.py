@@ -12,7 +12,7 @@ from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_calendar
 from tests.helpers.price_native import seed_prices
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.helpers.tradingview_market import CLOCK, capture
 
 import baibai_jobs.integration.models as job
@@ -67,7 +67,7 @@ def integration(tmp_path, monkeypatch):
     seed(economic)
     with closing(initialize_database(economic)) as connection:
         retain_market_capture(connection, capture())
-    store = MemoryR2Store()
+    store = CheckedMemoryR2Store()
     seed_empty_financial(store, tmp_path / "financial-native", DAY)
     seed_prices(store, market, tmp_path / "native-price", as_of=DAY)
     seed_calendar(store, market, tmp_path / "native-calendar", as_of=DAY)
@@ -96,7 +96,10 @@ def test_daily_cli_generates_without_articles_and_retains_economic_input(
     prior_pair = job.read_machine_current(args["store"]).pointer.machine
 
     class FixtureTransport:
-        def __new__(cls, *, bucket, env=None, verify_put_with_head=True):
+        def __new__(
+            cls, *, bucket, env=None, verify_put_with_head=True, socket_timeout_seconds=None
+        ):
+            assert socket_timeout_seconds in (None, 5)
             return args["store"]
 
     monkeypatch.setattr(job, "Boto3R2Store", FixtureTransport)

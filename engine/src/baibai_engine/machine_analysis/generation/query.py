@@ -32,17 +32,13 @@ def read_generation(
     return _read(generation_id, collection=ModelGeneration, path=path, market=market)
 
 
-def read_generation_ids(
-    *, path: Path | None = None, market: GenerationMarket = "JP"
-) -> tuple[str, ...]:
+def read_generation_ids(*, path: Path | None = None) -> tuple[str, ...]:
     """既存世代のIDだけを読む。保持対象を読めないstoreは空と扱わない。"""
     with closing(connect_read_only(path)) as connection:
         return tuple(
             str(row[0])
             for row in connection.execute(
-                "SELECT generation_id FROM model_generation "
-                "WHERE coalesce(json_extract(header,'$.market'),'JP')=? ORDER BY generation_id",
-                (market,),
+                "SELECT generation_id FROM model_generation ORDER BY generation_id"
             )
         )
 

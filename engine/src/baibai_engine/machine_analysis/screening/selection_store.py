@@ -140,15 +140,27 @@ class ScreeningSelectionStore:
             initialize_run_store(self._path)
             with closing(connect_rw(self._path)) as target, target:
                 target.execute("BEGIN IMMEDIATE")
-                for table, where, identity, placeholders in (
-                    ("model_generation", "generation_id", generation_id, "(?,?,?,?)"),
-                    ("generated_model", "generation_id", generation_id, "(?,?,?,?,?)"),
-                    ("screening_selection", "selection_id", selection_id, "(?,?,?,?)"),
+                for select, insert, identity in (
+                    (
+                        "SELECT * FROM model_generation WHERE generation_id=?",
+                        "INSERT INTO model_generation VALUES (?,?,?,?)",
+                        generation_id,
+                    ),
+                    (
+                        "SELECT * FROM generated_model WHERE generation_id=?",
+                        "INSERT INTO generated_model VALUES (?,?,?,?,?)",
+                        generation_id,
+                    ),
+                    (
+                        "SELECT * FROM screening_selection WHERE selection_id=?",
+                        "INSERT INTO screening_selection VALUES (?,?,?,?)",
+                        selection_id,
+                    ),
                 ):
                     # The selected immutable group belongs to the existing schema on both ends.
-                    rows = source.execute(f"SELECT * FROM {table} WHERE {where}=?", (identity,))
+                    rows = source.execute(select, (identity,))
                     try:
-                        target.executemany(f"INSERT INTO {table} VALUES {placeholders}", rows)
+                        target.executemany(insert, rows)
                     except sqlite3.IntegrityError:
                         # Only the optional group exists in this new owner's file.
                         # Bad constituent rows cannot become, or block, a JP generation.

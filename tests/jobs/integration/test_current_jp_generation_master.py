@@ -11,7 +11,7 @@ from tests.helpers.financial_native import fixed_empty_financial_input, seed_emp
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.model_generation import materialize_generation
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import CheckedMemoryR2Store
 
 import baibai_engine.machine_analysis.generation.inputs as generation
 import baibai_jobs.integration.models as job
@@ -258,7 +258,7 @@ def _run_cli(root, name, *, listing=None):
 def cli_case(tmp_path, run_inputs, monkeypatch):
     narrow_release_policy(monkeypatch)
     initialize_database(tmp_path / "economic.sqlite").close()
-    store = MemoryR2Store()
+    store = CheckedMemoryR2Store()
     seed_empty_financial(store, tmp_path / "financial-cli", _DAY)
     edinet = empty_edinet_input(store, tmp_path)
     (tmp_path / "integration.json").write_text(

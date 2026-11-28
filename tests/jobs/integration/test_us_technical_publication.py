@@ -164,8 +164,7 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
 
     copy = tmp_path / "sealed-runs.sqlite"
     create_snapshot(runs, copy, compact=True)
-    assert read_generation_ids(path=copy) == (_JP_ID,)
-    assert read_generation_ids(path=copy, market="US") == (_US_ID,)
+    assert read_generation_ids(path=copy) == tuple(sorted((_JP_ID, _US_ID)))
     assert read_publication(path=copy) == before_jp
     assert (
         read_case_publication(
@@ -346,9 +345,7 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
         latest = read_publication(path=next_runs, market="US")
         assert latest.selection.result.tickers == ()
         assert latest.generation.generation_id != prior_result.generation.generation_id
-        assert read_generation_ids(path=next_runs, market="US") == (
-            latest.generation.generation_id,
-        )
+        assert read_generation_ids(path=next_runs) == (latest.generation.generation_id,)
     else:
         assert disposition == "retained"
         assert _us_wire(next_runs) == before
@@ -366,7 +363,11 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
     sealed = tmp_path / "sealed.sqlite"
     create_snapshot(next_runs, sealed, compact=True)
     assert _us_wire(sealed) == _us_wire(next_runs)
-    assert read_generation_ids(path=sealed) == ("models-next-jp",)
+    saved_us = read_publication(path=sealed, market="US")
+    assert saved_us is not None
+    assert read_generation_ids(path=sealed) == tuple(
+        sorted(("models-next-jp", saved_us.generation.generation_id))
+    )
 
 
 def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent(
@@ -591,7 +592,9 @@ def test_invalid_prior_us_does_not_block_the_actual_jp_owner_or_suppress_new_evi
     publish_machine_generation(prior, release_id="jp", release_sha256="2" * 64)
     original_jp = read_publication(path=prior, selection_id=discovery_publication_id("models-jp"))
     assert original_jp is not None
-    identity = read_generation_ids(path=prior, market="US")[0]
+    original_us = read_publication(path=prior, market="US")
+    assert original_us is not None
+    identity = original_us.generation.generation_id
     statements = {
         "descriptor": "UPDATE model_generation SET header=json_set(header,'$.inputs.split.sha256','broken') WHERE generation_id=?",
         "header_json": "UPDATE model_generation SET header='not-json' WHERE generation_id=?",

@@ -170,6 +170,23 @@ class MemoryR2Store:
         )
 
 
+class CheckedMemoryR2Store(MemoryR2Store):
+    """Model one mutable bounded GET with metadata from the same response."""
+
+    def get_checked_object(self, key: str, *, max_bytes: int) -> tuple[bytes, RemoteObject] | None:
+        response = self.get_bytes_with_metadata(key)
+        if response is None:
+            return None
+        body, metadata = response
+        if (
+            not metadata.etag
+            or not 0 < len(body) == metadata.size <= max_bytes
+            or hashlib.sha256(body).hexdigest() != metadata.metadata.get("sha256")
+        ):
+            raise LakePublishError("fixture checked object read failed")
+        return body, metadata
+
+
 class VerifiedMemoryR2Store(MemoryR2Store):
     """An atomic fixed-object GET, including its byte and digest bounds."""
 
