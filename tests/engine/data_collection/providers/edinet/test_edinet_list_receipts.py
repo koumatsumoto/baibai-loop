@@ -212,6 +212,40 @@ def test_invalid_projection_still_retains_received_body(tmp_path, failure):
         ).fetchone() == ("failed",)
 
 
+def test_bad_unicode_receipt_preserves_previous_projection_and_marks_failure(tmp_path):
+    path = tmp_path / "market.sqlite"
+    first = datetime(2026, 10, 15, 3, tzinfo=UTC)
+    last = first + timedelta(seconds=1)
+    description = "日本語と補助文字📈"
+    payload = {
+        "metadata": {"resultset": {"count": 1}},
+        "results": [{"seqNumber": 1, "docID": "S100TEXT", "docDescription": description}],
+    }
+    # JSON escapes for genuine supplementary characters are valid in the earlier response.
+    good = json.dumps(payload, ensure_ascii=True).encode()
+    bad = json.dumps({**payload, "futureField": {"value": "\ud800"}}, ensure_ascii=True).encode()
+    with closing(open_connection(path)) as conn:
+        healthy_id = seed_list_response(conn, doc_date=_DAY, received_at=first, body=good)
+    assert rebuild_edinet_document_day(path, _DAY).error is None
+
+    with closing(open_connection(path)) as conn:
+        seed_list_response(conn, doc_date=_DAY, received_at=last, body=bad)
+    projection = rebuild_edinet_document_day(path, _DAY)
+
+    assert projection.error is not None and "UnicodeEncodeError" in projection.error
+    assert projection.selected_receipt is not None
+    assert projection.selected_receipt.receipt_id == healthy_id
+    assert projection.latest_received_at == last
+    assert projection.documents[0]["docDescription"] == description
+    with closing(open_connection(path)) as conn:
+        assert [r.body for r in read_list_responses(conn, doc_date=_DAY)] == [good, bad]
+        assert conn.execute(
+            "SELECT selected_receipt_id, latest_received_at_utc FROM edinet_document_lists"
+        ).fetchone() == (healthy_id, last.isoformat(timespec="microseconds"))
+        coverage = dict(conn.execute("SELECT source, status FROM source_coverage"))
+        assert coverage["edinet_documents"] == "failed"
+
+
 def test_receipts_export_through_fixed_release_and_fresh_hydrate(tmp_path, monkeypatch):
     dataset = "edinet.list_responses"
     narrow_release_policy(monkeypatch, datasets=(dataset,), carries_history=None)
