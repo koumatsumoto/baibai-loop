@@ -1,6 +1,7 @@
 """保存モデルの6つの独立な探索条件と、不要な条件の吸収を確認する。"""
 
 from copy import deepcopy
+from datetime import date, timedelta
 from itertools import product
 from math import inf, nextafter
 
@@ -9,8 +10,19 @@ from tests.engine.machine_analysis.models.market_context.test_activity import DA
 from tests.helpers.technical_discovery import _DAY, _metadata, _models
 from tests.helpers.technical_financial import _no_match
 
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.models.technical_analysis.calculations import (
+    TECHNICAL_CALCULATION_REVISION,
+)
+from baibai_engine.machine_analysis.models.technical_analysis.generation import (
+    generate_technical_observations,
+)
+from baibai_engine.machine_analysis.models.technical_analysis.price_path import observe_price_path
+from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
     evaluate_technical_strategy,
+    evaluate_us_technical_strategy,
 )
 
 
@@ -213,3 +225,92 @@ def test_offsetting_down_market_moves_are_not_positive_resilience(moves, directi
     models = _example()
     models[1].payload["relative"]["market_conditioned_60d"] = window
     assert _evaluate(models).state == ("matched" if direction > 0 else "not_matched")
+
+
+_US_SESSION = date(2026, 11, 27)
+_US_ID = "us:alpaca:00000000-0000-0000-0000-000000000001"
+
+
+def _us_technical_model(*, trend=0.0, omit=None):
+    sessions = sorted(
+        day
+        for i in range(380)
+        if (day := _US_SESSION - timedelta(days=i)).weekday() < 5 and day != date(2026, 11, 26)
+    )[-253:]
+    opened = set(sessions)
+    calendar = price_calendar(
+        {
+            sessions[0] + timedelta(days=i): sessions[0] + timedelta(days=i) in opened
+            for i in range((_US_SESSION - sessions[0]).days + 1)
+        },
+        as_of=_US_SESSION,
+    )
+    bars = [
+        PriceBar(day, 100.0 + trend * i, None)
+        for i, day in enumerate(sessions)
+        if omit is None or not omit(i, sessions)
+    ]
+    path = observe_price_path(
+        bars, calendar=calendar, day_states=dict.fromkeys((bar.traded_at for bar in bars), "priced")
+    ).payload
+    return GeneratedModel(
+        model_id="technical_analysis",
+        subject=_US_ID,
+        calculation_revision=TECHNICAL_CALCULATION_REVISION,
+        payload={
+            **generate_technical_observations(
+                bars, as_of=_US_SESSION, trading_dates=sessions, price_path=path
+            ),
+            "market": "US",
+            "primary_mic": "XNYS",
+            "ticker": "BRK.B",
+            "price_source": "alpaca_sip_daily_split",
+            "price_unit": "USD_per_share",
+        },
+    )
+
+
+def test_us_discovery_reuses_own_price_conditions_without_jp_market_observations():
+    for trend, expected in ((1.0, "matched"), (0.0, "not_matched")):
+        model = _us_technical_model(trend=trend)
+        result = evaluate_us_technical_strategy(_US_ID, model=model, price_session=_US_SESSION)
+        assert result.state == expected
+        assert result.expected_price_date == _US_SESSION.isoformat()
+        assert result.price_ready
+
+
+def test_us_discovery_distinguishes_available_close_and_insufficient_history():
+    model = _us_technical_model(trend=1.0, omit=lambda index, days: index < len(days) - 1)
+    result = evaluate_us_technical_strategy(_US_ID, model=model, price_session=_US_SESSION)
+    assert result.state == "unavailable"
+    assert result.price_ready
+
+
+@pytest.mark.parametrize(
+    ("change", "value"),
+    [
+        ("market", "JP"),
+        ("price_source", "alpaca_sip_daily_raw"),
+        ("price_source", "alpaca_iex_daily_split"),
+        ("price_unit", "JPY_per_share"),
+        ("price_basis", "raw_close"),
+    ],
+)
+def test_us_discovery_does_not_mix_markets_or_use_raw_or_iex_prices(change, value):
+    model = _us_technical_model(trend=1.0)
+    model.payload[change] = value
+    result = evaluate_us_technical_strategy(_US_ID, model=model, price_session=_US_SESSION)
+    assert (result.state, result.price_ready) == ("unavailable", False)
+
+
+def test_us_discovery_cannot_use_previous_session_price_or_another_instrument():
+    model = _us_technical_model(trend=1.0)
+    next_session = _US_SESSION + timedelta(days=3)
+    result = evaluate_us_technical_strategy(_US_ID, model=model, price_session=next_session)
+    assert (result.state, result.price_ready) == ("unavailable", False)
+    assert result.expected_price_date == next_session.isoformat()
+    absent = _us_technical_model(trend=1.0, omit=lambda index, days: index == len(days) - 1)
+    result = evaluate_us_technical_strategy(_US_ID, model=absent, price_session=_US_SESSION)
+    assert (result.state, result.price_ready) == ("unavailable", False)
+    with pytest.raises(ValueError, match="exact instrument"):
+        evaluate_us_technical_strategy("us:alpaca:else", model=model, price_session=_US_SESSION)

@@ -145,6 +145,7 @@ def test_exact_complete_packet_has_aggregate_only_and_no_network_or_mutation(
         "price_session": _FRI.isoformat(),
         "listing_session": _MON.isoformat(),
         "models": 1,
+        "technical_discovery": {"matched": 1, "not_matched": 0, "unavailable": 0},
     }
     assert result.err == ""
     assert files_before == {
