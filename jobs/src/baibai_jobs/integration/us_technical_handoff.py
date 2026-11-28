@@ -138,11 +138,12 @@ def _save_batch(
     batch: AlpacaSIPDailyBatch,
     *,
     request_id: str,
+    require_current: bool,
     no_earlier_than: datetime,
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
-) -> str | None:
+) -> tuple[str, int] | None:
     pages: dict[str, AlpacaHTTPReceipt] = {}
 
     def read_page(url: str) -> BarsResponse:
@@ -155,19 +156,20 @@ def _save_batch(
     capture = capture_daily_bars(batch.query, request_id=request_id, transport=read_page)
     checked_at = clock()
     coverage = inspect_alpaca_sip_daily_batch(batch, capture)
-    # Terminal historical missing rows belong to the model's missingness.
+    # A completed capture can omit symbols, including at the final close.
     current = {
         row.returned_symbol for row in coverage.observations if row.trade_date == batch.query.end
     }
     if (
         coverage.failure is not None
-        or current != set(batch.query.symbols)
+        or (require_current and not current)
         or any(
             not no_earlier_than <= page.response.received_at <= checked_at for page in capture.pages
         )
     ):
         return None
-    return write_bars_proof(directory, capture, pages, bind_native_receipts=True)
+    digest = write_bars_proof(directory, capture, pages, bind_native_receipts=True)
+    return digest, len(current)
 
 
 def acquire_us_technical(
@@ -219,6 +221,7 @@ def acquire_us_technical(
             for index, (reading, wire) in enumerate(received, 1)
         ]
         batch_keys = []
+        observed_current = 0
         for index, batch in enumerate(_batches(scope), 1):
             result = _save_batch(
                 packet / f"batch-{index:03d}",
@@ -226,6 +229,7 @@ def acquire_us_technical(
                 request_id=technical_request_id(
                     attempt, listing_sha=listing_sha, as_of=as_of, ordinal=index, sample=sample
                 ),
+                require_current=sample is not None,
                 no_earlier_than=scope.not_before,
                 credentials=credentials,
                 transport=transport,
@@ -233,10 +237,19 @@ def acquire_us_technical(
             )
             if result is None:
                 return {"source": SOURCE, "status": "incomplete", "asof": as_of.isoformat()}
-            batch_keys.append(result)
+            digest, observed = result
+            batch_keys.append(digest)
+            observed_current += observed
         cutoff = clock()
         if plan_us_technical_scope(current, calendars, cutoff=cutoff, sample=sample) != scope:
             return {"source": SOURCE, "status": "session_changed"}
+        if observed_current == 0:
+            return {
+                "source": SOURCE,
+                "status": "no_current_prices",
+                "asof": as_of.isoformat(),
+                "missing_current": len(scope.targets),
+            }
         write_json_atomic(
             packet / "result.json",
             {
@@ -263,6 +276,11 @@ def acquire_us_technical(
         "asof": as_of.isoformat(),
         "targets": len(scope.targets),
         "batches": len(batch_keys),
+        **(
+            {"missing_current": len(scope.targets) - observed_current}
+            if observed_current < len(scope.targets)
+            else {}
+        ),
     }
 
 
