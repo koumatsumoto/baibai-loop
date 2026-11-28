@@ -44,7 +44,11 @@ from baibai_jobs.integration.us_daily_handoff import (
     receive_us_daily_prices,
 )
 from baibai_jobs.integration.us_daily_native import write_alpaca_sip_day
-from baibai_jobs.integration.us_daily_prices import latest_closed_us_session
+from baibai_jobs.integration.us_daily_plan import plan_current_alpaca_research_prices
+from baibai_jobs.integration.us_daily_prices import (
+    latest_closed_us_session,
+    require_native_sip_scope,
+)
 from baibai_jobs.schedule import us_market_run_origin
 
 _NY = ZoneInfo("America/New_York")
@@ -85,7 +89,8 @@ def _save_previous_prices(
     transport: BaseTransport,
     clock: Callable[[], datetime],
 ) -> dict[str, object]:
-    session = latest_closed_us_session(calendar, cutoff=clock())
+    cutoff = clock()
+    session = latest_closed_us_session(calendar, cutoff=cutoff)
     if session is None:
         return {"status": "no_closed_session"}
     day = session.trading_date
@@ -97,6 +102,22 @@ def _save_previous_prices(
         if saved.day.closed_at != session.close_at:
             raise ValueError("stored SIP session differs from the verified close")
         if not saved.day.unverified:
+            # After rotation, an existing day stays saved; today's master cannot relabel it.
+            if _usable_master(current, session):
+                plan = plan_current_alpaca_research_prices(
+                    current,
+                    today_open=calendar.is_open(cutoff.astimezone(_NY).date()) is True,
+                    price_session=day,
+                    price_close_at=session.close_at,
+                    cutoff=cutoff,
+                    adjustment="raw",
+                    closed_session_pin=True,
+                )
+                if plan is None:
+                    raise ValueError(
+                        "saved SIP session has no eligible targets in its pinned listing"
+                    )
+                require_native_sip_scope(saved.day, plan, closed_at=session.close_at)
             return _receipts("already_saved", saved)
     if not _usable_master(current, session):
         return {"status": "preclose_master_unavailable", "session": day.isoformat()}
