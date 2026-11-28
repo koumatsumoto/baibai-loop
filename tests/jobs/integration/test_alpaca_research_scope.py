@@ -68,6 +68,12 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
     assert current.slice.session == _FRI
     assert current.source == ALPACA_ASSETS_SOURCE
     assert current.received_count == 12
+    persisted = decode_current_listing_master(encode_current_listing_master({"US": current}))["US"]
+    assert persisted.alpaca_inventory is not None
+    assert set(persisted.alpaca_inventory) == set(receipt.assets)
+    assert persisted.alpaca_excluded_assets is not None
+    assert {a.id for a in persisted.alpaca_excluded_assets} == {UUID(int=i) for i in range(7, 13)}
+    assert {row.key for row in current.slice.rows} == {row.key for row in persisted.slice.rows}
     assert current.rakuten is current.nasdaq_directories is None
     assert current.alpaca_assets_sha256 == receipt.body_sha256
     assert inventory.observed_by_exchange == {
@@ -329,3 +335,101 @@ def test_first_inventory_after_close_does_not_prove_earlier_bar_or_guess_calenda
             )
             is None
         )
+
+
+def test_retained_native_identity_does_not_bypass_sip_alias_clock():
+    def snap(*assets, timestamp, previous=None):
+        return prepare_alpaca_research_inventory(
+            _receipt(*assets, received_at=timestamp), previous=previous
+        ).current
+
+    first = snap(_asset(1, "SAME", "ARCA"), timestamp=_RECEIVED)
+    ambiguous = snap(
+        _asset(1, "SAME", "NYSEARCA"),
+        _asset(2, "SAME", "OTC"),
+        timestamp=_RECEIVED + timedelta(days=3),
+        previous=first,
+    )
+    assert ambiguous.alpaca_inventory is not None
+    assert {a.exchange for a in ambiguous.alpaca_inventory} == {"NYSEARCA", "OTC"}
+    assert not ambiguous.slice.rows
+    assert (
+        plan_current_alpaca_research_prices(
+            ambiguous,
+            today_open=True,
+            price_session=_MON,
+            cutoff=ambiguous.received_at + timedelta(hours=5),
+            price_close_at=ambiguous.received_at + timedelta(hours=4),
+            adjustment="raw",
+            closed_session_pin=True,
+        )
+        is None
+    )
+    restored = snap(
+        _asset(1, "SAME", "NYSEARCA"),
+        timestamp=_RECEIVED + timedelta(days=4),
+        previous=ambiguous,
+    )
+    assert restored.slice.rows[0].identity_observed_at == restored.received_at
+    assert restored.slice.rows[0].instrument_id == first.slice.rows[0].instrument_id
+
+
+def test_retained_native_projection_is_complete_or_explicitly_unknown():
+    cur = prepare_alpaca_research_inventory(_receipt(_asset(1, "A"), _asset(2, "B", "OTC"))).current
+    assert cur.alpaca_excluded_assets is not None
+    with pytest.raises(ValueError, match="every received UUID"):
+        replace(cur, alpaca_excluded_assets=())
+    with pytest.raises(ValueError, match="every received UUID"):
+        replace(
+            cur, alpaca_excluded_assets=(replace(cur.alpaca_excluded_assets[0], id=UUID(int=1)),)
+        )
+    with pytest.raises(ValueError, match="SIP projection"):
+        replace(
+            cur, alpaca_excluded_assets=(replace(cur.alpaca_excluded_assets[0], exchange="NYSE"),)
+        )
+    # An existing projection-only wire must remain usable by JP, and never claim full inventory.
+    old = replace(
+        cur,
+        slice=replace(cur.slice, rows=tuple(replace(r, alpaca=None) for r in cur.slice.rows)),
+        alpaca_excluded_assets=None,
+    )
+    payload = encode_current_listing_master({"US": old})
+    assert b"alpaca_excluded_assets" not in payload
+    assert b'"alpaca":' not in payload
+    assert decode_current_listing_master(payload)["US"].alpaca_inventory is None
+
+
+def test_inventory_write_is_bounded_before_put_and_survives_jp_growth(monkeypatch):
+    from tests.jobs.integration.test_listing_master_current import _AT, _DAY, _JP, _refresh, _Store
+
+    from baibai_jobs.integration import listing_master_current as owner
+
+    store = _Store()
+    assert _refresh(store, "JP", (_JP,)) == "updated"
+    source = _receipt(_asset(1, "EL"), _asset(2, "OTC2", "OTC", tradable=False))
+    current = prepare_alpaca_research_inventory(source).current
+    old_bytes = store.values[owner.LISTING_MASTER_CURRENT_KEY].body
+    old_puts = len(store.put_keys)
+    with monkeypatch.context() as m:
+        m.setattr(owner, "LISTING_MASTER_MAX_BYTES", len(old_bytes) + 1)
+        with pytest.raises(ValueError, match="payload size"):
+            owner.apply_listing_market_update(store, "US", lambda _: current)
+    assert len(store.put_keys) == old_puts
+    assert store.values[owner.LISTING_MASTER_CURRENT_KEY].body == old_bytes
+    assert owner.apply_listing_market_update(store, "US", lambda _: current) == "updated"
+    assert (
+        _refresh(
+            store,
+            "JP",
+            (_JP, replace(_JP, key=("XTKS", "12340"))),
+            day=_DAY + timedelta(days=3),
+            received=_AT + timedelta(days=3),
+        )
+        == "updated"
+    )
+    retained = owner.read_current_listing_master(store)
+    assert retained["US"] == current
+    assert retained["US"].alpaca_inventory is not None
+    assert set(retained["US"].alpaca_inventory) == set(source.assets)
+    assert len(retained["JP"].slice.rows) == 2
+    assert set(store.put_keys) == {owner.LISTING_MASTER_CURRENT_KEY}

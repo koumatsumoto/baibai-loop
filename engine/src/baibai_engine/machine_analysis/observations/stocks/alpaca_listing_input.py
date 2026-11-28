@@ -7,10 +7,12 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
-from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
+from baibai_engine.machine_analysis.observations.stocks.alpaca_asset_scope import (
+    classify_alpaca_sip_asset,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
+    AlpacaListingAttributes,
     ListingKey,
     ListingMasterRow,
     ListingSlice,
@@ -21,14 +23,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 
 _NY = ZoneInfo("America/New_York")
-_SUPPORTED_EXCHANGES: dict[str, PrimaryUSVenue] = {
-    "NASDAQ": "XNAS",
-    "NYSE": "XNYS",
-    "AMEX": "XASE",
-    "ARCA": "ARCX",
-    "NYSEARCA": "ARCX",
-    "BATS": "BATS",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,19 +49,15 @@ def prepare_alpaca_research_inventory(
     by_exchange = Counter(row.exchange for row in receipt.assets)
     symbols = Counter(row.symbol for row in receipt.assets)
     excluded: Counter[str] = Counter()
+    unpriced = []
     rows: list[ListingMasterRow] = []
     for asset in receipt.assets:
-        venue = _SUPPORTED_EXCHANGES.get(asset.exchange)
-        if asset.exchange == "OTC":
-            excluded["other_feed"] += 1
-        elif venue is None:
-            excluded["unsupported_venue"] += 1
-        elif not is_alpaca_symbol(asset.symbol):
-            excluded["unmapped_symbol"] += 1
-        elif symbols[asset.symbol] != 1:
-            # A SIP request carries only the symbol, not the exchange or UUID.
-            excluded["ambiguous_symbol"] += 1
+        venue, reason = classify_alpaca_sip_asset(asset, symbol_count=symbols[asset.symbol])
+        if reason is not None:
+            excluded[reason] += 1
+            unpriced.append(asset)
         else:
+            assert venue is not None
             key = (venue, asset.symbol)
             instrument_id = f"us:alpaca:{asset.id}"
             existing = prior.get(key)
@@ -86,6 +76,9 @@ def prepare_alpaca_research_inventory(
                     instrument_id=instrument_id,
                     identity_since=observed_at.astimezone(_NY).date(),
                     identity_observed_at=observed_at,
+                    alpaca=AlpacaListingAttributes(
+                        asset.exchange, asset.tradable, asset.attributes
+                    ),
                 )
             )
     return AlpacaResearchInventory(
@@ -95,6 +88,7 @@ def prepare_alpaca_research_inventory(
             received_at=instant,
             received_count=len(receipt.assets),
             alpaca_assets_sha256=receipt.body_sha256,
+            alpaca_excluded_assets=tuple(sorted(unpriced, key=lambda asset: asset.id)),
         ),
         observed_by_exchange=dict(by_exchange),
         excluded=dict(excluded),

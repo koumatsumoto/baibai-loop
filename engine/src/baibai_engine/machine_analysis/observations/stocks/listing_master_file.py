@@ -3,24 +3,31 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Literal
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, TypeAdapter
 
+from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAsset
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
     US_PRIMARY_VENUES,
     DirectoryFile,
     directory_creation_minute,
 )
+from baibai_engine.machine_analysis.observations.stocks.alpaca_asset_scope import (
+    classify_alpaca_sip_asset,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
     ListingMarket,
+    ListingMasterRow,
     ListingSlice,
 )
 from baibai_engine.machine_analysis.observations.stocks.us_universe import RakutenRestriction
@@ -137,6 +144,19 @@ class CurrentListingMarket:
         None
     )
 
+    # None means an older projection-only pin, not an observed empty exclusion list.
+    alpaca_excluded_assets: Annotated[
+        tuple[AlpacaAsset, ...] | None, Field(exclude_if=lambda value: value is None)
+    ] = None
+
+    @property
+    def alpaca_inventory(self) -> tuple[AlpacaAsset, ...] | None:
+        """Normalized full receipt as a UUID-keyed set, not the original response bytes."""
+        excluded = self.alpaca_excluded_assets
+        if excluded is None:
+            return None
+        return tuple(_native_row(row) for row in self.slice.rows) + excluded
+
     def __post_init__(self) -> None:
         if (
             not self.source.strip()
@@ -163,8 +183,24 @@ class CurrentListingMarket:
                     or row.identity_since != seen.astimezone(RAKUTEN_SCOPE_ZONE).date()
                 ):
                     raise ValueError("Alpaca listing requires an observed identity clock")
-        elif self.alpaca_assets_sha256 is not None:
+            if (assets := self.alpaca_inventory) is not None:
+                if len(assets) != self.received_count or len({a.id for a in assets}) != len(assets):
+                    raise ValueError("Alpaca inventory must account for every received UUID once")
+                symbols = Counter(a.symbol for a in assets)
+                eligible = {row.key for row in self.slice.rows}
+                projected = set()
+                for asset in assets:
+                    mic, _ = classify_alpaca_sip_asset(asset, symbol_count=symbols[asset.symbol])
+                    if mic is not None:
+                        projected.add((mic, asset.symbol))
+                if len(eligible) != len(self.slice.rows) or projected != eligible:
+                    raise ValueError("Alpaca inventory differs from its eligible SIP projection")
+            elif any(row.alpaca is not None for row in self.slice.rows):
+                raise ValueError("partial native Alpaca inventory")
+        elif self.alpaca_assets_sha256 is not None or self.alpaca_excluded_assets is not None:
             raise ValueError("Alpaca receipt requires the Alpaca source")
+        elif any(row.alpaca is not None for row in self.slice.rows):
+            raise ValueError("Alpaca listing attributes require the Alpaca source")
         object.__setattr__(self, "received_at", self.received_at.astimezone(UTC))
         object.__setattr__(
             self,
@@ -176,6 +212,24 @@ class CurrentListingMarket:
                 session=self.slice.session,
             ),
         )
+
+
+def _native_row(row: ListingMasterRow) -> AlpacaAsset:
+    native = row.alpaca
+    if native is None or row.instrument_id is None or row.listing_state != "listed":
+        raise ValueError("missing native Alpaca asset in the SIP projection")
+    asset_id = UUID(row.instrument_id.removeprefix("us:alpaca:"))
+    if row.instrument_id != f"us:alpaca:{asset_id}":
+        raise ValueError("SIP projection requires a canonical Alpaca UUID")
+    return AlpacaAsset(
+        asset_id,
+        row.key[1],
+        native.exchange,
+        row.security_name,
+        "active",
+        native.tradable,
+        native.attributes,
+    )
 
 
 def active_us_listing_ids(current: CurrentListingMarket) -> dict[ListingKey, str]:

@@ -391,6 +391,38 @@ def test_jp_only_master_replacement_keeps_original_us_object_without_vendor_retr
     assert replay is not None
     assert replay.technical.listing_sha256 == sha256(pin).hexdigest()
 
+    # Adding normalized inventory fields to the same receipt is not a new split window.
+    enriched = version_b["US"]
+    assert enriched.alpaca_inventory is not None
+    projection_only = replace(
+        enriched,
+        slice=replace(
+            enriched.slice, rows=tuple(replace(row, alpaca=None) for row in enriched.slice.rows)
+        ),
+        alpaca_excluded_assets=None,
+    )
+    projected = split_acquisition_status(
+        result,
+        session=src.session,
+        raw_sha256=raw.sha256,
+        listing_bytes=encode_current_listing_master({**version_b, "US": projection_only}),
+    )
+    assert projected.status == "covered"
+    # New reader also accepts a previously published projection-only split; do not rewrite it.
+    old_pin = encode_current_listing_master({**version_b, "US": projection_only})
+    old_source, _, _ = _acquire(old_pin, raw, failure="mixed_missing")
+    assert old_source is not None
+    old_store = _Store()
+    assert save_current_us_split(old_store, old_source, raw_day=raw) == "updated"
+    assert (
+        split_acquisition_status(
+            old_store, session=src.session, raw_sha256=raw.sha256, listing_bytes=replacement
+        ).status
+        == "covered"
+    )
+    old_replay = read_current_us_technical(old_store, cutoff=old_source.cutoff_at)
+    assert old_replay is not None
+    assert old_replay.technical.listing_sha256 == sha256(old_pin).hexdigest()
     version_b["US"] = replace(version_b["US"], alpaca_assets_sha256="4" * 64)
     changed_us = split_acquisition_status(
         result,

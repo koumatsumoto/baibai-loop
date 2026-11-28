@@ -18,6 +18,7 @@ from compression import zstd
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
+    CurrentListingMarket,
     decode_current_listing_master,
 )
 from baibai_engine.storage.objects.r2 import (
@@ -79,6 +80,28 @@ class SplitAcquisitionCheck:
     prior_order: tuple[date, datetime] | None = None
 
 
+def _same_split_listing(left: CurrentListingMarket, right: CurrentListingMarket | None) -> bool:
+    if right is None or right.source != ALPACA_ASSETS_SOURCE:
+        return False
+    # A newly enriched inventory can describe the exact same native receipt.
+    # Only original receipt, price identities and their alias clocks affect this window.
+    return (
+        (left.slice.session, left.received_at, left.received_count, left.alpaca_assets_sha256)
+        == (
+            right.slice.session,
+            right.received_at,
+            right.received_count,
+            right.alpaca_assets_sha256,
+        )
+        and len(left.slice.rows) == len(right.slice.rows)
+        and all(
+            (a.key, a.instrument_id, a.listing_state, a.identity_observed_at)
+            == (b.key, b.instrument_id, b.listing_state, b.identity_observed_at)
+            for a, b in zip(left.slice.rows, right.slice.rows, strict=True)
+        )
+    )
+
+
 def split_acquisition_status(
     store: CheckedObjectMetadataReader,
     *,
@@ -113,7 +136,7 @@ def split_acquisition_status(
             requested_us is not None
             and requested_us.source == ALPACA_ASSETS_SOURCE
             and requested_us.slice.session == session
-            and requested_us == prior_us
+            and _same_split_listing(requested_us, prior_us)
         ):
             status = "covered"
     return SplitAcquisitionCheck(

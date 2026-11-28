@@ -34,6 +34,15 @@ class JapanListingAttributes:
 
 
 @dataclass(frozen=True, slots=True)
+class AlpacaListingAttributes:
+    """Native fields not already represented by an eligible listing row."""
+
+    exchange: str
+    tradable: bool
+    attributes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ObservedListing:
     key: ListingKey
     security_name: str
@@ -69,6 +78,10 @@ class ListingMasterRow:
     # A date alone cannot tell whether this observed alias existed by a shortened close.
     identity_observed_at: Annotated[
         datetime | None, Field(exclude_if=lambda value: value is None)
+    ] = None
+
+    alpaca: Annotated[
+        AlpacaListingAttributes | None, Field(exclude_if=lambda value: value is None)
     ] = None
 
 
