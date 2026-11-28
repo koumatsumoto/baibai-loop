@@ -1,4 +1,4 @@
-"""Read a trusted run-private split SIP packet and check US L2 input without writing."""
+"""Check a fixed private split SIP packet and summarize actual US technical discovery."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from datetime import date, datetime
 from hashlib import sha256
@@ -24,6 +25,9 @@ from baibai_engine.data_collection.providers.alpaca import BarsCapture
 from baibai_engine.data_collection.providers.alpaca_http import BARS_BODY_MAX_BYTES
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
+)
+from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
+    evaluate_us_technical_strategy,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import TECHNICAL_CALENDAR_CHUNKS
@@ -209,6 +213,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if result is None:
         print(json.dumps({"status": "unavailable"}))
         return 1
+    discoveries: Counter[str] = Counter(
+        evaluate_us_technical_strategy(
+            model.subject, model=model, price_session=result.price_session
+        ).state
+        for model in result.models
+    )
     print(
         canonical_json(
             {
@@ -216,6 +226,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "listing_session": result.listing_session,
                 "price_session": result.price_session,
                 "models": len(result.models),
+                "technical_discovery": {
+                    state: discoveries[state] for state in ("matched", "not_matched", "unavailable")
+                },
             }
         )
     )

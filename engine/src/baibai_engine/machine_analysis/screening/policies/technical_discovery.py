@@ -151,36 +151,20 @@ def _market_down_resilience(
     )
 
 
-def evaluate_technical_strategy(
-    ticker: str, *, models: tuple[GeneratedModel, ...], metadata: GenerationMetadata
-) -> TechnicalDiscovery:
-    ticker = normalize_ticker(ticker)
-    if any(model.subject != ticker for model in models):
-        raise ValueError("technical discovery requires models for one subject")
-    by_id = {model.model_id: model.payload for model in models}
-    if len(by_id) != len(models):
-        raise ValueError("technical discovery requires unique model IDs")
+def _has_current_price(ta: dict[str, JsonValue], path: dict[str, JsonValue], expected: str) -> bool:
+    return (
+        path.get("current_row_state") == "priced"
+        and path.get("freshness") == "current"
+        and (_number(path.get("current_price")) or 0) > 0
+        and path.get("price_basis") == "price_adjusted_close"
+        and ta.get("price_basis") == "price_adjusted_close"
+        and path.get("latest_observed_price_date") == expected
+    )
 
-    ta, market = by_id.get("technical_analysis", {}), by_id.get("market_context", {})
-    path = _section(ta, "price_path")
-    raw_expected = path.get("expected_price_date")
-    expected = raw_expected if isinstance(raw_expected, str) else None
-    day = _date(expected)
-    if (
-        expected is None
-        or day is None
-        or day > metadata.as_of
-        or _section(market, "master").get("is_common_stock") is not True
-        or path.get("current_row_state") != "priced"
-        or path.get("freshness") != "current"
-        or (_number(path.get("current_price")) or 0) <= 0
-        or path.get("price_basis") != "price_adjusted_close"
-        or ta.get("price_basis") != "price_adjusted_close"
-        or path.get("latest_observed_price_date") != expected
-    ):
-        return TechnicalDiscovery("unavailable", expected, False)
 
-    observations = _section(path, "observations")
+def _own_price_routes(
+    ta: dict[str, JsonValue], observations: dict[str, JsonValue], expected: str
+) -> tuple[bool | None, ...]:
     own_r20 = _section(observations, "R20")
     r20 = _value(own_r20, "value", expected, reason_field="unavailable_reason")
     r1 = _value(_section(observations, "R1"), "value", expected, reason_field="unavailable_reason")
@@ -204,17 +188,74 @@ def evaluate_technical_strategy(
         _value(_section(moving, f"sma_{bars}bar"), "gap_ratio", expected) for bars in (20, 50, 200)
     )
     above200 = _above(sma200)
-    relative = _section(market, "price_path_relative")
-    routes = (
-        _market_outperformance(relative, own_r20, expected),
+    return (
         _all(momentum, _above(r20), _above(g60), _above(sma50), above200),
         _all(momentum, above200, _negative(sma20)),
         _all(_negative(r20), _above(r1)),
-        _turnover_expansion(market, expected),
-        _market_down_resilience(market, relative.get("benchmark_ticker"), expected),
     )
+
+
+def _ready_result(expected: str, routes: tuple[bool | None, ...]) -> TechnicalDiscovery:
     return TechnicalDiscovery(
         "matched" if True in routes else "unavailable" if None in routes else "not_matched",
         expected,
         True,
     )
+
+
+def evaluate_technical_strategy(
+    ticker: str, *, models: tuple[GeneratedModel, ...], metadata: GenerationMetadata
+) -> TechnicalDiscovery:
+    ticker = normalize_ticker(ticker)
+    if any(model.subject != ticker for model in models):
+        raise ValueError("technical discovery requires models for one subject")
+    by_id = {model.model_id: model.payload for model in models}
+    if len(by_id) != len(models):
+        raise ValueError("technical discovery requires unique model IDs")
+
+    ta, market = by_id.get("technical_analysis", {}), by_id.get("market_context", {})
+    path = _section(ta, "price_path")
+    raw_expected = path.get("expected_price_date")
+    expected = raw_expected if isinstance(raw_expected, str) else None
+    day = _date(expected)
+    if (
+        expected is None
+        or day is None
+        or day > metadata.as_of
+        or _section(market, "master").get("is_common_stock") is not True
+        or not _has_current_price(ta, path, expected)
+    ):
+        return TechnicalDiscovery("unavailable", expected, False)
+
+    observations = _section(path, "observations")
+    relative = _section(market, "price_path_relative")
+    routes = (
+        _market_outperformance(relative, _section(observations, "R20"), expected),
+        *_own_price_routes(ta, observations, expected),
+        _turnover_expansion(market, expected),
+        _market_down_resilience(market, relative.get("benchmark_ticker"), expected),
+    )
+    return _ready_result(expected, routes)
+
+
+def evaluate_us_technical_strategy(
+    instrument_id: str, *, model: GeneratedModel | None, price_session: date
+) -> TechnicalDiscovery:
+    """Read the shared own-price routes from a split-adjusted, exactly dated US model."""
+    expected = price_session.isoformat()
+    if model is None:
+        return TechnicalDiscovery("unavailable", expected, False)
+    if model.subject != instrument_id or model.model_id != "technical_analysis":
+        raise ValueError("US technical discovery requires the exact instrument model")
+    ta = model.payload
+    path = _section(ta, "price_path")
+    if (
+        ta.get("market") != "US"
+        or ta.get("price_source") != "alpaca_sip_daily_split"
+        or ta.get("price_unit") != "USD_per_share"
+        or path.get("expected_price_date") != expected
+        or not _has_current_price(ta, path, expected)
+    ):
+        return TechnicalDiscovery("unavailable", expected, False)
+    # Leave Nikkei-relative, yen turnover and market-down routes unevaluated.
+    return _ready_result(expected, _own_price_routes(ta, _section(path, "observations"), expected))

@@ -243,6 +243,7 @@ def test_real_private_acquire_then_offline_check_with_calendar_chunks_and_exact_
     assert json.loads(capsys.readouterr().out) == {
         "listing_session": _MON.isoformat(),
         "models": 3,
+        "technical_discovery": {"matched": 2, "not_matched": 0, "unavailable": 1},
         "price_session": _FRI.isoformat(),
         "status": "admitted",
     }
@@ -288,6 +289,11 @@ def test_current_alpaca_pin_reaches_existing_split_and_offline_l2(run, capsys, a
     assert json.loads(capsys.readouterr().out) == {
         "listing_session": _MON.isoformat(),
         "models": 2 if after_next_close else 1,
+        "technical_discovery": (
+            {"matched": 0, "not_matched": 1, "unavailable": 1}
+            if after_next_close
+            else {"matched": 1, "not_matched": 0, "unavailable": 0}
+        ),
         "price_session": price_session.isoformat(),
         "status": "admitted",
     }
