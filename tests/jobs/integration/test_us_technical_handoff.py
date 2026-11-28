@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from hashlib import sha256
 from itertools import pairwise
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -172,7 +173,15 @@ def run(tmp_path, monkeypatch, capsys):
     directory = tmp_path / "receipt"
 
     def invoke(
-        *, expected=_FRI, command="acquire", pinned=True, pin_bytes=None, cutoff=_CUTOFF, **options
+        *,
+        expected=_FRI,
+        command="acquire",
+        pinned=True,
+        pin_bytes=None,
+        cutoff=_CUTOFF,
+        sample=None,
+        source="alpaca-us-technical",
+        **options,
     ):
         if pin_bytes is not None:
             listing.write_bytes(pin_bytes)
@@ -187,7 +196,7 @@ def run(tmp_path, monkeypatch, capsys):
         args = [
             command,
             "--source",
-            "alpaca-us-technical",
+            source,
             "--directory",
             str(directory),
             "--asof",
@@ -195,6 +204,9 @@ def run(tmp_path, monkeypatch, capsys):
         ]
         if pinned:
             args += ["--current-listing-master", str(listing)]
+        if sample is not None:
+            for selector in (sample,) if isinstance(sample, str) else sample:
+                args += ["--technical-sample", selector]
         if command in {"stage", "download"}:
             args += ["--stage-id", "us-technical-private-test"]
         if command == "export":
@@ -311,6 +323,88 @@ def test_current_alpaca_pin_reaches_existing_split_and_offline_l2(run, capsys, a
         assert new.payload["bar_count"] == 1
         assert new.payload["history_scope_start"] == _MON.isoformat()
         assert new.payload["moving_averages"]["sma_20bar"]["status"] == "insufficient_history"
+
+
+@pytest.mark.parametrize(
+    ("mic", "number", "session", "from_day", "class_counts"),
+    [
+        ("XNAS", 1, _FRI, _DAYS[0], {"matched": 1, "not_matched": 0, "unavailable": 0}),
+        ("XNYS", 3, _MON, _MON, {"matched": 0, "not_matched": 0, "unavailable": 1}),
+    ],
+)
+def test_actual_trial_preserves_full_pin_and_never_admits_as_full(
+    run, capsys, mic, number, session, from_day, class_counts
+):
+    original = _alpaca_research_pin()
+    selector = f"{mic}={UUID(int=number)}"
+    status, output, packet, listing, _, bars, _ = run(
+        pin_bytes=original,
+        cutoff=_CUTOFF if session == _FRI else datetime(2026, 11, 30, 21, 30, tzinfo=UTC),
+        expected=session,
+        sample=selector,
+    )
+    assert status == 0
+    assert json.loads(output.out) == {
+        "source": "alpaca-us-technical",
+        "status": "trial_complete",
+        "asof": session.isoformat(),
+        "targets": 1,
+        "batches": 1,
+    }
+    symbol = "AAPL" if number == 1 else "REUSE"
+    assert bars == [((symbol,), from_day, session, True)]
+    assert listing.read_bytes() == original
+    assert len(decode_current_listing_master(original)["US"].slice.rows) == 2
+    receipt = packet / "result.json"
+    manifest = json.loads(receipt.read_bytes())
+    assert manifest["technical_sample"] == selector
+    assert manifest["listing_master_sha256"] == sha256(original).hexdigest()
+    paths = {path: path.read_bytes() for path in packet.rglob("*") if path.is_file()}
+    args = ["--packet", str(packet), "--current-listing-master", str(listing)]
+    with pytest.raises(ValueError, match="packet fields"):
+        check_packet(packet, listing)
+    assert check(args) == 2
+    assert check([*args, "--technical-sample", f"XASE={UUID(int=number)}"]) == 2
+    assert check([*args, "--technical-sample", selector, "--technical-sample", selector]) == 2
+    capsys.readouterr()
+    assert check([*args, "--technical-sample", selector]) == 0
+    checked = capsys.readouterr()
+    assert json.loads(checked.out) == {
+        "listing_session": _MON.isoformat(),
+        "price_session": session.isoformat(),
+        "status": "trial_admitted",
+        "models": 1,
+        "technical_discovery": class_counts,
+    }
+    assert symbol not in checked.out
+    assert str(UUID(int=number)) not in checked.out
+    assert paths == {path: path.read_bytes() for path in packet.rglob("*") if path.is_file()}
+    # Friday's full usable cohort is already one asset. Dropping the trial flag
+    # still cannot promote the same committed pages into a full admission.
+    del manifest["technical_sample"]
+    receipt.write_text(json.dumps(manifest), encoding="utf8")
+    assert check(args) == 2
+
+
+@pytest.mark.parametrize(
+    ("sample", "source", "code"),
+    [
+        (f"XNYS={UUID(int=1)}", "alpaca-us-technical", 1),
+        (f"XNAS={UUID(int=999)}", "alpaca-us-technical", 1),
+        (f"XNYS={UUID(int=3)}", "alpaca-us-technical", 1),  # First observed after Friday's close.
+        ("XNAS=not-a-uuid", "alpaca-us-technical", 1),
+        ((f"XNAS={UUID(int=1)}",) * 2, "alpaca-us-technical", 1),
+        (f"XNAS={UUID(int=1)}", "alpaca-us-daily", 1),
+    ],
+)
+def test_trial_rejects_wrong_scope_or_source_before_any_bars(run, sample, source, code):
+    status, _, packet, listing, _, bars, _ = run(
+        pin_bytes=_alpaca_research_pin(), sample=sample, source=source
+    )
+    assert status == code
+    assert not bars
+    assert not packet.exists()
+    assert listing.read_bytes() == _alpaca_research_pin()
 
 
 def test_new_scope_after_the_verified_short_close_never_fetches_older_prices(run):

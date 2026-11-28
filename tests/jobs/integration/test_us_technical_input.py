@@ -138,6 +138,7 @@ def _capture(
     asof="-",
     clock=_CUTOFF,
     omit_terminal=False,
+    request_id="synthetic-admitted-split-panel",
 ):
     query = DailyBarsQuery(symbols, days[0], days[-1], asof, adjustment, feed)
     # The same owner checks a real two-page continuation with DST-correct timestamps.
@@ -172,7 +173,7 @@ def _capture(
             body["next_page_token"] = None
         return BarsResponse(200, clock, json.dumps(body).encode())
 
-    return capture_daily_bars(query, request_id="synthetic-admitted-split-panel", transport=fetch)
+    return capture_daily_bars(query, request_id=request_id, transport=fetch)
 
 
 def _admit(
@@ -284,6 +285,12 @@ def test_scope_mismatch_duplicate_or_unattempted_target_never_appear_complete():
     assert _admit((_capture(), _capture())) is None
     assert _admit(listing=_listing(second=True)) is None
     assert _admit((_capture(symbols=("BRK.A",)),)) is None
+
+
+def test_trial_receipt_does_not_admit_even_if_the_normal_scope_was_one_asset():
+    assert _admit((_capture(),)) is not None
+    receipt = _capture(request_id="us-technical-trial-" + "a" * 64 + "-1")
+    assert _admit((receipt,)) is None
 
 
 def test_same_label_and_date_with_a_different_valid_pin_does_not_attach_old_prices():

@@ -9,6 +9,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from datetime import date, datetime
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
@@ -23,6 +24,7 @@ from tools.experiments.us_research_report import (
 
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
 from baibai_engine.data_collection.providers.alpaca_http import BARS_BODY_MAX_BYTES
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
 )
@@ -30,7 +32,12 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
     evaluate_us_technical_strategy,
 )
 from baibai_engine.primitives.json import canonical_json
-from baibai_jobs.integration.us_daily_plan import TECHNICAL_CALENDAR_CHUNKS
+from baibai_jobs.integration.us_daily_plan import (
+    TECHNICAL_CALENDAR_CHUNKS,
+    USTechnicalSampleKey,
+    parse_technical_sample,
+    technical_sample_text,
+)
 from baibai_jobs.integration.us_technical_handoff import (
     SOURCE,
     TECHNICAL_PAGE_LIMIT,
@@ -38,7 +45,9 @@ from baibai_jobs.integration.us_technical_handoff import (
 )
 from baibai_jobs.integration.us_technical_input import (
     USTechnicalInput,
+    USTechnicalTrial,
     admit_us_technical_input,
+    admit_us_technical_trial,
 )
 
 _RESULT_MAX_BYTES = 1024**2
@@ -88,6 +97,7 @@ def _captures(
     listing_sha: str,
     as_of: date,
     cutoff: datetime,
+    sample: USTechnicalSampleKey | None,
 ) -> Iterator[BarsCapture]:
     for ordinal, digest in enumerate(digests, 1):
         batch = f"batch-{ordinal:03d}"
@@ -103,7 +113,9 @@ def _captures(
             raise ValueError("invalid technical capture fields")
         if (
             spec["request_id"]
-            != technical_request_id(attempt, listing_sha=listing_sha, as_of=as_of, ordinal=ordinal)
+            != technical_request_id(
+                attempt, listing_sha=listing_sha, as_of=as_of, ordinal=ordinal, sample=sample
+            )
             or not isinstance(symbols := spec["symbols"], list)
             or not isinstance(pages := spec["pages"], list)
         ):
@@ -131,11 +143,12 @@ def _captures(
         yield capture
 
 
-def check_packet(directory: Path, listing: Path) -> USTechnicalInput | None:
-    """Only accept one attempt's committed proofs, never an operator-supplied replacement SHA."""
+def _check_packet(
+    directory: Path, listing: Path, *, sample: USTechnicalSampleKey | None
+) -> USTechnicalInput | USTechnicalTrial | None:
     directory = directory.resolve()
     report = _decode(_member(directory, "result.json", _RESULT_MAX_BYTES))
-    if not isinstance(report, dict) or set(report) != {
+    fields = {
         "source",
         "attempt_id",
         "listing_master_sha256",
@@ -143,8 +156,13 @@ def check_packet(directory: Path, listing: Path) -> USTechnicalInput | None:
         "cutoff_at",
         "calendars",
         "batches",
-    }:
+    }
+    if sample is not None:
+        fields.add("technical_sample")
+    if not isinstance(report, dict) or set(report) != fields:
         raise ValueError("invalid technical packet fields")
+    if sample is not None and report["technical_sample"] != technical_sample_text(sample):
+        raise ValueError("technical trial does not match the requested asset")
     if report["source"] != SOURCE:
         raise ValueError("not a split technical packet")
     attempt_text, date_text = report["attempt_id"], report["asof"]
@@ -169,7 +187,12 @@ def check_packet(directory: Path, listing: Path) -> USTechnicalInput | None:
         )
         for index, digest in enumerate(calendar_shas, 1)
     )
-    result = admit_us_technical_input(
+    admit = (
+        admit_us_technical_input
+        if sample is None
+        else partial(admit_us_technical_trial, sample=sample)
+    )
+    result = admit(
         listing_bytes=listing_bytes,
         captured_listing_sha256=listing_sha,
         calendars=calendars,
@@ -180,6 +203,7 @@ def check_packet(directory: Path, listing: Path) -> USTechnicalInput | None:
             listing_sha=listing_sha,
             as_of=as_of,
             cutoff=cutoff,
+            sample=sample,
         ),
         cutoff=cutoff,
     )
@@ -188,17 +212,28 @@ def check_packet(directory: Path, listing: Path) -> USTechnicalInput | None:
     return result
 
 
+def check_packet(directory: Path, listing: Path) -> USTechnicalInput | None:
+    """Only accept a full-scope attempt's committed proofs."""
+    result = _check_packet(directory, listing, sample=None)
+    assert result is None or isinstance(result, USTechnicalInput)
+    return result
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packet", type=Path, required=True)
     parser.add_argument("--current-listing-master", type=Path, required=True)
+    parser.add_argument(
+        "--technical-sample", metavar="MIC=UUID", action="append", help="replay a matching trial"
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        result = check_packet(args.packet, args.current_listing_master)
+        sample = parse_technical_sample(args.technical_sample)
+        result = _check_packet(args.packet, args.current_listing_master, sample=sample)
     except (
         OSError,
         ValueError,
@@ -211,21 +246,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("US technical receipt packet invalid", file=sys.stderr)
         return 2
     if result is None:
-        print(json.dumps({"status": "unavailable"}))
+        print(json.dumps({"status": "unavailable" if sample is None else "trial_unavailable"}))
         return 1
+    models: tuple[GeneratedModel, ...]
+    if isinstance(result, USTechnicalTrial):
+        status, models = "trial_admitted", (result.model,)
+    else:
+        status, models = "admitted", result.models
     discoveries: Counter[str] = Counter(
         evaluate_us_technical_strategy(
             model.subject, model=model, price_session=result.price_session
         ).state
-        for model in result.models
+        for model in models
     )
     print(
         canonical_json(
             {
-                "status": "admitted",
+                "status": status,
                 "listing_session": result.listing_session,
                 "price_session": result.price_session,
-                "models": len(result.models),
+                "models": len(models),
                 "technical_discovery": {
                     state: discoveries[state] for state in ("matched", "not_matched", "unavailable")
                 },

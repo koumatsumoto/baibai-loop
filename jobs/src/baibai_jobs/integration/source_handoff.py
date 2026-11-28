@@ -457,6 +457,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--asof", type=date.fromisoformat)
     parser.add_argument("--stage-id")
     parser.add_argument("--current-listing-master", type=Path)
+    parser.add_argument(
+        "--technical-sample",
+        metavar="MIC=UUID",
+        action="append",
+        help="private one-asset Alpaca split trial only",
+    )
     return parser
 
 
@@ -464,6 +470,11 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     directory = args.directory
     try:
+        if args.technical_sample is not None and (args.command, args.source) != (
+            "acquire",
+            "alpaca-us-technical",
+        ):
+            raise ValueError("--technical-sample requires alpaca-us-technical acquire")
         if args.source == "alpaca-us-assets":
             if args.command != "acquire":
                 raise ValueError("Alpaca Assets is a private local acquire-only handoff")
@@ -482,21 +493,30 @@ def main(argv: list[str] | None = None) -> int:
                     "US price handoff requires acquire and a pinned current listing master"
                 )
             if args.source == "alpaca-us-daily":
-                from baibai_jobs.integration.us_daily_handoff import (
-                    acquire_us_daily_from_env as acquire_alpaca,
+                from baibai_jobs.integration.us_daily_handoff import acquire_us_daily_from_env
+
+                us_report = acquire_us_daily_from_env(
+                    listing_master=args.current_listing_master,
+                    directory=directory,
+                    expected_session=args.asof,
                 )
+                expected_status = "complete"
             else:
+                from baibai_jobs.integration.us_daily_plan import parse_technical_sample
                 from baibai_jobs.integration.us_technical_handoff import (
-                    acquire_us_technical_from_env as acquire_alpaca,
+                    acquire_us_technical_from_env,
                 )
 
-            us_report = acquire_alpaca(
-                listing_master=args.current_listing_master,
-                directory=directory,
-                expected_session=args.asof,
-            )
+                sample = parse_technical_sample(args.technical_sample)
+                us_report = acquire_us_technical_from_env(
+                    listing_master=args.current_listing_master,
+                    directory=directory,
+                    expected_session=args.asof,
+                    sample=sample,
+                )
+                expected_status = "complete" if sample is None else "trial_complete"
             print(json.dumps(us_report, sort_keys=True))
-            return int(us_report["status"] != "complete")
+            return int(us_report["status"] != expected_status)
         if args.source in NATIVE_JQUANTS_MARKET_SOURCES and args.command != "acquire":
             raise ValueError("J-Quants sources publish directly to native L1")
         if args.source == "tradingview" and args.command != "download":

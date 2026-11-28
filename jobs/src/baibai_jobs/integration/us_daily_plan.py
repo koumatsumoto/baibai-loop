@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Literal
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.alpaca_calendar import (
@@ -14,6 +15,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
     USRegularSession,
 )
+from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.machine_analysis.observations.prices.price_observation import (
     PriceCalendar,
     price_calendar,
@@ -37,8 +39,33 @@ from baibai_engine.machine_analysis.observations.stocks.us_universe import (
 
 TECHNICAL_WINDOW_SESSIONS = 253
 TECHNICAL_CALENDAR_CHUNKS = 16
+TECHNICAL_TRIAL_REQUEST_PREFIX = "us-technical-trial-"
 _NY = ZoneInfo("America/New_York")
 _ONE_DAY = timedelta(days=1)
+
+type USTechnicalSampleKey = tuple[str, UUID]
+
+
+def parse_technical_sample(values: list[str] | None) -> USTechnicalSampleKey | None:
+    if values is None:
+        return None
+    if len(values) != 1:
+        raise ValueError("choose exactly one technical sample")
+    (value,) = values
+    mic, _, raw_id = value.partition("=")
+    message = "technical sample requires MIC=canonical Alpaca UUID"
+    try:
+        asset_id = UUID(raw_id)
+    except ValueError as error:
+        raise ValueError(message) from error
+    if mic not in US_PRIMARY_VENUES or str(asset_id) != raw_id:
+        raise ValueError(message)
+    return mic, asset_id
+
+
+def technical_sample_text(sample: USTechnicalSampleKey) -> str:
+    mic, asset_id = sample
+    return f"{mic}={asset_id}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +261,7 @@ def plan_us_technical_scope(
     calendars: Iterable[AlpacaCalendarReading],
     *,
     cutoff: datetime,
+    sample: USTechnicalSampleKey | None = None,
 ) -> USTechnicalScope | None:
     """Share the same qualified current universe and continuity floor across both ends."""
     if cutoff.utcoffset() is None:
@@ -252,9 +280,21 @@ def plan_us_technical_scope(
     )
     if plan is None:
         return None
+    targets = plan.targets
+    if sample is not None:
+        if current.source != ALPACA_ASSETS_SOURCE:
+            return None
+        mic, asset_id = sample
+        targets = tuple(
+            target
+            for target in targets
+            if target.listing_key[0] == mic and target.instrument_id == f"us:alpaca:{asset_id}"
+        )
+        if len(targets) != 1:
+            return None
     native = {row.key: row for row in current.slice.rows}
     first: dict[str, int] = {}
-    for target in plan.targets:
+    for target in targets:
         row = native[target.listing_key]
         # The earliest usable bar belongs to the exact current key, not just
         # this ticker. A first observation after a short close starts later.
@@ -273,7 +313,7 @@ def plan_us_technical_scope(
     return USTechnicalScope(
         plan.listing_session,
         calendar,
-        plan.targets,
+        targets,
         first,
         max(start_clock, current.received_at, *broker_clocks),
     )

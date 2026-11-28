@@ -29,7 +29,11 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     decode_current_listing_master,
 )
 from baibai_engine.primitives.json import canonical_json
-from baibai_jobs.integration.us_daily_plan import plan_us_technical_scope
+from baibai_jobs.integration.us_daily_plan import (
+    TECHNICAL_TRIAL_REQUEST_PREFIX,
+    USTechnicalSampleKey,
+    plan_us_technical_scope,
+)
 
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
 
@@ -41,6 +45,13 @@ class USTechnicalInput:
     models: tuple[GeneratedModel, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class USTechnicalTrial:
+    listing_session: date
+    price_session: date
+    model: GeneratedModel
+
+
 def _fixed_panel(
     captures: Iterable[BarsCapture],
     *,
@@ -48,6 +59,7 @@ def _fixed_panel(
     first: Mapping[str, int],
     not_before: datetime,
     cutoff: datetime,
+    trial: bool,
 ) -> dict[str, list[PriceBar]] | None:
     by_day = {day: index for index, day in enumerate(days)}
     bars: dict[str, list[PriceBar]] = {symbol: [] for symbol in first}
@@ -56,7 +68,8 @@ def _fixed_panel(
         query = capture.query
         lo = by_day.get(query.start)
         if (
-            query.feed != "sip"
+            capture.request_id.startswith(TECHNICAL_TRIAL_REQUEST_PREFIX) != trial
+            or query.feed != "sip"
             or query.adjustment != "split"
             or query.symbol_asof != "-"
             or lo is None
@@ -82,7 +95,7 @@ def _fixed_panel(
     return bars
 
 
-def admit_us_technical_input(
+def _admit_models(
     *,
     listing_bytes: bytes,
     captured_listing_sha256: str,
@@ -90,14 +103,14 @@ def admit_us_technical_input(
     captures: Iterable[BarsCapture],
     cutoff: datetime,
     last_admitted_session: date | None = None,
+    sample: USTechnicalSampleKey | None = None,
 ) -> USTechnicalInput | None:
-    """Use trusted same-run capture metadata; do not interpret the one-day raw L3 packet."""
     if cutoff.utcoffset() is None:
         raise ValueError("US technical cutoff requires a timezone")
     if sha256(listing_bytes).hexdigest() != captured_listing_sha256:
         return None
     current = decode_current_listing_master(listing_bytes).get("US")
-    scope = plan_us_technical_scope(current, calendars, cutoff=cutoff)
+    scope = plan_us_technical_scope(current, calendars, cutoff=cutoff, sample=sample)
     if scope is None:
         return None
     session = scope.calendar.as_of
@@ -109,6 +122,7 @@ def admit_us_technical_input(
         first=scope.first,
         not_before=scope.not_before,
         cutoff=cutoff,
+        trial=sample is not None,
     )
     if bars is None:
         return None
@@ -126,6 +140,50 @@ def admit_us_technical_input(
             for target in scope.targets
         ),
     )
+
+
+def admit_us_technical_input(
+    *,
+    listing_bytes: bytes,
+    captured_listing_sha256: str,
+    calendars: Iterable[AlpacaCalendarReading],
+    captures: Iterable[BarsCapture],
+    cutoff: datetime,
+    last_admitted_session: date | None = None,
+) -> USTechnicalInput | None:
+    """Use fixed full-scope split captures, not a trial or the one-day raw L3 packet."""
+    return _admit_models(
+        listing_bytes=listing_bytes,
+        captured_listing_sha256=captured_listing_sha256,
+        calendars=calendars,
+        captures=captures,
+        cutoff=cutoff,
+        last_admitted_session=last_admitted_session,
+    )
+
+
+def admit_us_technical_trial(
+    *,
+    listing_bytes: bytes,
+    captured_listing_sha256: str,
+    calendars: Iterable[AlpacaCalendarReading],
+    captures: Iterable[BarsCapture],
+    cutoff: datetime,
+    sample: USTechnicalSampleKey,
+) -> USTechnicalTrial | None:
+    """Make a diagnostic model without admitting a sample to the full-input path."""
+    result = _admit_models(
+        listing_bytes=listing_bytes,
+        captured_listing_sha256=captured_listing_sha256,
+        calendars=calendars,
+        captures=captures,
+        cutoff=cutoff,
+        sample=sample,
+    )
+    if result is None:
+        return None
+    (model,) = result.models
+    return USTechnicalTrial(result.listing_session, result.price_session, model)
 
 
 def _technical_model(

@@ -47,10 +47,13 @@ from baibai_jobs.integration.us_daily_handoff import (
 )
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_CALENDAR_CHUNKS,
+    TECHNICAL_TRIAL_REQUEST_PREFIX,
     TECHNICAL_WINDOW_SESSIONS,
+    USTechnicalSampleKey,
     USTechnicalScope,
     has_us_price_scope,
     plan_us_technical_scope,
+    technical_sample_text,
 )
 
 SOURCE = "alpaca-us-technical"
@@ -64,10 +67,22 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def technical_request_id(attempt_id: UUID, *, listing_sha: str, as_of: date, ordinal: int) -> str:
-    """Bind captures to their frozen master and intended NY session before acquisition."""
-    scope = canonical_json([SOURCE, str(attempt_id), listing_sha, as_of]).encode()
-    return f"us-technical-{sha256(scope).hexdigest()}-{ordinal}"
+def technical_request_id(
+    attempt_id: UUID,
+    *,
+    listing_sha: str,
+    as_of: date,
+    ordinal: int,
+    sample: USTechnicalSampleKey | None = None,
+) -> str:
+    """Bind captures to their frozen master, intended NY session and trial when selected."""
+    scope = [SOURCE, str(attempt_id), listing_sha, as_of]
+    prefix = "us-technical-"
+    if sample is not None:
+        scope.append(technical_sample_text(sample))
+        prefix = TECHNICAL_TRIAL_REQUEST_PREFIX
+    digest = sha256(canonical_json(scope).encode()).hexdigest()
+    return f"{prefix}{digest}-{ordinal}"
 
 
 def _read_calendar_windows(
@@ -163,6 +178,7 @@ def acquire_us_technical(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
+    sample: USTechnicalSampleKey | None = None,
 ) -> dict[str, object]:
     if directory.exists(follow_symlinks=False):
         raise FileExistsError("US technical handoff requires a new private directory")
@@ -180,7 +196,7 @@ def acquire_us_technical(
     if not received:
         return {"source": SOURCE, "status": "calendar_unavailable"}
     calendars = tuple(reading for reading, _ in received)
-    scope = plan_us_technical_scope(current, calendars, cutoff=clock())
+    scope = plan_us_technical_scope(current, calendars, cutoff=clock(), sample=sample)
     if scope is None:
         return {"source": SOURCE, "status": "scope_unavailable"}
     as_of = scope.calendar.as_of
@@ -208,7 +224,7 @@ def acquire_us_technical(
                 packet / f"batch-{index:03d}",
                 batch,
                 request_id=technical_request_id(
-                    attempt, listing_sha=listing_sha, as_of=as_of, ordinal=index
+                    attempt, listing_sha=listing_sha, as_of=as_of, ordinal=index, sample=sample
                 ),
                 no_earlier_than=scope.not_before,
                 credentials=credentials,
@@ -219,7 +235,7 @@ def acquire_us_technical(
                 return {"source": SOURCE, "status": "incomplete", "asof": as_of.isoformat()}
             batch_keys.append(result)
         cutoff = clock()
-        if plan_us_technical_scope(current, calendars, cutoff=cutoff) != scope:
+        if plan_us_technical_scope(current, calendars, cutoff=cutoff, sample=sample) != scope:
             return {"source": SOURCE, "status": "session_changed"}
         write_json_atomic(
             packet / "result.json",
@@ -231,6 +247,11 @@ def acquire_us_technical(
                 "cutoff_at": cutoff.isoformat(),
                 "calendars": calendar_keys,
                 "batches": batch_keys,
+                **(
+                    {"technical_sample": technical_sample_text(sample)}
+                    if sample is not None
+                    else {}
+                ),
             },
         )
         if directory.exists(follow_symlinks=False):
@@ -238,7 +259,7 @@ def acquire_us_technical(
         packet.rename(directory)
     return {
         "source": SOURCE,
-        "status": "complete",
+        "status": "complete" if sample is None else "trial_complete",
         "asof": as_of.isoformat(),
         "targets": len(scope.targets),
         "batches": len(batch_keys),
@@ -246,7 +267,11 @@ def acquire_us_technical(
 
 
 def acquire_us_technical_from_env(
-    *, listing_master: Path, directory: Path, expected_session: date | None
+    *,
+    listing_master: Path,
+    directory: Path,
+    expected_session: date | None,
+    sample: USTechnicalSampleKey | None = None,
 ) -> dict[str, object]:
     credentials = alpaca_paper_credentials_from_env()
     with HTTPTransport(trust_env=False, retries=0) as transport:
@@ -257,4 +282,5 @@ def acquire_us_technical_from_env(
             credentials=credentials,
             transport=transport,
             clock=_now,
+            sample=sample,
         )
