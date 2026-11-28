@@ -7,11 +7,11 @@ import json
 import os
 from collections.abc import Callable
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from httpx2 import BaseTransport, HTTPTransport
+from httpx2 import BaseTransport, HTTPTransport, Request, Response
 
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
@@ -25,18 +25,23 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
     SavedAlpacaSIPDay,
     read_alpaca_sip_day,
 )
+from baibai_engine.data_collection.transport.http import (
+    AcquisitionDeadlineExceeded,
+    wait_for_read_retry,
+)
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
+    decode_current_listing_master,
 )
 from baibai_engine.storage.objects.r2 import Boto3R2Store, R2OperationStopped
 from baibai_jobs.integration.listing_master_current import (
     ListingMasterStore,
     apply_listing_market_update,
-    read_current_listing_master,
+    read_current_listing_master_bytes,
 )
 from baibai_jobs.integration.us_daily_handoff import (
     alpaca_paper_credentials_from_env,
@@ -49,6 +54,8 @@ from baibai_jobs.integration.us_daily_prices import (
     latest_closed_us_session,
     require_native_sip_scope,
 )
+from baibai_jobs.integration.us_split_current import save_current_us_split, split_acquisition_status
+from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.schedule import us_market_run_origin
 
 _NY = ZoneInfo("America/New_York")
@@ -88,15 +95,15 @@ def _save_previous_prices(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
-) -> dict[str, object]:
+) -> tuple[dict[str, object], SavedAlpacaSIPDay | None]:
     cutoff = clock()
     session = latest_closed_us_session(calendar, cutoff=cutoff)
     if session is None:
-        return {"status": "no_closed_session"}
+        return {"status": "no_closed_session"}, None
     day = session.trading_date
     # Scheduling delay must not retarget a previous-session run to the next close.
     if session.close_at > origin:
-        return {"status": "run_late", "session": day.isoformat()}
+        return {"status": "run_late", "session": day.isoformat()}, None
     saved = read_alpaca_sip_day(store, session=day)
     if saved is not None:
         if saved.day.closed_at != session.close_at:
@@ -118,9 +125,9 @@ def _save_previous_prices(
                         "saved SIP session has no eligible targets in its pinned listing"
                     )
                 require_native_sip_scope(saved.day, plan, closed_at=session.close_at)
-            return _receipts("already_saved", saved)
+            return _receipts("already_saved", saved), saved
     if not _usable_master(current, session):
-        return {"status": "preclose_master_unavailable", "session": day.isoformat()}
+        return {"status": "preclose_master_unavailable", "session": day.isoformat()}, None
     received = receive_us_daily_prices(
         current,
         calendar=calendar,
@@ -132,7 +139,7 @@ def _save_previous_prices(
         previous_day=saved.day if saved is not None else None,
     )
     if received is None:
-        return {"status": "prices_unavailable", "session": day.isoformat()}
+        return {"status": "prices_unavailable", "session": day.isoformat()}, None
     http_errors = sorted(
         {
             capture.pages[-1].response.status_code
@@ -148,7 +155,7 @@ def _save_previous_prices(
     )
     if http_errors:
         result["http_errors"] = http_errors
-    return result
+    return result, stored
 
 
 def _refresh_current_master(
@@ -186,6 +193,76 @@ def _refresh_current_master(
     return {"status": status, "session": day, "received_assets": len(receipt.assets)}
 
 
+def _refresh_split_starter(
+    store: ListingMasterStore,
+    *,
+    pin: bytes | None,
+    previous: CurrentListingMarket | None,
+    raw: SavedAlpacaSIPDay | None,
+    master_stopped: bool,
+    run_created_at: datetime,
+    credentials: AlpacaCredentials,
+    transport: BaseTransport,
+    clock: Callable[[], datetime],
+) -> str:
+    # An ordinary failure refreshing today's roster does not invalidate yesterday's source.
+    if master_stopped:
+        return "unavailable:R2OperationStopped"
+    if raw is None or raw.day.unverified or not raw.day.bars:
+        return "raw_unavailable"
+    day = raw.day
+    if (
+        pin is None
+        or previous is None
+        or previous.source != ALPACA_ASSETS_SOURCE
+        or previous.slice.session != day.session
+        or previous.received_at >= day.closed_at
+    ):
+        return "preclose_master_unavailable"
+    # Stop starting optional I/O at the cutoff, leaving room before the workflow's
+    # 90-minute timeout. This does not cancel an in-flight request.
+    cutoff = min(clock() + timedelta(minutes=15), run_created_at + timedelta(minutes=80))
+
+    def checked_clock() -> datetime:
+        now = clock()
+        if now >= cutoff:
+            raise AcquisitionDeadlineExceeded("US split warmup budget exhausted")
+        return now
+
+    def wait(seconds: float) -> None:
+        if checked_clock() + timedelta(seconds=seconds) >= cutoff:
+            raise AcquisitionDeadlineExceeded("US split warmup retry exceeds its budget")
+        wait_for_read_retry(seconds)
+
+    class CheckedTransport(BaseTransport):
+        def handle_request(self, request: Request) -> Response:
+            # The native receipt clock also runs after the response. Check starts separately.
+            checked_clock()
+            return transport.handle_request(request)
+
+    checked_clock()
+    disposition = split_acquisition_status(
+        store, session=day.session, raw_sha256=raw.sha256, listing_bytes=pin
+    )
+    if disposition.status != "acquire":
+        return disposition.status
+    source = acquire_us_split_starter(
+        listing_bytes=pin,
+        raw_day=raw,
+        credentials=credentials,
+        transport=CheckedTransport(),
+        clock=checked_clock,
+        wait=wait,
+    )
+    if source is None:
+        return "source_unavailable"
+    checked_clock()
+    saved = save_current_us_split(
+        store, source, raw_day=raw, preflight=disposition, before_write=lambda: clock() < cutoff
+    )
+    return "budget_exhausted" if saved == "cutoff" else saved
+
+
 def run_us_market_daily(
     store: ListingMasterStore,
     *,
@@ -211,9 +288,11 @@ def run_us_market_daily(
     ):
         denied = {"http_status": wire.response.status_code} if wire is not None else {}
         return 1, {"status": "calendar_unavailable", "reason": calendar.problem, **denied}
-    previous = read_current_listing_master(store).get("US")
+    pin = read_current_listing_master_bytes(store)
+    previous = decode_current_listing_master(pin).get("US") if pin is not None else None
+    raw = None
     try:
-        prices = _save_previous_prices(
+        prices, raw = _save_previous_prices(
             store,
             previous,
             calendar,
@@ -226,6 +305,7 @@ def run_us_market_daily(
         prices = {"status": "failed", "reason": type(error).__name__}
     # The current session still needs a pre-close master for the next run, even
     # when the earlier price collection failed. Do not publish prices from this refresh.
+    master_stopped = False
     try:
         master = _refresh_current_master(
             store,
@@ -238,10 +318,31 @@ def run_us_market_daily(
         )
     except (Exception, R2OperationStopped) as error:
         master = {"status": "failed", "reason": type(error).__name__}
+        master_stopped = isinstance(error, R2OperationStopped)
     complete = prices["status"] in ("saved", "already_saved", "no_closed_session") and master[
         "status"
     ] in ("market_closed", "already_current", "updated", "unchanged")
-    return int(not complete), {"sip_prices": prices, "listing_master": master}
+    try:
+        split = _refresh_split_starter(
+            store,
+            pin=pin,
+            previous=previous,
+            raw=raw,
+            master_stopped=master_stopped,
+            run_created_at=run_created_at,
+            credentials=credentials,
+            transport=transport,
+            clock=clock,
+        )
+    except AcquisitionDeadlineExceeded:
+        split = "budget_exhausted"
+    except (Exception, R2OperationStopped) as error:
+        split = "unavailable:" + type(error).__name__
+    return int(not complete), {
+        "sip_prices": prices,
+        "listing_master": master,
+        "split_technical": split,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

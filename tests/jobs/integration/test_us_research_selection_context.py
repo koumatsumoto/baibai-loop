@@ -1,0 +1,256 @@
+"""Offline Research CLI acceptance: a US technical candidate is not an authored report."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from uuid import UUID
+
+import pytest
+from tests.helpers.model_generation import publish_machine_generation
+from tests.jobs.integration.test_us_technical_handoff import _CLOSE, _CUTOFF, _preclose_test_roster
+from tests.jobs.integration.test_us_technical_handoff import run as run
+from tools.experiments.us_technical_check import check_packet
+
+from baibai_engine.cli.investment_judgment import main
+from baibai_engine.machine_analysis.generation.contracts import (
+    GenerationMetadata,
+    GenerationSubject,
+    InputSnapshot,
+    ModelGenerationStream,
+)
+from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
+from baibai_engine.machine_analysis.screening import selection_store
+from baibai_engine.machine_analysis.screening.contracts import (
+    ScreeningSelection,
+    USDiscoverySelection,
+    USSelectionRow,
+    USTechnicalPolicy,
+    us_technical_publication_id,
+)
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
+from baibai_engine.machine_analysis.screening.selection_query import read_case_publication
+from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
+from baibai_engine.storage.sqlite.snapshot import create_snapshot
+
+_PUBLISHED = _CUTOFF + timedelta(seconds=1)
+_GEN = "us-full-technical"
+_US = us_technical_publication_id(_GEN)
+
+
+@pytest.fixture
+def mixed(run, tmp_path, monkeypatch):
+    status, _, packet, listing, *_ = run(
+        pin_bytes=_preclose_test_roster(_CLOSE - timedelta(minutes=5)),
+        cutoff=_CUTOFF,
+        closed_session_pin=True,
+        failure="mixed_missing",
+    )
+    assert status == 0
+    replay = check_packet(packet, listing, closed_session_pin=True)
+    assert replay is not None
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _PUBLISHED.astimezone(tz)
+
+    monkeypatch.setattr(selection_store, "datetime", Clock)
+    runs = tmp_path / "writer.sqlite"
+    publish_machine_generation(runs, release_id="jp-intake", release_sha256="a" * 64)
+    rows = tuple(
+        USSelectionRow(
+            instrument_id=r.target.instrument_id,
+            primary_mic=r.target.listing_key[0],
+            symbol=r.target.listing_key[1],
+            technical_state=r.technical.state,
+            price_ready=r.technical.price_ready,
+            missing_current=r.missing_current,
+        )
+        for r in replay.rows
+    )
+    _publish(runs, _GEN, replay.price_session, rows, replay.models)
+    restored = tmp_path / "restored.sqlite"
+    create_snapshot(runs, restored, compact=True)
+    return restored, replay
+
+
+def _publish(runs, generation, price_session, rows, models):
+    subjects = tuple(r.instrument_id for r in rows)
+    header = GenerationMetadata(
+        schema_version=2,
+        generation_id=generation,
+        market="US",
+        as_of=price_session,
+        evaluation_time=_CUTOFF,
+        inputs={
+            "split": InputSnapshot(kind="sqlite_snapshot", reference="fixture", sha256="c" * 64)
+        },
+        subject_plan={
+            k: GenerationSubject(scope="stock", model_ids=("technical_analysis",)) for k in subjects
+        },
+    )
+    ModelGenerationStore(runs).publish_stream(ModelGenerationStream(header, subjects, iter(models)))
+    ScreeningSelectionStore(runs).publish(
+        us_technical_publication_id(generation),
+        ScreeningSelection(generation, subjects, USDiscoverySelection(USTechnicalPolicy(), rows)),
+    )
+
+
+def _run(db, *args, cutoff=_PUBLISHED):
+    return main(
+        [
+            "selection-context",
+            "--request",
+            "Review observed candidates",
+            "--scope",
+            "discover_new",
+            "--known-at",
+            cutoff.isoformat(),
+            "--runs-path",
+            str(db),
+            "--db",
+            str(db.parent / "no-app.sqlite"),
+            *args,
+        ],
+        now=_PUBLISHED,
+    )
+
+
+def test_mixed_cli_us_reads_exact_split_and_default_is_still_jp(mixed, capsys):
+    db, replay = mixed
+    capsys.readouterr()
+    before = sha256(db.read_bytes()).digest()
+    assert _run(db, "--market", "US") == 0
+    obj = json.loads(capsys.readouterr().out)
+    case = read_case_publication(path=db, selection_id=_US, known_at=_PUBLISHED, market="US")
+    assert case is not None
+    assert obj["selection_sha256"] == case[1]
+    assert (obj["generation_id"], obj["screening_selection_id"], obj["published_at"]) == (
+        _GEN,
+        _US,
+        _PUBLISHED.isoformat(),
+    )
+    assert obj["price_session"] == replay.price_session.isoformat()
+    assert obj["purpose"] == "technical_discovery_only"
+    assert obj["universe_count"] == len(replay.rows)
+    assert obj["matched_count"] == 1
+    assert obj["missing_current_count"] == 2
+    assert obj["next_page"] is None
+    assert obj["page"] == 0
+    (candidate,) = obj["candidates"]
+    (expected,) = replay.candidate_targets()
+    assert candidate["instrument_id"] == expected.instrument_id == f"us:alpaca:{UUID(int=1)}"
+    assert (candidate["primary_mic"], candidate["symbol"]) == expected.listing_key
+    assert candidate["technical_model"] == replay.models[0].model_dump(mode="json")
+    assert _run(db, "--market", "US", "--screening-selection-id", _US, "--generation-id", _GEN) == 0
+    assert json.loads(capsys.readouterr().out) == obj
+    assert _run(db) == 0
+    jp = json.loads(capsys.readouterr().out)
+    assert jp["generation_id"] == "models-jp-intake"
+    assert _run(db, "--market", "JP") == 0
+    assert json.loads(capsys.readouterr().out) == jp
+    assert sha256(db.read_bytes()).digest() == before
+    assert not (db.parent / "no-app.sqlite").exists()
+
+
+def test_us_missing_or_mismatched_is_not_ready(mixed, capsys):
+    db, _ = mixed
+    capsys.readouterr()
+    assert _run(db, "--market", "US", cutoff=_PUBLISHED - timedelta(microseconds=1)) == 3
+    assert json.loads(capsys.readouterr().out)["status"] == "inputs_required"
+    for flags in (
+        (
+            "--market",
+            "US",
+            "--screening-selection-id",
+            discovery_publication_id("models-jp-intake"),
+        ),
+        ("--screening-selection-id", _US),
+        ("--market", "US", "--generation-id", _GEN),
+        ("--market", "US", "--screening-selection-id", _US, "--generation-id", "models-jp-intake"),
+        ("--market", "US", "--screening-page", "1"),
+        ("--market", "US", "--screening-selection-id", _US, "--screening-page", "1"),
+        ("--market", "US", "--compare-ticker", "1234"),
+        ("--market", "US", "--discovery-question", "reported_assets"),
+        ("--market", "US", "--scope", "review_positions"),
+    ):
+        assert _run(db, *flags) == 3, flags
+        assert json.loads(capsys.readouterr().out)["status"] == "invalid_source", flags
+
+
+def test_us_no_runs_uses_new_york_session_day_not_tokyo(tmp_path, capsys):
+    db = tmp_path / "none.sqlite"
+    cutoff = datetime(2026, 11, 29, 1, tzinfo=UTC)
+    assert _run(db, "--market", "US", cutoff=cutoff) == 3
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "inputs_required"
+    assert result["research_as_of"] == "2026-11-28"
+    assert _run(db, "--market", "US", "--research-asof", "2026-11-29", cutoff=cutoff) == 3
+    assert not db.exists()
+
+
+def test_finite_stable_pages_and_empty_result_are_not_proposals(mixed, capsys, tmp_path):
+    _, replay = mixed
+    capsys.readouterr()
+    path = tmp_path / "pages.sqlite"
+    gen = "us-pages"
+    rows, models = [], []
+    for n in range(1, 26):
+        instrument = f"us:alpaca:{UUID(int=n)}"
+        symbol = "SH" + chr(64 + n)
+        mic = "ARCX" if n == 25 else "XNAS"
+        rows.append(
+            USSelectionRow(
+                instrument_id=instrument,
+                symbol=symbol,
+                primary_mic=mic,
+                technical_state="matched",
+                price_ready=True,
+                missing_current=False,
+            )
+        )
+        fixture = replay.models[0]
+        models.append(
+            fixture.model_copy(
+                update={
+                    "subject": instrument,
+                    "payload": {**fixture.payload, "primary_mic": mic, "ticker": symbol},
+                }
+            )
+        )
+    _publish(path, gen, replay.price_session, tuple(rows), models)
+    opts = ("--market", "US", "--screening-selection-id", us_technical_publication_id(gen))
+    assert _run(path, *opts) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert first["next_page"] == 1
+    assert len(first["candidates"]) == 24
+    assert _run(path, *opts, "--screening-page", "1") == 0
+    last = json.loads(capsys.readouterr().out)
+    assert (last["next_page"], last["selection_sha256"]) == (None, first["selection_sha256"])
+    assert [r["instrument_id"] for r in first["candidates"] + last["candidates"]] == [
+        r.instrument_id for r in rows
+    ]
+    assert last["candidates"][0]["primary_mic"] == "ARCX"
+    assert last["purpose"] == "technical_discovery_only"
+    empty_gen = "us-no-matches"
+    missing = rows[0].model_copy(
+        update={"technical_state": "unavailable", "price_ready": False, "missing_current": True}
+    )
+    _publish(path, empty_gen, replay.price_session, (missing,), ())
+    assert (
+        _run(
+            path,
+            "--market",
+            "US",
+            "--screening-selection-id",
+            us_technical_publication_id(empty_gen),
+        )
+        == 0
+    )
+    empty = json.loads(capsys.readouterr().out)
+    assert (
+        empty["matched_count"],
+        empty["missing_current_count"],
+        empty["candidates"],
+        empty["next_page"],
+    ) == (0, 1, [], None)

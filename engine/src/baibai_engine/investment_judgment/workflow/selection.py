@@ -32,7 +32,9 @@ from baibai_engine.investment_judgment.workflow.selection_policy import (
 )
 from baibai_engine.machine_analysis.generation.contracts import ModelInputSlice, research_subjects
 from baibai_engine.machine_analysis.screening.contracts import (
+    JPScreeningResult,
     ScreeningSelection,
+    USDiscoverySelection,
 )
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.stocks import normalize_ticker
@@ -204,6 +206,11 @@ class GeneratedResearchInputs(_Contract):
 
     @model_validator(mode="after")
     def fixed_policy(self) -> Self:
+        if self.generation.market != "JP" or (
+            self.screening_selection is not None
+            and isinstance(self.screening_selection.result, USDiscoverySelection)
+        ):
+            raise ValueError("Japanese research inputs require a JP generation and selection")
         present = (
             self.screening_selection_id is not None,
             self.screening_selection is not None,
@@ -348,6 +355,7 @@ class PopulationGroup:
 class CaseScreening(ScreeningSelection):
     """resultの明細は有限行のみ。全体の明細はsource_sha256が指す発行物に属する。"""
 
+    result: JPScreeningResult
     source_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] = field(kw_only=True)
     population_groups: tuple[PopulationGroup, ...] = field(kw_only=True)
     legacy_candidate_count: Annotated[int | None, Field(ge=0, exclude_if=lambda v: v is None)] = (

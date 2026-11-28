@@ -137,6 +137,12 @@ def build_parser() -> argparse.ArgumentParser:
     context_parser.add_argument(
         "--scope", required=True, choices=("discover_new", "specified_stocks", "review_positions")
     )
+    context_parser.add_argument(
+        "--market",
+        choices=("JP", "US"),
+        default="JP",
+        help="market of the saved selection (default JP); US supports technical discovery",
+    )
     context_parser.add_argument("--ticker", action="append", default=[])
     context_parser.add_argument(
         "--compare-ticker",
@@ -312,6 +318,8 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     try:
         match args.command:
             case "selection-context":
+                if args.market == "US" and (args.scope != "discover_new" or args.ticker):
+                    raise ValueError("US selection-context supports discover_new without --ticker")
                 try:
                     request = ResearchRequest(
                         text=args.request, scope=args.scope, requested_tickers=tuple(args.ticker)
@@ -330,6 +338,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     path_id, variant, group, raw = args.price_coordinate_min
                     minimum = PriceCoordinateMinimum(path_id, variant, group, float(raw))
                 payload = load_generated_selection_context(
+                    market=args.market,
                     request=request,
                     research_as_of=args.research_asof,
                     generation_id=args.generation_id,

@@ -68,20 +68,15 @@ def receive_us_daily_calendar(
     )
 
 
-def receive_us_daily_prices(
-    current: CurrentListingMarket | None,
+def paced_sip_bar_reader(
     *,
-    calendar: AlpacaCalendarReading,
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
-    attempt_id: UUID,
-    expected_session: date | None = None,
-    previous_day: AlpacaSIPDay | None = None,
     wait: Callable[[float], None] = wait_for_read_retry,
     monotonic_clock: Callable[[], float] = monotonic,
-) -> USDailyPriceCollection | None:
-    """Collect the closed session from its pinned Alpaca scope, with no storage writes."""
+) -> tuple[Callable[[str], BarsResponse], Callable[[BarsCapture], bool]]:
+    """Share one start-rate and Retry-After budget across a unit of native SIP reads."""
     not_before: float | None = None
     last_wire: AlpacaHTTPReceipt | None = None
     transient_error = False
@@ -132,6 +127,30 @@ def receive_us_daily_prices(
             not_before = max(not_before or now, now + delay)
         return True
 
+    return read_bar_page, wait_and_retry
+
+
+def receive_us_daily_prices(
+    current: CurrentListingMarket | None,
+    *,
+    calendar: AlpacaCalendarReading,
+    credentials: AlpacaCredentials,
+    transport: BaseTransport,
+    clock: Callable[[], datetime],
+    attempt_id: UUID,
+    expected_session: date | None = None,
+    previous_day: AlpacaSIPDay | None = None,
+    wait: Callable[[float], None] = wait_for_read_retry,
+    monotonic_clock: Callable[[], float] = monotonic,
+) -> USDailyPriceCollection | None:
+    """Collect the closed session from its pinned Alpaca scope, with no storage writes."""
+    read_bar_page, wait_and_retry = paced_sip_bar_reader(
+        credentials=credentials,
+        transport=transport,
+        clock=clock,
+        wait=wait,
+        monotonic_clock=monotonic_clock,
+    )
     return collect_current_us_daily_prices(
         current,
         calendar,

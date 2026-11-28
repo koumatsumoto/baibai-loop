@@ -170,12 +170,13 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     real = generation_query.read_research_model_inputs_from_connection
     captured = []
 
-    def limited(connection, generation_id, *, targets: tuple):
+    def limited(connection, generation_id, *, targets: tuple, market="JP"):
+        assert market == "JP"
         assert generation_id == gen.generation_id
         assert connection.in_transaction
         assert connection.execute("PRAGMA database_list").fetchone()[2] == str(runs)
         captured.append(targets)
-        return real(connection, generation_id, targets=targets)
+        return real(connection, generation_id, targets=targets, market=market)
 
     monkeypatch.setattr(generation_query, "read_research_model_inputs_from_connection", limited)
     base = [

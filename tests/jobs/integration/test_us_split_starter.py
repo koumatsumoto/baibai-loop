@@ -1,0 +1,227 @@
+"""Current daily uses bounded vendor split history, never native raw closes as adjusted."""
+
+from dataclasses import replace
+from datetime import timedelta
+from hashlib import sha256
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
+
+import pytest
+from httpx2 import MockTransport
+from tests.jobs.integration.test_alpaca_research_scope import _CLOSE
+from tests.jobs.integration.test_listing_master_current import _Store
+from tests.jobs.integration.test_us_technical_handoff import (
+    _AUTH,
+    _body,
+    _preclose_test_roster,
+    _provider,
+)
+from tests.jobs.integration.test_us_technical_input import (
+    _CUTOFF,
+    _DAYS,
+    _FRI,
+    _calendars,
+)
+
+from baibai_engine.data_collection.providers.alpaca import BarsResponse
+from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    decode_current_listing_master,
+)
+from baibai_jobs.integration.us_daily_native import write_alpaca_sip_day
+from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
+from baibai_jobs.integration.us_split_starter import (
+    acquire_us_split_starter,
+    admit_us_split_starter,
+    replay_us_split_starter,
+)
+from baibai_jobs.integration.us_technical_input import admit_us_technical_input
+
+
+def _raw(pin):
+    import json
+
+    def read(url):
+        opts = parse_qs(urlsplit(url).query)
+        assert opts["adjustment"] == ["raw"]
+        assert opts["start"] == opts["end"] == [_FRI.isoformat()]
+        row = dict(t=f"{_FRI}T05:00:00Z", o=20, h=20, l=20, c=20, v=10)
+        rows = {s: [row] for s in opts["symbols"][0].split(",")}
+        return BarsResponse(
+            200,
+            _CLOSE + timedelta(minutes=10),
+            json.dumps(dict(bars=rows, next_page_token=None)).encode(),
+        )
+
+    listing = decode_current_listing_master(pin)["US"]
+    after = _CLOSE + timedelta(minutes=10)
+    capture = collect_current_us_daily_prices(
+        listing,
+        _calendars(start=_FRI, end=_FRI, cutoff=after)[0],
+        attempt_id=UUID(int=1),
+        clock=lambda: after,
+        transport=read,
+        expected_price_session=_FRI,
+        closed_session_pin=True,
+    )
+    assert capture is not None
+    saved = write_alpaca_sip_day(_Store(), capture)
+    assert saved is not None
+    return saved
+
+
+def _acquire(pin, raw, *, failure=None, clock=lambda: _CUTOFF):
+    requests = []
+    calendar = []
+    transport = _provider(calendar, requests, [], failure=failure)
+    with transport:
+        source = acquire_us_split_starter(
+            listing_bytes=pin,
+            raw_day=raw,
+            credentials=AlpacaCredentials(*_AUTH),
+            transport=transport,
+            clock=clock,
+        )
+    return source, calendar, requests
+
+
+@pytest.fixture
+def capture():
+    pin = _preclose_test_roster(_CLOSE - timedelta(minutes=5))
+    raw = _raw(pin)
+    source, calendars, requests = _acquire(pin, raw, failure="mixed_missing")
+    assert source is not None
+    return pin, raw, source, calendars, requests
+
+
+def test_bounded_history_keeps_preclose_identity_and_long_windows_unavailable(capture):
+    pin, raw, source, calendars, requests = capture
+    assert len(calendars) == 12
+    assert requests == [(("AAPL", "BRK.B", "EXT"), _DAYS[-21], _FRI, True)]
+    assert source.raw_sha256 == raw.sha256
+    assert source.listing_bytes == pin
+    admitted = admit_us_split_starter(source, raw_day=raw)
+    assert admitted is not None
+    assert admitted.listing_sha256 == sha256(pin).hexdigest()
+    assert len(admitted.rows) == 3
+    assert {target.listing_key[1] for target in admitted.missing_current} == {
+        "BRK.B",
+        "EXT",
+    }
+    (model,) = admitted.models
+    assert model.payload["ticker"] == "AAPL"
+    assert model.payload["bar_count"] == 21
+    assert model.payload["max_split_history_sessions"] == 21
+    assert model.payload["history_scope_start"] == _DAYS[-21].isoformat()
+    assert model.payload["earlier_current_key_history"] == "outside_window"
+    assert model.payload["price_path"]["observations"]["G60"]["window_return"] is None
+    assert model.payload["moving_averages"]["sma_200bar"]["gap_ratio"] is None
+    assert source == _acquire(pin, raw, failure="mixed_missing")[0]
+    assert (
+        admit_us_technical_input(
+            listing_bytes=pin,
+            captured_listing_sha256=sha256(pin).hexdigest(),
+            calendars=[r for r, _ in source.calendars],
+            captures=source.captures,
+            cutoff=source.cutoff_at,
+            closed_session_pin=True,
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("failure", ["bars_denied", "calendar_denied", "missing_terminal"])
+def test_unverified_pages_cannot_become_observed_absences(capture, failure):
+    pin, raw, _, _, _ = capture
+    assert _acquire(pin, raw, failure=failure)[0] is None
+
+
+def test_replay_checks_native_bytes_scope_and_late_pin(capture):
+    _pin, raw, src, _, _ = capture
+    r, w = src.calendars[0]
+    c = src.captures[0]
+    assert (
+        admit_us_split_starter(
+            replace(
+                src,
+                calendars=(
+                    (r, replace(w, response=replace(w.response, body=b"[]"))),
+                    *src.calendars[1:],
+                ),
+            ),
+            raw_day=raw,
+        )
+        is None
+    )
+    assert admit_us_split_starter(replace(src, raw_sha256="0" * 64), raw_day=raw) is None
+    assert (
+        admit_us_split_starter(
+            replace(src, captures=(replace(c, query=replace(c.query, adjustment="raw")),)),
+            raw_day=raw,
+        )
+        is None
+    )
+    assert (
+        admit_us_split_starter(replace(src, cutoff_at=_CLOSE - timedelta(minutes=1)), raw_day=raw)
+        is None
+    )
+    assert _acquire(_preclose_test_roster(_CLOSE), raw)[0] is None
+    fake_bar = raw.day.bars[0].model_copy(update={"mic": "XASE"})
+    fake = raw.model_copy(
+        update={"day": raw.day.model_copy(update={"bars": (fake_bar, *raw.day.bars[1:])})}
+    )
+    assert admit_us_split_starter(src, raw_day=fake) is None
+
+
+def test_next_owner_replays_one_producer_verified_receipt_without_raw_price_or_store_lookup(
+    capture,
+):
+    _, raw, src, _, _ = capture
+    raw_scope = dict(
+        raw_scope_sha256=raw.day.scope_sha256,
+        raw_closed_at=raw.day.closed_at,
+        raw_expected=raw.day.expected,
+    )
+    technical = admit_us_split_starter(src, raw_day=raw)
+    assert technical is not None
+    assert replay_us_split_starter(src, **raw_scope) == technical
+    for k, v in (
+        ("raw_scope_sha256", "f" * 64),
+        ("raw_expected", raw.day.expected + 1),
+        ("raw_closed_at", raw.day.closed_at + timedelta(minutes=1)),
+    ):
+        assert replay_us_split_starter(src, **{**raw_scope, k: v}) is None
+    assert replay_us_split_starter(replace(src, raw_sha256="f" * 64), **raw_scope) is None
+
+
+def test_retry_uses_new_capture_id_and_only_accepts_the_one_paced_replay(capture):
+    pin, raw, baseline, _, _ = capture
+    good = _provider([], [], [], failure="mixed_missing")
+    attempts = []
+    pauses = []
+
+    def get(request):
+        if urlsplit(str(request.url)).path == "/v2/stocks/bars":
+            attempts.append(str(request.url))
+            if len(attempts) == 1:
+                return _body(request, {}, status=429)
+        return good.handle_request(request)
+
+    with good, MockTransport(get) as transport:
+        source = acquire_us_split_starter(
+            listing_bytes=pin,
+            raw_day=raw,
+            credentials=AlpacaCredentials(*_AUTH),
+            transport=transport,
+            clock=lambda: _CUTOFF,
+            wait=pauses.append,
+            monotonic_clock=lambda: 0.0,
+        )
+    assert source is not None
+    assert source.captures[0].request_id == baseline.captures[0].request_id + "-retry"
+    assert all(p.request_id == source.captures[0].request_id for p in source.captures[0].pages)
+    assert len(attempts) == 2
+    assert pauses == [60.0]
+    assert admit_us_split_starter(source, raw_day=raw) is not None
+    forged = replace(source.captures[0], request_id=source.captures[0].request_id + "-retry")
+    assert admit_us_split_starter(replace(source, captures=(forged,)), raw_day=raw) is None

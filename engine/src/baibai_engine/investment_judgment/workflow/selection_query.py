@@ -29,7 +29,7 @@ from baibai_engine.investment_judgment.workflow.selection import (
     validate_japanese_research_codes,
 )
 from baibai_engine.investment_judgment.workflow.selection_policy import research_capacity
-from baibai_engine.machine_analysis.generation.contracts import ModelInputSlice
+from baibai_engine.machine_analysis.generation.contracts import GenerationMarket, ModelInputSlice
 from baibai_engine.machine_analysis.screening.contracts import ScreeningResult
 from baibai_engine.machine_analysis.screening.policies.economic_paths import EconomicPathSelection
 from baibai_engine.machine_analysis.screening.policies.technical_financial import (
@@ -55,6 +55,7 @@ def load_generated_selection_context(
     known_at: datetime,
     runs_path: Path,
     db_path: Path | None,
+    market: GenerationMarket = "JP",
     comparison_tickers: tuple[str, ...] = (),
     screening_page: int = 0,
     discovery_question: str | None = None,
@@ -74,6 +75,28 @@ def load_generated_selection_context(
         raise ValueError("input cutoff must have a timezone")
     if screening_page < 0:
         raise ValueError("screening page must be nonnegative")
+    if market == "US":
+        from baibai_engine.investment_judgment.workflow.us_selection_context import (
+            read_us_discovery_context,
+        )
+
+        if (
+            request.scope != "discover_new"
+            or request.requested_tickers
+            or comparison_tickers
+            or discovery_question is not None
+            or price_coordinate_min is not None
+            or reported_pbr_max is not None
+        ):
+            raise ValueError("US selection-context supports only unfiltered technical discovery")
+        return read_us_discovery_context(
+            path=runs_path,
+            as_of=research_as_of,
+            known_at=known_at,
+            generation_id=generation_id,
+            selection_id=screening_selection_id,
+            page=screening_page,
+        )
     comparison_tickers = tuple(normalize_ticker(ticker) for ticker in comparison_tickers)
     validate_japanese_research_codes((*request.requested_tickers, *comparison_tickers))
     as_of = research_as_of or known_at.astimezone(JST).date()

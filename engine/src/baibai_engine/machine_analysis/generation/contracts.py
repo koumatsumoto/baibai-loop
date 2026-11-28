@@ -20,6 +20,7 @@ from pydantic import (
 
 from baibai_engine.primitives.json import canonical_json
 
+type GenerationMarket = Literal["JP", "US"]
 type Identifier = Annotated[str, Field(min_length=1)]
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
@@ -97,6 +98,8 @@ class GenerationMetadata(BaseModel):
 
     schema_version: Literal[1, 2] = 1
     generation_id: Identifier
+    # A US generation is explicit. Existing JP headers keep their original bytes.
+    market: GenerationMarket = Field(default="JP", exclude_if=lambda market: market == "JP")
     as_of: date
     evaluation_time: AwareDatetime
     inputs: dict[Identifier, InputSnapshot] = Field(min_length=1)
@@ -111,6 +114,8 @@ class GenerationMetadata(BaseModel):
     def versioned_scope(self) -> Self:
         if (self.schema_version == 1) != (self.subject_plan is None):
             raise ValueError("generation V1 has no subject plan; V2 requires its fixed plan")
+        if self.market == "US" and self.schema_version != 2:
+            raise ValueError("US generation requires a fixed subject plan")
         return self
 
 

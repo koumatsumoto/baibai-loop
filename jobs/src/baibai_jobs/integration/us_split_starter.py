@@ -1,0 +1,313 @@
+"""Short vendor-split source for the current US daily: no price writes or experimental tools."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
+from datetime import date, datetime
+from hashlib import sha256
+from itertools import zip_longest
+from time import monotonic
+from uuid import UUID
+
+from httpx2 import BaseTransport
+
+from baibai_engine.data_collection.providers.alpaca import (
+    BarsCapture,
+    capture_daily_bars,
+)
+from baibai_engine.data_collection.providers.alpaca_calendar import (
+    AlpacaCalendarReading,
+    AlpacaCalendarResponse,
+    read_paper_us_calendar,
+)
+from baibai_engine.data_collection.providers.alpaca_http import (
+    AlpacaCredentials,
+    AlpacaHTTPReceipt,
+)
+from baibai_engine.data_collection.providers.alpaca_sip_native import (
+    AlpacaSIPDay,
+    SavedAlpacaSIPDay,
+)
+from baibai_engine.data_collection.transport.http import wait_for_read_retry
+from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import AlpacaSIPDailyBatch
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
+    CurrentListingMarket,
+    decode_current_listing_master,
+)
+from baibai_engine.primitives.json import canonical_json
+from baibai_jobs.integration.us_daily_handoff import paced_sip_bar_reader
+from baibai_jobs.integration.us_daily_plan import (
+    USTechnicalScope,
+    plan_current_alpaca_research_prices,
+    plan_us_technical_scope,
+    starter_history_first,
+)
+from baibai_jobs.integration.us_daily_prices import native_sip_scope, require_native_sip_scope
+from baibai_jobs.integration.us_technical_handoff import (
+    _batches,
+    _read_calendar_windows,
+    technical_request_id,
+)
+from baibai_jobs.integration.us_technical_input import USTechnicalInput, _admit_models
+
+type CalendarWires = tuple[tuple[AlpacaCalendarReading, AlpacaHTTPReceipt], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class USSplitStarterSource:
+    listing_bytes: bytes
+    raw_sha256: str
+    session: date
+    cutoff_at: datetime
+    calendars: CalendarWires
+    captures: tuple[BarsCapture, ...]
+
+
+def _bound_scope(
+    current: CurrentListingMarket | None,
+    readings: tuple[AlpacaCalendarReading, ...],
+    cutoff: datetime,
+    *,
+    session: date,
+    closed_at: datetime,
+    expected: int,
+    scope_sha256: str,
+    day: AlpacaSIPDay | None,
+) -> USTechnicalScope | None:
+    if current is None or current.source != ALPACA_ASSETS_SOURCE:
+        return None
+    scope = plan_us_technical_scope(current, readings, cutoff=cutoff, closed_session_pin=True)
+    if scope is None or scope.calendar.as_of != session or scope.closed_at != closed_at:
+        return None
+    # today_open is not used for the previous closed-session pin.
+    plan = plan_current_alpaca_research_prices(
+        current,
+        today_open=False,
+        price_session=session,
+        cutoff=cutoff,
+        adjustment="raw",
+        price_close_at=scope.closed_at,
+        closed_session_pin=True,
+    )
+    if plan is None:
+        return None
+    if day is not None:
+        if day.unverified or not day.bars or any(bar.received_at > cutoff for bar in day.bars):
+            return None
+        try:
+            require_native_sip_scope(day, plan, closed_at=scope.closed_at)
+        except ValueError:
+            return None
+    else:
+        # Already verified by the native producer; L2 checks only that those
+        # facts describe the exact same list/close. This is not an L3 quote.
+        if expected != len(plan.targets) or native_sip_scope(plan)[1] != scope_sha256:
+            return None
+    return scope
+
+
+def _requests(
+    scope: USTechnicalScope, listing_sha: str, raw_sha: str, windows: CalendarWires
+) -> Iterator[tuple[AlpacaSIPDailyBatch, str]]:
+    # Two attempts with different received calendars cannot exchange pages.
+    seed = canonical_json(
+        [
+            "alpaca-sip-split-starter-v1",
+            listing_sha,
+            raw_sha,
+            [
+                [
+                    wire.url,
+                    wire.response.received_at,
+                    sha256(wire.response.body).hexdigest(),
+                ]
+                for _, wire in windows
+            ],
+        ]
+    )
+    attempt = UUID(bytes=sha256(seed.encode()).digest()[:16])
+    limited = replace(scope, first=starter_history_first(scope))
+    for index, batch in enumerate(_batches(limited), 1):
+        yield (
+            batch,
+            technical_request_id(
+                attempt,
+                listing_sha=listing_sha,
+                as_of=scope.calendar.as_of,
+                ordinal=index,
+                closed_session_pin=True,
+            ),
+        )
+
+
+def acquire_us_split_starter(
+    *,
+    listing_bytes: bytes,
+    raw_day: SavedAlpacaSIPDay,
+    credentials: AlpacaCredentials,
+    transport: BaseTransport,
+    clock: Callable[[], datetime],
+    wait: Callable[[float], None] = wait_for_read_retry,
+    monotonic_clock: Callable[[], float] = monotonic,
+) -> USSplitStarterSource | None:
+    """Use native Paper calendar and explicitly split SIP pages; no full-year price backfill."""
+    current = decode_current_listing_master(listing_bytes).get("US")
+    if (
+        current is None
+        or current.source != ALPACA_ASSETS_SOURCE
+        or not raw_day.day.bars
+        or raw_day.day.unverified
+    ):
+        return None
+    now = clock()
+    if now.utcoffset() is None:
+        raise ValueError("US split starter needs a timezone-aware clock")
+    windows = _read_calendar_windows(
+        now=now, credentials=credentials, transport=transport, clock=clock
+    )
+    if not windows:
+        return None
+    readings = tuple(reading for reading, _ in windows)
+    day = raw_day.day
+    scope = _bound_scope(
+        current,
+        readings,
+        clock(),
+        session=day.session,
+        closed_at=day.closed_at,
+        expected=day.expected,
+        scope_sha256=day.scope_sha256,
+        day=day,
+    )
+    if scope is None:
+        return None
+
+    read, should_retry = paced_sip_bar_reader(
+        credentials=credentials,
+        transport=transport,
+        clock=clock,
+        wait=wait,
+        monotonic_clock=monotonic_clock,
+    )
+    captures = []
+    for batch, request_id in _requests(
+        scope, sha256(listing_bytes).hexdigest(), raw_day.sha256, windows
+    ):
+        captured = capture_daily_bars(batch.query, request_id=request_id, transport=read)
+        if not captured.complete and should_retry(captured):
+            captured = capture_daily_bars(
+                batch.query, request_id=request_id + "-retry", transport=read
+            )
+        if not captured.complete:
+            return None
+        captures.append(captured)
+    cutoff = clock()
+    if plan_us_technical_scope(current, readings, cutoff=cutoff, closed_session_pin=True) != scope:
+        return None
+    return USSplitStarterSource(
+        listing_bytes,
+        raw_day.sha256,
+        raw_day.day.session,
+        cutoff,
+        windows,
+        tuple(captures),
+    )
+
+
+def admit_us_split_starter(
+    source: USSplitStarterSource, *, raw_day: SavedAlpacaSIPDay
+) -> USTechnicalInput | None:
+    """Producer: compare native read-back and full actual asset membership before publishing."""
+    day = raw_day.day
+    if source.raw_sha256 != raw_day.sha256 or source.session != day.session:
+        return None
+    return _admit_starter(
+        source,
+        raw_scope_sha256=day.scope_sha256,
+        raw_closed_at=day.closed_at,
+        raw_expected=day.expected,
+        day=day,
+    )
+
+
+def replay_us_split_starter(
+    source: USSplitStarterSource,
+    *,
+    raw_scope_sha256: str,
+    raw_closed_at: datetime,
+    raw_expected: int,
+) -> USTechnicalInput | None:
+    """L2: consume one complete, producer-verified body; no native-price or latest-master GET."""
+    return _admit_starter(
+        source,
+        raw_scope_sha256=raw_scope_sha256,
+        raw_closed_at=raw_closed_at,
+        raw_expected=raw_expected,
+        day=None,
+    )
+
+
+def _admit_starter(
+    source: USSplitStarterSource,
+    *,
+    raw_scope_sha256: str,
+    raw_closed_at: datetime,
+    raw_expected: int,
+    day: AlpacaSIPDay | None,
+) -> USTechnicalInput | None:
+    if not source.calendars:
+        return None
+    readings = []
+    for reading, wire in source.calendars:
+        response = wire.response
+        native = AlpacaCalendarResponse(
+            wire.url,
+            response.status_code,
+            response.received_at,
+            response.body,
+            response.status_code == 200,
+        )
+
+        def replay_wire(_: str, receipt: AlpacaCalendarResponse = native) -> AlpacaCalendarResponse:
+            return receipt
+
+        replay = read_paper_us_calendar(reading.start, reading.end, get_authorized=replay_wire)
+        if replay.problem is not None or reading != replay:
+            return None
+        readings.append(replay)
+    pin = source.listing_bytes
+    scope = _bound_scope(
+        decode_current_listing_master(pin).get("US"),
+        tuple(readings),
+        source.cutoff_at,
+        session=source.session,
+        closed_at=raw_closed_at,
+        expected=raw_expected,
+        scope_sha256=raw_scope_sha256,
+        day=day,
+    )
+    if scope is None:
+        return None
+    listing_sha = sha256(pin).hexdigest()
+    expected = _requests(scope, listing_sha, source.raw_sha256, source.calendars)
+    if any(
+        request is None
+        or capture is None
+        or capture.query != request[0].query
+        or capture.request_id not in (request[1], request[1] + "-retry")
+        for request, capture in zip_longest(expected, source.captures)
+    ):
+        return None
+    result = _admit_models(
+        listing_bytes=pin,
+        captured_listing_sha256=listing_sha,
+        calendars=readings,
+        captures=source.captures,
+        cutoff=source.cutoff_at,
+        closed_session_pin=True,
+        starter=True,
+    )
+    assert result is None or isinstance(result, USTechnicalInput)
+    return result
