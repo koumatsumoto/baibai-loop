@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
+from itertools import chain
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -96,6 +97,7 @@ from baibai_engine.investment_judgment.workflow.workspace import (
     promote,
     resume_selected_workspace,
 )
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationSubject
 from baibai_engine.machine_analysis.generation.inputs import read_and_generate_models
 from baibai_engine.machine_analysis.generation.query import stream_generation_subjects
 from baibai_engine.machine_analysis.generation.runners.external_assessment import (
@@ -178,7 +180,7 @@ def _retain_shared_articles(path, *, at=START, revision="original"):
     from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
     # Raw bodies are entirely synthetic. The same ordinary retention, native
-    # projection and semantic extraction owners used by generation consume them.
+    # projection and semantic extraction owners consume them for the archived test fixture.
     policy = BOJ.replace("2026年9月18日", "2026年10月14日").replace("9月24日", "10月15日")
     survey = PHARMA
     if revision != "original":
@@ -256,30 +258,64 @@ def _discover_second(generation, *, runs, app, request, monkeypatch):
     return publication_id, chosen["ticker"]
 
 
-def _bind_historical_article_inputs(monkeypatch, snapshot, release):
-    """Build the old persisted shape without reopening article inputs in routine generation."""
-    from baibai_engine.machine_analysis.generation.assembly import generate_models
+def _with_historical_article_outputs(generation, snapshot, release):
+    """Seed archived rows for read/review tests, not the current daily writer."""
     from baibai_engine.machine_analysis.generation.runners.trend_inputs import (
         DEFAULT_INDUSTRIES,
         read_trend_inputs,
     )
+    from baibai_engine.machine_analysis.models.industry_trends.calculations import (
+        REVISION as INDUSTRY_REVISION,
+    )
+    from baibai_engine.machine_analysis.models.industry_trends.calculations import (
+        calculate_industry_trends,
+    )
+    from baibai_engine.machine_analysis.models.social_trends.calculations import (
+        REVISION as SOCIAL_REVISION,
+    )
+    from baibai_engine.machine_analysis.models.social_trends.calculations import (
+        calculate_social_trends,
+    )
 
     # The synthetic business link is independent of the security's JPX33 sector.
     industry = DEFAULT_INDUSTRIES[0].model_copy(update={"related_tickers": ("1234",)})
+    meta = generation.metadata
     trends = read_trend_inputs(
         snapshot,
         release_id=release.release_id,
         release_sha256=release.manifest_sha256,
-        cutoff=START,
-        as_of=START.date(),
+        cutoff=meta.evaluation_time,
+        as_of=meta.as_of,
         industries=(industry,),
     )
-
-    def historical_assembly(**inputs):
-        return generate_models(**{**inputs, "trends": trends})
-
-    monkeypatch.setattr(
-        "baibai_engine.machine_analysis.generation.inputs.generate_models", historical_assembly
+    related = f"industry:{industry.definition.scope_id}"
+    plan = dict(meta.subject_plan)
+    plan["1234"] = plan["1234"].model_copy(
+        update={
+            "related_subjects": (related,),
+            "related_subject_basis": {related: industry.membership_basis},
+        }
+    )
+    plan[related] = GenerationSubject(scope="sector", model_ids=("industry_trends",))
+    plan["market:global"] = GenerationSubject(scope="market", model_ids=("social_trends",))
+    archived = (
+        GeneratedModel(
+            model_id="industry_trends",
+            subject=related,
+            calculation_revision=INDUSTRY_REVISION,
+            payload=calculate_industry_trends(trends.industries[0]),
+        ),
+        GeneratedModel(
+            model_id="social_trends",
+            subject="market:global",
+            calculation_revision=SOCIAL_REVISION,
+            payload=calculate_social_trends(trends.social, as_of=meta.as_of),
+        ),
+    )
+    return replace(
+        generation,
+        metadata=meta.model_copy(update={"subject_plan": plan}),
+        models=chain(generation.models, archived),
     )
 
 
@@ -427,12 +463,7 @@ def _prepare_case(
     if discover:
         companies.append(("1001", "別の合成企業", "Prime", "小売業", "011"))
     pinned = pinned_jp_listing(as_of=START.date(), companies=companies, output=listing_path)
-    with (
-        sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "sealed") as snapshot,
-        monkeypatch.context() as assembly,
-    ):
-        if shared_trends:
-            _bind_historical_article_inputs(assembly, snapshot.path, model_release)
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "sealed") as snapshot:
         generation = read_and_generate_models(
             generation_id="synthetic-five-models",
             current_master=pinned,
@@ -445,6 +476,8 @@ def _prepare_case(
             ttm_rules=DEFAULT_TTM_RULES,
             tickers=("1001", "1234") if discover else ("1234",),
         )
+        if shared_trends:
+            generation = _with_historical_article_outputs(generation, snapshot.path, model_release)
         if archived_tradingview:
             generation = replace(
                 generation, models=map(_saved_model_with_individual_tradingview, generation.models)

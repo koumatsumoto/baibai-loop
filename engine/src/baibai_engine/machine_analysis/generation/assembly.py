@@ -1,4 +1,4 @@
-"""固定・共有読取の結果から個社と共有モデルを組み立てる。取得・選定・保存はしない。"""
+"""固定した入力から現行の日次モデルを組み立てる。取得・選定・保存はしない。"""
 
 from __future__ import annotations
 
@@ -20,19 +20,8 @@ from baibai_engine.machine_analysis.generation.financial_models import (
 from baibai_engine.machine_analysis.generation.runners.external_assessment import (
     generate_external_assessment,
 )
-from baibai_engine.machine_analysis.generation.runners.trend_inputs import TrendGenerationInputs
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import TTMRules
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
-from baibai_engine.machine_analysis.models.industry_trends.calculations import (
-    REVISION as INDUSTRY_REVISION,
-)
-from baibai_engine.machine_analysis.models.industry_trends.calculations import (
-    calculate_industry_trends,
-)
-from baibai_engine.machine_analysis.models.social_trends.calculations import (
-    REVISION as SOCIAL_REVISION,
-)
-from baibai_engine.machine_analysis.models.social_trends.calculations import calculate_social_trends
 from baibai_engine.machine_analysis.observations.external_assessments.history import (
     ObservationHistory,
 )
@@ -90,7 +79,6 @@ def generate_models(
     market_context_revision: str,
     shared_market_context_revision: str | None = None,
     growth_start: date | None = None,
-    trends: TrendGenerationInputs | None = None,
 ) -> ModelGenerationStream:
     """各ownerへ共有入力を渡す。参照母集団を候補集合へ縮めない。
 
@@ -120,61 +108,14 @@ def generate_models(
         "external_assessment",
         "market_context",
     )
-    shared_plan: dict[str, GenerationSubject] = {}
-    related: dict[str, tuple[str, ...]] = {}
-    industry_basis: dict[str, str] = {}
-    if trends is not None:
-        for fixed in (trends.social, *(item.inputs for item in trends.industries)):
-            if (
-                not any(
-                    item.kind == "lake_release"
-                    and item.reference == fixed.manifest.release_id
-                    and item.sha256 == fixed.manifest.release_sha256
-                    for item in inputs.values()
-                )
-                or fixed.manifest.cutoff != evaluation_time
-            ):
-                raise ValueError("trend input manifest differs from the fixed generation inputs")
-        shared_plan["market:global"] = GenerationSubject(
-            scope="market", model_ids=("social_trends",)
-        )
-        for industry in trends.industries:
-            subject = f"industry:{industry.definition.scope_id}"
-            shared_plan[subject] = GenerationSubject(scope="sector", model_ids=("industry_trends",))
-        industry_links = dict(trends.industry_links)
-        industry_basis = {
-            f"industry:{scope}": basis
-            for scope, basis in (trends.industry_membership_basis or {}).items()
-        }
-        related = {
-            ticker: tuple(
-                sorted(
-                    f"industry:{item.definition.scope_id}"
-                    for item in trends.industries
-                    if ticker in industry_links.get(item.definition.scope_id, ())
-                )
-            )
-            for ticker in tickers
-        }
     metadata = GenerationMetadata(
         schema_version=2,
         subject_plan={
             **{
-                ticker: GenerationSubject(
-                    scope="stock",
-                    model_ids=company_model_ids,
-                    related_subjects=related.get(ticker, ()),
-                    related_subject_basis={
-                        subject: industry_basis[subject]
-                        for subject in related.get(ticker, ())
-                        if subject in industry_basis
-                    }
-                    or None,
-                )
+                ticker: GenerationSubject(scope="stock", model_ids=company_model_ids)
                 for ticker in tickers
             },
             "market": GenerationSubject(scope="market", model_ids=("market_context",)),
-            **shared_plan,
         },
         generation_id=generation_id,
         as_of=as_of,
@@ -229,22 +170,6 @@ def generate_models(
                 market_context_revision
                 if shared_market_context_revision is None
                 else shared_market_context_revision,
-            )
-        if trends is not None:
-            for industry in trends.industries:
-                yield GeneratedModel(
-                    model_id="industry_trends",
-                    subject=f"industry:{industry.definition.scope_id}",
-                    calculation_revision=INDUSTRY_REVISION,
-                    payload=json.loads(canonical_json(calculate_industry_trends(industry))),
-                )
-            yield GeneratedModel(
-                model_id="social_trends",
-                subject="market:global",
-                calculation_revision=SOCIAL_REVISION,
-                payload=json.loads(
-                    canonical_json(calculate_social_trends(trends.social, as_of=as_of))
-                ),
             )
 
     return ModelGenerationStream(metadata, tickers, models())
