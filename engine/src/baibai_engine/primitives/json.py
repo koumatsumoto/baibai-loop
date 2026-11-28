@@ -35,7 +35,13 @@ def _normalize(value: object) -> Any:
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if isinstance(value, Mapping):
-        return {str(key): _normalize(item) for key, item in value.items()}
+        normalized: dict[str, object] = {}
+        for key, item in value.items():
+            text_key = str(key)
+            if text_key in normalized:
+                raise ValueError("duplicate canonical JSON mapping key")
+            normalized[text_key] = _normalize(item)
+        return normalized
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return [_normalize(item) for item in value]
     raise TypeError(f"unsupported canonical JSON value: {type(value).__name__}")

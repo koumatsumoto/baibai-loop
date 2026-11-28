@@ -42,3 +42,11 @@ def test_key_order_is_canonical_without_collapsing_null_zero_false_or_text(encod
 def test_unsupported_bytes_are_not_silently_decoded_or_stringified():
     with pytest.raises(TypeError, match="unsupported canonical JSON value: bytes"):
         canonical_json({"raw": b"source"})
+
+
+@pytest.mark.parametrize("mapping", [{1: "integer", "1": "text"}, {"1": "text", 1: "integer"}])
+def test_canonical_json_rejects_normalized_mapping_key_collision(mapping):
+    with pytest.raises(ValueError, match="^duplicate canonical JSON mapping key$"):
+        canonical_json({"nested": mapping})
+
+    assert canonical_json({1: "one", "2": "two"}) == '{"1":"one","2":"two"}'
