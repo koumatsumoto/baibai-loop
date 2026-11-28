@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { fetchJson } from '../src/api/client'
+import { ApiError, fetchJson } from '../src/api/client'
 import type { ProposalHistoryView } from '../src/api/types'
 import { ProposalPage } from '../src/pages/ProposalHistoryPage'
 import { newProposalFixture } from './fixtures/proposals'
@@ -25,7 +25,7 @@ vi.mock('react', async original => ({
   useEffect: (setup: () => () => void) => { hooks.effects.push(setup) },
 }))
 vi.mock('react-router', async original => ({ ...await original<typeof import('react-router')>(), useSearchParams: () => [hooks.params] }))
-vi.mock('../src/api/client', () => ({ fetchJson: vi.fn() }))
+vi.mock('../src/api/client', async original => ({ ...await original<typeof import('../src/api/client')>(), fetchJson: vi.fn() }))
 
 function resetHooks() {
   hooks.values.clear()
@@ -62,18 +62,36 @@ it('loads only the saved report through the normal API client', async () => {
 })
 
 it('keeps a transport failure distinct from a valid empty report', async () => {
-  vi.mocked(fetchJson).mockRejectedValue(new Error('transport failed'))
+  const failure = new Error('transport failed')
+  vi.mocked(fetchJson).mockRejectedValue(failure)
   ProposalPage()
   hooks.effects[0]()
   await Promise.resolve()
   await Promise.resolve()
-  expect(hooks.setters[1]).toHaveBeenCalledWith('transport failed')
+  expect(hooks.setters[1]).toHaveBeenCalledWith(failure)
   resetHooks()
-  hooks.values.set(1, 'transport failed')
+  hooks.values.set(1, failure)
   const html = renderToStaticMarkup(ProposalPage())
   expect(html).toContain('日本株の提案履歴の通信エラー')
   expect(html).toContain('transport failed')
   expect(html).not.toContain('保存済み提案はありません')
+})
+
+it('shows a missing served artifact as pending, not an empty history or a generic error', async () => {
+  const missing = new ApiError(404, 'Not Found')
+  vi.mocked(fetchJson).mockRejectedValue(missing)
+  ProposalPage()
+  hooks.effects[0]()
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(hooks.setters[1]).toHaveBeenCalledExactlyOnceWith(missing)
+  resetHooks()
+  hooks.values.set(1, missing)
+  const html = renderToStaticMarkup(ProposalPage())
+  expect(html).toContain('日本株の提案履歴は配信準備中です')
+  expect(html).toContain('表示データが未配信です')
+  expect(html).not.toContain('提案履歴の通信エラー')
+  expect(html).not.toContain('保存済みレポートはありません')
 })
 
 it.each(['success', 'failure'] as const)('ignores an old %s after leaving and re-entering the page', async result => {
