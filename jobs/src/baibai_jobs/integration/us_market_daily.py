@@ -76,6 +76,9 @@ def _usable_master(current: CurrentListingMarket | None, session: USRegularSessi
 
 def _receipts(status: str, saved: SavedAlpacaSIPDay) -> dict[str, object]:
     day = saved.day
+    if not day.bars and not day.unverified:
+        # A complete response can confirm every target absent without yielding a price.
+        status = "no_observations"
     return {
         "status": status,
         "session": day.session.isoformat(),

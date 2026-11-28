@@ -545,6 +545,8 @@ class Boto3R2Store:
                 response = client.get_object(Bucket=self.bucket, Key=key)
                 body = response["Body"]
                 try:
+                    if "ETag" not in response or "ContentLength" not in response:
+                        raise LakePublishError("fixed object is missing or changed")
                     metadata = _remote_object(response)
                     digest = metadata.metadata.get("sha256", "")
                     if (
