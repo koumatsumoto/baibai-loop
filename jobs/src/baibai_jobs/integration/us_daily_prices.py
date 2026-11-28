@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from hashlib import sha256
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -17,6 +18,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
     USRegularSession,
 )
+from baibai_engine.data_collection.providers.alpaca_sip_native import AlpacaSIPDay
 from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     AlpacaDailyObservation,
@@ -28,6 +30,7 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     CurrentListingMarket,
 )
+from baibai_engine.storage.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import (
     USDailyPricePlan,
     USPriceTarget,
@@ -35,6 +38,7 @@ from baibai_jobs.integration.us_daily_plan import (
 )
 
 _NY = ZoneInfo("America/New_York")
+_INSTRUMENT_PREFIX = "us:alpaca:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +66,21 @@ class USDailyPriceCollection:
             for receipt in self.receipts
             for row in receipt.coverage.observations
         )
+
+
+def native_sip_scope(plan: USDailyPricePlan) -> tuple[dict[str, UUID], str]:
+    """Full immutable scope shared by new-day writes and partial-day retries."""
+    by_symbol: dict[str, UUID] = {}
+    scope: list[tuple[str, str, str]] = []
+    for target in plan.targets:
+        mic, symbol = target.listing_key
+        identity = target.instrument_id
+        if not identity.startswith(_INSTRUMENT_PREFIX):
+            raise ValueError("native SIP history requires Alpaca asset UUIDs")
+        asset = UUID(identity.removeprefix(_INSTRUMENT_PREFIX))
+        by_symbol[symbol] = asset
+        scope.append((str(asset), mic, symbol))
+    return by_symbol, sha256(canonical_json(sorted(scope))).hexdigest()
 
 
 def latest_closed_us_session(
@@ -95,6 +114,7 @@ def collect_current_us_daily_prices(
     transport: Callable[[str], BarsResponse],
     expected_price_session: date | None = None,
     closed_session_pin: bool = False,
+    previous_day: AlpacaSIPDay | None = None,
     wait_and_retry: Callable[[BarsCapture], bool] | None = None,
 ) -> USDailyPriceCollection | None:
     """Collect SIP raw USD observations after the latest confirmed NY regular close.
@@ -121,11 +141,21 @@ def collect_current_us_daily_prices(
     if plan is None:
         return None
 
+    retry_symbols: set[str] | None = None
+    if previous_day is not None:
+        by_symbol, digest = native_sip_scope(plan)
+        previous_day.require_scope(plan.price_session, session.close_at, len(plan.targets), digest)
+        pending = set(previous_day.unverified)
+        retry_symbols = {symbol for symbol, asset in by_symbol.items() if asset in pending}
+        if len(retry_symbols) != len(pending):
+            raise ValueError("unverified SIP asset is outside the pinned scope")
+
     receipts: list[USPriceBatchReceipt] = []
     stop = False
     for offset, batch in enumerate(plan.batches, 1):
         capture = None
-        if not stop:
+        required = retry_symbols is None or not retry_symbols.isdisjoint(batch.query.symbols)
+        if not stop and required:
             request_id = f"us-daily-{attempt_id}-{offset}"
             try:
                 capture = capture_daily_bars(

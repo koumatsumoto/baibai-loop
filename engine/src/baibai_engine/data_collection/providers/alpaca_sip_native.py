@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from typing import Annotated, Literal, Self
@@ -69,6 +69,15 @@ class AlpacaSIPDay(BaseModel):
     def expected(self) -> int:
         return len(self.bars) + len(self.missing) + len(self.unverified)
 
+    def require_scope(self, session: date, closed_at: datetime, expected: int, digest: str) -> None:
+        if (self.session, self.closed_at, self.expected, self.scope_sha256) != (
+            session,
+            closed_at,
+            expected,
+            digest,
+        ):
+            raise ValueError("cannot replace a SIP session with a different close or asset scope")
+
 
 class SavedAlpacaSIPDay(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -94,12 +103,6 @@ def read_alpaca_sip_day(store: ObjectStore, *, session: date) -> SavedAlpacaSIPD
 
 
 def _merge(previous: AlpacaSIPDay, new: AlpacaSIPDay) -> AlpacaSIPDay:
-    if (
-        previous.scope_sha256 != new.scope_sha256
-        or previous.closed_at != new.closed_at
-        or previous.expected != new.expected
-    ):
-        raise ValueError("cannot replace a SIP session with a different close or asset scope")
     bars = {bar.asset_id: bar for bar in previous.bars}
     for bar in new.bars:
         old = bars.get(bar.asset_id)
@@ -123,6 +126,8 @@ def save_alpaca_sip_day(store: ObjectStore, day: AlpacaSIPDay) -> SavedAlpacaSIP
     key = _key(day.session)
     saved = read_private(store, key, max_bytes=_MAX_DAY_BYTES)
     previous = _read_day(saved, session=day.session) if saved is not None else None
+    if previous is not None:
+        previous.day.require_scope(day.session, day.closed_at, day.expected, day.scope_sha256)
     if not day.bars and not day.missing:
         return previous  # No valid response in this attempt; there is no new coverage.
     selected = _merge(previous.day, day) if previous is not None else day

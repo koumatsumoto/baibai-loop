@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -67,9 +67,11 @@ def run(monkeypatch, capsys):
         quoted=("AAPL", "ETF"),
         close_after_assets=None,
         pricing_before_assets=False,
+        assets=_ROWS,
+        bars_reply=None,
     ):
         if received_at is not None:
-            old = AlpacaAssetsReceipt(received_at, json.dumps(_ROWS).encode())
+            old = AlpacaAssetsReceipt(received_at, json.dumps(assets).encode())
             apply_listing_market_update(
                 store,
                 "US",
@@ -96,13 +98,15 @@ def run(monkeypatch, capsys):
                     assert not saved.day.unverified
                 if close_after_assets is not None:
                     clock[:] = [close_after_assets]
-                return _whole(request, _ROWS)
+                return _whole(request, assets)
             assert path == "/v2/stocks/bars"
             query = parse_qs(urlsplit(str(request.url)).query)
             assert query["start"] == query["end"] == [_FRI.isoformat()]
             assert query["asof"] == ["-"]
             assert query["feed"] == ["sip"]
             assert query["adjustment"] == ["raw"]
+            if bars_reply is not None:
+                return bars_reply(request, query["symbols"][0].split(","))
             assert query["symbols"] == ["AAPL,ETF"]
             return _whole(request, _payload(quoted), status=bars_status)
 
@@ -163,6 +167,92 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
     assert report["sip_prices"]["status"] == "already_saved"
     assert report["listing_master"]["status"] == "already_current"
     assert store.put_keys == before
+
+
+@pytest.fixture
+def partial_day(run):
+    stamp = datetime(2026, 11, 28, 13, 43, tzinfo=UTC)
+    assets = [_asset(n + 1, f"S{n:02d}") for n in range(41)]
+    groups = []
+
+    def first(request, symbols):
+        groups.append(symbols[0])
+        body = _payload(s for s in symbols if s != "S05")
+        if "S27" in symbols:
+            body["bars"]["S27"][0]["v"] = 0
+        return _whole(request, body)
+
+    code, report, _, store = run(stamp, assets=assets, bars_reply=first)
+    assert code == 1
+    assert report["sip_prices"]["status"] == "partial"
+    assert groups == ["S00", "S20", "S40"]
+    saved = read_alpaca_sip_day(store, session=_FRI)
+    assert saved is not None
+    assert (len(saved.day.bars), len(saved.day.missing), len(saved.day.unverified)) == (20, 1, 20)
+    return stamp, assets, store, saved
+
+
+def test_partial_same_pin_fetches_only_unverified_groups(run, partial_day):
+    stamp, _, store, saved = partial_day
+    starts = []
+
+    def denied(request, symbols):
+        starts.append(symbols[0])
+        return _whole(request, {}, status=403)
+
+    def healthy(request, symbols):
+        starts.append(symbols[0])
+        return _whole(request, _payload(symbols))
+
+    puts = store.put_keys.copy()
+    code, report, _, _ = run(stamp, received_at=None, bars_reply=denied)
+    assert code == 1
+    assert report["sip_prices"]["http_errors"] == [403]
+    assert starts == ["S20"]
+    assert store.put_keys == puts
+    assert read_alpaca_sip_day(store, session=_FRI) == saved
+
+    starts.clear()
+    code, report, _, _ = run(stamp, received_at=None, bars_reply=healthy)
+    assert code == 0
+    assert report["sip_prices"]["status"] == "saved"
+    assert starts == ["S20"]
+    repaired = read_alpaca_sip_day(store, session=_FRI)
+    assert repaired is not None
+    assert repaired.day.scope_sha256 == saved.day.scope_sha256
+    assert len(repaired.day.bars) == 40
+    assert repaired.day.missing == saved.day.missing
+    assert not repaired.day.unverified
+    assert all(bar in repaired.day.bars for bar in saved.day.bars)
+
+    starts.clear()
+    puts = store.put_keys.copy()
+    code, report, _, _ = run(stamp, received_at=None, bars_reply=healthy)
+    assert code == 0
+    assert report["sip_prices"]["status"] == "already_saved"
+    assert starts == []
+    assert store.put_keys == puts
+    assert read_alpaca_sip_day(store, session=_FRI) == repaired
+
+
+def test_partial_same_count_changed_identity_fails_before_any_bars_request(run, partial_day):
+    stamp, assets, store, saved = partial_day
+    assets[27] = _asset(200, "S27")
+    changed = AlpacaAssetsReceipt(_FRI_ORIGIN + timedelta(minutes=1), json.dumps(assets).encode())
+    apply_listing_market_update(
+        store,
+        "US",
+        lambda prior: prepare_alpaca_research_inventory(changed, previous=prior).current,
+    )
+    puts = store.put_keys.copy()
+    code, report, calls, _ = run(
+        stamp, received_at=None, bars_reply=lambda r, s: _whole(r, _payload(s))
+    )
+    assert code == 1
+    assert report["sip_prices"] == {"status": "failed", "reason": "ValueError"}
+    assert calls == ["/v2/calendar"]
+    assert store.put_keys == puts
+    assert read_alpaca_sip_day(store, session=_FRI) == saved
 
 
 def test_weekend_has_no_master_update_and_reuses_last_closed_friday(run):
