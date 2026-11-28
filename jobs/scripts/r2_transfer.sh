@@ -396,7 +396,6 @@ validate_command() {
       ;;
     push-app)
       shift
-      [[ $# -eq 0 ]] && return 0
       [[ $# -ge 2 && "$1" == "--expect-bucket" && "$2" =~ ^[a-z0-9][a-z0-9-]+$ ]] || return 1
       shift 2
       if [[ "${1:-}" == "--proposal-id" ]]; then
@@ -467,16 +466,14 @@ case "${1:-}" in
   push-app)
     shift
     proposal_id="" check_only=false
-    if [[ $# -gt 0 ]]; then
-      if [[ "${stores_bucket}" != "$2" ]]; then
-        printf 'refusing App publish: expected bucket %s; check your R2_STORES_BUCKET setting\n' \
-          "$2" >&2
-        exit 2
-      fi
-      shift 2
-      if [[ "${1:-}" == "--proposal-id" ]]; then proposal_id="$2"; shift 2; fi
-      if [[ "${1:-}" == "--check" ]]; then check_only=true; fi
+    if [[ "${stores_bucket}" != "$2" ]]; then
+      printf 'refusing App publish: expected bucket %s; check your R2_STORES_BUCKET setting\n' \
+        "$2" >&2
+      exit 2
     fi
+    shift 2
+    if [[ "${1:-}" == "--proposal-id" ]]; then proposal_id="$2"; shift 2; fi
+    if [[ "${1:-}" == "--check" ]]; then check_only=true; fi
     app_version="$(pulled_version baibai.sqlite)"
     push_key_if_version baibai.sqlite "${app_version}" "${proposal_id}" "${check_only}"
     ;;
