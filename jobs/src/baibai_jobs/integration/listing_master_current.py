@@ -123,14 +123,21 @@ def read_current_listing_master(
     return _read(store)[0]
 
 
+def read_current_listing_master_bytes(
+    store: CheckedObjectMetadataReader, *, single_attempt: bool = False
+) -> bytes | None:
+    """Capture the exact checked bytes before rotating any market in the shared master."""
+    saved = _get_current(store, single_attempt=single_attempt)
+    return saved[0] if saved is not None else None
+
+
 def pin_current_listing_master(store: CheckedObjectMetadataReader, *, output: Path) -> None:
     """Create a run-private copy once so every consumer sees the same checked bytes."""
     if output.exists(follow_symlinks=False):
         raise FileExistsError("the run's listing master is already pinned")
-    saved = _get_current(store, single_attempt=True)
-    if saved is None:
+    payload = read_current_listing_master_bytes(store, single_attempt=True)
+    if payload is None:
         raise FileNotFoundError("the current listing master is not published")
-    payload, _ = saved
     write_private_listing_master_pin(output, payload)
 
 

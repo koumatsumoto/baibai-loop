@@ -1,10 +1,13 @@
 """保存した候補政策の結果と、根拠にした生成世代。投資採否ではない。"""
 
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
 
+from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
+from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
+from baibai_engine.machine_analysis.generation.contracts import GenerationMarket
 from baibai_engine.machine_analysis.screening.discovery_contract import (
     DiscoverySelection as DiscoverySelection,
 )
@@ -16,9 +19,61 @@ from baibai_engine.machine_analysis.screening.policies.technical_financial impor
 from baibai_engine.machine_analysis.screening.policies.two_views import ViewSelection
 
 # policy.methodの区別で読む。旧payloadへ新しい既定fieldを補わない。
-type ScreeningResult = (
+type JPScreeningResult = (
     ViewSelection | EconomicPathSelection | TechnicalFinancialSelection | DiscoverySelection
 )
+US_TECHNICAL_METHOD: Final = "us-technical-discovery-v1"
+
+
+class USTechnicalPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    method: Literal["us-technical-discovery-v1"] = US_TECHNICAL_METHOD
+
+
+class USSelectionRow(BaseModel):
+    """One exact pre-close Alpaca listing's technical decision, not trade eligibility."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    instrument_id: Annotated[
+        str, Field(pattern=r"^us:alpaca:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    ]
+    primary_mic: PrimaryUSVenue
+    symbol: str
+    technical_state: Literal["matched", "not_matched", "unavailable"]
+    price_ready: bool
+    missing_current: bool
+
+    @field_validator("symbol")
+    @classmethod
+    def canonical_symbol(cls, value: str) -> str:
+        if not is_alpaca_symbol(value):
+            raise ValueError("US selection requires the exact Alpaca symbol")
+        return value
+
+    @model_validator(mode="after")
+    def observation_state(self) -> Self:
+        if self.missing_current and self.price_ready:
+            raise ValueError("US selection cannot mark a missing price as ready")
+        if not self.price_ready and self.technical_state != "unavailable":
+            raise ValueError("US technical selection requires a current observed price")
+        return self
+
+
+@dataclass(frozen=True, slots=True)
+class USDiscoverySelection:
+    policy: USTechnicalPolicy
+    rows: tuple[USSelectionRow, ...]
+
+    @property
+    def tickers(self) -> tuple[str, ...]:
+        return tuple(row.instrument_id for row in self.rows if row.technical_state == "matched")
+
+
+type ScreeningResult = JPScreeningResult | USDiscoverySelection
+
+
+def us_technical_publication_id(generation_id: str) -> str:
+    return f"selection-{generation_id}-{US_TECHNICAL_METHOD}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,9 +92,29 @@ def validate_selection_source(
     *,
     selection_id: str,
     generation_id: str,
+    market: GenerationMarket | None = None,
 ) -> None:
     if selection.generation_id != generation_id:
         raise ValueError("screening selection differs from the chosen generation")
+    result = selection.result
+    us = isinstance(result, USDiscoverySelection)
+    if market is not None and us != (market == "US"):
+        raise ValueError("screening selection differs from the generation market")
+    us_id = us_technical_publication_id(generation_id)
+    if isinstance(result, USDiscoverySelection):
+        if selection_id != us_id:
+            raise ValueError("US technical selection identity differs from its policy")
+        instruments = tuple(row.instrument_id for row in result.rows)
+        if (
+            not instruments
+            or instruments != selection.universe_tickers
+            or len(set(instruments)) != len(instruments)
+            or len({(row.primary_mic, row.symbol) for row in result.rows}) != len(instruments)
+        ):
+            raise ValueError("US technical selection differs from the exact listing universe")
+        return
+    if selection_id == us_id:
+        raise ValueError("US technical selection identity differs from its format")
     method = discovery_publication_method(selection_id, generation_id)
     if isinstance(selection.result, DiscoverySelection):
         if method != selection.result.policy.method:

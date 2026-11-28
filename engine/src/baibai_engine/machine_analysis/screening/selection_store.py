@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import gzip
+import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
+from baibai_engine.machine_analysis.generation.contracts import GenerationMarket, GenerationMetadata
 from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
+    USDiscoverySelection,
+    USSelectionRow,
     validate_selection_source,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import (
@@ -20,9 +23,13 @@ from baibai_engine.machine_analysis.screening.discovery_contract import (
     require_publishable_rows,
 )
 from baibai_engine.primitives.json import encode_json
-from baibai_engine.storage.sqlite.machine_analysis import connect_rw, initialize_run_store
+from baibai_engine.storage.sqlite.machine_analysis import (
+    connect_read_only,
+    connect_rw,
+    initialize_run_store,
+)
 
-from .selection_query import read_selection
+from .selection_query import find_publication_header, read_selection
 
 _CODEC = TypeAdapter(ScreeningSelection)
 
@@ -37,6 +44,10 @@ class ScreeningSelectionStore:
             raise ValueError("selection_id must not be empty")
         if isinstance(selection.result, DiscoverySelection):
             require_publishable_rows(selection.result)
+        if isinstance(selection.result, USDiscoverySelection):
+            for member in selection.result.rows:
+                # Model copies can bypass row validation, just as they can for policies.
+                USSelectionRow.model_validate(member.model_dump(mode="python"))
         # model_copyは制約を迂回する。全社snapshotを再構築せず政策設定だけ再検証する。
         policy = selection.result.policy
         type(policy).model_validate(policy.model_dump(mode="python"))
@@ -50,6 +61,18 @@ class ScreeningSelectionStore:
         with closing(connect_rw(self._path)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                header = connection.execute(
+                    "SELECT header FROM model_generation WHERE generation_id=?",
+                    (selection.generation_id,),
+                ).fetchone()
+                metadata = GenerationMetadata.model_validate_json(header[0]) if header else None
+                if metadata is not None:
+                    validate_selection_source(
+                        selection,
+                        selection_id=selection_id,
+                        generation_id=metadata.generation_id,
+                        market=metadata.market,
+                    )
                 existing = connection.execute(
                     "SELECT payload_gzip FROM screening_selection WHERE selection_id=?",
                     (selection_id,),
@@ -59,19 +82,26 @@ class ScreeningSelectionStore:
                         raise ValueError("selection identity has different content")
                     connection.commit()
                     return False
-                if isinstance(selection.result, DiscoverySelection):
+                if metadata is not None and isinstance(
+                    selection.result, (DiscoverySelection, USDiscoverySelection)
+                ):
                     # Use the saved plan, not model availability or a new universe.
-                    row = connection.execute(
-                        "SELECT header FROM model_generation WHERE generation_id=?",
-                        (selection.generation_id,),
-                    ).fetchone()
-                    if row is not None:
-                        metadata = GenerationMetadata.model_validate_json(row[0])
-                        if metadata.generation_id != selection.generation_id:
-                            raise ValueError(
-                                "discovery publication differs from its generation header"
+                    require_discovery_stock_plan(metadata, selection.universe_tickers)
+                    if isinstance(selection.result, USDiscoverySelection):
+                        measured = {
+                            row[0]
+                            for row in connection.execute(
+                                "SELECT subject FROM generated_model "
+                                "WHERE generation_id=? AND model_id='technical_analysis'",
+                                (selection.generation_id,),
                             )
-                        require_discovery_stock_plan(metadata, selection.universe_tickers)
+                        }
+                        if measured != {
+                            row.instrument_id
+                            for row in selection.result.rows
+                            if not row.missing_current
+                        }:
+                            raise ValueError("US selection differs from saved technical models")
                 connection.execute(
                     "INSERT INTO screening_selection VALUES (?,?,?,?)",
                     (
@@ -87,5 +117,46 @@ class ScreeningSelectionStore:
                 connection.rollback()
                 raise
 
-    def read(self, selection_id: str) -> ScreeningSelection | None:
-        return read_selection(selection_id, path=self._path)
+    def retain_latest_us(
+        self, previous: Path, *, unless_newer: tuple[date, datetime] | None = None
+    ) -> bool:
+        """Carry only the selected prior US bytes and original clock into the new Runs."""
+        with closing(connect_read_only(previous)) as source:
+            source.execute("BEGIN")
+            header = find_publication_header(source, market="US")
+            if header is None:
+                return False
+            selection_id, published, generation_id, session, cutoff = header
+            try:
+                session_date = date.fromisoformat(session)
+                evaluated_at = datetime.fromisoformat(cutoff)
+                published_at = datetime.fromisoformat(published)
+            except ValueError:
+                return False
+            if evaluated_at.utcoffset() is None or published_at.utcoffset() is None:
+                return False
+            if unless_newer is not None and unless_newer > (session_date, evaluated_at):
+                return False
+            initialize_run_store(self._path)
+            with closing(connect_rw(self._path)) as target, target:
+                target.execute("BEGIN IMMEDIATE")
+                for table, where, identity, placeholders in (
+                    ("model_generation", "generation_id", generation_id, "(?,?,?,?)"),
+                    ("generated_model", "generation_id", generation_id, "(?,?,?,?,?)"),
+                    ("screening_selection", "selection_id", selection_id, "(?,?,?,?)"),
+                ):
+                    # The selected immutable group belongs to the existing schema on both ends.
+                    rows = source.execute(f"SELECT * FROM {table} WHERE {where}=?", (identity,))
+                    try:
+                        target.executemany(f"INSERT INTO {table} VALUES {placeholders}", rows)
+                    except sqlite3.IntegrityError:
+                        # Only the optional group exists in this new owner's file.
+                        # Bad constituent rows cannot become, or block, a JP generation.
+                        target.rollback()
+                        return False
+            return True
+
+    def read(
+        self, selection_id: str, *, market: GenerationMarket = "JP"
+    ) -> ScreeningSelection | None:
+        return read_selection(selection_id, path=self._path, market=market)

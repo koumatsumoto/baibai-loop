@@ -38,6 +38,7 @@ from baibai_engine.machine_analysis.observations.stocks.us_universe import (
 )
 
 TECHNICAL_WINDOW_SESSIONS = 253
+TECHNICAL_STARTER_SESSIONS = 21
 TECHNICAL_CALENDAR_CHUNKS = 16
 TECHNICAL_TRIAL_REQUEST_PREFIX = "us-technical-trial-"
 TECHNICAL_CLOSED_REQUEST_PREFIX = "us-technical-closed-"
@@ -256,6 +257,12 @@ class USTechnicalScope:
     first: Mapping[str, int]
     closed_at: datetime
     not_before: datetime
+
+
+def starter_history_first(scope: USTechnicalScope) -> dict[str, int]:
+    """Bound vendor price acquisition without replacing an asset's actual identity date."""
+    floor = max(0, len(scope.calendar.trading_dates) - TECHNICAL_STARTER_SESSIONS)
+    return {symbol: max(index, floor) for symbol, index in scope.first.items()}
 
 
 def plan_us_technical_scope(

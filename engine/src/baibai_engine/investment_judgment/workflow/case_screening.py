@@ -3,14 +3,17 @@
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
-from dataclasses import replace
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 from pathlib import Path
 
 from pydantic import TypeAdapter
 
 from baibai_engine.investment_judgment.workflow.selection import CaseScreening, PopulationGroup
-from baibai_engine.machine_analysis.screening.contracts import ScreeningResult
+from baibai_engine.machine_analysis.screening.contracts import (
+    JPScreeningResult,
+    USDiscoverySelection,
+)
 from baibai_engine.machine_analysis.screening.discovery_contract import DiscoverySelection
 from baibai_engine.machine_analysis.screening.policies.economic_paths import EconomicPathSelection
 from baibai_engine.machine_analysis.screening.policies.technical_financial import (
@@ -20,10 +23,59 @@ from baibai_engine.machine_analysis.screening.selection_query import (
     ScreeningGenerationMismatch as ScreeningGenerationMismatch,
 )
 from baibai_engine.machine_analysis.screening.selection_query import (
+    find_publication_header,
     read_case_publication_from_connection,
 )
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
+
+
+@dataclass(frozen=True, slots=True)
+class SavedUSTechnicalSelection:
+    selection_id: str
+    generation_id: str
+    price_session: str
+    evaluated_at: str
+    published_at: datetime
+    sha256: str
+    result: USDiscoverySelection
+
+
+def read_us_technical_selection_from_connection(
+    connection: sqlite3.Connection,
+    *,
+    selection_id: str | None,
+    as_of: date,
+    known_at: datetime,
+    expected_generation_id: str | None,
+) -> SavedUSTechnicalSelection | None:
+    """Bind typed US screening evidence in the caller's Runs read transaction."""
+    header = find_publication_header(
+        connection,
+        selection_id=selection_id,
+        as_of=as_of,
+        known_at=known_at,
+        market="US",
+        expected_generation_id=expected_generation_id,
+    )
+    if header is None:
+        return None
+    identity, _, generation, price_session, evaluated_at = header
+    saved = read_case_publication_from_connection(
+        connection,
+        selection_id=identity,
+        known_at=known_at,
+        expected_generation_id=generation,
+        market="US",
+    )
+    if saved is None:
+        raise ValueError("US technical discovery publication unavailable")
+    published, digest, selection = saved
+    if not isinstance(selection.result, USDiscoverySelection):
+        raise ValueError("saved selection is not a US technical publication")
+    return SavedUSTechnicalSelection(
+        identity, generation, price_session, evaluated_at, published, digest, selection.result
+    )
 
 
 def _state(value: object) -> str | None:
@@ -61,7 +113,9 @@ def read_case_screening_from_connection(
     published_at, digest, source = published
     used = set(subjects)
     result = source.result
-    finite: ScreeningResult
+    if isinstance(result, USDiscoverySelection):
+        raise ValueError("Japanese case does not accept a US selection")
+    finite: JPScreeningResult
     states: dict[tuple[str, str | None, str | None, bool | None], list[str]] = defaultdict(list)
     if isinstance(result, DiscoverySelection):
         # A planned row can explicitly have no models; absence of its identity is not equivalent.

@@ -1,0 +1,226 @@
+"""Own exactly one rolling native split source in the existing private Alpaca L1."""
+
+from __future__ import annotations
+
+import base64
+import logging
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime
+from functools import partial
+from hashlib import md5, sha256
+from pathlib import Path
+from typing import Literal
+
+from compression import zstd
+
+from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
+    decode_current_listing_master,
+)
+from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
+    CheckedObjectMetadataReader,
+    LakeCASConflict,
+    LakePublishError,
+    R2Error,
+    RemoteObject,
+)
+from baibai_jobs.integration.listing_master_current import ListingMasterStore
+from baibai_jobs.integration.us_split_starter import (
+    USSplitStarterSource,
+    admit_us_split_starter,
+    replay_us_split_starter,
+)
+from baibai_jobs.integration.us_split_wire import (
+    WIRE_LIMIT,
+    decode_wire,
+    encode_source,
+    source_from_wire,
+)
+from baibai_jobs.integration.us_technical_input import ReadyUSSplit
+
+SPLIT_CURRENT_KEY = "l1/alpaca/sip-split-window/v1/current.json.zst"
+_LOG = logging.getLogger(__name__)
+type SaveDisposition = Literal[
+    "updated",
+    "unchanged",
+    "older",
+    "conflict",
+    "not_ready",
+    "unavailable",
+    "corrupt_current",
+    "cutoff",
+]
+
+
+def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] | None:
+    # Only the object observed in a single response matters, not whether it stays current.
+    if isinstance(store, Boto3R2Store):
+        return store.get_checked_object(
+            SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT, single_attempt=True
+        )
+    return store.get_checked_object(SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
+
+
+type CheckStatus = Literal["acquire", "covered", "newer", "corrupt_current", "unavailable"]
+
+
+@dataclass(frozen=True, slots=True)
+class SplitAcquisitionCheck:
+    """Short-lived single publisher's observed conditional-write precondition; never persisted."""
+
+    status: CheckStatus
+    target: tuple[date, str, str]
+    prior_etag: str | None = None
+    prior_sha256: str | None = None
+    prior_order: tuple[date, datetime] | None = None
+
+
+def split_acquisition_status(
+    store: CheckedObjectMetadataReader,
+    *,
+    session: date,
+    raw_sha256: str,
+    listing_bytes: bytes,
+) -> SplitAcquisitionCheck:
+    """One conditional-write snapshot also avoids fetching 21 days again on duplicate sessions."""
+    # Keep the entire new pin identity for the conditional write, not for duplicate detection.
+    target = (session, raw_sha256, sha256(listing_bytes).hexdigest())
+    try:
+        current = _current(store)
+        if current is None:
+            return SplitAcquisitionCheck("acquire", target)
+        data, metadata = current
+        wire = decode_wire(data)
+    except (OSError, R2Error):
+        return SplitAcquisitionCheck("unavailable", target)
+    except (ValueError, LakePublishError, zstd.ZstdError):
+        return SplitAcquisitionCheck("corrupt_current", target)
+    status: CheckStatus = "acquire"
+    if wire.session > session:
+        status = "newer"
+    elif wire.session == session and wire.raw_sha256 == raw_sha256:
+        # A JP-only refresh changes the whole file but does not change which US input was seen.
+        requested_us = decode_current_listing_master(listing_bytes).get("US")
+        try:
+            prior_us = decode_current_listing_master(wire.listing.encode()).get("US")
+        except ValueError:
+            return SplitAcquisitionCheck("corrupt_current", target)
+        if (
+            requested_us is not None
+            and requested_us.source == ALPACA_ASSETS_SOURCE
+            and requested_us.slice.session == session
+            and requested_us == prior_us
+        ):
+            status = "covered"
+    return SplitAcquisitionCheck(
+        status,
+        target,
+        metadata.etag,
+        metadata.metadata["sha256"],
+        (wire.session, wire.cutoff),
+    )
+
+
+def save_current_us_split(
+    store: ListingMasterStore,
+    source: USSplitStarterSource,
+    *,
+    raw_day: SavedAlpacaSIPDay,
+    preflight: SplitAcquisitionCheck | None = None,
+    before_write: Callable[[], bool] | None = None,
+) -> SaveDisposition:
+    # Verify actual saved raw UUID/MIC membership and clocks before crossing processes.
+    if admit_us_split_starter(source, raw_day=raw_day) is None:
+        return "not_ready"
+    data = encode_source(source, raw=raw_day)
+    digest = sha256(data).hexdigest()
+    pin_sha = sha256(source.listing_bytes).hexdigest()
+    checked = preflight or split_acquisition_status(
+        store,
+        session=source.session,
+        raw_sha256=source.raw_sha256,
+        listing_bytes=source.listing_bytes,
+    )
+    if checked.target != (source.session, source.raw_sha256, pin_sha):
+        raise ValueError("split publisher preflight and candidate refer to different inputs")
+    if checked.status in ("unavailable", "corrupt_current"):
+        return checked.status
+    if checked.prior_sha256 == digest:
+        return "unchanged"
+    if checked.prior_order is not None and checked.prior_order >= (
+        source.session,
+        source.cutoff_at,
+    ):
+        return "older"
+    with tempfile.TemporaryDirectory(prefix="alpaca-split-") as path:
+        target = Path(path) / "current.json.zst"
+        target.write_bytes(data)
+        try:
+            content_md5 = base64.b64encode(md5(data, usedforsecurity=False).digest()).decode()
+            # Only gate the start of the optional PUT; never cancel a request already in flight.
+            if before_write is not None and not before_write():
+                return "cutoff"
+            put = (
+                partial(store.put_file, single_attempt=True)
+                if isinstance(store, Boto3R2Store)
+                else store.put_file
+            )
+            saved = put(
+                SPLIT_CURRENT_KEY,
+                target,
+                sha256=digest,
+                content_md5=content_md5,
+                content_type="application/zstd",
+                if_match=checked.prior_etag,
+                if_none_match=checked.prior_etag is None,
+            )
+        except LakeCASConflict:
+            return (
+                "conflict"  # Never overwrite a newer publisher; next independent daily can advance.
+            )
+    if not saved.etag or saved.metadata.get("sha256") != digest or saved.size != len(data):
+        raise LakePublishError("invalid current US split write receipt")
+    return "updated"
+
+
+def read_current_us_technical(
+    store: CheckedObjectMetadataReader,
+    *,
+    cutoff: datetime,
+    previous_sha256: str | None = None,
+) -> ReadyUSSplit | None:
+    if cutoff.utcoffset() is None:
+        raise ValueError("US source read needs an explicit aware cutoff")
+    try:
+        found = _current(store)
+        if found is None:
+            return None
+        data, metadata = found
+        # The pinned prior Runs already admitted exactly these bytes; no duplicate 13k-model replay.
+        if previous_sha256 is not None and metadata.metadata["sha256"] == previous_sha256:
+            return None
+        wire = decode_wire(data)
+        if wire.cutoff > cutoff:
+            return None
+        source = source_from_wire(wire)
+        technical = replay_us_split_starter(
+            source,
+            raw_scope_sha256=wire.raw_scope_sha256,
+            raw_closed_at=wire.raw_closed_at,
+            raw_expected=wire.raw_expected,
+        )
+        if technical is None:
+            return None
+        return ReadyUSSplit(
+            technical=technical,
+            sha256=metadata.metadata["sha256"],
+            raw_sha256=wire.raw_sha256,
+        )
+    except (OSError, ValueError, LakePublishError, zstd.ZstdError):
+        # Log no payload or credential; unavailable optional US evidence must not stop JP.
+        _LOG.warning("current US split input could not be read or admitted")
+        return None

@@ -36,10 +36,12 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_CLOSED_REQUEST_PREFIX,
+    TECHNICAL_STARTER_SESSIONS,
     TECHNICAL_TRIAL_REQUEST_PREFIX,
     USPriceTarget,
     USTechnicalSampleKey,
     plan_us_technical_scope,
+    starter_history_first,
 )
 
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
@@ -77,6 +79,15 @@ class USTechnicalInput:
         ):
             raise ValueError("US discovery candidates require the exact pre-close Alpaca scope")
         return tuple(row.target for row in self.rows if row.technical.state == "matched")
+
+
+@dataclass(frozen=True, slots=True)
+class ReadyUSSplit:
+    """An admitted current split input bound to its received evidence and exact raw day."""
+
+    technical: USTechnicalInput
+    sha256: str
+    raw_sha256: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +156,7 @@ def _admit_models(
     last_admitted_session: date | None = None,
     sample: USTechnicalSampleKey | None = None,
     closed_session_pin: bool = False,
+    starter: bool = False,
 ) -> USTechnicalInput | USTechnicalTrial | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US technical cutoff requires a timezone")
@@ -159,10 +171,11 @@ def _admit_models(
     session = scope.calendar.as_of
     if last_admitted_session is not None and session <= last_admitted_session:
         return None
+    first = starter_history_first(scope) if starter else scope.first
     bars = _fixed_panel(
         captures,
         days=scope.calendar.trading_dates,
-        first=scope.first,
+        first=first,
         not_before=scope.not_before,
         cutoff=cutoff,
         trial=sample is not None,
@@ -176,7 +189,9 @@ def _admit_models(
             target.instrument_id,
             bars[target.listing_key[1]],
             scope.calendar,
-            scope.first[target.listing_key[1]],
+            first[target.listing_key[1]],
+            starter=starter,
+            identity_first=scope.first[target.listing_key[1]],
         )
         for target in scope.targets
         if target.listing_key[1] in bars
@@ -258,6 +273,9 @@ def _technical_model(
     bars: Sequence[PriceBar],
     calendar: PriceCalendar,
     first: int,
+    *,
+    starter: bool = False,
+    identity_first: int | None = None,
 ) -> GeneratedModel:
     path = observe_price_path(
         bars, calendar=calendar, day_states={bar.traded_at: "priced" for bar in bars}
@@ -286,7 +304,16 @@ def _technical_model(
                     "rsi_seed_scope": "retained_ny_sessions",
                     "read_semantics": _READ_SEMANTICS,
                     "history_scope_start": calendar.trading_dates[first],
-                    "earlier_current_key_history": "unverified" if first else "outside_window",
+                    "earlier_current_key_history": (
+                        "unverified"
+                        if first and (identity_first is None or first == identity_first)
+                        else "outside_window"
+                    ),
+                    **(
+                        {"max_split_history_sessions": TECHNICAL_STARTER_SESSIONS}
+                        if starter
+                        else {}
+                    ),
                 }
             )
         ),

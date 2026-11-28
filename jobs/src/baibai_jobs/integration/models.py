@@ -74,6 +74,12 @@ from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.financial_native import model_input as native_financial_model_input
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
+from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY, read_current_us_technical
+from baibai_jobs.integration.us_technical_input import ReadyUSSplit
+from baibai_jobs.integration.us_technical_publication import (
+    previous_source_sha256,
+    seed_us_publication,
+)
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.lease import _load_handle, verify_held
 from baibai_jobs.publication.machine_current import (
@@ -261,6 +267,7 @@ def integrate_models(
     growth_start: date | None,
     edinet_input: InputSnapshot | None = None,
     current_master: PinnedGenerationMaster,
+    read_us_split: Callable[[datetime, str | None], ReadyUSSplit | None] | None = None,
     base: PointerSnapshot | None = None,
     machine_store: MachineWriteStore | None = None,
     bucket: str | None = None,
@@ -320,6 +327,21 @@ def integrate_models(
                 )
             )
         evaluation_time = max(evaluated_at, prepared.source_snapshot.sealed_at)
+        # Seed only this fresh private file, before JP writes any rows. A normal
+        # pointer-backed invocation owns the exact prior Runs from its existing pull.
+        previous_runs = runs if base is not None else None
+        prior_digest = previous_source_sha256(previous_runs, SPLIT_CURRENT_KEY)
+        us_input = (
+            read_us_split(evaluation_time, prior_digest) if read_us_split is not None else None
+        )
+        us_status = seed_us_publication(
+            next_runs,
+            previous=previous_runs if prior_digest is not None else None,
+            ready=us_input,
+            source_key=SPLIT_CURRENT_KEY,
+            cutoff=evaluation_time,
+        )
+        del us_input  # Release the full US model panel before JP model work.
         phase_started = _phase_progress("economic_input")
         economic_requests = (
             store.serial_requests(min_interval_seconds=0.25)
@@ -435,6 +457,7 @@ def integrate_models(
         "machine": committed,
         "asof": as_of.isoformat(),
         "models_ready": True,
+        "us_technical_publication": us_status,
         "generation_id": generation.metadata.generation_id,
         "selection_id": selection_id,
         "selection_method": selection.result.policy.method,
@@ -503,6 +526,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
         with (
             closing(Boto3R2Store(bucket=bucket)) as store,
+            # A bounded optional GET has independent connections/latch, not JP transfer timeouts.
+            # The caller's explicitly requested shared rejection stop remains authoritative.
+            closing(Boto3R2Store(bucket=bucket, socket_timeout_seconds=5)) as split_store,
             closing(
                 Boto3R2Store(
                     bucket=bucket,
@@ -511,7 +537,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
             ) as machine_store,
         ):
+            # No scheduler edge or wait for US. Read at the owner's existing input freeze.
             result = integrate_models(
+                read_us_split=lambda cutoff, previous: read_current_us_technical(
+                    split_store, cutoff=cutoff, previous_sha256=previous
+                ),
                 store=store,
                 machine_store=machine_store,
                 bucket=bucket,

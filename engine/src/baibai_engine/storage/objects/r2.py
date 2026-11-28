@@ -282,7 +282,13 @@ class Boto3R2Store:
         bucket: str,
         env: Mapping[str, str] | None = None,
         verify_put_with_head: bool = True,
+        socket_timeout_seconds: int | None = None,
     ) -> None:
+        if socket_timeout_seconds is not None and (
+            type(socket_timeout_seconds) is not int or socket_timeout_seconds < 1
+        ):
+            raise ValueError("socket timeout must be a positive integer")
+        self._socket_timeout_seconds = socket_timeout_seconds
         source = dict(os.environ if env is None else env)
         account_id = _required(source, "R2_ACCOUNT_ID")
         if _R2_ACCOUNT_ID.fullmatch(account_id) is None:
@@ -371,7 +377,7 @@ class Boto3R2Store:
     def _client(
         self, payload_bytes: int | None = None, *, single_attempt: bool = False
     ) -> S3Client:
-        timeout = _operation_timeout(payload_bytes)
+        timeout = self._socket_timeout_seconds or _operation_timeout(payload_bytes)
         attempts = 1 if single_attempt or self._stop_on_rejection or self._serial is not None else 3
         cache_key = (timeout, attempts, single_attempt)
         cached = self._clients.get(cache_key)
@@ -386,7 +392,7 @@ class Boto3R2Store:
             aws_access_key_id=self.access_key_id,
             aws_secret_access_key=self.secret_access_key,
             config=Config(
-                connect_timeout=_BASE_OPERATION_TIMEOUT_SECONDS,
+                connect_timeout=self._socket_timeout_seconds or _BASE_OPERATION_TIMEOUT_SECONDS,
                 read_timeout=timeout,
                 retries={"mode": "standard", "total_max_attempts": attempts},
                 request_checksum_calculation="when_required",

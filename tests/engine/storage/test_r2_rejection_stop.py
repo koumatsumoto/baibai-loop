@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from contextlib import closing
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -267,3 +268,22 @@ def test_exact_detached_read_needs_http_status_even_with_missing_key_code(
     with pytest.raises(r2.R2Error) as result:
         read(single_attempt=True)
     assert result.value.http_status is None
+
+
+def test_short_optional_reader_isolated_and_preserves_explicit_global_stop(tmp_path):
+    env = configuration(tmp_path)
+    with (
+        closing(r2.Boto3R2Store(bucket="private", env=env)) as primary,
+        closing(r2.Boto3R2Store(bucket="private", env=env, socket_timeout_seconds=5)) as optional,
+    ):
+        one = optional._client(single_attempt=True).meta.config
+        regular = primary._client().meta.config
+        assert (one.connect_timeout, one.read_timeout, one.retries["total_max_attempts"]) == (
+            5,
+            5,
+            1,
+        )
+        assert (regular.connect_timeout, regular.read_timeout) == (120, 120)
+        Path(env["R2_REJECTION_STOP_FILE"]).write_text("429")
+        with pytest.raises(r2.R2OperationStopped):
+            optional.get_checked_object("private", max_bytes=64, single_attempt=True)

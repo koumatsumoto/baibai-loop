@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import MockTransport
@@ -13,12 +14,14 @@ from tests.jobs.integration.test_alpaca_research_scope import _asset
 from tests.jobs.integration.test_listing_master_current import _JP, _refresh, _Store
 from tests.jobs.integration.test_us_daily_handoff import _ENV, _PRIVATE_HEADER, _whole
 from tests.jobs.integration.test_us_daily_prices import _payload
+from tests.jobs.integration.test_us_technical_input import _DAYS
 
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
 from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX, read_alpaca_sip_day
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
+from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
@@ -64,13 +67,22 @@ def run(monkeypatch, capsys):
         origin=None,
         event="schedule",
         calendar_status=200,
+        assets_status=200,
         bars_status=200,
         quoted=("AAPL", "ETF"),
         close_after_assets=None,
         pricing_before_assets=False,
         assets=_ROWS,
         bars_reply=None,
+        split_reply=None,
+        identity_seen=None,
+        clock_ref=None,
     ):
+        if identity_seen is not None:
+            first = AlpacaAssetsReceipt(identity_seen, json.dumps(assets).encode())
+            apply_listing_market_update(
+                store, "US", lambda _: prepare_alpaca_research_inventory(first).current
+            )
         if received_at is not None:
             old = AlpacaAssetsReceipt(received_at, json.dumps(assets).encode())
             apply_listing_market_update(
@@ -79,10 +91,21 @@ def run(monkeypatch, capsys):
                 lambda previous: prepare_alpaca_research_inventory(old, previous=previous).current,
             )
         calls = []
-        clock = [stamp]
+        clock = [stamp] if clock_ref is None else clock_ref
 
         def provider(request):
             path = urlsplit(str(request.url)).path
+            q = parse_qs(urlsplit(str(request.url)).query)
+            technical = (
+                path == "/v2/calendar"
+                and (date.fromisoformat(q["end"][0]) - date.fromisoformat(q["start"][0])).days > 7
+            ) or q.get("adjustment") == ["split"]
+            if technical:
+                # Existing assertions below count unchanged raw/master traffic; optional source
+                # traffic is recorded separately by the real CLI boundary tests.
+                return (
+                    split_reply(request, store) if split_reply else _whole(request, {}, status=403)
+                )
             calls.append(path)
             assert request.method == "GET"
             assert request.headers["APCA-API-KEY-ID"] == _ENV["APCA_API_KEY_ID"]
@@ -99,7 +122,7 @@ def run(monkeypatch, capsys):
                     assert not saved.day.unverified
                 if close_after_assets is not None:
                     clock[:] = [close_after_assets]
-                return _whole(request, assets)
+                return _whole(request, assets, status=assets_status)
             assert path == "/v2/stocks/bars"
             query = parse_qs(urlsplit(str(request.url)).query)
             assert query["start"] == query["end"] == [_FRI.isoformat()]
@@ -145,6 +168,7 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
     assert result == 0
     assert calls == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
     assert report == {
+        "split_technical": "source_unavailable",
         "sip_prices": {
             "status": "saved",
             "session": _FRI.isoformat(),
@@ -378,3 +402,221 @@ def test_partial_receipt_with_wrong_observed_listing_does_not_request_its_valid_
     assert report["sip_prices"]["status"] == "failed"
     assert calls == ["/v2/calendar"]
     assert store.put_keys == puts
+
+
+def _native_split_fixture(log, *, expect_master):
+    def respond(request, store):
+        path = urlsplit(str(request.url)).path
+        log.append(path)
+        assert read_current_listing_master(store)["US"].slice.session == expect_master
+        raw = read_alpaca_sip_day(store, session=_FRI)
+        assert raw is not None
+        assert not raw.day.unverified
+        q = parse_qs(urlsplit(str(request.url)).query)
+        start, end = (date.fromisoformat(q[k][0]) for k in ("start", "end"))
+        if path == "/v2/calendar":
+            return _whole(
+                request,
+                [
+                    {
+                        "date": d.isoformat(),
+                        "open": "09:30",
+                        "close": "13:00" if d == _FRI else "16:00",
+                    }
+                    for d in (*_DAYS, _MON)
+                    if start <= d <= end
+                ],
+            )
+        assert q["adjustment"] == ["split"]
+        assert q["symbols"] == ["AAPL,ETF"]
+        assert start == _DAYS[-21]
+        assert end == _FRI
+        days = [d for d in _DAYS if start <= d <= end]
+
+        def row(i, d):
+            price = 8 if i == 19 else 8.2 if i == 20 else 10
+            return {
+                "t": datetime.combine(d, time.min, ZoneInfo("America/New_York")).isoformat(),
+                "o": price,
+                "h": price,
+                "l": price,
+                "c": price,
+                "v": 10,
+            }
+
+        return _whole(
+            request,
+            {"bars": {"AAPL": [row(i, d) for i, d in enumerate(days)]}, "next_page_token": None},
+        )
+
+    return respond
+
+
+def test_real_daily_retains_exact_friday_pin_through_monday_rotation_and_ready_read(run):
+    from baibai_jobs.integration.us_split_current import (
+        SPLIT_CURRENT_KEY,
+        read_current_us_technical,
+    )
+
+    log = []
+    result, report, _, store = run(
+        quoted=("AAPL",),
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture(log, expect_master=_MON),
+        pricing_before_assets=True,
+    )
+    assert result == 0
+    assert report["split_technical"] == "updated"
+    assert store.put_keys[-1] == SPLIT_CURRENT_KEY
+    assert log.count("/v2/calendar") == 12
+    assert log.count("/v2/stocks/bars") == 1
+    ready = read_current_us_technical(store, cutoff=_MON_ORIGIN)
+    assert ready is not None
+    assert ready.technical.listing_session == ready.technical.price_session == _FRI
+    assert ready.technical.candidate_targets()[0].listing_key == ("XNAS", "AAPL")
+    assert {t.listing_key[1] for t in ready.technical.missing_current} == {"ETF"}
+    saved = read_alpaca_sip_day(store, session=_FRI)
+    assert saved is not None
+    assert ready.raw_sha256 == saved.sha256
+    assert read_current_listing_master(store)["US"].slice.session == _MON
+    before = store.put_keys.copy()
+    code, again, core, _ = run(
+        received_at=None, split_reply=_native_split_fixture(log, expect_master=_MON)
+    )
+    assert code == 0
+    assert again["split_technical"] == "preclose_master_unavailable"
+    assert core == ["/v2/calendar"]
+    assert log.count("/v2/stocks/bars") == 1
+    assert store.put_keys == before
+
+
+def test_weekend_reuses_exact_raw_and_pin_for_missing_split_then_no_duplicate_vendor_get(run):
+    stamp = _FRI_ORIGIN + timedelta(days=1)
+    code, report, _, store = run(stamp, identity_seen=_FRI_ORIGIN - timedelta(days=60))
+    assert code == 0
+    assert report["split_technical"] == "source_unavailable"
+    log = []
+    kwargs = {"received_at": None, "split_reply": _native_split_fixture(log, expect_master=_FRI)}
+    code, report, _, _ = run(stamp, **kwargs)
+    assert code == 0
+    assert report["sip_prices"]["status"] == "already_saved"
+    assert report["split_technical"] == "updated"
+    before = store.put_keys.copy()
+    code, report, _, _ = run(stamp, **kwargs)
+    assert code == 0
+    assert report["split_technical"] == "covered"
+    assert log.count("/v2/stocks/bars") == 1
+    assert store.put_keys == before
+
+
+def test_previous_split_can_publish_after_today_assets_failure(run):
+    from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY
+
+    log = []
+    code, report, _, store = run(
+        assets_status=500,
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture(log, expect_master=_FRI),
+    )
+    assert code == 1
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["listing_master"] == {"status": "failed", "reason": "OSError"}
+    assert report["split_technical"] == "updated"
+    assert log.count("/v2/stocks/bars") == 1
+    assert store.put_keys[-1] == SPLIT_CURRENT_KEY
+
+
+def test_global_r2_stop_during_today_refresh_also_stops_optional_split(run, monkeypatch):
+    from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY
+
+    def stop(*args, **kwargs):
+        raise R2OperationStopped("fixture global stop")
+
+    def unexpected_preflight(*args, **kwargs):
+        raise AssertionError("optional R2 preflight started after a global stop")
+
+    monkeypatch.setattr(us_market_daily, "apply_listing_market_update", stop)
+    monkeypatch.setattr(us_market_daily, "split_acquisition_status", unexpected_preflight)
+    log = []
+    code, report, _, store = run(
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture(log, expect_master=_FRI),
+    )
+    assert code == 1
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["listing_master"] == {"status": "failed", "reason": "R2OperationStopped"}
+    assert report["split_technical"] == "unavailable:R2OperationStopped"
+    assert not log
+    assert SPLIT_CURRENT_KEY not in store.put_keys
+
+
+def test_optional_expired_budget_does_not_change_raw_or_master_success(run):
+    log = []
+    code, report, _, _ = run(
+        _MON_ORIGIN + timedelta(minutes=81),
+        origin=_MON_ORIGIN,
+        split_reply=_native_split_fixture(log, expect_master=_MON),
+    )
+    assert code == 0
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["listing_master"]["status"] == "updated"
+    assert report["split_technical"] == "budget_exhausted"
+    assert not log
+
+
+def test_optional_expiry_between_planning_and_native_send_stops_get(run, monkeypatch):
+    from baibai_jobs.integration import us_split_starter
+
+    read_calendars = us_split_starter._read_calendar_windows
+    clock = [_MON_ORIGIN]
+    log = []
+
+    def cross_cutoff(*args, **kwargs):
+        clock[:] = [_MON_ORIGIN + timedelta(minutes=15)]
+        return read_calendars(*args, **kwargs)
+
+    monkeypatch.setattr(us_split_starter, "_read_calendar_windows", cross_cutoff)
+    code, report, _, _ = run(
+        clock_ref=clock,
+        split_reply=_native_split_fixture(log, expect_master=_MON),
+    )
+    assert code == 0
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["listing_master"]["status"] == "updated"
+    assert report["split_technical"] == "budget_exhausted"
+    assert not log
+
+
+@pytest.mark.parametrize(("start_minute", "cutoff_minute"), [(0, 15), (79, 80)])
+def test_optional_cutoff_during_encoding_never_starts_split_put(
+    run, monkeypatch, start_minute, cutoff_minute
+):
+    from baibai_jobs.integration import us_split_current
+
+    encode = us_split_current.encode_source
+    stamp = _MON_ORIGIN + timedelta(minutes=start_minute)
+    clock = [stamp]
+    encoded = []
+
+    def cross_cutoff(*args, **kwargs):
+        data = encode(*args, **kwargs)
+        encoded.append(len(data))
+        clock[:] = [_MON_ORIGIN + timedelta(minutes=cutoff_minute)]
+        return data
+
+    monkeypatch.setattr(us_split_current, "encode_source", cross_cutoff)
+    code, report, _, store = run(
+        stamp,
+        origin=_MON_ORIGIN,
+        clock_ref=clock,
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture([], expect_master=_MON),
+    )
+    assert code == 0
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["listing_master"]["status"] == "updated"
+    assert report["split_technical"] == "budget_exhausted"
+    assert len(encoded) == 1
+    assert encoded[0] > 0
+    assert store.put_keys[-1] == LISTING_MASTER_CURRENT_KEY
+    assert us_split_current.SPLIT_CURRENT_KEY not in store.put_keys
