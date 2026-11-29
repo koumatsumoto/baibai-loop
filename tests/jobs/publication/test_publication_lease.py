@@ -505,7 +505,7 @@ def test_longer_budget_is_not_an_arbitrary_ttl(
 
 @pytest.fixture
 def lease_get(monkeypatch):
-    """Only one bounded GET is allowed; another HEAD, GET or PUT fails this witness."""
+    """Use only the checked GET path; each prepared response may be consumed once."""
     store = Boto3R2Store(
         bucket="test",
         env={
@@ -517,11 +517,12 @@ def lease_get(monkeypatch):
     )
     calls = []
 
-    def prepare(result):
+    def prepare(*results):
         def get_object(*, Bucket, Key):
             assert (Bucket, Key) == ("test", lease.PUBLICATION_LEASE_KEY)
             calls.append(Key)
-            assert len(calls) == 1
+            assert len(calls) <= len(results)
+            result = results[len(calls) - 1]
             if isinstance(result, BaseException):
                 raise result
             return result
@@ -605,6 +606,78 @@ def test_only_confirmed_absence_is_missing_without_a_second_lease_request(lease_
     else:
         with pytest.raises(error):
             lease._generation(store)
+    assert calls == [lease.PUBLICATION_LEASE_KEY]
+
+
+@pytest.mark.parametrize("outcome", ["held", "replaced", "expired", "missing", "digest", "timeout"])
+def test_verify_rechecks_lease_once_after_transport_failure(lease_get, outcome, caplog):
+    prepare, calls = lease_get
+    record = lease.PublicationLease(
+        "held", "local:" + "a" * 32, "daily", NOW, NOW + lease.DAILY_LEASE_TTL
+    )
+    handle = lease.PublicationLeaseHandle(
+        record.owner, record.purpose, "held-etag", record.acquired_at_utc, record.expires_at_utc
+    )
+    failure = ReadTimeoutError(endpoint_url="https://private.example")
+    payload = lease._encode(record)
+    response = {
+        "Body": BytesIO(payload),
+        "ETag": '"other-etag"' if outcome == "replaced" else '"held-etag"',
+        "ContentLength": len(payload),
+        "ContentType": "application/json",
+        "Metadata": {
+            "sha256": "0" * 64 if outcome == "digest" else hashlib.sha256(payload).hexdigest()
+        },
+    }
+    if outcome == "missing":
+        result = ClientError(
+            {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+            "GetObject",
+        )
+    else:
+        result = failure if outcome == "timeout" else response
+    store = prepare(failure, result)
+    if outcome == "held":
+        lease.verify_held(store, handle, now=NOW)
+    elif outcome in {"replaced", "expired"}:
+        with pytest.raises(lease.LeaseError, match="expired or replaced"):
+            lease.verify_held(
+                store, handle, now=record.expires_at_utc if outcome == "expired" else NOW
+            )
+    elif outcome == "missing":
+        with pytest.raises(lease.LeaseError, match="lease is missing"):
+            lease.verify_held(store, handle, now=NOW)
+    elif outcome == "digest":
+        with pytest.raises(LakePublishError, match="missing or changed"):
+            lease.verify_held(store, handle, now=NOW)
+    else:
+        with pytest.raises(R2Error, match="timed out"):
+            lease.verify_held(store, handle, now=NOW)
+    assert calls == [lease.PUBLICATION_LEASE_KEY] * 2
+    assert "retrying GET after ReadTimeoutError" in caplog.text
+    assert "private.example" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(None, R2Error), (404, lease.LeaseError), (403, R2OperationStopped), (429, R2OperationStopped)],
+)
+def test_verify_does_not_retry_absence_or_http_rejection(lease_get, status, expected):
+    prepare, calls = lease_get
+    record = lease.PublicationLease(
+        "held", "local:" + "a" * 32, "daily", NOW, NOW + lease.DAILY_LEASE_TTL
+    )
+    handle = lease.PublicationLeaseHandle(
+        record.owner, record.purpose, "held-etag", record.acquired_at_utc, record.expires_at_utc
+    )
+    store = prepare(
+        ClientError(
+            {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": status}},
+            "GetObject",
+        )
+    )
+    with pytest.raises(expected):
+        lease.verify_held(store, handle, now=NOW)
     assert calls == [lease.PUBLICATION_LEASE_KEY]
 
 
