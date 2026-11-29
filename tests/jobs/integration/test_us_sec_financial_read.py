@@ -27,6 +27,10 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     write_sec_intake_current,
     write_sec_original,
 )
+from baibai_engine.investment_judgment.workflow.us_selection_context import (
+    read_us_discovery_context,
+)
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     sec_filing_index_url,
@@ -35,13 +39,25 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
     SecFilingIndexCapture,
     read_sec_public_filing_index,
 )
+from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
 from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import (
     USSecIssuerPeriods,
     read_fixed_us_sec_financial,
 )
-from baibai_jobs.integration.us_sec_source import _save_sec_json, read_saved_sec_json
+from baibai_jobs.integration.us_sec_source import (
+    _save_sec_directory,
+    _save_sec_json,
+    read_saved_sec_json,
+)
+from baibai_jobs.integration.us_technical_input import (
+    ReadyUSSplit,
+    USDiscoveryRow,
+    USTechnicalInput,
+)
+from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 
 @pytest.fixture
@@ -306,6 +322,243 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
             store, target, cutoff=cutoff, previous_reference=result.reference
         )
         is None
+    )
+
+
+@pytest.mark.parametrize(("sic", "expected"), [("2080", True), ("6021", False), ("6770", None)])
+def test_profit_margin_uses_the_same_filed_issuer_industry_known_before_price_close(
+    target, originals, sic, expected
+):
+    store, _, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    previous = saved.checkpoint.identity
+    assert previous is not None
+    cik = sec._CIK
+    query = SecEdgarQuery("submissions", cik)
+    old = read_saved_sec_json(store, previous.submissions[cik], query)
+    payload = json.loads(old.body)
+    payload["sic"] = sic
+    observed = capture_sec_edgar(
+        query,
+        transport=sec._transport(payload),
+        contact_email="team@baibai.test",
+        attempt_id=UUID(int=890),
+        clock=lambda: old.received_at + timedelta(seconds=1),
+    )
+    fixed = previous.model_copy(
+        update={"submissions": {**previous.submissions, cik: _save_sec_json(store, observed)}}
+    )
+    write_sec_intake_current(
+        store, saved.checkpoint.model_copy(update={"identity": fixed}), previous=saved
+    )
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    outcome = result.operands_by_instrument["us:alpaca:class-c"]
+    assert outcome.operating_margin_applicable is expected
+    assert outcome.capitalization is None
+
+
+def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical_universe(
+    target, originals, monkeypatch, tmp_path
+):
+    store, _, _, cutoff = originals
+    previous = read_sec_intake_current(store)
+    old = previous.checkpoint.identity
+    deferred = tuple((f"EX{i:03d}", f"{2000000 + i:010d}") for i in range(128))
+    missing = ("NOTSET", "0003000000")
+    symbols = ("GOOG", "GOOGL", *(symbol for symbol, _ in deferred), missing[0])
+    instruments = {symbol: f"us:alpaca:{UUID(int=i)}" for i, symbol in enumerate(symbols, 1)}
+    listing = sec._master(
+        listings=tuple(("XNAS", symbol, instrument) for symbol, instrument in instruments.items())
+    )
+    target = USSecDailyTarget(listing, target.price_close_at)
+    stamp = old.directory.received_at + timedelta(minutes=1)
+    rows = [
+        *sec._ALPHABET,
+        *([int(cik), symbol, symbol, "Nasdaq"] for symbol, cik in (*deferred, missing)),
+    ]
+    refs = {
+        cik: _save_sec_json(store, sec._submissions(symbol, cik=cik, at=stamp))
+        for symbol, cik in deferred
+    }
+    proof = SecPrecloseIdentity(
+        listing_session=listing.slice.session,
+        listing_sha256=target.listing_sha256,
+        directory=_save_sec_directory(store, sec._directory(rows, at=stamp)),
+        submissions={**old.submissions, **refs},
+    )
+    checkpoint = previous.checkpoint.with_preclose_identity(
+        proof, price_close_at=target.price_close_at
+    )
+    previous = write_sec_intake_current(store, checkpoint, previous=previous)
+
+    # The preclose roster is no longer current by the time the separately pinned reader opens it.
+    after = timedelta(days=3)
+    newer = proof.model_copy(
+        update={
+            "listing_session": proof.listing_session + after,
+            "listing_sha256": "9" * 64,
+            "directory": _save_sec_directory(store, sec._directory(rows, at=stamp + after)),
+            "submissions": {},
+        }
+    )
+    write_sec_intake_current(
+        store,
+        checkpoint.with_preclose_identity(newer, price_close_at=target.price_close_at + after),
+        previous=previous,
+    )
+    get_verified = store.get_verified_object
+    unused = {ref.body_sha256 for ref in refs.values()}
+    reads = []
+
+    def track_read(key, **kwargs):
+        digest = key.rsplit("/", 1)[-1]
+        assert digest not in unused, (
+            "an issuer without eligible periods must not reopen Submissions"
+        )
+        reads.append(digest)
+        return get_verified(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", track_read)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    own = result.sec.by_instrument[instruments["GOOG"]].reported_ticker
+    assert own.receipt_id == old.submissions[sec._CIK].receipt_id
+    assert own.received_at == old.submissions[sec._CIK].received_at
+    assert reads.count(own.body_sha256) == 1
+    assert result.sec.unbound == {
+        **{instruments[symbol]: "periodic_source_missing" for symbol, _ in deferred},
+        instruments[missing[0]]: "submissions_missing",
+    }
+    original_reads = list(reads)
+    assert (
+        read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff, previous_reference=result.reference
+        )
+        is None
+    )
+    assert reads == original_reads
+
+    technical_symbol = deferred[0][0]
+    technical_id = instruments[technical_symbol]
+    tech_model = GeneratedModel(
+        model_id="technical_analysis",
+        subject=technical_id,
+        calculation_revision="fixture",
+        payload={
+            "market": "US",
+            "ticker": technical_symbol,
+            "primary_mic": "XNAS",
+            "price_source": "alpaca_sip_daily_split",
+        },
+    )
+    session = listing.slice.session
+    technical = USTechnicalInput(
+        session,
+        session,
+        target.price_close_at,
+        cutoff,
+        target.listing_sha256,
+        listing.source,
+        listing.received_at,
+        (tech_model,),
+        tuple(
+            USDiscoveryRow(
+                USPriceTarget(("XNAS", symbol), instrument),
+                TechnicalDiscovery("matched", session.isoformat(), True)
+                if instrument == technical_id
+                else TechnicalDiscovery("unavailable", None, False),
+                instrument != technical_id,
+            )
+            for symbol, instrument in instruments.items()
+        ),
+    )
+    runs = tmp_path / "runs.sqlite"
+    ready = ReadyUSSplit(technical, "a" * 64, "b" * 64, result)
+    assert (
+        seed_us_publication(
+            runs, previous=None, ready=ready, source_key="fixture:split", cutoff=cutoff
+        )
+        == "published"
+    )
+    publication = read_us_discovery_context(
+        path=runs,
+        as_of=session,
+        known_at=datetime.now(UTC),
+        generation_id=None,
+        selection_id=None,
+        page=0,
+    )
+    assert (
+        publication["universe_count"],
+        publication["technical_matched_count"],
+        publication["financial_candidate_count"],
+    ) == (len(instruments), 1, 1)
+    assert publication["financial_input_unresolved_count"] == len(instruments) - 1
+    candidates = {row["symbol"]: row for row in publication["candidates"]}
+    assert set(candidates) == {"GOOG", technical_symbol}
+    assert candidates[technical_symbol]["financial_screening"]["growth"] == {
+        "state": "input_unresolved",
+        "missing": ["periodic_source_missing"],
+        "matched_paths": [],
+    }
+
+
+def test_expired_replay_budget_does_not_start_checkpoint_io(target, originals, monkeypatch):
+    store, _, _, cutoff = originals
+
+    def no_io(*_, **__):
+        pytest.fail("no R2 read may start after the replay budget is exhausted")
+
+    monkeypatch.setattr(store, "get_checked_object", no_io)
+    assert (
+        read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff, previous_reference=None, within_budget=lambda: False
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("explicit_stop", [False, True])
+def test_replay_budget_expiring_during_one_original_exposes_no_partial_result(
+    target, originals, monkeypatch, explicit_stop
+):
+    store, _, _, cutoff = originals
+    baseline = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert baseline is not None
+    assert baseline.operands_by_instrument
+    raw = store.get_verified_object
+    started = []
+    elapsed = [0]
+
+    def expire(key, **kwargs):
+        assert elapsed[0] == 0, "no additional original may start after expiry"
+        started.append(key)
+        elapsed[0] = 20
+        if explicit_stop:
+            raise R2OperationStopped("explicit configured rejection")
+        return raw(key, **kwargs)
+
+    def replay():
+        return read_fixed_us_sec_financial(
+            store,
+            target,
+            cutoff=cutoff,
+            previous_reference=None,
+            within_budget=lambda: elapsed[0] < 20,
+        )
+
+    monkeypatch.setattr(store, "get_verified_object", expire)
+    if explicit_stop:
+        with pytest.raises(R2OperationStopped, match="explicit configured rejection"):
+            replay()
+    else:
+        assert replay() is None
+    assert len(started) == 1
+    monkeypatch.setattr(store, "get_verified_object", raw)
+    assert (
+        read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+        == baseline
     )
 
 

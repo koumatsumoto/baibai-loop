@@ -1,6 +1,6 @@
 """Acquire and replay SEC originals through the existing private daily store."""
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from time import monotonic, sleep
@@ -30,7 +30,7 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     SecTickerExchangeReceipt,
     capture_sec_edgar,
     capture_sec_ticker_exchange,
-    read_sec_periodic_submission_metadata,
+    read_sec_periodic_submissions,
     read_sec_ticker_exchange,
     restore_sec_edgar_receipt,
     sec_user_agent,
@@ -212,6 +212,7 @@ type USSecOriginalStatus = Literal[
     "index_unavailable",
     "cover_unavailable",
     "companyfacts_unavailable",
+    "preceding_10k_unavailable",
 ]
 
 
@@ -220,6 +221,39 @@ class USSecFilingsAdvance:
     checkpoint: SavedSecIntakeCurrent | None
     plan: USSecIntakePlan
     outcomes: dict[SecPeriodicAccession, USSecOriginalStatus]
+
+
+def _annual_bridge(
+    periodic: Iterable[SecPeriodicSubmissionMetadata],
+    native: Mapping[str, SecPeriodicSubmissionMetadata],
+) -> tuple[str, SecPeriodicSubmissionMetadata] | None:
+    # Only the latest requested quarter can add one prerequisite for this issuer.
+    # Receipt rows share one confirmed CIK, provenance and availability cutoff.
+    quarters = [row for row in periodic if row.form in ("10-Q", "10-Q/A")]
+    if not quarters:
+        return None
+    latest = max((row.report_end, row.accepted_at) for row in quarters)
+    exactly_latest = [row for row in quarters if (row.report_end, row.accepted_at) == latest]
+    if len(exactly_latest) != 1:
+        return None
+    (quarter,) = exactly_latest
+    prior = [
+        row
+        for row in native.values()
+        if row.form in ("10-K", "10-K/A") and row.report_end < quarter.report_end
+    ]
+    if not prior:
+        return None
+    report_end = max(row.report_end for row in prior)
+    originals = [row for row in prior if row.report_end == report_end and row.form == "10-K"]
+    if len(originals) != 1:
+        return None
+    (annual,) = originals
+    # An amendment is never a replacement original. The reader independently
+    # excludes amended annual facts from TTM while retaining the fiscal dates.
+    if annual.accepted_at >= quarter.accepted_at:
+        return None  # Do not fall back to an older year because the nearest is not usable.
+    return quarter.accession, annual
 
 
 class USSecDailySource:
@@ -495,30 +529,23 @@ class USSecDailySource:
             else None
         )
 
-        def declared(raw: SecEdgarReceipt | None) -> dict[str, SecPeriodicSubmissionMetadata]:
-            if raw is None:
-                return {}
-            cutoff = self._clock()
-            return {
-                accession: item
-                for accession in accessions
-                if (item := read_sec_periodic_submission_metadata(raw, accession, cutoff=cutoff))
-                is not None
-            }
-
-        metadata = declared(submissions)
-        if len(metadata) != len(accessions):
+        native = (
+            read_sec_periodic_submissions(submissions, cutoff=self._clock())
+            if submissions is not None
+            else {}
+        )
+        if any(accession not in native for accession in accessions):
             fresh = self._fresh_json(query, transport=transport, deadline=deadline)
             if fresh is not None and self._clock() < deadline:
                 submissions_ref = _save_sec_json(self._store, fresh)
-                metadata = declared(fresh)
+                native = read_sec_periodic_submissions(fresh, cutoff=self._clock())
                 submissions = fresh
 
         origins = dict(previous.filings)
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
         need_facts: dict[str, SecPeriodicSubmissionMetadata] = {}
         for accession in accessions:
-            filing = metadata.get(accession)
+            filing = native.get(accession)
             key = (cik, accession)
             if filing is None:
                 outcomes[key] = "accession_unverified" if submissions else "submissions_unavailable"
@@ -541,6 +568,22 @@ class USSecDailySource:
                 outcomes[key] = "amendment_originals"
             else:
                 need_facts[accession] = filing
+
+        bridge = _annual_bridge(
+            (native[accession] for accession in accessions if accession in native), native
+        )
+        if bridge is not None and bridge[0] in need_facts:
+            _, annual = bridge
+            if annual.accession not in need_facts and (cik, annual.accession) not in outcomes:
+                staged = self._filing_originals(
+                    annual,
+                    origins.get(annual.accession, SecFilingReceipts()),
+                    transport=transport,
+                    deadline=deadline,
+                )
+                origins[annual.accession] = staged
+                if staged.index is not None and staged.cover is not None:
+                    need_facts[annual.accession] = annual
 
         facts_ref = previous.companyfacts
         if need_facts:
@@ -565,13 +608,23 @@ class USSecDailySource:
                         cutoff=self._clock(),
                     )
             for accession in need_facts:
-                if accession in available:
+                if accession not in available:
+                    status: USSecOriginalStatus = "companyfacts_unavailable"
+                elif (
+                    bridge is not None
+                    and accession == bridge[0]
+                    and bridge[1].accession not in available
+                ):
+                    # Keep the triggering 10-Q pending so a temporarily missing
+                    # annual archive or CompanyFacts row can be retried next run.
+                    status = "preceding_10k_unavailable"
+                else:
                     origins[accession] = origins[accession].model_copy(
                         update={"acquisition": "ready"}
                     )
-                    outcomes[cik, accession] = "ready"
-                else:
-                    outcomes[cik, accession] = "companyfacts_unavailable"
+                    status = "ready"
+                if accession in accessions:
+                    outcomes[cik, accession] = status
         return SecIssuerReceipts(
             submissions=submissions_ref,
             companyfacts=facts_ref,

@@ -56,23 +56,35 @@ from baibai_jobs.integration.us_daily_prices import (
     require_native_sip_scope,
 )
 from baibai_jobs.integration.us_sec_daily import CaptureUSSecIdentity, USSecDailyTarget
+from baibai_jobs.integration.us_sec_source import USSecDailySource, USSecSourceConfig
 from baibai_jobs.integration.us_split_current import save_current_us_split, split_acquisition_status
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.schedule import us_market_run_origin
 
 _NY = ZoneInfo("America/New_York")
+_SEC_BUDGET = timedelta(minutes=15)
+_SEC_IDENTITY_BUDGET = timedelta(minutes=8)
+_SEC_FILINGS_RESERVE = timedelta(minutes=5)
+_SEC_FILINGS_LIMIT = 64
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _usable_master(current: CurrentListingMarket | None, session: USRegularSession) -> bool:
+def _matches_preclose_master(
+    current: CurrentListingMarket, session: date, close_at: datetime
+) -> bool:
     return (
-        current is not None
-        and current.source == ALPACA_ASSETS_SOURCE
-        and current.slice.session == session.trading_date
-        and current.received_at < session.close_at
+        current.source == ALPACA_ASSETS_SOURCE
+        and current.slice.session == session
+        and current.received_at < close_at
+    )
+
+
+def _usable_master(current: CurrentListingMarket | None, session: USRegularSession) -> bool:
+    return current is not None and _matches_preclose_master(
+        current, session.trading_date, session.close_at
     )
 
 
@@ -219,9 +231,7 @@ def _refresh_split_starter(
     if (
         pin is None
         or previous is None
-        or previous.source != ALPACA_ASSETS_SOURCE
-        or previous.slice.session != day.session
-        or previous.received_at >= day.closed_at
+        or not _matches_preclose_master(previous, day.session, day.closed_at)
     ):
         return "preclose_master_unavailable"
     # Stop starting optional I/O at the cutoff, leaving room before the workflow's
@@ -273,12 +283,12 @@ def _capture_sec_identity(
     capture: CaptureUSSecIdentity,
     *,
     session: USRegularSession | None,
-    run_created_at: datetime,
+    deadline: datetime,
     clock: Callable[[], datetime],
 ) -> str:
     if session is None:
         return "market_closed"
-    deadline = min(session.close_at, run_created_at + timedelta(minutes=80))
+    deadline = min(deadline, session.close_at)
     if clock() >= deadline:
         return "capture_window_closed"
     latest = read_current_listing_master(store).get("US")
@@ -292,6 +302,50 @@ def _capture_sec_identity(
     return captured if clock() < deadline else "capture_window_closed"
 
 
+def _sec_filing_target(
+    previous: CurrentListingMarket | None, raw: SavedAlpacaSIPDay | None
+) -> USSecDailyTarget | str:
+    if raw is None or raw.day.unverified or not raw.day.bars:
+        return "raw_unavailable"
+    day = raw.day
+    if previous is None or not _matches_preclose_master(previous, day.session, day.closed_at):
+        return "preclose_master_unavailable"
+    return USSecDailyTarget(previous, day.closed_at)
+
+
+def _advance_sec_filings(
+    source: USSecDailySource,
+    *,
+    target: USSecDailyTarget,
+    deadline: datetime,
+    clock: Callable[[], datetime],
+) -> dict[str, object]:
+    if clock() >= deadline:
+        return {"status": "budget_exhausted"}
+    result = source.advance_periodic_filings(
+        target, deadline=deadline, max_filings=_SEC_FILINGS_LIMIT
+    )
+    if clock() >= deadline:
+        status = "budget_exhausted"
+    elif (
+        result.checkpoint is None
+        or result.checkpoint.checkpoint.preclose_identity(
+            listing_session=target.listing.slice.session,
+            listing_sha256=target.listing_sha256,
+            price_close_at=target.price_close_at,
+        )
+        is None
+    ):
+        status = "preclose_sec_identity_unavailable"
+    else:
+        status = "checked"
+    return {
+        "status": status,
+        "attempted": len(result.outcomes),
+        "ready": sum(outcome == "ready" for outcome in result.outcomes.values()),
+    }
+
+
 def run_us_market_daily(
     store: ListingMasterStore,
     *,
@@ -301,6 +355,7 @@ def run_us_market_daily(
     transport: BaseTransport,
     clock: Callable[[], datetime],
     capture_sec_identity: CaptureUSSecIdentity | None = None,
+    sec_source: USSecDailySource | None = None,
 ) -> tuple[int, dict[str, object]]:
     origin = us_market_run_origin(run_created_at, clock(), scheduled=scheduled)
     today = origin.astimezone(_NY).date()
@@ -373,13 +428,24 @@ def run_us_market_daily(
         "listing_master": master,
         "split_technical": split,
     }
+    if sec_source is not None:
+        capture_sec_identity = sec_source.capture_identity
     if capture_sec_identity is not None:
         stopped = (
             master_stopped
             or prices.get("reason") == "R2OperationStopped"
             or split == "unavailable:R2OperationStopped"
         )
-        # Optional SEC traffic uses the remaining time, not the prior SIP and split budgets.
+        # SIP and split run first. Reserve time for filing originals within the remainder
+        # of the 90-minute job instead of giving all of it to preclose identity.
+        started = clock()
+        deadline = min(started + _SEC_BUDGET, run_created_at + timedelta(minutes=80))
+        filing_target = _sec_filing_target(previous, raw)
+        has_filing_work = sec_source is not None and isinstance(filing_target, USSecDailyTarget)
+        identity_deadline = min(
+            started + _SEC_IDENTITY_BUDGET,
+            deadline - _SEC_FILINGS_RESERVE if has_filing_work else deadline,
+        )
         try:
             report["sec_identity"] = (
                 "unavailable:R2OperationStopped"
@@ -388,15 +454,31 @@ def run_us_market_daily(
                     store,
                     capture_sec_identity,
                     session=calendar.session(today),
-                    run_created_at=run_created_at,
+                    deadline=identity_deadline,
                     clock=clock,
                 )
             )
         except R2OperationStopped:
             report["sec_identity"] = "unavailable:R2OperationStopped"
             complete = False
+            stopped = True
         except Exception as error:
             report["sec_identity"] = "unavailable:" + type(error).__name__
+        if sec_source is not None:
+            if stopped:
+                report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
+            elif isinstance(filing_target, str):
+                report["sec_filings"] = {"status": filing_target}
+            else:
+                try:
+                    report["sec_filings"] = _advance_sec_filings(
+                        sec_source, target=filing_target, deadline=deadline, clock=clock
+                    )
+                except R2OperationStopped:
+                    report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
+                    complete = False
+                except Exception as error:
+                    report["sec_filings"] = {"status": "unavailable:" + type(error).__name__}
     return int(not complete), report
 
 
@@ -410,6 +492,14 @@ def main(
     try:
         credentials = alpaca_paper_credentials_from_env()
         bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
+        contact = os.environ.get("SEC_CONTACT_EMAIL", "").strip()
+        config = None
+        invalid_contact = False
+        if contact and capture_sec_identity is None:
+            try:
+                config = USSecSourceConfig(contact_email=contact)
+            except ValueError:
+                invalid_contact = True
         with (
             closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as store,
             HTTPTransport(trust_env=False, retries=0) as transport,
@@ -422,7 +512,12 @@ def main(
                 transport=transport,
                 clock=_now,
                 capture_sec_identity=capture_sec_identity,
+                sec_source=USSecDailySource(store, config, transport, clock=_now)
+                if config is not None
+                else None,
             )
+            if invalid_contact:
+                report["sec_configuration"] = "invalid_contact"
     except (Exception, R2OperationStopped) as error:
         code, report = 1, {"status": "failed", "reason": type(error).__name__}
     print(json.dumps(report, sort_keys=True))

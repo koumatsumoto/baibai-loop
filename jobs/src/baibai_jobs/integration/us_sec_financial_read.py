@@ -28,6 +28,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecFilingWitness,
     SecPublicFilingObservation,
 )
+from baibai_engine.data_collection.providers.sec_sic import observe_sec_issuer_industry
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
     SecCoverSecurity,
     SecFilingCoverCapture,
@@ -80,6 +81,10 @@ class ReadUSSecIssuerPeriods(Protocol):
         *,
         cutoff: datetime,
     ) -> USSecIssuerPeriods | None: ...
+
+
+class _ReplayBudgetExhausted(Exception):
+    """The optional replay should stop before starting more work."""
 
 
 def _body(store: SecOriginalStore, ref: SecRawReceipt) -> bytes:
@@ -140,7 +145,7 @@ def _read_public_index(
 
 
 def _read_native_periods(
-    store: SecOriginalStore,
+    read_json: Callable[[SecRawReceipt, SecEdgarQuery], SecEdgarReceipt],
     body: Callable[[SecRawReceipt], bytes],
     refs: SecIssuerReceipts,
     submissions: SecEdgarReceipt,
@@ -175,7 +180,7 @@ def _read_native_periods(
         filenames[accession] = source.primary_document
     if not evidence:
         return None
-    facts = read_saved_sec_json(store, refs.companyfacts, SecEdgarQuery("companyfacts", cik))
+    facts = read_json(refs.companyfacts, SecEdgarQuery("companyfacts", cik))
     capture = SecCompanyFactsCapture(
         facts.receipt_id, facts.received_at, facts.body_sha256, facts.body
     )
@@ -232,11 +237,57 @@ def read_fixed_us_sec_financial(
     cutoff: datetime,
     previous_reference: str | None,
     read_periods: ReadUSSecIssuerPeriods | None = None,
+    within_budget: Callable[[], bool] | None = None,
 ) -> USFinancialPublicationInput | None:
-    """Reopen the exact old SEC roster and period receipts without changing any source."""
+    """Reopen exact receipts; an optional runtime budget never alters the evidence cutoff.
+
+    A budget stop returns no candidate, not a smaller, differently qualified
+    publication. It does not cancel a checkpoint/original read already in flight.
+    """
     if cutoff.utcoffset() is None:
         raise ValueError("SEC evidence cutoff requires an offset")
-    saved = read_sec_intake_current(store)
+
+    def check_budget() -> None:
+        if within_budget is not None and not within_budget():
+            raise _ReplayBudgetExhausted
+
+    try:
+        result = _read_fixed(
+            store,
+            target,
+            cutoff=cutoff,
+            previous_reference=previous_reference,
+            read_periods=read_periods,
+            check_budget=check_budget,
+        )
+        check_budget()
+        return result
+    except _ReplayBudgetExhausted:
+        return None
+
+
+def _read_fixed(
+    store: SecOriginalStore,
+    target: USSecDailyTarget,
+    *,
+    cutoff: datetime,
+    previous_reference: str | None,
+    read_periods: ReadUSSecIssuerPeriods | None,
+    check_budget: Callable[[], None],
+) -> USFinancialPublicationInput | None:
+    def checked[T](read: Callable[[], T]) -> T:
+        check_budget()
+        result = read()
+        check_budget()
+        return result
+
+    def read_json(ref: SecRawReceipt, query: SecEdgarQuery) -> SecEdgarReceipt:
+        return checked(partial(read_saved_sec_json, store, ref, query))
+
+    def body(ref: SecRawReceipt) -> bytes:
+        return checked(partial(_body, store, ref))
+
+    saved = checked(partial(read_sec_intake_current, store))
     if saved is None:
         return None
     checkpoint = saved.checkpoint
@@ -256,7 +307,7 @@ def read_fixed_us_sec_financial(
             canonical_json(
                 {
                     "identity": proof.model_dump(mode="json"),
-                    "selector": "native-fiscal-v2" if read_periods is None else "explicit-v2",
+                    "selector": "native-fiscal-v3" if read_periods is None else "explicit-v3",
                     "filings": {cik: refs.model_dump(mode="json") for cik, refs in by_cik.items()},
                 }
             )
@@ -265,12 +316,12 @@ def read_fixed_us_sec_financial(
     if reference == previous_reference:
         return None
     submitted = {}
-    for cik, ref in proof.submissions.items():
+    for cik in sorted(by_cik):
         try:
-            submitted[cik] = read_saved_sec_json(store, ref, SecEdgarQuery("submissions", cik))
+            submitted[cik] = read_json(proof.submissions[cik], SecEdgarQuery("submissions", cik))
         except (OSError, ValueError, LakePublishError):
             continue  # A missing issuer identity does not invalidate the other originals.
-    directory = read_saved_sec_directory(store, proof.directory)
+    directory = checked(partial(read_saved_sec_directory, store, proof.directory))
     sec = bind_us_sec_inputs(
         target.listing,
         price_session=target.listing.slice.session,
@@ -279,25 +330,32 @@ def read_fixed_us_sec_financial(
         directory=directory,
         submissions=submitted,
         filings={},
+        deferred_period_ciks=proof.submissions.keys() - by_cik.keys(),
     )
-    del submitted  # Never keep both the entire Submissions and CompanyFacts bodies in memory.
+    industries = {
+        cik: observe_sec_issuer_industry(
+            receipt, expected_cik=cik, cutoff=min(cutoff, target.price_close_at)
+        )
+        for cik, receipt in submitted.items()
+    }
+    del submitted  # Release the preclose originals before reading the issuer statements.
     stocks: dict[str, list[tuple[str, SecListingIssuer]]] = defaultdict(list)
     for instrument_id, binding in sec.by_instrument.items():
         stocks[binding.issuer_cik].append((instrument_id, binding))
 
     validated = False
-    body = partial(_body, store)
     operands: dict[str, USFinancialOperands] = {}
     for cik, refs in sorted(by_cik.items()):
+        check_budget()
         if cik not in stocks or refs.submissions is None:
             continue
         try:
-            recent = read_saved_sec_json(store, refs.submissions, SecEdgarQuery("submissions", cik))
+            recent = read_json(refs.submissions, SecEdgarQuery("submissions", cik))
         except (OSError, ValueError, LakePublishError):
             continue
         if read_periods is None:
             try:
-                native = _read_native_periods(store, body, refs, recent, cutoff=cutoff)
+                native = _read_native_periods(read_json, body, refs, recent, cutoff=cutoff)
             except (OSError, ValueError, LakePublishError):
                 continue
             if native is None:
@@ -365,6 +423,12 @@ def read_fixed_us_sec_financial(
             cutoff=cutoff,
         )
         eq, ttm = derived.equity, derived.ttm_operating_income
+        industry = industries.get(cik)
+        margin_applicable = (
+            None
+            if industry is None or industry.category == "unknown"
+            else industry.category == "non_financial"
+        )
         actual_clocks = [
             original_cover.received_at,
             period.capture.received_at,
@@ -393,6 +457,7 @@ def read_fixed_us_sec_financial(
                 reference=reference,
                 available_at=max(actual_clocks),
                 common_stock=observed.common_stock,
+                operating_margin_applicable=margin_applicable,
                 equity=USQuarterEndEquity(eq.issuer_cik, eq.accession, eq.period_end, eq.amount_usd)
                 if isinstance(eq, SecParentEquity)
                 else None,

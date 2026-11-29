@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 from hashlib import sha256
+from json import loads
 from urllib.parse import urlsplit
 
 import pytest
@@ -25,6 +26,7 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     read_sec_original,
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
+from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
 from baibai_jobs.integration.us_sec_source import (
     USSecDailySource,
     USSecSourceConfig,
@@ -35,6 +37,10 @@ _CIK = sec._CIK
 _FILING_DAY = date(2026, 11, 25)
 _ACC_A = f"{_CIK}-26-000011"
 _ACC_B = f"{_CIK}-26-000012"
+_FY = f"{_CIK}-26-000005"
+_OLDER_FY = f"{_CIK}-25-000003"
+_PRIOR_YEAR = ("10-K", "2026-02-03T20:00:00Z", "2025-12-31", "year.htm")
+_OLDER_YEAR = ("10-K", "2025-02-04T20:00:00Z", "2024-12-31", "older.htm")
 _ACCEPTED = "2026-11-25T16:00:00Z"
 _ACCEPTED_2 = "2026-11-25T17:00:00Z"
 _SUBMISSIONS = SecEdgarQuery("submissions", _CIK).url
@@ -52,12 +58,15 @@ def _text(request, body, *, media="text/html"):
 
 
 class _ExpectedArchive:
-    def __init__(self, store, target, *, rows=None):
+    def __init__(self, store, target, *, rows=None, indexed=None, preclose_recent=False):
         self.rows = rows or {
             _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
             _ACC_B: ("10-K", _ACCEPTED_2, "2025-12-31", "annual.htm"),
         }
+        self.indexed = self.rows if indexed is None else indexed
+        self.preclose_recent = preclose_recent
         self.ready_facts = True
+        self.facts_override = None
         self.bad_end = None
         self.fail_cover = None
         self.bad_cover = None
@@ -103,6 +112,7 @@ class _ExpectedArchive:
             rows = [
                 f"1652044|Issuer|{form}|{_FILING_DAY}|edgar/data/1652044/{accession}.txt\n"
                 for accession, (form, _, _, _) in self.rows.items()
+                if accession in self.indexed
             ]
             raw = (
                 "Description: Master Index\nLast Data Received: November 25, 2026\n"
@@ -110,7 +120,7 @@ class _ExpectedArchive:
             ).encode()
             return _text(request, raw, media="text/plain")
         if url == _SUBMISSIONS:
-            rows = self.rows if self.starts.count(_SUBMISSIONS) > 1 else {}
+            rows = self.rows if self.preclose_recent or self.starts.count(_SUBMISSIONS) > 1 else {}
             columns = list(rows.values())
             return _whole(
                 request,
@@ -131,6 +141,8 @@ class _ExpectedArchive:
                 },
             )
         if url == _FACTS:
+            if self.facts_override is not None:
+                return _whole(request, self.facts_override)
             items = [
                 {
                     "accn": accession,
@@ -329,3 +341,180 @@ def test_wrong_native_primary_filename_does_not_start_an_archive_request(target)
     assert result.outcomes == {(_CIK, _ACC_A): "accession_unverified"}
     assert (_CIK, _ACC_A) in result.checkpoint.checkpoint.pending
     assert not any("/Archives/edgar/data/" in urlsplit(url).path for url in wire.starts)
+
+
+@pytest.mark.parametrize("amended", [False, True], ids=["original", "already-amended"])
+def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(target, amended):
+    store = _Store()
+    quarterly = sec._filing(published=None)
+    rows = {
+        _ACC_A: ("10-Q", _ACCEPTED, str(quarterly.report_end), "quarter.htm"),
+        _FY: _PRIOR_YEAR,
+        _OLDER_FY: _OLDER_YEAR,
+    }
+    if amended:
+        rows[_ACC_B] = ("10-K/A", "2026-03-03T20:00:00Z", "2025-12-31", "amend.htm")
+    wire = _native(store, target, rows=rows, indexed=(_ACC_A,), preclose_recent=True)
+    facts = loads(quarterly.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    for row in gaap["Revenues"]["units"]["USD"]:
+        row["accn"] = _ACC_A
+    gaap["StockholdersEquity"] = {
+        "units": {"USD": [{"accn": _ACC_A, "form": "10-Q", "end": "2026-09-30", "val": 80}]}
+    }
+    gaap["OperatingIncomeLoss"] = {
+        "units": {
+            "USD": [
+                {"accn": accession, "form": form, "start": start, "end": end, "val": value}
+                for accession, form, start, end, value in (
+                    (_ACC_A, "10-Q", "2026-07-01", "2026-09-30", 30),
+                    (_ACC_A, "10-Q", "2025-07-01", "2025-09-30", 20),
+                    (_ACC_A, "10-Q", "2026-01-01", "2026-09-30", 90),
+                    (_ACC_A, "10-Q", "2025-01-01", "2025-09-30", 70),
+                    (_FY, "10-K", "2025-01-01", "2025-12-31", 120),
+                    (_FY, "10-K", "2024-01-01", "2024-12-31", 110),
+                )
+            ]
+        }
+    }
+    wire.facts_override = facts
+    wire.clock = target.price_close_at + timedelta(minutes=10)
+    result = wire.source.advance_periodic_filings(
+        target, deadline=wire.clock + timedelta(minutes=20), max_filings=1
+    )
+    assert result.plan.requested == ((_CIK, _ACC_A),)
+    assert result.outcomes == {(_CIK, _ACC_A): "ready"}
+    state = result.checkpoint.checkpoint
+    assert state.pending == ()
+    originals = state.issuers[_CIK].filings
+    assert set(originals) == {_ACC_A, _FY}
+    assert originals[_FY].acquisition == "ready"
+    assert wire.starts.count(_SUBMISSIONS) == 1  # The already observed preclose original suffices.
+    assert wire.starts.count(_FACTS) == 1
+    assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 4
+    assert not any(_OLDER_FY in url or "older.htm" in url for url in wire.starts)
+
+    # Reopen the real existing reader using only the producer's persisted originals.
+    calls = wire.starts[:]
+    replayed = read_fixed_us_sec_financial(
+        store, target, cutoff=wire.clock, previous_reference=None
+    )
+    assert replayed is not None
+    observations = replayed.sec.by_issuer[_CIK]
+    assert observations.periodic_period_end == date(2026, 9, 30)
+    (quarter_revenue,) = [
+        row for row in observations.periodic if row.metric == "revenue" and row.basis == "quarter"
+    ]
+    assert quarter_revenue.current.amount == 120
+    assert quarter_revenue.prior.amount == 100
+    fund = replayed.operands_by_instrument["us:alpaca:class-c"]
+    assert fund.equity.amount_usd == 80
+    if amended:
+        assert (
+            fund.annual is None
+        )  # Use only the prior fiscal dates, not unresolved amended amounts.
+    else:
+        assert fund.annual.amount_usd == 140
+    assert wire.starts == calls
+    assert (
+        read_fixed_us_sec_financial(
+            store,
+            target,
+            cutoff=originals[_FY].index.received_at - timedelta(microseconds=1),
+            previous_reference=None,
+        )
+        is None
+    )
+
+
+def test_retry_keeps_the_trigger_pending_without_refetching_proved_originals(target):
+    store = _Store()
+    wire = _native(
+        store,
+        target,
+        rows={
+            _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
+            _FY: _PRIOR_YEAR,
+        },
+        indexed=(_ACC_A,),
+    )
+    wire.fail_cover = _FY
+    first = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    assert first.outcomes == {(_CIK, _ACC_A): "preceding_10k_unavailable"}
+    assert first.checkpoint.checkpoint.pending == ((_CIK, _ACC_A),)
+    orig = first.checkpoint.checkpoint.issuers[_CIK].filings
+    assert orig[_ACC_A].acquisition is None
+    assert orig[_ACC_A].cover is not None
+    assert orig[_FY].index is not None
+    assert orig[_FY].cover is None
+
+    wire.fail_cover = None
+    second = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    assert second.outcomes == {(_CIK, _ACC_A): "ready"}
+    assert second.checkpoint.checkpoint.pending == ()
+    assert wire.starts.count(orig[_ACC_A].index.url) == 1
+    assert wire.starts.count(orig[_ACC_A].cover.url) == 1
+    assert wire.starts.count(orig[_FY].index.url) == 1
+    assert wire.starts.count(_FACTS) == 1
+
+
+@pytest.mark.parametrize(
+    "blocked_year",
+    [
+        {_FY: ("10-K/A", "2026-02-03T20:00:00Z", "2025-12-31", "amend.htm")},
+        {_FY: _PRIOR_YEAR, _ACC_B: ("10-K", "2026-03-03T20:00:00Z", "2025-12-31", "other.htm")},
+        {_FY: ("10-K", _ACCEPTED_2, "2025-12-31", "submitted_too_late.htm")},
+    ],
+    ids=["amendment-only", "ambiguous-originals", "filed-after-quarter"],
+)
+def test_no_older_year_is_substituted_for_an_unusable_nearest_year(target, blocked_year):
+    store = _Store()
+    wire = _native(
+        store,
+        target,
+        rows={
+            _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
+            _OLDER_FY: _OLDER_YEAR,
+            **blocked_year,
+        },
+        indexed=(_ACC_A,),
+    )
+    result = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    assert result.outcomes == {(_CIK, _ACC_A): "ready"}  # This is raw acquisition only.
+    assert set(result.checkpoint.checkpoint.issuers[_CIK].filings) == {_ACC_A}
+    assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 2
+    assert (
+        read_fixed_us_sec_financial(
+            store, target, cutoff=target.price_close_at, previous_reference=None
+        )
+        is None
+    )
+
+
+def test_two_pending_quarters_share_one_bridge_for_the_newest_reporting_period(target):
+    store = _Store()
+    wire = _native(
+        store,
+        target,
+        rows={
+            _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
+            _ACC_B: ("10-Q/A", _ACCEPTED_2, "2025-09-30", "old-amendment.htm"),
+            _FY: _PRIOR_YEAR,
+            _OLDER_FY: _OLDER_YEAR,
+        },
+        indexed=(_ACC_A, _ACC_B),
+    )
+    advance = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=2
+    )
+    assert advance.plan.requested == ((_CIK, _ACC_A), (_CIK, _ACC_B))
+    assert advance.outcomes == {(_CIK, _ACC_A): "ready", (_CIK, _ACC_B): "ready"}
+    assert set(advance.checkpoint.checkpoint.issuers[_CIK].filings) == {_ACC_A, _ACC_B, _FY}
+    assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 6
+    assert wire.starts.count(_FACTS) == 1

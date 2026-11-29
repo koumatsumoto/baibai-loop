@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -172,6 +172,7 @@ def bind_us_sec_inputs(
     directory: SecTickerExchangeReceipt | None,
     submissions: Mapping[str, SecEdgarReceipt],
     filings: Mapping[str, SecFiscalQuarterInput | SecFiscalYearInput],
+    deferred_period_ciks: Set[str] = frozenset(),
 ) -> USSecInputs:
     """Keep stocks by their native UUID, and calculate entity-wide facts once per CIK.
 
@@ -182,7 +183,8 @@ def bind_us_sec_inputs(
     Bindings must be observed between the listing identity and its verified
     close. Later SEC receipts can identify the next issuer after symbol reuse.
     A bound issuer's statements only need to be public and received by the
-    analysis cutoff, which is separate from the price close.
+    analysis cutoff, which is separate from the price close. Deferred issuers
+    with no eligible period remain unresolved without opening Submissions.
     """
     if any(stamp.utcoffset() is None for stamp in (price_close_at, cutoff)):
         raise ValueError("US SEC binding requires timezone-aware clocks")
@@ -233,7 +235,11 @@ def bind_us_sec_inputs(
             continue
         submissions_receipt = submissions.get(candidate.issuer_cik)
         if submissions_receipt is None:
-            unbound[instrument_id] = "submissions_missing"
+            unbound[instrument_id] = (
+                "periodic_source_missing"
+                if candidate.issuer_cik in deferred_period_ciks
+                else "submissions_missing"
+            )
             continue
         ticker = _bound_reported_ticker(submissions_receipt, candidate, cutoff=close)
         if isinstance(ticker, str):

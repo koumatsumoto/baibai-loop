@@ -584,6 +584,50 @@ def test_same_year_amendment_warning_needs_no_cover_or_primary_document() -> Non
     )
 
 
+def test_periodic_roster_uses_only_unique_as_of_same_issuer_rows_from_recent():
+    accession = "0000000001-26-000002"  # Native accession prefix is not the registrant CIK.
+    duplicate = "0000000001-26-000003"
+    future = "0000000001-26-000004"
+    nonperiodic = "0000000001-26-000005"
+    payload = {
+        "cik": 1590715,
+        "filings": {
+            "recent": {
+                "accessionNumber": [accession, duplicate, duplicate, future, nonperiodic],
+                "form": ["10-Q", "10-K", "8-K", "10-K", "8-K"],
+                "acceptanceDateTime": ["2026-10-20T20:00:00Z"] * 3
+                + ["2026-12-02T20:00:00Z", "2026-10-20T20:00:00Z"],
+                "reportDate": ["2026-09-30"] * 5,
+                "primaryDocument": ["period.htm"] * 5,
+            },
+            "files": [{"name": "CIK0001590715-submissions-001.json"}],
+        },
+    }
+    received_at = datetime(2026, 11, 27, 20, tzinfo=UTC)
+    raw = json.dumps(payload).encode()
+    receipt = _capture(
+        SecEdgarQuery("submissions", "1590715"), lambda _: _response(raw), clock=lambda: received_at
+    )
+    assert isinstance(receipt, SecEdgarReceipt)
+    rows = sec_edgar.read_sec_periodic_submissions(receipt, cutoff=received_at)
+    assert set(rows) == {accession}
+    assert (rows[accession].issuer_cik, rows[accession].receipt_id) == (
+        "0001590715",
+        receipt.receipt_id,
+    )
+    assert (
+        sec_edgar.read_sec_periodic_submissions(
+            receipt, cutoff=received_at - timedelta(microseconds=1)
+        )
+        == {}
+    )
+    wrong_issuer = _capture(
+        SecEdgarQuery("submissions", "1590716"), lambda _: _response(raw), clock=lambda: received_at
+    )
+    assert isinstance(wrong_issuer, SecEdgarReceipt)
+    assert sec_edgar.read_sec_periodic_submissions(wrong_issuer, cutoff=received_at) == {}
+
+
 def test_reported_identity_is_not_available_before_actual_receipt() -> None:
     q = SecEdgarQuery("submissions", "320193")
     good = _capture(q, lambda _: _response(_ticker_submissions("320193", ["AAPL"])))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
@@ -25,6 +26,14 @@ _CONTACT = re.compile(
     r"[A-Za-z0-9_+%\-]+(?:\.[A-Za-z0-9_+%\-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 )
 _CORE_RECENT_COLUMNS = {"accessionNumber", "form", "acceptanceDateTime"}
+_PERIODIC_COLUMNS = (
+    "accessionNumber",
+    "form",
+    "acceptanceDateTime",
+    "reportDate",
+    "primaryDocument",
+)
+_ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
 SEC_TICKER_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 _REPRESENTATION_HEADERS = {
     "content-type",
@@ -340,30 +349,60 @@ def read_sec_periodic_submission_metadata(
 ) -> SecPeriodicSubmissionMetadata | None:
     """Retain a native periodic row, including annual amendments, for separate review."""
     recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
-    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate", "primaryDocument")
-    if recent is None or not recent.keys() >= set(columns):
+    if recent is None or not recent.keys() >= set(_PERIODIC_COLUMNS):
         return None
     matches = [
         (form, accepted, end, document)
         for candidate, form, accepted, end, document in zip(
-            *(recent[key] for key in columns), strict=True
+            *(recent[key] for key in _PERIODIC_COLUMNS), strict=True
         )
         if candidate == accession
     ]
-    if len(matches) != 1:
-        return None
-    form, accepted, end, document = matches[0]
+    return _periodic_submission(receipt, accession, *matches[0]) if len(matches) == 1 else None
+
+
+def read_sec_periodic_submissions(
+    receipt: SecEdgarReceipt, *, cutoff: datetime
+) -> dict[str, SecPeriodicSubmissionMetadata]:
+    """Read unique periodic rows from this fixed recent response, never its linked files."""
+    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    if recent is None or not recent.keys() >= set(_PERIODIC_COLUMNS):
+        return {}
+    counts = Counter(value for value in recent["accessionNumber"] if isinstance(value, str))
+    rows = {}
+    for accession, form, accepted, end, document in zip(
+        *(recent[key] for key in _PERIODIC_COLUMNS), strict=True
+    ):
+        if (
+            isinstance(accession, str)
+            and counts[accession] == 1
+            and (row := _periodic_submission(receipt, accession, form, accepted, end, document))
+            is not None
+        ):
+            rows[accession] = row
+    return rows
+
+
+def _periodic_submission(
+    receipt: SecEdgarReceipt,
+    accession: str,
+    form: object,
+    accepted: object,
+    end: object,
+    document: object,
+) -> SecPeriodicSubmissionMetadata | None:
     if (
-        not isinstance(document, str)
+        not _ACCESSION.fullmatch(accession)
+        or not isinstance(document, str)
         or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.html?", document) is None
     ):
         return None
-    period = _native_period_times(accepted, end, received_at=receipt.received_at)
-    if period is None:
-        return None
-    accepted_at, report_end = period
     match form:
         case "10-K" | "10-K/A" | "10-Q" | "10-Q/A" as periodic:
+            period = _native_period_times(accepted, end, received_at=receipt.received_at)
+            if period is None:
+                return None
+            accepted_at, report_end = period
             return SecPeriodicSubmissionMetadata(
                 receipt.request.cik,
                 accession,
@@ -395,7 +434,7 @@ def read_sec_observed_annual_amendment_ends(
         if (
             form == "10-K/A"
             and isinstance(accession, str)
-            and re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", accession)
+            and _ACCESSION.fullmatch(accession)
             and (period := _native_period_times(accepted, end, received_at=receipt.received_at))
             is not None
         ):
