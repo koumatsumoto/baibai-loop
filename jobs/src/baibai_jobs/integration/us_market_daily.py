@@ -558,8 +558,8 @@ def run_us_market_daily(
                 except R2OperationStopped:
                     stopped = True
                     complete = False
-                except Exception:
-                    pass  # Preserve the original unavailability; no target was admitted.
+                except Exception as error:
+                    report["sec_retry_recovery"] = "unavailable:" + type(error).__name__
             if stopped:
                 report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
             elif isinstance(filing_target, str):
