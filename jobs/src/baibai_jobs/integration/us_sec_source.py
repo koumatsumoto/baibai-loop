@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from time import monotonic, sleep
 from typing import Literal
 from uuid import uuid4
@@ -66,7 +67,12 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
     sec_submissions_request_scope,
 )
-from baibai_engine.storage.objects.r2 import VerifiedObjectMetadataReader
+from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
+    CheckedObjectMetadataReader,
+    RemoteObject,
+    VerifiedObjectMetadataReader,
+)
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, USSecIdentityStatus
 from baibai_jobs.integration.us_sec_index_days import sec_index_quarters, select_sec_index_days
 from baibai_jobs.integration.us_sec_intake_plan import (
@@ -131,6 +137,89 @@ class _WindowTransport(BaseTransport):
         if response.status_code in (403, 429):
             self._paused = True
         return response
+
+
+class _WindowStore:
+    """No new SEC store operation starts after its optional stage expires."""
+
+    def __init__(
+        self, store: SecOriginalStore, *, deadline: datetime, clock: Callable[[], datetime]
+    ) -> None:
+        self._store = store
+        self._deadline = deadline
+        self._clock = clock
+
+    def _check(self) -> None:
+        # An admitted operation may finish later. Do not retry it or start
+        # subsequent verification/validation/CAS after the deadline.
+        if self._clock() >= self._deadline:
+            raise AcquisitionDeadlineExceeded("SEC original store window closed")
+
+    def head(self, key: str) -> RemoteObject | None:
+        self._check()
+        if isinstance(self._store, Boto3R2Store):
+            return self._store.head(key, single_attempt=True)
+        return self._store.head(key)
+
+    def get_bytes(self, key: str) -> bytes:
+        self._check()
+        return self._store.get_bytes(key)
+
+    def download_file(self, key: str, path: Path, *, expect_bytes: int | None = None) -> None:
+        self._check()
+        self._store.download_file(key, path, expect_bytes=expect_bytes)
+
+    def get_verified_object(
+        self, key: str, *, sha256: str, max_bytes: int
+    ) -> tuple[bytes, RemoteObject] | None:
+        self._check()
+        if isinstance(self._store, Boto3R2Store):
+            return self._store.get_verified_object(
+                key, sha256=sha256, max_bytes=max_bytes, single_attempt=True
+            )
+        return self._store.get_verified_object(key, sha256=sha256, max_bytes=max_bytes)
+
+    def put_file(
+        self,
+        key: str,
+        path: Path,
+        *,
+        sha256: str,
+        content_md5: str,
+        content_type: str,
+        if_match: str | None = None,
+        if_none_match: bool = False,
+    ) -> RemoteObject:
+        self._check()
+        if isinstance(self._store, Boto3R2Store):
+            return self._store.put_file(
+                key,
+                path,
+                sha256=sha256,
+                content_md5=content_md5,
+                content_type=content_type,
+                if_match=if_match,
+                if_none_match=if_none_match,
+                single_attempt=True,
+            )
+        return self._store.put_file(
+            key,
+            path,
+            sha256=sha256,
+            content_md5=content_md5,
+            content_type=content_type,
+            if_match=if_match,
+            if_none_match=if_none_match,
+        )
+
+
+class _WindowCheckedStore(_WindowStore):
+    def get_checked_object(self, key: str, *, max_bytes: int) -> tuple[bytes, RemoteObject] | None:
+        self._check()
+        if isinstance(self._store, Boto3R2Store):
+            return self._store.get_checked_object(key, max_bytes=max_bytes, single_attempt=True)
+        assert isinstance(self._store, CheckedObjectMetadataReader)
+        return self._store.get_checked_object(key, max_bytes=max_bytes)
 
 
 def read_saved_sec_directory(
@@ -276,6 +365,14 @@ class USSecDailySource:
         self._wait = wait
         self._monotonic = monotonic_clock
 
+    def _window_store(self, deadline: datetime) -> SecOriginalStore:
+        cls = (
+            _WindowCheckedStore
+            if isinstance(self._store, CheckedObjectMetadataReader)
+            else _WindowStore
+        )
+        return cls(self._store, deadline=deadline, clock=self._clock)
+
     def capture_identity(
         self,
         target: USSecDailyTarget,
@@ -283,9 +380,20 @@ class USSecDailySource:
         deadline: datetime,
     ) -> USSecIdentityStatus:
         deadline = min(deadline, target.price_close_at)
-        if self._clock() >= deadline:
+        store = self._window_store(deadline)
+        try:
+            return self._capture_identity(store, target, deadline=deadline)
+        except AcquisitionDeadlineExceeded:
             return "unavailable"
-        previous = read_sec_intake_current(self._store)
+
+    def _capture_identity(
+        self,
+        store: SecOriginalStore,
+        target: USSecDailyTarget,
+        *,
+        deadline: datetime,
+    ) -> USSecIdentityStatus:
+        previous = read_sec_intake_current(store)
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
         session = target.listing.slice.session
         digest = target.listing_sha256
@@ -302,7 +410,7 @@ class USSecDailySource:
             monotonic_clock=self._monotonic,
         )
         if prior is not None:
-            directory = read_saved_sec_directory(self._store, prior.directory)
+            directory = read_saved_sec_directory(store, prior.directory)
         else:
             try:
                 fresh = capture_sec_ticker_exchange(
@@ -322,7 +430,7 @@ class USSecDailySource:
         scope = sec_submissions_request_scope(target.listing, rows)
         if not scope:
             return "unavailable"
-        ref = prior.directory if prior is not None else _save_sec_directory(self._store, directory)
+        ref = prior.directory if prior is not None else _save_sec_directory(store, directory)
         # A new master never inherits the old directory. Unchanged issuer originals
         # may be reused only if they are newer than the exact listing UUID.
         saved = dict(prior.submissions) if prior is not None else {}
@@ -353,7 +461,7 @@ class USSecDailySource:
                 and receipt.state == "received"
                 and (seen_at <= receipt.received_at < deadline)
             ):
-                saved[cik] = _save_sec_json(self._store, receipt)
+                saved[cik] = _save_sec_json(store, receipt)
         proof = SecPrecloseIdentity(
             listing_session=session,
             listing_sha256=digest,
@@ -364,7 +472,7 @@ class USSecDailySource:
         if self._clock() >= deadline:
             return "unavailable"
         if advanced != checkpoint:
-            write_sec_intake_current(self._store, advanced, previous=previous)
+            write_sec_intake_current(store, advanced, previous=previous)
         if set(scope) - saved.keys():
             return "partial"
         return "updated" if advanced != checkpoint else "unchanged"
@@ -392,6 +500,7 @@ class USSecDailySource:
 
     def _archive_original(
         self,
+        store: SecOriginalStore,
         query: SecFilingDocumentQuery,
         prior: SecRawReceipt | None,
         *,
@@ -404,7 +513,7 @@ class USSecDailySource:
                 prior.attempt_id,
                 prior.received_at,
                 prior.status_code,
-                read_sec_original(self._store, body_sha256=prior.body_sha256, size=prior.size),
+                read_sec_original(store, body_sha256=prior.body_sha256, size=prior.size),
                 None,
                 prior.headers,
             )
@@ -432,6 +541,7 @@ class USSecDailySource:
 
     def _save_archive(
         self,
+        store: SecOriginalStore,
         raw: SecFilingDocumentReceipt,
         prior: SecRawReceipt | None,
     ) -> SecRawReceipt:
@@ -446,11 +556,12 @@ class USSecDailySource:
             headers=raw.headers,
         )
         if ref != prior:
-            write_sec_original(self._store, ref, raw.body)
+            write_sec_original(store, ref, raw.body)
         return ref
 
     def _filing_originals(
         self,
+        store: SecOriginalStore,
         filing: SecPeriodicSubmissionMetadata,
         prior: SecFilingReceipts,
         *,
@@ -458,7 +569,9 @@ class USSecDailySource:
         deadline: datetime,
     ) -> SecFilingReceipts:
         query = SecFilingDocumentQuery(filing.issuer_cik, filing.accession)
-        index = self._archive_original(query, prior.index, transport=transport, deadline=deadline)
+        index = self._archive_original(
+            store, query, prior.index, transport=transport, deadline=deadline
+        )
         if index is None:
             return SecFilingReceipts()
         captured = SecFilingIndexCapture(
@@ -478,8 +591,9 @@ class USSecDailySource:
             return SecFilingReceipts()
         if public is None or public.report_end != filing.report_end or self._clock() >= deadline:
             return SecFilingReceipts()
-        index_ref = self._save_archive(index, prior.index)
+        index_ref = self._save_archive(store, index, prior.index)
         cover = self._archive_original(
+            store,
             SecFilingDocumentQuery(filing.issuer_cik, filing.accession, filing.primary_document),
             prior.cover,
             transport=transport,
@@ -505,10 +619,13 @@ class USSecDailySource:
             or self._clock() >= deadline
         ):
             return SecFilingReceipts(index=index_ref)
-        return SecFilingReceipts(index=index_ref, cover=self._save_archive(cover, prior.cover))
+        return SecFilingReceipts(
+            index=index_ref, cover=self._save_archive(store, cover, prior.cover)
+        )
 
     def _acquire_issuer(
         self,
+        store: SecOriginalStore,
         cik: str,
         accessions: tuple[str, ...],
         previous: SecIssuerReceipts,
@@ -524,7 +641,7 @@ class USSecDailySource:
             default=None,
         )
         submissions = (
-            read_saved_sec_json(self._store, submissions_ref, query)
+            read_saved_sec_json(store, submissions_ref, query)
             if submissions_ref is not None and submissions_ref.received_at <= self._clock()
             else None
         )
@@ -537,7 +654,7 @@ class USSecDailySource:
         if any(accession not in native for accession in accessions):
             fresh = self._fresh_json(query, transport=transport, deadline=deadline)
             if fresh is not None and self._clock() < deadline:
-                submissions_ref = _save_sec_json(self._store, fresh)
+                submissions_ref = _save_sec_json(store, fresh)
                 native = read_sec_periodic_submissions(fresh, cutoff=self._clock())
                 submissions = fresh
 
@@ -551,6 +668,7 @@ class USSecDailySource:
                 outcomes[key] = "accession_unverified" if submissions else "submissions_unavailable"
                 continue
             staged = self._filing_originals(
+                store,
                 filing,
                 origins.get(accession, SecFilingReceipts()),
                 transport=transport,
@@ -576,6 +694,7 @@ class USSecDailySource:
             _, annual = bridge
             if annual.accession not in need_facts and (cik, annual.accession) not in outcomes:
                 staged = self._filing_originals(
+                    store,
                     annual,
                     origins.get(annual.accession, SecFilingReceipts()),
                     transport=transport,
@@ -589,7 +708,7 @@ class USSecDailySource:
         if need_facts:
             query = SecEdgarQuery("companyfacts", cik)
             facts = (
-                read_saved_sec_json(self._store, facts_ref, query)
+                read_saved_sec_json(store, facts_ref, query)
                 if facts_ref is not None and facts_ref.received_at <= self._clock()
                 else None
             )
@@ -601,7 +720,7 @@ class USSecDailySource:
             if len(available) != len(need_facts):
                 fresh = self._fresh_json(query, transport=transport, deadline=deadline)
                 if fresh is not None and self._clock() < deadline:
-                    facts_ref = _save_sec_json(self._store, fresh)
+                    facts_ref = _save_sec_json(store, fresh)
                     available = available_sec_companyfacts_accessions(
                         fresh,
                         need_facts,
@@ -732,7 +851,38 @@ class USSecDailySource:
             raise ValueError("do not start an open EDGAR index day")
         if type(max_filings) is not int or max_filings < 0:
             raise ValueError("SEC intake requires a nonnegative filing limit")
-        previous = read_sec_intake_current(self._store)
+        store = self._window_store(deadline)
+        previous = None
+        try:
+            previous = read_sec_intake_current(store)
+            return self._advance_filing_checkpoint(
+                store,
+                target,
+                previous=previous,
+                started=checked,
+                deadline=deadline,
+                max_filings=max_filings,
+                expected_index_days=expected_index_days,
+                acquire_originals=acquire_originals,
+            )
+        except AcquisitionDeadlineExceeded:
+            checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
+            return USSecFilingsAdvance(
+                previous, USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending), {}
+            )
+
+    def _advance_filing_checkpoint(
+        self,
+        store: SecOriginalStore,
+        target: USSecDailyTarget,
+        *,
+        previous: SavedSecIntakeCurrent | None,
+        started: datetime,
+        deadline: datetime,
+        max_filings: int,
+        expected_index_days: Sequence[date] | None,
+        acquire_originals: bool,
+    ) -> USSecFilingsAdvance:
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
         proof = checkpoint.preclose_identity(
             listing_session=target.listing.slice.session,
@@ -741,8 +891,8 @@ class USSecDailySource:
         )
         scope = None
         if proof is not None:
-            original = read_saved_sec_directory(self._store, proof.directory)
-            rows = read_sec_ticker_exchange(original, cutoff=checked)
+            original = read_saved_sec_directory(store, proof.directory)
+            rows = read_sec_ticker_exchange(original, cutoff=started)
             if not isinstance(rows, str):
                 scope = sec_submissions_request_scope(target.listing, rows).keys()
         completed = frozenset(
@@ -765,7 +915,7 @@ class USSecDailySource:
             index_days = (
                 self._discover_index_days(
                     transport,
-                    started=checked,
+                    started=started,
                     deadline=deadline,
                     scanned_through=checkpoint.scanned_through,
                 )
@@ -790,7 +940,7 @@ class USSecDailySource:
                 approved = read_sec_daily_index(receipt, cutoff=self._clock())
                 if isinstance(approved, str):
                     break
-                last_ref = _save_sec_daily_index(self._store, receipt)
+                last_ref = _save_sec_daily_index(store, receipt)
                 days[day] = approved.keys
         plan = plan_us_sec_intake(
             scanned_through=checkpoint.scanned_through,
@@ -805,6 +955,7 @@ class USSecDailySource:
         if acquire_originals and transport is not None and proof is not None:
             for cik, accessions in plan.by_issuer.items():
                 result, progress = self._acquire_issuer(
+                    store,
                     cik,
                     accessions,
                     issuers.get(cik, SecIssuerReceipts()),
@@ -829,12 +980,11 @@ class USSecDailySource:
             }
         )
         if self._clock() >= deadline:
-            unstarted = USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending)
-            return USSecFilingsAdvance(previous, unstarted, {})
+            raise AcquisitionDeadlineExceeded("SEC filing window closed before checkpoint CAS")
         if advanced == checkpoint:
             return USSecFilingsAdvance(previous, plan, outcomes)
         return USSecFilingsAdvance(
-            write_sec_intake_current(self._store, advanced, previous=previous),
+            write_sec_intake_current(store, advanced, previous=previous),
             plan,
             outcomes,
         )

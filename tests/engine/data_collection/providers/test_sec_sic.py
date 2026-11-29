@@ -41,6 +41,7 @@ def _submissions(cik="0000021344", **fields):
     ("cik", "code", "category"),
     [
         ("0000021344", "2080", "non_financial"),  # Official example: beverages.
+        ("0001652044", "7370", "non_financial"),  # Alphabet's filed primary SIC.
         ("0000019617", "6021", "financial"),  # Official example: national commercial banks.
         ("0000000123", "6331", "financial"),
         ("0000000123", "6200", "financial"),

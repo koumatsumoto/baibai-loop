@@ -325,7 +325,9 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     )
 
 
-@pytest.mark.parametrize(("sic", "expected"), [("2080", True), ("6021", False), ("6770", None)])
+@pytest.mark.parametrize(
+    ("sic", "expected"), [("2080", True), ("7370", True), ("6021", False), ("6770", None)]
+)
 def test_profit_margin_uses_the_same_filed_issuer_industry_known_before_price_close(
     target, originals, sic, expected
 ):

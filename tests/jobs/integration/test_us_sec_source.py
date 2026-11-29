@@ -13,7 +13,11 @@ from tests.jobs.integration.test_us_daily_handoff import _whole
 from baibai_engine.data_collection.providers.sec_daily_directory import SecIndexQuarter
 from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_index_url
 from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery
-from baibai_engine.data_collection.providers.sec_edgar_native import read_sec_intake_current
+from baibai_engine.data_collection.providers.sec_edgar_native import (
+    SEC_INTAKE_CURRENT_KEY,
+    read_sec_intake_current,
+)
+from baibai_engine.storage.objects.r2 import Boto3R2Store, R2OperationStopped
 from baibai_jobs.integration import us_sec_source
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_source import (
@@ -305,3 +309,112 @@ def test_unreadable_master_stops_before_loading_a_later_quarter(target):
     assert current.directory_url not in starts
     assert saved == before
     assert plan.scanned_through == sep29
+
+
+def test_an_already_expired_source_window_starts_no_store_or_sec_io(target, monkeypatch):
+    store = _Store()
+    source, starts, clock = _source(store, target, include_capture_log=True)
+    clock[0] = target.price_close_at
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("the SEC stage must not start a checkpoint read after its deadline")
+
+    monkeypatch.setattr(store, "get_checked_object", unexpected)
+    assert source.capture_identity(target, deadline=clock[0]) == "unavailable"
+    result = source.advance_periodic_filings(target, deadline=clock[0], max_filings=1)
+    assert result.checkpoint is None
+    assert result.outcomes == {}
+    assert starts == []
+
+
+@pytest.mark.parametrize("stage", ["identity", "filings"])
+def test_close_during_checkpoint_original_validation_stops_between_r2_calls(
+    target, monkeypatch, stage
+):
+    store = _Store()
+    source, starts, clock = _source(store, target, include_capture_log=True)
+    deadline = target.price_close_at
+    if stage == "filings":
+        assert source.capture_identity(target, deadline=deadline) == "updated"
+    before = read_sec_intake_current(store)
+    writes = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
+    checked = []
+    publishing = False
+    original_write = us_sec_source.write_sec_intake_current
+    original_head = store.head
+
+    def current(*args, **kwargs):
+        nonlocal publishing
+        publishing = True
+        try:
+            return original_write(*args, **kwargs)
+        finally:
+            publishing = False
+
+    def head(key):
+        assert clock[0] < deadline
+        response = original_head(key)
+        if publishing:
+            checked.append(key)
+            clock[0] = deadline
+        return response
+
+    def put_file(key, *args, **kwargs):
+        assert clock[0] < deadline
+        return original_put(key, *args, **kwargs)
+
+    original_put = store.put_file
+    monkeypatch.setattr(us_sec_source, "write_sec_intake_current", current)
+    with monkeypatch.context() as active:
+        active.setattr(store, "head", head)
+        active.setattr(store, "put_file", put_file)
+        if stage == "identity":
+            assert source.capture_identity(target, deadline=deadline) == "unavailable"
+        else:
+            first, _ = _days(target)
+            saved, plan = source.queue_periodic_filings(
+                target, deadline=deadline, expected_index_days=[first], max_filings=1
+            )
+            assert saved == before
+            assert not plan.requested
+
+    assert len(checked) == 1
+    assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == writes
+    assert read_sec_intake_current(store) == before
+    assert starts
+
+
+def test_an_explicit_r2_stop_during_capture_is_not_a_budget_expiry(target, monkeypatch):
+    store = _Store()
+    source, starts = _source(store, target)
+
+    def reject(*args, **kwargs):
+        raise R2OperationStopped("explicit storage rejection")
+
+    monkeypatch.setattr(store, "head", reject)
+    with pytest.raises(R2OperationStopped):
+        source.capture_identity(target, deadline=target.price_close_at)
+    assert len(starts) == 1  # The ticker directory arrived; no issuer was attempted.
+    assert store.put_keys == []
+
+
+def test_optional_source_uses_the_existing_single_attempt_boto_paths(target, monkeypatch):
+    memory = _Store()
+    adapter = Boto3R2Store.__new__(Boto3R2Store)
+    observed = []
+
+    def expect_single(operation, delegate):
+        def execute(*args, single_attempt=False, **kwargs):
+            assert single_attempt is True
+            observed.append(operation)
+            return delegate(*args, **kwargs)
+
+        return execute
+
+    for method in ("get_checked_object", "get_verified_object", "head", "put_file"):
+        monkeypatch.setattr(adapter, method, expect_single(method, getattr(memory, method)))
+    source, starts = _source(adapter, target)
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    assert source.capture_identity(target, deadline=target.price_close_at) == "unchanged"
+    assert len(starts) == 2
+    assert set(observed) == {"get_checked_object", "get_verified_object", "head", "put_file"}
