@@ -79,6 +79,7 @@ class _ExpectedArchive:
         self.facts_override = None
         self.bad_end = None
         self.fail_cover = None
+        self.fail_cover_status = 404
         self.bad_cover = None
         self.store = store
         self.clock = target.price_close_at - timedelta(minutes=20)
@@ -180,7 +181,7 @@ class _ExpectedArchive:
             expected = index.rsplit("/", 1)[0] + "/" + primary
             if url == expected:
                 if accession == self.fail_cover:
-                    return _whole(request, {}, status=404)
+                    return _whole(request, {}, status=self.fail_cover_status)
                 if accession == self.bad_cover:
                     return _text(request, b"<html><body>Generic Landing Page</body></html>")
                 return _text(request, self.primary_cover())
@@ -355,7 +356,10 @@ def test_wrong_native_primary_filename_does_not_start_an_archive_request(target)
 
 @pytest.mark.parametrize("amended", [False, True], ids=["original", "already-amended"])
 @pytest.mark.parametrize("indexed", [False, True], ids=["cold-enrollment", "new-filing"])
-def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(target, amended, indexed):
+@pytest.mark.parametrize("old_cover_denied", [False, True])
+def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(
+    target, amended, indexed, old_cover_denied
+):
     store = _Store()
     quarterly = sec._filing(published=None)
     rows = {
@@ -391,6 +395,9 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(target, 
         }
     }
     wire.facts_override = facts
+    if old_cover_denied:
+        wire.fail_cover = _FY
+        wire.fail_cover_status = 403
     wire.clock = target.price_close_at + timedelta(minutes=10)
     result = wire.source.advance_periodic_filings(
         target, deadline=wire.clock + timedelta(minutes=20), max_filings=1
@@ -401,10 +408,14 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(target, 
     assert state.pending == ()
     originals = state.issuers[_CIK].filings
     assert set(originals) == {_ACC_A, _FY}
-    assert originals[_FY].acquisition == "ready"
+    assert originals[_ACC_A].acquisition == "ready"
+    assert originals[_FY].index is not None
+    assert originals[_FY].cover is None
+    assert originals[_FY].acquisition is None
     assert wire.starts.count(_SUBMISSIONS) == 1  # The already observed preclose original suffices.
     assert wire.starts.count(_FACTS) == 1
-    assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 4
+    assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 3
+    assert SecFilingDocumentQuery(_CIK, _FY, _PRIOR_YEAR[3]).url not in wire.starts
     assert not any(_OLDER_FY in url or "older.htm" in url for url in wire.starts)
 
     # Reopen the real existing reader using only the producer's persisted originals.
@@ -451,7 +462,7 @@ def test_retry_keeps_the_trigger_pending_without_refetching_proved_originals(tar
         },
         indexed=(_ACC_A,),
     )
-    wire.fail_cover = _FY
+    wire.bad_end = _FY
     first = wire.source.advance_periodic_filings(
         target, deadline=target.price_close_at, max_filings=1
     )
@@ -460,10 +471,10 @@ def test_retry_keeps_the_trigger_pending_without_refetching_proved_originals(tar
     orig = first.checkpoint.checkpoint.issuers[_CIK].filings
     assert orig[_ACC_A].acquisition is None
     assert orig[_ACC_A].cover is not None
-    assert orig[_FY].index is not None
+    assert orig[_FY].index is None
     assert orig[_FY].cover is None
 
-    wire.fail_cover = None
+    wire.bad_end = None
     second = wire.source.advance_periodic_filings(
         target, deadline=target.price_close_at, max_filings=1
     )
@@ -471,7 +482,7 @@ def test_retry_keeps_the_trigger_pending_without_refetching_proved_originals(tar
     assert second.checkpoint.checkpoint.pending == ()
     assert wire.starts.count(orig[_ACC_A].index.url) == 1
     assert wire.starts.count(orig[_ACC_A].cover.url) == 1
-    assert wire.starts.count(orig[_FY].index.url) == 1
+    assert wire.starts.count(SecFilingDocumentQuery(_CIK, _FY).url) == 2
     assert wire.starts.count(_FACTS) == 1
 
 
@@ -529,8 +540,34 @@ def test_two_pending_quarters_share_one_bridge_for_the_newest_reporting_period(t
     assert advance.plan.requested == ((_CIK, _ACC_A), (_CIK, _ACC_B))
     assert advance.outcomes == {(_CIK, _ACC_A): "ready", (_CIK, _ACC_B): "ready"}
     assert set(advance.checkpoint.checkpoint.issuers[_CIK].filings) == {_ACC_A, _ACC_B, _FY}
-    assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 6
+    assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 5
     assert wire.starts.count(_FACTS) == 1
+
+
+@pytest.mark.parametrize("with_quarter", [False, True])
+def test_a_requested_annual_remains_pending_without_its_own_cover(target, with_quarter):
+    store = _Store()
+    rows = {_FY: _PRIOR_YEAR}
+    if with_quarter:
+        rows[_ACC_A] = ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm")
+    wire = _native(store, target, rows=rows, preclose_recent=True)
+    wire.fail_cover = _FY
+    advance = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=len(rows)
+    )
+
+    expected = {(_CIK, _FY): "cover_unavailable"}
+    if with_quarter:
+        expected[_CIK, _ACC_A] = "ready"
+    assert advance.outcomes == expected
+    state = read_sec_intake_current(store).checkpoint
+    original = state.issuers[_CIK].filings[_FY]
+    assert original.index is not None
+    assert original.cover is None
+    assert original.acquisition is None
+    assert state.pending == ((_CIK, _FY),)
+    assert SecFilingDocumentQuery(_CIK, _FY, _PRIOR_YEAR[3]).url in wire.starts
+    assert wire.starts.count(_FACTS) == int(with_quarter)
 
 
 def test_no_spare_slots_never_open_unqueued_historic_originals(target):

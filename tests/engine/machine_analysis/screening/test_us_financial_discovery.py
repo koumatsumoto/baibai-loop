@@ -1,10 +1,11 @@
 """Accepted US filing inputs admit the same independent hypotheses as JP."""
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from json import dumps, loads
+from zoneinfo import ZoneInfo
 
 import pytest
 from tests.engine.machine_analysis.observations.financials.test_sec_fiscal_observations import (
@@ -16,6 +17,8 @@ from tests.engine.machine_analysis.observations.financials.test_sec_fiscal_obser
 from tests.engine.machine_analysis.screening import test_financial_growth as jp
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecIssuerUsdObservation,
+    SecPublicFilingObservation,
     SecReportedDuration,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
@@ -30,6 +33,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
 )
 
 _SESSION = date(2026, 11, 27)
+_CLOSE = datetime(2026, 11, 27, 13, tzinfo=ZoneInfo("America/New_York"))
 
 
 def _issuer(*, sales=(100, 120), income=(10, 30), replace_revenue_tag=False):
@@ -83,7 +87,7 @@ def _inputs(issuer):
             Decimal(90),
         ),
         "capitalization": USIssuerCapitalization(issuer.issuer_cik, _SESSION, Decimal(1000)),
-        "price_session": _SESSION,
+        "price_close_at": _CLOSE,
     }
 
 
@@ -148,7 +152,7 @@ def test_older_price_does_not_gain_a_quarter_published_after_that_session():
     # The fiscal quarter had already ended but the filing was not published until Aug 26.
     session = date(2026, 8, 25)
     values.update(
-        price_session=session,
+        price_close_at=datetime(2026, 8, 25, 20, tzinfo=UTC),
         capitalization=replace(values["capitalization"], price_session=session),
     )
     values["equity"] = replace(values["equity"], amount_usd=Decimal(-1))
@@ -156,6 +160,56 @@ def test_older_price_does_not_gain_a_quarter_published_after_that_session():
         result = evaluate_us_financial_discovery("GOOG", **{**values, "capitalization": cap})
         assert result.operating_recovery is None
         assert result.recovery_input_gap is None
+
+
+@pytest.mark.parametrize("minutes", [-1, 0, 1], ids=["before-close", "at-close", "after-close"])
+@pytest.mark.parametrize("witness", ["release", "public-index"])
+def test_price_relative_recovery_needs_public_witness_by_exact_ny_close(minutes, witness):
+    available = _CLOSE.astimezone(UTC) + timedelta(minutes=minutes)
+    issuer = _issuer()
+
+    def revised(amount):
+        if not isinstance(amount, SecIssuerUsdObservation):
+            return amount
+        filing = replace(
+            amount.filing,
+            accepted_at=available - timedelta(minutes=1),
+            published_at=available if witness == "release" else None,
+            publication_ref="exact-publication" if witness == "release" else None,
+        )
+        index = (
+            SecPublicFilingObservation(
+                filing.issuer_cik,
+                filing.accession,
+                available,
+                "fixture-index",
+                "https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/master.20261127.idx",
+                issuer.periodic_period_end,
+            )
+            if witness == "public-index"
+            else None
+        )
+        return replace(amount, filing=filing, publicly_observed_by=index)
+
+    assert not isinstance(issuer.periodic, str)
+    issuer = replace(
+        issuer,
+        periodic=tuple(
+            replace(row, current=revised(row.current), prior=revised(row.prior))
+            for row in issuer.periodic
+        ),
+    )
+    values = _inputs(issuer)
+    growth = evaluate_us_financial_discovery("GOOG", **values).growth
+    assert growth.state == "research_candidate"  # Later information is valid without a price.
+    values["equity"] = replace(values["equity"], amount_usd=Decimal(-1))
+    result = evaluate_us_financial_discovery("GOOG", **values)
+    assert (result.operating_recovery is not None) is (minutes <= 0)
+    assert result.admits_research is (minutes <= 0)
+    missing = evaluate_us_financial_discovery("GOOG", **{**values, "capitalization": None})
+    assert missing.recovery_input_gap == (
+        "issuer_capitalization_unverified" if minutes <= 0 else None
+    )
 
 
 @pytest.mark.parametrize("bad_equity", [None, {"accession": "different"}, {"period_end": _SESSION}])

@@ -56,7 +56,7 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 2. 当期の開示・対象期間・必要な反対材料を実際に読み、原典・読取時刻と結論を区別する。比較時は同じ元手・終期で基本／下振れの一株価値・取得権のある分配と無利息USD現金を比べ、前提を示す。未確認の数量・執行条件・円換算・税費用は含めない。必要な根拠がなければ `comparison: null` と未確認理由を書く。
 3. 別担当が原典、価格と権利、期間、反証、比較前提を読み、出力の `report_id` と `draft_sha256` に査読者・時差付き日時・`conclusion: "pass"`・確認内容を結び付ける。[原稿と査読JSONの例](../../tests/tools/test_us_research_report.py)。CLIは資料の真偽や査読者本人を認証しない。
 
-同じ `selection-context --market US` で `--discovery-question universe` は保存済みの全対象、`input_gap` はテクニカルまたは成長の判定材料が足りない対象を返す。当日価格のある普通株で成長は不採用でも、四半期の営業利益と利益率が改善し、発行体全体の同日株式時価を確認できない場合も、回復経路の入力不足として区別する。どの点検結果も、それだけで調査候補や発注対象にはならない。
+同じ `selection-context --market US` で `--discovery-question universe` は保存済みの全対象、`input_gap` はテクニカルまたは成長の判定材料が足りない対象を返す。当日価格のある普通株で成長は不採用でも、その日の実際の引けまでに公表された四半期の営業利益と利益率が改善し、発行体全体の同日株式時価を確認できない場合も、回復経路の入力不足として区別する。引け後に公表された情報は、評価時刻までに確認できれば価格に依存しない成長判定には使える。どの点検結果も、それだけで調査候補や発注対象にはならない。
 
 通常選抜から選んだ銘柄は、`selection-context --market US` の `generation_id`・`screening_selection_id`・`selection_sha256` を原稿の `screening_basis` に記録し、四つの作成・保存入口へ同じ `--runs-path "$PINNED_RUNS"` を渡す。選抜された銘柄ID・市場・ティッカー・立会を照合し、保存済みのSECモデルがあればCIKも照合する。原稿の締切後に発行された候補は使わない。銘柄指定の原稿と発行済みの読戻しには不要。
 
@@ -72,7 +72,9 @@ uv run --offline python -m tools.experiments.us_research_report save \
   --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
 ```
 
-XASE・ARCX・BATS・TXSEは、`calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。価格を使う場合は、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。価格が未確認なら、現行マスターと受領済みの暦で同じ銘柄・立会を確認し、価格・IEX・現金比較を書かず、未確認事項と再確認条件を明記して `defer` としてのみ保存できる。
+固定受領したAlpaca Paperの暦を使う場合は、上場市場を問わず `calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。XNAS・XNYSで別に確認した上場取引所の暦を引用する場合も、`--calendar-proof` は省略しない。
+
+XASE・ARCX・BATS・TXSEで価格を使う場合は、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。価格が未確認なら、現行マスターと受領済みの暦で同じ銘柄・立会を確認し、価格・IEX・現金比較を書かず、未確認事項と再確認条件を明記して `defer` としてのみ保存できる。
 
 XNAS・XNYSで日足を原稿に記録しない保留や取引所からの直接受領では `--daily-close-proof` を外す。Nasdaqの公式値をSIPから採る場合のみ[別の証拠](#nasdaqの公式終値を固定受領から読む)を指定する。保存は私有新規ファイル。原稿を変えたら再査読する。表示用の本文も必要なら、未使用の私有ファイルへ出し `check-render` で原稿と本文を照合する。両方とも原本の再取得はしない。
 
