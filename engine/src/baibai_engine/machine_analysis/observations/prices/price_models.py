@@ -27,16 +27,25 @@ def validate_finite(value: float | None) -> float | None:
     return value
 
 
-def close_conflicts_with_observed_range(close: float, *, high: object, low: object) -> bool:
-    """A positive raw close cannot cross a same-row usable high or low.
+def jquants_has_zero_activity(*, volume: object, turnover_value: object) -> bool:
+    """Raw Vo/Va are never zero; the provider reports all six fields null for no trade."""
+    return volume == 0 or turnover_value == 0
 
-    An absent or invalid bound is not evidence against an independently observed close.
-    This check is independent of coverage, turnover, and share volume.
+
+def close_conflicts_with_jquants_row(
+    close: float, *, high: object, low: object, volume: object, turnover_value: object
+) -> bool:
+    """A positive raw close needs no contradictory bound or zero execution evidence.
+
+    Missing fields cannot contradict the independently observed close. An
+    adjusted quantity is not raw Vo and must not be passed to this check.
     """
     if not isfinite(close) or close <= 0:
         return False
-    return (isinstance(high, int | float) and 0 < high < close) or (
-        isinstance(low, int | float) and isfinite(low) and low > close
+    return (
+        jquants_has_zero_activity(volume=volume, turnover_value=turnover_value)
+        or (isinstance(high, int | float) and 0 < high < close)
+        or (isinstance(low, int | float) and isfinite(low) and low > close)
     )
 
 

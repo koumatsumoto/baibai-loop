@@ -72,8 +72,22 @@ class OptionIvReadingsTest(unittest.TestCase):
 
         self.assertEqual(forward, backward)
         self.assertEqual(forward.iv_30d, 20.0)
-        self.assertEqual(forward.iv_skew, 0.0)
+        # The lower tie winner is also the closest strike to 95%: one
+        # observed contract does not make a two-leg skew.
+        self.assertIsNone(forward.iv_skew)
         self.assertEqual(forward.iv_term, 0.0)
+
+    def test_same_put_for_both_targets_is_not_a_zero_skew(self) -> None:
+        quotes = _chain(ON_TARGET, ladder={1.00: 20.0, 1.025: 19.0, 1.05: 18.0})
+
+        self.assertEqual(option_iv_readings(quotes, ASOF), OptionIvReadings(iv_30d=20.0))
+
+    def test_distinct_puts_with_equal_iv_have_an_observed_zero_skew(self) -> None:
+        quotes = _chain(ON_TARGET, ladder={0.95: 20.0, 1.00: 20.0, 1.05: 18.0})
+
+        self.assertEqual(
+            option_iv_readings(quotes, ASOF), OptionIvReadings(iv_30d=20.0, iv_skew=0.0)
+        )
 
     def test_nonpositive_strikes_do_not_enter_the_usable_smile(self) -> None:
         quotes = _chain(NEAR, ladder={-0.1: 20.0, 0.0: 20.0, 1.0: 25.0})

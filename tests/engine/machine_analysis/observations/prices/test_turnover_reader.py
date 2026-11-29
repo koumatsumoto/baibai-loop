@@ -50,10 +50,16 @@ def test_turnover_reader_does_not_require_a_close_or_scale_with_price_actions(tm
         assert date(2026, 1, 4) in states["1111"]
         assert date(2026, 1, 9) not in states["1111"]
         assert states["1111"][date(2026, 1, 5)] == "mixed"
+        assert states["1111"][date(2026, 1, 6)] == "invalid"
+        assert states["1111"][date(2026, 1, 7)] == "mixed"
+        assert connection.execute(
+            "SELECT turnover_value FROM jquants_daily_bars WHERE ticker='1111' "
+            "AND traded_at BETWEEN '2026-01-06' AND '2026-01-07' ORDER BY traded_at"
+        ).fetchall() == [(0.0,), (None,)]
         assert turnover == {
             "1111": {
                 date(2026, 1, 5): 100.0,
-                date(2026, 1, 6): 0.0,
+                date(2026, 1, 6): None,
                 date(2026, 1, 7): None,
                 date(2026, 1, 8): -1.0,
             }

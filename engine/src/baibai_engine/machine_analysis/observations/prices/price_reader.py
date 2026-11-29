@@ -13,7 +13,7 @@ from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsPr
 from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsAdjustmentFactorEvent,
     JQuantsDailyBar,
-    close_conflicts_with_observed_range,
+    close_conflicts_with_jquants_row,
 )
 from baibai_engine.storage.sqlite.source_cache.convert import optional_float
 from baibai_engine.storage.sqlite.source_cache.coverage import range_covered, uncovered_days
@@ -169,7 +169,9 @@ def _daily_bars_from_rows(rows: Iterable[tuple[Any, ...]]) -> list[JQuantsDailyB
             continue
         try:
             raw_close = float(close)
-            if close_conflicts_with_observed_range(raw_close, high=high, low=low):
+            if close_conflicts_with_jquants_row(
+                raw_close, high=high, low=low, volume=volume, turnover_value=turnover_value
+            ):
                 continue
             bars.append(
                 JQuantsDailyBar(
