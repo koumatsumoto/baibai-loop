@@ -8,6 +8,7 @@ import os
 from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -31,10 +32,10 @@ from baibai_engine.data_collection.transport.http import (
     wait_for_read_retry,
 )
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    matches_alpaca_preclose_listing,
     prepare_alpaca_research_inventory,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
     decode_current_listing_master,
 )
@@ -45,6 +46,7 @@ from baibai_jobs.integration.listing_master_current import (
     read_current_listing_master,
     read_current_listing_master_bytes,
 )
+from baibai_jobs.integration.market_l1_cycle import L1PriceStage, run_market_l1_cycle
 from baibai_jobs.integration.us_current_roster_backfill import run_current_roster_sip_backfill
 from baibai_jobs.integration.us_daily_handoff import (
     alpaca_paper_credentials_from_env,
@@ -82,6 +84,7 @@ _SEC_IDENTITY_BUDGET = timedelta(minutes=8)
 _SEC_FILINGS_RESERVE = timedelta(minutes=5)
 _SEC_FILINGS_LIMIT = 64
 _SEC_CONTACT_EMAIL = "system@baibai-loop.dev"
+type _PriorPriceReceipt = tuple[dict[str, object], SavedAlpacaSIPDay | None]
 
 
 def _now() -> datetime:
@@ -91,11 +94,7 @@ def _now() -> datetime:
 def _matches_preclose_master(
     current: CurrentListingMarket, session: date, close_at: datetime
 ) -> bool:
-    return (
-        current.source == ALPACA_ASSETS_SOURCE
-        and current.slice.session == session
-        and current.received_at < close_at
-    )
+    return matches_alpaca_preclose_listing(current, session=session, close_at=close_at)
 
 
 def _usable_master(current: CurrentListingMarket | None, session: USRegularSession) -> bool:
@@ -130,10 +129,9 @@ def _save_previous_prices(
     transport: BaseTransport,
     clock: Callable[[], datetime],
     session_cutoff: datetime,
-    recover_partial_listing: Callable[[SavedAlpacaSIPDay], CurrentListingMarket | None],
-) -> tuple[dict[str, object], SavedAlpacaSIPDay | None]:
-    cutoff = clock()
-    session = latest_closed_us_session(calendar, cutoff=session_cutoff)
+    session: USRegularSession | None,
+    recover_listing: Callable[[SavedAlpacaSIPDay | None], CurrentListingMarket | None],
+) -> _PriorPriceReceipt:
     if session is None:
         return {"status": "no_closed_session"}, None
     day = session.trading_date
@@ -147,6 +145,7 @@ def _save_previous_prices(
         if not saved.day.unverified:
             # After rotation, an existing day stays saved; today's master cannot relabel it.
             if _usable_master(current, session):
+                cutoff = clock()
                 plan = plan_current_alpaca_research_prices(
                     current,
                     today_open=calendar.is_open(cutoff.astimezone(_NY).date()) is True,
@@ -162,8 +161,8 @@ def _save_previous_prices(
                     )
                 require_native_sip_scope(saved.day, plan, closed_at=session.close_at)
             return _receipts("already_saved", saved), saved
-        if not _usable_master(current, session):
-            current = recover_partial_listing(saved)
+    if not _usable_master(current, session):
+        current = recover_listing(saved)
     if not _usable_master(current, session):
         return {"status": "preclose_master_unavailable", "session": day.isoformat()}, None
     received = receive_us_daily_prices(
@@ -226,22 +225,27 @@ def _refresh_current_master(
     store: ListingMasterStore,
     receipt: AlpacaAssetsReceipt,
     session: USRegularSession,
-    *,
-    before_rotation: Callable[[], None],
 ) -> dict[str, object]:
     day = session.trading_date.isoformat()
+    empty_projection = False
 
     def replace_us(prior: CurrentListingMarket | None) -> CurrentListingMarket | None:
+        nonlocal empty_projection
         # Replan only against the same current-file CAS, preserving a concurrent JP update.
         if _usable_master(prior, session):
             return prior
         if prior is not None and prior.slice.session > session.trading_date:
             return None
-        return prepare_alpaca_research_inventory(receipt, previous=prior).current
+        projected = prepare_alpaca_research_inventory(receipt, previous=prior).current
+        empty_projection = not projected.slice.rows
+        return None if empty_projection else projected
 
-    before_rotation()
     status = apply_listing_market_update(store, "US", replace_us)
-    return {"status": status, "session": day, "received_assets": len(receipt.assets)}
+    return {
+        "status": "no_eligible_assets" if empty_projection else status,
+        "session": day,
+        "received_assets": len(receipt.assets),
+    }
 
 
 def _refresh_split_starter(
@@ -485,10 +489,11 @@ def run_us_market_daily(
     # A master read or Assets request may cross the close. Keep the price session
     # fixed at the verified calendar check; receipt and persistence use real clocks.
     session_cutoff = checked_at
+    closed_session = latest_closed_us_session(calendar, cutoff=session_cutoff)
     today_session = calendar.session(today)
     assets_receipt = None
     try:
-        assets_receipt, master = _receive_current_assets(
+        assets_receipt, assets_status = _receive_current_assets(
             previous,
             today_session,
             now_ny_day=today,
@@ -497,17 +502,19 @@ def run_us_market_daily(
             clock=clock,
         )
     except Exception as error:
-        master = {"status": "failed", "reason": type(error).__name__}
+        assets_status = {"status": "failed", "reason": type(error).__name__}
     split_pin, split_listing = pin, previous
     retry_pin_status = None
     retry_deadline = run_created_at + timedelta(minutes=80)
 
-    def recover_retry_listing(saved: SavedAlpacaSIPDay) -> CurrentListingMarket | None:
+    def recover_retry_listing(saved: SavedAlpacaSIPDay | None) -> CurrentListingMarket | None:
         nonlocal retry_pin_status, split_pin, split_listing
-        if clock() >= retry_deadline:
+        if closed_session is None or clock() >= retry_deadline:
             return None
         try:
-            retry = read_us_split_retry_listing(store, raw=saved, cutoff=clock())
+            retry = read_us_split_retry_listing(
+                store, session=closed_session, raw=saved, cutoff=clock()
+            )
             if retry is not None and clock() < retry_deadline:
                 split_pin, split_listing = retry
                 retry_pin_status = "reused"
@@ -516,79 +523,112 @@ def run_us_market_daily(
             retry_pin_status = "unavailable:" + type(error).__name__
         return None
 
-    raw = None
-    try:
-        prices, raw = _save_previous_prices(
-            store,
-            previous,
-            calendar,
-            origin=origin,
-            credentials=credentials,
-            transport=transport,
-            clock=clock,
-            session_cutoff=session_cutoff,
-            recover_partial_listing=recover_retry_listing,
-        )
-    except (Exception, R2OperationStopped) as error:
-        prices = {"status": "failed", "reason": type(error).__name__}
+    def acquire_prices() -> L1PriceStage[_PriorPriceReceipt]:
+        try:
+            prices, raw = _save_previous_prices(
+                store,
+                previous,
+                calendar,
+                origin=origin,
+                credentials=credentials,
+                transport=transport,
+                clock=clock,
+                session_cutoff=session_cutoff,
+                session=closed_session,
+                recover_listing=recover_retry_listing,
+            )
+        except R2OperationStopped:
+            return L1PriceStage(
+                ({"status": "failed", "reason": "R2OperationStopped"}, None), "retry", "store"
+            )
+        except Exception as error:
+            return L1PriceStage(
+                ({"status": "failed", "reason": type(error).__name__}, None), "retry"
+            )
+        outcome = (prices, raw)
+        if retry_pin_status == "unavailable:R2OperationStopped":
+            return L1PriceStage(outcome, "retry", "store")
+        if prices["status"] in {"saved", "already_saved"}:
+            return L1PriceStage(outcome, "ready")
+        if prices["status"] == "no_closed_session":
+            return L1PriceStage(outcome, "not_due")
+        if prices["status"] == "no_observations":
+            return L1PriceStage(outcome, "no_observations")
+        return L1PriceStage(outcome, "retry")
+
     split_preflight = None
-    has_partial_raw = raw is not None and bool(raw.day.unverified)
-    has_complete_raw = raw is not None and not raw.day.unverified and bool(raw.day.bars)
     has_preclose_pin = (
-        raw is not None
-        and previous is not None
-        and _matches_preclose_master(previous, raw.day.session, raw.day.closed_at)
+        closed_session is not None
+        and closed_session.close_at <= origin
+        and _usable_master(previous, closed_session)
     )
 
-    def preserve_retry_pin() -> None:
+    def preserve_retry_pin(attempt: L1PriceStage[_PriorPriceReceipt]) -> Literal["store"] | None:
         nonlocal split_preflight, retry_pin_status
-        if not (has_partial_raw or has_complete_raw) or not has_preclose_pin:
-            return
-        if clock() >= retry_deadline:
-            return
-        assert raw is not None
+        if not has_preclose_pin or clock() >= retry_deadline:
+            return None
+        assert closed_session is not None
         assert pin is not None
         assert previous is not None
+        _, raw = attempt.handoff
         try:
-            if has_complete_raw:
+            if attempt.resolution == "ready" and raw is not None:
                 split_preflight = split_acquisition_status(
                     store, session=raw.day.session, raw_sha256=raw.sha256, listing_bytes=pin
                 )
                 if split_preflight.status in {"covered", "newer"}:
-                    return
+                    return None
             if clock() < retry_deadline:
                 save_us_split_retry_listing(
                     store,
                     listing=previous,
+                    session=closed_session,
                     raw=raw,
                     cutoff=clock(),
                     before_write=lambda: clock() < retry_deadline,
                 )
-        except (Exception, R2OperationStopped) as error:
+        except R2OperationStopped:
+            retry_pin_status = "unavailable:R2OperationStopped"
+            return "store"
+        except Exception as error:
             retry_pin_status = "unavailable:" + type(error).__name__
+        return None
 
-    # The current session still needs a pre-close master for the next run, even
-    # when the earlier price collection or the optional retry pin failed.
-    master_stopped = False
-    if assets_receipt is not None:
+    def refresh_current() -> dict[str, object]:
+        if assets_receipt is None:
+            return assets_status
         assert today_session is not None
         try:
-            master = _refresh_current_master(
-                store, assets_receipt, today_session, before_rotation=preserve_retry_pin
-            )
+            return _refresh_current_master(store, assets_receipt, today_session)
         except (Exception, R2OperationStopped) as error:
-            master = {"status": "failed", "reason": type(error).__name__}
-            master_stopped = isinstance(error, R2OperationStopped)
-    complete = prices["status"] in ("saved", "already_saved", "no_closed_session") and master[
-        "status"
-    ] in ("market_closed", "already_current", "updated", "unchanged")
+            return {"status": "failed", "reason": type(error).__name__}
+
+    price, master = run_market_l1_cycle(
+        acquire_prices=acquire_prices,
+        refresh_current=refresh_current,
+        retain_before_refresh=preserve_retry_pin if assets_receipt is not None else None,
+    )
+    prices, raw = price.handoff
+    if master is None:
+        master = (
+            assets_status
+            if assets_receipt is None
+            else {"status": "failed", "reason": "R2OperationStopped"}
+        )
+    master_stopped = price.stop == "store" or master.get("reason") == "R2OperationStopped"
+    complete = price.succeeded and master["status"] in (
+        "market_closed",
+        "already_current",
+        "updated",
+        "unchanged",
+    )
     if (
-        has_complete_raw
+        price.resolution == "ready"
+        and raw is not None
         and not has_preclose_pin
         and not master_stopped
         and retry_pin_status is None
     ):
-        assert raw is not None
         recover_retry_listing(raw)
 
     try:

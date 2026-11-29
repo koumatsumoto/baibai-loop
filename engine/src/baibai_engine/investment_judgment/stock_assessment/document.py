@@ -44,6 +44,7 @@ from baibai_engine.investment_judgment.independent_review.contracts import (
     AssessmentReview,
     ReviewedProjection,
 )
+from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.stock_assessment.price_value import (
     PriceValueCase,
     price_value_errors,
@@ -702,7 +703,7 @@ def evaluate_assessment(
     else:
         if review.reviewed_assessment_sha256 != core_hash:
             errors.append("Assessment Review hash does not match assessment")
-        if not proposed <= review.reviewed_at <= instant:
+        if not review_is_in_order(proposed, review.reviewed_at, by=instant):
             errors.append("Assessment Review time must follow assessment and not be future-dated")
         if not set(review.checked_source_ids).issubset(sources) or not required_sources.issubset(
             review.checked_source_ids

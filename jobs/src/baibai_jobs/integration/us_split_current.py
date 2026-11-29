@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from compression import zstd
 
+from baibai_engine.data_collection.providers.alpaca_calendar import USRegularSession
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
@@ -92,37 +93,38 @@ def _retry_listing(body: bytes) -> CurrentListingMarket:
 
 
 def _require_retry_scope(
-    listing: CurrentListingMarket, raw: SavedAlpacaSIPDay, *, cutoff: datetime
+    listing: CurrentListingMarket,
+    session: USRegularSession,
+    raw: SavedAlpacaSIPDay | None,
+    *,
+    cutoff: datetime,
 ) -> None:
-    day = raw.day
     plan = plan_current_alpaca_research_prices(
         listing,
         today_open=False,
-        price_session=day.session,
-        price_close_at=day.closed_at,
+        price_session=session.trading_date,
+        price_close_at=session.close_at,
         cutoff=cutoff,
         adjustment="raw",
         closed_session_pin=True,
     )
-    if (
-        not (day.bars or day.unverified)
-        or plan is None
-        or listing.received_at.astimezone(_NY).date() != day.session
-    ):
-        raise ValueError("US price retry requires a raw receipt and its pre-close pin")
-    require_native_sip_scope(day, plan, closed_at=day.closed_at)
+    if plan is None or listing.received_at.astimezone(_NY).date() != session.trading_date:
+        raise ValueError("US price retry requires the original pre-close listing")
+    if raw is not None:
+        require_native_sip_scope(raw.day, plan, closed_at=session.close_at)
 
 
 def save_us_split_retry_listing(
     store: ListingMasterStore,
     *,
     listing: CurrentListingMarket,
-    raw: SavedAlpacaSIPDay,
+    session: USRegularSession,
+    raw: SavedAlpacaSIPDay | None,
     cutoff: datetime,
     before_write: Callable[[], bool],
 ) -> None:
-    """Retain one actual fixed US input before the shared master advances."""
-    _require_retry_scope(listing, raw, cutoff=cutoff)
+    """Retain the exact source even when none of this close's raw batches could be saved."""
+    _require_retry_scope(listing, session, raw, cutoff=cutoff)
     body = encode_current_listing_master({"US": listing})
     limit = LISTING_MASTER_MAX_BYTES
     saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=limit)
@@ -147,17 +149,21 @@ def save_us_split_retry_listing(
 
 
 def read_us_split_retry_listing(
-    store: CheckedObjectMetadataReader, *, raw: SavedAlpacaSIPDay, cutoff: datetime
+    store: CheckedObjectMetadataReader,
+    *,
+    session: USRegularSession,
+    raw: SavedAlpacaSIPDay | None,
+    cutoff: datetime,
 ) -> tuple[bytes, CurrentListingMarket] | None:
-    """Reuse only the original pre-close membership of this saved raw day."""
+    """Reuse a genuine pre-close pin; also bind it to existing native RAW when present."""
     saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=LISTING_MASTER_MAX_BYTES)
     if saved is None:
         return None
     body, _ = saved
     listing = _retry_listing(body)
-    if listing.slice.session != raw.day.session:
+    if listing.slice.session != session.trading_date:
         return None
-    _require_retry_scope(listing, raw, cutoff=cutoff)
+    _require_retry_scope(listing, session, raw, cutoff=cutoff)
     return body, listing
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -451,6 +452,136 @@ def test_price_permission_denial_remains_visible_while_master_moves_forward(run)
     assert read_alpaca_sip_day(store, session=_FRI) is None
 
 
+@pytest.mark.parametrize("pin_is_late", [False, True])
+def test_all_failed_raw_can_retry_the_genuine_preclose_scope_after_rotation(run, pin_is_late):
+    from baibai_jobs.integration.us_split_current import SPLIT_RETRY_LISTING_KEY
+
+    moved = [_asset(4, "AAPL", "NYSE"), _asset(5, "NEW")]
+
+    def seed_prior(store):
+        receipt = AlpacaAssetsReceipt(_FRI_ORIGIN, json.dumps(_ROWS).encode())
+        apply_listing_market_update(
+            store, "US", lambda _: prepare_alpaca_research_inventory(receipt).current
+        )
+
+    code, report, _, store = run(
+        received_at=None, assets=moved, seed_sec=seed_prior, bars_status=503
+    )
+    assert code == 1
+    assert report["sip_prices"]["status"] == "prices_unavailable"
+    assert report["sip_prices"]["http_errors"] == [503]
+    assert report["listing_master"]["status"] == "updated"
+    assert read_alpaca_sip_day(store, session=_FRI) is None
+    today = read_current_listing_master(store)["US"]
+    assert {row.key for row in today.slice.rows} == {("XNYS", "AAPL"), ("XNAS", "NEW")}
+    assert store.put_keys[-2:] == [SPLIT_RETRY_LISTING_KEY, LISTING_MASTER_CURRENT_KEY]
+
+    if pin_is_late:
+        body = json.loads(store.values[SPLIT_RETRY_LISTING_KEY].body)
+        body["US"]["received_at"] = _SHORT_CLOSE.isoformat()
+        store.store_object(SPLIT_RETRY_LISTING_KEY, json.dumps(body).encode())
+    before = store.put_keys.copy()
+    code, report, calls, _ = run(received_at=None)
+    if pin_is_late:
+        assert code == 1
+        assert report["sip_prices"]["status"] == "preclose_master_unavailable"
+        assert report["split_retry_pin"] == "unavailable:ValueError"
+        assert calls == ["/v2/calendar"]
+        assert store.put_keys == before
+        assert read_alpaca_sip_day(store, session=_FRI) is None
+        return
+    assert code == 0, report
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["split_retry_pin"] == "reused"
+    assert calls == ["/v2/calendar", "/v2/stocks/bars"]
+    assert read_current_listing_master(store)["US"] == today
+    assert store.put_keys == [*before, f"{PREFIX}{_FRI}.json"]
+    saved = read_alpaca_sip_day(store, session=_FRI)
+    assert saved is not None
+    assert not saved.day.unverified
+    aapl = next(row for row in saved.day.bars if row.symbol == "AAPL")
+    assert aapl.mic == "XNAS"
+    assert aapl.asset_id == UUID(int=1)
+
+
+def test_explicit_store_stop_in_price_phase_cannot_advance_the_current_master(run, monkeypatch):
+    def stop(*_args, **_kwargs):
+        raise R2OperationStopped("fixture store stop")
+
+    monkeypatch.setattr(us_market_daily, "read_alpaca_sip_day", stop)
+    code, report, calls, store = run(
+        capture_sec_identity=lambda *_args, **_kw: pytest.fail("SEC must honor the R2 stop")
+    )
+    assert code == 1
+    assert report["sip_prices"] == {"status": "failed", "reason": "R2OperationStopped"}
+    assert report["listing_master"] == {"status": "failed", "reason": "R2OperationStopped"}
+    assert report["split_technical"] == "unavailable:R2OperationStopped"
+    assert report["sec_identity"] == "unavailable:R2OperationStopped"
+    assert calls == ["/v2/calendar", "/v2/assets"]
+    assert read_current_listing_master(store)["US"].slice.session == _FRI
+
+
+def test_no_eligible_assets_keeps_previous_master_and_allows_same_day_recovery(run):
+    prior_body = []
+
+    def seed(store):
+        friday = AlpacaAssetsReceipt(_FRI_ORIGIN, json.dumps(_ROWS).encode())
+        apply_listing_market_update(
+            store, "US", lambda _: prepare_alpaca_research_inventory(friday).current
+        )
+        prior_body.append(store.values[LISTING_MASTER_CURRENT_KEY].body)
+
+    otc = _asset(50, "PINK", "OTC")
+    code, report, calls, store = run(received_at=None, seed_sec=seed, assets=[otc])
+    assert code == 1
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["listing_master"] == {
+        "status": "no_eligible_assets",
+        "session": _MON.isoformat(),
+        "received_assets": 1,
+    }
+    assert store.values[LISTING_MASTER_CURRENT_KEY].body == prior_body[0]
+    saved = read_alpaca_sip_day(store, session=_FRI)
+    assert saved is not None
+
+    retry_time = _MON_ORIGIN + timedelta(minutes=10)
+    code, report, calls, store = run(retry_time, received_at=None, assets=[_ROWS[0], otc])
+    assert code == 0
+    assert calls == ["/v2/calendar", "/v2/assets"]
+    assert report["sip_prices"]["status"] == "already_saved"
+    assert report["listing_master"]["status"] == "updated"
+    current = read_current_listing_master(store)["US"]
+    assert current.slice.session == _MON
+    assert current.received_at == retry_time
+    assert [row.key for row in current.slice.rows] == [("XNAS", "AAPL")]
+    assert current.slice.rows[0].identity_observed_at == _FRI_ORIGIN
+    assert read_alpaca_sip_day(store, session=_FRI) == saved
+
+    code, report, calls, _ = run(retry_time, received_at=None, assets=[otc])
+    assert code == 0
+    assert calls == ["/v2/calendar"]
+    assert report["listing_master"]["status"] == "already_current"
+
+
+def test_a_legacy_empty_current_slice_does_not_prevent_an_actual_assets_retry(run):
+    def seed(store):
+        empty = AlpacaAssetsReceipt(
+            _MON_ORIGIN - timedelta(minutes=1),
+            json.dumps([_asset(50, "PINK", "OTC")]).encode(),
+        )
+        apply_listing_market_update(
+            store, "US", lambda _: prepare_alpaca_research_inventory(empty).current
+        )
+        assert not read_current_listing_master(store)["US"].slice.rows
+
+    code, report, calls, store = run(received_at=None, seed_sec=seed)
+    assert code == 1  # This fixture still lacks Friday's pre-close pin.
+    assert calls == ["/v2/calendar", "/v2/assets"]
+    assert report["listing_master"]["status"] == "updated"
+    assert len(read_current_listing_master(store)["US"].slice.rows) == 2
+
+
 def test_calendar_failure_does_not_acquire_prices_or_mutate_master(run):
     result, report, calls, store = run(calendar_status=403)
     assert result == 1
@@ -496,6 +627,39 @@ def test_prior_price_download_crossing_close_does_not_lose_a_real_preclose_roste
     assert current.received_at == started
     assert store.put_keys.index(f"{PREFIX}{_FRI.isoformat()}.json") < len(store.put_keys) - 1
     assert store.put_keys[-1] == LISTING_MASTER_CURRENT_KEY
+
+
+def test_relabelled_old_receipt_is_not_a_same_day_pin_in_live_or_frozen_price_planning(run):
+    from baibai_jobs.integration.us_daily_plan import plan_current_alpaca_research_prices
+
+    def seed(store):
+        original = prepare_alpaca_research_inventory(
+            AlpacaAssetsReceipt(_FRI_ORIGIN, json.dumps(_ROWS).encode())
+        ).current
+        apply_listing_market_update(
+            store, "US", lambda _: replace(original, slice=replace(original.slice, session=_MON))
+        )
+        frozen = read_current_listing_master(store)["US"]
+        close = datetime(2026, 11, 30, 21, tzinfo=UTC)
+        assert frozen.received_at == _FRI_ORIGIN
+        assert (
+            plan_current_alpaca_research_prices(
+                frozen,
+                today_open=False,
+                price_session=_MON,
+                price_close_at=close,
+                cutoff=close + timedelta(minutes=1),
+                adjustment="raw",
+                closed_session_pin=True,
+            )
+            is None
+        )
+
+    code, report, calls, store = run(received_at=None, seed_sec=seed)
+    assert code == 1  # There is no valid prior-day native scope in this setup.
+    assert report["listing_master"]["status"] == "updated"
+    assert calls == ["/v2/calendar", "/v2/assets"]
+    assert read_current_listing_master(store)["US"].received_at == _MON_ORIGIN
 
 
 def test_shared_master_read_crossing_close_keeps_calendar_checked_price_session(run, monkeypatch):

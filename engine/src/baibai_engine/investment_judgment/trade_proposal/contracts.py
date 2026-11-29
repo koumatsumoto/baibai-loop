@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.stock_assessment.document import AssessmentRef
 from baibai_engine.investment_judgment.workflow.selection import ResearchTarget
 from baibai_engine.portfolio.holdings.price_grid import (
@@ -527,7 +528,9 @@ class TradeProposalDraft(_ProposalValue):
 
     @model_validator(mode="after")
     def _scope_and_terms(self) -> Self:
-        if self.review is not None and self.prepared_at > self.review.reviewed_at:
+        if self.review is not None and not review_is_in_order(
+            self.prepared_at, self.review.reviewed_at
+        ):
             raise ValueError("proposal requires prepared_at <= reviewed_at")
         purpose = "holding" if self.request_scope == "review_positions" else "new"
         if any(target.purpose != purpose for target in self.research_scope.targets):
@@ -639,7 +642,7 @@ class TradeProposal(TradeProposalDraft):
 
     @model_validator(mode="after")
     def _publication_time(self) -> Self:
-        if self.review.reviewed_at > self.published_at:
+        if not review_is_in_order(self.prepared_at, self.review.reviewed_at, by=self.published_at):
             raise ValueError("proposal requires prepared_at <= reviewed_at <= published_at")
         return self
 

@@ -112,9 +112,12 @@ def run_inputs(tmp_path):
         )
 
 
-def test_pinned_l2_keeps_exact_session_and_never_reuses_history(tmp_path, run_inputs, monkeypatch):
+@pytest.mark.parametrize("receipt", [_RECEIVED, _RECEIVED - timedelta(days=1)])
+def test_pinned_l2_keeps_exact_session_and_never_reuses_history(
+    tmp_path, run_inputs, monkeypatch, receipt
+):
     path = tmp_path / "current.json"
-    _populate_listing(path)
+    _populate_listing(path, received_at=receipt)
     calls = _observe_listing_reads(monkeypatch)
     pinned = job.pin_current_jp_generation_master(path)
     assert calls == [path]
@@ -138,6 +141,7 @@ def test_pinned_l2_keeps_exact_session_and_never_reuses_history(tmp_path, run_in
     assert check.kind == "current_listing_master"
     assert check.reference == f"{LISTING_MASTER_CURRENT_KEY}#JP"
     assert check.descriptor["session"] == _DAY.isoformat()
+    assert check.descriptor["received_at"] == receipt.isoformat()
     assert check == ModelGeneration.model_validate_json(saved.model_dump_json()).inputs["master"]
 
 

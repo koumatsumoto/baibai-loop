@@ -531,7 +531,8 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     if not prepared_financial:
         expected_us_reads.append(SPLIT_CURRENT_KEY)
     assert us_reads == expected_us_reads
-    assert json.loads(notice.read_text())["us_technical_publication"] == "published"
+    published_notice = json.loads(notice.read_text())
+    assert published_notice["us_technical_publication"] == "published"
     result = read_publication(path=kwargs["runs"], market="US")
     assert result is not None
     assert result.generation.as_of == _FRI
@@ -544,6 +545,18 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     )
     jp = read_publication(path=kwargs["runs"])
     assert jp.generation.generation_id == "models-new-release"
+    expected = {
+        market: {
+            "selection_id": saved.selection_id,
+            "generation_id": saved.generation.generation_id,
+            "model_as_of": saved.generation.as_of.isoformat(),
+            "evaluation_time": saved.generation.evaluation_time.isoformat(),
+            "published_at": saved.published_at.isoformat(),
+        }
+        for market, saved in (("JP", jp), ("US", result))
+    }
+    assert published_notice["screening_publications"] == expected
+    assert expected["JP"]["model_as_of"] != expected["US"]["model_as_of"]
     from baibai_engine.cli.investment_judgment import main as research
 
     scope = [
@@ -615,10 +628,31 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     us_reads.clear()
     assert job.main(args) == 0
     assert us_reads == expected_us_reads
-    assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
+    retained_notice = json.loads(notice.read_text())
+    assert retained_notice["us_technical_publication"] == "retained"
+    assert retained_notice["screening_publications"]["US"] == expected["US"]
     assert _us_wire(kwargs["runs"]) == retained
     assert read_publication(path=kwargs["runs"], market="US") == result
     assert read_publication(path=kwargs["runs"]) == jp
+
+    if prepared_financial:
+        # The base can physically contain an unreadable optional US row without
+        # invalidating its JP authority. Do not promote that row via the report.
+        with closing(sqlite3.connect(kwargs["runs"])) as conn, conn:
+            conn.execute(
+                "UPDATE model_generation SET evaluation_time='2026-11-27T19:00:00' "
+                "WHERE generation_id=?",
+                (result.generation.generation_id,),
+            )
+        fix_base("new-release", "a" * 64)
+        us_reads.clear()
+        assert job.main(args) == 0
+        no_us_notice = json.loads(notice.read_text())
+        assert no_us_notice["models_ready"] is True
+        assert no_us_notice["us_technical_publication"] == "absent"
+        assert no_us_notice["screening_publications"] == {"JP": expected["JP"], "US": None}
+        assert read_publication(path=kwargs["runs"], market="US") is None
+        assert read_publication(path=kwargs["runs"]) == jp
 
 
 @pytest.mark.parametrize(

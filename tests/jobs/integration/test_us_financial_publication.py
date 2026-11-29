@@ -1,16 +1,20 @@
 """A second process can open the same Runs and read a SEC-only discovery path."""
 
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from gzip import compress, decompress
 from hashlib import sha256
 from json import dumps, loads
+from sqlite3 import connect
 from uuid import UUID
 
 import pytest
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
 from tests.jobs.integration.test_us_technical_input import _DAYS
 
+from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
     require_saved_us_candidate,
@@ -287,14 +291,15 @@ def test_ordinary_discovery_excludes_only_verified_non_common_while_keeping_tech
         ] == expected
 
 
-def _with_flat_price(ready, target):
+def _with_price(ready, target, *, rebound=False):
     days = _DAYS[-21:]
     assert days[-1] == ready.technical.price_session
     civil = (days[0] + timedelta(days=n) for n in range((days[-1] - days[0]).days + 1))
+    prices = (100, *((90,) * 19), 95) if rebound else (100,) * len(days)
     model = _technical_model(
         target.listing_key,
         target.instrument_id,
-        [PriceBar(day, 100, None) for day in days],
+        [PriceBar(day, price, None) for day, price in zip(days, prices, strict=True)],
         price_calendar({day: day in days for day in civil}, as_of=days[-1]),
         0,
         starter=True,
@@ -302,7 +307,7 @@ def _with_flat_price(ready, target):
     decision = evaluate_us_technical_strategy(
         target.instrument_id, model=model, price_session=days[-1]
     )
-    assert decision.state == "not_matched"
+    assert decision.state == ("matched" if rebound else "not_matched")
     rows = tuple(
         replace(r, technical=decision, missing_current=False) if r.target == target else r
         for r in ready.technical.rows
@@ -314,7 +319,7 @@ def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitti
     ready = _financial_input()
     # The second class has a price and a negative technical result, but its
     # own SEC stock class was never confirmed; the first class cannot lend it proof.
-    fixed = _with_flat_price(ready, ready.technical.rows[1].target)
+    fixed = _with_price(ready, ready.technical.rows[1].target)
     path = tmp_path / "runs.sqlite"
     assert _publish(path, fixed) == "published"
     before = sha256(path.read_bytes()).digest()
@@ -376,7 +381,7 @@ def test_input_review_distinguishes_unpriced_recovery_from_a_known_negative(
         financial=replace(ready.financial, operands_by_instrument={target.instrument_id: operand}),
     )
     path = tmp_path / "runs.sqlite"
-    assert _publish(path, _with_flat_price(ready, target) if with_price else ready) == "published"
+    assert _publish(path, _with_price(ready, target) if with_price else ready) == "published"
     row = next(
         r
         for r in _read(path, question="universe")["subjects"]
@@ -407,7 +412,7 @@ def test_published_input_gap_compares_release_clock_against_the_actual_short_clo
     instrument = target.instrument_id
     operand = ready.financial.operands_by_instrument[instrument]
     path = tmp_path / "positive-growth.sqlite"
-    assert _publish(path, _with_flat_price(ready, target)) == "published"
+    assert _publish(path, _with_price(ready, target)) == "published"
     (growth,) = _read(path)["candidates"]
     assert growth["instrument_id"] == instrument
     assert growth["financial_screening"]["growth"]["state"] == "research_candidate"
@@ -424,7 +429,7 @@ def test_published_input_gap_compares_release_clock_against_the_actual_short_clo
         ),
     )
     negative = tmp_path / "growth-not-selected.sqlite"
-    assert _publish(negative, _with_flat_price(ready, target)) == "published"
+    assert _publish(negative, _with_price(ready, target)) == "published"
     rows = _read(negative, question="input_gap")["subjects"]
     missing_cap = tuple(item for item in rows if item["instrument_id"] == instrument)
     if later:
@@ -433,3 +438,113 @@ def test_published_input_gap_compares_release_clock_against_the_actual_short_clo
         (member,) = missing_cap
         assert member["financial"]["recovery_input_gap"] == "issuer_capitalization_unverified"
     assert not _read(negative)["candidates"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "rebound", "error"),
+    [
+        (
+            "remove_required_financial",
+            True,
+            "US financial candidate differs from its saved SEC model",
+        ),
+        (
+            "replace_optional_technical",
+            False,
+            "US candidate differs from its saved technical evidence",
+        ),
+        ("technical_only", True, None),
+        ("financial_only", False, None),
+    ],
+)
+def test_cli_and_report_admission_use_same_saved_candidate_evidence(
+    tmp_path, capsys, reason, rebound, error
+):
+    ready = _financial_input()
+    target = ready.technical.rows[0].target
+    if reason == "technical_only":
+        ready = replace(ready, financial=None)
+    if reason != "financial_only":
+        ready = _with_price(ready, target, rebound=rebound)
+    writer, restored = tmp_path / "writer.sqlite", tmp_path / "restored.sqlite"
+    assert _publish(writer, ready) == "published"
+    source = _read(writer)
+    (expected,) = source["candidates"]
+    assert expected["instrument_id"] == target.instrument_id
+    assert (expected["technical_model"] is not None) is (reason != "financial_only")
+    assert (expected.get("financial_model") is not None) is (reason != "technical_only")
+
+    create_snapshot(writer, restored, compact=True)
+    # Reopen the same index and clock after a constituent model went missing
+    # or differed. The selection fingerprint alone cannot prove its models.
+    if error is not None:
+        with closing(connect(restored)) as conn, conn:
+            key = (source["generation_id"], target.instrument_id)
+            if reason == "remove_required_financial":
+                conn.execute(
+                    "DELETE FROM generated_model WHERE generation_id=? AND subject=? "
+                    "AND model_id='company_financials'",
+                    key,
+                )
+            else:
+                (packed,) = conn.execute(
+                    "SELECT payload_gzip FROM generated_model WHERE generation_id=? AND subject=? "
+                    "AND model_id='technical_analysis'",
+                    key,
+                ).fetchone()
+                model_payload = loads(decompress(packed))
+                model_payload["price_source"] = "different_evidence"
+                conn.execute(
+                    "UPDATE generated_model SET payload_gzip=? WHERE generation_id=? "
+                    "AND subject=? AND model_id='technical_analysis'",
+                    (compress(dumps(model_payload).encode(), mtime=0), *key),
+                )
+
+    evidence_cutoff = datetime.now(UTC)
+    capsys.readouterr()
+    status = main(
+        [
+            "selection-context",
+            "--request",
+            "Inspect a fixed candidate",
+            "--market",
+            "US",
+            "--scope",
+            "discover_new",
+            "--runs-path",
+            str(restored),
+            "--screening-selection-id",
+            source["screening_selection_id"],
+            "--known-at",
+            evidence_cutoff.isoformat(),
+        ],
+        now=evidence_cutoff,
+    )
+    if error is None:
+        assert status == 0
+        assert loads(capsys.readouterr().out)["candidates"] == [expected]
+    else:
+        assert status == 3
+        assert loads(capsys.readouterr().out)["status"] == "invalid_source"
+
+    def admit(issuer=sec_fixture._CIK):
+        require_saved_us_candidate(
+            restored,
+            generation_id=source["generation_id"],
+            selection_id=source["screening_selection_id"],
+            selection_sha256=source["selection_sha256"],
+            session=ready.technical.price_session,
+            known_at=evidence_cutoff,
+            listing=target.listing_key,
+            instrument_id=target.instrument_id,
+            issuer_cik=issuer,
+        )
+
+    if error is None:
+        admit()
+        if reason == "financial_only":
+            with pytest.raises(ValueError, match="issuer differs"):
+                admit("0000000001")
+    else:
+        with pytest.raises(ValueError, match=error):
+            admit()

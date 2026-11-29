@@ -14,6 +14,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
     ListingMasterRow,
     ListingSlice,
+    matches_frozen_listing_section,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
@@ -99,6 +100,25 @@ def prepare_alpaca_research_inventory(
         ),
         observed_by_exchange=dict(by_exchange),
         excluded=dict(excluded),
+    )
+
+
+def matches_alpaca_preclose_listing(
+    current: CurrentListingMarket, *, session: date, close_at: datetime
+) -> bool:
+    """Require a usable scope on the NY session established by the actual receipt."""
+    return (
+        bool(current.slice.rows)
+        and current.source == ALPACA_ASSETS_SOURCE
+        and matches_frozen_listing_section(
+            current.slice,
+            received_at=current.received_at,
+            market="US",
+            session=session,
+            available_at=close_at,
+        )
+        and current.received_at.astimezone(_NY).date() == session
+        and current.received_at < close_at
     )
 
 

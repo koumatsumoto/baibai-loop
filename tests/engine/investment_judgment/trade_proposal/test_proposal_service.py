@@ -507,7 +507,18 @@ def test_one_context_authored_unsigned_check_later_review_publish_and_exact_retr
     assert "review is required" in capsys.readouterr().err
     assert case.app.read_bytes() == untouched
 
-    reviewed_at = PREPARED + timedelta(minutes=5)
+    future = (PUBLISHED + timedelta(microseconds=1)).astimezone(UTC)
+    raw["review"] = fixture_review(checked["draft_sha256"], reviewed_at=future.isoformat())
+    draft.write_text(yaml.safe_dump(raw))
+    assert main(["trade-proposal-check", str(draft), *common], now=PUBLISHED) == 3
+    too_early = yaml.safe_load(capsys.readouterr().out)
+    assert too_early["review_binding"] == "match"
+    assert [reason["code"] for reason in too_early["blockers"]] == ["proposal_time_after_publish"]
+    assert main(["trade-proposal-publish", str(draft), *common], now=PUBLISHED) == 3
+    capsys.readouterr()
+    assert case.app.read_bytes() == untouched
+
+    reviewed_at = PUBLISHED.astimezone(UTC)
     raw["review"] = fixture_review(checked["draft_sha256"], reviewed_at=reviewed_at.isoformat())
     draft.write_text(yaml.safe_dump(raw))
     draft_bytes = draft.read_bytes()

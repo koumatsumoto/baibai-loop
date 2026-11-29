@@ -45,6 +45,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
 )
 from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.investment_judgment.contracts import PerspectiveAssessment, PerspectiveModel
+from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_research_admission import (
     USResearchListingBasis,
     require_us_research_listing,
@@ -587,7 +588,7 @@ def _bind_report_review(draft: ReportDraft, review: ReportReview) -> str:
         review.report_id != draft.report_id
         or review.draft_sha256 != digest
         or reviewer_name == author_name
-        or review.reviewed_at < draft.prepared_at
+        or not review_is_in_order(draft.prepared_at, review.reviewed_at)
     ):
         raise ValueError("review does not bind this exact independent draft")
     return digest
@@ -984,7 +985,7 @@ class USProposal(_Record):
             or _decision_digest(draft, self.analysis) != review.draft_sha256
             or _one_line(draft.author_identity).casefold()
             == _one_line(review.reviewer_identity).casefold()
-            or not draft.prepared_at <= review.reviewed_at <= self.published_at
+            or not review_is_in_order(draft.prepared_at, review.reviewed_at, by=self.published_at)
         ):
             raise ValueError("independent review does not bind the exact US decision")
         _require_future_horizon(draft, self.analysis, at=self.published_at)
