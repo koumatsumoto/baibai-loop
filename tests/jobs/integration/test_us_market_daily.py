@@ -174,8 +174,26 @@ def run(monkeypatch, capsys):
     return invoke
 
 
-def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacquire(run):
-    result, report, calls, store = run(quoted=("AAPL",), pricing_before_assets=True)
+def _raw_reply(quoted, *, without_usable_volume):
+    def reply(request, symbols):
+        assert symbols == ["AAPL", "ETF"]
+        body = _payload(quoted)
+        for symbol in without_usable_volume:
+            body["bars"][symbol] = [{**body["bars"][symbol][0], "v": 0}]
+        return _whole(request, body)
+
+    return reply
+
+
+@pytest.mark.parametrize("reports_zero_volume", [False, True])
+def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacquire(
+    run, reports_zero_volume
+):
+    no_volume = ("ETF",) if reports_zero_volume else ()
+    result, report, calls, store = run(
+        bars_reply=_raw_reply(("AAPL", *no_volume), without_usable_volume=no_volume),
+        pricing_before_assets=True,
+    )
     assert result == 0
     assert calls == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
     assert report == {
@@ -206,8 +224,14 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
 
 
 @pytest.mark.parametrize("stamp", [_MON_ORIGIN, _FRI_ORIGIN + timedelta(days=1)])
-def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(run, stamp):
-    code, report, _, store = run(stamp, quoted=())
+@pytest.mark.parametrize("reports_zero_volume", [False, True])
+def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(
+    run, stamp, reports_zero_volume
+):
+    no_volume = ("AAPL", "ETF") if reports_zero_volume else ()
+    code, report, _, store = run(
+        stamp, bars_reply=_raw_reply(no_volume, without_usable_volume=no_volume)
+    )
     assert code == 1
     prices = {
         "status": "no_observations",
@@ -243,7 +267,7 @@ def partial_day(run):
         groups.append(symbols[0])
         body = _payload(s for s in symbols if s != "S05")
         if "S27" in symbols:
-            body["bars"]["S27"][0]["v"] = 0
+            body["bars"]["S27"] = [{**body["bars"]["S27"][0], "v": -1}]
         return _whole(request, body)
 
     code, report, _, store = run(stamp, assets=assets, bars_reply=first)
