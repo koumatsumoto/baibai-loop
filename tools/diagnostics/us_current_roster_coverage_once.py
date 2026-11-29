@@ -29,6 +29,10 @@ from baibai_jobs.integration.us_daily_handoff import (
     paced_sip_bar_reader,
 )
 
+from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
+    normalize_alpaca_daily_bars,
+)
+
 SESSION = date(2026, 11, 27)
 DEADLINE = "BAIBAI_ACQUISITION_DEADLINE"
 
@@ -74,6 +78,7 @@ def coverage(transport: HTTPTransport, report: dict[str, object]) -> None:
     stop = None
     failures: Counter[str] = Counter()
     last_http_errors: Counter[int] = Counter()
+    invalid_reasons = Counter()
     untried = 0
     attempted = 0
     consecutive_transport_failures = 0
@@ -100,6 +105,18 @@ def coverage(transport: HTTPTransport, report: dict[str, object]) -> None:
         ):
             for symbol, _ in pairs:
                 totals[venues[symbol]][outcome] += 1
+        if checked.failure == "invalid_capture" and capture is not None:
+            try:
+                normalized = normalize_alpaca_daily_bars(capture)
+            except (ValueError, ArithmeticError) as error:
+                # Production parser uses fixed reason messages; never log provider symbols/rows.
+                invalid_reasons[str(error).split(":")[0]] += 1
+            else:
+                zero = sum(row.volume == 0 for row in normalized)
+                invalid_reasons["zero_volume" if zero else "other"] += 1
+                invalid_reasons["zero_volume_rows"] += zero
+            if sum(failures.values()) >= 9:
+                stop = "diagnostic_10_invalid_batches"
         if checked.failure is not None:
             failures[checked.failure] += 1
         if capture is not None and capture.pages and capture.failure == "http_status":
@@ -126,6 +143,7 @@ def coverage(transport: HTTPTransport, report: dict[str, object]) -> None:
         attempted_batches=attempted,
         unattempted_batches=untried,
         batch_failures=dict(failures),
+        sampled_invalid_details=dict(invalid_reasons),
         last_http_status_by_failed_batch=dict(last_http_errors),
         stopped_on=stop,
     )
