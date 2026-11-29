@@ -988,6 +988,48 @@ def test_optional_retry_put_respects_the_existing_job_deadline(run, monkeypatch)
     assert us_split_current.SPLIT_RETRY_LISTING_KEY not in store.put_keys
 
 
+@pytest.mark.parametrize("cutoff_edge", ["before_pin_read", "between_read_and_put"])
+def test_raw_retry_budget_expiry_is_reported_before_the_next_master_rotates(
+    run, monkeypatch, cutoff_edge
+):
+    from baibai_jobs.integration import us_split_current
+
+    pin_reads = []
+    clock = [_MON_ORIGIN]
+    deadline = _MON_ORIGIN + timedelta(minutes=80)
+    checked = us_split_current._checked
+
+    def pin_read(store, key, *, max_bytes):
+        result = checked(store, key, max_bytes=max_bytes)
+        if key == us_split_current.SPLIT_RETRY_LISTING_KEY:
+            pin_reads.append(key)
+            clock[0] = deadline
+        return result
+
+    def unavailable(request, _symbols):
+        if cutoff_edge == "before_pin_read":
+            clock[0] = deadline
+        return _whole(request, {}, status=403)
+
+    monkeypatch.setattr(us_split_current, "_checked", pin_read)
+    code, report, calls, store = run(clock_ref=clock, bars_reply=unavailable)
+    assert code == 1
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
+    assert report["sip_prices"]["status"] == "prices_unavailable"
+    assert report["split_retry_pin"] == "budget_exhausted"
+    assert report["listing_master"]["status"] == "updated"
+    assert len(pin_reads) == (0 if cutoff_edge == "before_pin_read" else 1)
+    assert us_split_current.SPLIT_RETRY_LISTING_KEY not in store.values
+    assert read_current_listing_master(store)["US"].slice.session == _MON
+
+    new_attempt = deadline + timedelta(minutes=1)
+    code, report, calls, _ = run(new_attempt, received_at=None, event="workflow_dispatch")
+    assert code == 1
+    assert calls == ["/v2/calendar"]
+    assert report["sip_prices"]["status"] == "preclose_master_unavailable"
+    assert read_alpaca_sip_day(store, session=_FRI) is None
+
+
 def test_rotation_needs_no_retry_pin_when_the_split_is_already_saved(run):
     from baibai_jobs.integration.us_split_current import SPLIT_RETRY_LISTING_KEY
 
