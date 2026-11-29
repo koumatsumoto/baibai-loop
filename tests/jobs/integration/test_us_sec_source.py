@@ -328,7 +328,7 @@ def test_an_already_expired_source_window_starts_no_store_or_sec_io(target, monk
 
 
 @pytest.mark.parametrize("stage", ["identity", "filings"])
-def test_close_during_checkpoint_original_validation_stops_between_r2_calls(
+def test_close_before_checkpoint_does_not_start_new_r2_io_or_change_cursor(
     target, monkeypatch, stage
 ):
     store = _Store()
@@ -338,26 +338,16 @@ def test_close_during_checkpoint_original_validation_stops_between_r2_calls(
         assert source.capture_identity(target, deadline=deadline) == "updated"
     before = read_sec_intake_current(store)
     writes = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
-    checked = []
-    publishing = False
     original_write = us_sec_source.write_sec_intake_current
     original_head = store.head
 
     def current(*args, **kwargs):
-        nonlocal publishing
-        publishing = True
-        try:
-            return original_write(*args, **kwargs)
-        finally:
-            publishing = False
+        clock[0] = deadline
+        return original_write(*args, **kwargs)
 
     def head(key):
         assert clock[0] < deadline
-        response = original_head(key)
-        if publishing:
-            checked.append(key)
-            clock[0] = deadline
-        return response
+        return original_head(key)
 
     def put_file(key, *args, **kwargs):
         assert clock[0] < deadline
@@ -378,7 +368,6 @@ def test_close_during_checkpoint_original_validation_stops_between_r2_calls(
             assert saved == before
             assert not plan.requested
 
-    assert len(checked) == 1
     assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == writes
     assert read_sec_intake_current(store) == before
     assert starts

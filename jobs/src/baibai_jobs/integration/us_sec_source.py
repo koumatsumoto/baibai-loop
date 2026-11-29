@@ -37,6 +37,7 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     sec_user_agent,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
+    SEC_ORIGINAL_OBJECT_PREFIX,
     SavedSecIntakeCurrent,
     SecFilingReceipts,
     SecIntakeCurrent,
@@ -148,6 +149,19 @@ class _WindowStore:
         self._store = store
         self._deadline = deadline
         self._clock = clock
+        self._confirmed_originals: dict[str, RemoteObject] = {}
+
+    def _remember_original(self, key: str, found: RemoteObject | None) -> None:
+        # Reuse only positive, same-stage proof for an immutable SEC original.
+        # A missing original or mutable checkpoint still needs a real request.
+        if (
+            found is not None
+            and found.etag
+            and found.size > 0
+            and key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
+            and found.metadata.get("sha256") == key.removeprefix(SEC_ORIGINAL_OBJECT_PREFIX)
+        ):
+            self._confirmed_originals[key] = found
 
     def _check(self) -> None:
         # An admitted operation may finish later. Do not retry it or start
@@ -157,9 +171,15 @@ class _WindowStore:
 
     def head(self, key: str) -> RemoteObject | None:
         self._check()
-        if isinstance(self._store, Boto3R2Store):
-            return self._store.head(key, single_attempt=True)
-        return self._store.head(key)
+        if (confirmed := self._confirmed_originals.get(key)) is not None:
+            return confirmed
+        found = (
+            self._store.head(key, single_attempt=True)
+            if isinstance(self._store, Boto3R2Store)
+            else self._store.head(key)
+        )
+        self._remember_original(key, found)
+        return found
 
     def get_bytes(self, key: str) -> bytes:
         self._check()
@@ -173,11 +193,16 @@ class _WindowStore:
         self, key: str, *, sha256: str, max_bytes: int
     ) -> tuple[bytes, RemoteObject] | None:
         self._check()
-        if isinstance(self._store, Boto3R2Store):
-            return self._store.get_verified_object(
+        found = (
+            self._store.get_verified_object(
                 key, sha256=sha256, max_bytes=max_bytes, single_attempt=True
             )
-        return self._store.get_verified_object(key, sha256=sha256, max_bytes=max_bytes)
+            if isinstance(self._store, Boto3R2Store)
+            else self._store.get_verified_object(key, sha256=sha256, max_bytes=max_bytes)
+        )
+        if found is not None:
+            self._remember_original(key, found[1])
+        return found
 
     def put_file(
         self,
@@ -192,7 +217,7 @@ class _WindowStore:
     ) -> RemoteObject:
         self._check()
         if isinstance(self._store, Boto3R2Store):
-            return self._store.put_file(
+            saved = self._store.put_file(
                 key,
                 path,
                 sha256=sha256,
@@ -202,15 +227,18 @@ class _WindowStore:
                 if_none_match=if_none_match,
                 single_attempt=True,
             )
-        return self._store.put_file(
-            key,
-            path,
-            sha256=sha256,
-            content_md5=content_md5,
-            content_type=content_type,
-            if_match=if_match,
-            if_none_match=if_none_match,
-        )
+        else:
+            saved = self._store.put_file(
+                key,
+                path,
+                sha256=sha256,
+                content_md5=content_md5,
+                content_type=content_type,
+                if_match=if_match,
+                if_none_match=if_none_match,
+            )
+        self._remember_original(key, saved)
+        return saved
 
 
 class _WindowCheckedStore(_WindowStore):

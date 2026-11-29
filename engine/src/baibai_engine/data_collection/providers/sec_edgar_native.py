@@ -27,6 +27,7 @@ from baibai_engine.storage.objects.r2 import (
 
 _PREFIX = "l1/sec/edgar/v1/"
 SEC_INTAKE_CURRENT_KEY = _PREFIX + "current.json.zst"
+SEC_ORIGINAL_OBJECT_PREFIX = _PREFIX + "objects/"
 _MAX_CURRENT_BYTES = 16 * 1024 * 1024
 _MAX_EXPANDED_BYTES = 64 * 1024 * 1024
 _MAX_ORIGINAL_BYTES = 64 * 1024 * 1024
@@ -195,7 +196,7 @@ class SecOriginalStore(ObjectStore, VerifiedObjectMetadataReader, Protocol):
 def _body_key(digest: str) -> str:
     if re.fullmatch(_DIGEST, digest) is None:
         raise ValueError("invalid SEC original SHA-256")
-    return _PREFIX + "objects/" + digest
+    return SEC_ORIGINAL_OBJECT_PREFIX + digest
 
 
 def read_sec_original(
