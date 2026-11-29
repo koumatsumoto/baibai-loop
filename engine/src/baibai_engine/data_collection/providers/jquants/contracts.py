@@ -55,12 +55,6 @@ class JQuantsPage:
         object.__setattr__(self, "received_at", self.received_at.astimezone(UTC))
 
 
-def require_page_receipt_order(previous: datetime | None, current: datetime) -> None:
-    """Reject a backward capture clock, never replace the actual receipt with a new time."""
-    if previous is not None and current < previous:
-        raise JQuantsAcquisitionError("J-Quants page receipt clock moved backwards")
-
-
 def _finite_float(value: str) -> float:
     result = float(value)
     if not math.isfinite(result):
@@ -149,12 +143,9 @@ def _complete_request(
         raise JQuantsAcquisitionError("J-Quants request starts at a continuation page")
     expected_query = dict(base)
     seen: set[str] = set()
-    previous_receipt: datetime | None = None
     for index, page in enumerate(pages):
         if page.source != source or dict(page.query) != expected_query:
             raise JQuantsAcquisitionError("J-Quants request pagination identity differs")
-        require_page_receipt_order(previous_receipt, page.received_at)
-        previous_receipt = page.received_at
         payload = page_envelope(page)
         if records is not None:
             records.extend(payload["data"])

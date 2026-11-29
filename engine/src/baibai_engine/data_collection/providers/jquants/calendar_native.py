@@ -80,7 +80,7 @@ class CalendarAttempt:
     @property
     def order_time(self) -> datetime:
         if self.pages:
-            return max(page.received_at for page in self.pages)
+            return self.pages[-1].received_at
         assert self.attempted_at is not None
         return self.attempted_at
 

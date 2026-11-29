@@ -144,9 +144,9 @@ class FullDayAttempt:
 
     @property
     def order_time(self) -> datetime:
-        """Order by the latest witnessed page, even on a failed backward clock."""
+        """Use real page receipt time; a migrated start time may be unknown."""
         if self.pages:
-            return max(page.received_at for page in self.pages)
+            return self.pages[-1].received_at
         if self.attempted_at is None:
             raise ValueError("attempt time is unavailable")
         return self.attempted_at
@@ -383,7 +383,7 @@ def read_full_day_requests(
                 request,
                 None if request else item.failure or "incomplete request",
                 {contract.query_date_key: item.day.isoformat()},
-                item.order_time,
+                max((page.received_at for page in item.pages), default=item.order_time),
             )
         if found != identities:
             raise LakePublishError("full-day pack lacks a fixed receipt")
