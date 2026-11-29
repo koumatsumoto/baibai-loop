@@ -73,7 +73,6 @@ def run(monkeypatch, capsys):
         bars_status=200,
         quoted=("AAPL", "ETF"),
         close_after_assets=None,
-        pricing_before_assets=False,
         assets=_ROWS,
         bars_reply=None,
         split_reply=None,
@@ -126,10 +125,6 @@ def run(monkeypatch, capsys):
                 rows = [row for day, row in _CALENDAR.items() if start <= day <= end]
                 return _whole(request, rows, status=calendar_status)
             if path == "/v2/assets":
-                if pricing_before_assets:
-                    saved = read_alpaca_sip_day(store, session=_FRI)
-                    assert saved is not None
-                    assert not saved.day.unverified
                 if close_after_assets is not None:
                     clock[:] = [close_after_assets]
                 return _whole(request, assets, status=assets_status)
@@ -192,10 +187,9 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
     no_volume = ("ETF",) if reports_zero_volume else ()
     result, report, calls, store = run(
         bars_reply=_raw_reply(("AAPL", *no_volume), without_usable_volume=no_volume),
-        pricing_before_assets=True,
     )
     assert result == 0
-    assert calls == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
     assert report == {
         "split_technical": "source_unavailable",
         "sip_prices": {
@@ -220,6 +214,7 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
     assert [row.symbol for row in saved.day.zero_volume] == list(no_volume)
     assert all(row.close > 0 and row.volume == 0 for row in saved.day.zero_volume)
     assert read_current_listing_master(store)["US"].slice.session == _MON
+    assert store.put_keys.index(f"{PREFIX}{_FRI.isoformat()}.json") < len(store.put_keys) - 1
     assert store.put_keys[-1] == LISTING_MASTER_CURRENT_KEY
     before = store.put_keys.copy()
     result, report, calls, _ = run(received_at=None)
@@ -332,6 +327,80 @@ def test_partial_same_pin_fetches_only_unverified_groups(run, partial_day):
     assert read_alpaca_sip_day(store, session=_FRI) == repaired
 
 
+@pytest.mark.parametrize("wrong_pin", [False, True])
+def test_partial_retry_after_master_rotation_uses_the_original_pending_scope(run, wrong_pin):
+    from baibai_jobs.integration.us_split_current import SPLIT_RETRY_LISTING_KEY
+
+    assets = [_asset(n + 1, f"S{n:02d}") for n in range(41)]
+    rotated = assets.copy()
+    rotated[27] = _asset(200, "S27", "NYSE")
+
+    def seed_prior(store):
+        original = AlpacaAssetsReceipt(_FRI_ORIGIN, json.dumps(assets).encode())
+        prior = prepare_alpaca_research_inventory(original).current
+        apply_listing_market_update(store, "US", lambda _: prior)
+
+    def first(request, symbols):
+        body = _payload(s for s in symbols if s != "S05")
+        if "S27" in symbols:
+            body["bars"]["S27"][0]["v"] = -1
+        return _whole(request, body)
+
+    code, report, _, store = run(
+        received_at=None, assets=rotated, seed_sec=seed_prior, bars_reply=first
+    )
+    assert code == 1
+    assert report["sip_prices"]["status"] == "partial"
+    assert report["listing_master"]["status"] == "updated"
+    today = read_current_listing_master(store)["US"]
+    assert today.slice.session == _MON
+    assert any(row.key == ("XNYS", "S27") for row in today.slice.rows)
+    prior_day = read_alpaca_sip_day(store, session=_FRI)
+    assert prior_day is not None
+    assert len(prior_day.day.unverified) == 20
+    assert store.put_keys[-2:] == [SPLIT_RETRY_LISTING_KEY, LISTING_MASTER_CURRENT_KEY]
+
+    if wrong_pin:
+        body = json.loads(store.values[SPLIT_RETRY_LISTING_KEY].body)
+        (row,) = [row for row in body["US"]["slice"]["rows"] if row["key"] == ["XNAS", "S27"]]
+        row["instrument_id"] = f"us:alpaca:{UUID(int=200)}"
+        store.store_object(SPLIT_RETRY_LISTING_KEY, json.dumps(body).encode())
+    before = store.put_keys.copy()
+    requested = []
+
+    def healthy(request, symbols):
+        requested.append(symbols)
+        return _whole(request, _payload(symbols))
+
+    code, report, calls, _ = run(received_at=None, bars_reply=healthy)
+    if wrong_pin:
+        assert code == 1
+        assert report["sip_prices"]["status"] == "preclose_master_unavailable"
+        assert report["split_retry_pin"] == "unavailable:ValueError"
+        assert calls == ["/v2/calendar"]
+        assert not requested
+        assert store.put_keys == before
+        assert read_alpaca_sip_day(store, session=_FRI) == prior_day
+        return
+
+    assert code == 0
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["split_retry_pin"] == "reused"
+    assert report["listing_master"]["status"] == "already_current"
+    assert calls == ["/v2/calendar", "/v2/stocks/bars"]
+    assert requested == [[f"S{n:02d}" for n in range(20, 40)]]
+    assert store.put_keys == [*before, f"{PREFIX}{_FRI}.json"]
+    assert read_current_listing_master(store)["US"] == today
+    repaired = read_alpaca_sip_day(store, session=_FRI)
+    assert repaired is not None
+    assert repaired.day.scope_sha256 == prior_day.day.scope_sha256
+    assert repaired.day.missing == prior_day.day.missing
+    assert all(bar in repaired.day.bars for bar in prior_day.day.bars)
+    assert not repaired.day.unverified
+    (changed,) = [bar for bar in repaired.day.bars if bar.symbol == "S27"]
+    assert (changed.mic, changed.asset_id) == ("XNAS", UUID(int=28))
+
+
 def test_partial_same_count_changed_identity_fails_before_any_bars_request(run, partial_day):
     stamp, assets, store, saved = partial_day
     assets[27] = _asset(200, "S27")
@@ -374,7 +443,7 @@ def test_first_or_late_master_never_invents_a_previous_session_price(run, prior)
 def test_price_permission_denial_remains_visible_while_master_moves_forward(run):
     result, report, calls, store = run(bars_status=403)
     assert result == 1
-    assert calls == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
     assert report["sip_prices"]["status"] == "prices_unavailable"
     assert report["sip_prices"]["http_errors"] == [403]
     assert report["listing_master"]["status"] == "updated"
@@ -407,10 +476,35 @@ def test_delayed_retry_cannot_pick_a_newer_close_or_relabel_a_new_ny_date(run):
     assert report["status"] == "failed"
 
 
-def test_master_receipt_crossing_the_close_is_not_saved_for_that_day(run):
-    result, report, calls, store = run(close_after_assets=datetime(2026, 11, 30, 21, tzinfo=UTC))
+def test_prior_price_download_crossing_close_does_not_lose_a_real_preclose_roster(run):
+    close = datetime(2026, 11, 30, 21, tzinfo=UTC)
+    started = close - timedelta(minutes=1)
+    clock = [started]
+
+    def delayed_previous_prices(request, symbols):
+        assert symbols == ["AAPL", "ETF"]
+        clock[0] = close + timedelta(minutes=1)
+        return _whole(request, _payload(symbols))
+
+    code, report, calls, store = run(started, clock_ref=clock, bars_reply=delayed_previous_prices)
+    assert report["listing_master"]["status"] == "updated"
+    assert code == 0
+    assert report["sip_prices"]["status"] == "saved"
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
+    current = read_current_listing_master(store)["US"]
+    assert current.slice.session == _MON
+    assert current.received_at == started
+    assert store.put_keys.index(f"{PREFIX}{_FRI.isoformat()}.json") < len(store.put_keys) - 1
+    assert store.put_keys[-1] == LISTING_MASTER_CURRENT_KEY
+
+
+@pytest.mark.parametrize(
+    "arrived", [datetime(2026, 11, 30, 21, tzinfo=UTC), datetime(2026, 12, 1, 5, tzinfo=UTC)]
+)
+def test_late_roster_never_relabels_the_selected_ny_day_or_discards_its_prices(run, arrived):
+    result, report, calls, store = run(close_after_assets=arrived)
     assert result == 1
-    assert calls == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
     assert report["sip_prices"]["status"] == "saved"
     assert report["listing_master"]["status"] == "refresh_window_closed"
     assert read_current_listing_master(store)["US"].slice.session == _FRI
@@ -538,7 +632,6 @@ def test_real_daily_retains_exact_friday_pin_through_monday_rotation_and_ready_r
         quoted=("AAPL",),
         identity_seen=_FRI_ORIGIN - timedelta(days=60),
         split_reply=_native_split_fixture(log, expect_master=_MON),
-        pricing_before_assets=True,
     )
     assert result == 0
     assert report["split_technical"] == "updated"

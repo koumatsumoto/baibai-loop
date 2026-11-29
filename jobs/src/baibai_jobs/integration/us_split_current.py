@@ -105,12 +105,11 @@ def _require_retry_scope(
         closed_session_pin=True,
     )
     if (
-        not day.bars
-        or day.unverified
+        not (day.bars or day.unverified)
         or plan is None
         or listing.received_at.astimezone(_NY).date() != day.session
     ):
-        raise ValueError("US split retry requires complete raw prices and their pre-close pin")
+        raise ValueError("US price retry requires a raw receipt and its pre-close pin")
     require_native_sip_scope(day, plan, closed_at=day.closed_at)
 
 
@@ -150,7 +149,7 @@ def save_us_split_retry_listing(
 def read_us_split_retry_listing(
     store: CheckedObjectMetadataReader, *, raw: SavedAlpacaSIPDay, cutoff: datetime
 ) -> tuple[bytes, CurrentListingMarket] | None:
-    """Reuse only the actual completed raw day's original pre-close membership."""
+    """Reuse only the original pre-close membership of this saved raw day."""
     saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=LISTING_MASTER_MAX_BYTES)
     if saved is None:
         return None

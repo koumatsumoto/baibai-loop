@@ -423,7 +423,6 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         quoted=("AAPL",),
         identity_seen=_FRI_ORIGIN - timedelta(days=60),
         split_reply=_native_split_fixture([], expect_master=_MON),
-        pricing_before_assets=True,
     )
     assert code == 0
     assert report["split_technical"] == "updated"
