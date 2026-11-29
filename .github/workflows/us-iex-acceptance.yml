@@ -1,17 +1,24 @@
 name: us-iex-acceptance
+run-name: >-
+  ${{ inputs.feed == 'sip-history' && format('Alpaca SIP annual history {0}', inputs.history_year)
+    || 'us-iex-acceptance' }}
 
 on:
   workflow_dispatch:
     inputs:
       expected_date:
-        description: "New York price session (YYYY-MM-DD; ignored for assets)"
-        required: true
+        description: "Required for iex and sip: New York price session (YYYY-MM-DD)"
+        required: false
         type: string
       feed:
-        description: "Check Alpaca assets, or verify IEX/SIP sample prices"
+        description: "Check assets, verify sample prices, or acquire an annual SIP history sample"
         type: choice
         default: iex
-        options: [iex, sip, assets]
+        options: [iex, sip, assets, sip-history]
+      history_year:
+        description: "Required for sip-history: completed New York calendar year (YYYY)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -193,3 +200,51 @@ jobs:
               "by_exchange": dict(sorted(Counter(row.exchange for row in rows).items())),
           }))
           PY
+
+  save-sip-history:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' && inputs.feed == 'sip-history' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: alpaca-sip-history-${{ inputs.history_year }}
+      cancel-in-progress: false
+    steps:
+      - name: Require an explicit four-digit history year
+        env:
+          HISTORY_YEAR: ${{ inputs.history_year }}
+        run: |
+          if [[ ! "$HISTORY_YEAR" =~ ^[0-9]{4}$ ]]; then
+            echo "::error::Set history_year to an explicit YYYY for sip-history."
+            exit 2
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Prepare locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Acquire and verify one year in private R2
+        env:
+          HISTORY_YEAR: ${{ inputs.history_year }}
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_STOP_ON_REJECTION: '1'
+        run: |
+          umask 077
+          # The CLI writes aggregate evidence only to stdout; never publish request diagnostics.
+          uv run --offline --no-sync python -m baibai_jobs.integration.us_history_sample \
+            --year="$HISTORY_YEAR" 2>/dev/null
