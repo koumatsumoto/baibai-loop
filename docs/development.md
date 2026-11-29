@@ -4,9 +4,7 @@
 
 ### 1. WSL / Linux で作業コピーを作る
 
-Windowsでは PowerShell で `wsl -l -v` を実行し、Ubuntu が WSL 2 で動いていることを確認する。未導入なら `wsl --install -d Ubuntu` を実行し、再起動を求められたら再起動する。以降は **Ubuntu の Bash** で実行し、作業コピーは `~/baibai-loop` に置く（`/mnt/c` ではない）。Ubuntu 24.04 なら `sudo apt install git python3 curl nano` で基本ツールを用意できる。別途 [uv](https://docs.astral.sh/uv/getting-started/installation/) を入れておく。
-
-初回は `main` の先端だけを取得する。既に作業コピーがあればクローンは不要。
+Linux の Bash で実行する。Windows は PowerShell の `wsl -l -v` で Ubuntu が WSL 2 と確認し、未導入なら `wsl --install -d Ubuntu`。作業コピーは Ubuntu の `~/baibai-loop` に置く（`/mnt/c` ではない）。Git、起動用 Python 3.11 以上、[uv](https://docs.astral.sh/uv/getting-started/installation/) を用意する。設定編集にはエディター（例: `nano`）を使う。
 
 ```bash
 cd ~
@@ -14,11 +12,11 @@ git clone --depth=1 --single-branch --branch main https://github.com/koumatsumot
 cd baibai-loop
 ```
 
-過去の差分を調べるときだけ、履歴の浅い作業コピーで `git fetch --deepen=50 origin main` を実行する。`main` の全履歴が必要なら `git fetch --unshallow origin` を使う。既存の作業コピーを作り直す必要はない。
+既存の作業コピーは使い続ける。浅い履歴を広げる場合だけ `git fetch --deepen=50 origin main`、全履歴が必要なら `git fetch --unshallow origin` を使う。
 
 ### 2. 鍵なしで起動を確認する
 
-Ubuntu/Linux の Bash、bootstrap用Python 3.11以上、uvを使い、リポジトリのルートで実行する。利用版は[.python-version](../.python-version)・[pyproject.toml](../pyproject.toml)、依存は[uv.lock](../uv.lock)で固定する。
+`setup-dev.sh` はリポジトリ用の Python・uv・依存を [.python-version](../.python-version)・[pyproject.toml](../pyproject.toml)・[uv.lock](../uv.lock) に従って用意する。`.env` や本番storeは読まない。
 
 ```bash
 bash tools/setup-dev.sh
@@ -27,13 +25,11 @@ uv run baibai-engine --help
 uv run baibai-jobs --help
 ```
 
-shellを開き直したらenv.shをsourceする。checkoutを移動したらsetupをやり直す。通常のfixture・CLI helpに.envや本番storeは不要。ブラウザの検証が必要なときだけsetupに `--with-browser` を付ける。
+新しいシェルでは `env.sh` を再度読み込み、作業コピーを移動したらsetupをやり直す。Chromiumを使う検証ではsetupに `--with-browser` を付ける。
 
 ### 3. 運用する端末に `.env` を用意する
 
-通常の運用セットアップでは、[設定例](../.env.sample)のR2認証3項目と本番Webの閲覧パスワード `VIEW_PASSWORD` を入れる。これはログイン用の控えで、ローカルの `.env` を変えてもWorker側のパスワードは変わらない。外部API・Actions・Discordは使う場合だけ追加する。Cloudflareの管理用トークンとnpm公開トークンはこの `.env` に入れない。
-
-**パスワードマネージャーで管理する。** このプロジェクトの `.env` 全文をパスワードマネージャーの保護されたノートに保存する。別の端末では、WSL内の作業コピーで `.env` を用意し、そこに必要な設定を貼り付ける。
+通常のfixtureやCLIの確認に `.env` は不要。運用するときは[設定例](../.env.sample)を正本とし、実値はパスワードマネージャーの保護されたノートで管理する。別端末ではGitに含まれないことを確認してから、必要な設定を移す。
 
 ```bash
 cd ~/baibai-loop &&
@@ -41,15 +37,15 @@ cd ~/baibai-loop &&
   (umask 077; touch .env && chmod 600 .env && nano .env)
 ```
 
-`git check-ignore` が `.env` を表示しない場合は、貼り付ける前にGitで追跡されていないか確認する。既存の `.env` は、必要な行を確認してから編集する。秘密の値をコマンド行・チャット・Gitに貼らない。通常のテストやCLIの起動確認には `.env` 自体が不要。
+`.env` が追跡されている場合は値を貼り付けない。既存値を確認してから編集し、秘密をコマンド行・チャット・Gitへ出さない。
 
-本番データを読む場合だけ、[運用手順の実行前確認](../jobs/OPERATIONS.md#actions-write-boundary)へ。提案のAppデータだけなら [`pull-app`](../jobs/OPERATIONS.md#application-db-を反映する) を使う（AWS CLIと空の作業領域が必要）。`pull-app` は必要なR2変数が未設定なら `.env` をBashで読むため、信頼できる設定だけを使い、R2の各行は設定例どおりの単純な `名前=値` にする。セットアップ確認のために全DBをダウンロードしたり、`publish.sh` や本番バッチを実行したりしない。
+認証情報の読み込み、接続先、実行権限は[運用の実行前確認](../jobs/OPERATIONS.md#actions-write-boundary)へ。Appだけを読む場合は[空の作業領域へ `pull-app`](../jobs/OPERATIONS.md#application-db-を反映する)（AWS CLIが必要）。セットアップのために全DB取得・公開・本番バッチは実行しない。
 
-GitHub Actionsをローカルから起動するときだけ `GH_ACTIONS_TOKEN` を使う。Bashで `set -a; source .env; set +a` を実行してから、起動するコマンドにだけ `GH_TOKEN="${GH_ACTIONS_TOKEN:?GH_ACTIONS_TOKENを設定してください}"` を付ける。App反映時にActionsを呼ぶ `publish.sh` も同じ。PR作成・push用の認証とは分け、`GH_TOKEN` として常時exportしない。
+Actionsを手動起動するときは、上の運用手順に従って `.env` を読み込み、対象コマンドにだけ `GH_TOKEN="${GH_ACTIONS_TOKEN:?GH_ACTIONS_TOKENを設定してください}"` を付ける。Actionsを呼ぶ `publish.sh` も同じ。PR作成・pushの認証とは分け、`GH_TOKEN` を常時exportしない。
 
 ## 変更を検証する
 
-[責務と変更先](architecture.md#変更する場所)を確認し、変更したdomainと、そのdomainを呼ぶCLI/Jobsのテストを選ぶ。例は一時DBを使うローカル検証。
+[責務と変更先](architecture.md#変更する場所)を確認し、変更したdomainと呼び出すCLI/Jobsを一時DBやfixtureで確かめる。
 
 ```bash
 uv run pytest -n 0 tests/engine/primitives
@@ -59,24 +55,20 @@ uv run mypy
 uv run lint-imports
 ```
 
-容量不足で止まったら `df -h . "${TMPDIR:-/tmp}"` で、作業コピーとテストの一時領域を別々に確認する。必要なら空きのある領域にその実行専用の一時ディレクトリを用意して `TMPDIR` を指定し、対象テストだけを同じ設定でやり直す。一時fixtureの保持・整理はpytestの既定に任せ、既存の作業データがあるディレクトリを `--basetemp` に指定しない。容量不足で中断した実行は検証未完了。依存・CIの条件は変えず、本番データも取り直さない。
-
-よく変更する境界は、まず次の合成データのテストで確認できる。
-
 | 変更した契約 | 最初のテスト |
 | --- | --- |
-| 受領の読戻しとseal | [JPXの原本・投影を読戻してからsealする](../tests/jobs/publication/test_jpx_verification.py) |
-| 探索索引の問いとページ送り | [入力不足・分類・固定した個社比較を区別する](../tests/engine/investment_judgment/workflow/test_discovery_questions.py) |
-| 提案の指値・価格・数量 | [観測価格と指値を分け、未確定の根拠で数量を作らない](../tests/engine/investment_judgment/trade_proposal/test_conditional_buy_terms.py) |
+| 受領の読戻しとseal | [JPX原本・投影のseal](../tests/jobs/publication/test_jpx_verification.py) |
+| 探索の問いとページ送り | [入力不足・分類・固定した個社比較](../tests/engine/investment_judgment/workflow/test_discovery_questions.py) |
+| 提案の指値・価格・数量 | [観測価格・指値・未確定の根拠](../tests/engine/investment_judgment/trade_proposal/test_conditional_buy_terms.py) |
 
-外部入力の採用を変えるときは、正常例に、期間・型・対象範囲の一つだけ違う行を混ぜる。行順が選択規則でない場合は、並びを逆にしても採用値と採用理由が同じかを試す。行順が変わった原本のハッシュまで同じである必要はない。受領を扱う場合は、同じ受領の再読、同じ内容の別受領、同じIDで内容が矛盾する受領を分け、締め時刻の前後で使える原本を確認する。不具合修正では旧版で失敗する反例を残し、別担当が最終差分で再実行する。正当なゼロ・欠測・対象外の資料・版を固定した過去結果を、新しい入力規則で壊さない。
+採用条件の反例は[入力の境界](architecture.md#external-input-contract)に従う。容量不足なら `df -h . "${TMPDIR:-/tmp}"` を確認し、空の実行専用一時領域を `TMPDIR` に指定して対象テストをやり直す。既存データのある場所を `--basetemp` にしない。
 
-PR全体の検査は[Python CI](../.github/workflows/ci.yml)と[Web CI](../.github/workflows/web.yml)が正本。通常のPythonテストは[fixture](../tests/conftest.py)で実通信を止め、公開や配備を検証しない。[R2実通信の受入テスト](../tests/integration/test_lake_r2_acceptance.py)は通常スキップする。明示依頼された時だけ、書込・削除が許可された専用の非本番bucketで `-n 0` を使う。ケースごとの固有prefixで作成を確認できたkeyだけを掃除する。書込結果が不明なら実行ログのprefixを確認する。mock・CI・実データ受入の結果を混同しない。
+[Python CI](../.github/workflows/ci.yml)はmain向けPRと手動、[Web CI](../.github/workflows/web.yml)のPR検証はフロント・Worker・配信契約などの変更時に動く。[通常のfixture](../tests/conftest.py)は実通信を止める。[R2実通信テスト](../tests/integration/test_lake_r2_acceptance.py)は通常スキップし、明示承認された書込・削除用の専用非本番bucketでだけ `-n 0` を使う。固有prefixのうち作成が確かめられたkeyだけを掃除し、不明ならログのprefixを確認する。CIの成功を本番受入とは扱わない。
 
 <a id="webの確認"></a>
 ## Webの確認
 
-[.node-version](../.node-version)のNodeと対応するnpmを使う。UIの型検査・ビルドは表示テストを実行しないので、表示を変えたら両方を確認する。
+[.node-version](../.node-version)のNodeと対応するnpmを使う。型検査・ビルドとは別に表示テストを実行する。
 
 ```bash
 npm --prefix web/frontend ci
@@ -84,7 +76,7 @@ npm --prefix web/frontend run build
 npm --prefix web/frontend test
 ```
 
-Workerや共通の配信契約を変えたら、上のUIビルドに続いてWorkerの生成型、型検査、ルートの動作を確認する。次のコマンドは配備しない。
+Workerや配信契約を変えたら、UIビルド後に次も実行する。配備はしない。
 
 ```bash
 npm --prefix web/edge ci
@@ -93,6 +85,4 @@ npm --prefix web/edge run typecheck
 npm --prefix web/edge test
 ```
 
-`npm --prefix web/frontend run dev` は画面資産のみを配信し、ローカルAPIやSQLiteには接続しない。表示データの生成・認証付きAPI・実画面の確認は[Webの運用](../jobs/OPERATIONS.md#web-serving)へ。
-
-実データ・認証を使う場合は[実行前の確認](../jobs/OPERATIONS.md#actions-write-boundary)と[設定例](../.env.sample)を使う。指標・取得方法を変えた場合の保存観測の確認は[経済原本](../jobs/OPERATIONS.md#指標観測とregistryの修正)へ。
+`npm --prefix web/frontend run dev` は画面資産だけを配信し、APIやSQLiteには接続しない。認証API、実データ、実画面・配備は[Webの運用](../jobs/OPERATIONS.md#web-serving)へ。経済指標の変更では[保存観測の確認](../jobs/OPERATIONS.md#指標観測とregistryの修正)も参照する。

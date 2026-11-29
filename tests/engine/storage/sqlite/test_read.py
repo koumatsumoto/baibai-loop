@@ -3,6 +3,9 @@ from contextlib import closing
 
 import pytest
 
+from baibai_engine.data_collection.receipts.native_sources.store import (
+    initialize_database as initialize_economic_database,
+)
 from baibai_engine.portfolio.ledger.read import LedgerSchemaError, load_ledger_document
 from baibai_engine.portfolio.performance.store import PortfolioOutcomeStore
 from baibai_engine.storage.sqlite import machine_analysis, read
@@ -179,7 +182,14 @@ def test_sqlite_user_prefix_is_not_sqlite_internal_schema(tmp_path):
             owner(path).close()
     with pytest.raises(sqlite3.OperationalError, match="no such table"):
         read.read_rows(path, "SELECT * FROM portfolio_outcome")
-    assert path.read_bytes() == before
+    for initialize in (
+        initialize_database,
+        machine_analysis.initialize_run_store,
+        initialize_economic_database,
+    ):
+        with pytest.raises(RuntimeError, match=r"explicit|nonempty unversioned store"):
+            initialize(path)
+        assert path.read_bytes() == before
 
 
 def test_real_sqlite_internal_sequence_alone_keeps_the_unwritten_contract(tmp_path):

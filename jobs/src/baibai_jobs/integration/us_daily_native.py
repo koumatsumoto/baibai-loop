@@ -12,19 +12,18 @@ from baibai_engine.storage.objects.r2 import ObjectStore
 from baibai_jobs.integration.us_daily_prices import USDailyPriceCollection, native_sip_scope
 
 
-def write_alpaca_sip_day(
-    store: ObjectStore,
-    collection: USDailyPriceCollection,
-) -> SavedAlpacaSIPDay | None:
+def prepare_alpaca_sip_day(collection: USDailyPriceCollection) -> AlpacaSIPDay:
+    """Project validated observations to the common native day, without choosing a store key."""
     plan = collection.plan
     by_symbol, digest = native_sip_scope(plan)
-    bars = []
-    for target, row in collection.observations:
+    bars: list[AlpacaSIPDayBar] = []
+    zero: list[AlpacaSIPDayBar] = []
+    for target, row in (*collection.observations, *collection.zero_volume):
         mic, symbol = target.listing_key
         if row.feed != "sip" or row.adjustment != "raw" or row.trade_date != plan.price_session:
             raise ValueError("native history requires the target session's raw SIP bars")
         source = max(row.sources, key=lambda receipt: receipt.received_at)
-        bars.append(
+        (zero if row.volume == 0 else bars).append(
             AlpacaSIPDayBar(
                 asset_id=by_symbol[symbol],
                 mic=mic,
@@ -38,11 +37,12 @@ def write_alpaca_sip_day(
                 receipt_sha256=source.body_sha256,
             )
         )
-    day = AlpacaSIPDay(
+    return AlpacaSIPDay(
         session=plan.price_session,
         closed_at=collection.session_close_at.astimezone(UTC),
         scope_sha256=digest,
         bars=tuple(sorted(bars, key=lambda bar: bar.asset_id)),
+        zero_volume=tuple(sorted(zero, key=lambda bar: bar.asset_id)),
         missing=tuple(
             sorted(
                 by_symbol[symbol]
@@ -58,4 +58,10 @@ def write_alpaca_sip_day(
             )
         ),
     )
-    return save_alpaca_sip_day(store, day)
+
+
+def write_alpaca_sip_day(
+    store: ObjectStore,
+    collection: USDailyPriceCollection,
+) -> SavedAlpacaSIPDay | None:
+    return save_alpaca_sip_day(store, prepare_alpaca_sip_day(collection))

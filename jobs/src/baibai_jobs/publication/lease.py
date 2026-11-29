@@ -6,6 +6,7 @@ import argparse
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import sys
@@ -270,7 +271,17 @@ def verify_held(
     store: ObjectStore, handle: PublicationLeaseHandle, *, now: datetime | None = None
 ) -> None:
     """Refuse an expired or replaced handle before a staged publication."""
-    current = _generation(store)
+    try:
+        current = _generation(store)
+    except r2.R2Error as error:
+        if not error.transport_uncertain:
+            raise
+        # Verification is read-only. Revalidate the fresh bytes and ETag before any write.
+        logging.getLogger(__name__).warning(
+            "publication lease verification: retrying GET after %s",
+            type(error.__cause__).__name__,
+        )
+        current = _generation(store)
     if current is None:
         raise LeaseError("publication lease is missing")
     lease, _, etag = current

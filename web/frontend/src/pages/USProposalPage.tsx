@@ -16,6 +16,13 @@ import { shortWhole } from '../lib/proposal-history'
 type ViewState<T> = { kind: 'loading' | 'pending' | 'unavailable' } | { kind: 'loaded'; data: T }
 type USProposalRead = Omit<LatestUSProposalView, 'history'>
 const US_PROPOSALS = PROPOSAL_MARKETS.us.to
+const ACTION_LABELS = {
+  buy: '条件付き購入',
+  hold: '保有継続',
+  sell: '売却を検討',
+  no_action: '見送り',
+  defer: '判断保留',
+} satisfies Record<USProposalView['action'], string>
 
 function hasText(value: unknown): value is string {
   return typeof value === 'string' && value.trim() !== ''
@@ -33,6 +40,11 @@ function hasDecimalText(value: unknown): value is string {
   return typeof value === 'string' && /^-?\d+(?:\.\d+)?(?:E[+-]?\d+)?$/.test(value)
 }
 
+function hasPositiveDecimalText(value: unknown): value is string {
+  // Inspect the decimal significand, without rounding the saved string through Number.
+  return hasDecimalText(value) && /^[0-9.]*[1-9]/.test(value)
+}
+
 function hasScenarioAmounts(scenario: USProposalComparisonScenarioView | undefined) {
   return hasDecimalText(scenario?.terminal_value_usd_per_share)
     && hasDecimalText(scenario?.eligible_distributions_usd_per_share)
@@ -46,24 +58,46 @@ function readablePerspectives(rows: USProposalPerspectiveView[]): boolean {
     && new Set(rows.map(row => row.model)).size === rows.length
 }
 
+function requiresComparison({ action, action_basis: basis }: USProposalView): boolean | null {
+  switch (action) {
+    case 'buy': {
+      if (basis?.kind !== 'price_conditional_entry') return null
+      return hasPositiveDecimalText(basis.valuation_ceiling_usd_per_share)
+        && typeof basis.condition_met_at_recorded_close === 'boolean' ? true : null
+    }
+    case 'hold':
+      return basis?.kind === 'thesis_intact' ? false : basis?.kind === 'sufficient_remaining_reward' ? true : null
+    case 'sell':
+      return basis?.kind === 'thesis_invalidated' ? false : basis?.kind === 'insufficient_remaining_reward' ? true : null
+    case 'no_action':
+    case 'defer':
+      return basis == null ? action === 'no_action' : null
+    default:
+      return null
+  }
+}
+
 function renderableProposal(proposal: USProposalView | null | undefined) {
-  if (!proposal || proposal.currency !== 'USD' || (proposal.action !== 'no_action' && proposal.action !== 'defer')) return null
+  if (!proposal || proposal.currency !== 'USD') return null
+  const needsComparison = requiresComparison(proposal)
+  if (needsComparison === null) return null
   // Only check the fields the page renders. Missing serving data is not a saved null,
   // and the browser does not recalculate the comparison or select a replacement price.
   const { comparison_price: close, iex_band: band, cutoff_at, reviewed_at, published_at, comparison, comparison_horizon_et: horizon } = proposal
+  if (needsComparison && proposal.action !== 'no_action' && close?.origin !== 'alpaca_sip_daily_close') return null
   const invalidComparison = comparison === null
-    ? horizon !== null || proposal.action === 'no_action'
+    ? horizon !== null || needsComparison
     : !close || !hasText(horizon) || comparison?.cash_basis !== 'same_usd_no_interest_tax_or_fees'
       || !hasScenarioAmounts(comparison.base) || !hasScenarioAmounts(comparison.downside)
   if (![proposal.proposal_id, proposal.draft_sha256, proposal.ticker, proposal.venue,
     proposal.share_class, proposal.reason, proposal.revisit_when, proposal.session_et].every(hasText)
     || ![cutoff_at, reviewed_at, published_at].every(hasZonedClock)
-    || (close !== null && (!hasDecimalText(close?.price_usd) || !hasZonedClock(close.observed_at)
+    || (close !== null && (!hasPositiveDecimalText(close?.price_usd) || !hasZonedClock(close.observed_at)
       || (close.origin !== 'listing_exchange' && close.origin !== 'alpaca_sip_daily_close'
         && (close.origin !== 'alpaca_sip_nasdaq_official_close' || proposal.venue !== 'XNAS'))))
     || (band !== null && (!band || !Number.isInteger(band.observations) || band.observations <= 0
       || ![band.first_session_et, band.last_session_et].every(hasText)
-      || ![band.low_usd, band.high_usd, band.last_usd].every(hasDecimalText)))
+      || ![band.low_usd, band.high_usd, band.last_usd].every(hasPositiveDecimalText)))
     || invalidComparison || !Array.isArray(proposal.unresolved) || !proposal.unresolved.every(hasText)) return null
   return proposal
 }
@@ -100,6 +134,29 @@ function CashComparison({ comparison, horizon, cash }: {
   </>
 }
 
+function ActionBasis({ basis }: { basis: NonNullable<USProposalView['action_basis']> }) {
+  switch (basis.kind) {
+    case 'price_conditional_entry':
+      return <div className="grid min-w-0 gap-1">
+        <h4 className="font-medium">価格の条件</h4>
+        <p className="break-words text-muted-foreground">
+          評価上限：USD {basis.valuation_ceiling_usd_per_share} / 株。発注指値ではありません。
+        </p>
+        <p className="text-muted-foreground">{basis.condition_met_at_recorded_close
+          ? '保存した終値では価格の条件を満たしています。'
+          : '保存した終値は評価上限を上回り、価格の条件は未達です。'}</p>
+      </div>
+    case 'thesis_intact':
+      return <p className="text-muted-foreground">投資仮説を維持する判断です。残る見返りが十分という意味ではありません。</p>
+    case 'sufficient_remaining_reward':
+      return <p className="text-muted-foreground">同期間のUSD現金と比べ、残る見返りは十分と判断した保有継続案です。</p>
+    case 'thesis_invalidated':
+      return <p className="text-muted-foreground">投資仮説が崩れたと判断した回収案です。価格や数量を指定する注文ではありません。</p>
+    case 'insufficient_remaining_reward':
+      return <p className="text-muted-foreground">同期間のUSD現金と比べ、残る見返りは不十分と判断した回収案です。</p>
+  }
+}
+
 export function USProposal({ state, above, historyUnavailable }: {
   state: ViewState<USProposalRead>; above?: ReactNode; historyUnavailable?: boolean
 }) {
@@ -131,8 +188,9 @@ export function USProposal({ state, above, historyUnavailable }: {
       ) : (
         <SectionCard padded title={`${proposal.ticker} · ${proposal.venue} · USD`} description={proposal.share_class}>
           <div className="grid min-w-0 gap-4 text-sm leading-6">
-            <h3 className="text-lg font-semibold">{proposal.action === 'no_action' ? '見送り' : '判断保留'}</h3>
+            <h3 className="text-lg font-semibold">{ACTION_LABELS[proposal.action]}</h3>
             <p className="whitespace-pre-wrap break-words">{proposal.reason}</p>
+            {proposal.action_basis && <ActionBasis basis={proposal.action_basis} />}
             <div>
               <h4 className="font-medium">見直し条件</h4>
               <p className="whitespace-pre-wrap break-words text-muted-foreground">{proposal.revisit_when}</p>
@@ -300,7 +358,12 @@ export function USProposalHistory({ state, search }: {
               <div className="min-w-0"><h2 className="break-words text-lg font-semibold">{row.ticker} · {row.venue} · USD</h2><p className="break-words text-xs text-muted-foreground">{row.share_class}</p></div>
               <ArrowUpRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
             </div>
-            <p className="text-sm">{row.action === 'no_action' ? '見送り' : '判断保留'}{row.proposal_id === latestId && <span className="ml-2 text-xs text-muted-foreground">最新の保存判断</span>}</p>
+            <p className="text-sm">
+              {ACTION_LABELS[row.action]}
+              {row.action_basis?.kind === 'price_conditional_entry' && !row.action_basis.condition_met_at_recorded_close
+                && <span className="ml-2 text-xs text-muted-foreground">保存時の価格条件は未達</span>}
+              {row.proposal_id === latestId && <span className="ml-2 text-xs text-muted-foreground">最新の保存判断</span>}
+            </p>
             <p className="break-words text-sm leading-6 text-muted-foreground">{shortWhole(row.reason, 160) ?? '判断理由の全文は個別レポートで確認できます。'}</p>
             <dl className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
               <div><dt className="inline">発行日時（JST）：</dt><dd className="inline"><SavedTime value={row.published_at} /></dd></div>

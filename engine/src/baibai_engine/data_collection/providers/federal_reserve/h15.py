@@ -103,7 +103,7 @@ def parse_h15_csv(text: str, *, start: date, end: date) -> NativeRecords:
         raise IndicatorsProviderError(
             f"FRB H.15 CSV missing Time Period header; response starts with: {snippet(text)!r}"
         )
-    reader = csv.DictReader(io.StringIO("".join(lines[header_index:])))
+    reader = csv.DictReader(io.StringIO("".join(lines[header_index:])), strict=True)
     columns = reader.fieldnames or []
     if len(columns) != len(set(columns)):
         raise IndicatorsProviderError("FRB H.15 CSV has duplicate columns")

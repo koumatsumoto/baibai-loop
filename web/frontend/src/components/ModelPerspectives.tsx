@@ -36,8 +36,8 @@ function FiscalEPS({ reference }: { reference: MonexFiscalEPSView }) {
 }
 
 export function ModelPerspectives({ assessment }: { assessment: SavedAssessmentView }) {
-  const perspectives = assessment.model_perspectives ?? []
-  const sources = assessment.model_perspective_sources ?? []
+  const perspectives = assessment.model_perspectives
+  const sources = assessment.model_perspective_sources
   const fixed = assessment.estimated_model_chart
   const rows = REPORT_MODELS.map(({ model, label }) => {
     const authored = perspectives.find(item => item.model === model)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from contextlib import closing
 from datetime import date
 from unittest import TestCase
@@ -91,6 +92,17 @@ def test_current_month_missing_cell_overrides_history_and_prior_value(tmp_path, 
 
 
 class NativeParserTests(TestCase):
+    def test_parse_mof_jgb_csv_does_not_ignore_later_date_after_incomplete_quote(self) -> None:
+        series = _source("mof_jgb")
+        first, last = date(2026, 5, 1), date(2026, 5, 4)
+        text = '基準日,2年,10年,備考\nR8.5.1,1.0,2.0,"first\nsecond"\nR8.5.4,1.2,2.2,-\n'
+        accepted = parse_mof_jgb_csv(series, text, start=first, end=last)
+        self.assertEqual(accepted[first][0]["row"]["備考"], "first\nsecond")
+        self.assertEqual(accepted[last][0]["row"]["10年"], "2.2")
+
+        with self.assertRaises(csv.Error):
+            parse_mof_jgb_csv(series, text.replace('second"', "second"), start=first, end=last)
+
     def test_parse_mof_jgb_csv_preserves_all_yields_and_missing_cells(self) -> None:
         series = _source("mof_jgb")
         text = "\n".join(

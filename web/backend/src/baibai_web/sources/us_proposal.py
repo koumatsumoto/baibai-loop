@@ -14,7 +14,9 @@ from baibai_web.readmodel.us_proposal_models import (
     USProposalComparisonPriceView,
     USProposalComparisonScenarioView,
     USProposalComparisonView,
+    USProposalEntryBasisView,
     USProposalHistoryView,
+    USProposalHoldingBasisView,
     USProposalIexBandView,
     USProposalPerspectiveView,
     USProposalView,
@@ -24,6 +26,23 @@ _HISTORY_LIMIT = 20
 _READ_ERRORS = (OSError, ValueError, RuntimeError, sqlite3.Error)
 _LATEST_ERROR = "保存済みの米国株判断を読み取れません。"
 _HISTORY_ERROR = "保存済みの米国株判断の履歴を読み取れません。"
+
+
+def _project_action_basis(
+    record: USProposal,
+) -> USProposalEntryBasisView | USProposalHoldingBasisView | None:
+    basis = record.decision.action_basis
+    if basis is None:
+        return None
+    if basis.kind == "price_conditional_entry":
+        met = record.price_condition_met_at_recorded_close
+        assert met is not None
+        return USProposalEntryBasisView(
+            kind=basis.kind,
+            valuation_ceiling_usd_per_share=basis.valuation_ceiling_usd_per_share,
+            condition_met_at_recorded_close=met,
+        )
+    return USProposalHoldingBasisView(kind=basis.kind)
 
 
 def _project(record: USProposal) -> USProposalView:
@@ -55,6 +74,7 @@ def _project(record: USProposal) -> USProposalView:
         published_at=record.published_at,
         reviewed_at=record.review.reviewed_at,
         action=decision.action,
+        action_basis=_project_action_basis(record),
         reason=decision.reason,
         revisit_when=decision.revisit_when,
         model_perspectives=[

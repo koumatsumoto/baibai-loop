@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sqlite3
 import sys
 from contextlib import closing
@@ -11,6 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from baibai_engine.cli._record_output import OutputConflictError, check_output_target, emit_record
 from baibai_engine.investment_judgment.company_research.context import AvailableResearch, Unreadable
 from baibai_engine.investment_judgment.company_research.document import (
     ResearchDraft,
@@ -30,8 +30,6 @@ from baibai_engine.investment_judgment.draft_files import parse_authored_yaml
 from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.primitives.time import JST
-from baibai_engine.storage.filesystem import paths_refer_to_same_file, write_text_new
-from baibai_engine.storage.sqlite.application.paths import database_path
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 
@@ -74,11 +72,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     args = build_parser().parse_args(argv)
     instant = now or datetime.now(JST)
     try:
-        if args.out is not None:
-            if args.out.exists() or args.out.is_symlink():
-                raise ResearchConflictError(f"output already exists: {args.out}")
-            if paths_refer_to_same_file(args.out, database_path(args.db)):
-                raise ResearchConflictError("output must be separate from the application database")
+        check_output_target(args.out, args.db)
         if args.command in {"latest", "catalog", "scaffold"} and args.known_at is not None:
             _datetime(args.known_at)
         payload: object
@@ -160,35 +154,8 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 )
             case _:
                 raise AssertionError(f"unreachable command: {args.command}")
-        content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-        if args.out is not None:
-            try:
-                write_text_new(args.out, content)
-            except OSError as error:
-                if saved is not None:
-                    # The export is not the authority and cannot roll back a committed record.
-                    print(
-                        "error: record saved; output export failed; "
-                        "use get with the returned reference",
-                        file=sys.stderr,
-                    )
-                    print(
-                        json.dumps(
-                            {
-                                "status": "saved_output_failed",
-                                "reference": saved["reference"],
-                                "recorded_at": saved["recorded_at"],
-                            },
-                            ensure_ascii=False,
-                        )
-                    )
-                    return 4 if isinstance(error, FileExistsError) else 3
-                if isinstance(error, FileExistsError):
-                    raise ResearchConflictError(f"output already exists: {args.out}") from error
-                raise
-        sys.stdout.write(content)
-        return 0
-    except ResearchConflictError as error:
+        return emit_record(payload, output=args.out, saved=saved)
+    except (ResearchConflictError, OutputConflictError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 4
     except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:

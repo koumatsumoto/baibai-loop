@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from datetime import date
 from typing import Annotated, Literal
+from uuid import UUID
 
 from compression import zstd
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -49,6 +50,7 @@ class SplitWire(BaseModel):
     raw_scope_sha256: _Digest
     raw_closed_at: AwareDatetime
     raw_expected: Annotated[int, Field(gt=0)]
+    raw_unpriced_asset_ids: tuple[UUID, ...] | None = None
     listing: str
     calendars: Annotated[tuple[_Calendar, ...], Field(min_length=1, max_length=32)]
     captures: Annotated[tuple[_Capture, ...], Field(min_length=1, max_length=2048)]
@@ -130,6 +132,7 @@ def encode_source(source: USSplitStarterSource, *, raw: SavedAlpacaSIPDay) -> by
         raw_scope_sha256=raw.day.scope_sha256,
         raw_closed_at=raw.day.closed_at,
         raw_expected=raw.day.expected,
+        raw_unpriced_asset_ids=raw.day.unpriced_asset_ids,
         listing=source.listing_bytes.decode(),
         calendars=tuple(
             (

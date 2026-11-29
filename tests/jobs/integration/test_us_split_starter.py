@@ -35,10 +35,11 @@ from baibai_jobs.integration.us_split_starter import (
     admit_us_split_starter,
     replay_us_split_starter,
 )
+from baibai_jobs.integration.us_split_wire import decode_wire, encode_source, source_from_wire
 from baibai_jobs.integration.us_technical_input import admit_us_technical_input
 
 
-def _raw(pin):
+def _raw(pin, *, zero_volume=None, missing=None):
     import json
 
     def read(url):
@@ -46,7 +47,11 @@ def _raw(pin):
         assert opts["adjustment"] == ["raw"]
         assert opts["start"] == opts["end"] == [_FRI.isoformat()]
         row = dict(t=f"{_FRI}T05:00:00Z", o=20, h=20, l=20, c=20, v=10)
-        rows = {s: [row] for s in opts["symbols"][0].split(",")}
+        rows = {
+            symbol: [{**row, "v": 0}] if symbol == zero_volume else [row]
+            for symbol in opts["symbols"][0].split(",")
+            if symbol != missing
+        }
         return BarsResponse(
             200,
             _CLOSE + timedelta(minutes=10),
@@ -181,6 +186,7 @@ def test_next_owner_replays_one_producer_verified_receipt_without_raw_price_or_s
         raw_scope_sha256=raw.day.scope_sha256,
         raw_closed_at=raw.day.closed_at,
         raw_expected=raw.day.expected,
+        raw_unpriced_asset_ids=raw.day.unpriced_asset_ids,
     )
     technical = admit_us_split_starter(src, raw_day=raw)
     assert technical is not None
@@ -192,6 +198,45 @@ def test_next_owner_replays_one_producer_verified_receipt_without_raw_price_or_s
     ):
         assert replay_us_split_starter(src, **{**raw_scope, k: v}) is None
     assert replay_us_split_starter(replace(src, raw_sha256="f" * 64), **raw_scope) is None
+
+
+@pytest.mark.parametrize("kind", ["zero_volume", "missing"])
+def test_missing_usable_raw_close_does_not_discard_split_model_or_create_candidate(capture, kind):
+    pin, priced, priced_source, _, _ = capture
+    # The identical adjusted close is present in both captures. Only the native
+    # raw day says whether the corresponding listing has an eligible close.
+    original = admit_us_split_starter(priced_source, raw_day=priced)
+    assert original is not None
+    assert [target.listing_key for target in original.candidate_targets()] == [("XNAS", "AAPL")]
+
+    raw = _raw(pin, **{kind: "AAPL"})
+    assert raw.day.unpriced_asset_ids == (UUID(int=1),)
+    source, *_ = _acquire(pin, raw, failure="mixed_missing")
+    assert source is not None
+    admitted = admit_us_split_starter(source, raw_day=raw)
+    assert admitted is not None
+    assert admitted.models == original.models
+    first, *others = admitted.rows
+    assert first.target.listing_key == ("XNAS", "AAPL")
+    assert first.technical.state == "unavailable"
+    assert not first.technical.price_ready
+    assert not first.missing_current  # The adjusted evidence is still stored.
+    assert admitted.candidate_targets() == ()
+    assert tuple(others) == original.rows[1:]
+
+    wire = decode_wire(encode_source(source, raw=raw))
+    assert wire.raw_sha256 == raw.sha256
+    assert wire.raw_unpriced_asset_ids == raw.day.unpriced_asset_ids
+    assert (
+        replay_us_split_starter(
+            source_from_wire(wire),
+            raw_scope_sha256=wire.raw_scope_sha256,
+            raw_closed_at=wire.raw_closed_at,
+            raw_expected=wire.raw_expected,
+            raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+        )
+        == admitted
+    )
 
 
 def test_retry_uses_new_capture_id_and_only_accepts_the_one_paced_replay(capture):

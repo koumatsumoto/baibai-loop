@@ -89,12 +89,16 @@ def test_retained_native_values_and_reading_and_derived_notes(tmp_path, mocker):
     with closing(initialize_database(path)) as c:
         for key, value in [("gold", 4000), ("copper", 6)]:
             definition = registry[key]
+            record = row(definition.reading_key, value)
+            if key == "copper":
+                regular = record["metadata"]["meta"]["currentTradingPeriod"]["regular"]
+                regular["start"] = 10**309
             store_snapshot(
                 c,
                 source_id=definition.source_id,
                 observed_at=DAY,
                 fetched_at=RECEIVED,
-                records=[row(definition.reading_key, value)],
+                records=[record],
             )
         c.commit()
         before = path.read_bytes()
@@ -108,6 +112,8 @@ def test_retained_native_values_and_reading_and_derived_notes(tmp_path, mocker):
         assert inputs["copper"][0].value == 6
         assert inputs["gold"][0].vintage_at == RECEIVED
         assert inputs["gold"][0].quality_flags == ("intraday_bar_at_receipt",)
+        assert inputs["copper"][0].quality_flags == ()
+        assert any("unverified" in note for note in inputs["copper"][0].notes)
         derived = derive_series(registry["gold_copper_ratio"], inputs, start=DAY, end=DAY)
         assert derived[0].value == 4000 / 6
         assert any(n == "input[gold] flag: intraday_bar_at_receipt" for n in derived[0].notes)

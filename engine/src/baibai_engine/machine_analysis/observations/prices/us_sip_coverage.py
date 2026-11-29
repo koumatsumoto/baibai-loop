@@ -54,6 +54,7 @@ class AlpacaSIPDailyCoverage:
     batch: AlpacaSIPDailyBatch
     observations: tuple[AlpacaDailyObservation, ...]
     failure: SIPCoverageFailure | None
+    zero_volume: tuple[AlpacaDailyObservation, ...] = ()
 
     @property
     def received(self) -> tuple[SIPSymbolDay, ...]:
@@ -63,7 +64,9 @@ class AlpacaSIPDailyCoverage:
     def missing(self) -> tuple[SIPSymbolDay, ...]:
         if self.failure is not None:
             return ()
-        received = set(self.received)
+        received = set(self.received) | {
+            (row.returned_symbol, row.trade_date) for row in self.zero_volume
+        }
         return tuple(key for key in self.batch.expected if key not in received)
 
     @property
@@ -113,6 +116,7 @@ def inspect_alpaca_sip_daily_batch(
 
     An incomplete or invalid receipt chain establishes neither presence nor absence.
     Its expected pairs stay unverified with a distinct failure, not confirmed missing.
+    A raw row with zero volume is not a usable daily price, even in a complete chain.
     """
     if capture is None:
         return AlpacaSIPDailyCoverage(batch, (), "not_attempted")
@@ -124,11 +128,16 @@ def inspect_alpaca_sip_daily_batch(
         observations = normalize_alpaca_daily_bars(capture)
     except (ValueError, ArithmeticError):
         return AlpacaSIPDailyCoverage(batch, (), "invalid_capture")
-    # Alpaca emits native daily bars only when every OHLCV field is nonzero.
-    if batch.query.adjustment == "raw" and any(row.volume == 0 for row in observations):
-        return AlpacaSIPDailyCoverage(batch, (), "invalid_capture")
     dates = set(batch.session_dates)
     if any(row.trade_date not in dates for row in observations):
         return AlpacaSIPDailyCoverage(batch, (), "unexpected_session")
     ordered = tuple(sorted(observations, key=lambda row: (row.returned_symbol, row.trade_date)))
-    return AlpacaSIPDailyCoverage(batch, ordered, None)
+    if batch.query.adjustment != "raw":
+        return AlpacaSIPDailyCoverage(batch, ordered, None)
+    # A provider row with zero volume is evidence, not a usable traded price or an omitted row.
+    return AlpacaSIPDailyCoverage(
+        batch,
+        tuple(row for row in ordered if row.volume > 0),
+        None,
+        tuple(row for row in ordered if row.volume == 0),
+    )

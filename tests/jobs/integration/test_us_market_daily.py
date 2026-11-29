@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import MockTransport
+from tests.helpers.r2_store import VerifiedMemoryR2Store
 from tests.jobs.integration.test_alpaca_research_scope import _asset
 from tests.jobs.integration.test_listing_master_current import _JP, _refresh, _Store
 from tests.jobs.integration.test_us_daily_handoff import _ENV, _PRIVATE_HEADER, _whole
@@ -46,13 +47,14 @@ _CALENDAR = {
 _UNRELATED = "lake/pointers/market/current.json"
 
 
-class _NativeStore(_Store):
+class _NativeStore(_Store, VerifiedMemoryR2Store):
     def close(self):
         pass
 
 
 @pytest.fixture
 def run(monkeypatch, capsys):
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", lambda *_args, **_kw: None)
     for name, value in _ENV.items():
         monkeypatch.setenv(name, value)
     store = _NativeStore()
@@ -77,6 +79,9 @@ def run(monkeypatch, capsys):
         split_reply=None,
         identity_seen=None,
         clock_ref=None,
+        capture_sec_identity=None,
+        seed_sec=None,
+        sec_reply=None,
     ):
         if identity_seen is not None:
             first = AlpacaAssetsReceipt(identity_seen, json.dumps(assets).encode())
@@ -90,11 +95,16 @@ def run(monkeypatch, capsys):
                 "US",
                 lambda previous: prepare_alpaca_research_inventory(old, previous=previous).current,
             )
+        if seed_sec is not None:
+            seed_sec(store)
         calls = []
         clock = [stamp] if clock_ref is None else clock_ref
 
         def provider(request):
-            path = urlsplit(str(request.url)).path
+            url = urlsplit(str(request.url))
+            if sec_reply is not None and url.hostname in {"www.sec.gov", "data.sec.gov"}:
+                return sec_reply(request, store)
+            path = url.path
             q = parse_qs(urlsplit(str(request.url)).query)
             technical = (
                 path == "/v2/calendar"
@@ -148,7 +158,8 @@ def run(monkeypatch, capsys):
         monkeypatch.setattr(us_market_daily, "Boto3R2Store", bucket)
         monkeypatch.setattr(us_market_daily, "_now", lambda: clock[0])
         result = us_market_daily.main(
-            ["--run-created-at", (origin or stamp).isoformat(), "--event", event]
+            ["--run-created-at", (origin or stamp).isoformat(), "--event", event],
+            capture_sec_identity=capture_sec_identity,
         )
         output = capsys.readouterr()
         assert not output.err
@@ -163,8 +174,26 @@ def run(monkeypatch, capsys):
     return invoke
 
 
-def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacquire(run):
-    result, report, calls, store = run(quoted=("AAPL",), pricing_before_assets=True)
+def _raw_reply(quoted, *, without_usable_volume):
+    def reply(request, symbols):
+        assert symbols == ["AAPL", "ETF"]
+        body = _payload(quoted)
+        for symbol in without_usable_volume:
+            body["bars"][symbol] = [{**body["bars"][symbol][0], "v": 0}]
+        return _whole(request, body)
+
+    return reply
+
+
+@pytest.mark.parametrize("reports_zero_volume", [False, True])
+def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacquire(
+    run, reports_zero_volume
+):
+    no_volume = ("ETF",) if reports_zero_volume else ()
+    result, report, calls, store = run(
+        bars_reply=_raw_reply(("AAPL", *no_volume), without_usable_volume=no_volume),
+        pricing_before_assets=True,
+    )
     assert result == 0
     assert calls == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
     assert report == {
@@ -174,15 +203,22 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
             "session": _FRI.isoformat(),
             "expected": 2,
             "observed": 1,
-            "missing": 1,
+            "zero_volume": int(reports_zero_volume),
+            "missing": int(not reports_zero_volume),
             "unverified": 0,
         },
-        "listing_master": {"status": "updated", "session": _MON.isoformat(), "received_assets": 3},
+        "listing_master": {
+            "status": "updated",
+            "session": _MON.isoformat(),
+            "received_assets": 3,
+        },
     }
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
     assert saved.day.closed_at == _SHORT_CLOSE
     assert saved.day.bars[0].symbol == "AAPL"
+    assert [row.symbol for row in saved.day.zero_volume] == list(no_volume)
+    assert all(row.close > 0 and row.volume == 0 for row in saved.day.zero_volume)
     assert read_current_listing_master(store)["US"].slice.session == _MON
     assert store.put_keys[-1] == LISTING_MASTER_CURRENT_KEY
     before = store.put_keys.copy()
@@ -195,22 +231,30 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
 
 
 @pytest.mark.parametrize("stamp", [_MON_ORIGIN, _FRI_ORIGIN + timedelta(days=1)])
-def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(run, stamp):
-    code, report, _, store = run(stamp, quoted=())
+@pytest.mark.parametrize("reports_zero_volume", [False, True])
+def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(
+    run, stamp, reports_zero_volume
+):
+    no_volume = ("AAPL", "ETF") if reports_zero_volume else ()
+    code, report, _, store = run(
+        stamp, bars_reply=_raw_reply(no_volume, without_usable_volume=no_volume)
+    )
     assert code == 1
     prices = {
         "status": "no_observations",
         "session": _FRI.isoformat(),
         "expected": 2,
         "observed": 0,
-        "missing": 2,
+        "zero_volume": len(no_volume),
+        "missing": 2 - len(no_volume),
         "unverified": 0,
     }
     assert report["sip_prices"] == prices
     assert report["split_technical"] == "raw_unavailable"
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
-    assert len(saved.day.missing) == 2
+    assert len(saved.day.missing) == 2 - len(no_volume)
+    assert len(saved.day.zero_volume) == len(no_volume)
     assert not saved.day.unverified
 
     writes = store.put_keys.copy()
@@ -232,7 +276,7 @@ def partial_day(run):
         groups.append(symbols[0])
         body = _payload(s for s in symbols if s != "S05")
         if "S27" in symbols:
-            body["bars"]["S27"][0]["v"] = 0
+            body["bars"]["S27"] = [{**body["bars"]["S27"][0], "v": -1}]
         return _whole(request, body)
 
     code, report, _, store = run(stamp, assets=assets, bars_reply=first)
@@ -432,7 +476,7 @@ def test_partial_receipt_with_wrong_observed_listing_does_not_request_its_valid_
     assert store.put_keys == puts
 
 
-def _native_split_fixture(log, *, expect_master):
+def _native_split_fixture(log, *, expect_master, active_symbol="AAPL"):
     def respond(request, store):
         path = urlsplit(str(request.url)).path
         log.append(path)
@@ -456,7 +500,7 @@ def _native_split_fixture(log, *, expect_master):
                 ],
             )
         assert q["adjustment"] == ["split"]
-        assert q["symbols"] == ["AAPL,ETF"]
+        assert q["symbols"] == [",".join(sorted((active_symbol, "ETF")))]
         assert start == _DAYS[-21]
         assert end == _FRI
         days = [d for d in _DAYS if start <= d <= end]
@@ -474,7 +518,10 @@ def _native_split_fixture(log, *, expect_master):
 
         return _whole(
             request,
-            {"bars": {"AAPL": [row(i, d) for i, d in enumerate(days)]}, "next_page_token": None},
+            {
+                "bars": {active_symbol: [row(i, d) for i, d in enumerate(days)]},
+                "next_page_token": None,
+            },
         )
 
     return respond
@@ -569,11 +616,13 @@ def test_global_r2_stop_during_today_refresh_also_stops_optional_split(run, monk
     code, report, _, store = run(
         identity_seen=_FRI_ORIGIN - timedelta(days=60),
         split_reply=_native_split_fixture(log, expect_master=_FRI),
+        capture_sec_identity=unexpected_preflight,
     )
     assert code == 1
     assert report["sip_prices"]["status"] == "saved"
     assert report["listing_master"] == {"status": "failed", "reason": "R2OperationStopped"}
     assert report["split_technical"] == "unavailable:R2OperationStopped"
+    assert report["sec_identity"] == "unavailable:R2OperationStopped"
     assert not log
     assert SPLIT_CURRENT_KEY not in store.put_keys
 

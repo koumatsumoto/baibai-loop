@@ -13,10 +13,16 @@ from baibai_engine.machine_analysis.screening.discovery_contract import (
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_method
 from baibai_engine.machine_analysis.screening.policies.economic_paths import EconomicPathSelection
+from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
 from baibai_engine.machine_analysis.screening.policies.technical_financial import (
     TechnicalFinancialSelection,
 )
 from baibai_engine.machine_analysis.screening.policies.two_views import ViewSelection
+from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+    RecoveryInputGap,
+    USFinancialDiscovery,
+    USOperatingRecovery,
+)
 
 # policy.methodの区別で読む。旧payloadへ新しい既定fieldを補わない。
 type JPScreeningResult = (
@@ -28,6 +34,33 @@ US_TECHNICAL_METHOD: Final = "us-technical-discovery-v1"
 class USTechnicalPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     method: Literal["us-technical-discovery-v1"] = US_TECHNICAL_METHOD
+
+
+US_MULTI_PATH_METHOD: Final = "us-multi-path-discovery-v1"
+
+
+class USMultiPathPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    method: Literal["us-multi-path-discovery-v1"] = US_MULTI_PATH_METHOD
+
+
+class USFinancialSelection(BaseModel):
+    """Persist policy output separately from the observed SEC evidence in Generation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    growth: GrowthDiscovery
+    operating_recovery: USOperatingRecovery | None
+    common_stock: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    recovery_input_gap: RecoveryInputGap | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @property
+    def admits_research(self) -> bool:
+        return (
+            self.common_stock is not False
+            and USFinancialDiscovery(self.growth, self.operating_recovery).admits_research
+        )
 
 
 class USSelectionRow(BaseModel):
@@ -42,6 +75,16 @@ class USSelectionRow(BaseModel):
     technical_state: Literal["matched", "not_matched", "unavailable"]
     price_ready: bool
     missing_current: bool
+    financial: USFinancialSelection | None = Field(default=None, exclude_if=lambda x: x is None)
+
+    @property
+    def admits_research(self) -> bool:
+        # Keep the measured technical state even when a proved non-common class is excluded.
+        if self.financial is not None and self.financial.common_stock is False:
+            return False
+        return self.technical_state == "matched" or (
+            self.financial is not None and self.financial.admits_research
+        )
 
     @field_validator("symbol")
     @classmethod
@@ -61,12 +104,16 @@ class USSelectionRow(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class USDiscoverySelection:
-    policy: USTechnicalPolicy
+    policy: USTechnicalPolicy | USMultiPathPolicy
     rows: tuple[USSelectionRow, ...]
 
     @property
+    def includes_financial_screening(self) -> bool:
+        return isinstance(self.policy, USMultiPathPolicy)
+
+    @property
     def tickers(self) -> tuple[str, ...]:
-        return tuple(row.instrument_id for row in self.rows if row.technical_state == "matched")
+        return tuple(row.instrument_id for row in self.rows if row.admits_research)
 
 
 type ScreeningResult = JPScreeningResult | USDiscoverySelection
@@ -101,8 +148,12 @@ def validate_selection_source(
     if market is not None and us != (market == "US"):
         raise ValueError("screening selection differs from the generation market")
     us_id = us_technical_publication_id(generation_id)
+    multi_id = f"selection-{generation_id}-{US_MULTI_PATH_METHOD}"
     if isinstance(result, USDiscoverySelection):
-        if selection_id != us_id:
+        multi = result.includes_financial_screening
+        if any((r.financial is not None) != multi for r in result.rows):
+            raise ValueError("financial screening rows differ from the saved US policy")
+        if selection_id != (multi_id if multi else us_id):
             raise ValueError("US technical selection identity differs from its policy")
         instruments = tuple(row.instrument_id for row in result.rows)
         if (
@@ -113,7 +164,7 @@ def validate_selection_source(
         ):
             raise ValueError("US technical selection differs from the exact listing universe")
         return
-    if selection_id == us_id:
+    if selection_id in {us_id, multi_id}:
         raise ValueError("US technical selection identity differs from its format")
     method = discovery_publication_method(selection_id, generation_id)
     if isinstance(selection.result, DiscoverySelection):

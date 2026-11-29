@@ -99,7 +99,7 @@ def initialize_database(db_path: Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
         if version == 0:
             existing = connection.execute(
                 "SELECT name FROM sqlite_schema WHERE type = 'table' "
-                "AND name NOT LIKE 'sqlite_%' LIMIT 1"
+                "AND name NOT GLOB 'sqlite_*' LIMIT 1"
             ).fetchone()
             if existing is not None:
                 raise EconomicSchemaError("a nonempty unversioned store is not a new source store")

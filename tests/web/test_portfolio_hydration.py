@@ -33,6 +33,7 @@ from baibai_jobs.publication import snapshot_write_cli
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
 from baibai_jobs.publication.snapshot_cli import main
+from baibai_web.contracts_export import ROOT_VIEWS
 from baibai_web.materialize import export_read_models
 from baibai_web.readmodel.builders import dashboard
 from baibai_web.sources import proposal
@@ -133,7 +134,7 @@ def _fill(command, mirror, path):
 
 
 @pytest.mark.parametrize("portfolio_lake", ["none", "quote", "share_basis"], indirect=True)
-def test_scoped_and_full_hydration_produce_identical_four_views(
+def test_scoped_and_full_hydration_produce_identical_serving_views(
     portfolio_lake, tmp_path, monkeypatch, capsys
 ):
     case, mirror, origin, _fixed, missing = portfolio_lake
@@ -168,7 +169,7 @@ def test_scoped_and_full_hydration_produce_identical_four_views(
         market_before = market.read_bytes()
         paths = export_read_models(root, root / "serving", current_jp_listing=listing)
         views.append({path.name: path.read_bytes() for path in paths})
-        assert len(paths) == 5
+        assert {f"views/{path.name}" for path in paths} == set(ROOT_VIEWS)
         assert app.read_bytes() == app_before
         assert market.read_bytes() == market_before
     assert views[0] == views[1]

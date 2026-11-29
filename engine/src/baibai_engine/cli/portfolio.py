@@ -77,6 +77,7 @@ from baibai_engine.primitives.time import JST
 from baibai_engine.storage.filesystem import write_text_new
 from baibai_engine.storage.paths import DEFAULT_SQLITE_CACHE_DIR, MARKET_DB_PATH
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
+from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 
 
 def _datetime_argument(value: str) -> datetime:
@@ -525,11 +526,12 @@ def _run_outcome(
     except (LedgerConflictError, PortfolioLedgerError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    connection = connect_read_only(sqlite_path) if sqlite_path.exists() else None
+    connection = None
     try:
         period = None
         bars = None
-        if connection is not None:
+        if sqlite_path.exists():
+            connection = connect_read_only(sqlite_path)
             connection.execute("BEGIN")
             start, end = benchmark.period_start_date, benchmark.period_end_date
             calendar_days = read_market_calendar(sqlite_path, start, end, connection=connection)
@@ -572,6 +574,9 @@ def _run_outcome(
                     )
                 except UnresolvedHoldingQuantityError:
                     payload = _outcome_unresolved_payload(benchmark, "corporate_action_unresolved")
+    except (OSError, sqlite3.Error, SQLiteSchemaError) as error:
+        print(f"error: failed to read outcome market data: {error}", file=sys.stderr)
+        return 2
     finally:
         if connection is not None:
             connection.close()

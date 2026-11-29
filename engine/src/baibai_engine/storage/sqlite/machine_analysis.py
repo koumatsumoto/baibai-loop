@@ -108,7 +108,7 @@ def initialize_run_store(path: Path | None = None) -> int:
         if current == RUN_STORE_SCHEMA_VERSION:
             return current
         tables = connection.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' LIMIT 1"
         ).fetchone()
         if current != 0 or tables is not None:
             raise RuntimeError(

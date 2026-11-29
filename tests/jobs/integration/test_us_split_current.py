@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
+from uuid import UUID
 
 import pytest
 from botocore.awsrequest import AWSResponse
@@ -144,6 +145,38 @@ def test_malformed_or_mismatched_evidence_is_unavailable_not_fallback(capture, c
     assert read_current_us_technical(store, cutoff=src.cutoff_at) is None
     assert store.get_keys == [SPLIT_CURRENT_KEY]
     assert not store.head_keys
+
+
+@pytest.mark.parametrize(
+    "unpriced",
+    [None, (UUID(int=42),), (UUID(int=1), UUID(int=1)), (UUID(int=1), UUID(int=2), UUID(int=3))],
+    ids=["unproved-old-wire", "unknown-asset", "duplicate-asset", "all-unpriced"],
+)
+def test_reader_cannot_certify_missing_or_invalid_raw_proof(capture, unpriced):
+    pin, raw, source, _, _ = capture
+    wire = decode_wire(encode_source(source, raw=raw)).model_copy(
+        update={"raw_unpriced_asset_ids": unpriced}
+    )
+    if unpriced is None:
+        body = wire.model_dump_json(exclude={"raw_unpriced_asset_ids"}).encode()
+    else:
+        body = wire.model_dump_json().encode()
+    store = _Store()
+    store.store_object(SPLIT_CURRENT_KEY, zstd.compress(body))
+    assert read_current_us_technical(store, cutoff=source.cutoff_at) is None
+    assert store.get_keys == [SPLIT_CURRENT_KEY]
+    if unpriced is None:
+        # Read the original order/ETag for replacement. Do not mistake the old
+        # object for corruption and prevent the next eligible session's write.
+        assert (
+            split_acquisition_status(
+                store,
+                session=source.session + timedelta(days=1),
+                raw_sha256=raw.sha256,
+                listing_bytes=pin,
+            ).status
+            == "acquire"
+        )
 
 
 def test_stop_is_not_reclassified_as_missing(capture):

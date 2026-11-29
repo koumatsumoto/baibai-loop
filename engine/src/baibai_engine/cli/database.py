@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
         with closing(connect_read_only(path)) as connection:
             connection.execute("BEGIN")  # Read the schema and all counts at one snapshot.
             tables = connection.execute(
-                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
+                "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' "
                 "ORDER BY name"
             ).fetchall()
             counts: dict[str, int] = {}

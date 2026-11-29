@@ -55,16 +55,26 @@ class USDailyPriceCollection:
 
     @property
     def fully_observed(self) -> bool:
-        return all(r.coverage.failure is None and not r.coverage.missing for r in self.receipts)
+        return all(
+            r.coverage.failure is None and not r.coverage.missing and not r.coverage.zero_volume
+            for r in self.receipts
+        )
 
     @property
     def observations(self) -> tuple[tuple[USPriceTarget, AlpacaDailyObservation], ...]:
         """Use the pinned listing identity, not the provider's symbol as an instrument ID."""
+        return self._by_target(False)
+
+    @property
+    def zero_volume(self) -> tuple[tuple[USPriceTarget, AlpacaDailyObservation], ...]:
+        return self._by_target(True)
+
+    def _by_target(self, zero: bool) -> tuple[tuple[USPriceTarget, AlpacaDailyObservation], ...]:
         targets = {target.listing_key[1]: target for target in self.plan.targets}
         return tuple(
             (targets[row.returned_symbol], row)
             for receipt in self.receipts
-            for row in receipt.coverage.observations
+            for row in (receipt.coverage.zero_volume if zero else receipt.coverage.observations)
         )
 
 
@@ -90,9 +100,10 @@ def require_native_sip_scope(
     by_symbol, digest = native_sip_scope(plan)
     day.require_scope(plan.price_session, closed_at, len(plan.targets), digest)
     by_id = {by_symbol[target.listing_key[1]]: target.listing_key for target in plan.targets}
-    actual = {bar.asset_id for bar in day.bars} | set(day.missing) | set(day.unverified)
+    observed = day.bars + day.zero_volume
+    actual = {bar.asset_id for bar in observed} | set(day.missing) | set(day.unverified)
     if actual != by_id.keys() or any(
-        by_id[bar.asset_id] != (bar.mic, bar.symbol) for bar in day.bars
+        by_id[bar.asset_id] != (bar.mic, bar.symbol) for bar in observed
     ):
         raise ValueError("saved SIP membership differs from the pinned listing")
     return by_symbol
@@ -156,9 +167,33 @@ def collect_current_us_daily_prices(
     if plan is None:
         return None
 
+    return collect_planned_us_daily_prices(
+        plan,
+        closed_at=session.close_at,
+        cutoff=cutoff,
+        attempt_id=attempt_id,
+        clock=clock,
+        transport=transport,
+        previous_day=previous_day,
+        wait_and_retry=wait_and_retry,
+    )
+
+
+def collect_planned_us_daily_prices(
+    plan: USDailyPricePlan,
+    *,
+    closed_at: datetime,
+    cutoff: datetime,
+    attempt_id: UUID,
+    clock: Callable[[], datetime],
+    transport: Callable[[str], BarsResponse],
+    previous_day: AlpacaSIPDay | None = None,
+    wait_and_retry: Callable[[BarsCapture], bool] | None = None,
+) -> USDailyPriceCollection:
+    """Capture a fixed scope after its verified close, without deciding its roster basis."""
     retry_symbols: set[str] | None = None
     if previous_day is not None:
-        by_symbol = require_native_sip_scope(previous_day, plan, closed_at=session.close_at)
+        by_symbol = require_native_sip_scope(previous_day, plan, closed_at=closed_at)
         pending = set(previous_day.unverified)
         retry_symbols = {symbol for symbol, asset in by_symbol.items() if asset in pending}
 
@@ -195,4 +230,4 @@ def collect_current_us_daily_prices(
                 429,
             }
         receipts.append(USPriceBatchReceipt(capture, coverage))
-    return USDailyPriceCollection(plan, tuple(receipts), session.close_at)
+    return USDailyPriceCollection(plan, tuple(receipts), closed_at)

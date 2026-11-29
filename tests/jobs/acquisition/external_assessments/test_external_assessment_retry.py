@@ -164,11 +164,15 @@ def test_initial_plus_five_retry_stops_and_saved_failure_is_not_retried(
 
 
 @pytest.mark.parametrize(
-    ("header", "stop"),
-    [("18000", "retry_soft_budget"), ("9" * 5000, "retry_after_unrepresentable")],
+    ("header", "stop", "seconds_after_deadline"),
+    [
+        ("18000", "retry_soft_budget", 0),
+        ("18000", "retry_soft_budget", 1),
+        ("9" * 5000, "retry_after_unrepresentable", 0),
+    ],
 )
 def test_retry_deadline_outside_budget_records_failure_and_resume_only_missing(
-    monkeypatch, clock, header, stop
+    monkeypatch, clock, header, stop, seconds_after_deadline
 ):
     p, store = plan(tickers=("6758", "7203")), FakeObjectStore()
     client = wire_collector(monkeypatch, store, clock, [(429, header, "denied")])
@@ -189,7 +193,9 @@ def test_retry_deadline_outside_budget_records_failure_and_resume_only_missing(
         # A new work label must respect the same source quota, not reset it.
         other = replace(p, run_id="next-cycle-same-source")
         assert daily.acquire_cohort(store, other, 0)["provider_requests"] == 0
-        clock.elapsed += 18001
+        deadline, _ = daily.read_deadline(store, daily.quota_key("monex"))
+        assert deadline is not None
+        clock.elapsed = (deadline - BASE).total_seconds() + seconds_after_deadline
     assert daily.acquire_cohort(store, p, 0)["cohort_complete"] is True
     assert len(next_client.calls) == 1
     assert "7203" in next_client.calls[0][0]

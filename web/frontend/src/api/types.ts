@@ -135,6 +135,8 @@ export interface PortfolioOutcomeView {
   benchmark_cumulative_return_pct: number | null
 }
 
+export type PrimaryUSVenue = 'XNAS' | 'XNYS' | 'XASE' | 'ARCX' | 'BATS' | 'TXSE'
+
 export interface ProposalCorrection {
   correction_id: NonEmptyStr
   erroneous_ref: ProposalReference
@@ -605,6 +607,8 @@ export interface SavedValueRealizationView {
   delay_risk: string
 }
 
+export type USProposalAction = 'buy' | 'hold' | 'sell' | 'no_action' | 'defer'
+
 export type USProposalComparisonAmount = string
 
 export interface USProposalComparisonPriceView {
@@ -625,6 +629,12 @@ export interface USProposalComparisonView {
   downside: USProposalComparisonScenarioView
 }
 
+export interface USProposalEntryBasisView {
+  kind: 'price_conditional_entry'
+  valuation_ceiling_usd_per_share: USProposalComparisonAmount
+  condition_met_at_recorded_close: boolean
+}
+
 /**
  * Recent publication slots. The readable latest is carried only at the root.
  */
@@ -634,6 +644,10 @@ export interface USProposalHistoryView {
   proposals: USProposalView[]
   unavailable_proposal_ids: string[]
   has_more: boolean | null
+}
+
+export interface USProposalHoldingBasisView {
+  kind: 'thesis_intact' | 'sufficient_remaining_reward' | 'thesis_invalidated' | 'insufficient_remaining_reward'
 }
 
 export interface USProposalIexBandView {
@@ -661,14 +675,15 @@ export interface USProposalView {
   proposal_id: string
   draft_sha256: string
   ticker: string
-  venue: 'XNAS' | 'XNYS'
+  venue: PrimaryUSVenue
   share_class: string
   currency: 'USD'
   session_et: string
   cutoff_at: string
   published_at: string
   reviewed_at: string
-  action: 'defer' | 'no_action'
+  action: USProposalAction
+  action_basis: USProposalEntryBasisView | USProposalHoldingBasisView | null
   reason: string
   revisit_when: string
   model_perspectives: USProposalPerspectiveView[]

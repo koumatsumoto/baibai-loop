@@ -34,7 +34,7 @@ from baibai_web.readmodel.us_proposal_models import LatestUSProposalView
 
 SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
-CONTRACT_SCHEMA_VERSION = 17
+CONTRACT_SCHEMA_VERSION = 18
 
 # Every artifact the UI reads through `/api`, and the model that writes it. The keys are
 # the serving paths `web/contracts/routes.json` maps those routes to, and a test pins
@@ -84,10 +84,6 @@ def _always_written(definition: object) -> object:
     model rather than the JSON that leaves it: the export writes `model_dump_json`
     without omitting fields. This schema describes the artifact, so a reader can rely
     on every key being present.
-
-    Serving artifacts are published and read back before their UI is deployed. A
-    breaking dashboard shape uses a distinct object key so prepublication cannot
-    break the still-deployed reader; optional types would not protect that old UI.
     """
 
     if not isinstance(definition, dict):

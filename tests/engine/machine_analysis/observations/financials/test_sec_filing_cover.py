@@ -1,0 +1,254 @@
+"""A disclosure classifies a real listing only where its three cover facts agree."""
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from html import escape
+
+import pytest
+
+from baibai_engine.machine_analysis.observations.financials import sec_filing_cover
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import SecFilingWitness
+from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
+    SecCoverSecurity,
+    SecFilingCoverCapture,
+    observe_sec_cover_security,
+)
+
+_CIK = "0000123456"
+_ACCESSION = "0000123456-26-000010"
+_PRIMARY = "issuer-20261231.htm"
+_URL = f"https://www.sec.gov/Archives/edgar/data/123456/000012345626000010/{_PRIMARY}"
+_ACCEPTED = datetime(2026, 11, 27, 15, tzinfo=UTC)
+_RECEIVED = _ACCEPTED + timedelta(minutes=3)
+_CUTOFF = _RECEIVED + timedelta(minutes=1)
+_FILING = SecFilingWitness(
+    _CIK, _ACCESSION, "10-Q", "native:submission", _ACCEPTED, None, None, _RECEIVED
+)
+
+
+def _context(ref="a", cik=_CIK, scheme="http://www.sec.gov/CIK"):
+    return (
+        f'<xbrli:context id="{ref}"><xbrli:entity><xbrli:identifier scheme="{scheme}">'
+        f"{cik}</xbrli:identifier></xbrli:entity><xbrli:period>"
+        "<xbrli:instant>2026-09-30</xbrli:instant></xbrli:period></xbrli:context>"
+    )
+
+
+def _fact(name, text, ref="a", *, attrs=""):
+    return (
+        f'<ix:nonNumeric name="dei:{name}" contextRef="{ref}"{attrs}>{escape(text)}</ix:nonNumeric>'
+    )
+
+
+def _row(
+    title="Class A Common Stock, par value $0.001 per share", symbol="ABC.A", venue="NYSE", ref="a"
+):
+    return (
+        "<tr>"
+        f"<td>{_fact('Security12bTitle', title, ref)}</td>"
+        f"<td>{_fact('TradingSymbol', symbol, ref)}</td>"
+        f"<td>{_fact('SecurityExchangeName', venue, ref)}</td>"
+        "</tr>"
+    )
+
+
+def _capture(rows=None, *, contexts=None, doctype="<!DOCTYPE html>", hidden="", namespace=None):
+    contexts = _context() if contexts is None else contexts
+    rows = _row() if rows is None else rows
+    namespace = namespace or "http://xbrl.sec.gov/dei/2026"
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'{doctype}<html xmlns="http://www.w3.org/1999/xhtml" xmlns:dei="{namespace}"'
+        ' xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"'
+        ' xmlns:xbrli="http://www.xbrl.org/2003/instance">'
+        "<head><title>Form 10-Q</title></head><body>"
+        '<div style="display:none"><ix:header>'
+        f"<ix:hidden>{hidden}</ix:hidden><ix:resources>{contexts}</ix:resources></ix:header></div>"
+        f"<table>{rows}</table></body></html>"
+    ).encode()
+    return SecFilingCoverCapture(
+        _URL, _URL, _RECEIVED, 200, True, False, sha256(body).hexdigest(), body
+    )
+
+
+def _observe(receipt, *, symbol="ABC.A", venue="XNYS", filing=_FILING, cutoff=_CUTOFF):
+    return observe_sec_cover_security(
+        receipt,
+        filing=filing,
+        primary_document=_PRIMARY,
+        sec_symbol=symbol,
+        primary_mic=venue,
+        cutoff=cutoff,
+    )
+
+
+@pytest.mark.parametrize(
+    ("title", "common"),
+    [
+        ("Common Stock", True),
+        ("Class A Common Stock, par value $0.001 per share", True),
+        ("Class C Capital Stock", None),
+        ("Nonvoting Common Stock, without par value", True),
+        ("Class B Ordinary Shares of US$0.00001 par value each", True),
+        ("Common Stock, $0.01 par value", True),
+        ("Ordinary Shares, no par value", True),
+        ("Common Stock and warrants", None),
+        ("Common Stock Plan Interests", None),
+        ("Common Shares Purchase Warrants", None),
+        ("Warrants to purchase Common Stock", None),
+        ("Series B Preferred Stock", False),
+        ("Redeemable Preference Shares", False),
+        ("American Depositary Shares, each representing one Ordinary Share", False),
+        ("American Depositary Receipts", False),
+        ("Depositary Shares representing a fractional interest in preferred stock", False),
+        ("Unspecified security", None),
+    ],
+)
+def test_explicit_cover_titles_distinguish_known_common_excluded_and_unknown(title, common):
+    receipt = _capture(_row(title))
+    observed = _observe(receipt)
+    assert isinstance(observed, SecCoverSecurity)
+    assert observed.common_stock is common
+    assert (observed.security_title, observed.context_ref) == (title, "a")
+    assert (observed.issuer_cik, observed.accession, observed.symbol) == (_CIK, _ACCESSION, "ABC.A")
+    assert (observed.source_url, observed.body_sha256, observed.received_at) == (
+        _URL,
+        receipt.body_sha256,
+        _RECEIVED,
+    )
+
+
+def test_one_share_class_does_not_inherit_another_class_title():
+    receipt = _capture(
+        _row("Common Stock", symbol="ABC.A", ref="a")
+        + _row("Preferred Stock", symbol="ABC.B", ref="b"),
+        contexts=_context("a") + _context("b"),
+    )
+    class_a, class_b = _observe(receipt), _observe(receipt, symbol="ABC.B")
+    assert isinstance(class_a, SecCoverSecurity)
+    assert class_a.common_stock is True
+    assert isinstance(class_b, SecCoverSecurity)
+    assert class_b.common_stock is False
+    assert class_a.context_ref != class_b.context_ref
+    assert _observe(receipt, symbol="ABC") == "no_matching_context"
+
+
+def test_nyse_american_common_shares_form_of_title_is_ordinary_not_main_nyse():
+    receipt = _capture(_row("Common shares, no par value", symbol="UUUU", venue="NYSE American"))
+    observed = _observe(receipt, symbol="UUUU", venue="XASE")
+    assert isinstance(observed, SecCoverSecurity)
+    assert observed.common_stock is True
+    assert observed.security_title == "Common shares, no par value"
+    assert _observe(receipt, symbol="UUUU", venue="XNYS") == "no_matching_context"
+
+
+@pytest.mark.parametrize(
+    "symbol_facts",
+    [
+        _fact("TradingSymbol", "ABC.A", "b"),
+        _fact("TradingSymbol", "ABC.A", "missing"),
+        _fact("TradingSymbol", "ABC.A", "a", attrs=' continuedAt="later"'),
+        '<span hidden="hidden">' + _fact("TradingSymbol", "ABC.A") + "</span>",
+        '<span style="font-size: 0; DISPLAY : none !important">'
+        + _fact("TradingSymbol", "ABC.A")
+        + "</span>",
+        '<span aria-hidden="true">' + _fact("TradingSymbol", "ABC.A") + "</span>",
+    ],
+)
+def test_title_symbol_and_venue_must_be_visible_and_bound_to_one_declared_context(symbol_facts):
+    visible = (
+        _fact("Security12bTitle", "Common Stock")
+        + symbol_facts
+        + _fact("SecurityExchangeName", "NYSE")
+    )
+    receipt = _capture(
+        visible, contexts=_context("a") + _context("b"), hidden=_fact("TradingSymbol", "ABC.A")
+    )
+    assert _observe(receipt) == "no_matching_context"
+
+
+@pytest.mark.parametrize(
+    "contexts",
+    [_context(cik="0000654321"), _context(scheme="http://example.org/CIK"), _context() * 2],
+)
+def test_wrong_or_ambiguous_entity_context_is_not_an_issuer_match(contexts):
+    assert _observe(_capture(contexts=contexts)) == "no_matching_context"
+
+
+def test_conflicting_titles_and_duplicate_matching_contexts_are_ambiguous():
+    added = _fact("Security12bTitle", "Preferred Stock")
+    assert _observe(_capture(_row() + added)) == "ambiguous_context"
+    assert (
+        _observe(_capture(_row() + _row(ref="b"), contexts=_context("a") + _context("b")))
+        == "ambiguous_context"
+    )
+
+
+@pytest.mark.parametrize(
+    ("visible", "mic"),
+    [
+        ("The Nasdaq Stock Market LLC", "XNAS"),
+        ("New York Stock Exchange", "XNYS"),
+        ("NYSE American LLC", "XASE"),
+        ("NYSE Arca, Inc.", "ARCX"),
+        ("Cboe BZX Exchange, Inc.", "BATS"),
+        ("The Texas Stock Exchange", "TXSE"),
+        ("TXSE", "TXSE"),
+    ],
+)
+def test_filing_cover_requires_the_identified_primary_listing_venue(visible, mic):
+    correct = _observe(_capture(_row(venue=visible)), venue=mic)
+    assert isinstance(correct, SecCoverSecurity)
+    assert (correct.exchange_label, correct.primary_mic) == (visible, mic)
+    wrong = "XNYS" if mic != "XNYS" else "XASE"
+    assert _observe(_capture(_row(venue=visible)), venue=wrong) == "no_matching_context"
+
+
+@pytest.mark.parametrize("venue", ["NYSE", "NYSE Texas", "Nasdaq Texas", "TXSD"])
+def test_other_texas_venues_and_the_previous_nyse_listing_are_not_txse_cover_evidence(venue):
+    assert _observe(_capture(_row(venue=venue)), venue="TXSE") == "no_matching_context"
+
+
+@pytest.mark.parametrize("generic_venue", ["CBOE", "Cboe BYX Exchange, Inc.", "NYSE Group"])
+def test_generic_venue_and_a_different_cboe_exchange_are_not_bzx_proof(generic_venue):
+    assert _observe(_capture(_row(venue=generic_venue)), venue="BATS") == "no_matching_context"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"response_url": _URL + "?other"},
+        {"request_url": _URL.replace(_PRIMARY, "ex99.htm")},
+        {"status_code": 206},
+        {"redirected": True},
+        {"complete": False},
+        {"body_sha256": "0" * 64},
+        {"received_at": _ACCEPTED - timedelta(seconds=1)},
+    ],
+)
+def test_original_primary_document_clock_completed_scope_and_hash_are_required(bad):
+    assert _observe(replace(_capture(), **bad)) == "unusable_filing_original"
+
+
+def test_bad_future_receipt_does_not_fake_missing_or_negative_evidence():
+    future = replace(
+        _capture(), body_sha256="0" * 64, received_at=_CUTOFF + timedelta(microseconds=1)
+    )
+    assert _observe(future) == "not_yet_received"
+
+
+def test_wrong_taxonomy_does_not_supply_sec_dei_facts():
+    assert _observe(_capture(namespace="https://example.org/dei/2026")) == "no_matching_context"
+
+
+def test_active_dtd_malformed_xhtml_and_size_are_not_admitted(monkeypatch):
+    assert _observe(_capture(doctype="<!DOCTYPE html [ ]>")) == "unusable_filing_original"
+    incomplete = _capture()
+    cut = incomplete.body[:-10]
+    assert (
+        _observe(replace(incomplete, body=cut, body_sha256=sha256(cut).hexdigest()))
+        == "unusable_filing_original"
+    )
+    monkeypatch.setattr(sec_filing_cover, "_MAX_BYTES", 1)
+    assert _observe(_capture()) == "unusable_filing_original"

@@ -5,7 +5,7 @@ import json
 import sys
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
@@ -497,6 +497,135 @@ def test_ticker_gate_does_not_substitute_companyfacts_or_failed_capture() -> Non
         )
         == "issuer_mismatch"
     )
+
+
+@pytest.mark.parametrize(
+    ("accession", "primary_document"),
+    [
+        ("0001477932-26-007323", "arec_10ka.htm"),
+        ("0001477932-26-007324", "cover-and-part-iii-only.htm"),
+    ],
+)
+def test_native_annual_amendment_metadata_does_not_qualify_for_annual_calculation(
+    accession, primary_document
+):
+    accepted = datetime(2026, 11, 27, 11, 11, 59, tzinfo=UTC)
+    received = accepted + timedelta(hours=2)
+    body = json.dumps(
+        {
+            "cik": 1590715,
+            "filings": {
+                "recent": {
+                    "accessionNumber": [accession],
+                    "form": ["10-K/A"],
+                    "acceptanceDateTime": [accepted.isoformat()],
+                    "reportDate": ["2025-12-31"],
+                    "primaryDocument": [primary_document],
+                },
+                "files": [],
+            },
+        }
+    ).encode()
+    receipt = _capture(
+        SecEdgarQuery("submissions", "1590715"), lambda _: _response(body), clock=lambda: received
+    )
+    assert isinstance(receipt, SecEdgarReceipt)
+    assert (
+        sec_edgar.read_sec_periodic_submission_metadata(
+            receipt, accession, cutoff=received - timedelta(microseconds=1)
+        )
+        is None
+    )
+    row = sec_edgar.read_sec_periodic_submission_metadata(receipt, accession, cutoff=received)
+    assert row is not None
+    assert (row.issuer_cik, row.accession, row.form) == ("0001590715", accession, "10-K/A")
+    assert (row.report_end, row.primary_document) == (date(2025, 12, 31), primary_document)
+    assert (row.accepted_at, row.received_at, row.receipt_id) == (
+        accepted,
+        received,
+        receipt.receipt_id,
+    )
+    assert sec_edgar.read_sec_periodic_submission(receipt, accession, cutoff=received) is None
+    assert not sec_edgar.read_sec_observed_annual_amendment_ends(
+        receipt, cutoff=received - timedelta(microseconds=1)
+    )
+    assert sec_edgar.read_sec_observed_annual_amendment_ends(receipt, cutoff=received) == {
+        date(2025, 12, 31)
+    }
+
+
+def test_same_year_amendment_warning_needs_no_cover_or_primary_document() -> None:
+    query = SecEdgarQuery("submissions", "1590715")
+    observed_at = datetime(2026, 11, 27, 13, tzinfo=UTC)
+    payload = {
+        "cik": 1590715,
+        "filings": {
+            "recent": {
+                "accessionNumber": ["0001477932-26-007323"],
+                "form": ["10-K/A"],
+                "acceptanceDateTime": ["2026-11-27T11:11:59Z"],
+                "reportDate": ["2025-12-31"],
+            },
+            "files": [],
+        },
+    }
+    receipt = _capture(
+        query, lambda _: _response(json.dumps(payload).encode()), clock=lambda: observed_at
+    )
+    assert isinstance(receipt, SecEdgarReceipt)
+    assert sec_edgar.read_sec_observed_annual_amendment_ends(receipt, cutoff=observed_at) == {
+        date(2025, 12, 31)
+    }
+    assert (
+        sec_edgar.read_sec_periodic_submission_metadata(
+            receipt, "0001477932-26-007323", cutoff=observed_at
+        )
+        is None
+    )
+
+
+def test_periodic_roster_uses_only_unique_as_of_same_issuer_rows_from_recent():
+    accession = "0000000001-26-000002"  # Native accession prefix is not the registrant CIK.
+    duplicate = "0000000001-26-000003"
+    future = "0000000001-26-000004"
+    nonperiodic = "0000000001-26-000005"
+    payload = {
+        "cik": 1590715,
+        "filings": {
+            "recent": {
+                "accessionNumber": [accession, duplicate, duplicate, future, nonperiodic],
+                "form": ["10-Q", "10-K", "8-K", "10-K", "8-K"],
+                "acceptanceDateTime": ["2026-10-20T20:00:00Z"] * 3
+                + ["2026-12-02T20:00:00Z", "2026-10-20T20:00:00Z"],
+                "reportDate": ["2026-09-30"] * 5,
+                "primaryDocument": ["period.htm"] * 5,
+            },
+            "files": [{"name": "CIK0001590715-submissions-001.json"}],
+        },
+    }
+    received_at = datetime(2026, 11, 27, 20, tzinfo=UTC)
+    raw = json.dumps(payload).encode()
+    receipt = _capture(
+        SecEdgarQuery("submissions", "1590715"), lambda _: _response(raw), clock=lambda: received_at
+    )
+    assert isinstance(receipt, SecEdgarReceipt)
+    rows = sec_edgar.read_sec_periodic_submissions(receipt, cutoff=received_at)
+    assert set(rows) == {accession}
+    assert (rows[accession].issuer_cik, rows[accession].receipt_id) == (
+        "0001590715",
+        receipt.receipt_id,
+    )
+    assert (
+        sec_edgar.read_sec_periodic_submissions(
+            receipt, cutoff=received_at - timedelta(microseconds=1)
+        )
+        == {}
+    )
+    wrong_issuer = _capture(
+        SecEdgarQuery("submissions", "1590716"), lambda _: _response(raw), clock=lambda: received_at
+    )
+    assert isinstance(wrong_issuer, SecEdgarReceipt)
+    assert sec_edgar.read_sec_periodic_submissions(wrong_issuer, cutoff=received_at) == {}
 
 
 def test_reported_identity_is_not_available_before_actual_receipt() -> None:

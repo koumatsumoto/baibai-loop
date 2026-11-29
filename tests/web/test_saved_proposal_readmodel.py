@@ -456,9 +456,7 @@ def test_risks_and_questions_keep_exact_basis_without_changing_buy_or_value(payl
     assert proposal.model_dump_json() == before_proposal
 
 
-def test_old_serving_payload_omission_differs_from_saved_empty_questions(payload):
-    from baibai_web.readmodel.proposal_models import SavedAssessmentView
-
+def test_current_served_assessment_keeps_risk_axes_and_explicit_empty_questions(payload):
     pair = _pair()
     _current(payload, pair)
     assessment = (
@@ -466,13 +464,10 @@ def test_old_serving_payload_omission_differs_from_saved_empty_questions(payload
         .items[0]
         .assessment
     )
-    assert len(assessment.risk_analysis.risks) == 7
-    assert assessment.risk_analysis.unresolved_questions == []
-    old = assessment.model_dump(mode="json")
-    del old["risk_analysis"]
-    del old["value_gap"]
-    assert SavedAssessmentView.model_validate(old).risk_analysis is None
-    assert SavedAssessmentView.model_validate(old).value_gap is None
+    served = assessment.model_dump(mode="json")
+    assert len(served["risk_analysis"]["risks"]) == 7
+    assert served["risk_analysis"]["unresolved_questions"] == []
+    assert served["value_gap"]["explanation"] == pair.document.findings.value_gap_explanation
 
 
 def test_saved_valuation_uses_assessment_price_and_keeps_assumptions_without_mutation(payload):

@@ -72,7 +72,7 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
     assert persisted.alpaca_inventory is not None
     assert set(persisted.alpaca_inventory) == set(receipt.assets)
     assert persisted.alpaca_excluded_assets is not None
-    assert {a.id for a in persisted.alpaca_excluded_assets} == {UUID(int=i) for i in range(7, 13)}
+    assert {a.id for a in persisted.alpaca_excluded_assets} == {UUID(int=i) for i in range(7, 12)}
     assert {row.key for row in current.slice.rows} == {row.key for row in persisted.slice.rows}
     assert current.rakuten is current.nasdaq_directories is None
     assert current.alpaca_assets_sha256 == receipt.body_sha256
@@ -88,7 +88,7 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
         "TXSE": 1,
     }
     assert inventory.excluded == {
-        "unsupported_venue": 2,
+        "unsupported_venue": 1,
         "other_feed": 2,
         "unmapped_symbol": 1,
         "ambiguous_symbol": 1,
@@ -97,6 +97,7 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
         ("ARCX", "ETF"),
         ("ARCX", "US5"),
         ("BATS", "US3"),
+        ("TXSE", "TEXAS"),
         ("XASE", "US4"),
         ("XNAS", "US6"),
         ("XNYS", "BRK.B"),
@@ -123,7 +124,7 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
         }
         (batch,) = plan.batches
         # Nontradable and not-yet-classified products remain research targets only.
-        assert batch.query.symbols == ("BRK.B", "ETF", "US3", "US4", "US5", "US6")
+        assert batch.query.symbols == ("BRK.B", "ETF", "TEXAS", "US3", "US4", "US5", "US6")
         assert batch.query.feed == "sip"
         assert batch.query.adjustment == adjustment
         assert batch.query.symbol_asof == "-"
@@ -318,6 +319,31 @@ def test_same_day_symbol_reuse_requires_new_uuid_to_be_seen_before_exact_close()
     assert [target.listing_key[1] for target in next_plan.targets] == ["REUSE", "SAME"]
 
 
+def test_same_uuid_and_ticker_cannot_backdate_a_primary_listing_transfer_to_txse():
+    late = _CLOSE + timedelta(minutes=10)
+    original = prepare_alpaca_research_inventory(
+        _receipt(_asset(1, "SYNTH", "NYSE"), received_at=_CLOSE - timedelta(hours=1))
+    ).current
+    current = prepare_alpaca_research_inventory(
+        _receipt(_asset(1, "SYNTH", "TXSE"), received_at=late), previous=original
+    ).current
+    (row,) = current.slice.rows
+    assert row.key == ("TXSE", "SYNTH")
+    assert row.instrument_id == original.slice.rows[0].instrument_id
+    assert row.identity_observed_at == late
+    assert (
+        plan_current_alpaca_research_prices(
+            current,
+            cutoff=late,
+            today_open=True,
+            price_session=_FRI,
+            price_close_at=_CLOSE,
+            adjustment="raw",
+        )
+        is None
+    )
+
+
 def test_first_inventory_after_close_does_not_prove_earlier_bar_or_guess_calendar():
     late = _CLOSE + timedelta(minutes=10)
     current = prepare_alpaca_research_inventory(
@@ -384,9 +410,7 @@ def test_retained_native_projection_is_complete_or_explicitly_unknown():
             cur, alpaca_excluded_assets=(replace(cur.alpaca_excluded_assets[0], id=UUID(int=1)),)
         )
     with pytest.raises(ValueError, match="SIP projection"):
-        replace(
-            cur, alpaca_excluded_assets=(replace(cur.alpaca_excluded_assets[0], exchange="NYSE"),)
-        )
+        replace(cur, alpaca_excluded_assets=(replace(cur.alpaca_excluded_assets[0], symbol="A"),))
     # An existing projection-only wire must remain usable by JP, and never claim full inventory.
     old = replace(
         cur,
@@ -397,6 +421,26 @@ def test_retained_native_projection_is_complete_or_explicitly_unknown():
     assert b"alpaca_excluded_assets" not in payload
     assert b'"alpaca":' not in payload
     assert decode_current_listing_master(payload)["US"].alpaca_inventory is None
+
+
+def test_new_sip_venue_does_not_invalidate_the_prior_receipt(monkeypatch):
+    from baibai_engine.machine_analysis.observations.stocks import alpaca_asset_scope
+
+    rows = (_asset(1, "A"), _asset(2, "SECOND", "TXSE"))
+    with monkeypatch.context() as previous_classifier:
+        previous_classifier.delitem(alpaca_asset_scope._SUPPORTED, "TXSE")
+        previous = prepare_alpaca_research_inventory(_receipt(*rows)).current
+    payload = encode_current_listing_master({"US": previous})
+    # A newly eligible venue still needs a new receipt to prove its listing clock.
+    stored = decode_current_listing_master(payload)["US"]
+    assert stored == previous
+    assert stored.alpaca_excluded_assets is not None
+    assert tuple(asset.symbol for asset in stored.alpaca_excluded_assets) == ("SECOND",)
+    later = _receipt(*rows, received_at=_RECEIVED + timedelta(days=3))
+    current = prepare_alpaca_research_inventory(later, previous=stored).current
+    assert current.alpaca_excluded_assets == ()
+    added = next(row for row in current.slice.rows if row.key == ("TXSE", "SECOND"))
+    assert added.identity_observed_at == later.received_at
 
 
 def test_inventory_write_is_bounded_before_put_and_survives_jp_growth(monkeypatch):

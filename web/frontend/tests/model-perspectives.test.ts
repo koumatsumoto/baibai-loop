@@ -26,13 +26,6 @@ describe('モデル別の保存判断', () => {
     expect(html).not.toContain('総合点')
   })
 
-  it('先行配備されたUIでも旧表示JSONの省略を未記録として読む', () => {
-    const old = assessmentFixture('old')
-    Reflect.deleteProperty(old, 'model_perspectives')
-    Reflect.deleteProperty(old, 'model_perspective_sources')
-    expect(render(old)).toContain('観点別の判断は保存されていません。')
-  })
-
   it('混在・情報不足・対象外と、判断を保存していない観点を分ける', () => {
     const assessment = assessmentFixture('mixed')
     assessment.model_perspectives = [

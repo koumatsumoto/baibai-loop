@@ -10,6 +10,7 @@ from tests.engine.portfolio.performance.test_calculate import _ledger, _prepare_
 from baibai_engine.cli.portfolio import main
 from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 from baibai_engine.portfolio.performance.store import PortfolioOutcomeStore
+from baibai_engine.storage.sqlite.source_cache.schema import SQLITE_SCHEMA_VERSION
 
 
 @pytest.mark.parametrize("missing_day", [None, "2026-01-05", "2026-01-04"])
@@ -139,3 +140,25 @@ def test_held_outcome_uses_confirmed_cash_sessions_for_daily_bar_coverage(
         assert PortfolioOutcomeStore(application).list() == ()
         assert application.read_bytes() == before_app
     assert market.read_bytes() == before_market
+
+
+@pytest.mark.parametrize("failure", ["obsolete", "corrupt"])
+def test_outcome_refuses_unreadable_market_without_publication_or_export(tmp_path, capsys, failure):
+    args, application = _prepare_outcome_cli(tmp_path, _ledger())
+    market = tmp_path / "market.sqlite"
+    export = tmp_path / "outcome.yaml"
+    if failure == "obsolete":
+        with closing(sqlite3.connect(market)) as connection, connection:
+            connection.execute(f"PRAGMA user_version = {SQLITE_SCHEMA_VERSION - 1}")
+    else:
+        market.write_bytes(b"not a SQLite database")
+    before_app, before_market = application.read_bytes(), market.read_bytes()
+
+    assert main([*args, "--out", str(export)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("error: failed to read outcome market data:")
+    assert PortfolioOutcomeStore(application).list() == ()
+    assert application.read_bytes() == before_app
+    assert market.read_bytes() == before_market
+    assert not export.exists()

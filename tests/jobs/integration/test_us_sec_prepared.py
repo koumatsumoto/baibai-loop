@@ -1,0 +1,232 @@
+"""Prepare in the existing US stage; open only one saved object at the Machine freeze."""
+
+from dataclasses import replace
+from datetime import timedelta
+from hashlib import sha256
+
+import pytest
+from compression import zstd
+from tests.jobs.integration.test_listing_master_current import _Store
+from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
+from tests.jobs.integration.test_us_split_starter import capture as capture
+
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
+from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_jobs.integration import us_sec_prepared, us_split_current
+from baibai_jobs.integration.us_sec_prepared import (
+    CURRENT_PREPARED_US_FINANCIAL_KEY,
+    PreparedUSFinancialPin,
+    prepare_us_financial,
+    read_prepared_us_pair,
+    save_prepared_us_financial,
+)
+from baibai_jobs.integration.us_split_wire import decode_wire
+from baibai_jobs.integration.us_technical_publication import seed_us_publication
+
+
+@pytest.fixture
+def prepared(capture):
+    _, raw, source, _, _ = capture
+    store = _Store()
+    assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
+    split = store.values[us_split_current.SPLIT_CURRENT_KEY].body
+    pin = PreparedUSFinancialPin.from_split(
+        decode_wire(split), sha256=sha256(split).hexdigest(), body=split
+    )
+    evaluated = source.cutoff_at + timedelta(seconds=20)
+    clock = evaluated + timedelta(seconds=7)
+    finance = _saved_finance(pin.target, evaluated, available_at=evaluated - timedelta(seconds=4))
+    return store, pin, finance, clock
+
+
+def test_one_checked_financial_read_preserves_actual_us_evaluation_clock(prepared):
+    store, pin, finance, prepared_at = prepared
+    artifact = prepare_us_financial(pin, finance, prepared_at=prepared_at)
+    assert save_prepared_us_financial(store, artifact, before_write=lambda: True) == "updated"
+    freeze = prepared_at + timedelta(seconds=10)
+    store.get_keys.clear()
+    store.head_keys.clear()
+    result = us_split_current.read_current_us_technical(
+        store, cutoff=freeze, use_prepared_financial=True
+    )
+    assert result is not None
+    assert result.financial == finance
+    assert store.get_keys == [CURRENT_PREPARED_US_FINANCIAL_KEY]
+    assert store.head_keys == []
+    assert result.financial.sec.cutoff < freeze
+    assert read_prepared_us_pair(store, cutoff=prepared_at)[1:] == (pin.split_sha256, finance)
+    assert read_prepared_us_pair(store, cutoff=finance.sec.cutoff) is None
+
+
+@pytest.mark.parametrize("field", ["split_sha256", "raw_day_sha256", "raw_scope_sha256"])
+def test_different_price_or_scope_is_not_another_way_to_find_current_finance(prepared, field):
+    store, pin, finance, stamp = prepared
+    artifact = prepare_us_financial(pin, finance, prepared_at=stamp)
+    altered = artifact.packet.model_copy(update={field: "9" * 64})
+    doc = zstd.compress(altered.model_dump_json().encode())
+    store.store_object(
+        CURRENT_PREPARED_US_FINANCIAL_KEY, len(doc).to_bytes(4, "big") + doc + pin.body
+    )
+    assert read_prepared_us_pair(store, cutoff=stamp) is None
+
+
+@pytest.mark.parametrize("lost", ["missing", "corrupt"])
+def test_missing_prepared_pair_retains_prior_finance_without_blocking_initial_technical(
+    capture, prepared, tmp_path, lost
+):
+    _, raw, src, _, _ = capture
+    store, pin, finance, stamp = prepared
+    key = us_split_current.SPLIT_CURRENT_KEY
+    assert (
+        save_prepared_us_financial(
+            store, prepare_us_financial(pin, finance, prepared_at=stamp), before_write=lambda: True
+        )
+        == "updated"
+    )
+    current = us_split_current.read_current_us_technical(
+        store, cutoff=stamp, use_prepared_financial=True
+    )
+    before = tmp_path / "before.sqlite"
+    assert (
+        seed_us_publication(before, previous=None, ready=current, source_key=key, cutoff=stamp)
+        == "published"
+    )
+    newer = replace(src, cutoff_at=src.cutoff_at + timedelta(seconds=1))
+    assert us_split_current.save_current_us_split(store, newer, raw_day=raw) == "updated"
+    if lost == "missing":
+        store.values.pop(CURRENT_PREPARED_US_FINANCIAL_KEY)
+    else:
+        store.store_object(CURRENT_PREPARED_US_FINANCIAL_KEY, b"damaged")
+    # A new/technical-only install keeps the independent baseline behavior.
+    initial = us_split_current.read_current_us_technical(
+        store, cutoff=stamp, use_prepared_financial=True
+    )
+    assert initial is not None
+    assert initial.financial is None
+    waiting = us_split_current.read_current_us_technical(
+        store,
+        cutoff=stamp,
+        use_prepared_financial=True,
+        previous_sha256=current.sha256,
+        previous_financial_reference=finance.reference,
+    )
+    assert waiting is None
+    after = tmp_path / "after.sqlite"
+    assert (
+        seed_us_publication(after, previous=before, ready=waiting, source_key=key, cutoff=stamp)
+        == "retained"
+    )
+    assert read_publication(path=before, market="US") == read_publication(path=after, market="US")
+
+
+def test_prepared_projection_failure_retains_existing_saved_finance(prepared, tmp_path):
+    store, pin, finance, stamp = prepared
+    key = us_split_current.SPLIT_CURRENT_KEY
+    assert (
+        save_prepared_us_financial(
+            store, prepare_us_financial(pin, finance, prepared_at=stamp), before_write=lambda: True
+        )
+        == "updated"
+    )
+    before = tmp_path / "before.sqlite"
+    current = us_split_current.read_current_us_technical(
+        store, cutoff=stamp, use_prepared_financial=True
+    )
+    assert current is not None
+    assert (
+        seed_us_publication(before, previous=None, ready=current, source_key=key, cutoff=stamp)
+        == "published"
+    )
+
+    # Byte frame and split binding are intact, but the financial group omitted its universe.
+    later = stamp + timedelta(seconds=1)
+    incomplete = replace(
+        finance,
+        reference="sec:invalid",
+        sec=replace(finance.sec, cutoff=later, by_instrument={}, unbound={}),
+    )
+    assert (
+        save_prepared_us_financial(
+            store,
+            prepare_us_financial(pin, incomplete, prepared_at=later),
+            before_write=lambda: True,
+        )
+        == "updated"
+    )
+    proposed = us_split_current.read_current_us_technical(
+        store,
+        cutoff=later,
+        use_prepared_financial=True,
+        previous_sha256=current.sha256,
+        previous_financial_reference=finance.reference,
+    )
+    assert proposed is not None
+    after = tmp_path / "after.sqlite"
+    assert (
+        seed_us_publication(after, previous=before, ready=proposed, source_key=key, cutoff=later)
+        == "retained"
+    )
+    assert read_publication(path=before, market="US") == read_publication(path=after, market="US")
+
+
+def test_save_is_cas_newer_only_and_a_failed_prepare_does_not_replace_valid_input(prepared):
+    store, pin, finance, stamp = prepared
+    first = prepare_us_financial(pin, finance, prepared_at=stamp)
+    next_cutoff = finance.sec.cutoff + timedelta(seconds=2)
+    next_stamp = stamp + timedelta(seconds=2)
+    next_finance = replace(
+        finance, reference="sec:new", sec=replace(finance.sec, cutoff=next_cutoff)
+    )
+    later = prepare_us_financial(pin, next_finance, prepared_at=next_stamp)
+    store.before_put = lambda: save_prepared_us_financial(store, later, before_write=lambda: True)
+    assert save_prepared_us_financial(store, first, before_write=lambda: True) == "conflict"
+    assert save_prepared_us_financial(store, first, before_write=lambda: True) == "older"
+    assert save_prepared_us_financial(store, later, before_write=lambda: False) == "cutoff"
+    assert read_prepared_us_pair(store, cutoff=next_stamp)[1:] == (pin.split_sha256, next_finance)
+    assert store.put_keys.count(CURRENT_PREPARED_US_FINANCIAL_KEY) == 2  # One rejected CAS.
+    assert set(store.values) == {
+        us_split_current.SPLIT_CURRENT_KEY,
+        CURRENT_PREPARED_US_FINANCIAL_KEY,
+    }
+
+
+def test_late_replay_of_older_split_cannot_replace_newer_same_day_packet(prepared):
+    store, pin, finance, stamp = prepared
+    newer_data = decode_wire(pin.body).model_copy(
+        update={"cutoff": pin.split_cutoff + timedelta(seconds=1)}
+    )
+    body = zstd.compress(newer_data.model_dump_json().encode())
+    newer = PreparedUSFinancialPin.from_split(
+        newer_data, sha256=sha256(body).hexdigest(), body=body
+    )
+    good = prepare_us_financial(newer, finance, prepared_at=stamp)
+    assert save_prepared_us_financial(store, good, before_write=lambda: True) == "updated"
+    late = stamp + timedelta(seconds=15)
+    stale = prepare_us_financial(
+        pin,
+        replace(finance, reference="sec:late", sec=replace(finance.sec, cutoff=late)),
+        prepared_at=late,
+    )
+    assert save_prepared_us_financial(store, stale, before_write=lambda: True) == "older"
+    assert read_prepared_us_pair(store, cutoff=late)[1:] == (newer.split_sha256, finance)
+
+
+def test_corrupt_multiple_or_oversize_frames_are_unavailable_but_r2_stop_escapes(
+    prepared, monkeypatch
+):
+    store, pin, finance, stamp = prepared
+    artifact = prepare_us_financial(pin, finance, prepared_at=stamp)
+    key = CURRENT_PREPARED_US_FINANCIAL_KEY
+    good = us_sec_prepared._encode(artifact)
+    store.store_object(key, good + zstd.compress(b"{}"))
+    assert read_prepared_us_pair(store, cutoff=stamp) is None
+    store.store_object(key, good)
+    monkeypatch.setattr(us_sec_prepared, "EXPANDED_LIMIT", 32)
+    assert read_prepared_us_pair(store, cutoff=stamp) is None
+
+    def stopped(*_, **__):
+        raise R2OperationStopped("configured stop")
+
+    monkeypatch.setattr(store, "get_checked_object", stopped)
+    with pytest.raises(R2OperationStopped, match="configured stop"):
+        read_prepared_us_pair(store, cutoff=stamp)

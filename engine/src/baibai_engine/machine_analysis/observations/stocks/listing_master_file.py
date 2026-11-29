@@ -17,12 +17,10 @@ from pydantic import Field, TypeAdapter
 
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAsset
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
+    NASDAQ_DIRECTORY_VENUES,
     US_PRIMARY_VENUES,
     DirectoryFile,
     directory_creation_minute,
-)
-from baibai_engine.machine_analysis.observations.stocks.alpaca_asset_scope import (
-    classify_alpaca_sip_asset,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
@@ -187,14 +185,10 @@ class CurrentListingMarket:
                 if len(assets) != self.received_count or len({a.id for a in assets}) != len(assets):
                     raise ValueError("Alpaca inventory must account for every received UUID once")
                 symbols = Counter(a.symbol for a in assets)
-                eligible = {row.key for row in self.slice.rows}
-                projected = set()
-                for asset in assets:
-                    mic, _ = classify_alpaca_sip_asset(asset, symbol_count=symbols[asset.symbol])
-                    if mic is not None:
-                        projected.add((mic, asset.symbol))
-                if len(eligible) != len(self.slice.rows) or projected != eligible:
-                    raise ValueError("Alpaca inventory differs from its eligible SIP projection")
+                # Membership was established at receipt time, not at the next reader's
+                # venue policy. The literal SIP request must still be unambiguous.
+                if any(symbols[row.key[1]] != 1 for row in self.slice.rows):
+                    raise ValueError("Alpaca inventory contains an ambiguous SIP projection")
             elif any(row.alpaca is not None for row in self.slice.rows):
                 raise ValueError("partial native Alpaca inventory")
         elif self.alpaca_assets_sha256 is not None or self.alpaca_excluded_assets is not None:
@@ -233,12 +227,13 @@ def _native_row(row: ListingMasterRow) -> AlpacaAsset:
 
 
 def active_us_listing_ids(current: CurrentListingMarket) -> dict[ListingKey, str]:
+    venues = (
+        US_PRIMARY_VENUES if current.source == ALPACA_ASSETS_SOURCE else NASDAQ_DIRECTORY_VENUES
+    )
     return {
         row.key: row.instrument_id
         for row in current.slice.rows
-        if row.key[0] in US_PRIMARY_VENUES
-        and row.listing_state == "listed"
-        and row.instrument_id is not None
+        if row.key[0] in venues and row.listing_state == "listed" and row.instrument_id is not None
     }
 
 

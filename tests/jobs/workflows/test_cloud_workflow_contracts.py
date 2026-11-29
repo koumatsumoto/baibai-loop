@@ -38,7 +38,19 @@ def _steps(workflow: dict[str, object], job: str) -> list[dict[str, object]]:
 )
 def test_cloud_writers_share_one_non_cancelling_fifo_queue(workflow_name: str) -> None:
     workflow = _workflow(workflow_name)
-    assert workflow["concurrency"]["group"] == "common-source-integration"
+    assert workflow["concurrency"] == {
+        "group": (
+            "${{ (inputs.us_only || inputs.us_current_roster_backfill != '')"
+            " && 'us-market-recovery' || 'common-source-integration' }}"
+        ),
+        "queue": "max",
+        "cancel-in-progress": "false",
+    }
+    assert workflow["jobs"]["us-market"]["concurrency"] == {
+        "group": "us-market-input-writer",
+        "queue": "max",
+        "cancel-in-progress": "false",
+    }
     concurrency = workflow["jobs"]["daily"]["concurrency"]
 
     assert concurrency == {

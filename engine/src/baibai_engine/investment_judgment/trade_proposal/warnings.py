@@ -206,8 +206,10 @@ def build_proposal_warnings(
 
 
 def _adv_warning(notional: Decimal | None, adv: Decimal | None) -> str | None:
-    if notional is None or adv is None or adv <= 0:
+    if notional is None or adv is None or adv < 0:
         return "adv_participation_unassessed"
+    if adv == 0:
+        return "adv_participation_zero_turnover"
     with localcontext() as arithmetic:
         arithmetic.prec = 50
         if notional * 100 / adv > finite_decimal(

@@ -125,7 +125,10 @@ def test_retired_paths_have_no_trigger_or_writer(archive_path):
 def test_only_main_can_use_a_fresh_same_attempt_retirement_proof(file, writers):
     jobs = _workflow(file)["jobs"]
     gate = jobs["retirement"]
-    assert gate["if"] == "${{ github.ref == 'refs/heads/main' }}"
+    condition = "github.ref == 'refs/heads/main'"
+    if file == "cloud-daily-batch-current.yml":
+        condition += " && !inputs.us_only && inputs.us_current_roster_backfill == ''"
+    assert gate["if"] == "${{ " + condition + " }}"
     assert gate["uses"] == "./.github/workflows/cloud-writer-retirement.yml"
     assert gate["permissions"] == {"contents": "read", "actions": "read"}
     for name in writers:

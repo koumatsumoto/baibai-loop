@@ -79,7 +79,12 @@ class SecIssuerFinancialObservations:
     symbols: tuple[str, ...]
     periodic_period_end: date | None
     periodic_accession: str | None
-    periodic: SecComparativeResult | Literal["periodic_source_missing", "invalid_periodic_evidence"]
+    periodic: (
+        SecComparativeResult
+        | Literal[
+            "periodic_source_missing", "invalid_periodic_evidence", "annual_amendment_unresolved"
+        ]
+    )
 
 
 def observe_sec_issuer_financials(

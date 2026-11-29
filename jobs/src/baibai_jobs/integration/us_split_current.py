@@ -21,6 +21,9 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     CurrentListingMarket,
     decode_current_listing_master,
 )
+from baibai_engine.machine_analysis.screening.us_financial_projection import (
+    USFinancialPublicationInput,
+)
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
@@ -30,6 +33,8 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_jobs.integration.listing_master_current import ListingMasterStore
+from baibai_jobs.integration.us_sec_daily import ReadUSSecFinancial, USSecDailyTarget
+from baibai_jobs.integration.us_sec_prepared import read_prepared_us_pair
 from baibai_jobs.integration.us_split_starter import (
     USSplitStarterSource,
     admit_us_split_starter,
@@ -37,6 +42,7 @@ from baibai_jobs.integration.us_split_starter import (
 )
 from baibai_jobs.integration.us_split_wire import (
     WIRE_LIMIT,
+    SplitWire,
     decode_wire,
     encode_source,
     source_from_wire,
@@ -64,6 +70,17 @@ def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] |
             SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT, single_attempt=True
         )
     return store.get_checked_object(SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
+
+
+def read_current_us_split_wire(
+    store: CheckedObjectMetadataReader,
+) -> tuple[SplitWire, str, bytes] | None:
+    """Read the bounded exact native source and preserve its original compressed bytes."""
+    found = _current(store)
+    if found is None:
+        return None
+    body, meta = found
+    return decode_wire(body), meta.metadata["sha256"], body
 
 
 type CheckStatus = Literal["acquire", "covered", "newer", "corrupt_current", "unavailable"]
@@ -215,35 +232,83 @@ def read_current_us_technical(
     *,
     cutoff: datetime,
     previous_sha256: str | None = None,
+    previous_financial_reference: str | None = None,
+    read_financial: ReadUSSecFinancial | None = None,
+    use_prepared_financial: bool = False,
 ) -> ReadyUSSplit | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US source read needs an explicit aware cutoff")
+    if use_prepared_financial and read_financial is not None:
+        raise ValueError("choose one SEC reader")
     try:
+        if use_prepared_financial:
+            prepared = read_prepared_us_pair(
+                store,
+                cutoff=cutoff,
+                previous_sha256=previous_sha256,
+                previous_financial_reference=previous_financial_reference,
+            )
+            if prepared is not None and (ready := _replay_split(*prepared)) is not None:
+                return ready
+            if previous_financial_reference is not None:
+                return None  # Only carry an already admitted financial pair, never mix days.
         found = _current(store)
         if found is None:
             return None
         data, metadata = found
-        # The pinned prior Runs already admitted exactly these bytes; no duplicate 13k-model replay.
-        if previous_sha256 is not None and metadata.metadata["sha256"] == previous_sha256:
+        same_split = metadata.metadata["sha256"] == previous_sha256
+        # The saved input does not need a second 13k-model calculation unless another
+        # fixed input can change the Selection.
+        if same_split and read_financial is None:
             return None
         wire = decode_wire(data)
         if wire.cutoff > cutoff:
             return None
-        source = source_from_wire(wire)
-        technical = replay_us_split_starter(
-            source,
-            raw_scope_sha256=wire.raw_scope_sha256,
-            raw_closed_at=wire.raw_closed_at,
-            raw_expected=wire.raw_expected,
-        )
-        if technical is None:
+        financial = None
+        if read_financial is not None:
+            listing = decode_current_listing_master(wire.listing.encode()).get("US")
+            if listing is not None:
+                target = USSecDailyTarget(listing, wire.raw_closed_at)
+                # Provider traffic does not run during the fixed-input replay.
+                try:
+                    candidate = read_financial(
+                        target,
+                        cutoff=cutoff,
+                        previous_reference=previous_financial_reference if same_split else None,
+                    )
+                    if candidate is not None:
+                        if (
+                            candidate.sec.price_session != wire.session
+                            or candidate.sec.price_close_at != wire.raw_closed_at
+                            or candidate.sec.cutoff != cutoff
+                            or candidate.sec.listing_sha256 != target.listing_sha256
+                        ):
+                            raise ValueError("SEC replay differs from the sealed US input")
+                        if candidate.sec.directory_sha256 is not None:
+                            financial = candidate
+                except Exception as error:
+                    _LOG.warning("current US financial input unavailable: %s", type(error).__name__)
+        if same_split and (
+            financial is None or financial.reference == previous_financial_reference
+        ):
             return None
-        return ReadyUSSplit(
-            technical=technical,
-            sha256=metadata.metadata["sha256"],
-            raw_sha256=wire.raw_sha256,
-        )
+        return _replay_split(wire, metadata.metadata["sha256"], financial)
     except (OSError, ValueError, LakePublishError, zstd.ZstdError):
         # Log no payload or credential; unavailable optional US evidence must not stop JP.
         _LOG.warning("current US split input could not be read or admitted")
         return None
+
+
+def _replay_split(
+    wire: SplitWire, digest: str, financial: USFinancialPublicationInput | None
+) -> ReadyUSSplit | None:
+    technical = replay_us_split_starter(
+        source_from_wire(wire),
+        raw_scope_sha256=wire.raw_scope_sha256,
+        raw_closed_at=wire.raw_closed_at,
+        raw_expected=wire.raw_expected,
+        raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+    )
+    if technical is None:
+        return None
+    return ReadyUSSplit(technical, digest, wire.raw_sha256, financial)

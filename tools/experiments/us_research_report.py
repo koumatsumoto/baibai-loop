@@ -271,7 +271,14 @@ def _proof(
     draft: ReportDraft, args: argparse.Namespace, *, bind_current: bool = False
 ) -> tuple[CloseProof | None, str | None]:
     if args.daily_close_proof is not None:
-        return _daily_close_proof(draft, args.daily_close_proof, bind_current=bind_current)
+        capture, pin = _daily_close_proof(
+            draft,
+            args.daily_close_proof,
+            bind_current=bind_current or draft.requires_daily_handoff,
+        )
+        if draft.requires_daily_handoff and pin is None:
+            raise ValueError("this US listing venue requires a committed daily handoff")
+        return capture, pin
     return _sip_proof(draft, args.sip_proof), None
 
 
@@ -314,6 +321,9 @@ def build_parser() -> _Parser:
     show.add_argument("--db", type=Path, required=True)
     show.add_argument("--proposal-id")
     for authoring in (draft_digest_command, save, digest, publish):
+        authoring.add_argument(
+            "--runs-path", type=Path, help="pinned local Runs for a screening-based report"
+        )
         authoring.add_argument(
             "--current-listing-master",
             type=Path,
@@ -358,6 +368,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 draft,
                 *_current_inputs(args, expected_listing_sha=listing_pin),
                 checked_at=checked_time(),
+                runs_path=args.runs_path,
             )
             if args.command == "save":
                 stage = "review/save"
@@ -407,6 +418,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     current=_current_inputs(args),
                     checked_at=checked_time(),
                     sip_proof=proof,
+                    runs_path=args.runs_path,
                 )
             else:
                 stage = "US proposal save"
@@ -419,6 +431,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     read_current=lambda: _current_inputs(args),
                     clock=checked_time,
                     sip_proof=proof,
+                    runs_path=args.runs_path,
                 )
                 digest_value = saved_proposal.review.draft_sha256
             print(

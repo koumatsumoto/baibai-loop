@@ -11,6 +11,7 @@ _SUPPORTED: dict[str, PrimaryUSVenue] = {
     "ARCA": "ARCX",
     "NYSEARCA": "ARCX",
     "BATS": "BATS",
+    "TXSE": "TXSE",
 }
 
 

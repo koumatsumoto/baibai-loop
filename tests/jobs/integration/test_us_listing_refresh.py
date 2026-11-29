@@ -217,12 +217,13 @@ def test_invalid_or_noncurrent_receipts_never_reach_the_store(changes):
     "event",
     [
         VerifiedListingEvent("listed", ("XTKS", "12340"), _DAY, "out of scope"),
+        VerifiedListingEvent("listed", ("TXSE", "TEST"), _DAY, "not a Nasdaq directory MIC"),
         VerifiedListingEvent(
             "moved", ("XNAS", "GOOG"), _DAY, "out of scope", previous_key=("XTKS", "12340")
         ),
     ],
 )
-def test_foreign_mic_never_reaches_us_storage(event):
+def test_unmapped_directory_mic_never_reaches_us_storage(event):
     store = _Store()
     with pytest.raises(ValueError, match="outside the supported US venue scope"):
         _refresh(store, replace(_inputs(), verified_events=(event,)))

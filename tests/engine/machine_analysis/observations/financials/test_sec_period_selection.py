@@ -1,0 +1,300 @@
+"""Automated SEC period selection uses reported dates and retained filing anchors."""
+
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from json import dumps
+
+import pytest
+
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecCompanyFactsCapture,
+    SecFilingWitness,
+    SecPublicFilingObservation,
+    SecReportedDuration,
+    sec_filing_index_url,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecFiscalQuarterInput,
+    SecFiscalYearInput,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_operands import (
+    SecTTMOperatingIncome,
+    observe_sec_financial_operands,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
+    select_sec_fiscal_periods,
+)
+
+_CIK = "0000123456"
+_CUTOFF = datetime(2027, 1, 31, 23, tzinfo=UTC)
+_ANNUAL_END = date(2025, 12, 31)
+_QUARTER_END = date(2026, 9, 30)
+
+
+def _evidence(form, *, sequence, end, accepted=None):
+    accession = f"0001234567-26-{sequence:06d}"
+    accepted = accepted or datetime.combine(end + timedelta(days=15), time(18), tzinfo=UTC)
+    filing = SecFilingWitness(
+        _CIK, accession, form, f"filing:{sequence}", accepted, None, None, accepted
+    )
+    public = SecPublicFilingObservation(
+        _CIK,
+        accession,
+        accepted + timedelta(hours=1),
+        f"index:{sequence}",
+        sec_filing_index_url(_CIK, accession),
+        end,
+    )
+    return filing, public
+
+
+def _row(evidence, start, end, val):
+    filing, _ = evidence
+    return {
+        "accn": filing.accession,
+        "form": filing.form,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "val": val,
+        # These metadata are not evidence that a dated CompanyFacts row is a fiscal column.
+        "fy": 1999,
+        "fp": "Q1",
+        "frame": "CY1999Q1",
+    }
+
+
+def _packet():
+    quarter = _evidence("10-Q", sequence=3, end=_QUARTER_END)
+    annual = _evidence("10-K", sequence=1, end=_ANNUAL_END)
+    rows = [
+        _row(annual, date(2025, 1, 1), _ANNUAL_END, 100),
+        _row(annual, date(2024, 1, 1), date(2024, 12, 31), 90),
+        _row(quarter, date(2026, 7, 1), _QUARTER_END, 25),
+        _row(quarter, date(2025, 7, 1), date(2025, 9, 30), 20),
+        _row(quarter, date(2026, 1, 1), _QUARTER_END, 80),
+        _row(quarter, date(2025, 1, 1), date(2025, 9, 30), 70),
+    ]
+    return quarter, annual, rows
+
+
+def _select(filings, rows, *, cutoff=_CUTOFF):
+    body = dumps(
+        {
+            "cik": int(_CIK),
+            "facts": {"us-gaap": {"OperatingIncomeLoss": {"units": {"USD": rows}}}},
+        }
+    ).encode()
+    captured = SecCompanyFactsCapture(
+        "companyfacts:capture",
+        cutoff - timedelta(microseconds=1),
+        sha256(body).hexdigest(),
+        body,
+    )
+    return select_sec_fiscal_periods(captured, filings, expected_cik=_CIK, cutoff=cutoff)
+
+
+def test_quarter_and_ytd_replay_against_one_exact_preceding_full_year():
+    quarter, annual, rows = _packet()
+    result = _select((annual, quarter), rows)
+    assert result is not None
+    periodic = result.periodic
+    assert isinstance(periodic, SecFiscalQuarterInput)
+    assert periodic.filing == quarter[0]
+    assert periodic.publicly_observed_by == quarter[1]
+    assert periodic.reporting_quarter == "Q3"
+    assert periodic.current_quarter == SecReportedDuration(date(2026, 7, 1), _QUARTER_END)
+    assert periodic.prior_quarter == SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
+    assert (periodic.current_fiscal_start, periodic.prior_fiscal_start) == (
+        date(2026, 1, 1),
+        date(2025, 1, 1),
+    )
+    assert result.preceding_year is not None
+    assert result.preceding_year.current_year == SecReportedDuration(date(2025, 1, 1), _ANNUAL_END)
+    assert result.preceding_year.prior_year == SecReportedDuration(
+        date(2024, 1, 1), date(2024, 12, 31)
+    )
+    comparable = periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(comparable, tuple)
+    operating = next(row for row in comparable if row.metric == "operating_income")
+    assert operating.current.amount == Decimal(25)
+    assert operating.prior.amount == Decimal(20)
+    ttm = observe_sec_financial_operands(
+        periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+    ).ttm_operating_income
+    assert isinstance(ttm, SecTTMOperatingIncome)
+    assert ttm.amount_usd == Decimal(110)
+    assert ttm.prior_year.filing.accession == annual[0].accession
+    assert (
+        ttm.current_ytd.filing.accession == ttm.prior_ytd.filing.accession == quarter[0].accession
+    )
+
+
+def test_original_annual_itself_uses_the_adjacent_comparative_not_an_older_third_year():
+    _, annual, rows = _packet()
+    older = _row(annual, date(2023, 1, 1), date(2023, 12, 31), 80)
+    result = _select((annual,), [older, *rows])
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.prior_year.end == date(2024, 12, 31)
+    assert result.preceding_year is None
+
+
+def test_later_amendment_of_older_quarter_never_becomes_the_latest_period():
+    quarter, annual, rows = _packet()
+    older = _evidence(
+        "10-Q/A",
+        sequence=4,
+        end=date(2026, 6, 30),
+        accepted=datetime(2026, 11, 1, 18, tzinfo=UTC),
+    )
+    result = _select((older, quarter, annual), rows)
+    assert result is not None
+    assert result.periodic.filing == quarter[0]
+
+
+def test_same_period_amendment_without_columns_is_not_silently_replaced_by_original():
+    quarter, annual, rows = _packet()
+    amended = _evidence(
+        "10-Q/A",
+        sequence=4,
+        end=_QUARTER_END,
+        accepted=datetime(2026, 11, 1, 18, tzinfo=UTC),
+    )
+    assert _select((amended, quarter, annual), rows) is None
+    amended_rows = [
+        {**row, "accn": amended[0].accession, "form": "10-Q/A"}
+        for row in rows
+        if row["accn"] == quarter[0].accession
+    ]
+    result = _select((amended, quarter, annual), [*rows, *amended_rows])
+    assert result is not None
+    assert result.periodic.filing == amended[0]
+
+
+def test_future_public_index_does_not_hide_a_proved_current_period():
+    quarter, annual, rows = _packet()
+    amended = _evidence(
+        "10-Q/A",
+        sequence=4,
+        end=_QUARTER_END,
+        accepted=_CUTOFF - timedelta(seconds=1),
+    )
+    result = _select((annual, amended, quarter), rows)
+    assert result is not None
+    assert result.periodic.filing == quarter[0]
+
+
+@pytest.mark.parametrize("index", [4, 5])
+def test_missing_cumulative_column_cannot_turn_standalone_third_quarter_into_first(index):
+    quarter, annual, rows = _packet()
+    rows.pop(index)
+    assert _select((quarter, annual), rows) is None
+
+
+def test_exact_quarter_facts_without_an_admitted_annual_anchor_do_not_prove_fiscal_start():
+    quarter, year, rows = _packet()
+    assert _select((quarter,), rows) is None
+    assert (
+        _select(
+            (quarter, (year[0], replace(year[1], observed_at=_CUTOFF + timedelta(seconds=1)))), rows
+        )
+        is None
+    )
+
+
+def test_visible_fiscal_calendar_shift_cannot_be_bridged_with_old_full_year():
+    quarter, annual, rows = _packet()
+    rows[4] = _row(quarter, date(2026, 4, 1), _QUARTER_END, 50)
+    rows[5] = _row(quarter, date(2025, 4, 1), date(2025, 9, 30), 45)
+    assert _select((quarter, annual), rows) is None
+
+
+def test_short_transition_year_is_never_a_full_year_anchor_even_when_dates_are_adjacent():
+    quarter, annual, rows = _packet()
+    transition = _evidence("10-K", sequence=2, end=date(2026, 3, 31))
+    rows.append(_row(transition, date(2026, 1, 1), date(2026, 3, 31), 9))
+    rows[4] = _row(quarter, date(2026, 4, 1), _QUARTER_END, 50)
+    rows[5] = _row(quarter, date(2025, 4, 1), date(2025, 9, 30), 45)
+    assert _select((quarter, annual, transition), rows) is None
+
+
+@pytest.mark.parametrize("current", ["quarter", "annual"])
+def test_different_qualifying_spans_are_not_disambiguated_by_native_order(current):
+    quarter, annual, rows = _packet()
+    second = (
+        _row(quarter, date(2026, 7, 2), _QUARTER_END, 25)
+        if current == "quarter"
+        else _row(annual, date(2025, 1, 2), _ANNUAL_END, 100)
+    )
+    assert _select((quarter, annual), [*rows, second]) is None
+    assert _select((annual, quarter), [second, *reversed(rows)]) is None
+
+
+def test_exact_duplicate_source_spans_and_receipts_are_not_ambiguous():
+    quarter, annual, rows = _packet()
+    clean = _select((quarter, annual), rows)
+    repeated = _select((quarter, annual, quarter), [*rows, *rows])
+    assert repeated is not None
+    assert clean is not None
+    assert isinstance(repeated.periodic, SecFiscalQuarterInput)
+    assert isinstance(clean.periodic, SecFiscalQuarterInput)
+    assert repeated.periodic.current_quarter == clean.periodic.current_quarter
+
+
+def test_annual_without_prior_comparison_can_anchor_quarter_but_is_not_substituted_for_ttm():
+    quarter, annual, rows = _packet()
+    rows.pop(1)
+    result = _select((quarter, annual), rows)
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.periodic.reporting_quarter == "Q3"
+    assert result.preceding_year is None
+    assert (
+        observe_sec_financial_operands(
+            result.periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+        ).ttm_operating_income
+        == "prior_fiscal_year_missing"
+    )
+
+
+@pytest.mark.parametrize("weeks", [52, 53])
+@pytest.mark.parametrize("quarter_number", [1, 2])
+def test_week_based_fiscal_year_starts_and_complete_trailing_duration_are_native(
+    weeks, quarter_number
+):
+    prior_start = date(2025, 2, 2)
+    start = prior_start + timedelta(weeks=weeks)
+    prior_end = start - timedelta(days=1)
+    quarter_end = start + timedelta(weeks=13 * quarter_number, days=-1)
+    previous_quarter_end = prior_start + timedelta(weeks=13 * quarter_number, days=-1)
+    annual = _evidence("10-K", sequence=1, end=prior_end)
+    quarter = _evidence("10-Q", sequence=3, end=quarter_end)
+    rows = [
+        _row(annual, prior_start, prior_end, 100),
+        _row(annual, prior_start - timedelta(weeks=52), prior_start - timedelta(days=1), 90),
+        _row(quarter, start, quarter_end, 40),
+        _row(quarter, prior_start, previous_quarter_end, 30),
+    ]
+    if quarter_number == 2:
+        rows.extend(
+            [
+                _row(quarter, start + timedelta(weeks=13), quarter_end, 22),
+                _row(quarter, prior_start + timedelta(weeks=13), previous_quarter_end, 18),
+            ]
+        )
+    result = _select((quarter, annual), rows)
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.periodic.reporting_quarter == f"Q{quarter_number}"
+    assert (result.periodic.current_fiscal_start, result.periodic.prior_fiscal_start) == (
+        start,
+        prior_start,
+    )
+    ttm = observe_sec_financial_operands(
+        result.periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+    ).ttm_operating_income
+    assert isinstance(ttm, SecTTMOperatingIncome)
+    assert ttm.amount_usd == Decimal(110)
+    assert (ttm.period.end - ttm.period.start).days + 1 == 7 * weeks

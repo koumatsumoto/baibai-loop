@@ -8,6 +8,9 @@ from datetime import date
 from itertools import groupby
 from operator import itemgetter
 
+from baibai_engine.machine_analysis.observations.prices.price_models import (
+    jquants_has_zero_activity,
+)
 from baibai_engine.machine_analysis.observations.prices.price_observation import (
     PriceDayState,
     classify_price_day,
@@ -39,8 +42,9 @@ def read_price_day_inputs(
 ) -> tuple[PriceDayStates, TurnoverValues]:
     """Read one native range; raw yen values keep their own narrower scope.
 
-    Missing rows remain absent. A partial price row can carry a traded value;
-    zero, null and absence are distinct before the activity owner validates it.
+    Missing rows remain absent. A partial price row can carry a traded value.
+    A raw zero contradicts J-Quants activity, so only the saved row keeps that
+    value; the activity input is unobserved while the date remains invalid.
     Action factors and adjusted histories remain separate source reads.
     """
     subjects = tuple(sorted(set(tickers)))
@@ -77,7 +81,12 @@ def read_price_day_inputs(
             ticker_states[day] = classify_price_day(row[2:])
             if ticker_turnover is not None and recorded_at >= floor:
                 value = row[7]
-                ticker_turnover[day] = float(value) if isinstance(value, (int, float)) else None
+                ticker_turnover[day] = (
+                    float(value)
+                    if isinstance(value, (int, float))
+                    and not jquants_has_zero_activity(volume=row[6], turnover_value=value)
+                    else None
+                )
         if ticker_turnover:
             turnover[ticker] = ticker_turnover
     return states, turnover
