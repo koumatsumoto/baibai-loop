@@ -1,7 +1,7 @@
 """Exercise live-shaped SEC capture, clocked original readback and cursor persistence."""
 
 import json
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlsplit
 
 import pytest
@@ -10,6 +10,7 @@ from tests.engine.data_collection.providers.test_sec_edgar_native import _Store
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
 from tests.jobs.integration.test_us_daily_handoff import _whole
 
+from baibai_engine.data_collection.providers.sec_daily_directory import SecIndexQuarter
 from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_index_url
 from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery
 from baibai_engine.data_collection.providers.sec_edgar_native import read_sec_intake_current
@@ -25,13 +26,25 @@ from baibai_jobs.integration.us_sec_source import (
 _ACCESSION = "0001652044-26-000001"
 
 
-def _source(store, target, *, denied=None, missing_day=None, include_capture_log=False):
+def _source(
+    store,
+    target,
+    *,
+    denied=None,
+    missing_day=None,
+    include_capture_log=False,
+    catalogs=None,
+    native_days=None,
+    request_times=None,
+):
     clock = [target.price_close_at - timedelta(minutes=20)]
     starts = []
 
     def server(request):
         url = str(request.url)
         starts.append(url)
+        if request_times is not None:
+            request_times.append(clock[0])
         assert request.headers["User-Agent"] == "Baibai Loop team@baibai.test"
         assert "authorization" not in request.headers
         assert "apca-api-key-id" not in request.headers
@@ -48,7 +61,21 @@ def _source(store, target, *, denied=None, missing_day=None, include_capture_log
             )
         if "/submissions/" in path:
             return _whole(request, json.loads(sec_fixture._submissions("GOOG", "GOOGL").body))
-        day = next(day for day in _days(target) if url == sec_daily_index_url(day))
+        if catalogs is not None:
+            for quarter, names in catalogs.items():
+                if url == quarter.directory_url:
+                    if names is None:
+                        return _whole(request, {}, status=404)
+                    return _whole(
+                        request,
+                        {
+                            "directory": {
+                                "name": quarter.path,
+                                "item": [{"name": name} for name in names],
+                            },
+                        },
+                    )
+        day = next(day for day in (native_days or _days(target)) if url == sec_daily_index_url(day))
         if day == missing_day:
             return _whole(request, {}, status=404)
         body = _index(day)
@@ -171,3 +198,94 @@ def test_cursor_cannot_be_published_after_deadline_even_if_the_original_arrived(
     assert saved == before
     assert not plan.requested
     assert read_sec_intake_current(store) == before
+
+
+def test_default_discovery_uses_ny_month_boundary_and_one_pacer_for_catalog_and_master(target):
+    store = _Store()
+    quarter = SecIndexQuarter(2026, 4)
+    nov27, nov30, dec1 = date(2026, 11, 27), date(2026, 11, 30), date(2026, 12, 1)
+    names = (
+        "master.20261127.idx",
+        "form.20261128.idx",
+        "master.20261130.idx",
+        "master.20261201.idx",
+    )
+    times = []
+    source, starts, clock = _source(
+        store,
+        target,
+        include_capture_log=True,
+        catalogs={quarter: names},
+        native_days=(nov27, nov30, dec1),
+        request_times=times,
+    )
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    # UTC December 1 is still November 30 in New York: only its latest prior
+    # observed file is admissible and the form-only date is not scheduled.
+    clock[0] = datetime(2026, 12, 1, 0, 30, tzinfo=UTC)
+    saved, plan = source.queue_periodic_filings(
+        target,
+        deadline=clock[0] + timedelta(minutes=20),
+        max_filings=5,
+    )
+    assert starts[-2:] == [quarter.directory_url, sec_daily_index_url(nov27)]
+    assert times[-1] - times[-2] == timedelta(seconds=0.25)
+    assert saved.checkpoint.scanned_through == plan.scanned_through == nov27
+    # Once the NY date has actually changed, the published November 30 file
+    # advances the old cursor; December 1 is not relabelled a completed index.
+    clock[0] = datetime(2026, 12, 1, 16, tzinfo=UTC)
+    saved, plan = source.queue_periodic_filings(
+        target,
+        deadline=clock[0] + timedelta(minutes=20),
+        max_filings=5,
+    )
+    assert starts[-2:] == [quarter.directory_url, sec_daily_index_url(nov30)]
+    assert saved.checkpoint.scanned_through == plan.scanned_through == nov30
+    assert saved.checkpoint.last_daily_index.url == sec_daily_index_url(nov30)
+
+
+def test_missing_catalog_cannot_change_cursor_or_fall_back_to_a_guessed_master_day(target):
+    store = _Store()
+    quarter = SecIndexQuarter(2026, 4)
+    source, starts = _source(store, target, catalogs={quarter: None})
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    before = read_sec_intake_current(store)
+    saved, plan = source.queue_periodic_filings(
+        target,
+        deadline=target.price_close_at,
+        max_filings=5,
+    )
+    assert starts[2:] == [quarter.directory_url]
+    assert saved == before
+    assert plan.scanned_through is None
+    assert not plan.requested
+    assert read_sec_intake_current(store) == before
+
+
+def test_unreadable_master_stops_before_loading_a_later_quarter(target):
+    store = _Store()
+    prev, current = SecIndexQuarter(2026, 3), SecIndexQuarter(2026, 4)
+    sep29, sep30, nov25 = date(2026, 9, 29), date(2026, 9, 30), date(2026, 11, 25)
+    source, starts = _source(
+        store,
+        target,
+        catalogs={prev: ("master.20260930.idx",), current: ("master.20261125.idx",)},
+        native_days=(sep29, sep30, nov25),
+        missing_day=sep30,
+    )
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    before, _ = source.queue_periodic_filings(
+        target,
+        deadline=target.price_close_at,
+        expected_index_days=(sep29,),
+        max_filings=1,
+    )
+    saved, plan = source.queue_periodic_filings(
+        target,
+        deadline=target.price_close_at,
+        max_filings=1,
+    )
+    assert starts[-2:] == [prev.directory_url, sec_daily_index_url(sep30)]
+    assert current.directory_url not in starts
+    assert saved == before
+    assert plan.scanned_through == sep29

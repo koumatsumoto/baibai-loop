@@ -1,6 +1,6 @@
 """Acquire and replay SEC originals through the existing private daily store."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from time import monotonic, sleep
 from uuid import uuid4
@@ -9,6 +9,12 @@ from zoneinfo import ZoneInfo
 from httpx2 import BaseTransport, Request, Response
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from baibai_engine.data_collection.providers.sec_daily_directory import (
+    SecDailyDirectory,
+    SecIndexQuarter,
+    capture_sec_daily_directory,
+    read_sec_daily_directory,
+)
 from baibai_engine.data_collection.providers.sec_daily_index import (
     SecDailyIndexReceipt,
     capture_sec_daily_index,
@@ -42,6 +48,7 @@ from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import
 )
 from baibai_engine.storage.objects.r2 import VerifiedObjectMetadataReader
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, USSecIdentityStatus
+from baibai_jobs.integration.us_sec_index_days import sec_index_quarters, select_sec_index_days
 from baibai_jobs.integration.us_sec_intake_plan import (
     SecPeriodicAccession,
     USSecIntakePlan,
@@ -290,21 +297,70 @@ class USSecDailySource:
             return "partial"
         return "updated" if advanced != checkpoint else "unchanged"
 
+    def _discover_index_days(
+        self,
+        transport: _WindowTransport,
+        *,
+        started: datetime,
+        deadline: datetime,
+        scanned_through: date | None,
+    ) -> Iterator[date]:
+        ny_day = started.astimezone(_NY).date()
+        directories: dict[SecIndexQuarter, SecDailyDirectory] = {}
+        emitted = 0
+        for quarter in sec_index_quarters(cutoff=started, scanned_through=scanned_through):
+            if self._clock().astimezone(_NY).date() != ny_day:
+                return  # This run's calendar window must not silently move at midnight.
+            try:
+                receipt = capture_sec_daily_directory(
+                    quarter,
+                    transport=transport,
+                    contact_email=self._config.contact_email,
+                    attempt_id=uuid4(),
+                    clock=self._clock,
+                )
+            except AcquisitionDeadlineExceeded:
+                return
+            observed_at = self._clock()
+            if (
+                isinstance(receipt, str)
+                or observed_at >= deadline
+                or observed_at.astimezone(_NY).date() != ny_day
+            ):
+                return
+            observed = read_sec_daily_directory(receipt, cutoff=observed_at)
+            if isinstance(observed, str):
+                return  # A missing quarter is not empty and cannot be skipped.
+            directories[quarter] = observed
+            days = select_sec_index_days(
+                directories,
+                cutoff=observed_at,
+                scanned_through=scanned_through,
+            ).expected_index_days
+            # Yield immediately so the caller verifies these files before visiting
+            # a later quarter or starting more EDGAR requests.
+            yield from days[emitted:]
+            emitted = len(days)
+            if scanned_through is None and days:
+                return
+
     def queue_periodic_filings(
         self,
         target: USSecDailyTarget,
         *,
         deadline: datetime,
-        expected_index_days: Sequence[date],
         max_filings: int,
+        expected_index_days: Sequence[date] | None = None,
     ) -> tuple[SavedSecIntakeCurrent | None, USSecIntakePlan]:
-        """Scan only known EDGAR index days and checkpoint pending together with the cursor."""
+        """Discover native dates and queue filings; a fixed date sequence permits offline replay."""
         # The day plan belongs to the EDGAR service, not the exchange's trading calendar.
         # Do not treat an unpublished, missing or failed expected index as an empty day.
         checked = self._clock()
         if checked.utcoffset() is None or deadline.utcoffset() is None:
             raise ValueError("SEC intake clocks must be timezone-aware")
-        if any(day >= checked.astimezone(_NY).date() for day in expected_index_days):
+        if expected_index_days is not None and any(
+            day >= checked.astimezone(_NY).date() for day in expected_index_days
+        ):
             raise ValueError("do not start an open EDGAR index day")
         if type(max_filings) is not int or max_filings < 0:
             raise ValueError("SEC intake requires a nonnegative filing limit")
@@ -338,7 +394,17 @@ class USSecDailySource:
                 wait=self._wait,
                 monotonic_clock=self._monotonic,
             )
-            for day in sorted(set(expected_index_days)):
+            index_days = (
+                self._discover_index_days(
+                    transport,
+                    started=checked,
+                    deadline=deadline,
+                    scanned_through=checkpoint.scanned_through,
+                )
+                if expected_index_days is None
+                else iter(sorted(set(expected_index_days)))
+            )
+            for day in index_days:
                 if checkpoint.scanned_through is not None and day <= checkpoint.scanned_through:
                     continue
                 try:
