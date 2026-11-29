@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    _REVENUE_CONCEPTS,
     SecCompanyFactsCapture,
     SecFilingWitness,
     SecPublicFilingObservation,
@@ -14,6 +15,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     _clock,
     _object,
     _pin_companyfacts,
+    _PinnedCompanyFacts,
     _quarter_position,
     _reported_date,
 )
@@ -64,7 +66,7 @@ def select_sec_fiscal_periods(
     if latest is None:
         return None
     filing, index = latest
-    spans = _operating_income_spans(capture, latest, cik=cik, cutoff=asof)
+    spans = _period_spans(capture, latest, cik=cik, cutoff=asof)
     if filing.form == "10-K":
         columns = _fiscal_years(spans, index.report_end)
         annual = _annual_input(capture, latest, columns)
@@ -81,7 +83,7 @@ def select_sec_fiscal_periods(
     )
     if previous is None:
         return None
-    annual_spans = _operating_income_spans(capture, previous, cik=cik, cutoff=asof)
+    annual_spans = _period_spans(capture, previous, cik=cik, cutoff=asof)
     columns = _fiscal_years(annual_spans, previous[1].report_end)
     if columns is None:
         return None
@@ -106,7 +108,7 @@ def _only[T](candidates: set[T]) -> T | None:
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _operating_income_spans(
+def _period_spans(
     capture: SecCompanyFactsCapture,
     evidence: SecPeriodicFiling,
     *,
@@ -129,16 +131,35 @@ def _operating_income_spans(
             or source.received_at < (source.published_at or source.accepted_at)
         ):
             return set()
-        concept = _object(source.gaap.get("OperatingIncomeLoss"), "operating income concept")
-        rows = _object(concept.get("units"), "operating income units").get("USD")
+    except (ValueError, ArithmeticError):
+        return set()
+
+    operating = _concept_spans(source, "OperatingIncomeLoss")
+    if filing.form != "10-K" or any(
+        span.fits_regular_fiscal_year and span.end == index.report_end for span in operating
+    ):
+        return operating
+    # A 10-K can report other complete annual columns without operating income.
+    # Use their dates only; the individual metric readers still admit each amount.
+    duration_concepts = (
+        *[concept.removeprefix("us-gaap:") for concept in _REVENUE_CONCEPTS],
+        "NetCashProvidedByUsedInOperatingActivities",
+    )
+    return operating.union(*(_concept_spans(source, tag) for tag in duration_concepts))
+
+
+def _concept_spans(source: _PinnedCompanyFacts, tag: str) -> set[SecReportedDuration]:
+    try:
+        concept = _object(source.gaap.get(tag), "fiscal period concept")
+        rows = _object(concept.get("units"), "fiscal period units").get("USD")
         if not isinstance(rows, list):
             return set()
         result = set()
         for raw in rows:
-            row = _object(raw, "operating income row")
-            if row.get("accn") != filing.accession:
+            row = _object(raw, "fiscal period row")
+            if row.get("accn") != source.filing.accession:
                 continue
-            if row.get("form") != filing.form or type(row.get("val")) not in (int, Decimal):
+            if row.get("form") != source.filing.form or type(row.get("val")) not in (int, Decimal):
                 return set()
             result.add(
                 SecReportedDuration(

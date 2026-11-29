@@ -79,13 +79,10 @@ def _packet():
     return quarter, annual, rows
 
 
-def _select(filings, rows, *, cutoff=_CUTOFF):
-    body = dumps(
-        {
-            "cik": int(_CIK),
-            "facts": {"us-gaap": {"OperatingIncomeLoss": {"units": {"USD": rows}}}},
-        }
-    ).encode()
+def _select(filings, rows, *, cutoff=_CUTOFF, other_facts=None):
+    facts = {"OperatingIncomeLoss": {"units": {"USD": rows}}}
+    facts.update(other_facts or {})
+    body = dumps({"cik": int(_CIK), "facts": {"us-gaap": facts}}).encode()
     captured = SecCompanyFactsCapture(
         "companyfacts:capture",
         cutoff - timedelta(microseconds=1),
@@ -139,6 +136,70 @@ def test_original_annual_itself_uses_the_adjacent_comparative_not_an_older_third
     assert isinstance(result.periodic, SecFiscalYearInput)
     assert result.periodic.prior_year.end == date(2024, 12, 31)
     assert result.preceding_year is None
+
+
+@pytest.mark.parametrize("invalid_operating_row", [False, True])
+def test_annual_replay_keeps_sales_and_cashflow_without_operating_income(invalid_operating_row):
+    _, annual, rows = _packet()
+    operating = [{**rows[0], "val": None}] if invalid_operating_row else []
+    result = _select(
+        (annual,),
+        operating,
+        other_facts={
+            "Revenues": {"units": {"USD": [{**rows[0], "val": 250}, {**rows[1], "val": 200}]}},
+            "NetCashProvidedByUsedInOperatingActivities": {
+                "units": {"USD": [{**rows[0], "val": 0}, {**rows[1], "val": -5}]},
+            },
+        },
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    by_metric = {row.metric: row for row in observations}
+    assert by_metric["revenue"].current.amount == Decimal(250)
+    assert by_metric["revenue"].prior.amount == Decimal(200)
+    assert by_metric["operating_cash_flow"].current.amount == Decimal(0)
+    assert by_metric["operating_cash_flow"].prior.amount == Decimal(-5)
+    assert by_metric["operating_income"].current == (
+        "invalid_fact" if invalid_operating_row else "no_fact_for_scope"
+    )
+
+
+def test_alternative_annual_columns_do_not_resolve_competing_dates_or_accept_foreign_units():
+    _, annual, rows = _packet()
+    dates = rows[:2]
+    other_start = [{**rows[0], "start": "2025-01-02"}, rows[1]]
+    assert (
+        _select(
+            (annual,),
+            [],
+            other_facts={
+                "Revenues": {"units": {"USD": dates}},
+                "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": other_start}},
+            },
+        )
+        is None
+    )
+    assert _select((annual,), [], other_facts={"Revenues": {"units": {"JPY": dates}}}) is None
+
+
+def test_annual_dates_allow_quarterly_replay_without_inventing_prior_fy_operating_income():
+    quarter, annual, rows = _packet()
+    result = _select(
+        (quarter, annual),
+        rows[2:],
+        other_facts={"Revenues": {"units": {"USD": rows[:2]}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.periodic.reporting_quarter == "Q3"
+    assert (
+        observe_sec_financial_operands(
+            result.periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+        ).ttm_operating_income
+        == "no_fact_for_scope"
+    )
 
 
 def test_later_amendment_of_older_quarter_never_becomes_the_latest_period():
