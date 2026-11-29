@@ -5,9 +5,15 @@ from datetime import UTC, date, datetime
 from unittest.mock import Mock
 
 import pytest
+import requests
 
 import baibai_engine.data_collection.providers.jquants.flows as jquants_flows
 import baibai_engine.data_collection.providers.jquants.indices as jquants_indices
+from baibai_engine.data_collection.acquisition.refresh import (
+    SourceRefreshFailure,
+    SourceRefreshSuccess,
+    refresh_sources,
+)
 from baibai_engine.data_collection.catalog import require_source
 from baibai_engine.data_collection.receipts.native_sources import store as db
 from baibai_engine.data_collection.receipts.native_sources.records import (
@@ -20,6 +26,9 @@ from baibai_engine.machine_analysis.observations.economic_indicators.definitions
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.reader import (
     build_store_observation_reader,
+)
+from baibai_engine.machine_analysis.observations.economic_indicators.service import (
+    IndicatorsService,
 )
 
 PERIOD = date(2024, 8, 23)
@@ -146,6 +155,36 @@ def test_index_reader_uses_only_native_close_and_empty_response_hides_old_payloa
         )
         connection.commit()
         assert reader("jp.topix", FIRST, FIRST) == ()
+
+
+def test_native_sdk_duplicate_data_cannot_withdraw_confirmed_topix(tmp_path, monkeypatch):
+    path = tmp_path / "indicators.sqlite"
+    responses = []
+    for content in (
+        b'{"data":[{"Date":"2024-08-29","C":2000}]}',
+        b'{"data":[{"Date":"2024-08-29","C":2100}],"data":[]}',
+        b'{"data":[]}',
+    ):
+        response = requests.Response()
+        response.status_code = 200
+        response._content = content
+        response._content_consumed = True
+        responses.append(response)
+    client = Mock(JQUANTS_API_BASE="https://example.invalid/v2")
+    client._get.side_effect = responses
+    monkeypatch.setattr(jquants_indices, "_read_api_key", lambda: "synthetic-key")
+    monkeypatch.setattr(jquants_indices, "jquants_read_client", lambda *args, **kwargs: client)
+    service = IndicatorsService(path)
+
+    def refresh():
+        return refresh_sources(["jquants-indices-topix"], db_path=path, start=FIRST, end=FIRST)[0]
+
+    assert isinstance(refresh(), SourceRefreshSuccess)
+    assert isinstance(refresh(), SourceRefreshFailure)
+    preserved = service.get_range("jp.topix", start=FIRST, end=FIRST)
+    assert [row.value for row in preserved.observations] == [2000.0]
+    assert isinstance(refresh(), SourceRefreshSuccess)
+    assert service.get_range("jp.topix", start=FIRST, end=FIRST).observations == ()
 
 
 @pytest.mark.parametrize(
