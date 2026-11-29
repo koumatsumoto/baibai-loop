@@ -102,8 +102,14 @@ class USSecSourceConfig(BaseModel):
         return value
 
 
+@dataclass(slots=True)
+class _SecAccess:
+    next_start: float
+    paused: bool = False
+
+
 class _WindowTransport(BaseTransport):
-    """Avoid starting requests or retrying a rejection near a workflow/close deadline."""
+    """Share provider pacing and rejection across one US job's different deadlines."""
 
     def __init__(
         self,
@@ -113,19 +119,19 @@ class _WindowTransport(BaseTransport):
         clock: Callable[[], datetime],
         wait: Callable[[float], None],
         monotonic_clock: Callable[[], float],
+        access: _SecAccess,
     ) -> None:
         self._transport = transport
         self._deadline = deadline
         self._clock = clock
         self._wait = wait
         self._monotonic = monotonic_clock
-        self._next = self._monotonic()
-        self._paused = False
+        self._access = access
 
     def handle_request(self, request: Request) -> Response:
-        delay = max(0.0, self._next - self._monotonic())
+        delay = max(0.0, self._access.next_start - self._monotonic())
         if (
-            self._paused
+            self._access.paused
             or self._clock() + timedelta(seconds=delay) + _RESPONSE_MARGIN >= self._deadline
         ):
             raise AcquisitionDeadlineExceeded("SEC request cutoff reached")
@@ -133,10 +139,10 @@ class _WindowTransport(BaseTransport):
             self._wait(delay)
         if self._clock() + _RESPONSE_MARGIN >= self._deadline:
             raise AcquisitionDeadlineExceeded("SEC request window closed while pacing")
-        self._next = self._monotonic() + _INTERVAL
+        self._access.next_start = self._monotonic() + _INTERVAL
         response = self._transport.handle_request(request)
         if response.status_code in (403, 429):
-            self._paused = True
+            self._access.paused = True
         return response
 
 
@@ -374,7 +380,7 @@ def _annual_bridge(
 
 
 class USSecDailySource:
-    """Concrete configured preclose producer; the model reader never uses this transport."""
+    """One configured US job's SEC producer; the model reader never uses its transport."""
 
     def __init__(
         self,
@@ -392,6 +398,7 @@ class USSecDailySource:
         self._clock = clock
         self._wait = wait
         self._monotonic = monotonic_clock
+        self._access = _SecAccess(monotonic_clock())
 
     def store_within(self, deadline: datetime) -> SecOriginalStore:
         """Use the same bounded, one-attempt original store for this optional US stage."""
@@ -437,6 +444,7 @@ class USSecDailySource:
             clock=self._clock,
             wait=self._wait,
             monotonic_clock=self._monotonic,
+            access=self._access,
         )
         if prior is not None:
             directory = read_saved_sec_directory(store, prior.directory)
@@ -940,6 +948,7 @@ class USSecDailySource:
                 clock=self._clock,
                 wait=self._wait,
                 monotonic_clock=self._monotonic,
+                access=self._access,
             )
             index_days = (
                 self._discover_index_days(

@@ -35,6 +35,7 @@ def _source(
     target,
     *,
     denied=None,
+    denied_status=429,
     missing_day=None,
     include_capture_log=False,
     catalogs=None,
@@ -54,7 +55,7 @@ def _source(
         assert "authorization" not in request.headers
         assert "apca-api-key-id" not in request.headers
         if url == denied:
-            return _whole(request, {}, status=429)
+            return _whole(request, {}, status=denied_status)
         path = urlsplit(url).path
         if path.endswith("company_tickers_exchange.json"):
             return _whole(
@@ -182,16 +183,46 @@ def test_annual_amendment_index_metadata_is_pending_not_qualified_or_acquired(ta
     assert not saved.checkpoint.issuers
 
 
-def test_preclose_429_pauses_requests_and_reports_partial_without_erasing_service_state(target):
+@pytest.mark.parametrize("denied_status", [403, 429])
+def test_identity_rejection_blocks_further_provider_starts_even_in_the_filing_stage(
+    target, denied_status
+):
     store = _Store()
     denied = SecEdgarQuery("submissions", sec_fixture._CIK).url
-    source, starts = _source(store, target, denied=denied)
+    source, starts = _source(store, target, denied=denied, denied_status=denied_status)
     assert source.capture_identity(target, deadline=target.price_close_at) == "partial"
     assert len(starts) == 2
     saved = read_sec_intake_current(store)
     assert not saved.checkpoint.identity.submissions
+
+    first, _ = _days(target)
+    observed, plan = source.queue_periodic_filings(
+        target, deadline=target.price_close_at, expected_index_days=[first], max_filings=1
+    )
+    assert observed == saved
+    assert not plan.requested
     assert source.capture_identity(target, deadline=target.price_close_at) == "partial"
-    assert len(starts) == 3
+    assert len(starts) == 2
+
+    # A separate invocation can recover; the stored proven directory is not erased.
+    retry, retry_starts = _source(store, target)
+    assert retry.capture_identity(target, deadline=target.price_close_at) == "updated"
+    assert retry_starts == [denied]
+
+
+def test_successful_identity_and_filings_share_one_sec_pacer_across_hosts(target):
+    store = _Store()
+    times = []
+    source, starts = _source(store, target, request_times=times)
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    first, _ = _days(target)
+    _, plan = source.queue_periodic_filings(
+        target, deadline=target.price_close_at, expected_index_days=[first], max_filings=1
+    )
+    assert plan.scanned_through == first
+    assert urlsplit(starts[-2]).hostname == "data.sec.gov"
+    assert urlsplit(starts[-1]).hostname == "www.sec.gov"
+    assert times[-1] - times[-2] == timedelta(seconds=0.25)
 
 
 def test_cursor_cannot_be_published_after_deadline_even_if_the_original_arrived(
