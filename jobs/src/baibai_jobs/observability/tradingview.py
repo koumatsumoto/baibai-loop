@@ -110,7 +110,7 @@ def failure_line(exc: BaseException) -> str:
         if retry_at is not None:
             line += f"; retry_not_before_utc={retry_at}"
     if isinstance(detail, observations_owner.ProviderPayloadError):
-        line += f"; validation_reason={detail.reason}; validation_field={detail.field or '-'}"
+        line += f"; validation_reason={detail.reason}"
     if category == "internal":
         # Identify the selected SDK leaf without its message, data or traceback.
         line += f"; exception_type={type(detail).__name__}"
