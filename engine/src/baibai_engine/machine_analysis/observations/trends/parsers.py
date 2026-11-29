@@ -24,6 +24,7 @@ INDUSTRIES = {
     "情報サービス業": "jp-information-services",
 }
 _NUMBER = r"[0-9][0-9,]*(?:\.[0-9]+)?"
+_SHARE_NUMBER = r"[0-9]+(?:\.[0-9]+)?"
 # A currency suffix alone is not zero. Commas must be complete thousands groups;
 # keep this rule local to money so the BOJ percentage parser retains its revision.
 _MONEY_NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
@@ -236,14 +237,14 @@ def extract_tsr_performance(document: DocumentText, *, created_at: datetime) -> 
             (
                 (
                     r"売上高(?P<threshold>[\d,]+)億円(?P<bound>超|以上)の大手は[\d,]+社"
-                    r"[^。]{0,160}?シェアは売上高の(?P<share>[\d.]+)%"
+                    rf"[^。]{{0,160}}?シェアは売上高の(?P<share>{_SHARE_NUMBER})%"
                 ),
                 "revenue",
             ),
             (
                 (
                     r"売上高も、(?P<threshold>[\d,]+)人(?P<bound>以上)の企業が全体の"
-                    r"(?P<share>[\d.]+)%"
+                    rf"(?P<share>{_SHARE_NUMBER})%"
                 ),
                 "employees",
             ),
