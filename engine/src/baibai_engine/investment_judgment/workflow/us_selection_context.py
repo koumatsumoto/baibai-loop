@@ -31,7 +31,7 @@ def read_us_discovery_context(
     page: int,
     question: str | None = None,
 ) -> dict[str, Any]:
-    if question not in (None, "earning_power", "operating_recovery"):
+    if question not in (None, "earning_power", "operating_recovery", "input_gap", "universe"):
         raise ValueError("unsupported US discovery question")
     cutoff_day = known_at.astimezone(_NY).date()
     as_of = as_of or cutoff_day
@@ -41,7 +41,9 @@ def read_us_discovery_context(
         raise ValueError("pin --screening-selection-id for a later page or explicit generation")
     base = {
         "market": "US",
-        "purpose": "technical_discovery_only",
+        "purpose": "screening_input_inspection"
+        if question in ("input_gap", "universe")
+        else "technical_discovery_only",
         "research_as_of": as_of.isoformat(),
         "input_known_at": known_at.isoformat(),
     }
@@ -66,10 +68,28 @@ def _read_page(
     connection: Connection, saved: SavedUSTechnicalSelection, page: int, question: str | None
 ) -> dict[str, Any]:
     multi = saved.result.includes_financial_screening
-    if question is not None and not multi:
+    inspection = question in ("input_gap", "universe")
+    if question is not None and not inspection and not multi:
         raise ValueError("the saved US selection contains no financial screening")
     admitted = (row for row in saved.result.rows if row.admits_research)
-    if question is None:
+    if question == "universe":
+        matched = saved.result.rows
+    elif question == "input_gap":
+        # An ordinary negative is not missing data. A technical-only publication
+        # never promised any financial inputs; do not turn that into a per-stock gap.
+        matched = tuple(
+            row
+            for row in saved.result.rows
+            if row.technical_state == "unavailable"
+            or (
+                row.financial is not None
+                and (
+                    row.financial.growth.state == "input_unresolved"
+                    or row.financial.recovery_input_gap is not None
+                )
+            )
+        )
+    elif question is None:
         matched = tuple(admitted)
     elif question == "earning_power":
         matched = tuple(
@@ -91,6 +111,32 @@ def _read_page(
     if page and start >= len(matched):
         raise ValueError("US discovery page exceeds the saved selection")
     rows = matched[start : start + _PAGE_SIZE]
+    fixed_page = {
+        "generation_id": saved.generation_id,
+        "screening_selection_id": saved.selection_id,
+        "selection_sha256": saved.sha256,
+        "published_at": saved.published_at.isoformat(),
+        "price_session": saved.price_session,
+        "model_evaluated_at": saved.evaluated_at,
+        "universe_count": len(saved.result.rows),
+        "page": page,
+        "next_page": page + 1 if start + len(rows) < len(matched) else None,
+    }
+    if inspection:
+        # A view over the saved index, not a new selection. In particular, it
+        # must not lend a non-admitted stock the provenance of a formal candidate.
+        return {
+            **fixed_page,
+            "status": "ready",
+            "purpose": "screening_input_inspection",
+            "discovery_question": question,
+            "financial_screening_included": multi,
+            "subject_count": len(matched),
+            "subjects": [
+                {**row.model_dump(mode="json"), "admits_research": row.admits_research}
+                for row in rows
+            ],
+        }
     evidence = (
         read_research_model_inputs_from_connection(
             connection,
@@ -163,13 +209,7 @@ def _read_page(
             if multi
             else {}
         ),
-        "generation_id": saved.generation_id,
-        "screening_selection_id": saved.selection_id,
-        "selection_sha256": saved.sha256,
-        "published_at": saved.published_at.isoformat(),
-        "price_session": saved.price_session,
-        "model_evaluated_at": saved.evaluated_at,
-        "universe_count": len(saved.result.rows),
+        **fixed_page,
         "matched_count": len(matched),
         ("technical_not_matched_count" if multi else "not_matched_count"): sum(
             r.technical_state == "not_matched" for r in saved.result.rows
@@ -179,8 +219,6 @@ def _read_page(
         ),
         "price_ready_count": sum(r.price_ready for r in saved.result.rows),
         "missing_current_count": sum(r.missing_current for r in saved.result.rows),
-        "page": page,
-        "next_page": page + 1 if start + len(rows) < len(matched) else None,
         "candidates": candidates,
     }
 
