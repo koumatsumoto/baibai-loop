@@ -4,14 +4,20 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, WithJsonSchema
+from pydantic import BaseModel, PlainSerializer, WithJsonSchema
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_web.readmodel.perspective_vocabulary import PerspectiveAssessment, PerspectiveModel
 
+# The generated schema describes a fixed decimal string. Keep the Decimal and all
+# its precision internally; only normalize the JSON notation of quoted prices.
+_QuotedUSPrice = Annotated[
+    Decimal, PlainSerializer(lambda amount: format(amount, "f"), when_used="json")
+]
+
 
 class USProposalComparisonPriceView(BaseModel):
-    price_usd: Decimal
+    price_usd: _QuotedUSPrice
     origin: Literal[
         "listing_exchange", "alpaca_sip_nasdaq_official_close", "alpaca_sip_daily_close"
     ]
@@ -22,9 +28,9 @@ class USProposalIexBandView(BaseModel):
     first_session_et: date
     last_session_et: date
     observations: int
-    low_usd: Decimal
-    high_usd: Decimal
-    last_usd: Decimal
+    low_usd: _QuotedUSPrice
+    high_usd: _QuotedUSPrice
+    last_usd: _QuotedUSPrice
 
 
 # Decimal JSON can use exponents for small exact values. Describe that output
