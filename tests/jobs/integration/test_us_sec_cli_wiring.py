@@ -1,5 +1,3 @@
-error: patch failed: tests/jobs/integration/test_us_sec_cli_wiring.py:280
-error: tests/jobs/integration/test_us_sec_cli_wiring.py: patch does not apply
 """Keep opt-in SEC acquisition in the US entry point and its own bounded window."""
 
 from __future__ import annotations
@@ -282,7 +280,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     if injected is not None:
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         if injected == "optional_read_error":
-            # Reuse the prior preclose roster without rereading or rewriting SIP or Split.
+            # Reuse the prior preclose roster without another bar request or saved-input write.
             injected = None
             retry = _MON_ORIGIN + timedelta(minutes=16)
             before = store.put_keys.copy()
