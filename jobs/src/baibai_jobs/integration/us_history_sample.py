@@ -36,6 +36,7 @@ from baibai_engine.storage.objects.r2 import (
     LakeCASConflict,
     LakePublishError,
     ObjectStore,
+    R2Error,
     R2OperationStopped,
 )
 from baibai_jobs.integration.us_daily_handoff import alpaca_paper_credentials_from_env
@@ -151,7 +152,7 @@ def run_history_sample(
 ) -> tuple[int, dict[str, object]]:
     """Save only a complete sample response, not a claim of complete session coverage."""
     if now.utcoffset() is None or not 2016 <= year < now.astimezone(_NY).year:
-        raise ValueError("annual SIP sample requires a closed New York calendar year from 2016 onward")
+        raise ValueError("annual SIP sample requires a closed New York year since 2016")
     query = DailyBarsQuery(
         SYMBOLS,
         date(year, 1, 1),
@@ -203,7 +204,9 @@ def run_history_sample(
         if winner is None:
             raise
         return report("already_saved", winner)
-    except LakePublishError:
+    except LakePublishError as error:
+        if isinstance(error, R2Error) and error.http_status in {401, 403, 429}:
+            raise
         # A committed PUT can lose its response. Verify the exact file, never re-PUT.
         if _read_year(store, key) != payload:
             raise

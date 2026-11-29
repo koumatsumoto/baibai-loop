@@ -12,7 +12,7 @@ from tests.helpers.r2_store import CheckedMemoryR2Store
 
 import baibai_jobs.integration.us_history_sample as job
 from baibai_engine.data_collection.providers.alpaca import BarsResponse
-from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
+from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, R2Error
 
 _YEAR = 2025
 _NOW = datetime(2026, 11, 1, tzinfo=UTC)
@@ -258,3 +258,18 @@ def test_one_create_then_verified_readback_whether_raced_or_ack_lost(lost_ack):
     assert store.put_keys == [_KEY]
     if not lost_ack:
         assert result["sha256"] == saved["sha256"]
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_explicit_r2_rejection_does_not_read_back_or_retry(status):
+    class Store(CheckedMemoryR2Store):
+        def put_file(self, key, path, **options):
+            self.put_keys.append(key)
+            raise R2Error("explicit rejection", http_status=status)
+
+    store = Store()
+    with pytest.raises(R2Error, match="explicit rejection"):
+        _run(store, [_wire(_one_each())])
+    assert store.get_keys == [_KEY]
+    assert store.put_keys == [_KEY]
+    assert not store.values

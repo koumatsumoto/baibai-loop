@@ -32,10 +32,7 @@ def test_annual_collection_is_explicit_and_cannot_start_daily(workflow, history)
     assert inputs["feed"]["options"] == ["iex", "sip", "assets", "sip-history"]
     assert inputs["history_year"]["type"] == "string"
     assert "default" not in inputs["history_year"]
-    assert (
-        "format('Alpaca SIP annual history {0}', inputs.history_year)"
-        in workflow["run-name"]
-    )
+    assert "format('Alpaca SIP annual history {0}', inputs.history_year)" in workflow["run-name"]
 
     assert history["if"] == (
         "${{ github.event_name == 'workflow_dispatch' && github.repository == "
@@ -58,10 +55,7 @@ def test_annual_collection_is_explicit_and_cannot_start_daily(workflow, history)
         assert f"inputs.feed == '{feed}'" in existing["if"]
         assert "R2_" not in str(existing)
         if feed != "assets":
-            assert (
-                existing["steps"][-1]["env"]["EXPECTED_NY_DATE"]
-                == "${{ inputs.expected_date }}"
-            )
+            assert existing["steps"][-1]["env"]["EXPECTED_NY_DATE"] == "${{ inputs.expected_date }}"
 
 
 def test_only_final_step_has_credentials_and_never_uploads(history):
@@ -91,9 +85,7 @@ def test_only_final_step_has_credentials_and_never_uploads(history):
     ("year", "expected_status"),
     [("2025", 0), ("", 2), ("25", 2), ("２０２５", 2), ("2025$(printf unsafe)", 2)],
 )
-def test_preflight_rejects_invalid_year_before_any_authentication(
-    history, year, expected_status
-):
+def test_preflight_rejects_invalid_year_before_any_authentication(history, year, expected_status):
     result = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", history["steps"][0]["run"]],
         env={"HISTORY_YEAR": year},
