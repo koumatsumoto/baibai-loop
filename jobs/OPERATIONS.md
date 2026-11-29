@@ -10,7 +10,7 @@ repository rootのBashで、依頼された対象だけを操作する。[archit
 | 公開済みの内容を読む | [固定release](#fixed-release-read)。release IDとmanifest SHAを固定する。 |
 | 反映が一部だけ成功した | [machine公開の結果不明](#machine公開の結果不明)／[seal・次input](#machine公開後の失敗再開)／[経済単独の再開](#経済単独公開と失敗再開)。日次を丸ごと再送しない。 |
 | 日本株の新規提案を本番データで検証する | [本番データで新規の売買提案を受け入れる](#production-proposal-acceptance)。日次成功・保存済み提案の表示とは別。 |
-| 米国株の日足・銘柄マスターの進み具合を見る | [米国株の日次入力](#米国株の日次入力)。Alpacaの接続だけを確認する場合は[手動診断](../.github/workflows/us-iex-acceptance.yml)（IEX/SIPサンプル・Assets）。日次と異なり保存しない。 |
+| 米国株の日足・銘柄マスターの進み具合を見る | [米国株の日次入力](#米国株の日次入力)。Alpacaの接続だけを確認する場合は[手動診断](../.github/workflows/us-iex-acceptance.yml)（IEX/SIP価格サンプル・Assets）は保存しない。年別の日足取得は[別の手動経路](#us-sip-history)。 |
 | 提案・台帳を保存する | [application DBの更新](#application-db-を反映する)。[ローカルcheckpointの確認](#inspect-local-application-db)とは異なる。 |
 | Webだけを更新する | [表示の生成・原本との照合・配備](#web-serving)。表示失敗でcoreを巻き戻さない。 |
 
@@ -96,6 +96,20 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 米国株のSEC財務準備は同じジョブで行う。SECへの `User-Agent` にコードで定めたプロジェクトの運用連絡先を添える。Actions Secretsや環境変数への登録は不要。Alpacaの成功を財務準備済みとはみなさず、`sec_identity` / `sec_filings` / `sec_prepared` を別に確認する。
 
 日本株のモデル統合は米国側の完了を待たない。評価時点までに確認できた新しい適格な米国テクニカル入力を `Runs` に採用し、なければ有効な前回分を保持する（採用・維持・なしは `published` / `retained` / `absent`）。`us-market` の成功は任意の `split_technical` の成功を要求しない。共通統合のDiscord通知では、米国株選抜の `Runs` 更新状態を別の行に示す。`[OK]` でも `retained`・`absent` の場合があり、逆に `absent` だけでは米国株の取得ジョブ失敗を意味しない。モデル統合の結果 `screening_publications` で、実際に公開された同じ `Runs` の日米それぞれの Generation・Selection・基準日・評価時刻・発行時刻を照合できる。未採用は `null`、保持時は元の米国株の時刻を示す。基準日は当日終値の確認ではない。テクニカルは `split_technical` と `Runs` の採用結果を別々に読み、提案・Web公開の証拠にはしない。日足の用途は[価格basis](../docs/reference/model-observations.md#daily-price-bases)。
+
+<a id="us-sip-history"></a>
+### 米国株の年別SIP資料を取得する
+
+通常の日次・日足の1日補完とは別の手動作業。Alpacaの分割調整済みSIP日足を、固定の7銘柄（SPY・RSP・SOXX・XLF・XLI・NVDA・KO）について、完了したNY暦年を一つ指定して取得する。過去の上場銘柄集合を再現するものではなく、日次正本・L2選抜・提案・Webは更新しない。
+
+```bash
+gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+  -f feed=sip-history -f history_year=2025
+```
+
+年は省略しない。既存の実行名 `Alpaca SIP annual history <YYYY>` を確認して重ねて起動せず、2025年を確認してから2024年・2023年へ進む。
+
+私有R2の年別資料を新規保存して読戻した `saved`、または既存資料を取得し直さず読戻した `already_saved` が完了。ログの銘柄別件数・最初と最後の観測日・SHA-256を確認し、全立会の価格が揃ったとはみなさない。失敗や照合結果不明時は、同じ年の状態を確かめるまで次年へ進めない。価格データはGit・Actionsのログやartifactに出さない。
 
 <a id="fixed-release-read"></a>
 ## 固定releaseを読む
