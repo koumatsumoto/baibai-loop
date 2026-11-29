@@ -19,6 +19,7 @@ from baibai_engine.machine_analysis.screening.policies.technical_financial impor
 )
 from baibai_engine.machine_analysis.screening.policies.two_views import ViewSelection
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+    RecoveryInputGap,
     USFinancialDiscovery,
     USOperatingRecovery,
 )
@@ -50,6 +51,9 @@ class USFinancialSelection(BaseModel):
     growth: GrowthDiscovery
     operating_recovery: USOperatingRecovery | None
     common_stock: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    recovery_input_gap: RecoveryInputGap | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def admits_research(self) -> bool:

@@ -118,6 +118,7 @@ def test_growth_hypotheses_match_jp_without_any_technical_or_price_data(
     assert result.growth.matched_paths == paths
     assert result.admits_research is bool(paths)
     assert result.operating_recovery is None
+    assert result.recovery_input_gap is None
 
 
 def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_issuer_cap():
@@ -128,6 +129,7 @@ def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_
     assert result.growth.state == "not_selected"
     assert result.operating_recovery == USOperatingRecovery(Decimal("0.02"), Decimal("0.15"))
     assert result.admits_research
+    assert result.recovery_input_gap is None
     for wrong in (
         None,
         replace(original, price_session=_SESSION - timedelta(days=1)),
@@ -137,6 +139,7 @@ def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_
     ):
         result = evaluate_us_financial_discovery("GOOG", **{**values, "capitalization": wrong})
         assert result.operating_recovery is None
+        assert result.recovery_input_gap == "issuer_capitalization_unverified"
         assert not result.admits_research
 
 
@@ -148,8 +151,11 @@ def test_older_price_does_not_gain_a_quarter_published_after_that_session():
         price_session=session,
         capitalization=replace(values["capitalization"], price_session=session),
     )
-    result = evaluate_us_financial_discovery("GOOG", **values)
-    assert result.operating_recovery is None
+    values["equity"] = replace(values["equity"], amount_usd=Decimal(-1))
+    for cap in (values["capitalization"], None):
+        result = evaluate_us_financial_discovery("GOOG", **{**values, "capitalization": cap})
+        assert result.operating_recovery is None
+        assert result.recovery_input_gap is None
 
 
 @pytest.mark.parametrize("bad_equity", [None, {"accession": "different"}, {"period_end": _SESSION}])

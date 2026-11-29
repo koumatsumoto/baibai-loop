@@ -247,6 +247,17 @@ def test_finite_stable_pages_and_empty_result_are_not_proposals(mixed, capsys, t
         assert page["price_ready_count"] == 25
     assert last["candidates"][0]["primary_mic"] == "ARCX"
     assert last["purpose"] == "technical_discovery_only"
+    # Inspecting the universe pages the same frozen scope, without mistaking
+    # a financial model that this generation never planned for missing data.
+    assert _run(path, *opts, "--discovery-question", "universe", "--screening-page", "1") == 0
+    inspected = json.loads(capsys.readouterr().out)
+    assert inspected["selection_sha256"] == first["selection_sha256"]
+    assert inspected["subject_count"] == 25
+    assert inspected["next_page"] is None
+    assert not inspected["financial_screening_included"]
+    assert [r["instrument_id"] for r in inspected["subjects"]] == [rows[-1].instrument_id]
+    assert _run(path, *opts, "--discovery-question", "input_gap") == 0
+    assert json.loads(capsys.readouterr().out)["subjects"] == []
     empty_gen = "us-no-matches"
     missing = rows[0].model_copy(
         update={"technical_state": "unavailable", "price_ready": False, "missing_current": True}
@@ -317,3 +328,42 @@ def test_zero_candidates_separates_negative_from_unknown_with_current_price(
     assert (obj["universe_count"], obj["matched_count"], obj["missing_current_count"]) == (1, 0, 0)
     assert (obj["not_matched_count"], obj["unavailable_count"]) == (not_matched, unavailable)
     assert obj["price_ready_count"] == 1
+    assert (
+        _run(
+            db,
+            "--market",
+            "US",
+            "--screening-selection-id",
+            us_technical_publication_id(gen),
+            "--discovery-question",
+            "input_gap",
+        )
+        == 0
+    )
+    gaps = json.loads(capsys.readouterr().out)
+    assert gaps["subject_count"] == unavailable
+    assert [r["instrument_id"] for r in gaps["subjects"]] == (
+        [target.instrument_id] if unavailable else []
+    )
+
+
+def test_input_review_reads_missing_price_rows_but_does_not_offer_them_as_candidates(mixed, capsys):
+    db, replay = mixed
+    capsys.readouterr()
+    assert _run(db, "--market", "US", "--discovery-question", "input_gap") == 0
+    gaps = json.loads(capsys.readouterr().out)
+    assert gaps["discovery_question"] == "input_gap"
+    assert gaps["purpose"] == "screening_input_inspection"
+    assert gaps["subject_count"] == 2
+    assert not gaps["financial_screening_included"]
+    assert "candidates" not in gaps
+    assert [row["instrument_id"] for row in gaps["subjects"]] == [
+        member.target.instrument_id for member in replay.rows if member.missing_current
+    ]
+    assert all(row["missing_current"] and not row["admits_research"] for row in gaps["subjects"])
+    assert _run(db, "--market", "US", "--discovery-question", "universe") == 0
+    universe = json.loads(capsys.readouterr().out)
+    assert universe["subject_count"] == len(replay.rows)
+    assert universe["selection_sha256"] == gaps["selection_sha256"]
+    assert sum(r["admits_research"] for r in universe["subjects"]) == 1
+    assert not (db.parent / "no-app.sqlite").exists()

@@ -9,12 +9,19 @@ from uuid import UUID
 
 import pytest
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
+from tests.jobs.integration.test_us_technical_input import _DAYS
 
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
+    require_saved_us_candidate,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
-from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
+from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
+from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
+    TechnicalDiscovery,
+    evaluate_us_technical_strategy,
+)
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USQuarterEndEquity,
 )
@@ -29,11 +36,12 @@ from baibai_jobs.integration.us_technical_input import (
     ReadyUSSplit,
     USDiscoveryRow,
     USTechnicalInput,
+    _technical_model,
 )
 from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 
-def _financial_input(*, future=False):
+def _financial_input(*, future=False, income=(30, 10)):
     sample = sec_fixture._master()
     listing = replace(
         sample,
@@ -51,9 +59,7 @@ def _financial_input(*, future=False):
     concepts = data["facts"]["us-gaap"]
     sales = concepts["Revenues"]["units"]["USD"]
     concepts["OperatingIncomeLoss"] = {
-        "units": {
-            "USD": [{**point, "val": val} for point, val in zip(sales, (30, 10), strict=True)]
-        }
+        "units": {"USD": [{**point, "val": val} for point, val in zip(sales, income, strict=True)]}
     }
     raw = dumps(data).encode()
     filing = replace(
@@ -271,3 +277,115 @@ def test_ordinary_discovery_excludes_only_verified_non_common_while_keeping_tech
         assert [
             entry["instrument_id"] for entry in _read(path, question=question)["candidates"]
         ] == expected
+
+
+def _with_flat_price(ready, target):
+    days = _DAYS[-21:]
+    assert days[-1] == ready.technical.price_session
+    civil = (days[0] + timedelta(days=n) for n in range((days[-1] - days[0]).days + 1))
+    model = _technical_model(
+        target.listing_key,
+        target.instrument_id,
+        [PriceBar(day, 100, None) for day in days],
+        price_calendar({day: day in days for day in civil}, as_of=days[-1]),
+        0,
+        starter=True,
+    )
+    decision = evaluate_us_technical_strategy(
+        target.instrument_id, model=model, price_session=days[-1]
+    )
+    assert decision.state == "not_matched"
+    rows = tuple(
+        replace(r, technical=decision, missing_current=False) if r.target == target else r
+        for r in ready.technical.rows
+    )
+    return replace(ready, technical=replace(ready.technical, models=(model,), rows=rows))
+
+
+def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitting_it(tmp_path):
+    ready = _financial_input()
+    # The second class has a price and a negative technical result, but its
+    # own SEC stock class was never confirmed; the first class cannot lend it proof.
+    fixed = _with_flat_price(ready, ready.technical.rows[1].target)
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, fixed) == "published"
+    before = sha256(path.read_bytes()).digest()
+
+    gaps = _read(path, question="input_gap")
+    assert gaps["purpose"] == "screening_input_inspection"
+    assert gaps["financial_screening_included"]
+    assert gaps["subject_count"] == gaps["universe_count"] == 2
+    assert "candidates" not in gaps
+    has_gap, not_admitted = gaps["subjects"]
+    assert has_gap["admits_research"]
+    assert not has_gap["price_ready"]
+    assert not_admitted["price_ready"]
+    assert not not_admitted["admits_research"]
+    assert not_admitted["technical_state"] == "not_matched"
+    assert not_admitted["financial"]["growth"]["missing"] == ["common_stock_unverified"]
+    normal = _read(path)
+    assert [row["symbol"] for row in normal["candidates"]] == [has_gap["symbol"]]
+    for key in ("generation_id", "screening_selection_id", "selection_sha256"):
+        assert gaps[key] == normal[key]
+    with pytest.raises(ValueError, match="does not describe the selected"):
+        require_saved_us_candidate(
+            path,
+            generation_id=gaps["generation_id"],
+            selection_id=gaps["screening_selection_id"],
+            selection_sha256=gaps["selection_sha256"],
+            session=fixed.technical.price_session,
+            known_at=datetime.now(UTC),
+            listing=(not_admitted["primary_mic"], not_admitted["symbol"]),
+            instrument_id=not_admitted["instrument_id"],
+            issuer_cik=sec_fixture._CIK,
+        )
+    assert sha256(path.read_bytes()).digest() == before
+
+
+@pytest.mark.parametrize(
+    ("common_stock", "income", "with_price", "gap"),
+    [
+        (True, (-5, -30), True, True),
+        (True, (-30, -5), True, False),
+        (False, (-5, -30), True, False),
+        (False, (-5, -30), False, False),
+    ],
+    ids=["loss-narrows", "loss-widens", "non-common-class", "non-common-missing-quote"],
+)
+def test_input_review_distinguishes_unpriced_recovery_from_a_known_negative(
+    tmp_path, common_stock, income, with_price, gap
+):
+    # No issuer cap, negative equity, no technical candidate.
+    # Only the common stock whose observed loss narrows and margin grows warrants follow-up.
+    ready = _financial_input(income=income)
+    target = ready.technical.rows[0].target
+    operand = ready.financial.operands_by_instrument[target.instrument_id]
+    operand = replace(
+        operand, common_stock=common_stock, equity=replace(operand.equity, amount_usd=Decimal(-1))
+    )
+    ready = replace(
+        ready,
+        financial=replace(ready.financial, operands_by_instrument={target.instrument_id: operand}),
+    )
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, _with_flat_price(ready, target) if with_price else ready) == "published"
+    row = next(
+        r
+        for r in _read(path, question="universe")["subjects"]
+        if r["instrument_id"] == target.instrument_id
+    )
+    assert row["price_ready"] is with_price
+    assert row["technical_state"] == ("not_matched" if with_price else "unavailable")
+    assert row["financial"]["growth"] == {
+        "state": "not_selected",
+        "matched_paths": [],
+        "missing": [],
+    }
+    assert row["financial"]["operating_recovery"] is None
+    assert row["financial"].get("recovery_input_gap") == (
+        "issuer_capitalization_unverified" if gap else None
+    )
+    assert not row["admits_research"]
+    assert (row in _read(path, question="input_gap")["subjects"]) is (gap or not with_price)
+    assert _read(path, question="operating_recovery")["candidates"] == []
+    assert _read(path)["candidates"] == []

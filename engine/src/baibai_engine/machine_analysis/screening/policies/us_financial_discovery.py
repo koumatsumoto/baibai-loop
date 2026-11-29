@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 from decimal import Context, Decimal, localcontext
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from baibai_engine.machine_analysis.models.company_financials.reported_comparisons import (
@@ -24,6 +25,8 @@ from baibai_engine.machine_analysis.screening.policies.financial_growth import (
 
 _OBSERVATION_PRECISION = Context(prec=34)
 _NY = ZoneInfo("America/New_York")
+
+type RecoveryInputGap = Literal["issuer_capitalization_unverified"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +69,7 @@ class USOperatingRecovery:
 class USFinancialDiscovery:
     growth: GrowthDiscovery
     operating_recovery: USOperatingRecovery | None = None
+    recovery_input_gap: RecoveryInputGap | None = None
 
     @property
     def admits_research(self) -> bool:
@@ -166,18 +170,33 @@ def evaluate_us_financial_discovery(
     )
     # Like JP's economic path, observed improvement can be independently relevant
     # even when the positive-net-assets Growth route is not met.
-    recovery = (
-        _recovery(operating_change, margin_change, capitalization.amount_usd)
-        if capitalization is not None
-        and (capitalization.issuer_cik, capitalization.price_session)
-        == (issuer.issuer_cik, price_session)
-        and sales is not None
-        and operating is not None
-        and _reported_by(sales.current, price_session)
-        and _reported_by(operating.current, price_session)
-        else None
+    if (
+        operating_change is None
+        or operating_change <= 0
+        or margin_change is None
+        or margin_change <= 0
+        or sales is None
+        or operating is None
+        or not _reported_by(sales.current, price_session)
+        or not _reported_by(operating.current, price_session)
+    ):
+        return USFinancialDiscovery(growth)
+    if (
+        capitalization is None
+        or (capitalization.issuer_cik, capitalization.price_session)
+        != (issuer.issuer_cik, price_session)
+        or _positive(capitalization.amount_usd) != "met"
+    ):
+        # Only an otherwise supported recovery merits inspecting its missing denominator.
+        return USFinancialDiscovery(
+            growth,
+            recovery_input_gap="issuer_capitalization_unverified"
+            if growth.state == "not_selected"
+            else None,
+        )
+    return USFinancialDiscovery(
+        growth, _recovery(operating_change, margin_change, capitalization.amount_usd)
     )
-    return USFinancialDiscovery(growth, recovery)
 
 
 def _unresolved(reason: str) -> USFinancialDiscovery:
@@ -242,17 +261,8 @@ def _margin_change(
 
 
 def _recovery(
-    operating_change: Decimal | None, margin_change: Decimal | None, capitalization: Decimal
+    operating_change: Decimal, margin_change: Decimal, capitalization: Decimal
 ) -> USOperatingRecovery | None:
-    if (
-        operating_change is None
-        or operating_change <= 0
-        or margin_change is None
-        or margin_change <= 0
-        or not capitalization.is_finite()
-        or capitalization <= 0
-    ):
-        return None
     with localcontext(_OBSERVATION_PRECISION):
         try:
             change_to_capitalization = operating_change / capitalization

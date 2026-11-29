@@ -108,6 +108,9 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
                 growth=result.discovery.growth,
                 operating_recovery=result.discovery.operating_recovery,
                 common_stock=result.common_stock,
+                recovery_input_gap=result.discovery.recovery_input_gap
+                if row.technical.price_ready
+                else None,
             )
     rows = tuple(
         USSelectionRow.model_validate(

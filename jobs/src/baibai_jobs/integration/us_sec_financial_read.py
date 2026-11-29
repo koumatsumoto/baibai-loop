@@ -307,7 +307,7 @@ def _read_fixed(
             canonical_json(
                 {
                     "identity": proof.model_dump(mode="json"),
-                    "selector": "native-fiscal-v4" if read_periods is None else "explicit-v4",
+                    "selector": "native-fiscal-v5" if read_periods is None else "explicit-v4",
                     "filings": {cik: refs.model_dump(mode="json") for cik, refs in by_cik.items()},
                 }
             )

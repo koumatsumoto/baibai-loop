@@ -44,6 +44,7 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     project_us_listing_financials,
 )
 from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_jobs.integration import us_sec_financial_read as reader
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import (
@@ -304,8 +305,22 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     target, originals, monkeypatch
 ):
     store, period, cover, cutoff = originals
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    canonical = reader.canonical_json
+    with monkeypatch.context() as old_recipe:
+        old_recipe.setattr(
+            reader,
+            "canonical_json",
+            lambda value: canonical({**value, "selector": "native-fiscal-v4"}),
+        )
+        previous = read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff, previous_reference=None
+        )
+    assert previous is not None
+    result = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, previous_reference=previous.reference
+    )
     assert result is not None
+    assert result.reference != previous.reference
     issuer = result.sec.by_issuer[sec._CIK]
     assert issuer.periodic_period_end == period.report_end
     assert issuer.periodic_accession == period.filing.accession

@@ -135,17 +135,29 @@ def _period_spans(
         return set()
 
     operating = _concept_spans(source, "OperatingIncomeLoss")
-    if filing.form != "10-K" or any(
-        span.fits_regular_fiscal_year and span.end == index.report_end for span in operating
-    ):
+    if filing.form != "10-K":
         return operating
+    selected = _fiscal_years(operating, index.report_end)
+    if selected is not None and selected[1] is not None:
+        return operating
+
     # A 10-K can report other complete annual columns without operating income.
     # Use their dates only; the individual metric readers still admit each amount.
     duration_concepts = (
         *[concept.removeprefix("us-gaap:") for concept in _REVENUE_CONCEPTS],
         "NetCashProvidedByUsedInOperatingActivities",
     )
-    return operating.union(*(_concept_spans(source, tag) for tag in duration_concepts))
+    alternatives = tuple(_concept_spans(source, tag) for tag in duration_concepts)
+    if selected is None:
+        return operating.union(*alternatives)
+    current, _ = selected
+    # A known annual anchor may gain a prior column, not a different current year.
+    return operating | {
+        prior
+        for spans in alternatives
+        if _year_end_span(spans, index.report_end) == current
+        for prior in _preceding_year_spans(spans, current)
+    }
 
 
 def _concept_spans(source: _PinnedCompanyFacts, tag: str) -> set[SecReportedDuration]:
@@ -175,12 +187,26 @@ type _FiscalYears = tuple[SecReportedDuration, SecReportedDuration | None]
 
 
 def _fiscal_years(spans: set[SecReportedDuration], report_end: date) -> _FiscalYears | None:
-    regular = {span for span in spans if span.fits_regular_fiscal_year}
-    current = _only({span for span in regular if span.end == report_end})
+    current = _year_end_span(spans, report_end)
     if current is None:
         return None
-    prior = _only({span for span in regular if (current.start - span.end).days == 1})
-    return current, prior
+    return current, _only(_preceding_year_spans(spans, current))
+
+
+def _year_end_span(spans: set[SecReportedDuration], report_end: date) -> SecReportedDuration | None:
+    return _only(
+        {span for span in spans if span.fits_regular_fiscal_year and span.end == report_end}
+    )
+
+
+def _preceding_year_spans(
+    spans: set[SecReportedDuration], current: SecReportedDuration
+) -> set[SecReportedDuration]:
+    return {
+        span
+        for span in spans
+        if span.fits_regular_fiscal_year and (current.start - span.end).days == 1
+    }
 
 
 def _annual_input(

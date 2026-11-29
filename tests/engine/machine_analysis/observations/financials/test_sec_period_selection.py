@@ -202,6 +202,96 @@ def test_annual_dates_allow_quarterly_replay_without_inventing_prior_fy_operatin
     )
 
 
+def test_known_annual_dates_can_gain_an_independent_prior_column_without_inventing_prior_income():
+    quarter, annual, rows = _packet()
+    alternatives = {"Revenues": {"units": {"USD": rows[:2]}}}
+    selected_year = _select((annual,), [{**rows[0], "val": 0}], other_facts=alternatives)
+    assert selected_year is not None
+    assert isinstance(selected_year.periodic, SecFiscalYearInput)
+    observations = selected_year.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    operating = next(row for row in observations if row.metric == "operating_income")
+    assert operating.current.amount == Decimal(0)
+    assert operating.prior == "no_fact_for_scope"
+
+    selected_quarter = _select((annual, quarter), [rows[0], *rows[2:]], other_facts=alternatives)
+    assert selected_quarter is not None
+    assert isinstance(selected_quarter.periodic, SecFiscalQuarterInput)
+    ttm = observe_sec_financial_operands(
+        selected_quarter.periodic,
+        selected_quarter.preceding_year,
+        expected_cik=_CIK,
+        cutoff=_CUTOFF,
+    ).ttm_operating_income
+    assert isinstance(ttm, SecTTMOperatingIncome)
+    assert ttm.amount_usd == Decimal(110)
+
+
+@pytest.mark.parametrize("supplement", ["different_current", "invalid_value", "competing_priors"])
+def test_unsound_annual_supplement_does_not_displace_the_verified_current_anchor(supplement):
+    quarter, annual, rows = _packet()
+    supplemental = rows[:2]
+    if supplement == "different_current":
+        supplemental[0] = {**rows[0], "start": "2025-01-02"}
+    elif supplement == "invalid_value":
+        supplemental[1] = {**rows[1], "val": None}
+    else:
+        supplemental.append({**rows[1], "start": "2024-01-02"})
+    result = _select(
+        (annual, quarter),
+        [rows[0], *rows[2:]],
+        other_facts={"Revenues": {"units": {"USD": supplemental}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.preceding_year is None
+
+
+def test_alternative_revenue_concepts_can_confirm_dates_without_choosing_conflicting_amounts():
+    _, annual, rows = _packet()
+    combined = {
+        "Revenues": {"units": {"USD": rows[:2]}},
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {
+            "units": {"USD": [{**rows[0], "val": 101}, rows[1]]},
+        },
+        "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": rows[:2]}},
+    }
+    result = _select((annual,), [rows[0]], other_facts=combined)
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    by_metric = {row.metric: row for row in observations}
+    assert by_metric["revenue"].current.reason == "conflicting_amounts"
+    assert by_metric["operating_cash_flow"].prior.amount == Decimal(90)
+
+
+def test_other_concept_cannot_select_one_of_two_competing_operating_prior_periods():
+    quarter, annual, rows = _packet()
+    other_prior = {**rows[1], "start": "2024-01-02"}
+    result = _select(
+        (annual, quarter),
+        [*rows, other_prior],
+        other_facts={"Revenues": {"units": {"USD": rows[:2]}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.preceding_year is None
+
+
+def test_a_complete_operating_pair_keeps_its_dates_despite_a_competing_other_concept():
+    _, annual, rows = _packet()
+    alternate_prior = {**rows[1], "start": "2024-01-02"}
+    result = _select(
+        (annual,),
+        rows[:2],
+        other_facts={"Revenues": {"units": {"USD": [rows[0], alternate_prior]}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.prior_year.start == date(2024, 1, 1)
+
+
 def test_later_amendment_of_older_quarter_never_becomes_the_latest_period():
     quarter, annual, rows = _packet()
     older = _evidence(
