@@ -15,6 +15,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.observation
 from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
     reading_observation,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 _MONTH_RE = re.compile(r"(?P<year>20\d{2})年(?:（[^）]+）)?\s*(?P<month>\d{1,2})月")
 _TITLE_VALUE_RE = re.compile(r"全国企業倒産(?:状況)?\s*(?P<value>[\d,]+)\s*件")
@@ -34,8 +35,8 @@ def parse_tsr_bankruptcies_json(
     vintage_at: datetime | None = None,
 ) -> list[ObservationRecord]:
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload = json.loads(text, object_pairs_hook=unique_json_object)
+    except ValueError as exc:
         raise ValueError("tsr_bankruptcies: invalid JSON") from exc
     if not isinstance(payload, list):
         raise ValueError("tsr_bankruptcies: response root is not a list")

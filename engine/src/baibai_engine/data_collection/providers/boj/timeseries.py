@@ -16,6 +16,7 @@ from baibai_engine.data_collection.transport.context import (
     IndicatorsProviderError,
     fetch_text,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 
 class BojTimeSeriesSource:
@@ -71,8 +72,8 @@ def parse_boj_timeseries_json(
     expected_series_code: str | None = None,
 ) -> NativeRecords:
     try:
-        payload: object = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload: object = json.loads(text, object_pairs_hook=unique_json_object)
+    except ValueError as exc:
         raise IndicatorsProviderError(f"BOJ response is not valid JSON: {exc}") from exc
     root = _require_mapping(payload, "root")
     if root.get("STATUS") != 200:

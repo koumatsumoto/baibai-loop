@@ -15,6 +15,7 @@ from baibai_engine.data_collection.transport.context import (
     IndicatorsProviderError,
     fetch_text,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 # CFTC Commitments of Traders, legacy futures-only report (Socrata JSON, no auth).
 # provider_series_id is the stable cftc_contract_market_code; the market name
@@ -63,8 +64,8 @@ def parse_cftc_records(
     series: SourceDefinition, text: str, *, start: date, end: date
 ) -> NativeRecords:
     try:
-        payload: object = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload: object = json.loads(text, object_pairs_hook=unique_json_object)
+    except ValueError as exc:
         raise IndicatorsProviderError(f"CFTC response is not valid JSON: {exc}") from exc
     if not isinstance(payload, list):
         raise IndicatorsProviderError("CFTC response root is not a list")

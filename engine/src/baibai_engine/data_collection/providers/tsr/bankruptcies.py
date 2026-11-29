@@ -15,6 +15,7 @@ from baibai_engine.data_collection.transport.context import (
     IndicatorsProviderError,
     fetch_bytes,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 
 class TsrBankruptciesSource:
@@ -35,8 +36,8 @@ class TsrBankruptciesSource:
             context=context,
         )
         try:
-            json.loads(body.decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            json.loads(body.decode("utf-8-sig"), object_pairs_hook=unique_json_object)
+        except ValueError as error:
             raise IndicatorsProviderError("TSR response is not UTF-8 JSON") from error
         return SourceDocument(
             source_id=source.source_id,
