@@ -31,35 +31,59 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           enable-cache: false
-      - run: uv sync --locked --no-dev
-      - name: Check the live SEC ticker exchange directory with the production client
+      - id: uvdeps
+        run: uv sync --locked --no-dev
+      - name: Request Alpaca Paper calendar with the existing job credentials
+        env:
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+        run: |
+          uv run --offline --no-sync python - <<'PY'
+          import json
+          from datetime import UTC, datetime
+          from httpx2 import HTTPTransport
+          from baibai_jobs.integration.us_daily_handoff import (
+              alpaca_paper_credentials_from_env, receive_us_daily_calendar,
+          )
+          def now():
+              return datetime.now(UTC)
+          try:
+              creds = alpaca_paper_credentials_from_env()
+          except ValueError:
+              raise SystemExit("alpaca_credentials_invalid_or_missing") from None
+          with HTTPTransport(trust_env=False, retries=0) as transport:
+              cal, wire = receive_us_daily_calendar(credentials=creds, transport=transport, clock=now)
+          print(json.dumps({
+              "calendar_http": wire.response.status_code if wire else None,
+              "problem": cal.problem, "calendar_date": cal.end.isoformat(),
+              "calendar_date_open": cal.is_open(cal.end),
+              "window_sessions": len(cal.sessions),
+              "last_session": cal.sessions[-1].trading_date.isoformat() if cal.sessions else None,
+          }, sort_keys=True))
+          raise SystemExit(int(cal.problem is not None))
+          PY
+      - name: Request SEC CompanyFacts for one public issuer
+        if: ${{ !cancelled() && steps.uvdeps.conclusion == 'success' }}
         run: |
           uv run --offline --no-sync python - <<'PY'
           import json
           from datetime import UTC, datetime
           from uuid import uuid4
           from httpx2 import HTTPTransport
-          from baibai_engine.data_collection.providers.sec_edgar import (
-              capture_sec_ticker_exchange, read_sec_ticker_exchange, sec_user_agent,
-          )
+          from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery, capture_sec_edgar
           from baibai_jobs.integration.us_market_daily import _SEC_CONTACT_EMAIL
           def now():
               return datetime.now(UTC)
           with HTTPTransport(trust_env=False, retries=0) as transport:
-              receipt = capture_sec_ticker_exchange(
-                  transport=transport, attempt_id=uuid4(), clock=now,
-                  contact_email=_SEC_CONTACT_EMAIL,
+              receipt = capture_sec_edgar(
+                  SecEdgarQuery("companyfacts", "21344"), transport=transport,
+                  contact_email=_SEC_CONTACT_EMAIL, attempt_id=uuid4(), clock=now,
               )
           if isinstance(receipt, str):
               raise SystemExit(receipt)
-          result = read_sec_ticker_exchange(receipt, cutoff=now())
-          count = len(result) if isinstance(result, tuple) else 0
           print(json.dumps({
-              "http_status": receipt.status_code,
-              "decoded_count": count,
-              "result": "valid_directory" if count else result,
-              "timestamp": receipt.received_at.isoformat(),
-              "expected_user_agent": sec_user_agent(_SEC_CONTACT_EMAIL) == "Baibai Loop system@baibai-loop.dev",
+              "companyfacts_http": receipt.status_code,
+              "cik": receipt.request.cik, "state": receipt.state, "bytes": len(receipt.body),
           }, sort_keys=True))
-          raise SystemExit(0 if count and receipt.status_code == 200 else 1)
+          raise SystemExit(int(receipt.status_code != 200 or receipt.state != "received"))
           PY
