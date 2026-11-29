@@ -40,7 +40,10 @@ from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.json import put_private, read_private
 from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore
 from baibai_jobs.integration.us_daily_handoff import paced_sip_bar_reader
-from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
+from baibai_jobs.integration.us_daily_native import (
+    alpaca_sip_coverage_counts,
+    prepare_alpaca_sip_day,
+)
 from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_backfill
 from baibai_jobs.integration.us_daily_prices import (
     collect_planned_us_daily_prices,
@@ -148,11 +151,7 @@ def _result(
         "closed_at": day.closed_at.isoformat(),
         "roster_received_at": record.roster.received_at.isoformat(),
         "roster_assets": record.roster.received_count,
-        "expected": day.expected,
-        "observed": len(day.bars),
-        "zero_volume": len(day.zero_volume),
-        "missing": len(day.missing),
-        "unverified": len(day.unverified),
+        **alpaca_sip_coverage_counts(day),
     }
 
 
@@ -243,11 +242,7 @@ def run_current_roster_sip_backfill(
         return 1, {
             **report,
             "status": "prices_unavailable",
-            "expected": prices.expected,
-            "observed": 0,
-            "zero_volume": 0,
-            "missing": 0,
-            "unverified": prices.expected,
+            **alpaca_sip_coverage_counts(prices),
         }
 
     assets_sha256 = current.alpaca_assets_sha256

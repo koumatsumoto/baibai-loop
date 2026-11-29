@@ -14,11 +14,12 @@ from tests.jobs.integration.test_us_technical_input import _DAYS, _FRI, _MON, _c
 
 from baibai_engine.data_collection.providers.alpaca import BarsResponse
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
+from baibai_engine.data_collection.providers.alpaca_sip_native import save_alpaca_sip_day
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
-from baibai_jobs.integration.us_daily_native import write_alpaca_sip_day
+from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
 from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 from baibai_jobs.integration.us_sec_prepared import (
     CURRENT_PREPARED_US_FINANCIAL_KEY,
@@ -88,7 +89,7 @@ def _admit_daily_split(store, session):
         closed_session_pin=True,
     )
     assert raw_receipts is not None
-    raw = write_alpaca_sip_day(store, raw_receipts)
+    raw = save_alpaca_sip_day(store, prepare_alpaca_sip_day(raw_receipts))
     assert raw is not None
     assert not raw.day.unverified
 

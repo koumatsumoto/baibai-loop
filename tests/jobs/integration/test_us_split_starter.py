@@ -25,10 +25,11 @@ from tests.jobs.integration.test_us_technical_input import (
 
 from baibai_engine.data_collection.providers.alpaca import BarsResponse
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
+from baibai_engine.data_collection.providers.alpaca_sip_native import save_alpaca_sip_day
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
 )
-from baibai_jobs.integration.us_daily_native import write_alpaca_sip_day
+from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
 from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 from baibai_jobs.integration.us_split_starter import (
     acquire_us_split_starter,
@@ -70,7 +71,7 @@ def _raw(pin, *, zero_volume=None, missing=None):
         closed_session_pin=True,
     )
     assert capture is not None
-    saved = write_alpaca_sip_day(_Store(), capture)
+    saved = save_alpaca_sip_day(_Store(), prepare_alpaca_sip_day(capture))
     assert saved is not None
     return saved
 

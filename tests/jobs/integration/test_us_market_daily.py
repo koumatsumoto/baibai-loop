@@ -428,6 +428,15 @@ def test_weekend_has_no_master_update_and_reuses_last_closed_friday(run):
     assert result == 0
     assert calls == ["/v2/calendar", "/v2/stocks/bars"]
     assert report["listing_master"] == {"status": "market_closed", "session": "2026-11-28"}
+    assert report["sip_prices"] == {
+        "status": "saved",
+        "session": _FRI.isoformat(),
+        "expected": 2,
+        "observed": 2,
+        "zero_volume": 0,
+        "missing": 0,
+        "unverified": 0,
+    }
     assert read_current_listing_master(store)["US"].slice.session == _FRI
 
 
@@ -436,17 +445,43 @@ def test_first_or_late_master_never_invents_a_previous_session_price(run, prior)
     result, report, calls, store = run(received_at=prior)
     assert result == 1
     assert calls == ["/v2/calendar", "/v2/assets"]
-    assert report["sip_prices"]["status"] == "preclose_master_unavailable"
+    assert report["sip_prices"] == {
+        "status": "preclose_master_unavailable",
+        "session": _FRI.isoformat(),
+    }
     assert report["listing_master"]["status"] == "updated"
     assert read_alpaca_sip_day(store, session=_FRI) is None
 
 
-def test_price_permission_denial_remains_visible_while_master_moves_forward(run):
-    result, report, calls, store = run(bars_status=403)
+@pytest.mark.parametrize(
+    ("cause", "expected"), [("permission_denied", 41), ("nonterminal_page", 2)]
+)
+def test_unverified_price_attempt_reports_known_scope_while_master_moves_forward(
+    run, cause, expected
+):
+    def bars_reply(request, symbols):
+        if cause == "permission_denied":
+            return _whole(request, {}, status=403)
+        # A positive row without a terminal cursor is not evidence of any close.
+        body = _payload(symbols[:1])
+        del body["next_page_token"]
+        return _whole(request, body)
+
+    assets = [_asset(n + 1, f"S{n:02d}") for n in range(expected)] if expected > 2 else _ROWS
+    result, report, calls, store = run(bars_reply=bars_reply, assets=assets)
     assert result == 1
+    # Permission denial stops the first request; later groups are unverified, not missing.
     assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
-    assert report["sip_prices"]["status"] == "prices_unavailable"
-    assert report["sip_prices"]["http_errors"] == [403]
+    assert report["sip_prices"] == {
+        "status": "prices_unavailable",
+        "session": _FRI.isoformat(),
+        "expected": expected,
+        "observed": 0,
+        "zero_volume": 0,
+        "missing": 0,
+        "unverified": expected,
+        **({"http_errors": [403]} if cause == "permission_denied" else {}),
+    }
     assert report["listing_master"]["status"] == "updated"
     assert read_current_listing_master(store)["US"].slice.session == _MON
     assert read_alpaca_sip_day(store, session=_FRI) is None
