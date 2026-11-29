@@ -315,6 +315,7 @@ def extract_comparisons(
                 "current_period_end": date.fromisoformat(current.period_end),
             }
         )
+
         def observe(
             context: Context, metric: ComparativeMetric
         ) -> tuple[NativeAmount | None, str | None]:
