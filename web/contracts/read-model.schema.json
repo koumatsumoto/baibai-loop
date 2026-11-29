@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 17,
+  "schemaVersion": 18,
   "roots": {
     "views/latest-proposal.json": "#/$defs/LatestProposalView",
     "views/latest-us-proposal.json": "#/$defs/LatestUSProposalView",
@@ -3915,6 +3915,16 @@
       "title": "SavedValueRealizationView",
       "type": "object"
     },
+    "USProposalAction": {
+      "enum": [
+        "buy",
+        "hold",
+        "sell",
+        "no_action",
+        "defer"
+      ],
+      "type": "string"
+    },
     "USProposalComparisonAmount": {
       "pattern": "^-?\\d+(?:\\.\\d+)?(?:E[+-]?\\d+)?$",
       "type": "string"
@@ -3991,6 +4001,29 @@
       "title": "USProposalComparisonView",
       "type": "object"
     },
+    "USProposalEntryBasisView": {
+      "properties": {
+        "kind": {
+          "const": "price_conditional_entry",
+          "title": "Kind",
+          "type": "string"
+        },
+        "valuation_ceiling_usd_per_share": {
+          "$ref": "#/$defs/USProposalComparisonAmount"
+        },
+        "condition_met_at_recorded_close": {
+          "title": "Condition Met At Recorded Close",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "valuation_ceiling_usd_per_share",
+        "condition_met_at_recorded_close"
+      ],
+      "title": "USProposalEntryBasisView",
+      "type": "object"
+    },
     "USProposalHistoryView": {
       "description": "Recent publication slots. The readable latest is carried only at the root.",
       "properties": {
@@ -4049,6 +4082,25 @@
         "has_more"
       ],
       "title": "USProposalHistoryView",
+      "type": "object"
+    },
+    "USProposalHoldingBasisView": {
+      "properties": {
+        "kind": {
+          "enum": [
+            "thesis_intact",
+            "sufficient_remaining_reward",
+            "thesis_invalidated",
+            "insufficient_remaining_reward"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "USProposalHoldingBasisView",
       "type": "object"
     },
     "USProposalIexBandView": {
@@ -4213,12 +4265,21 @@
           "type": "string"
         },
         "action": {
-          "enum": [
-            "defer",
-            "no_action"
+          "$ref": "#/$defs/USProposalAction"
+        },
+        "action_basis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/USProposalEntryBasisView"
+            },
+            {
+              "$ref": "#/$defs/USProposalHoldingBasisView"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "title": "Action",
-          "type": "string"
+          "title": "Action Basis"
         },
         "reason": {
           "title": "Reason",
@@ -4297,6 +4358,7 @@
         "published_at",
         "reviewed_at",
         "action",
+        "action_basis",
         "reason",
         "revisit_when",
         "model_perspectives",

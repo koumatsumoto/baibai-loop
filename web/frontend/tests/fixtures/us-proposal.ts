@@ -16,6 +16,7 @@ export const usProposalFixture: LatestUSProposalView = {
     published_at: '2026-11-28T17:10:00Z',
     reviewed_at: '2026-11-28T17:00:00Z',
     action: 'no_action',
+    action_basis: null,
     reason: '現金に比べ下振れの根拠が薄い。',
     revisit_when: '次回決算の確認後に見直す。',
     comparison_price: { price_usd: '100.50', origin: 'listing_exchange', observed_at: '2026-11-27T18:05:00Z' },

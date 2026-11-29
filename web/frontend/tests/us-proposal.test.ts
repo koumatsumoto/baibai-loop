@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ApiError, fetchJson } from '../src/api/client'
-import type { LatestUSProposalView, USProposalPerspectiveView } from '../src/api/types'
+import type { LatestUSProposalView, USProposalPerspectiveView, USProposalView } from '../src/api/types'
 import { USProposal, USProposalPage } from '../src/pages/USProposalPage'
 import { usProposalFixture as fixture } from './fixtures/us-proposal'
 
@@ -65,6 +65,101 @@ it('renders the same saved ID and SHA, keeps USD price evidence distinct, and ha
   expect(html).toContain('us-proposal-fixture')
   expect(html).toContain('a'.repeat(64))
   expect(html).not.toMatch(/<button|<form|href|JPY/)
+})
+
+it.each([
+  { met: true, ceiling: '100.50', text: '保存した終値では価格の条件を満たしています。' },
+  { met: false, ceiling: '1E-12', text: '保存した終値は評価上限を上回り、価格の条件は未達です。' },
+])('renders a saved conditional-entry valuation without an order, met=$met', ({ met, ceiling, text }) => {
+  const proposal: USProposalView = {
+    ...fixture.proposal!,
+    action: 'buy',
+    comparison_price: { ...fixture.proposal!.comparison_price!, origin: 'alpaca_sip_daily_close' },
+    action_basis: {
+      kind: 'price_conditional_entry',
+      valuation_ceiling_usd_per_share: ceiling,
+      condition_met_at_recorded_close: met,
+    },
+    reason: '合成の査読済み判断。',
+  }
+  const data: LatestUSProposalView = { ...fixture, proposal }
+  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  expect(html).toContain('条件付き購入</h3>')
+  expect(html).toContain('合成の査読済み判断。')
+  expect(html).toContain(`評価上限：USD ${ceiling} / 株。発注指値ではありません。`)
+  expect(html).toContain(text)
+  expect(html).toContain('上記の基準価格1株分のUSD 100.50')
+  expect(html).toContain(proposal.draft_sha256)
+  expect(html).not.toMatch(/<button|<form|JPY/)
+})
+
+it.each([
+  { action: 'hold', kind: 'thesis_intact', title: '保有継続', text: '残る見返りが十分という意味ではありません。', comparable: false },
+  { action: 'hold', kind: 'sufficient_remaining_reward', title: '保有継続', text: '残る見返りは十分と判断した保有継続案', comparable: true },
+  { action: 'sell', kind: 'thesis_invalidated', title: '売却を検討', text: '投資仮説が崩れたと判断した回収案', comparable: false },
+  { action: 'sell', kind: 'insufficient_remaining_reward', title: '売却を検討', text: '残る見返りは不十分と判断した回収案', comparable: true },
+] as const)('never confuses what $kind means with order readiness or absent price', ({ action, kind, title, text, comparable }) => {
+  const proposal: USProposalView = {
+    ...fixture.proposal!,
+    action,
+    action_basis: { kind },
+    ...(comparable
+      ? { comparison_price: { ...fixture.proposal!.comparison_price!, origin: 'alpaca_sip_daily_close' } }
+      : { comparison_price: null, comparison: null, comparison_horizon_et: null }),
+  }
+  const data: LatestUSProposalView = { ...fixture, proposal }
+  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  expect(html).toContain(title + '</h3>')
+  expect(html).toContain(text)
+  expect(html).toContain(comparable ? '無利息のUSD現金' : '比較未確定。')
+  expect(html).not.toMatch(/<button|<form|JPY/)
+})
+
+it.each([
+  { action: 'buy', action_basis: null },
+  { action: 'buy', action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: false } },
+  { action: 'hold', action_basis: { kind: 'sufficient_remaining_reward' } },
+  { action: 'sell', action_basis: { kind: 'insufficient_remaining_reward' } },
+  { action: 'buy', action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '0E+5', condition_met_at_recorded_close: false } },
+  { action: 'buy', action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: 'true' } },
+  { action: 'hold', action_basis: { kind: 'thesis_invalidated' } },
+  { action: 'sell', action_basis: { kind: 'sufficient_remaining_reward' } },
+  { action: 'defer', action_basis: { kind: 'thesis_intact' } },
+  { action: 'sell', action_basis: { kind: 'insufficient_remaining_reward' }, comparison: null, comparison_horizon_et: null },
+  { action: 'constructor' },
+])('never guesses a different action or basis from malformed serving data %#', changes => {
+  const data = { ...fixture, proposal: { ...fixture.proposal!, ...changes } } as LatestUSProposalView
+  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  expect(html).toContain('米国株の判断を読み取れません')
+  expect(html).not.toMatch(/条件付き購入|保有継続|売却を検討|判断保留|見送り/)
+})
+
+it('retains the two established outcomes while a saved object has no new action basis', () => {
+  const ko: Partial<USProposalView> = {
+    ...fixture.proposal!,
+    ticker: 'KO',
+    venue: 'XNYS',
+    action: 'no_action',
+    comparison_price: { ...fixture.proposal!.comparison_price!, origin: 'alpaca_sip_daily_close' },
+  }
+  const aapl: Partial<USProposalView> = {
+    ...fixture.proposal!,
+    ticker: 'AAPL',
+    action: 'defer',
+    comparison_price: null,
+    comparison: null,
+    comparison_horizon_et: null,
+  }
+  for (const proposal of [ko, aapl]) delete proposal.action_basis
+  const html = (proposal: Partial<USProposalView>) => renderToStaticMarkup(createElement(USProposal, {
+    state: { kind: 'loaded', data: { ...fixture, proposal: proposal as USProposalView } },
+  }))
+  expect(html(ko)).toContain('見送り</h3>')
+  expect(html(ko)).toContain('Alpaca SIPの無調整日足終値')
+  expect(html(ko)).toContain('無利息のUSD現金')
+  expect(html(aapl)).toContain('判断保留</h3>')
+  expect(html(aapl)).toContain('IEXの観測値では代用していません')
+  expect(html(aapl)).not.toContain('価格の条件</h4>')
 })
 
 it.each(['no_action', 'defer'] as const)('shows the SIP receipt and its own USD comparison for %s', action => {

@@ -696,17 +696,64 @@ class _USProposalPerspective(_Record):
         return self
 
 
+type USProposalAction = Literal["buy", "hold", "sell", "no_action", "defer"]
+
+
+class _USPositionFact(_Record):
+    """Owner-attested as-of state, not an account, order, or balance."""
+
+    source: Literal["owner_confirmation"]
+    instrument_id: Text
+    confirmed_at: _ReportClock
+    state: Literal["held", "not_held"]
+
+
+class _USConditionalEntry(_Record):
+    kind: Literal["price_conditional_entry"]
+    position: _USPositionFact
+    valuation_ceiling_usd_per_share: Price
+
+
+class _USHoldingJudgment(_Record):
+    kind: Literal[
+        "thesis_intact",
+        "sufficient_remaining_reward",
+        "thesis_invalidated",
+        "insufficient_remaining_reward",
+    ]
+    position: _USPositionFact
+    original_thesis: Text
+    # One of the facts already included in the independently reviewed analysis.
+    financial_evidence_number: Annotated[int, Field(strict=True, ge=1)]
+
+
+type _USActionBasis = Annotated[
+    _USConditionalEntry | _USHoldingJudgment, Field(discriminator="kind")
+]
+
+
 class USProposalDraft(_Record):
     proposal_id: USProposalId
     author_identity: Text
     prepared_at: _ReportClock
-    action: Literal["no_action", "defer"]
+    action: USProposalAction
     reason: Text
     revisit_when: Text
     # Absent authored rows must not change the digest of an existing reviewed decision.
     model_perspectives: tuple[_USProposalPerspective, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
+    action_basis: _USActionBasis | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @property
+    def comparison_required(self) -> bool:
+        return self.action in {"no_action", "buy"} or (
+            isinstance(self.action_basis, _USHoldingJudgment)
+            and self.action_basis.kind
+            in {"sufficient_remaining_reward", "insufficient_remaining_reward"}
+        )
 
     @model_validator(mode="after")
     def _unique_perspectives(self) -> Self:
@@ -734,8 +781,45 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
         raise ValueError("US perspective citation was not observed by the report cutoff")
     if draft.prepared_at < analysis.review.reviewed_at:
         raise ValueError("decision must follow the analysis review")
-    if draft.action == "no_action" and analysis.draft.comparison is None:
-        raise ValueError("no_action requires a comparison with observed price evidence")
+    report = analysis.draft
+    if draft.comparison_required and report.comparison is None:
+        raise ValueError(f"{draft.action} requires a comparison with observed price evidence")
+    if (
+        draft.action in {"buy", "hold", "sell"}
+        and draft.comparison_required
+        and report.daily_close is None
+    ):
+        raise ValueError(f"{draft.action} requires the verified raw SIP daily close")
+    basis = draft.action_basis
+    if draft.action in {"no_action", "defer"}:
+        if basis is not None:
+            raise ValueError("US inaction does not have an active action basis")
+        return
+    if basis is None:
+        raise ValueError("US buy, hold and sell require an action basis")
+    position = basis.position
+    if report.listing_basis is None or position.instrument_id != report.listing_basis.instrument_id:
+        raise ValueError("US position confirmation must identify the reviewed listing")
+    if not report.session_close_at <= position.confirmed_at <= draft.prepared_at:
+        raise ValueError("US position confirmation must be between session close and decision")
+    if isinstance(basis, _USConditionalEntry):
+        if draft.action != "buy" or position.state != "not_held":
+            raise ValueError("US conditional entry requires a confirmed unheld listing")
+        assert report.comparison is not None
+        if report.comparison.base.difference_from_cash(basis.valuation_ceiling_usd_per_share) <= 0:
+            raise ValueError("US entry valuation ceiling must be below the base case value")
+        return
+    expected = "hold" if basis.kind in {"thesis_intact", "sufficient_remaining_reward"} else "sell"
+    if draft.action != expected or position.state != "held":
+        raise ValueError("US holding reassessment requires a matching action and confirmed holding")
+    if basis.financial_evidence_number > len(report.financial_evidence):
+        raise ValueError("US holding reassessment must refer to reviewed financial evidence")
+    if basis.kind == "sufficient_remaining_reward":
+        comparison, close = report.comparison, report.comparison_price
+        assert comparison is not None
+        assert close is not None
+        if comparison.base.difference_from_cash(close.price_usd) <= 0:
+            raise ValueError("US sufficient remaining reward must exceed cash in the base case")
 
 
 def _require_future_horizon(
@@ -743,11 +827,11 @@ def _require_future_horizon(
 ) -> None:
     comparison = analysis.draft.comparison
     if (
-        draft.action == "no_action"
+        draft.comparison_required
         and comparison is not None
         and comparison.horizon_et <= _exchange_date(at)
     ):
-        raise ValueError("no_action requires a comparison horizon after the recorded ET date")
+        raise ValueError(f"{draft.action} requires a comparison horizon after the recorded ET date")
 
 
 def _decision_digest(draft: USProposalDraft, analysis: ReviewedReport) -> str:
@@ -809,6 +893,14 @@ class USProposal(_Record):
     analysis: ReviewedReport
     review: USProposalReview
     published_at: _ReportClock
+
+    @property
+    def price_condition_met_at_recorded_close(self) -> bool | None:
+        """Compare only the saved close and opinion ceiling, never an execution quote."""
+        basis, close = self.decision.action_basis, self.analysis.draft.comparison_price
+        if not isinstance(basis, _USConditionalEntry) or close is None:
+            return None
+        return close.price_usd <= basis.valuation_ceiling_usd_per_share
 
     @model_validator(mode="after")
     def _review_matches_decision(self) -> Self:
