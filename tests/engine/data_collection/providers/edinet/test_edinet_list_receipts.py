@@ -232,7 +232,8 @@ def test_bad_unicode_receipt_preserves_previous_projection_and_marks_failure(tmp
         seed_list_response(conn, doc_date=_DAY, received_at=last, body=bad)
     projection = rebuild_edinet_document_day(path, _DAY)
 
-    assert projection.error is not None and "UnicodeEncodeError" in projection.error
+    assert projection.error is not None
+    assert "UnicodeEncodeError" in projection.error
     assert projection.selected_receipt is not None
     assert projection.selected_receipt.receipt_id == healthy_id
     assert projection.latest_received_at == last
