@@ -344,7 +344,8 @@ def test_wrong_native_primary_filename_does_not_start_an_archive_request(target)
 
 
 @pytest.mark.parametrize("amended", [False, True], ids=["original", "already-amended"])
-def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(target, amended):
+@pytest.mark.parametrize("indexed", [False, True], ids=["cold-enrollment", "new-filing"])
+def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(target, amended, indexed):
     store = _Store()
     quarterly = sec._filing(published=None)
     rows = {
@@ -354,7 +355,9 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(target, 
     }
     if amended:
         rows[_ACC_B] = ("10-K/A", "2026-03-03T20:00:00Z", "2025-12-31", "amend.htm")
-    wire = _native(store, target, rows=rows, indexed=(_ACC_A,), preclose_recent=True)
+    wire = _native(
+        store, target, rows=rows, indexed=(_ACC_A,) if indexed else (), preclose_recent=True
+    )
     facts = loads(quarterly.capture.body)
     gaap = facts["facts"]["us-gaap"]
     for row in gaap["Revenues"]["units"]["USD"]:
@@ -518,3 +521,25 @@ def test_two_pending_quarters_share_one_bridge_for_the_newest_reporting_period(t
     assert set(advance.checkpoint.checkpoint.issuers[_CIK].filings) == {_ACC_A, _ACC_B, _FY}
     assert len([url for url in wire.starts if "/Archives/edgar/data/" in url]) == 6
     assert wire.starts.count(_FACTS) == 1
+
+
+def test_no_spare_slots_never_open_unqueued_historic_originals(target):
+    store = _Store()
+    wire = _native(
+        store,
+        target,
+        rows={
+            _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
+            _FY: _PRIOR_YEAR,
+        },
+        indexed=(),
+        preclose_recent=True,
+    )
+    result = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=0
+    )
+    assert result.checkpoint.checkpoint.scanned_through == _FILING_DAY
+    assert result.checkpoint.checkpoint.issuers == {}
+    assert result.outcomes == {}
+    assert _FACTS not in wire.starts
+    assert not any("/Archives/edgar/data/" in url for url in wire.starts)

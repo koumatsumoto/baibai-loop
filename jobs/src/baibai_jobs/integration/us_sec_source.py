@@ -1,6 +1,6 @@
 """Acquire and replay SEC originals through the existing private daily store."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -71,6 +71,7 @@ from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
+    LakePublishError,
     RemoteObject,
     VerifiedObjectMetadataReader,
 )
@@ -377,6 +378,16 @@ def _annual_bridge(
     if annual.accepted_at >= quarter.accepted_at:
         return None  # Do not fall back to an older year because the nearest is not usable.
     return quarter.accession, annual
+
+
+def _bootstrap_accession(rows: Iterable[SecPeriodicSubmissionMetadata]) -> str | None:
+    """Choose one most recent native reporting period, not the most recent late amendment."""
+    received = tuple(rows)
+    latest_end = max((row.report_end for row in received), default=None)
+    usable = [row for row in received if row.report_end == latest_end and row.form != "10-K/A"]
+    latest_acceptance = max((row.accepted_at for row in usable), default=None)
+    latest = [row.accession for row in usable if row.accepted_at == latest_acceptance]
+    return latest[0] if len(latest) == 1 else None
 
 
 class USSecDailySource:
@@ -908,6 +919,43 @@ class USSecDailySource:
                 previous, USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending), {}
             )
 
+    def _bootstrap_periodics(
+        self,
+        store: SecOriginalStore,
+        proof: SecPrecloseIdentity,
+        issuers: dict[str, SecIssuerReceipts],
+        *,
+        eligible_ciks: Set[str],
+        plan: USSecIntakePlan,
+        max_filings: int,
+        cutoff: datetime,
+        deadline: datetime,
+    ) -> USSecIntakePlan:
+        remaining = max_filings - len(plan.requested)
+        if remaining == 0 or self._access.paused:
+            return plan
+        queued = {cik for cik, _ in (*plan.requested, *plan.deferred)}
+        additional = []
+        for cik, ref in sorted(proof.submissions.items()):
+            if remaining == 0 or self._clock() + _RESPONSE_MARGIN >= deadline:
+                break
+            if cik not in eligible_ciks or cik in issuers or cik in queued:
+                continue
+            remaining -= 1  # Count inspections, including issuers without a supported filing.
+            try:
+                original = read_saved_sec_json(store, ref, SecEdgarQuery("submissions", cik))
+            except (OSError, ValueError, LakePublishError):
+                continue
+            accession = _bootstrap_accession(
+                read_sec_periodic_submissions(original, cutoff=cutoff).values()
+            )
+            # This slot means only that this exact Submissions was inspected. Future daily
+            # notices still refresh it; no filing is marked ready without the archive originals.
+            issuers[cik] = SecIssuerReceipts(submissions=ref)
+            if accession is not None:
+                additional.append((cik, accession))
+        return USSecIntakePlan(plan.scanned_through, (*plan.requested, *additional), plan.deferred)
+
     def _advance_filing_checkpoint(
         self,
         store: SecOriginalStore,
@@ -990,7 +1038,19 @@ class USSecDailySource:
         )
         issuers = dict(checkpoint.issuers)
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
-        if acquire_originals and transport is not None and proof is not None:
+        if acquire_originals and scope is not None and transport is not None and proof is not None:
+            # The daily cursor remains authoritative. Spare source slots warm the
+            # already observed universe without scanning or backdating EDGAR days.
+            plan = self._bootstrap_periodics(
+                store,
+                proof,
+                issuers,
+                eligible_ciks=scope,
+                plan=plan,
+                max_filings=max_filings,
+                cutoff=started,
+                deadline=deadline,
+            )
             for cik, accessions in plan.by_issuer.items():
                 result, progress = self._acquire_issuer(
                     store,
