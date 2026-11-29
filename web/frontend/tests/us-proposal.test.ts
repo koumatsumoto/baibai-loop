@@ -201,7 +201,7 @@ it.each(['no_action', 'defer'] as const)('shows the SIP receipt and its own USD 
   expect(html).not.toMatch(/<button|<form|href|JPY/)
 })
 
-it.each(['XNAS', 'XNYS', 'XASE', 'ARCX', 'BATS'] as const)('uses the raw SIP daily close for %s without claiming an exchange official close', venue => {
+it.each(['XNAS', 'XNYS', 'XASE', 'ARCX', 'BATS', 'TXSE'] as const)('uses the raw SIP daily close for %s without claiming an exchange official close', venue => {
   if (fixture.proposal === null) throw new Error('test fixture requires a proposal')
   const data: LatestUSProposalView = {
     ...fixture,

@@ -17,7 +17,7 @@ from baibai_engine.storage.sqlite.application.write import initialize_database
 from baibai_web.materialize import export_read_models
 
 
-@pytest.mark.parametrize("venue", ["XASE", "ARCX", "BATS"])
+@pytest.mark.parametrize("venue", ["XASE", "ARCX", "BATS", "TXSE"])
 def test_read_back_explicit_defer_with_no_price_in_new_venue(tmp_path, capsys, venue):
     draft = _draft()
     draft.update(

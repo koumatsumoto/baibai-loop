@@ -50,6 +50,10 @@ _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
     "cboe bzx exchange": "BATS",
     "cboe bzx exchange inc": "BATS",
     "cboebzx": "BATS",
+    "txse": "TXSE",
+    "the texas stock exchange": "TXSE",
+    "texas stock exchange": "TXSE",
+    "texas stock exchange llc": "TXSE",
 }
 _COMMON = re.compile(
     r"^(?:(?:class [a-z0-9]+(?:-[a-z0-9]+)?|voting|non[- ]?voting)\s+)*"

@@ -889,7 +889,8 @@
         "XNYS",
         "XASE",
         "ARCX",
-        "BATS"
+        "BATS",
+        "TXSE"
       ],
       "type": "string"
     },

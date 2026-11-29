@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, TypeAdapter
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
+    NASDAQ_DIRECTORY_VENUES,
     US_PRIMARY_VENUES,
     DirectoryFile,
     directory_creation_minute,
@@ -179,12 +180,13 @@ class CurrentListingMarket:
 
 
 def active_us_listing_ids(current: CurrentListingMarket) -> dict[ListingKey, str]:
+    venues = (
+        US_PRIMARY_VENUES if current.source == ALPACA_ASSETS_SOURCE else NASDAQ_DIRECTORY_VENUES
+    )
     return {
         row.key: row.instrument_id
         for row in current.slice.rows
-        if row.key[0] in US_PRIMARY_VENUES
-        and row.listing_state == "listed"
-        and row.instrument_id is not None
+        if row.key[0] in venues and row.listing_state == "listed" and row.instrument_id is not None
     }
 
 

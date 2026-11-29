@@ -82,7 +82,7 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
         "TXSE": 1,
     }
     assert inventory.excluded == {
-        "unsupported_venue": 2,
+        "unsupported_venue": 1,
         "other_feed": 2,
         "unmapped_symbol": 1,
         "ambiguous_symbol": 1,
@@ -91,6 +91,7 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
         ("ARCX", "ETF"),
         ("ARCX", "US5"),
         ("BATS", "US3"),
+        ("TXSE", "TEXAS"),
         ("XASE", "US4"),
         ("XNAS", "US6"),
         ("XNYS", "BRK.B"),
@@ -117,7 +118,7 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
         }
         (batch,) = plan.batches
         # Nontradable and not-yet-classified products remain research targets only.
-        assert batch.query.symbols == ("BRK.B", "ETF", "US3", "US4", "US5", "US6")
+        assert batch.query.symbols == ("BRK.B", "ETF", "TEXAS", "US3", "US4", "US5", "US6")
         assert batch.query.feed == "sip"
         assert batch.query.adjustment == adjustment
         assert batch.query.symbol_asof == "-"
@@ -310,6 +311,31 @@ def test_same_day_symbol_reuse_requires_new_uuid_to_be_seen_before_exact_close()
     )
     assert next_plan is not None
     assert [target.listing_key[1] for target in next_plan.targets] == ["REUSE", "SAME"]
+
+
+def test_same_uuid_and_ticker_cannot_backdate_a_primary_listing_transfer_to_txse():
+    late = _CLOSE + timedelta(minutes=10)
+    original = prepare_alpaca_research_inventory(
+        _receipt(_asset(1, "SYNTH", "NYSE"), received_at=_CLOSE - timedelta(hours=1))
+    ).current
+    current = prepare_alpaca_research_inventory(
+        _receipt(_asset(1, "SYNTH", "TXSE"), received_at=late), previous=original
+    ).current
+    (row,) = current.slice.rows
+    assert row.key == ("TXSE", "SYNTH")
+    assert row.instrument_id == original.slice.rows[0].instrument_id
+    assert row.identity_observed_at == late
+    assert (
+        plan_current_alpaca_research_prices(
+            current,
+            cutoff=late,
+            today_open=True,
+            price_session=_FRI,
+            price_close_at=_CLOSE,
+            adjustment="raw",
+        )
+        is None
+    )
 
 
 def test_first_inventory_after_close_does_not_prove_earlier_bar_or_guess_calendar():
