@@ -583,6 +583,26 @@ def test_non_whole_or_nonterminal_wire_never_produces_valid_handoff(invoke, kind
     assert not directory.exists()
 
 
+def test_zero_volume_only_keeps_proof_without_reporting_usable_prices(invoke):
+    def get(request):
+        if urlsplit(str(request.url)).path == "/v2/calendar":
+            return _calendar_only(request)
+        symbols = parse_qs(urlsplit(str(request.url)).query)["symbols"][0].split(",")
+        data = _payload(symbols)
+        for symbol in symbols:
+            data["bars"][symbol] = [{**data["bars"][symbol][0], "v": 0}]
+        return _whole(request, data)
+
+    code, output, _, directory, _ = invoke(get)
+    assert code == 1
+    report = json.loads(output.out)
+    assert report["expected"] > 0
+    assert report["zero_volume"] == report["expected"]
+    assert report["received"] == report["missing"] == report["unverified"] == 0
+    packet = json.loads((directory / "result.json").read_text())
+    assert all(batch["proof"] and batch["zero_volume"] for batch in packet["batches"])
+
+
 def test_partial_with_valid_terminal_pages_is_not_full_and_does_not_revive_sql_stage(invoke):
     def get(request):
         if urlsplit(str(request.url)).path == "/v2/calendar":

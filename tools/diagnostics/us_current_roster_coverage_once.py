@@ -65,7 +65,7 @@ def coverage(transport: HTTPTransport, report: dict[str, object]) -> None:
     batches = plan_alpaca_sip_daily_batches(keys, session_dates=(SESSION,), adjustment="raw")
     read, retry = paced_sip_bar_reader(credentials=credentials, transport=transport, clock=now)
     venues = {symbol: venue for venue, symbol in keys}
-    totals = {venue: Counter(requested=0, received=0, confirmed_missing=0, unverified=0)
+    totals = {venue: Counter(requested=0, received=0, zero_volume=0, confirmed_missing=0, unverified=0)
               for venue in sorted(set(venues.values()))}
     for venue in venues.values():
         totals[venue]["requested"] += 1
@@ -95,6 +95,7 @@ def coverage(transport: HTTPTransport, report: dict[str, object]) -> None:
         checked = inspect_alpaca_sip_daily_batch(batch, capture)
         for outcome, pairs in (
             ("received", checked.received),
+            ("zero_volume", tuple((v.returned_symbol,v.trade_date) for v in checked.zero_volume)),
             ("confirmed_missing", checked.missing),
             ("unverified", checked.unverified),
         ):
@@ -116,7 +117,7 @@ def coverage(transport: HTTPTransport, report: dict[str, object]) -> None:
     sums: Counter[str] = Counter()
     for counts in totals.values():
         sums.update(counts)
-    if sums["requested"] != sum(sums[key] for key in ("received", "confirmed_missing", "unverified")):
+    if sums["requested"] != sum(sums[key] for key in ("received", "zero_volume", "confirmed_missing", "unverified")):
         raise AssertionError("coverage count mismatch")
     report.update(
         status=("partial" if sums["unverified"] else "complete" if sums["received"] else "no_bars"),
