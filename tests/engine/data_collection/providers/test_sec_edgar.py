@@ -546,6 +546,42 @@ def test_native_annual_amendment_metadata_does_not_qualify_for_annual_calculatio
         receipt.receipt_id,
     )
     assert sec_edgar.read_sec_periodic_submission(receipt, accession, cutoff=received) is None
+    assert not sec_edgar.read_sec_observed_annual_amendment_ends(
+        receipt, cutoff=received - timedelta(microseconds=1)
+    )
+    assert sec_edgar.read_sec_observed_annual_amendment_ends(receipt, cutoff=received) == {
+        date(2025, 12, 31)
+    }
+
+
+def test_same_year_amendment_warning_needs_no_cover_or_primary_document() -> None:
+    query = SecEdgarQuery("submissions", "1590715")
+    observed_at = datetime(2026, 11, 27, 13, tzinfo=UTC)
+    payload = {
+        "cik": 1590715,
+        "filings": {
+            "recent": {
+                "accessionNumber": ["0001477932-26-007323"],
+                "form": ["10-K/A"],
+                "acceptanceDateTime": ["2026-11-27T11:11:59Z"],
+                "reportDate": ["2025-12-31"],
+            },
+            "files": [],
+        },
+    }
+    receipt = _capture(
+        query, lambda _: _response(json.dumps(payload).encode()), clock=lambda: observed_at
+    )
+    assert isinstance(receipt, SecEdgarReceipt)
+    assert sec_edgar.read_sec_observed_annual_amendment_ends(receipt, cutoff=observed_at) == {
+        date(2025, 12, 31)
+    }
+    assert (
+        sec_edgar.read_sec_periodic_submission_metadata(
+            receipt, "0001477932-26-007323", cutoff=observed_at
+        )
+        is None
+    )
 
 
 def test_reported_identity_is_not_available_before_actual_receipt() -> None:

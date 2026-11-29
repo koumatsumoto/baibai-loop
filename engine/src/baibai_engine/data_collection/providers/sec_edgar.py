@@ -339,6 +339,73 @@ def read_sec_periodic_submission_metadata(
     receipt: SecEdgarReceipt, accession: str, *, cutoff: datetime
 ) -> SecPeriodicSubmissionMetadata | None:
     """Retain a native periodic row, including annual amendments, for separate review."""
+    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate", "primaryDocument")
+    if recent is None or not recent.keys() >= set(columns):
+        return None
+    matches = [
+        (form, accepted, end, document)
+        for candidate, form, accepted, end, document in zip(
+            *(recent[key] for key in columns), strict=True
+        )
+        if candidate == accession
+    ]
+    if len(matches) != 1:
+        return None
+    form, accepted, end, document = matches[0]
+    if (
+        not isinstance(document, str)
+        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.html?", document) is None
+    ):
+        return None
+    period = _native_period_times(accepted, end, received_at=receipt.received_at)
+    if period is None:
+        return None
+    accepted_at, report_end = period
+    match form:
+        case "10-K" | "10-K/A" | "10-Q" | "10-Q/A" as periodic:
+            return SecPeriodicSubmissionMetadata(
+                receipt.request.cik,
+                accession,
+                periodic,
+                accepted_at,
+                report_end,
+                document,
+                receipt.received_at.astimezone(UTC),
+                receipt.receipt_id,
+            )
+        case _:
+            return None
+
+
+def read_sec_observed_annual_amendment_ends(
+    receipt: SecEdgarReceipt, *, cutoff: datetime
+) -> frozenset[date]:
+    """Find explicitly dated amendments in recent Submissions, including unacquired originals.
+
+    A valid row warns that the old year's numbers may have changed. It does not
+    prove any revision, determine that it was cover-only, or supply restated facts.
+    """
+    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate")
+    if recent is None or not recent.keys() >= set(columns):
+        return frozenset()
+    ends = set()
+    for accession, form, accepted, end in zip(*(recent[key] for key in columns), strict=True):
+        if (
+            form == "10-K/A"
+            and isinstance(accession, str)
+            and re.fullmatch(r"[0-9]{10}-[0-9]{2}-[0-9]{6}", accession)
+            and (period := _native_period_times(accepted, end, received_at=receipt.received_at))
+            is not None
+        ):
+            ends.add(period[1])
+    return frozenset(ends)
+
+
+def _admitted_recent_submissions(
+    receipt: SecEdgarReceipt, *, cutoff: datetime
+) -> dict[str, list[object]] | None:
     if cutoff.utcoffset() is None or receipt.received_at.utcoffset() is None:
         raise ValueError("SEC Submissions clocks require a timezone offset")
     if (
@@ -355,26 +422,15 @@ def read_sec_periodic_submission_metadata(
         return None
     filings = payload.get("filings")
     recent = filings.get("recent") if isinstance(filings, dict) else None
-    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate", "primaryDocument")
-    if not isinstance(recent, dict) or not all(
-        isinstance(recent.get(name), list) for name in columns
-    ):
+    if not isinstance(recent, dict):
         return None
-    matches = [
-        (form, accepted, end, document)
-        for candidate, form, accepted, end, document in zip(
-            *(recent[key] for key in columns), strict=True
-        )
-        if candidate == accession
-    ]
-    if len(matches) != 1:
-        return None
-    form, accepted, end, document = matches[0]
-    if form not in ("10-K", "10-K/A", "10-Q", "10-Q/A") or not all(
-        isinstance(x, str) for x in (accepted, end, document)
-    ):
-        return None
-    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.html?", document) is None:
+    return {key: column for key, column in recent.items() if isinstance(column, list)}
+
+
+def _native_period_times(
+    accepted: object, end: object, *, received_at: datetime
+) -> tuple[datetime, date] | None:
+    if not isinstance(accepted, str) or not isinstance(end, str):
         return None
     try:
         stamp = datetime.fromisoformat(accepted)
@@ -383,21 +439,12 @@ def read_sec_periodic_submission_metadata(
         return None
     if (
         stamp.utcoffset() is None
-        or stamp.astimezone(UTC) > receipt.received_at.astimezone(UTC)
+        or stamp.astimezone(UTC) > received_at.astimezone(UTC)
         or report_end.isoformat() != end
         or report_end > stamp.date()
     ):
         return None
-    return SecPeriodicSubmissionMetadata(
-        receipt.request.cik,
-        accession,
-        form,
-        stamp.astimezone(UTC),
-        report_end,
-        document,
-        receipt.received_at.astimezone(UTC),
-        receipt.receipt_id,
-    )
+    return stamp.astimezone(UTC), report_end
 
 
 def capture_sec_edgar(

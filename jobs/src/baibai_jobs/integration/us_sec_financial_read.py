@@ -12,6 +12,7 @@ from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VE
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarQuery,
     SecEdgarReceipt,
+    read_sec_observed_annual_amendment_ends,
     read_sec_periodic_submission,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
@@ -255,7 +256,7 @@ def read_fixed_us_sec_financial(
             canonical_json(
                 {
                     "identity": proof.model_dump(mode="json"),
-                    "selector": "native-fiscal-v1" if read_periods is None else "explicit",
+                    "selector": "native-fiscal-v2" if read_periods is None else "explicit-v2",
                     "filings": {cik: refs.model_dump(mode="json") for cik, refs in by_cik.items()},
                 }
             )
@@ -325,6 +326,14 @@ def read_fixed_us_sec_financial(
                     submissions=recent,
                 )
         period, year = selected.periodic, selected.preceding_year
+        amended_years = read_sec_observed_annual_amendment_ends(recent, cutoff=cutoff)
+        if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:
+            # Publish a deliberate unavailable year so a saved, now-questioned value cannot survive.
+            sec.by_issuer[cik] = replace(sec.by_issuer[cik], periodic="annual_amendment_unresolved")
+            validated = True
+            continue
+        if year is not None and year.report_end in amended_years:
+            year = None  # Quarterly statements and quarter-end equity remain independently valid.
         (replayed,) = observe_sec_issuer_financials(
             tuple(binding.reported_ticker for _, binding in stocks[cik]),
             {cik: period},

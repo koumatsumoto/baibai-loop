@@ -41,7 +41,7 @@ from baibai_jobs.integration.us_sec_financial_read import (
     USSecIssuerPeriods,
     read_fixed_us_sec_financial,
 )
-from baibai_jobs.integration.us_sec_source import _save_sec_json
+from baibai_jobs.integration.us_sec_source import _save_sec_json, read_saved_sec_json
 
 
 @pytest.fixture
@@ -319,6 +319,103 @@ def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(targ
     assert known.periodic_period_end == date(2025, 12, 31)
     assert known.periodic_accession != period.filing.accession
     assert not result.operands_by_instrument
+
+
+def _observe_annual_amendment(store, report_end, *, received_at):
+    """Only the changed native Submissions receipt exists; neither new index nor cover was read."""
+    saved = read_sec_intake_current(store)
+    checkpoint = saved.checkpoint
+    refs = checkpoint.issuers[sec._CIK]
+    query = SecEdgarQuery("submissions", sec._CIK)
+    recent = read_saved_sec_json(store, refs.submissions, query)
+    payload = json.loads(recent.body)
+    accession = f"{sec._CIK}-26-009999"
+    fields = payload["filings"]["recent"]
+    fields["accessionNumber"].append(accession)
+    fields["form"].append("10-K/A")
+    fields["reportDate"].append(report_end.isoformat())
+    fields["acceptanceDateTime"].append((received_at - timedelta(seconds=30)).isoformat())
+    fields["primaryDocument"].append("amendment.htm")
+    captured = capture_sec_edgar(
+        query,
+        transport=sec._transport(payload),
+        contact_email="team@baibai.test",
+        attempt_id=UUID(int=93),
+        clock=lambda: received_at,
+    )
+    assert accession not in refs.filings
+    advanced = refs.model_copy(update={"submissions": _save_sec_json(store, captured)})
+    updated = checkpoint.model_copy(update={"issuers": {sec._CIK: advanced}})
+    write_sec_intake_current(store, updated, previous=saved)
+
+
+@pytest.mark.parametrize(
+    ("amended_end", "ttm_expected"),
+    [(date(2025, 12, 31), None), (date(2024, 12, 31), 140)],
+)
+def test_native_annual_amendment_blocks_only_the_ttm_input_for_its_exact_fy(
+    target, originals, amended_end, ttm_expected
+):
+    store, period, _, cutoff = originals
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert before is not None
+    old = before.operands_by_instrument["us:alpaca:class-c"]
+    assert old.annual.amount_usd == 140
+
+    observed_at = cutoff + timedelta(minutes=1)
+    _observe_annual_amendment(store, amended_end, received_at=observed_at)
+    after = read_fixed_us_sec_financial(
+        store, target, cutoff=observed_at, previous_reference=before.reference
+    )
+    assert after is not None
+    issuer = after.sec.by_issuer[sec._CIK]
+    assert issuer.periodic_accession == period.filing.accession
+    prior = before.sec.by_issuer[sec._CIK]
+    assert issuer.periodic_period_end == prior.periodic_period_end
+    for current, former in zip(issuer.periodic, prior.periodic, strict=True):
+        assert (current.metric, current.basis, current.current_period, current.prior_period) == (
+            former.metric,
+            former.basis,
+            former.current_period,
+            former.prior_period,
+        )
+        for a, b in ((current.current, former.current), (current.prior, former.prior)):
+            assert getattr(a, "amount", a) == getattr(b, "amount", b)
+    output = after.operands_by_instrument["us:alpaca:class-c"]
+    assert output.common_stock is old.common_stock is True
+    assert output.equity == old.equity
+    assert output.available_at == observed_at
+    actual_ttm = None if output.annual is None else output.annual.amount_usd
+    assert actual_ttm == ttm_expected
+
+
+def test_standalone_original_annual_is_replaced_by_a_typed_unavailable_year(target, originals):
+    store, quarter, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    refs = saved.checkpoint.issuers[sec._CIK]
+    annual = refs.model_copy(
+        update={
+            "filings": {
+                key: row for key, row in refs.filings.items() if key != quarter.filing.accession
+            },
+        }
+    )
+    checkpoint = saved.checkpoint.model_copy(update={"issuers": {sec._CIK: annual}})
+    write_sec_intake_current(store, checkpoint, previous=saved)
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert before is not None
+    assert isinstance(before.sec.by_issuer[sec._CIK].periodic, tuple)
+
+    observed_at = cutoff + timedelta(minutes=1)
+    _observe_annual_amendment(store, date(2025, 12, 31), received_at=observed_at)
+    after = read_fixed_us_sec_financial(
+        store, target, cutoff=observed_at, previous_reference=before.reference
+    )
+    assert after is not None  # A deliberate unavailable year must replace the saved original.
+    issuer = after.sec.by_issuer[sec._CIK]
+    assert issuer.periodic == "annual_amendment_unresolved"
+    assert issuer.periodic_accession is None
+    assert not after.operands_by_instrument
 
 
 @pytest.mark.parametrize("failure", ["missing_identity", "unavailable_period", "stop"])
