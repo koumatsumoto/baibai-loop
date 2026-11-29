@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal
@@ -33,7 +34,7 @@ class GrowthDiscovery:
     missing: tuple[str, ...]
 
 
-type _Check = Literal["met", "not_met", "missing", "not_applicable"]
+type GrowthCheck = Literal["met", "not_met", "missing", "not_applicable"]
 _ROUTES = {
     "profit_growth": (
         "positive_net_assets",
@@ -91,7 +92,7 @@ def read_growth_discovery(
         for metric in _INCOME_METRICS
         for value in (metric_value(observation, metric, disclosed_by=metadata.as_of),)
     )
-    checks: dict[str, _Check] = {
+    checks: dict[str, GrowthCheck] = {
         "positive_net_assets": _metric_check(balance, "net_assets"),
         "positive_annual_operating_profit": _metric_check(
             annual, "operating_profit", disclosed_by=metadata.as_of if uses_fy else None
@@ -116,17 +117,22 @@ def read_growth_discovery(
         ),
         "full_fy_without_newer_income_reversal": "not_met" if adverse else "met",
     }
+    return growth_discovery_from_checks(checks), reader
+
+
+def growth_discovery_from_checks(checks: Mapping[str, GrowthCheck]) -> GrowthDiscovery:
+    """Keep the two routes and missing-input semantics common across markets."""
     states = {route: {checks[name] for name in names} for route, names in _ROUTES.items()}
     matched = tuple(route for route, values in states.items() if values == {"met"})
     if matched:
-        return GrowthDiscovery("research_candidate", matched, ()), reader
+        return GrowthDiscovery("research_candidate", matched, ())
     # 非該当の条件は、追加の入力を取得しても成立しない。
     if all("not_met" in values or "not_applicable" in values for values in states.values()):
-        return GrowthDiscovery("not_selected", (), ()), reader
+        return GrowthDiscovery("not_selected", (), ())
     # In an unresolved company, an input can be missing even on the other,
     # already-failed route. A sector N/A is not a failed data acquisition.
     missing = tuple(sorted(name for name, state in checks.items() if state == "missing"))
-    return GrowthDiscovery("input_unresolved", (), missing), reader
+    return GrowthDiscovery("input_unresolved", (), missing)
 
 
 _INCOME_METRICS: tuple[Metric, ...] = ("operating_profit", "operating_margin", "parent_profit")
@@ -138,7 +144,7 @@ def _metric_check(
     *,
     positive: bool = True,
     disclosed_by: date | None = None,
-) -> _Check:
+) -> GrowthCheck:
     if observation is None or observation.period_status in {
         "matching_period_not_observed",
         "accounting_periods_incomparable",
@@ -157,7 +163,7 @@ def _metric_check(
     return "met" if not positive or value > 0 else "not_met"
 
 
-def _change_check(change: dict[str, JsonValue]) -> _Check:
+def _change_check(change: dict[str, JsonValue]) -> GrowthCheck:
     value = change.get("difference")
     if not isinstance(value, (float, int)) or isinstance(value, bool):
         return (
@@ -167,7 +173,9 @@ def _change_check(change: dict[str, JsonValue]) -> _Check:
     return "met" if value > 0 else "not_met"
 
 
-def _basis_check(left: Observation | None, right: Observation | None, *, same_end: bool) -> _Check:
+def _basis_check(
+    left: Observation | None, right: Observation | None, *, same_end: bool
+) -> GrowthCheck:
     aligned = (
         left is not None
         and right is not None
@@ -182,5 +190,5 @@ def _basis_check(left: Observation | None, right: Observation | None, *, same_en
 
 def _interval_check(
     a: dict[str, JsonValue], b: dict[str, JsonValue], *, cohort_bound: bool
-) -> _Check:
+) -> GrowthCheck:
     return "met" if same_comparison_endpoints(a, b, cohort_bound=cohort_bound) else "missing"

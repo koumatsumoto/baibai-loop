@@ -1,0 +1,204 @@
+"""Accepted US filing inputs admit the same independent hypotheses as JP."""
+
+from dataclasses import replace
+from datetime import date, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from json import dumps, loads
+
+import pytest
+from tests.engine.machine_analysis.observations.financials.test_sec_fiscal_observations import (
+    _ALPHABET,
+    _CUTOFF,
+    _quarter,
+    _subjects,
+)
+from tests.engine.machine_analysis.screening import test_financial_growth as jp
+
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecReportedDuration,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    observe_sec_issuer_financials,
+)
+from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+    USIssuerCapitalization,
+    USOperatingRecovery,
+    USQuarterEndEquity,
+    USTTMOperatingIncome,
+    evaluate_us_financial_discovery,
+)
+
+_SESSION = date(2026, 11, 27)
+
+
+def _issuer(*, sales=(100, 120), income=(10, 30), replace_revenue_tag=False):
+    source = _quarter(_ALPHABET)
+    inputs = loads(source.capture.body)
+    gaap = inputs["facts"]["us-gaap"]
+    new_revenue, old_revenue, *_ = gaap["Revenues"]["units"]["USD"]
+    current_source = {k: v for k, v in new_revenue.items() if k != "val"}
+    prior_source = {k: v for k, v in old_revenue.items() if k != "val"}
+    gaap["Revenues"]["units"]["USD"] = [
+        {**fact, "val": value}
+        for fact, value in ((prior_source, sales[0]), (current_source, sales[1]))
+        if value is not None
+    ]
+    if replace_revenue_tag:
+        prior = gaap["Revenues"]["units"]["USD"].pop(0)
+        gaap["RevenueFromContractWithCustomerExcludingAssessedTax"] = {"units": {"USD": [prior]}}
+    gaap["OperatingIncomeLoss"] = {
+        "units": {
+            "USD": [
+                {**fact, "val": value}
+                for fact, value in ((prior_source, income[0]), (current_source, income[1]))
+                if value is not None
+            ]
+        }
+    }
+    body = dumps(inputs).encode()
+    source = replace(
+        source, capture=replace(source.capture, body=body, body_sha256=sha256(body).hexdigest())
+    )
+    (issuer,) = observe_sec_issuer_financials(
+        _subjects(_ALPHABET, "GOOG", "GOOGL"), {_ALPHABET: source}, cutoff=_CUTOFF
+    )
+    assert issuer.periodic_accession is not None
+    assert issuer.periodic_period_end is not None
+    return issuer
+
+
+def _inputs(issuer):
+    end = issuer.periodic_period_end
+    return {
+        "issuer": issuer,
+        "common_stock": True,
+        "operating_margin_applicable": True,
+        "equity": USQuarterEndEquity(
+            issuer.issuer_cik, issuer.periodic_accession, end, Decimal(500)
+        ),
+        "annual": USTTMOperatingIncome(
+            issuer.issuer_cik,
+            SecReportedDuration(end - timedelta(days=363), end),
+            Decimal(90),
+        ),
+        "capitalization": USIssuerCapitalization(issuer.issuer_cik, _SESSION, Decimal(1000)),
+        "price_session": _SESSION,
+    }
+
+
+@pytest.mark.parametrize(
+    ("sales", "income", "annual", "paths"),
+    [
+        ((100, 120), (10, 30), 90, ("profit_growth", "operating_recovery")),
+        ((100, 120), (10, 12), 90, ("profit_growth",)),
+        ((100, 120), (10, 30), -90, ("operating_recovery",)),
+        ((100, 120), (10, 12), -90, ()),
+        ((100, 120), (-15, -5), -90, ("operating_recovery",)),
+    ],
+)
+def test_growth_hypotheses_match_jp_without_any_technical_or_price_data(
+    sales, income, annual, paths
+):
+    values = _inputs(_issuer(sales=sales, income=income))
+    values.update(annual=replace(values["annual"], amount_usd=Decimal(annual)), capitalization=None)
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+
+    data = jp.payloads()
+    margins = tuple(profit / revenue for profit, revenue in zip(income, sales, strict=True))
+    for metric, (before, after) in (
+        ("sales", sales),
+        ("operating_profit", income),
+        ("operating_margin", margins),
+    ):
+        jp.current(data, "quarter")["metrics"][metric]["value"] = after
+        jp.change(data, metric).update(from_value=before, to_value=after, difference=after - before)
+    jp.current(data, "annual_ttm")["metrics"]["operating_profit"]["value"] = annual
+    assert result.growth == jp.evaluate(data)
+    assert result.growth.matched_paths == paths
+    assert result.admits_research is bool(paths)
+    assert result.operating_recovery is None
+
+
+def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_issuer_cap():
+    values = _inputs(_issuer())
+    values["equity"] = replace(values["equity"], amount_usd=Decimal(-1))
+    original = values["capitalization"]
+    result = evaluate_us_financial_discovery("GOOG", **values)
+    assert result.growth.state == "not_selected"
+    assert result.operating_recovery == USOperatingRecovery(Decimal("0.02"), Decimal("0.15"))
+    assert result.admits_research
+    for wrong in (
+        None,
+        replace(original, price_session=_SESSION - timedelta(days=1)),
+        replace(original, issuer_cik="0000000000"),
+        replace(original, amount_usd=Decimal(0)),
+        replace(original, amount_usd=Decimal("NaN")),
+    ):
+        result = evaluate_us_financial_discovery("GOOG", **{**values, "capitalization": wrong})
+        assert result.operating_recovery is None
+        assert not result.admits_research
+
+
+def test_older_price_does_not_gain_a_quarter_published_after_that_session():
+    values = _inputs(_issuer())
+    # The fiscal quarter had already ended but the filing was not published until Aug 26.
+    session = date(2026, 8, 25)
+    values.update(
+        price_session=session,
+        capitalization=replace(values["capitalization"], price_session=session),
+    )
+    result = evaluate_us_financial_discovery("GOOG", **values)
+    assert result.operating_recovery is None
+
+
+@pytest.mark.parametrize("bad_equity", [None, {"accession": "different"}, {"period_end": _SESSION}])
+def test_unverified_balance_is_missing_not_zero(bad_equity):
+    values = _inputs(_issuer())
+    values["equity"] = None if bad_equity is None else replace(values["equity"], **bad_equity)
+    values["capitalization"] = None
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == "input_unresolved"
+    assert "positive_net_assets" in result.growth.missing
+    assert not result.admits_research
+
+
+def test_known_decline_is_not_a_missing_value():
+    values = _inputs(_issuer(sales=(100, 95), income=(10, 7)))
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == "not_selected"
+    assert result.growth.missing == ()
+    assert not result.admits_research
+
+
+@pytest.mark.parametrize("issuer_kwargs", [{"sales": (None, 120)}, {"replace_revenue_tag": True}])
+def test_missing_or_nonsubstitutable_revenue_cannot_be_used_for_margin(issuer_kwargs):
+    values = _inputs(_issuer(**issuer_kwargs))
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == "input_unresolved"
+    assert "quarter_sales_increase" in result.growth.missing
+    assert result.operating_recovery is None
+    assert not result.admits_research
+
+
+def test_inapplicable_margin_and_unknown_company_type_are_distinct():
+    values = _inputs(_issuer())
+    values.update(operating_margin_applicable=False, annual=None)
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+    assert result.growth.state == "input_unresolved"
+    assert "quarter_operating_margin_increase" not in result.growth.missing
+    assert result.operating_recovery is None
+    result = evaluate_us_financial_discovery("GOOGL", **{**values, "common_stock": False})
+    assert result.growth.state == "not_selected"
+    result = evaluate_us_financial_discovery("GOOGL", **{**values, "common_stock": None})
+    assert result.growth.state == "input_unresolved"
+    assert result.growth.missing == ("common_stock_unverified",)
+
+
+def test_same_issuer_classes_keep_distinct_symbols_and_other_issuers_do_not_gain_evidence():
+    values = _inputs(_issuer())
+    assert evaluate_us_financial_discovery("GOOG", **values) == evaluate_us_financial_discovery(
+        "GOOGL", **values
+    )
+    with pytest.raises(ValueError, match="does not identify"):
+        evaluate_us_financial_discovery("DIFFERENT", **values)

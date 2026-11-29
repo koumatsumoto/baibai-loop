@@ -25,6 +25,7 @@ _CONTACT = re.compile(
     r"[A-Za-z0-9_+%\-]+(?:\.[A-Za-z0-9_+%\-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 )
 _CORE_RECENT_COLUMNS = {"accessionNumber", "form", "acceptanceDateTime"}
+SEC_TICKER_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 
 type SecEdgarEndpoint = Literal["submissions", "companyfacts"]
 type _TransferFailure = Literal[
@@ -98,6 +99,66 @@ class SecEdgarReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class SecTickerExchangeReceipt:
+    """The dated EDGAR search directory, not authoritative for listing status or product type."""
+
+    attempt_id: UUID
+    received_at: datetime
+    status_code: int
+    body: bytes = field(repr=False)
+    transfer_failure: _TransferFailure | None
+
+    @property
+    def body_sha256(self) -> str:
+        return sha256(self.body).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class SecTickerExchangeRow:
+    issuer_cik: str
+    ticker: str
+    exchange: str
+    json_pointer: str
+
+
+def read_sec_ticker_exchange(
+    receipt: SecTickerExchangeReceipt, *, cutoff: datetime
+) -> tuple[SecTickerExchangeRow, ...] | Literal["not_yet_received", "invalid_directory"]:
+    """Read explicitly paired native ticker/exchange rows; blank exchanges prove neither."""
+    if any(stamp.utcoffset() is None for stamp in (receipt.received_at, cutoff)):
+        raise ValueError("SEC directory clocks require a timezone offset")
+    if receipt.received_at.astimezone(UTC) > cutoff.astimezone(UTC):
+        return "not_yet_received"
+    if receipt.transfer_failure is not None or receipt.status_code != 200:
+        return "invalid_directory"
+    payload = _read_payload(receipt.body)
+    if (
+        payload is None
+        or payload.get("fields") != ["cik", "name", "ticker", "exchange"]
+        or not isinstance(rows := payload.get("data"), list)
+        or not rows
+    ):
+        return "invalid_directory"
+    result = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, list) or len(row) != 4:
+            return "invalid_directory"
+        raw_cik, _, ticker, exchange = row
+        cik = _cik(raw_cik)
+        if (
+            cik is None
+            or not isinstance(ticker, str)
+            or not ticker
+            or ticker != ticker.strip()
+            or (exchange is not None and not isinstance(exchange, str))
+        ):
+            return "invalid_directory"
+        if exchange:
+            result.append(SecTickerExchangeRow(cik, ticker, exchange, f"/data/{index}"))
+    return tuple(result)
+
+
+@dataclass(frozen=True, slots=True)
 class SecReportedTicker:
     """One literal ticker the SEC reported for this issuer at receipt, not listing history."""
 
@@ -121,12 +182,18 @@ type SecReportedTickerResult = (
         "issuer_mismatch",
         "ticker_list_unverified",
         "ticker_not_reported",
+        "exchange_not_reported",
     ]
 )
 
 
 def observe_reported_ticker(
-    receipt: SecEdgarReceipt, *, symbol: str, expected_cik: str, cutoff: datetime
+    receipt: SecEdgarReceipt,
+    *,
+    symbol: str,
+    expected_cik: str,
+    cutoff: datetime,
+    expected_exchange: str | None = None,
 ) -> SecReportedTickerResult:
     """Require successful, fixed Submissions evidence before joining a quote label to a CIK.
 
@@ -172,6 +239,14 @@ def observe_reported_ticker(
         return "ticker_list_unverified"
     if symbol not in tickers:
         return "ticker_not_reported"
+    if expected_exchange is not None:
+        exchanges = payload.get("exchanges")
+        # These are issuer-level labels. Do not pair two independent arrays by position.
+        if not isinstance(exchanges, list) or not any(
+            isinstance(exchange, str) and exchange.casefold() == expected_exchange.casefold()
+            for exchange in exchanges
+        ):
+            return "exchange_not_reported"
     return SecReportedTicker(
         symbol,
         expected.cik,
@@ -198,6 +273,62 @@ def capture_sec_edgar(
     """
     if type(query) is not SecEdgarQuery:
         raise ValueError("public SEC capture requires a validated SEC query")
+    wire = _capture_sec_response(
+        query.url,
+        transport=transport,
+        contact_email=contact_email,
+        attempt_id=attempt_id,
+        clock=clock,
+    )
+    if isinstance(wire, str):
+        return wire
+    body, received_at, status_code, transfer_failure = wire
+    state, older = (
+        (transfer_failure, None)
+        if transfer_failure is not None
+        else _payload_state(query, _read_payload(body))
+    )
+    return SecEdgarReceipt(
+        request=query,
+        attempt_id=attempt_id,
+        received_at=received_at,
+        status_code=status_code,
+        body=body,
+        state=state,
+        older_submissions_advertised=older,
+        _transfer_failure=transfer_failure,
+    )
+
+
+def capture_sec_ticker_exchange(
+    *,
+    transport: BaseTransport,
+    contact_email: str,
+    attempt_id: UUID,
+    clock: Callable[[], datetime],
+) -> SecTickerExchangeReceipt | Literal["transport_error"]:
+    """GET the fixed SEC directory once under the same caller-owned fair-access limit."""
+    wire = _capture_sec_response(
+        SEC_TICKER_EXCHANGE_URL,
+        transport=transport,
+        contact_email=contact_email,
+        attempt_id=attempt_id,
+        clock=clock,
+    )
+    if isinstance(wire, str):
+        return wire
+    body, received_at, status_code, transfer_failure = wire
+    return SecTickerExchangeReceipt(attempt_id, received_at, status_code, body, transfer_failure)
+
+
+def _capture_sec_response(
+    url: str,
+    *,
+    transport: BaseTransport,
+    contact_email: str,
+    attempt_id: UUID,
+    clock: Callable[[], datetime],
+) -> tuple[bytes, datetime, int, _TransferFailure | None] | Literal["transport_error"]:
     if (
         type(contact_email) is not str
         or len(contact_email) > 254
@@ -206,7 +337,6 @@ def capture_sec_edgar(
         raise ValueError("SEC fair access requires a declared contact email")
     if type(attempt_id) is not UUID or attempt_id.int == 0:
         raise ValueError("SEC capture requires a nonzero attempt UUID")
-    url = query.url
     request = Request(
         "GET",
         url,
@@ -228,21 +358,7 @@ def capture_sec_edgar(
         if type(received_at) is not datetime or received_at.utcoffset() is None:
             raise ValueError("SEC receipt time must have a timezone offset")
         transfer_failure = _transfer_failure(response, request, url, body, stopped)
-        state, older = (
-            (transfer_failure, None)
-            if transfer_failure is not None
-            else _payload_state(query, _read_payload(body))
-        )
-        return SecEdgarReceipt(
-            request=query,
-            attempt_id=attempt_id,
-            received_at=received_at.astimezone(UTC),
-            status_code=response.status_code,
-            body=body,
-            state=state,
-            older_submissions_advertised=older,
-            _transfer_failure=transfer_failure,
-        )
+        return body, received_at.astimezone(UTC), response.status_code, transfer_failure
 
 
 def _read_raw(response: Response) -> tuple[bytes, _TransferFailure | None]:
