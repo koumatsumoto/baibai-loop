@@ -330,7 +330,6 @@ def write_sec_intake_current(
     previous: SavedSecIntakeCurrent | None,
 ) -> SavedSecIntakeCurrent:
     """Advance the index date and remaining work together, only after saving new originals."""
-    retained: dict[str, int] = {}
     if previous is not None:
         if checkpoint == previous.checkpoint:
             return previous
@@ -340,20 +339,21 @@ def write_sec_intake_current(
         ):
             raise ValueError("cannot move the SEC index cursor backwards")
         _require_identity_progress(previous.checkpoint, checkpoint)
-        retained = _body_sizes(previous.checkpoint)
 
-    for digest, size in _body_sizes(checkpoint).items():
-        if digest not in retained:
-            _require_object(store.head(_body_key(digest)), digest, size)
-        elif retained[digest] != size:
-            raise ValueError("SEC receipts disagree on the same original's size")
-
+    # No original checks are needed for a checkpoint that cannot be saved.
     plain = canonical_json(checkpoint.model_dump(mode="json", exclude_defaults=True))
     if len(plain) > _MAX_EXPANDED_BYTES:
         raise ValueError("SEC intake checkpoint exceeds its expanded size bound")
     payload = zstd.compress(plain, level=3)
     if len(payload) > _MAX_CURRENT_BYTES:
         raise ValueError("SEC intake checkpoint exceeds its compressed size bound")
+    retained = _body_sizes(previous.checkpoint) if previous is not None else {}
+    for digest, size in _body_sizes(checkpoint).items():
+        if digest not in retained:
+            _require_object(store.head(_body_key(digest)), digest, size)
+        elif retained[digest] != size:
+            raise ValueError("SEC receipts disagree on the same original's size")
+
     digest = sha256(payload).hexdigest()
     saved = _put(
         store,

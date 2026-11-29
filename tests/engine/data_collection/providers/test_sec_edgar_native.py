@@ -5,6 +5,7 @@ from uuid import UUID
 import pytest
 from tests.helpers.r2_store import CheckedMemoryR2Store, VerifiedMemoryR2Store
 
+from baibai_engine.data_collection.providers import sec_edgar_native
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_INTAKE_CURRENT_KEY,
     SecFilingReceipts,
@@ -217,6 +218,38 @@ def test_valid_raw_larger_than_small_json_bound_and_wrong_body_is_refused():
 
     write_sec_original(store, ref, body)
     assert read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size) == body
+
+
+@pytest.mark.parametrize(
+    ("bound", "message"),
+    [
+        ("_MAX_EXPANDED_BYTES", "expanded size bound"),
+        ("_MAX_CURRENT_BYTES", "compressed size bound"),
+    ],
+)
+def test_oversized_checkpoint_rejects_before_contacting_the_store(monkeypatch, bound, message):
+    store = _Store()
+    previous = write_sec_intake_current(
+        store, SecIntakeCurrent(scanned_through=PREVIOUS_DAY), previous=None
+    )
+    body = b"new original"
+    receipt = _receipt(SUBMISSIONS, body)
+    write_sec_original(store, receipt, body)
+    head_before = tuple(store.head_keys)
+    put_before = tuple(store.put_keys)
+    candidate = SecIntakeCurrent(
+        scanned_through=DAY,
+        issuers={CIK: SecIssuerReceipts(submissions=receipt)},
+    )
+
+    with monkeypatch.context() as limits:
+        limits.setattr(sec_edgar_native, bound, 1)
+        with pytest.raises(ValueError, match=message):
+            write_sec_intake_current(store, candidate, previous=previous)
+
+    assert tuple(store.head_keys) == head_before
+    assert tuple(store.put_keys) == put_before
+    assert read_sec_intake_current(store) == previous
 
 
 def test_current_requires_one_complete_wire_frame_not_only_matching_object_sha():
