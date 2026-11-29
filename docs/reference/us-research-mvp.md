@@ -52,7 +52,7 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 
 ## USDの調査・比較を査読して保存する（正式提案は発行しない）
 
-1. 一社の分析原稿に、ティッカー・上場市場（新規正式レポートはNasdaq／NYSE）・株式クラス・CIK・USD・情報締切と作成時刻を記入する。Alpaca銘柄IDは現行マスターと暦で結び付け、会社・株式クラスはSEC等の原典で別に照合する。
+1. 一社の分析原稿に、ティッカー・上場市場（XNAS／XNYS／XASE／ARCX／BATS）・株式クラス・CIK・USD・情報締切と作成時刻を記入する。Alpaca銘柄IDは現行マスターと暦で結び付け、会社・株式クラスはSEC等の原典で別に照合する。
 2. 当期の開示・対象期間・必要な反対材料を実際に読み、原典・読取時刻と結論を区別する。比較時は同じ元手・終期で基本／下振れの一株価値・取得権のある分配と無利息USD現金を比べ、前提を示す。未確認の数量・執行条件・円換算・税費用は含めない。必要な根拠がなければ `comparison: null` と未確認理由を書く。
 3. 別担当が原典、価格と権利、期間、反証、比較前提を読み、出力の `report_id` と `draft_sha256` に査読者・時差付き日時・`conclusion: "pass"`・確認内容を結び付ける。[原稿と査読JSONの例](../../tests/tools/test_us_research_report.py)。CLIは資料の真偽や査読者本人を認証しない。
 
@@ -68,7 +68,9 @@ uv run --offline python -m tools.experiments.us_research_report save \
   --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
 ```
 
-日足を原稿に記録しない保留や取引所からの直接受領では `--daily-close-proof` を外す。Nasdaqの公式値をSIPから採る場合のみ[別の証拠](#nasdaqの公式終値を固定受領から読む)を指定する。保存は私有新規ファイル。原稿を変えたら再査読する。表示用の本文も必要なら、未使用の私有ファイルへ出し `check-render` で原稿と本文を照合する。両方とも原本の再取得はしない。
+XASE・ARCX・BATSは、`calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。価格を使う場合は、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。価格が未確認なら、現行マスターと受領済みの暦で同じ銘柄・立会を確認し、価格・IEX・現金比較を書かず、未確認事項と再確認条件を明記して `defer` としてのみ保存できる。
+
+XNAS・XNYSで日足を原稿に記録しない保留や取引所からの直接受領では `--daily-close-proof` を外す。Nasdaqの公式値をSIPから採る場合のみ[別の証拠](#nasdaqの公式終値を固定受領から読む)を指定する。保存は私有新規ファイル。原稿を変えたら再査読する。表示用の本文も必要なら、未使用の私有ファイルへ出し `check-render` で原稿と本文を照合する。両方とも原本の再取得はしない。
 
 ```bash
 (umask 077; set -o noclobber; uv run --offline python -m tools.experiments.us_research_report render "$REVIEWED" > "$RENDERED") &&

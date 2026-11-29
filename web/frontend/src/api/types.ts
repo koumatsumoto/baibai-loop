@@ -135,6 +135,8 @@ export interface PortfolioOutcomeView {
   benchmark_cumulative_return_pct: number | null
 }
 
+export type PrimaryUSVenue = 'XNAS' | 'XNYS' | 'XASE' | 'ARCX' | 'BATS'
+
 export interface ProposalCorrection {
   correction_id: NonEmptyStr
   erroneous_ref: ProposalReference
@@ -673,7 +675,7 @@ export interface USProposalView {
   proposal_id: string
   draft_sha256: string
   ticker: string
-  venue: 'XNAS' | 'XNYS'
+  venue: PrimaryUSVenue
   share_class: string
   currency: 'USD'
   session_et: string

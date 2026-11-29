@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, WithJsonSchema
 
+from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_web.readmodel.perspective_vocabulary import PerspectiveAssessment, PerspectiveModel
 
 
@@ -83,7 +84,7 @@ class USProposalView(BaseModel):
     proposal_id: str
     draft_sha256: str
     ticker: str
-    venue: Literal["XNAS", "XNYS"]
+    venue: PrimaryUSVenue
     share_class: str
     currency: Literal["USD"]
     session_et: date

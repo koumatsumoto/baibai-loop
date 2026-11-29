@@ -115,6 +115,17 @@ def _draft(*, ticker="GOOGL"):
     return draft
 
 
+@pytest.mark.parametrize(
+    ("ticker", "sha"),
+    [
+        ("GOOGL", "810488df44fd8b21511c230d36c97141df6d7a0d31cc075ffe3afd956f14eb37"),
+        ("BRK.B", "7f747ccc547d5368e69471852064c2f8a1cf0a3b06428b7233f5bcf9b9fc40d2"),
+    ],
+)
+def test_historical_listing_exchange_report_digest_remains_exact(ticker, sha):
+    assert draft_digest(ReportDraft.model_validate(_draft(ticker=ticker))) == sha
+
+
 def _write(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return str(path)
