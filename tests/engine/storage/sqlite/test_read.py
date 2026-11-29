@@ -187,7 +187,7 @@ def test_sqlite_user_prefix_is_not_sqlite_internal_schema(tmp_path):
         machine_analysis.initialize_run_store,
         initialize_economic_database,
     ):
-        with pytest.raises(RuntimeError, match="explicit|nonempty unversioned store"):
+        with pytest.raises(RuntimeError, match=r"explicit|nonempty unversioned store"):
             initialize(path)
         assert path.read_bytes() == before
 
