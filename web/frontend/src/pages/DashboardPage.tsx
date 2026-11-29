@@ -45,12 +45,18 @@ const allocationLabels: Record<string, string> = {
 
 export function AllocationTooltip({ active, payload }: Pick<TooltipContentProps, 'active' | 'payload'>) {
   if (!active || !payload?.length) return null
+  const rows = payload.flatMap(({ type, name, value }) =>
+    type !== 'none' && name && typeof value === 'number' && Number.isFinite(value)
+      ? [{ name: String(name), value }]
+      : [],
+  )
+  if (rows.length === 0) return null
   return (
     <div className="grid min-w-32 items-start gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
-      {payload.filter((item) => item.type !== 'none' && item.value !== undefined && item.name).map((item, index) => (
+      {rows.map(({ name, value }, index) => (
         <div className="flex w-full min-w-40 items-center justify-between gap-4" key={index}>
-          <span className="text-muted-foreground">{allocationLabels[String(item.name)] ?? String(item.name)}</span>
-          <span className="font-mono font-medium tabular-nums">{formatYen(Number(item.value))}</span>
+          <span className="text-muted-foreground">{allocationLabels[name] ?? name}</span>
+          <span className="font-mono font-medium tabular-nums">{formatYen(value)}</span>
         </div>
       ))}
     </div>

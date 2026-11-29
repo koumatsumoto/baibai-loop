@@ -241,18 +241,19 @@ def _skew(quotes: Sequence[OptionQuote]) -> float | None:
     underlying = _underlying(quotes)
     wing = _nearest(quotes, PUT, underlying * SKEW_PUT_MONEYNESS)
     money = _nearest(quotes, PUT, underlying)
-    if wing is None or money is None:
+    # Sparse chains can map both targets to one contract. That is missing
+    # downside evidence, distinct from two observed IVs that happen to agree.
+    if wing is None or money is None or wing.strike >= money.strike:
         return None
-    return wing - money
+    return wing.implied_volatility - money.implied_volatility
 
 
-def _nearest(quotes: Sequence[OptionQuote], put_call: str, target: float) -> float | None:
-    side = [quote for quote in quotes if quote.put_call == put_call]
-    if not side:
-        return None
+def _nearest(quotes: Sequence[OptionQuote], put_call: str, target: float) -> OptionQuote | None:
     return min(
-        side, key=lambda quote: (abs(quote.strike - target), quote.strike)
-    ).implied_volatility
+        (quote for quote in quotes if quote.put_call == put_call),
+        key=lambda quote: (abs(quote.strike - target), quote.strike),
+        default=None,
+    )
 
 
 def _constant_maturity(
