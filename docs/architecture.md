@@ -6,14 +6,14 @@
 
 1. **取得（L1）**：提供元の原本または契約したnative表現を保持する。取得・正本への反映・分析への採用・公開後の受領確定は別。日本株の日次は到着済みの市場入力を使い、経済L1はL2より先に反映し、後段の失敗で戻さない。米国株の取得は同じ日次の別ジョブ。[取得の共通処理](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)は、価格の受領結果を確定し、再開に必要な根拠を失わない順で銘柄情報を更新する。未取得・途中停止と、確認済みで有効な観測がないことは別。提供元の停止はその提供元の後続取得を、R2の明示停止は次のR2書き込みを止める。暦・対象範囲・価格基準・保存先は共通化しない。
 2. **機械分析（L2）**：ModelGenerationは固定した入力・対象・予定モデルと結果を保持する。価格日、公表日、受領日は揃うとは限らない。ScreeningSelectionはその世代を問い別に探す別IDの索引で、総合順位や買い判定ではない。
-3. **企業判断（L3）**：依頼に応じて調査対象・問い・比較相手をResearch Selectionに固定し、Operationで進捗と成果を管理する。ある問いに該当しない会社も、同じ世代に記録があれば比較できる。AIが企業調査と一株の価値・価格の評価を行い、別作業者が原典・算式・反証を独立検証する。その後、現金・保有・立会を踏まえた提案を作り、評価とは別に提案本文をレビューする。機械検証は構造・参照・計算を確認し、割安や採否は決めない。市場判断は独立した入口で、L2の市場モデルではない。
+3. **企業判断（L3）**：日本株は調査対象・問い・比較相手をResearch Selectionに固定し、Operationで進捗と成果を管理する。ある問いに該当しない会社も、同じ世代に記録があれば比較できる。米国株は保存済み候補の根拠を同じRunsに結び付ける。銘柄を直接指定した調査は別で、日本株のOperationは使わない。AIが企業調査と一株の価値・価格の評価を行い、別作業者が原典・算式・反証を独立検証する。その後、現金・保有・立会を踏まえた提案を作り、評価とは別に提案本文をレビューする。機械検証は構造・参照・計算を確認し、割安や採否は決めない。市場判断は独立した入口で、L2の市場モデルではない。
 4. **人間の結果と表示**：提案の発行は注文・約定ではない。報告された取引等だけが台帳を変える。WebはAppの台帳を再生して保有を求め、取引・保存済みの成績と提案を表示する。時価等は取得できたMarket観測で補う。現在の価格で発行済み提案の採否を判定し直さない。
 
 ### 現在の解析モデル
 
 - **日本株（JP）**：通常の日次は企業財務、企業成長、テクニカル、外部評価、市場環境の五つを生成対象にする。市場環境の個社観測と市場全体は対象を分ける。個社の数値外部評価は[Monex・株マップ](../jobs/OPERATIONS.md#external-assessment-acquisition)から、TradingViewの個社観測はL3補助。産業・社会の動向は必要時にL3で調べ、記事を日次で一括取得・生成しない。[七観点](reference/stock-assessment.md#analysis-domain-integration)は判断を説明する枠で、七つの必須モデルでも多数決でもない。
 - **米国株（US）**：[別ジョブの日次入力](../jobs/OPERATIONS.md#米国株の日次入力)はAlpacaの立会暦・適格銘柄・無調整SIP日足を扱い、条件が揃えば分割調整済み入力も用意する。[統合](../jobs/src/baibai_jobs/integration/models.py)はUSジョブを待たず、固定時点で適格なテクニカル入力をUS GenerationとSelectionとしてRunsへ載せる。同じ立会・証券集合の検証済みSEC入力が揃えば企業財務も生成し、財務・成長からの調査候補を加える。新しい適格入力がなければ前の適格なUS組を残し、異なる立会の組を混ぜない。[調査入口](../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)は同じRunsからその組を読む。日米のモデルが揃ったことや、新規提案の受入を意味しない。
-- **判断と保存**：日米とも評価と提案本文を別に査読し、各査読は元の原稿以降・記録時点以前の実時刻であることを[共通の規則](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)で確認する。本文と査読のSHA-256照合は査読者本人の認証ではない。日本株は現行Runsから調査の問いを絞り、未確認の事実だけL1・一次資料へ戻る。[通常手順](../.agents/skills/investment-judgment/SKILL.md)と[新規提案の受入](../jobs/OPERATIONS.md#production-proposal-acceptance)は別。米国株の固定IEX・SEC診断も日次L2と別。[USD建ての判断](reference/us-research-mvp.md)は独立査読した五つの判断をAppへ保存し、[Webの売買提案](../web/README.md#表示の意味)では同じ署名の公開項目だけを読む。本人が確認した保有は提案の根拠であり、発注・口座操作・台帳への記帳はしない。
+- **判断と保存**：日米とも評価と提案本文を別に査読し、各査読は元の原稿以降・記録時点以前の実時刻であることを[共通の規則](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)で確認する。本文と査読のSHA-256照合は査読者本人の認証ではない。日本株は現行Runsから調査の問いを絞り、未確認の事実だけL1・一次資料へ戻る。[通常手順](../.agents/skills/investment-judgment/SKILL.md)と[新規提案の受入](../jobs/OPERATIONS.md#production-proposal-acceptance)は別。米国株の固定IEX・SEC診断も日次L2と別。[USD建ての判断](reference/us-research-mvp.md)は独立査読した五つの判断をAppへ保存し、[Webの売買提案](../web/README.md#表示の意味)では同じ査読に結び付いた公開項目だけを読む。本人が確認した保有は提案の根拠であり、発注・口座操作・台帳への記帳はしない。
 
 ## 変更する場所
 
@@ -22,7 +22,7 @@
 | 取得範囲、受領、失敗後の再開 | [provider・受領](../engine/src/baibai_engine/data_collection/)／[取得Jobs](../jobs/src/baibai_jobs/acquisition/) | L1は受領内容と時計を持つ。規格化した値で原本を置き換えない。 |
 | 原本の抽出・比較値 | [観測](../engine/src/baibai_engine/machine_analysis/observations/)／[解析モデル](../engine/src/baibai_engine/machine_analysis/models/) | 観測は出典・期間・範囲・精度を持ち、モデルが計算する。[値の読み方](reference/model-observations.md)には経済的な意味と限界を置く。 |
 | 分析入力と索引の固定 | [経済L1](../jobs/src/baibai_jobs/integration/economic_sources.py)・[市場受領](../jobs/src/baibai_jobs/integration/sources.py) → [モデルと索引](../jobs/src/baibai_jobs/integration/models.py) | [JPのモデル入力](../engine/src/baibai_engine/machine_analysis/generation/inputs.py)と[索引の構築](../engine/src/baibai_engine/machine_analysis/screening/policies/discovery.py)は別。生成中に提供元へ取り直さず、表示や個社照会で再選抜しない。日次の実行・再開は[運用手順](../jobs/OPERATIONS.md#daily)。 |
-| 調査対象・判断・提案 | [企業判断CLI](../engine/src/baibai_engine/cli/investment_judgment.py) → [調査の固定と進捗](../engine/src/baibai_engine/investment_judgment/workflow/)・[評価](../engine/src/baibai_engine/investment_judgment/stock_assessment/)・[提案](../engine/src/baibai_engine/investment_judgment/trade_proposal/) | [評価の根拠とReview](reference/stock-assessment.md)、[提案時の経済比較](reference/trade-proposal.md)。価値を支持するかと、今この資金を使うかは別の判断。 |
+| 調査対象・判断・提案 | JP：[企業判断CLI](../engine/src/baibai_engine/cli/investment_judgment.py) → [調査の固定と進捗](../engine/src/baibai_engine/investment_judgment/workflow/)・[評価](../engine/src/baibai_engine/investment_judgment/stock_assessment/)・[提案](../engine/src/baibai_engine/investment_judgment/trade_proposal/)。US：[調査・正式記録](reference/us-research-mvp.md)。 | [評価の根拠とReview](reference/stock-assessment.md)、[提案時の経済比較](reference/trade-proposal.md)。価値を支持するかと、今この資金を使うかは別の判断。 |
 | 約定・cash・保有・成績 | [台帳](../engine/src/baibai_engine/portfolio/ledger/) → [保有](../engine/src/baibai_engine/portfolio/holdings/)・[成績](../engine/src/baibai_engine/portfolio/performance/) | 報告された事実を保ち、提案の採否や調査完了と混ぜない。 |
 | 保存・公開・表示 | [保存機構](../engine/src/baibai_engine/storage/)／[Machineの切替](../jobs/src/baibai_jobs/publication/machine_current.py)／[Webの表示生成と配信](../web/README.md#実装と配信) | storageはSQLite・snapshot・条件付き転送を担当し、採否や業務規則を決めない。公開と表示はデータの正本を決める処理と保存済みデータを読む処理に分ける。 |
 
