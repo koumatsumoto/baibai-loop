@@ -23,12 +23,12 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     read_sec_intake_current,
     read_sec_original,
 )
+from baibai_engine.data_collection.providers.sec_sic import observe_sec_issuer_industry
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     SecFilingWitness,
     SecPublicFilingObservation,
 )
-from baibai_engine.data_collection.providers.sec_sic import observe_sec_issuer_industry
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
     SecCoverSecurity,
     SecFilingCoverCapture,
