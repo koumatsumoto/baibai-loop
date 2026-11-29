@@ -527,7 +527,9 @@ def model_input(
             ("jquants_all_issues_daily_margin", "balance_date"),
         ):
             connection.execute(
-                f"DELETE FROM {table} WHERE {column} < ? OR {column} > ?",  # nosec B608
+                # Exact-day replay cannot replace noncanonical keys inside the text interval.
+                f"DELETE FROM {table} WHERE {column} < ? OR {column} > ? "  # nosec B608
+                f"OR {column} IS NOT date({column}, '+0 days')",
                 (first.isoformat(), last.isoformat()),
             )
         result = _project_selection(

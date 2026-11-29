@@ -65,12 +65,12 @@ def coverage(path):
         ).fetchall()
 
 
-def build(store, fixed, cal, market, mirror, *, at=AT, previous=None):
+def build(store, fixed, cal, market, mirror, *, at=AT, as_of=DAY, previous=None):
     saved = projection.model_input(
         store,
         fixed,
         cal,
-        as_of=DAY,
+        as_of=as_of,
         evaluated_at=at,
         market=market,
         mirror_root=mirror,
@@ -232,6 +232,64 @@ def test_old_l2_is_optional_and_latest_cannot_change_fixed_input(tmp_path, monke
     assert HEAD_KEY not in store.get_keys
     assert CALENDAR_HEAD not in store.get_keys
     assert any(key.startswith(PREFIX + "packs/") for key in store.get_keys)
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "balance_day"),
+    [
+        ("jquants_weekly_margin", "week_end", date(2026, 9, 11)),
+        ("jquants_all_issues_daily_margin", "balance_date", DAY),
+    ],
+)
+def test_noncanonical_balance_day_cannot_reach_a_publication(
+    tmp_path, monkeypatch, table, column, balance_day
+):
+    monkeypatch.setattr(projection, "WEEKLY_BALANCE_LOOKBACK_DAYS", 7)
+    earlier, later = date(2026, 9, 11), date(2026, 9, 28)
+    store = MemoryR2Store()
+    owner = MarginInterestL1(store, tmp_path / "raw")
+    owner.initialize()
+    owner.commit(
+        [
+            attempt("earlier-week", day=earlier),
+            attempt("last-week", day=WEEK),
+            attempt("first-daily", rows=records(publication=later)),
+            attempt(
+                "second-daily",
+                day=later,
+                rows=records(later, publication=later + timedelta(days=1)),
+            ),
+        ]
+    )
+    cal = calendar(store, tmp_path / "calendar", earlier, later)
+    market, mirror = tmp_path / "market.sqlite", tmp_path / "mirror"
+    with closing(open_connection(market)):
+        pass
+    fixed = owner.fixed()
+    clean, previous = build(store, fixed, cal, market, mirror, as_of=later)
+    assert all(manifest.coverage_status == "complete" for manifest in previous.values())
+    expected_rows, expected_coverage = rows(market), coverage(market)
+    with closing(open_connection(market)) as connection, connection:
+        # Inside the source window and the series band, but unreachable by exact-day replay.
+        inserted = connection.execute(
+            f"INSERT INTO {table} ({column}, ticker, long_vol, short_vol) "
+            f"SELECT ?, ticker, long_vol, short_vol FROM {table} WHERE {column}=?",
+            (balance_day.isoformat() + "T00:00:00", balance_day.isoformat()),
+        )
+        assert inserted.rowcount == 1
+
+    saved, published = build(store, fixed, cal, market, mirror, as_of=later, previous=previous)
+    cold = tmp_path / "cold.sqlite"
+    projection.materialize_saved_input(store, saved, output=cold)
+    assert saved == clean
+    for name, expected in previous.items():
+        actual = published[name]
+        assert actual.totals.rows == expected.totals.rows
+        assert {obj.key for part in actual.partitions for obj in part.objects} == {
+            obj.key for part in expected.partitions for obj in part.objects
+        }
+    assert rows(market) == expected_rows == rows(cold)
+    assert coverage(market) == expected_coverage == coverage(cold)
 
 
 def test_unavailable_and_partial_sources_never_keep_unproven_rows(tmp_path, monkeypatch):
