@@ -127,7 +127,7 @@ def test_only_main_can_use_a_fresh_same_attempt_retirement_proof(file, writers):
     gate = jobs["retirement"]
     condition = "github.ref == 'refs/heads/main'"
     if file == "cloud-daily-batch-current.yml":
-        condition += " && !inputs.us_only"
+        condition += " && !inputs.us_only && inputs.us_current_roster_backfill == ''"
     assert gate["if"] == "${{ " + condition + " }}"
     assert gate["uses"] == "./.github/workflows/cloud-writer-retirement.yml"
     assert gate["permissions"] == {"contents": "read", "actions": "read"}
