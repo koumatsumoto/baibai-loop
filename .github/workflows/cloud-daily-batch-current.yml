@@ -1,6 +1,6 @@
 name: cloud-daily-batch
 # The watchdog reads the actual as-of from the terminal result.
-run-name: "daily ${{ inputs.asof || '' }}"
+run-name: "${{ inputs.us_only && 'us-market-only' || format('daily {0}', inputs.asof || '') }}"
 
 on:
   schedule:
@@ -26,18 +26,23 @@ on:
         required: false
         type: boolean
         default: false
+      us_only:
+        description: "米国の日次入力だけを実行する（日本株の統合・公開、基準日指定は対象外）"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: common-source-integration
+  group: ${{ inputs.us_only && 'us-market-recovery' || 'common-source-integration' }}
   queue: max
   cancel-in-progress: false
 
 jobs:
   retirement:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.us_only }}
     uses: ./.github/workflows/cloud-writer-retirement.yml
     permissions:
       contents: read
@@ -339,7 +344,12 @@ jobs:
     if: >-
       ${{ github.ref == 'refs/heads/main'
       && (github.event_name == 'schedule'
-      || (github.event_name == 'workflow_dispatch' && inputs.us_market == true)) }}
+      || (github.event_name == 'workflow_dispatch' && (inputs.us_market || inputs.us_only))) }}
+    # Standalone recovery need not wait for JP, but never start two US writers.
+    concurrency:
+      group: us-market-input-writer
+      queue: max
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:

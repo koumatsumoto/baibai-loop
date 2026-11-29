@@ -83,7 +83,7 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 ### 米国株の日次入力
 
-定期は同じ共通日次、手動は `-f us_market=true` を付けたときだけ `us-market` が動く。`asof` は日本株だけ。元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決め、NY日付をまたぐ待機や、元run時点にまだ引けていなかった立会へのずれを検出したら別日の取得に切り替えない。
+定期は同じ日次で日米を実行する。手動の既定は日本株だけ、`-f us_market=true` は日米両方。米国の日次入力だけを再実行するには `gh workflow run cloud-daily-batch-current.yml --ref main -f us_only=true`。この場合、日本株の統合・公開は実行せず、日本株用の `asof` 等は使わない。元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決め、NY日付をまたぐ待機や、元run時点にまだ引けていなかった立会へのずれを検出したら別日の取得に切り替えない。
 
 1. 引け済みの直近立会について、同じ立会の引け前に取得したAlpaca Assetsの銘柄マスターを使って無調整SIP日足を保存する。受領・確認済み欠測・未確認を分け、確定済みの立会は取り直さない。全対象が確認済み欠測なら `no_observations` であり、価格を取得できた意味ではない。引け前の同日マスターがないときは `preclose_master_unavailable`。今日のマスターで過去を埋めず、未確認分は同じマスターが残る間だけ再試行できる。
 2. 前立会の日足が不足しても、NY当日が立会日かつ引け前なら、共有銘柄マスターのUS区画だけをAlpaca Assetsで更新する。初回はこの準備から始める。JP区画は変えない。
