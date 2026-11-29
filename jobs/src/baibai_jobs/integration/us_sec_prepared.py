@@ -4,6 +4,7 @@ from base64 import b64encode
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from hashlib import md5, sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -185,8 +186,13 @@ def save_prepared_us_financial(
         path.write_bytes(data)
         if not before_write():
             return "cutoff"
+        put = (
+            partial(store.put_file, single_attempt=True)
+            if isinstance(store, Boto3R2Store)
+            else store.put_file
+        )
         try:
-            result = store.put_file(
+            result = put(
                 CURRENT_PREPARED_US_FINANCIAL_KEY,
                 path,
                 sha256=digest,

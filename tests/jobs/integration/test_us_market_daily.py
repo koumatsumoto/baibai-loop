@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import MockTransport
+from tests.helpers.r2_store import VerifiedMemoryR2Store
 from tests.jobs.integration.test_alpaca_research_scope import _asset
 from tests.jobs.integration.test_listing_master_current import _JP, _refresh, _Store
 from tests.jobs.integration.test_us_daily_handoff import _ENV, _PRIVATE_HEADER, _whole
@@ -46,7 +47,7 @@ _CALENDAR = {
 _UNRELATED = "lake/pointers/market/current.json"
 
 
-class _NativeStore(_Store):
+class _NativeStore(_Store, VerifiedMemoryR2Store):
     def close(self):
         pass
 
@@ -78,6 +79,8 @@ def run(monkeypatch, capsys):
         identity_seen=None,
         clock_ref=None,
         capture_sec_identity=None,
+        seed_sec=None,
+        sec_reply=None,
     ):
         if identity_seen is not None:
             first = AlpacaAssetsReceipt(identity_seen, json.dumps(assets).encode())
@@ -91,11 +94,16 @@ def run(monkeypatch, capsys):
                 "US",
                 lambda previous: prepare_alpaca_research_inventory(old, previous=previous).current,
             )
+        if seed_sec is not None:
+            seed_sec(store)
         calls = []
         clock = [stamp] if clock_ref is None else clock_ref
 
         def provider(request):
-            path = urlsplit(str(request.url)).path
+            url = urlsplit(str(request.url))
+            if sec_reply is not None and url.hostname in {"www.sec.gov", "data.sec.gov"}:
+                return sec_reply(request, store)
+            path = url.path
             q = parse_qs(urlsplit(str(request.url)).query)
             technical = (
                 path == "/v2/calendar"
@@ -434,7 +442,7 @@ def test_partial_receipt_with_wrong_observed_listing_does_not_request_its_valid_
     assert store.put_keys == puts
 
 
-def _native_split_fixture(log, *, expect_master):
+def _native_split_fixture(log, *, expect_master, active_symbol="AAPL"):
     def respond(request, store):
         path = urlsplit(str(request.url)).path
         log.append(path)
@@ -458,7 +466,7 @@ def _native_split_fixture(log, *, expect_master):
                 ],
             )
         assert q["adjustment"] == ["split"]
-        assert q["symbols"] == ["AAPL,ETF"]
+        assert q["symbols"] == [",".join(sorted((active_symbol, "ETF")))]
         assert start == _DAYS[-21]
         assert end == _FRI
         days = [d for d in _DAYS if start <= d <= end]
@@ -476,7 +484,10 @@ def _native_split_fixture(log, *, expect_master):
 
         return _whole(
             request,
-            {"bars": {"AAPL": [row(i, d) for i, d in enumerate(days)]}, "next_page_token": None},
+            {
+                "bars": {active_symbol: [row(i, d) for i, d in enumerate(days)]},
+                "next_page_token": None,
+            },
         )
 
     return respond

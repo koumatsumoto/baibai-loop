@@ -41,6 +41,7 @@ from baibai_jobs.integration.us_split_starter import (
 )
 from baibai_jobs.integration.us_split_wire import (
     WIRE_LIMIT,
+    SplitWire,
     decode_wire,
     encode_source,
     source_from_wire,
@@ -68,6 +69,12 @@ def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] |
             SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT, single_attempt=True
         )
     return store.get_checked_object(SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
+
+
+def read_current_us_split_wire(store: CheckedObjectMetadataReader) -> tuple[SplitWire, str] | None:
+    """Reopen the bounded native split and exact object SHA for the US preparation owner."""
+    found = _current(store)
+    return (decode_wire(found[0]), found[1].metadata["sha256"]) if found is not None else None
 
 
 type CheckStatus = Literal["acquire", "covered", "newer", "corrupt_current", "unavailable"]

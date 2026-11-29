@@ -370,9 +370,9 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
     )
 
 
-@pytest.mark.parametrize("sec_replay", [False, True])
+@pytest.mark.parametrize("prepared_financial", [False, True])
 def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent(
-    us_daily, integration, tmp_path, monkeypatch, capsys, sec_replay
+    us_daily, integration, tmp_path, monkeypatch, capsys, prepared_financial
 ):
     import json
     import sqlite3
@@ -404,7 +404,18 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         write_lake_store_origin,
     )
     from baibai_jobs.integration import models as job
-    from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY
+    from baibai_jobs.integration.us_sec_prepared import (
+        CURRENT_PREPARED_US_FINANCIAL_KEY,
+        PreparedUSFinancialPin,
+        prepare_us_financial,
+        save_prepared_us_financial,
+    )
+    from baibai_jobs.integration.us_split_current import (
+        SPLIT_CURRENT_KEY,
+        read_current_us_split_wire,
+        save_current_us_split,
+    )
+    from baibai_jobs.integration.us_split_wire import source_from_wire
 
     # The actual US daily entry runs before the actual JP model entry. Its synthetic
     # services enforce pre-close pin/readback and give one genuine, bounded match.
@@ -429,9 +440,12 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     monkeypatch.setattr(job, "datetime", Clock)
     monkeypatch.setattr(selection_store, "datetime", Clock)
 
+    us_reads = []
+
     class OptionalReader:
         def get_checked_object(self, key, *, max_bytes):
-            assert key == SPLIT_CURRENT_KEY
+            assert key in {SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY}
+            us_reads.append(key)
             return store.get_checked_object(key, max_bytes=max_bytes)
 
         def close(self):
@@ -502,16 +516,19 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         str(kwargs["growth_start"]),
     ]
 
-    def read_financial(target, *, cutoff, previous_reference):
-        assert target.listing.slice.session == _FRI
-        if previous_reference is not None:
-            assert previous_reference == "fixture:fixed-receipt-set-True"
-            return None
-        return _saved_finance(target, cutoff, symbol="AAPL", venue="Nasdaq")
+    original = read_current_us_split_wire(store)
+    assert original is not None
+    split, split_sha = original
+    fin_cutoff = split.cutoff + timedelta(seconds=15)
+    if prepared_financial:
+        pin = PreparedUSFinancialPin.from_split(split, sha256=split_sha)
+        finance = _saved_finance(pin.target, fin_cutoff, symbol="AAPL", venue="Nasdaq")
+        packet = prepare_us_financial(pin, finance, prepared_at=fin_cutoff + timedelta(seconds=5))
+        assert save_prepared_us_financial(store, packet, before_write=lambda: True) == "updated"
 
-    runner = read_financial if sec_replay else None
     store.get_keys.clear()
-    assert job.main(args, read_us_financial=runner) == 0
+    assert job.main(args) == 0
+    assert us_reads == [SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY]
     assert store.get_keys.count(SPLIT_CURRENT_KEY) == 1
     assert json.loads(notice.read_text())["us_technical_publication"] == "published"
     result = read_publication(path=kwargs["runs"], market="US")
@@ -524,7 +541,8 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         result.generation.inputs["split"].descriptor["split_sha256"]
         == store.values[SPLIT_CURRENT_KEY].metadata["sha256"]
     )
-    assert read_publication(path=kwargs["runs"]).generation.generation_id == "models-new-release"
+    jp = read_publication(path=kwargs["runs"])
+    assert jp.generation.generation_id == "models-new-release"
     from baibai_engine.cli.investment_judgment import main as research
 
     scope = [
@@ -556,7 +574,8 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     assert candidate["instrument_id"] == f"us:alpaca:{UUID(int=1)}"
     assert (candidate["primary_mic"], candidate["symbol"]) == ("XNAS", "AAPL")
     assert candidate["technical_model"]["payload"]["max_split_history_sessions"] == 21
-    if sec_replay:
+    if prepared_financial:
+        assert result.generation.evaluation_time == fin_cutoff
         assert research_context["purpose"] == "multi_path_discovery_only"
         assert candidate["financial_model"]["payload"]["source"] == "sec_edgar"
     else:
@@ -572,19 +591,31 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
             "replay_us_split_starter",
             lambda *_, **__: pytest.fail("identical fixed input must not recompute the US models"),
         )
-        store.get_keys.clear()
-        assert job.main(args, read_us_financial=runner) == 0
-        assert store.get_keys.count(SPLIT_CURRENT_KEY) == 1
+        us_reads.clear()
+        assert job.main(args) == 0
+        assert us_reads == [SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY]
         assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
         assert _us_wire(kwargs["runs"]) == retained
+        if prepared_financial:
+            # A fresh split with no matching prepared receipt must not evict the financial pair.
+            newer = replace(source_from_wire(split), cutoff_at=split.cutoff + timedelta(seconds=1))
+            assert save_current_us_split(store, newer, raw_day=raw) == "updated"
+            fix_base("new-release", "a" * 64)
+            us_reads.clear()
+            assert job.main(args) == 0
+            assert us_reads == [SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY]
+            assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
+            assert _us_wire(kwargs["runs"]) == retained
+            assert read_publication(path=kwargs["runs"]) == jp
     store.values.pop(SPLIT_CURRENT_KEY)
     fix_base("new-release", "a" * 64)
-    store.get_keys.clear()
-    assert job.main(args, read_us_financial=runner) == 0
-    assert store.get_keys.count(SPLIT_CURRENT_KEY) == 1
+    us_reads.clear()
+    assert job.main(args) == 0
+    assert us_reads == [SPLIT_CURRENT_KEY]
     assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
     assert _us_wire(kwargs["runs"]) == retained
     assert read_publication(path=kwargs["runs"], market="US") == result
+    assert read_publication(path=kwargs["runs"]) == jp
 
 
 @pytest.mark.parametrize(

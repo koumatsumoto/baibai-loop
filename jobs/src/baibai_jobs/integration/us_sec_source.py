@@ -365,7 +365,8 @@ class USSecDailySource:
         self._wait = wait
         self._monotonic = monotonic_clock
 
-    def _window_store(self, deadline: datetime) -> SecOriginalStore:
+    def store_within(self, deadline: datetime) -> SecOriginalStore:
+        """Use the same bounded, one-attempt original store for this optional US stage."""
         cls = (
             _WindowCheckedStore
             if isinstance(self._store, CheckedObjectMetadataReader)
@@ -380,7 +381,7 @@ class USSecDailySource:
         deadline: datetime,
     ) -> USSecIdentityStatus:
         deadline = min(deadline, target.price_close_at)
-        store = self._window_store(deadline)
+        store = self.store_within(deadline)
         try:
             return self._capture_identity(store, target, deadline=deadline)
         except AcquisitionDeadlineExceeded:
@@ -851,7 +852,7 @@ class USSecDailySource:
             raise ValueError("do not start an open EDGAR index day")
         if type(max_filings) is not int or max_filings < 0:
             raise ValueError("SEC intake requires a nonnegative filing limit")
-        store = self._window_store(deadline)
+        store = self.store_within(deadline)
         previous = None
         try:
             previous = read_sec_intake_current(store)

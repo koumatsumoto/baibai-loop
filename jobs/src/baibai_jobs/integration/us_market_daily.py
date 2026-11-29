@@ -56,8 +56,18 @@ from baibai_jobs.integration.us_daily_prices import (
     require_native_sip_scope,
 )
 from baibai_jobs.integration.us_sec_daily import CaptureUSSecIdentity, USSecDailyTarget
+from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
+from baibai_jobs.integration.us_sec_prepared import (
+    PreparedUSFinancialPin,
+    prepare_us_financial,
+    save_prepared_us_financial,
+)
 from baibai_jobs.integration.us_sec_source import USSecDailySource, USSecSourceConfig
-from baibai_jobs.integration.us_split_current import save_current_us_split, split_acquisition_status
+from baibai_jobs.integration.us_split_current import (
+    read_current_us_split_wire,
+    save_current_us_split,
+    split_acquisition_status,
+)
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.schedule import us_market_run_origin
 
@@ -346,6 +356,59 @@ def _advance_sec_filings(
     }
 
 
+def _prepare_sec_financial(
+    store: ListingMasterStore,
+    source: USSecDailySource,
+    *,
+    target: USSecDailyTarget,
+    raw: SavedAlpacaSIPDay,
+    deadline: datetime,
+    clock: Callable[[], datetime],
+) -> str:
+    def within_budget() -> bool:
+        return clock() < deadline
+
+    if not within_budget():
+        return "budget_exhausted"
+    found = read_current_us_split_wire(store)
+    cutoff = clock()
+    if cutoff >= deadline:
+        return "budget_exhausted"
+    if found is None:
+        return "split_unavailable"
+    split, digest = found
+    day = raw.day
+    if (
+        split.raw_sha256 != raw.sha256
+        or split.raw_scope_sha256 != day.scope_sha256
+        or split.raw_expected != day.expected
+        or (split.session, split.raw_closed_at) != (day.session, day.closed_at)
+        or not day.closed_at <= split.cutoff <= cutoff
+    ):
+        return "split_mismatch"
+    pin = PreparedUSFinancialPin.from_split(split, sha256=digest)
+    if pin.target.listing_sha256 != target.listing_sha256:
+        return "split_mismatch"
+
+    # This job owns the optional SEC R2 traffic. Do not refetch prices, reach a
+    # provider, or move the fixed evidence clock while reading the originals.
+    data = read_fixed_us_sec_financial(
+        source.store_within(deadline),
+        pin.target,
+        cutoff=cutoff,
+        previous_reference=None,
+        within_budget=within_budget,
+    )
+    prepared_at = clock()
+    if prepared_at >= deadline:
+        return "budget_exhausted"
+    if data is None:
+        return "source_unavailable"
+    packet = prepare_us_financial(pin, data, prepared_at=prepared_at)
+    status = save_prepared_us_financial(store, packet, before_write=within_budget)
+    return "budget_exhausted" if status == "cutoff" else status
+
+
 def run_us_market_daily(
     store: ListingMasterStore,
     *,
@@ -477,8 +540,33 @@ def run_us_market_daily(
                 except R2OperationStopped:
                     report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
                     complete = False
+                    stopped = True
                 except Exception as error:
                     report["sec_filings"] = {"status": "unavailable:" + type(error).__name__}
+
+            if stopped:
+                report["sec_prepared"] = "unavailable:R2OperationStopped"
+            elif isinstance(filing_target, str):
+                report["sec_prepared"] = filing_target
+            elif raw is None or split not in {"updated", "unchanged", "covered"}:
+                report["sec_prepared"] = "split_unavailable"
+            else:
+                try:
+                    report["sec_prepared"] = _prepare_sec_financial(
+                        store,
+                        sec_source,
+                        target=filing_target,
+                        raw=raw,
+                        deadline=deadline,
+                        clock=clock,
+                    )
+                except AcquisitionDeadlineExceeded:
+                    report["sec_prepared"] = "budget_exhausted"
+                except R2OperationStopped:
+                    report["sec_prepared"] = "unavailable:R2OperationStopped"
+                    complete = False
+                except Exception as error:
+                    report["sec_prepared"] = "unavailable:" + type(error).__name__
     return int(not complete), report
 
 
