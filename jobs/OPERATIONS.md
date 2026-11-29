@@ -223,7 +223,7 @@ with_publication_lease() (
 
 関数は処理の失敗後もreleaseを試す。解放失敗ではhandleを保持する。busyならowner/expiry/runを確認し、hard cancel後も元期限までは待つ。Actionsのqueueだけではlocal writerを排除できない。不正leaseは自動修復せず、全active/pending writerがいないと確認した明示復旧時だけexact keyを扱う。prefix削除や世代の書換えで古いwriterを通さない。
 
-原本に基づく修正は隔離copyで先に比較し、承認済みの共通日次へ同梱する。MarketやRunsだけの上書きは行わない。経済だけの承認済み変更は `with_publication_lease jobs/scripts/r2_transfer.sh push-indicators` を使い、L2利用のための再pushは不要。App・経済の手動転送で条件付きPUTはリトライしない。応答不明・有効なETagなしでは、成功扱いせず正本を照合する。
+原本に基づく修正は隔離copyで先に比較し、承認済みの共通日次へ同梱する。MarketやRunsだけの上書きは行わない。経済だけの承認済み変更は `with_publication_lease jobs/scripts/r2_transfer.sh push-indicators` を使い、L2利用のための再pushは不要。App・経済の手動転送では、条件付きPUTに対するAWS CLIの通常リトライを行わない。応答不明・有効なETagなしでは、成功扱いせず正本を照合する。
 
 ### machine公開の結果不明
 
@@ -324,6 +324,8 @@ schemaが合わない・台帳を読めない場合に初期化や変換はし�
 | [記事](#article-acquisition) | 必要時の調査だけ。新規の定期・手動一括取得や日次統合はなく、固定済みの出典は別経路で読む。 |
 
 取得時には全market/applicationをhydrateしない。同source/groupのqueueと共有quotaを守り、L2不足だけで再GETしない。[経済のsource input](#経済単独公開と失敗再開)は経済統合から発行し、元bindingで再開する。計画材料が欠けたときは空seedや全DB取得で代用しない。形式変更時は対応readerを先行させ、非対応writerをdrainする。
+
+取得の通知はジョブ成否とprivate stageの実受領を分ける。native L1を直接処理する場合はstage対象外で、未実行・取消・不明を受領成功に数えない。取得成功は正本採用・取得範囲全体の完了の証明ではない。
 
 破損handoffは当該sourceの失敗として他を進める。経済等の正本やR2全体の障害では止まる。`needs_explicit_recovery`は元ID/hash/時計/markerを保った限定回復とし、正常nullや遅着を一律全期間取得で埋めない。
 
