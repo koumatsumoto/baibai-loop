@@ -498,6 +498,30 @@ def test_prior_price_download_crossing_close_does_not_lose_a_real_preclose_roste
     assert store.put_keys[-1] == LISTING_MASTER_CURRENT_KEY
 
 
+def test_shared_master_read_crossing_close_keeps_calendar_checked_price_session(run, monkeypatch):
+    close = datetime(2026, 11, 30, 21, tzinfo=UTC)
+    started = close - timedelta(minutes=1)
+    clock = [started]
+    read = us_market_daily.read_current_listing_master_bytes
+
+    def delayed_read(store):
+        pin = read(store)
+        clock[0] = close + timedelta(minutes=1)
+        return pin
+
+    monkeypatch.setattr(us_market_daily, "read_current_listing_master_bytes", delayed_read)
+    code, report, calls, store = run(started, clock_ref=clock)
+    assert report["sip_prices"]["status"] == "saved"
+    assert code == 1  # The opportunity for today's pre-close Assets GET was already missed.
+    assert report["listing_master"]["status"] == "refresh_window_closed"
+    assert calls == ["/v2/calendar", "/v2/stocks/bars"]
+    saved = read_alpaca_sip_day(store, session=_FRI)
+    assert saved is not None
+    assert saved.day.closed_at == _SHORT_CLOSE
+    assert read_alpaca_sip_day(store, session=_MON) is None
+    assert read_current_listing_master(store)["US"].slice.session == _FRI
+
+
 @pytest.mark.parametrize(
     "arrived", [datetime(2026, 11, 30, 21, tzinfo=UTC), datetime(2026, 12, 1, 5, tzinfo=UTC)]
 )

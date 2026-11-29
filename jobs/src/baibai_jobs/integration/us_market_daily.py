@@ -482,9 +482,9 @@ def run_us_market_daily(
         return 1, {"status": "calendar_unavailable", "reason": calendar.problem, **denied}
     pin = read_current_listing_master_bytes(store)
     previous = decode_current_listing_master(pin).get("US") if pin is not None else None
-    # An Assets read may itself cross the close; keep the already verified price
-    # session selection separate from actual response and persistence times.
-    session_cutoff = clock()
+    # A master read or Assets request may cross the close. Keep the price session
+    # fixed at the verified calendar check; receipt and persistence use real clocks.
+    session_cutoff = checked_at
     today_session = calendar.session(today)
     assets_receipt = None
     try:
