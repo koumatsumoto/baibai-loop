@@ -123,8 +123,9 @@ def _calendar_only(request):
     return _whole(request, _CALENDAR_ROWS)
 
 
+@pytest.mark.parametrize(("venue", "ticker"), [("XNYS", "BRK.B"), ("XNAS", "GOOG")])
 def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_packet(
-    invoke, tmp_path, capsys
+    invoke, tmp_path, capsys, venue, ticker
 ):
     first_bar = True
 
@@ -202,8 +203,10 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
         )
         assert not isinstance(fixed, str)
         assert len(normalize_alpaca_daily_bars(fixed)) == batch["expected"]
-        if "BRK.B" in spec["symbols"]:
-            _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed)
+        if ticker in spec["symbols"]:
+            _app_roundtrip(
+                tmp_path, capsys, pinned, manifest, calendar, fixed, venue=venue, ticker=ticker
+            )
 
 
 @pytest.mark.parametrize("venue", ["XASE", "ARCX", "BATS", "TXSE"])
@@ -241,9 +244,7 @@ def test_additional_primary_venue_requires_its_generated_daily_handoff(
     _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, venue=venue, ticker=ticker)
 
 
-def _app_roundtrip(
-    tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue="XNYS", ticker="BRK.B"
-):
+def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue, ticker):
     # Use the native files at the same real CLI stages as an operator.
     def when(minutes):
         return (_CUTOFF + timedelta(minutes=minutes)).isoformat()
@@ -255,6 +256,7 @@ def _app_roundtrip(
         venue=venue,
         cutoff_at=when(0),
         prepared_at=when(1),
+        calendar_source_url=CALENDAR_URL,
         daily_close=sip_daily_close_fields(
             fixed,
             ticker=ticker,
@@ -263,9 +265,7 @@ def _app_roundtrip(
             cutoff_at=_CUTOFF,
         ),
     )
-    daily_only = venue != "XNYS"
-    if daily_only:
-        raw["calendar_source_url"] = CALENDAR_URL
+    daily_only = venue not in {"XNAS", "XNYS"}
     context = [
         "--current-listing-master",
         str(pinned),
@@ -441,6 +441,7 @@ def _app_roundtrip(
     assert output.err == ""
     assert saved["review"]["draft_sha256"] == proposal_binding["draft_sha256"]
     assert saved["analysis"]["draft"]["daily_close"] == raw["daily_close"]
+    assert saved["analysis"]["draft"]["calendar_source_url"] == CALENDAR_URL
     assert "next_page_token" not in output.out
     assert all(token not in output.out for token in (*_ENV.values(), _PRIVATE_HEADER))
     views = tmp_path / "serving"

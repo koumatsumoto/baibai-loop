@@ -297,10 +297,8 @@ class ReportDraft(_Record):
     @model_validator(mode="after")
     def _evidence(self) -> Self:
         cutoff_et = _exchange_date(self.cutoff_at)
-        calendar_cited = (
-            str(self.calendar_source_url) == CALENDAR_URL
-            if self.uses_only_alpaca_price_evidence
-            else _listing_https(self.calendar_source_url, self.venue)
+        calendar_cited = str(self.calendar_source_url) == CALENDAR_URL or _listing_https(
+            self.calendar_source_url, self.venue
         )
         if (
             self.prepared_at < self.cutoff_at
