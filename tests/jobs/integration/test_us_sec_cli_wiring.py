@@ -280,8 +280,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     if injected is not None:
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         if injected == "optional_read_error":
-            # Do not require today's aliases to impersonate the last closed roster.
-            # Nothing rereads or rewrites SIP: reopen its exact existing split pin.
+            # Reuse the prior preclose roster without another bar request or saved-input write.
             injected = None
             retry = _MON_ORIGIN + timedelta(minutes=16)
             before = store.put_keys.copy()
@@ -291,7 +290,8 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
             assert code == 0
             assert calls == ["/v2/calendar"]
             assert report["sip_prices"]["status"] == "already_saved"
-            assert report["split_technical"] == "preclose_master_unavailable"
+            assert report["split_retry_pin"] == "reused"
+            assert report["split_technical"] == "covered"
             assert report["sec_prepared"] == "updated"
             assert store.put_keys == [*before, CURRENT_PREPARED_US_FINANCIAL_KEY]
             recovered = read_current_us_technical(store, cutoff=retry, use_prepared_financial=True)
