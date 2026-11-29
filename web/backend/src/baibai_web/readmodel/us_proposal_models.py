@@ -6,7 +6,6 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, WithJsonSchema
 
-from baibai_engine.investment_judgment.us_proposal import USProposalAction
 from baibai_web.readmodel.perspective_vocabulary import PerspectiveAssessment, PerspectiveModel
 
 
@@ -60,6 +59,9 @@ class USProposalPerspectiveView(BaseModel):
     assessment: PerspectiveAssessment
     summary: str
     sources: list[USProposalPerspectiveSourceView]
+
+
+type USProposalAction = Literal["buy", "hold", "sell", "no_action", "defer"]
 
 
 class USProposalEntryBasisView(BaseModel):

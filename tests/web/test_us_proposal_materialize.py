@@ -27,6 +27,7 @@ from baibai_engine.investment_judgment.us_proposal import (
     ReportReview,
     SipCloseProof,
     USProposal,
+    USProposalAction,
     USProposalDraft,
     USProposalReview,
     draft_digest,
@@ -76,6 +77,11 @@ def test_public_perspective_schemas_match_the_formal_decision_vocabulary() -> No
         properties = view.model_json_schema()["properties"]
         for name, values in expected.items():
             assert properties[name]["enum"] == list(values)
+
+
+def test_public_action_vocabulary_matches_the_formal_decision() -> None:
+    actions = build_schema()["$defs"]["USProposalAction"]["enum"]
+    assert actions == list(get_args(USProposalAction.__value__))
 
 
 def _save_us(
