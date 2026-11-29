@@ -36,19 +36,19 @@ from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.listing_master_current import read_current_listing_master
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_prepared import CURRENT_PREPARED_US_FINANCIAL_KEY
+from baibai_jobs.integration.us_sec_source import USSecDailySource
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
 )
 from baibai_jobs.integration.us_split_wire import decode_wire
 
-_CONTACT = "sec-agent@example.test"
+_CONTACT = "system@baibai-loop.dev"
 
 
 @pytest.fixture
 def configured(monkeypatch):
     calls = []
-    monkeypatch.setenv("SEC_CONTACT_EMAIL", _CONTACT)
 
     class Source:
         def __init__(self, store, config, transport, *, clock):
@@ -164,28 +164,12 @@ def test_explicit_sec_stop_prevents_further_intake(run, configured, monkeypatch)
     assert report["sec_prepared"] == "unavailable:R2OperationStopped"
 
 
-@pytest.mark.parametrize("contact", [None, "  ", "fixture-private-invalid"])
-def test_sec_contact_blank_or_invalid_never_creates_a_source(run, contact, monkeypatch):
-    if contact is None:
-        monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)
-    else:
-        monkeypatch.setenv("SEC_CONTACT_EMAIL", contact)
-
-    def no_source(*_args, **_kwargs):
-        pytest.fail("no provider source is permitted without an intentional valid contact")
-
-    monkeypatch.setattr(us_market_daily, "USSecDailySource", no_source)
+def test_sec_cli_always_uses_the_project_contact(run, configured, monkeypatch):
+    monkeypatch.setenv("SEC_CONTACT_EMAIL", "not-the-project-contact@example.test")
     code, report, _, _ = run()
     assert code == 0
-    assert report["sip_prices"]["status"] == "saved"
-    assert "sec_identity" not in report
-    assert "sec_filings" not in report
-    assert "sec_prepared" not in report
-    if contact == "fixture-private-invalid":
-        assert report["sec_configuration"] == "invalid_contact"
-        assert contact not in json.dumps(report)
-    else:
-        assert report["sec_configuration"] == "not_configured"
+    assert configured[0][0][0] == "identity"
+    assert _CONTACT not in json.dumps(report)
 
 
 def _companyfacts():
@@ -234,7 +218,8 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
 ):
     # No hand-authored preparation or L2 fixture: the earlier roster, native
     # split, EDGAR archives, CompanyFacts and packet all travel their owners.
-    monkeypatch.setenv("SEC_CONTACT_EMAIL", "team@baibai.test")
+    monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
     clock = [_MON_ORIGIN]
     archive = []
 
@@ -250,6 +235,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
             },
             indexed=(_ACC_A,),
             preclose_recent=True,
+            contact_email=_CONTACT,
         )
         wire.facts_override = _companyfacts()
         archive.append(wire)
@@ -268,6 +254,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
         monkeypatch.setattr(store, "get_checked_object", read)
 
     def sec_reply(request, store):
+        assert request.headers["User-Agent"] == f"Baibai Loop {_CONTACT}"
         assert SPLIT_CURRENT_KEY in store.values
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         if injected == "raw_scope_changed" and str(request.url) == _FACTS:

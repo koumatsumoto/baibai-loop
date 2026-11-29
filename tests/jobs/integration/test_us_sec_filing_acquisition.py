@@ -58,13 +58,23 @@ def _text(request, body, *, media="text/html"):
 
 
 class _ExpectedArchive:
-    def __init__(self, store, target, *, rows=None, indexed=None, preclose_recent=False):
+    def __init__(
+        self,
+        store,
+        target,
+        *,
+        rows=None,
+        indexed=None,
+        preclose_recent=False,
+        contact_email="team@baibai.test",
+    ):
         self.rows = rows or {
             _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
             _ACC_B: ("10-K", _ACCEPTED_2, "2025-12-31", "annual.htm"),
         }
         self.indexed = self.rows if indexed is None else indexed
         self.preclose_recent = preclose_recent
+        self.contact_email = contact_email
         self.ready_facts = True
         self.facts_override = None
         self.bad_end = None
@@ -76,7 +86,7 @@ class _ExpectedArchive:
         self.times = []
         self.source = USSecDailySource(
             store,
-            USSecSourceConfig(contact_email="team@baibai.test"),
+            USSecSourceConfig(contact_email=contact_email),
             MockTransport(self.request),
             clock=lambda: self.clock,
             wait=self.wait,
@@ -91,7 +101,7 @@ class _ExpectedArchive:
         self.starts.append(url)
         self.times.append(self.clock)
         assert request.method == "GET"
-        assert request.headers["user-agent"] == "Baibai Loop team@baibai.test"
+        assert request.headers["user-agent"] == f"Baibai Loop {self.contact_email}"
         assert "authorization" not in request.headers
         if url == SEC_TICKER_EXCHANGE_URL:
             return _whole(

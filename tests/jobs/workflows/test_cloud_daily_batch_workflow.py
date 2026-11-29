@@ -358,7 +358,7 @@ def test_us_job_is_independent_and_manually_opt_in(workflow):
     assert "needs" not in job
     assert "continue-on-error" not in job
     assert "APCA_" not in str(workflow["jobs"]["daily"])
-    assert "SEC_CONTACT_EMAIL" not in str(workflow["jobs"]["daily"])
+    assert "SEC_CONTACT_EMAIL" not in str(workflow)
     assert "US_MARKET" not in str(workflow["jobs"]["daily"])
     assert "secrets." not in str(job["env"])
     assert not any("continue-on-error" in step for step in job["steps"])
@@ -376,7 +376,6 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(tmp_path, work
     assert ".created_at" in steps["clock"]["run"]
     step = steps["us-market-inputs"]
     assert step["env"]["RUN_CREATED_AT"] == "${{ steps.clock.outputs.created_at }}"
-    assert step["env"]["SEC_CONTACT_EMAIL"] == "${{ secrets.SEC_CONTACT_EMAIL }}"
     assert "inputs." not in str(step)
     assert "ASOF" not in str(step)
     uv = tmp_path / "uv"

@@ -54,7 +54,7 @@ class _NativeStore(_Store, VerifiedMemoryR2Store):
 
 @pytest.fixture
 def run(monkeypatch, capsys):
-    monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", lambda *_args, **_kw: None)
     for name, value in _ENV.items():
         monkeypatch.setenv(name, value)
     store = _NativeStore()
@@ -179,7 +179,6 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
     assert result == 0
     assert calls == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
     assert report == {
-        "sec_configuration": "not_configured",
         "split_technical": "source_unavailable",
         "sip_prices": {
             "status": "saved",
