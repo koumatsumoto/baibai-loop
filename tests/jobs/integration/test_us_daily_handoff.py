@@ -24,6 +24,7 @@ from tools.experiments.us_research_mvp import _adjacent_loader, _fixed_alpaca_ca
 from tools.experiments.us_research_report import _calendar_proof
 from tools.experiments.us_research_report import main as research_cli
 
+from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
 from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
@@ -205,25 +206,66 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
             _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed)
 
 
-def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed):
-    # Use the generated files with the unchanged real authoring entry point.
+@pytest.mark.parametrize("venue", ["XASE", "ARCX", "BATS"])
+def test_additional_primary_venue_requires_its_generated_daily_handoff(
+    invoke, tmp_path, capsys, venue
+):
+    ticker = "SYNTH"
+    assets = (((venue, ticker), 1),)
+    prior = observe_alpaca_us(assets, at=_CUTOFF - timedelta(days=3))
+    current = observe_alpaca_us(assets, at=_CUTOFF - timedelta(minutes=1), previous=prior)
+
+    def receive(request):
+        parts = urlsplit(str(request.url))
+        if parts.path == "/v2/calendar":
+            return _calendar_only(request)
+        query = parse_qs(parts.query)
+        assert (query["symbols"], query["feed"], query["adjustment"], query["asof"]) == (
+            [ticker],
+            ["sip"],
+            ["raw"],
+            ["-"],
+        )
+        assert query["start"] == query["end"] == [_FRI.isoformat()]
+        return _whole(request, _payload((ticker,)))
+
+    code, _, _, directory, pinned = invoke(receive, current=current)
+    assert code == 0
+    manifest = directory / "batch-001/capture.json"
+    calendar = _calendar_proof(directory / "calendar.json")
+    spec = json.loads(manifest.read_bytes())
+    fixed = _fixed_alpaca_capture(
+        spec, (ticker,), _adjacent_loader(manifest), _CUTOFF, adjustment="raw", feed="sip"
+    )
+    assert not isinstance(fixed, str)
+    _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, venue=venue, ticker=ticker)
+
+
+def _app_roundtrip(
+    tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue="XNYS", ticker="BRK.B"
+):
+    # Use the native files at the same real CLI stages as an operator.
     def when(minutes):
         return (_CUTOFF + timedelta(minutes=minutes)).isoformat()
 
-    raw = _draft(ticker="BRK.B")
+    raw = _draft(ticker=ticker)
     raw.pop("iex_band")
-    raw.pop("official_close")
+    direct_close = raw.pop("official_close")
     raw.update(
+        venue=venue,
         cutoff_at=when(0),
         prepared_at=when(1),
         daily_close=sip_daily_close_fields(
             fixed,
-            ticker="BRK.B",
+            ticker=ticker,
             session_et=_FRI,
             session_close_at=calendar.session(_FRI).close_at,
             cutoff_at=_CUTOFF,
         ),
     )
+    daily_only = venue != "XNYS"
+    if daily_only:
+        raw["calendar_source_url"] = CALENDAR_URL
     context = [
         "--current-listing-master",
         str(pinned),
@@ -237,6 +279,26 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed):
     at = _CUTOFF + timedelta(minutes=1)
     report = manifest.parent.parent / "result.json"
     original_result = report.read_bytes()
+    if daily_only:
+        assert research_cli(initial[:-2], now=at) == 2
+        assert capsys.readouterr().err == "FAIL draft\n"
+        old_close = {
+            **raw,
+            "daily_close": None,
+            "official_close": {
+                **direct_close,
+                "source_url": "https://www.nyse.com/synthetic-close",
+            },
+        }
+        unsupported = _write(tmp_path / "unsupported.json", old_close)
+        assert research_cli(["draft-digest", unsupported, *context], now=at) == 2
+        assert capsys.readouterr().err == "FAIL draft\n"
+        wrong_calendar = _write(
+            tmp_path / "unsupported.json",
+            {**raw, "calendar_source_url": "https://www.nyse.com/synthetic-calendar"},
+        )
+        assert research_cli(["draft-digest", wrong_calendar, *context], now=at) == 2
+        assert capsys.readouterr().err == "FAIL draft\n"
     report.unlink()
     assert research_cli(initial, now=at) == 2
     assert capsys.readouterr().err == "FAIL draft\n"
@@ -249,7 +311,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed):
     assert research_cli(initial, now=at) == 0
     binding = json.loads(capsys.readouterr().out)
     replacement = tmp_path / "same-label-other-instrument.json"
-    another = ((("XNYS", "BRK.B"), 999),)
+    another = (((venue, ticker), 999),)
     prior = observe_alpaca_us(another, at=_CUTOFF - timedelta(days=3))
     current = observe_alpaca_us(another, at=_CUTOFF, previous=prior)
     replacement.write_bytes(encode_current_listing_master({"US": current}))
@@ -307,6 +369,30 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed):
     repin.write_bytes(encode_current_listing_master(listings))
     assert repin.read_bytes() != pinned.read_bytes()
     formal_context = [context[0], str(repin), *context[2:]]
+    if daily_only:
+        spec = json.loads(original_proof)
+        spec.pop("source_handoff")
+        spec["request_id"] = "synthetic-standalone"
+        manifest.write_text(json.dumps(spec))
+        assert research_cli(initial, now=at) == 2
+        assert capsys.readouterr().err == "FAIL draft\n"
+        assert (
+            research_cli(
+                ["proposal-digest", analysis, decision, *formal_context],
+                now=_CUTOFF + timedelta(minutes=4),
+            )
+            == 2
+        )
+        assert capsys.readouterr().err == "FAIL US proposal draft\n"
+        manifest.write_bytes(original_proof)
+        assert (
+            research_cli(
+                ["proposal-digest", analysis, decision, *wrong_context],
+                now=_CUTOFF + timedelta(minutes=4),
+            )
+            == 2
+        )
+        assert capsys.readouterr().err == "FAIL US proposal draft\n"
     assert (
         research_cli(
             ["proposal-digest", analysis, decision, *formal_context],
@@ -362,6 +448,8 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed):
     served = json.loads((views / "views/latest-us-proposal.json").read_bytes())["proposal"]
     assert served["proposal_id"] == proposal_binding["proposal_id"]
     assert served["draft_sha256"] == proposal_binding["draft_sha256"]
+    assert (served["venue"], served["ticker"]) == (venue, ticker)
+    assert served["comparison_price"]["origin"] == "alpaca_sip_daily_close"
     assert served["reason"] == saved["decision"]["reason"]
 
 

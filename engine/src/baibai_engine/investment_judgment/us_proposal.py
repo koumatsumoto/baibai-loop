@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import zlib
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -38,7 +39,11 @@ from baibai_engine.data_collection.providers.alpaca_auctions import (
     SipAuctionReceipt,
     read_nasdaq_official_close,
 )
-from baibai_engine.data_collection.providers.alpaca_calendar import AlpacaCalendarReading
+from baibai_engine.data_collection.providers.alpaca_calendar import (
+    CALENDAR_URL,
+    AlpacaCalendarReading,
+)
+from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.investment_judgment.contracts import PerspectiveAssessment, PerspectiveModel
 from baibai_engine.investment_judgment.us_research_admission import (
     USResearchListingBasis,
@@ -55,7 +60,9 @@ from baibai_engine.primitives.numbers import finite_decimal
 from baibai_engine.storage.sqlite.application.write import connect_existing
 
 _ET = ZoneInfo("America/New_York")
-_EXCHANGE_HOST = {"XNAS": "nasdaq.com", "XNYS": "nyse.com"}
+# These are the only supported direct listing-exchange citations. Other MICs
+# use the verified Paper calendar and the same raw SIP source as the daily path.
+_EXCHANGE_HOST: dict[PrimaryUSVenue, str] = {"XNAS": "nasdaq.com", "XNYS": "nyse.com"}
 _TICKER_PATTERN = r"^[A-Z][A-Z0-9]*(?:\.[A-Z0-9]+)?$"
 _TICKER_MAX_LENGTH = 8
 
@@ -233,16 +240,26 @@ def _public_https(url: HttpUrl) -> bool:
     return url.scheme == "https" and url.username is None and url.password is None
 
 
-def _listing_https(url: HttpUrl, venue: str) -> bool:
-    host, listing_host = url.host or "", _EXCHANGE_HOST[venue]
-    return _public_https(url) and (host == listing_host or host.endswith("." + listing_host))
+def _listing_https(url: HttpUrl, venue: PrimaryUSVenue) -> bool:
+    host, listing_host = url.host or "", _EXCHANGE_HOST.get(venue)
+    return (
+        listing_host is not None
+        and _public_https(url)
+        and (host == listing_host or host.endswith("." + listing_host))
+    )
+
+
+class _ScreeningBasis(_Record):
+    generation_id: Text
+    screening_selection_id: Text
+    selection_sha256: Digest
 
 
 class ReportDraft(_Record):
     kind: Literal["us_stock_analytical_report"]
     report_id: ReportId
     author_identity: Text
-    venue: Literal["XNAS", "XNYS"]
+    venue: PrimaryUSVenue
     ticker: Annotated[str, Field(pattern=_TICKER_PATTERN, max_length=_TICKER_MAX_LENGTH)]
     cik: Annotated[str, Field(min_length=10, max_length=10, pattern=r"^0*[1-9][0-9]*$")]
     share_class: Text
@@ -253,6 +270,9 @@ class ReportDraft(_Record):
     session_close_at: _ReportClock
     calendar_source_url: HttpUrl
     listing_basis: USResearchListingBasis | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    screening_basis: _ScreeningBasis | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     iex_band: _IEXBand | None = None
@@ -266,14 +286,27 @@ class ReportDraft(_Record):
     comparison: _Comparison | None
     unresolved: tuple[Text, ...]
 
+    @property
+    def uses_only_alpaca_price_evidence(self) -> bool:
+        return self.venue not in _EXCHANGE_HOST
+
+    @property
+    def requires_daily_handoff(self) -> bool:
+        return self.uses_only_alpaca_price_evidence and self.daily_close is not None
+
     @model_validator(mode="after")
     def _evidence(self) -> Self:
         cutoff_et = _exchange_date(self.cutoff_at)
+        calendar_cited = (
+            str(self.calendar_source_url) == CALENDAR_URL
+            if self.uses_only_alpaca_price_evidence
+            else _listing_https(self.calendar_source_url, self.venue)
+        )
         if (
             self.prepared_at < self.cutoff_at
             or self.session_close_at > self.cutoff_at
             or _exchange_date(self.session_close_at) != self.expected_session_et
-            or not _listing_https(self.calendar_source_url, self.venue)
+            or not calendar_cited
             or (
                 self.listing_basis is not None
                 and not self.expected_session_et
@@ -296,6 +329,8 @@ class ReportDraft(_Record):
             raise ValueError("IEX window does not establish the expected session at cutoff")
         daily = self.daily_close
         close = self.official_close
+        if self.uses_only_alpaca_price_evidence and daily is None and band is not None:
+            raise ValueError("IEX does not replace a missing raw SIP daily close")
         if daily is not None and (
             close is not None
             or daily.symbol != self.ticker
@@ -341,12 +376,41 @@ class ReportDraft(_Record):
         return self.daily_close or self.official_close
 
 
+def _require_screening_basis(draft: ReportDraft, path: Path | None) -> None:
+    ref = draft.screening_basis
+    if ref is None:
+        if path is not None:
+            raise ValueError("a pinned Runs requires an explicit US report screening basis")
+        return
+    if path is None or draft.listing_basis is None:
+        raise ValueError("a screening-based US report requires its pinned Runs and listing")
+    from baibai_engine.investment_judgment.workflow.us_selection_context import (
+        require_saved_us_candidate,
+    )
+
+    try:
+        require_saved_us_candidate(
+            path,
+            generation_id=ref.generation_id,
+            selection_id=ref.screening_selection_id,
+            selection_sha256=ref.selection_sha256,
+            session=draft.expected_session_et,
+            known_at=draft.cutoff_at,
+            listing=(draft.venue, draft.ticker),
+            instrument_id=draft.listing_basis.instrument_id,
+            issuer_cik=draft.cik,
+        )
+    except (EOFError, zlib.error) as error:
+        raise ValueError("the pinned US screening result is unreadable") from error
+
+
 def admit_new_us_report(
     draft: ReportDraft,
     current: CurrentListingMarket | None,
     calendar: AlpacaCalendarReading,
     *,
     checked_at: datetime,
+    runs_path: Path | None = None,
 ) -> ReportDraft:
     """Bind even a price-incomplete draft to the current listing and known session."""
     if checked_at.utcoffset() is None or draft.prepared_at > checked_at:
@@ -362,7 +426,9 @@ def admit_new_us_report(
     )
     if draft.listing_basis is not None and draft.listing_basis != basis:
         raise ValueError("US Research draft identifies a different listing instance")
-    return draft.model_copy(update={"listing_basis": basis})
+    admitted = draft.model_copy(update={"listing_basis": basis})
+    _require_screening_basis(admitted, runs_path)
+    return admitted
 
 
 @dataclass(frozen=True, slots=True)
@@ -696,17 +762,64 @@ class _USProposalPerspective(_Record):
         return self
 
 
+type USProposalAction = Literal["buy", "hold", "sell", "no_action", "defer"]
+
+
+class _USPositionFact(_Record):
+    """Owner-attested as-of state, not an account, order, or balance."""
+
+    source: Literal["owner_confirmation"]
+    instrument_id: Text
+    confirmed_at: _ReportClock
+    state: Literal["held", "not_held"]
+
+
+class _USConditionalEntry(_Record):
+    kind: Literal["price_conditional_entry"]
+    position: _USPositionFact
+    valuation_ceiling_usd_per_share: Price
+
+
+class _USHoldingJudgment(_Record):
+    kind: Literal[
+        "thesis_intact",
+        "sufficient_remaining_reward",
+        "thesis_invalidated",
+        "insufficient_remaining_reward",
+    ]
+    position: _USPositionFact
+    original_thesis: Text
+    # One of the facts already included in the independently reviewed analysis.
+    financial_evidence_number: Annotated[int, Field(strict=True, ge=1)]
+
+
+type _USActionBasis = Annotated[
+    _USConditionalEntry | _USHoldingJudgment, Field(discriminator="kind")
+]
+
+
 class USProposalDraft(_Record):
     proposal_id: USProposalId
     author_identity: Text
     prepared_at: _ReportClock
-    action: Literal["no_action", "defer"]
+    action: USProposalAction
     reason: Text
     revisit_when: Text
     # Absent authored rows must not change the digest of an existing reviewed decision.
     model_perspectives: tuple[_USProposalPerspective, ...] = Field(
         default=(), exclude_if=lambda value: not value
     )
+    action_basis: _USActionBasis | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @property
+    def comparison_required(self) -> bool:
+        return self.action in {"no_action", "buy"} or (
+            isinstance(self.action_basis, _USHoldingJudgment)
+            and self.action_basis.kind
+            in {"sufficient_remaining_reward", "insufficient_remaining_reward"}
+        )
 
     @model_validator(mode="after")
     def _unique_perspectives(self) -> Self:
@@ -734,8 +847,51 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
         raise ValueError("US perspective citation was not observed by the report cutoff")
     if draft.prepared_at < analysis.review.reviewed_at:
         raise ValueError("decision must follow the analysis review")
-    if draft.action == "no_action" and analysis.draft.comparison is None:
-        raise ValueError("no_action requires a comparison with observed price evidence")
+    report = analysis.draft
+    if (
+        report.uses_only_alpaca_price_evidence
+        and report.daily_close is None
+        and draft.action != "defer"
+    ):
+        raise ValueError("only an explicit defer can be saved without this venue's raw SIP close")
+    if draft.comparison_required and report.comparison is None:
+        raise ValueError(f"{draft.action} requires a comparison with observed price evidence")
+    if (
+        draft.action in {"buy", "hold", "sell"}
+        and draft.comparison_required
+        and report.daily_close is None
+    ):
+        raise ValueError(f"{draft.action} requires the verified raw SIP daily close")
+    basis = draft.action_basis
+    if draft.action in {"no_action", "defer"}:
+        if basis is not None:
+            raise ValueError("US inaction does not have an active action basis")
+        return
+    if basis is None:
+        raise ValueError("US buy, hold and sell require an action basis")
+    position = basis.position
+    if report.listing_basis is None or position.instrument_id != report.listing_basis.instrument_id:
+        raise ValueError("US position confirmation must identify the reviewed listing")
+    if not report.session_close_at <= position.confirmed_at <= draft.prepared_at:
+        raise ValueError("US position confirmation must be between session close and decision")
+    if isinstance(basis, _USConditionalEntry):
+        if draft.action != "buy" or position.state != "not_held":
+            raise ValueError("US conditional entry requires a confirmed unheld listing")
+        assert report.comparison is not None
+        if report.comparison.base.difference_from_cash(basis.valuation_ceiling_usd_per_share) <= 0:
+            raise ValueError("US entry valuation ceiling must be below the base case value")
+        return
+    expected = "hold" if basis.kind in {"thesis_intact", "sufficient_remaining_reward"} else "sell"
+    if draft.action != expected or position.state != "held":
+        raise ValueError("US holding reassessment requires a matching action and confirmed holding")
+    if basis.financial_evidence_number > len(report.financial_evidence):
+        raise ValueError("US holding reassessment must refer to reviewed financial evidence")
+    if basis.kind == "sufficient_remaining_reward":
+        comparison, close = report.comparison, report.comparison_price
+        assert comparison is not None
+        assert close is not None
+        if comparison.base.difference_from_cash(close.price_usd) <= 0:
+            raise ValueError("US sufficient remaining reward must exceed cash in the base case")
 
 
 def _require_future_horizon(
@@ -743,11 +899,11 @@ def _require_future_horizon(
 ) -> None:
     comparison = analysis.draft.comparison
     if (
-        draft.action == "no_action"
+        draft.comparison_required
         and comparison is not None
         and comparison.horizon_et <= _exchange_date(at)
     ):
-        raise ValueError("no_action requires a comparison horizon after the recorded ET date")
+        raise ValueError(f"{draft.action} requires a comparison horizon after the recorded ET date")
 
 
 def _decision_digest(draft: USProposalDraft, analysis: ReviewedReport) -> str:
@@ -795,7 +951,9 @@ def prepare_us_proposal(
     current: USProposalCurrentInputs,
     checked_at: datetime,
     sip_proof: CloseProof | None = None,
+    runs_path: Path | None = None,
 ) -> str:
+    _require_screening_basis(analysis.draft, runs_path)
     require_close_receipt(analysis.draft, sip_proof)
     _validate_decision(draft, analysis)
     _require_current_us_proposal(draft, analysis, current, checked_at=checked_at)
@@ -809,6 +967,14 @@ class USProposal(_Record):
     analysis: ReviewedReport
     review: USProposalReview
     published_at: _ReportClock
+
+    @property
+    def price_condition_met_at_recorded_close(self) -> bool | None:
+        """Compare only the saved close and opinion ceiling, never an execution quote."""
+        basis, close = self.decision.action_basis, self.analysis.draft.comparison_price
+        if not isinstance(basis, _USConditionalEntry) or close is None:
+            return None
+        return close.price_usd <= basis.valuation_ceiling_usd_per_share
 
     @model_validator(mode="after")
     def _review_matches_decision(self) -> Self:
@@ -840,8 +1006,10 @@ def save_us_proposal(
     read_current: Callable[[], USProposalCurrentInputs],
     clock: Callable[[], datetime],
     sip_proof: CloseProof | None = None,
+    runs_path: Path | None = None,
 ) -> USProposal:
     """Check the caller's current local pin after acquiring the App write lock."""
+    _require_screening_basis(analysis.draft, runs_path)
     require_close_receipt(analysis.draft, sip_proof)
     render_reviewed_report(analysis)
     with closing(connect_existing(path)) as connection, connection:

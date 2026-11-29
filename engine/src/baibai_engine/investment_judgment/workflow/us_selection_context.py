@@ -1,4 +1,4 @@
-"""Research intake of saved US technical candidates. This is not formal US report admission."""
+"""Read and verify explicitly selected US discovery candidates from a pinned Runs."""
 
 from contextlib import closing
 from datetime import date, datetime
@@ -14,6 +14,7 @@ from baibai_engine.investment_judgment.workflow.case_screening import (
 from baibai_engine.machine_analysis.generation.query import (
     read_research_model_inputs_from_connection,
 )
+from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 _PAGE_SIZE = 24
@@ -182,3 +183,73 @@ def _read_page(
         "next_page": page + 1 if start + len(rows) < len(matched) else None,
         "candidates": candidates,
     }
+
+
+def require_saved_us_candidate(
+    path: Path,
+    *,
+    generation_id: str,
+    selection_id: str,
+    selection_sha256: str,
+    session: date,
+    known_at: datetime,
+    listing: ListingKey,
+    instrument_id: str,
+    issuer_cik: str,
+) -> None:
+    """Verify an explicitly selected subject and its evidence using one fixed Runs read."""
+    with closing(connect_read_only(path)) as connection:
+        connection.execute("BEGIN")
+        saved = read_us_technical_selection_from_connection(
+            connection,
+            selection_id=selection_id,
+            as_of=session,
+            known_at=known_at,
+            expected_generation_id=generation_id,
+        )
+        if (
+            saved is None
+            or saved.price_session != session.isoformat()
+            or saved.sha256 != selection_sha256
+        ):
+            raise ValueError("report differs from its fixed US screening publication")
+        row = next(
+            (item for item in saved.result.rows if item.instrument_id == instrument_id), None
+        )
+        if (
+            row is None
+            or (row.primary_mic, row.symbol) != listing
+            or instrument_id not in saved.result.tickers
+        ):
+            raise ValueError("report does not describe the selected US screening candidate")
+        models = read_research_model_inputs_from_connection(
+            connection, generation_id, targets=(instrument_id,), market="US"
+        )
+        if models is None:
+            raise ValueError("selected US model generation is unavailable")
+        technical = models.result("technical_analysis", instrument_id)
+        if row.technical_state == "matched" and (
+            technical is None
+            or (
+                technical.payload.get("market"),
+                technical.payload.get("primary_mic"),
+                technical.payload.get("ticker"),
+                technical.payload.get("price_source"),
+            )
+            != ("US", *listing, "alpaca_sip_daily_split")
+        ):
+            raise ValueError("report differs from its selected US technical evidence")
+        financial = models.result("company_financials", instrument_id)
+        if financial is None:
+            if row.technical_state != "matched":
+                raise ValueError("financial candidate requires its saved SEC evidence")
+            return
+        payload = financial.payload
+        if (
+            payload.get("market"),
+            payload.get("source"),
+            payload.get("primary_mic"),
+            payload.get("ticker"),
+            payload.get("issuer_cik"),
+        ) != ("US", "sec_edgar", *listing, issuer_cik):
+            raise ValueError("report issuer differs from its selected SEC evidence")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlencode
@@ -12,6 +12,12 @@ from zoneinfo import ZoneInfo
 
 from tools.experiments.us_research_report import main as run_cli
 
+from baibai_engine.data_collection.providers.alpaca import (
+    BarsCapture,
+    BarsResponse,
+    DailyBarsQuery,
+    capture_daily_bars,
+)
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
@@ -44,7 +50,60 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 
 _NY = ZoneInfo("America/New_York")
-_EXCHANGE = {"XNAS": "NASDAQ", "XNYS": "NYSE"}
+_EXCHANGE = {
+    "XNAS": "NASDAQ",
+    "XNYS": "NYSE",
+    "XASE": "AMEX",
+    "ARCX": "ARCA",
+    "BATS": "BATS",
+}
+
+
+def write_sip_daily_price(
+    path: Path,
+    *,
+    ticker: str,
+    session_et: date,
+    received_at: datetime,
+    price: str,
+) -> BarsCapture:
+    """Put a synthetic single-page raw SIP receipt through the real transport codec."""
+    query = DailyBarsQuery((ticker,), session_et, session_et, "-", "raw", feed="sip")
+    timestamp = datetime.combine(session_et, time.min, tzinfo=_NY).astimezone(UTC).isoformat()
+    body = (
+        f'{{"bars":{{"{ticker}":[{{"t":"{timestamp}",'
+        f'"o":{price},"h":{price},"l":{price},"c":{price},"v":2}}]}},'
+        '"next_page_token":null}'
+    ).encode()
+    payload = path.with_suffix(".bars.json")
+    payload.write_bytes(body)
+    path.write_text(
+        json.dumps(
+            {
+                "request_id": "synthetic-opinion-sip",
+                "start": session_et.isoformat(),
+                "end": session_et.isoformat(),
+                "symbols": [ticker],
+                "pages": [
+                    {
+                        "file": payload.name,
+                        "sha256": sha256(body).hexdigest(),
+                        "status": 200,
+                        "received_at": received_at.isoformat(),
+                        "request_url": query.url(),
+                        "response_url": query.url(),
+                        "complete": True,
+                        "redirected": False,
+                    }
+                ],
+            }
+        )
+    )
+    return capture_daily_bars(
+        query,
+        request_id="synthetic-opinion-sip",
+        transport=lambda _: BarsResponse(200, received_at, body),
+    )
 
 
 def write_calendar_capture(
