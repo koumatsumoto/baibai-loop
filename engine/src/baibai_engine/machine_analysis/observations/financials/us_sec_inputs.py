@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
+from hashlib import sha256
 
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarReceipt,
@@ -27,6 +28,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import Li
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
+    encode_current_listing_master,
 )
 
 _SEC_MIC = {
@@ -54,7 +56,9 @@ class SecListingIssuer:
 @dataclass(frozen=True, slots=True)
 class USSecInputs:
     price_session: date
+    price_close_at: datetime
     cutoff: datetime
+    listing_sha256: str
     directory_sha256: str | None
     directory_received_at: datetime | None
     by_instrument: dict[str, SecListingIssuer]
@@ -117,6 +121,11 @@ def _bound_reported_ticker(
     return observed
 
 
+def us_sec_listing_sha256(current: CurrentListingMarket) -> str:
+    """Name the exact US section without coupling it to unrelated JP updates."""
+    return sha256(encode_current_listing_master({"US": current})).hexdigest()
+
+
 def bind_us_sec_inputs(
     current: CurrentListingMarket,
     *,
@@ -157,6 +166,7 @@ def bind_us_sec_inputs(
     ) != len(scope):
         raise ValueError("US SEC inputs require unique listing and instrument IDs")
 
+    listing_sha256 = us_sec_listing_sha256(current)
     rows = (
         "directory_missing"
         if directory is None
@@ -164,7 +174,15 @@ def bind_us_sec_inputs(
     )
     if isinstance(rows, str):
         return USSecInputs(
-            price_session, cutoff, None, None, {}, {}, dict.fromkeys((i for _, i in scope), rows)
+            price_session,
+            close,
+            cutoff,
+            listing_sha256,
+            None,
+            None,
+            {},
+            {},
+            dict.fromkeys((i for _, i in scope), rows),
         )
     assert directory is not None
     directory_received = directory.received_at.astimezone(UTC)
@@ -209,7 +227,9 @@ def bind_us_sec_inputs(
     )
     return USSecInputs(
         price_session,
+        close,
         cutoff,
+        listing_sha256,
         directory.body_sha256,
         directory_received,
         bindings,

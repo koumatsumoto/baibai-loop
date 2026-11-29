@@ -77,6 +77,7 @@ def run(monkeypatch, capsys):
         split_reply=None,
         identity_seen=None,
         clock_ref=None,
+        capture_sec_identity=None,
     ):
         if identity_seen is not None:
             first = AlpacaAssetsReceipt(identity_seen, json.dumps(assets).encode())
@@ -148,7 +149,8 @@ def run(monkeypatch, capsys):
         monkeypatch.setattr(us_market_daily, "Boto3R2Store", bucket)
         monkeypatch.setattr(us_market_daily, "_now", lambda: clock[0])
         result = us_market_daily.main(
-            ["--run-created-at", (origin or stamp).isoformat(), "--event", event]
+            ["--run-created-at", (origin or stamp).isoformat(), "--event", event],
+            capture_sec_identity=capture_sec_identity,
         )
         output = capsys.readouterr()
         assert not output.err
@@ -569,11 +571,13 @@ def test_global_r2_stop_during_today_refresh_also_stops_optional_split(run, monk
     code, report, _, store = run(
         identity_seen=_FRI_ORIGIN - timedelta(days=60),
         split_reply=_native_split_fixture(log, expect_master=_FRI),
+        capture_sec_identity=unexpected_preflight,
     )
     assert code == 1
     assert report["sip_prices"]["status"] == "saved"
     assert report["listing_master"] == {"status": "failed", "reason": "R2OperationStopped"}
     assert report["split_technical"] == "unavailable:R2OperationStopped"
+    assert report["sec_identity"] == "unavailable:R2OperationStopped"
     assert not log
     assert SPLIT_CURRENT_KEY not in store.put_keys
 

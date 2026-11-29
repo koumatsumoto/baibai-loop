@@ -41,6 +41,7 @@ from baibai_engine.storage.objects.r2 import Boto3R2Store, R2OperationStopped
 from baibai_jobs.integration.listing_master_current import (
     ListingMasterStore,
     apply_listing_market_update,
+    read_current_listing_master,
     read_current_listing_master_bytes,
 )
 from baibai_jobs.integration.us_daily_handoff import (
@@ -54,6 +55,7 @@ from baibai_jobs.integration.us_daily_prices import (
     latest_closed_us_session,
     require_native_sip_scope,
 )
+from baibai_jobs.integration.us_sec_daily import CaptureUSSecIdentity, USSecDailyTarget
 from baibai_jobs.integration.us_split_current import save_current_us_split, split_acquisition_status
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.schedule import us_market_run_origin
@@ -266,6 +268,30 @@ def _refresh_split_starter(
     return "budget_exhausted" if saved == "cutoff" else saved
 
 
+def _capture_sec_identity(
+    store: ListingMasterStore,
+    capture: CaptureUSSecIdentity,
+    *,
+    session: USRegularSession | None,
+    run_created_at: datetime,
+    clock: Callable[[], datetime],
+) -> str:
+    if session is None:
+        return "market_closed"
+    deadline = min(session.close_at, run_created_at + timedelta(minutes=80))
+    if clock() >= deadline:
+        return "capture_window_closed"
+    latest = read_current_listing_master(store).get("US")
+    if latest is None or not _usable_master(latest, session) or latest.received_at > clock():
+        return "preclose_master_unavailable"
+    if clock() >= deadline:
+        return "capture_window_closed"
+    captured = capture(USSecDailyTarget(latest, session.close_at), deadline=deadline)
+    # The producer must use the same deadline to admit actual receipts. Retain
+    # this status check so a late return cannot be advertised as preclose success.
+    return captured if clock() < deadline else "capture_window_closed"
+
+
 def run_us_market_daily(
     store: ListingMasterStore,
     *,
@@ -274,6 +300,7 @@ def run_us_market_daily(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
+    capture_sec_identity: CaptureUSSecIdentity | None = None,
 ) -> tuple[int, dict[str, object]]:
     origin = us_market_run_origin(run_created_at, clock(), scheduled=scheduled)
     today = origin.astimezone(_NY).date()
@@ -341,14 +368,38 @@ def run_us_market_daily(
         split = "budget_exhausted"
     except (Exception, R2OperationStopped) as error:
         split = "unavailable:" + type(error).__name__
-    return int(not complete), {
+    report: dict[str, object] = {
         "sip_prices": prices,
         "listing_master": master,
         "split_technical": split,
     }
+    if capture_sec_identity is not None:
+        stopped = (
+            master_stopped
+            or prices.get("reason") == "R2OperationStopped"
+            or split == "unavailable:R2OperationStopped"
+        )
+        # Optional SEC traffic uses the remaining time, not the prior SIP and split budgets.
+        try:
+            report["sec_identity"] = (
+                "unavailable:R2OperationStopped"
+                if stopped
+                else _capture_sec_identity(
+                    store,
+                    capture_sec_identity,
+                    session=calendar.session(today),
+                    run_created_at=run_created_at,
+                    clock=clock,
+                )
+            )
+        except (Exception, R2OperationStopped) as error:
+            report["sec_identity"] = "unavailable:" + type(error).__name__
+    return int(not complete), report
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None, *, capture_sec_identity: CaptureUSSecIdentity | None = None
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-created-at", required=True, type=datetime.fromisoformat)
     parser.add_argument("--event", required=True, choices=("schedule", "workflow_dispatch"))
@@ -367,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
                 credentials=credentials,
                 transport=transport,
                 clock=_now,
+                capture_sec_identity=capture_sec_identity,
             )
     except (Exception, R2OperationStopped) as error:
         code, report = 1, {"status": "failed", "reason": type(error).__name__}

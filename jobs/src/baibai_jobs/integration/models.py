@@ -74,9 +74,11 @@ from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.financial_native import model_input as native_financial_model_input
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
+from baibai_jobs.integration.us_sec_daily import ReadUSSecFinancial
 from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY, read_current_us_technical
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 from baibai_jobs.integration.us_technical_publication import (
+    previous_financial_reference,
     previous_source_sha256,
     seed_us_publication,
 )
@@ -502,7 +504,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None, *, read_us_financial: ReadUSSecFinancial | None = None
+) -> int:
     args = build_parser().parse_args(argv)
     try:
         current_master = pin_current_jp_generation_master(args.current_listing_master)
@@ -540,7 +544,13 @@ def main(argv: list[str] | None = None) -> int:
             # No scheduler edge or wait for US. Read at the owner's existing input freeze.
             result = integrate_models(
                 read_us_split=lambda cutoff, previous: read_current_us_technical(
-                    split_store, cutoff=cutoff, previous_sha256=previous
+                    split_store,
+                    cutoff=cutoff,
+                    previous_sha256=previous,
+                    previous_financial_reference=previous_financial_reference(args.runs)
+                    if previous is not None and read_us_financial is not None
+                    else None,
+                    read_financial=read_us_financial,
                 ),
                 store=store,
                 machine_store=machine_store,

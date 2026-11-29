@@ -370,8 +370,9 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
     )
 
 
+@pytest.mark.parametrize("sec_replay", [False, True])
 def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent(
-    us_daily, integration, tmp_path, monkeypatch, capsys
+    us_daily, integration, tmp_path, monkeypatch, capsys, sec_replay
 ):
     import json
     import sqlite3
@@ -384,6 +385,7 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         _MON_ORIGIN,
         _native_split_fixture,
     )
+    from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
 
     from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
     from baibai_engine.storage.snapshots.keys import (
@@ -499,8 +501,17 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         "--growth-start",
         str(kwargs["growth_start"]),
     ]
+
+    def read_financial(target, *, cutoff, previous_reference):
+        assert target.listing.slice.session == _FRI
+        if previous_reference is not None:
+            assert previous_reference == "fixture:fixed-receipt-set-True"
+            return None
+        return _saved_finance(target, cutoff, symbol="AAPL", venue="Nasdaq")
+
+    runner = read_financial if sec_replay else None
     store.get_keys.clear()
-    assert job.main(args) == 0
+    assert job.main(args, read_us_financial=runner) == 0
     assert store.get_keys.count(SPLIT_CURRENT_KEY) == 1
     assert json.loads(notice.read_text())["us_technical_publication"] == "published"
     result = read_publication(path=kwargs["runs"], market="US")
@@ -545,6 +556,11 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     assert candidate["instrument_id"] == f"us:alpaca:{UUID(int=1)}"
     assert (candidate["primary_mic"], candidate["symbol"]) == ("XNAS", "AAPL")
     assert candidate["technical_model"]["payload"]["max_split_history_sessions"] == 21
+    if sec_replay:
+        assert research_context["purpose"] == "multi_path_discovery_only"
+        assert candidate["financial_model"]["payload"]["source"] == "sec_edgar"
+    else:
+        assert research_context["purpose"] == "technical_discovery_only"
     assert not (tmp_path / "no-app.sqlite").exists()
     retained = _us_wire(kwargs["runs"])
     fix_base("new-release", "a" * 64)
@@ -557,14 +573,14 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
             lambda *_, **__: pytest.fail("identical fixed input must not recompute the US models"),
         )
         store.get_keys.clear()
-        assert job.main(args) == 0
+        assert job.main(args, read_us_financial=runner) == 0
         assert store.get_keys.count(SPLIT_CURRENT_KEY) == 1
         assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
         assert _us_wire(kwargs["runs"]) == retained
     store.values.pop(SPLIT_CURRENT_KEY)
     fix_base("new-release", "a" * 64)
     store.get_keys.clear()
-    assert job.main(args) == 0
+    assert job.main(args, read_us_financial=runner) == 0
     assert store.get_keys.count(SPLIT_CURRENT_KEY) == 1
     assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
     assert _us_wire(kwargs["runs"]) == retained
