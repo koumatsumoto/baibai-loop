@@ -48,11 +48,12 @@ _CONCEPTS: dict[ComparativeMetric, tuple[str, ...]] = {
 CONFIRMED_NON_IFRS = "comparison_accounting_standard_non_ifrs"
 
 
-def _finite_amount(value: str) -> bool:
+def _parse_finite_amount(value: str) -> Decimal | None:
     try:
-        return Decimal(value).is_finite()
+        amount = Decimal(value)
     except InvalidOperation:
-        return False
+        return None
+    return amount if amount.is_finite() else None
 
 
 def _prior_period_matches(
@@ -118,7 +119,7 @@ def reusable_comparison_seed(value: dict[str, JsonValue]) -> FilingComparisons |
         for amount in (pair.current, pair.comparative):
             if amount is not None and (
                 not amount.locators
-                or (amount.amount is not None and not _finite_amount(amount.amount))
+                or (amount.amount is not None and _parse_finite_amount(amount.amount) is None)
                 or amount.period_start > amount.period_end
                 or amount.period_end > seed.source_submit_datetime.date()
             ):
@@ -218,19 +219,21 @@ def _amount(
     ]
     if not matched:
         return None
-    values: set[tuple[str, str | None, str | None, str]] = set()
+    values: dict[tuple[str, Decimal | None, str | None, str], str | None] = {}
     for _, element in matched:
         unit = element.get("unitRef", "")
         if instance.units.get(unit) != "JPY":
             raise SourceFormatError("comparison_currency_unsupported")
         nil = element.get(f"{{{XSI}}}nil") in {"true", "1"}
         amount = None if nil else (element.text or "").strip()
-        if amount is not None and not _finite_amount(amount):
+        number = _parse_finite_amount(amount) if amount is not None else None
+        if amount is not None and number is None:
             raise SourceFormatError("comparison_amount_invalid")
-        values.add((element.tag, amount, element.get("decimals"), unit))
+        # Compare amounts numerically, but keep a real source spelling and each locator.
+        values.setdefault((element.tag, number, element.get("decimals"), unit), amount)
     if len(values) != 1:
         raise SourceFormatError("comparison_fact_conflict")
-    concept, amount, decimals, unit = values.pop()
+    (concept, _, decimals, unit), amount = values.popitem()
     assert context.period_start is not None
     return NativeAmount(
         amount=amount,
@@ -312,28 +315,29 @@ def extract_comparisons(
                 "current_period_end": date.fromisoformat(current.period_end),
             }
         )
+
+        def observe(
+            context: Context, metric: ComparativeMetric
+        ) -> tuple[NativeAmount | None, str | None]:
+            try:
+                return _amount(instance, context, metric, presentation), None
+            except SourceFormatError as exc:
+                return None, str(exc)
+
         pairs: list[ComparativeOperands] = []
         for metric in _CONCEPTS:
             if metric == "parent_profit" and not consolidated:
                 continue
-            try:
-                after = _amount(instance, current, metric, presentation)
-                before = _amount(instance, prior, metric, presentation)
-                pairs.append(
-                    ComparativeOperands(
-                        metric=metric,
-                        current=after,
-                        comparative=before,
-                        reason=None
-                        if after
-                        and before
-                        and after.amount is not None
-                        and before.amount is not None
-                        else "comparison_operand_not_observed",
-                    )
-                )
-            except SourceFormatError as exc:
-                pairs.append(ComparativeOperands(metric=metric, reason=str(exc)))
+            after, after_reason = observe(current, metric)
+            before, before_reason = observe(prior, metric)
+            reason = after_reason or before_reason
+            if reason is None and (
+                after is None or before is None or after.amount is None or before.amount is None
+            ):
+                reason = "comparison_operand_not_observed"
+            pairs.append(
+                ComparativeOperands(metric=metric, current=after, comparative=before, reason=reason)
+            )
         return base.model_copy(update={"pairs": tuple(pairs)})
     except (SourceFormatError, zipfile.BadZipFile) as exc:
         return base.model_copy(update={"reason": str(exc)})
