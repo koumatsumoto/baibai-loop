@@ -224,6 +224,7 @@ def test_models_policy_and_lake_share_the_same_fixed_inputs_without_web(integrat
     assert render_generation(result) == [
         "モデル生成: 2社 / 2件 / 探索母集団2社",
         "同日価格観測: 適格0/2社",
+        "米国株選抜（Runs）: この世代には未採用",
     ]
     assert result["screening_price_inputs"]["valid_count"] == 0
     assert result["screening_price_inputs"]["universe_count"] == 2
