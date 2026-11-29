@@ -10,6 +10,7 @@ from tests.jobs.integration.test_listing_master_current import _Store
 from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
 from tests.jobs.integration.test_us_split_starter import capture as capture
 
+from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_jobs.integration import us_sec_prepared, us_split_current
@@ -21,7 +22,10 @@ from baibai_jobs.integration.us_sec_prepared import (
     save_prepared_us_financial,
 )
 from baibai_jobs.integration.us_split_wire import decode_wire
-from baibai_jobs.integration.us_technical_publication import seed_us_publication
+from baibai_jobs.integration.us_technical_publication import (
+    previous_financial_reference,
+    seed_us_publication,
+)
 
 
 @pytest.fixture
@@ -190,15 +194,17 @@ def test_save_is_cas_newer_only_and_a_failed_prepare_does_not_replace_valid_inpu
     }
 
 
-def test_late_replay_of_older_split_cannot_replace_newer_same_day_packet(prepared):
-    store, pin, finance, stamp = prepared
+def _advance_split(pin):
     newer_data = decode_wire(pin.body).model_copy(
         update={"cutoff": pin.split_cutoff + timedelta(seconds=1)}
     )
     body = zstd.compress(newer_data.model_dump_json().encode())
-    newer = PreparedUSFinancialPin.from_split(
-        newer_data, sha256=sha256(body).hexdigest(), body=body
-    )
+    return PreparedUSFinancialPin.from_split(newer_data, sha256=sha256(body).hexdigest(), body=body)
+
+
+def test_late_replay_of_older_split_cannot_replace_newer_same_day_packet(prepared):
+    store, pin, finance, stamp = prepared
+    newer = _advance_split(pin)
     good = prepare_us_financial(newer, finance, prepared_at=stamp)
     assert save_prepared_us_financial(store, good, before_write=lambda: True) == "updated"
     late = stamp + timedelta(seconds=15)
@@ -209,6 +215,126 @@ def test_late_replay_of_older_split_cannot_replace_newer_same_day_packet(prepare
     )
     assert save_prepared_us_financial(store, stale, before_write=lambda: True) == "older"
     assert read_prepared_us_pair(store, cutoff=late)[1:] == (newer.split_sha256, finance)
+
+
+@pytest.mark.parametrize("rotate_split", [False, True])
+@pytest.mark.parametrize("prior_version", [1, 2])
+def test_same_original_bundle_can_recover_but_cannot_regress_to_a_partial_replay(
+    prepared, rotate_split, prior_version
+):
+    store, pin, finance, stamp = prepared
+    complete = replace(finance, reference="sec:fixed:v2:" + "7" * 64)
+    partial_reference = complete.reference + ":incomplete:" + "8" * 64
+    partial = replace(complete, reference=partial_reference, operands_by_instrument={})
+
+    def save(value, now, fixed=pin):
+        at = replace(value, sec=replace(value.sec, cutoff=now))
+        pair = prepare_us_financial(fixed, at, prepared_at=now)
+        return save_prepared_us_financial(store, pair, before_write=lambda: True)
+
+    if prior_version == 2:
+        assert save(partial, stamp) == "partial"
+        assert read_prepared_us_pair(store, cutoff=stamp)[2].reference == partial_reference
+    prior = replace(complete, reference=f"sec:fixed:v{prior_version}:" + "7" * 64)
+    recovered = stamp + timedelta(seconds=1)
+    assert save(prior, recovered) == "updated"
+    later = recovered + timedelta(seconds=1)
+    attempted = _advance_split(pin) if rotate_split else pin
+    assert save(partial, later, attempted) == "unchanged"
+    _, actual_sha, actual = read_prepared_us_pair(store, cutoff=later)
+    assert actual_sha == pin.split_sha256
+    assert actual.reference == prior.reference
+    assert actual.operands_by_instrument == complete.operands_by_instrument
+    assert store.put_keys.count(CURRENT_PREPARED_US_FINANCIAL_KEY) == (
+        2 if prior_version == 2 else 1
+    )
+    if rotate_split or prior_version == 1:
+        # Once the same bundle can be reopened completely, advance the pair normally.
+        assert save(complete, later, attempted) == "updated"
+        _, upgraded_sha, upgraded = read_prepared_us_pair(store, cutoff=later)
+        assert upgraded_sha == attempted.split_sha256
+        assert upgraded.reference == complete.reference
+
+
+@pytest.mark.parametrize("same_bundle", [True, False])
+@pytest.mark.parametrize("prior_version", [1, 2])
+def test_runs_keep_a_complete_basis_if_prepared_moved_to_a_partial_replay_of_it(
+    prepared, tmp_path, same_bundle, prior_version
+):
+    store, pin, finance, stamp = prepared
+    key = us_split_current.SPLIT_CURRENT_KEY
+    complete = replace(finance, reference=f"sec:fixed:v{prior_version}:" + "7" * 64)
+
+    def save(value, now, fixed=pin):
+        at = replace(value, sec=replace(value.sec, cutoff=now))
+        pair = prepare_us_financial(fixed, at, prepared_at=now)
+        return save_prepared_us_financial(store, pair, before_write=lambda: True)
+
+    assert save(complete, stamp) == "updated"
+    prior = tmp_path / "prior.sqlite"
+    ready = us_split_current.read_current_us_technical(
+        store, cutoff=stamp, use_prepared_financial=True
+    )
+    assert ready is not None
+    assert (
+        seed_us_publication(prior, previous=None, ready=ready, source_key=key, cutoff=stamp)
+        == "published"
+    )
+
+    # The independent rolling Prepared pointer is not the last admitted Runs.
+    intervening = replace(finance, reference="sec:fixed:v2:" + "8" * 64)
+    assert save(intervening, stamp + timedelta(seconds=1)) == "updated"
+    base = "sec:fixed:v2:" + ("7" if same_bundle else "9") * 64
+    partial = replace(
+        complete, reference=base + ":incomplete:" + "0" * 64, operands_by_instrument={}
+    )
+    if not same_bundle:
+        # A genuinely changed bundle can withdraw a prior amount after a witnessed amendment.
+        issuers = {
+            cik: replace(
+                issuer,
+                periodic="annual_amendment_unresolved",
+                periodic_accession=None,
+                periodic_period_end=None,
+            )
+            for cik, issuer in partial.sec.by_issuer.items()
+        }
+        partial = replace(partial, sec=replace(partial.sec, by_issuer=issuers))
+    later = stamp + timedelta(seconds=2)
+    advanced = _advance_split(pin)
+    assert save(partial, later, advanced) == "partial"
+    proposed = us_split_current.read_current_us_technical(
+        store,
+        cutoff=later,
+        use_prepared_financial=True,
+        previous_sha256=pin.split_sha256,
+        previous_financial_reference=complete.reference,
+    )
+    assert proposed is not None
+    assert proposed.sha256 == advanced.split_sha256
+    after = tmp_path / "after.sqlite"
+    assert seed_us_publication(
+        after, previous=prior, ready=proposed, source_key=key, cutoff=later
+    ) == ("retained" if same_bundle else "published")
+    if same_bundle:
+        assert read_publication(path=after, market="US") == read_publication(
+            path=prior, market="US"
+        )
+    else:
+        assert previous_financial_reference(after) == partial.reference
+        publication = read_publication(path=after, market="US")
+        assert publication is not None
+        generation = read_generation(publication.generation.generation_id, path=after, market="US")
+        assert generation is not None
+        (observed,) = (m for m in generation.models if m.model_id == "company_financials")
+        assert observed.payload["issuer_observations"]["periodic"] == "annual_amendment_unresolved"
+
+    first = tmp_path / "first.sqlite"
+    assert (
+        seed_us_publication(first, previous=None, ready=proposed, source_key=key, cutoff=later)
+        == "published"
+    )
+    assert previous_financial_reference(first) == partial.reference
 
 
 def test_corrupt_multiple_or_oversize_frames_are_unavailable_but_r2_stop_escapes(

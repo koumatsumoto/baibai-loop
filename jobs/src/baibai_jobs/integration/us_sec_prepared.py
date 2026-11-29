@@ -28,6 +28,10 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
+from baibai_jobs.integration.us_sec_financial_read import (
+    incomplete_sec_replay_base,
+    would_downgrade_sec_replay,
+)
 from baibai_jobs.integration.us_split_wire import WIRE_LIMIT as SPLIT_WIRE_LIMIT
 from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire
 
@@ -209,16 +213,18 @@ def read_prepared_us_pair(
 
 def save_prepared_us_financial(
     store: _PreparedStore, pair: PreparedUSFinancialPair, *, before_write: Callable[[], bool]
-) -> Literal["updated", "unchanged", "older", "conflict", "cutoff"]:
+) -> Literal["updated", "partial", "unchanged", "older", "conflict", "cutoff"]:
     """Do not replace a newer sealed packet; a conflict never retries against a new base."""
     if not before_write():
         return "cutoff"
     packet = pair.packet
+    reference = packet.financial.reference
+    incomplete_base = incomplete_sec_replay_base(reference)
     previous = _current(store)
     if previous is not None:
         old = previous[0].packet
-        if old.split_sha256 == packet.split_sha256 and old.financial.reference == (
-            packet.financial.reference
+        if would_downgrade_sec_replay(incomplete_base, old.financial.reference) or (
+            old.split_sha256 == packet.split_sha256 and reference == old.financial.reference
         ):
             return "unchanged"
         new_sec, old_sec = packet.financial.sec, old.financial.sec
@@ -252,4 +258,4 @@ def save_prepared_us_financial(
             return "conflict"
     if not result.etag or result.size != len(data) or result.metadata.get("sha256") != digest:
         raise LakePublishError("prepared US financial receipt differs from the candidate")
-    return "updated"
+    return "partial" if incomplete_base is not None else "updated"

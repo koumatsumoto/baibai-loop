@@ -72,6 +72,25 @@ from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_source import read_saved_sec_directory, read_saved_sec_json
 
+_FIXED_REPLAY = "sec:fixed:v2:"
+_INCOMPLETE_REPLAY = ":incomplete:"
+
+
+def incomplete_sec_replay_base(reference: str) -> str | None:
+    """Map a partial reopen to its complete bundle; normal source absence is not partial."""
+    complete, separator, _ = reference.partition(_INCOMPLETE_REPLAY)
+    return complete if separator else None
+
+
+def would_downgrade_sec_replay(incomplete_base: str | None, previous_reference: str | None) -> bool:
+    if incomplete_base is None or previous_reference is None:
+        return False
+    # V1 used the same bundle digest without identifying a failed reopen. Only
+    # this veto recognizes it; a successful V2 replay still repairs a saved V1.
+    if previous_reference.startswith("sec:fixed:v1:"):
+        previous_reference = _FIXED_REPLAY + previous_reference.removeprefix("sec:fixed:v1:")
+    return incomplete_base == previous_reference
+
 
 class ReadUSSecIssuerPeriods(Protocol):
     def __call__(
@@ -275,17 +294,26 @@ def _read_fixed(
     read_periods: ReadUSSecIssuerPeriods | None,
     check_budget: Callable[[], None],
 ) -> USFinancialPublicationInput | None:
+    unavailable: set[tuple[str, str]] = set()
+
     def checked[T](read: Callable[[], T]) -> T:
         check_budget()
         result = read()
         check_budget()
         return result
 
+    def reopen[T](stage: str, ref: SecRawReceipt, read: Callable[[], T]) -> T:
+        try:
+            return checked(read)
+        except (OSError, ValueError, LakePublishError):
+            unavailable.add((stage, ref.url))
+            raise
+
     def read_json(ref: SecRawReceipt, query: SecEdgarQuery) -> SecEdgarReceipt:
-        return checked(partial(read_saved_sec_json, store, ref, query))
+        return reopen("period", ref, partial(read_saved_sec_json, store, ref, query))
 
     def body(ref: SecRawReceipt) -> bytes:
-        return checked(partial(_body, store, ref))
+        return reopen("filing", ref, partial(_body, store, ref))
 
     saved = checked(partial(read_sec_intake_current, store))
     if saved is None:
@@ -302,7 +330,7 @@ def _read_fixed(
     if not by_cik:
         return None
     reference = (
-        "sec:fixed:v1:"
+        _FIXED_REPLAY
         + sha256(
             canonical_json(
                 {
@@ -317,8 +345,13 @@ def _read_fixed(
         return None
     submitted = {}
     for cik in sorted(by_cik):
+        ref = proof.submissions[cik]
         try:
-            submitted[cik] = read_json(proof.submissions[cik], SecEdgarQuery("submissions", cik))
+            submitted[cik] = reopen(
+                "identity",
+                ref,
+                partial(read_saved_sec_json, store, ref, SecEdgarQuery("submissions", cik)),
+            )
         except (OSError, ValueError, LakePublishError):
             continue  # A missing issuer identity does not invalidate the other originals.
     directory = checked(partial(read_saved_sec_directory, store, proof.directory))
@@ -463,4 +496,13 @@ def _read_fixed(
                 if isinstance(ttm, SecTTMOperatingIncome)
                 else None,
             )
-    return USFinancialPublicationInput(reference, sec, operands) if validated else None
+    if not validated:
+        return None
+    if unavailable:
+        # Keep independent verified outputs without claiming that every named original
+        # was reopened. A recovered read of the same bundle must not be deduplicated.
+        reference += _INCOMPLETE_REPLAY + sha256(canonical_json(sorted(unavailable))).hexdigest()
+        if reference == previous_reference:
+            return None
+        operands = {key: replace(value, reference=reference) for key, value in operands.items()}
+    return USFinancialPublicationInput(reference, sec, operands)
