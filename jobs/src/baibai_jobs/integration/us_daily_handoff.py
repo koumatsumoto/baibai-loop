@@ -236,6 +236,7 @@ def _save(
 ) -> dict[str, object]:
     plan = collection.plan
     observations = len(collection.observations)
+    zero_volume = sum(len(r.coverage.zero_volume) for r in collection.receipts)
     report: dict[str, object] = {
         "source": _SOURCE,
         "asof": plan.price_session.isoformat(),
@@ -245,6 +246,7 @@ def _save(
         "status": "complete" if collection.fully_observed else "partial",
         "expected": len(plan.targets),
         "received": observations,
+        "zero_volume": zero_volume,
         "missing": sum(len(r.coverage.missing) for r in collection.receipts),
         "unverified": sum(len(r.coverage.unverified) for r in collection.receipts),
         "http_errors": sorted(
@@ -255,19 +257,26 @@ def _save(
             }
         ),
     }
-    # No local packet is necessary unless a complete chain contributes observations.
-    if not observations:
+    # Retain proof even when every returned raw observation has zero volume.
+    if not (observations or zero_volume):
         return {**report, "status": "unavailable", "calendar": None}
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     write_calendar_proof(
-        directory / "calendar.json", wire=calendar, start=calendar_start, end=calendar_end
+        directory / "calendar.json",
+        wire=calendar,
+        start=calendar_start,
+        end=calendar_end,
     )
     batches: list[dict[str, object]] = []
     for index, item in enumerate(collection.receipts, 1):
         coverage, capture = item.coverage, item.capture
         proof: str | None = None
         proof_sha: str | None = None
-        if capture is not None and coverage.failure is None and coverage.observations:
+        if (
+            capture is not None
+            and coverage.failure is None
+            and (coverage.observations or coverage.zero_volume)
+        ):
             batch_directory = directory / f"batch-{index:03d}"
             proof = f"{batch_directory.name}/capture.json"
             proof_sha = write_bars_proof(
@@ -279,6 +288,7 @@ def _save(
                 "proof_sha256": proof_sha,
                 "expected": len(coverage.batch.expected),
                 "received": len(coverage.received),
+                "zero_volume": len(coverage.zero_volume),
                 "missing": len(coverage.missing),
                 "unverified": len(coverage.unverified),
                 "failure": coverage.failure,

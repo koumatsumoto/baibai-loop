@@ -320,6 +320,28 @@ it('displays the serialized exponent form of small exact values without treating
   expect(html).not.toContain('比較未確定')
 })
 
+it('accepts positive prices with an exponent without hiding zero cash amounts or signed deltas', () => {
+  if (fixture.proposal?.comparison == null || fixture.proposal.comparison_price == null) throw new Error('test fixture requires a saved comparison and price')
+  const data: LatestUSProposalView = {
+    ...fixture,
+    proposal: {
+      ...fixture.proposal,
+      comparison_price: { ...fixture.proposal.comparison_price, price_usd: '1E-12' },
+      comparison: {
+        ...fixture.proposal.comparison,
+        base: { terminal_value_usd_per_share: '1E-12', eligible_distributions_usd_per_share: '0', difference_from_cash_usd_per_share: '0' },
+        downside: { terminal_value_usd_per_share: '0', eligible_distributions_usd_per_share: '0E-12', difference_from_cash_usd_per_share: '-1E-12' },
+      },
+    },
+  }
+  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  expect(html).toContain('USD 1E-12')
+  expect(html).toContain('USD 0E-12')
+  expect(html).toContain('USD +0')
+  expect(html).toContain('USD -1E-12')
+  expect(html).not.toContain('米国株の判断を読み取れません')
+})
+
 it('separates an empty App from pending publication and unavailable reads, without showing source errors', () => {
   const empty = renderToStaticMarkup(createElement(USProposal, {
     state: { kind: 'loaded', data: { ...fixture, status: 'empty', proposal: null } },
@@ -353,6 +375,10 @@ it.each([
   ['unusable formal review clock', { ...fixture.proposal, reviewed_at: 'unknown' }],
   ['unusable official acquisition time', { ...fixture.proposal, comparison_price: { ...fixture.proposal?.comparison_price, observed_at: 'unknown' } }],
   ['unusable IEX last', { ...fixture.proposal, iex_band: { ...fixture.proposal?.iex_band, last_usd: 101.03 } }],
+  ['a zero saved close', { ...fixture.proposal, comparison_price: { ...fixture.proposal?.comparison_price, price_usd: '0E+5' } }],
+  ['a negative saved close', { ...fixture.proposal, comparison_price: { ...fixture.proposal?.comparison_price, price_usd: '-1' } }],
+  ['a zero IEX low', { ...fixture.proposal, iex_band: { ...fixture.proposal?.iex_band, low_usd: '0' } }],
+  ['a negative IEX high', { ...fixture.proposal, iex_band: { ...fixture.proposal?.iex_band, high_usd: '-1.0E-12' } }],
   ['stale absent comparison', { ...fixture.proposal, action: 'defer', comparison: undefined }],
   ['missing horizon with a comparison', { ...fixture.proposal, action: 'defer', comparison_horizon_et: null }],
   ['comparison without its own official close', { ...fixture.proposal, action: 'defer', comparison_price: null }],
