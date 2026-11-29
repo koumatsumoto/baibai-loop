@@ -111,6 +111,20 @@ gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main
 
 私有R2の年別資料を新規保存して読戻した `saved`、または既存資料を取得し直さず読戻した `already_saved` が完了。ログの銘柄別件数・最初と最後の観測日・SHA-256を確認し、全立会の価格が揃ったとはみなさない。失敗や照合結果不明時は、同じ年の状態を確かめるまで次年へ進めない。価格データはGit・Actionsのログやartifactに出さない。
 
+#### 日次の全対象銘柄を取得・再開する
+
+`sip-history-full` は検証用7銘柄とは別。通常の日次と同じ適格条件のAlpaca銘柄一覧を最初の有効な実行で固定し、分割調整済みSIPを白紙からではなく未取得区画だけ進める。取引があった行・価格あり出来高ゼロ・確認済み未返却・未確認は別。今の銘柄が過去にも同じ証券だったことや、当時の利用可能性を証明せず、通常の日次・分析入力・表示は更新しない。
+
+```bash
+gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+  -f feed=sip-history-full -f history_year=2025
+# 年途中は、対象年で実際に引けた立会を一つ固定する
+gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+  -f feed=sip-history-full -f history_year=2026 -f history_through=2026-11-27
+```
+
+実行一覧で同じ期間と、別期間を含む全件取得の進行中がないことを確かめる。時間上限に達したら同じ年・終了日を指定して再開する。受領エラー・不明時は原因と既存runを先に照合する。完了は `saved`／`already_saved` と終了マニフェストのSHA、全区画照合・未確認ゼロ・取引足ありを合わせて確認する。完了後は再取得しない。年途中の完了は通年の完了ではない。価格や個別銘柄の資料は私有ストアの外へ出さない。
+
 <a id="fixed-release-read"></a>
 ## 固定releaseを読む
 

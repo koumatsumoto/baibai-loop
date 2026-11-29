@@ -1,6 +1,9 @@
 name: us-iex-acceptance
 run-name: >-
   ${{ inputs.feed == 'sip-history' && format('Alpaca SIP annual history {0}', inputs.history_year)
+    || inputs.feed == 'sip-history-full' && inputs.history_through != ''
+    && format('Alpaca SIP full YTD history {0} through {1}', inputs.history_year, inputs.history_through)
+    || inputs.feed == 'sip-history-full' && format('Alpaca SIP full annual history {0}', inputs.history_year)
     || 'us-iex-acceptance' }}
 
 on:
@@ -11,12 +14,16 @@ on:
         required: false
         type: string
       feed:
-        description: "Check assets, verify sample prices, or acquire an annual SIP history sample"
+        description: "Check assets or sample prices, or acquire annual SIP history (sample/full)"
         type: choice
         default: iex
-        options: [iex, sip, assets, sip-history]
+        options: [iex, sip, assets, sip-history, sip-history-full]
       history_year:
-        description: "Required for sip-history: completed New York calendar year (YYYY)"
+        description: "Required: completed NY year (YYYY); only sip-history-full with history_through permits a partial year"
+        required: false
+        type: string
+      history_through:
+        description: "Optional for sip-history-full only: last closed NY session to include (YYYY-MM-DD)"
         required: false
         type: string
 
@@ -248,3 +255,61 @@ jobs:
           # The CLI writes aggregate evidence only to stdout; never publish request diagnostics.
           uv run --offline --no-sync python -m baibai_jobs.integration.us_history_sample \
             --year="$HISTORY_YEAR" 2>/dev/null
+
+  save-sip-history-full:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' && inputs.feed == 'sip-history-full' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    concurrency:
+      group: alpaca-full-sip-history
+      cancel-in-progress: false
+    steps:
+      - name: Validate the explicit history year and optional through date
+        env:
+          HISTORY_YEAR: ${{ inputs.history_year }}
+          HISTORY_THROUGH: ${{ inputs.history_through }}
+        run: |
+          if [[ ! "$HISTORY_YEAR" =~ ^[0-9]{4}$ ]]; then
+            echo "::error::Set history_year to an explicit YYYY for sip-history-full."
+            exit 2
+          fi
+          if [[ -n "$HISTORY_THROUGH" && ! "$HISTORY_THROUGH" =~ ^"$HISTORY_YEAR"-[0-9]{2}-[0-9]{2}$ ]]; then
+            echo "::error::Set history_through to YYYY-MM-DD within history_year or leave it blank."
+            exit 2
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Prepare locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Advance one full-history period in private R2
+        env:
+          HISTORY_YEAR: ${{ inputs.history_year }}
+          HISTORY_THROUGH: ${{ inputs.history_through }}
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_STOP_ON_REJECTION: '1'
+        run: |
+          umask 077
+          # The CLI writes aggregate evidence only to stdout; never publish request diagnostics.
+          args=(--year="$HISTORY_YEAR")
+          if [[ -n "$HISTORY_THROUGH" ]]; then
+            args+=(--through "$HISTORY_THROUGH")
+          fi
+          uv run --offline --no-sync python -m baibai_jobs.integration.us_history_full \
+            "${args[@]}" 2>/dev/null
