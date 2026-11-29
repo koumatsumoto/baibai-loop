@@ -74,7 +74,6 @@ from baibai_engine.storage.sqlite.source_cache.storage_contracts import (
 )
 
 SQLITE_SCHEMA_VERSION = 53
-SCHEMA_VERSION = str(SQLITE_SCHEMA_VERSION)
 
 # EDINET list projection reconstructs the current rows from retained source receipts.
 # A later response can omit fields after the public-inspection period; historical carry

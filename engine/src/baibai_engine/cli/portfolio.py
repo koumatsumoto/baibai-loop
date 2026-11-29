@@ -456,23 +456,6 @@ def _emit_ledger(document: PortfolioLedgerDocument, *, now: datetime) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 2
     payload = snapshot_to_payload(snapshot)
-    migration_event_count = sum(
-        event.event_id.startswith("migration-") for event in document.events
-    )
-    payload["event_annotations"] = (
-        [
-            {
-                "code": "ledger.migration-initialization",
-                "event_count": migration_event_count,
-                "message": (
-                    "migration events initialize canonical state and are not "
-                    "human-reported broker facts"
-                ),
-            }
-        ]
-        if migration_event_count
-        else []
-    )
     yaml.safe_dump(
         payload,
         sys.stdout,

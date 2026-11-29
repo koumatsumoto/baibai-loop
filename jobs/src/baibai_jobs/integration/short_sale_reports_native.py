@@ -348,8 +348,10 @@ def model_input(
             "DELETE FROM source_coverage WHERE source=?", (SHORT_SALE_REPORT_SOURCE,)
         )
         connection.execute("DELETE FROM jquants_source_pages WHERE source='short_sale_reports'")
+        # Exact-day replay cannot replace noncanonical keys inside the text interval.
         connection.execute(
-            "DELETE FROM jquants_short_sale_reports WHERE disclosed_at < ? OR disclosed_at > ?",
+            "DELETE FROM jquants_short_sale_reports WHERE disclosed_at < ? OR disclosed_at > ? "
+            "OR disclosed_at IS NOT date(disclosed_at, '+0 days')",
             (first.isoformat(), last.isoformat()),
         )
         for day in sorted(reusable):

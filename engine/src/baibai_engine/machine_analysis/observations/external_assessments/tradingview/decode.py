@@ -40,7 +40,7 @@ def decode_tool_result(result_json: str) -> dict[str, Any]:
     try:
         result = CallToolResult.model_validate_json(result_json)
     except ValueError:
-        raise ProviderPayloadError("malformed_envelope") from None
+        raise ProviderPayloadError() from None
     if result.is_error:
         status = _provider_http_status(item.text for item in result.content if item.type == "text")
         if status is not None:
@@ -50,11 +50,11 @@ def decode_tool_result(result_json: str) -> dict[str, Any]:
     if payload is None:
         texts = [item.text for item in result.content if item.type == "text"]
         if len(texts) != 1:
-            raise ProviderPayloadError("malformed_envelope")
+            raise ProviderPayloadError()
         try:
             payload = json.loads(texts[0])
         except ValueError:
-            raise ProviderPayloadError("malformed_envelope") from None
+            raise ProviderPayloadError() from None
     if isinstance(payload, dict) and payload.get("success") is False:
         error = payload.get("error")
         if isinstance(error, str):
@@ -62,5 +62,5 @@ def decode_tool_result(result_json: str) -> dict[str, Any]:
             if status is not None:
                 raise ProviderHTTPError(status)
     if not isinstance(payload, dict) or payload.get("success") is not True:
-        raise ProviderPayloadError("malformed_envelope")
+        raise ProviderPayloadError()
     return payload

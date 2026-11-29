@@ -37,7 +37,7 @@ set +a
 <a id="日次実行と結果確認"></a>
 ## 日次と到達点
 
-[共通日次](../.github/workflows/cloud-daily-batch-current.yml)は毎日22:43 JST（13:43 UTC）。各[取得枠](#sources)を待たず、遅着は次回に回す。同じrunで日本株の `daily` と米国株の `us-market` は独立して動く。日本株は旧writer確認と共有公開leaseを通って[Machineを公開](#machine-publication)し、米国株は下記の入力を準備する。
+[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期起動枠は毎日22:43 JST（13:43 UTC）。GitHubが実際に実行を作成する時刻とは別。各[取得枠](#sources)を待たず、遅着は次回に回す。同じrunで日本株の `daily` と米国株の `us-market` は独立して動く。日本株は旧writer確認と共有公開leaseを通って[Machineを公開](#machine-publication)し、米国株は下記の入力を準備する。
 
 手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認してから1回起動する。`asof` は日本株モデルの基準日で、価格日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
 
@@ -68,7 +68,7 @@ EDINET revisionを明示受入する場合だけ、隔離比較済みの[受入�
 
 同じrun/attemptで対象jobの成功工程・停止点、正本の読戻し、lease解放を確認する。全体runの失敗は `daily` と `us-market` のどちらか一方でも起きる。通知の `[FAILED]` や監視の `MISSING` だけではMachine公開の成否を判断できない。公開済みなら失敗工程だけを再開し、監視の待ち時間超過で重複起動しない。成功runでもsourceの採用日と延期を確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名で、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
-[watchdog](../.github/workflows/cloud-batch-watchdog.yml)は毎日、21:00 JSTに市場・経済の取得枠、翌01:00 JSTに共通日次の日本株 `daily` の対象日と結果を[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・新規提案の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。
+[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通日次の日本株 `daily`）。対象日と結果は[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・新規提案の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。
 
 | 通知 | 確認すること |
 | --- | --- |
@@ -107,7 +107,7 @@ gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main
   -f feed=sip-history -f history_year=2025
 ```
 
-年は省略しない。既存の実行名 `Alpaca SIP annual history <YYYY>` を確認して重ねて起動せず、2025年を確認してから2024年・2023年へ進む。
+年は省略しない。既存の実行名 `Alpaca SIP annual history <YYYY>` を確認し、同じ年を重ねて起動しない。
 
 私有R2の年別資料を新規保存して読戻した `saved`、または既存資料を取得し直さず読戻した `already_saved` が完了。ログの銘柄別件数・最初と最後の観測日・SHA-256を確認し、全立会の価格が揃ったとはみなさない。失敗や照合結果不明時は、同じ年の状態を確かめるまで次年へ進めない。価格データはGit・Actionsのログやartifactに出さない。
 
@@ -197,7 +197,7 @@ uv run python -m baibai_jobs.integration.listing_master_current --output "$CURRE
 
 Machineの正本は `lake/pointers/market/current.json` が指す一件のLake releaseと一組のMarket/Runs。日次の `model-integration` だけがその組を更新する。固定Lakeのimmutable graphと、SQLiteの整合・origin・Generation/Selectionを照合した両DBを、再利用しない `machine/payloads/<UUID>/` に準備する。転送前の両DBのSHA-256とMD5、転送応答、HEADのETag・長さを照合する。lease内で取得時のポインタETagを条件に一回だけ切り替え、**ポインタ本文**を読み戻してから、そこに記録した前組UUIDの転送ファイル二件だけを除く。通常の日次writerは両DBを再GETしない。一回切替の受入は別に両DBの実バイトを確認する。固定 `.bak` は作らず、旧Lake・原本は触らない。
 
-Runsの新しい公開には、そのreleaseのGenerationとSelectionだけを入れる。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。準備済みOperation、提案・報告・実績はAppに残る。古い世代を指したままAppに未保存の `selection.json` は、現行へ切り替わったら現行の入力で選び直す。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
+新しいRunsの日本株には、そのreleaseのGenerationとSelectionだけを入れる。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。準備済みOperation、提案・報告・実績はAppに残る。古い世代を指したままAppに未保存の `selection.json` は、現行へ切り替わったら現行の入力で選び直す。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
 
 `jobs/scripts/r2_transfer.sh pull-machine` は同じポインタから両DBを検証し、Marketをhydrateしてから作業copyに反映する。既存のDBを置き換えるため他のローカル作業を閉じてから使う。`--daily-preflight` はleaseと現行契約を確認して取得までを行う。経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。銘柄マスターは別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。現行の探索には取得結果の `generation_id` と `selection_id` を既存CLIの `--generation-id`・`--screening-selection-id` へ渡す。ID省略時も、指定した基準日・情報締切の範囲外の結果は選ばない。
 

@@ -7,16 +7,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from mcp.types import CallToolResult
-from tests.helpers.tradingview import DAY, payload, store
+from tests.helpers.tradingview import DAY, PROVIDER_COLUMNS, payload, store
 
 from baibai_engine.data_collection.providers.tradingview.contract import (
     BATCH_TOOL,
     OFFICIAL_CONNECTOR_BATCH_TOOL,
 )
 from baibai_engine.data_collection.providers.tradingview.receipts import read_tool_results
-from baibai_engine.machine_analysis.observations.external_assessments.tradingview.observations import (
-    COLUMNS,
-)
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.acquisition.tradingview.cli import main
 from baibai_jobs.integration.tradingview_receipts import diagnose_receipts
@@ -50,7 +47,7 @@ def capture_file(
         "tool_name": tool_name,
         "received_at_utc": RECEIVED.isoformat(),
         "requested_symbols": list(symbols),
-        "requested_columns": COLUMNS,
+        "requested_columns": PROVIDER_COLUMNS,
         "result": result.model_dump(mode="json", by_alias=True),
     }
     path = tmp_path / (identity + ".json")

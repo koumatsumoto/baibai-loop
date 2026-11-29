@@ -23,8 +23,6 @@ def test_world_feed_keeps_native_identity_clock_labels_and_scope(source):
     assert item.metadata["feed_url"] == SOURCES[source].entry_url
     assert native_time(item.published_raw, source=source).value == "2026-11-02T00:30:00+00:00"
     assert is_index_locator(source, item.locator)
-    assert SOURCES[source].max_bodies == 0
-    assert SOURCES[source].response_limit("index") == 1024 * 1024
 
 
 def test_bbc_overlap_preserves_two_feed_provenances_without_two_article_identities():

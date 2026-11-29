@@ -141,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--market",
         choices=("JP", "US"),
         default="JP",
-        help="market of the saved selection (default JP); US supports technical discovery",
+        help="market of the saved selection (default JP)",
     )
     context_parser.add_argument("--ticker", action="append", default=[])
     context_parser.add_argument(

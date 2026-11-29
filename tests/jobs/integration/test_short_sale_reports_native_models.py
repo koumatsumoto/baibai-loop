@@ -131,6 +131,39 @@ def test_equal_recheck_keeps_order_duplicates_and_reuses_objects(tmp_path):
     assert coverage(cold) == coverage(market)
 
 
+@pytest.mark.parametrize("warm_proof", [False, True])
+def test_noncanonical_disclosure_date_cannot_reach_a_publication(tmp_path, warm_proof):
+    store, owner, market, mirror, clean, previous = fixture(tmp_path)
+    expected_rows = rows(market)
+    expected_coverage = coverage(market)
+    existing_keys = {obj.key for partition in previous.partitions for obj in partition.objects}
+    with closing(sqlite3.connect(market)) as connection, connection:
+        # This key is within the lexical range but not replaceable by any native day.
+        noncanonical = (DAY - timedelta(days=1)).isoformat() + "T00:00"
+        connection.execute(
+            "INSERT INTO jquants_short_sale_reports "
+            "(disclosed_at, source_ordinal, calculated_at, ticker, short_seller_name, "
+            "discretionary_investment_contractor_name, investment_fund_name) "
+            "SELECT ?, source_ordinal, calculated_at, ticker, short_seller_name, "
+            "discretionary_investment_contractor_name, investment_fund_name "
+            "FROM jquants_short_sale_reports ORDER BY disclosed_at, source_ordinal LIMIT 1",
+            (noncanonical,),
+        )
+
+    saved, published = build(
+        store, owner.fixed(), market, mirror, previous=previous if warm_proof else None
+    )
+    cold = tmp_path / "cold.sqlite"
+    materialize_saved_input(store, saved, output=cold)
+    assert saved == clean
+    assert published.totals.rows == previous.totals.rows
+    assert {
+        obj.key for partition in published.partitions for obj in partition.objects
+    } == existing_keys
+    assert rows(market) == expected_rows == rows(cold)
+    assert coverage(market) == expected_coverage == coverage(cold)
+
+
 def test_fixed_raw_short_sale_input_can_rebuild_with_current_code(tmp_path):
     store, owner, market, _mirror, _saved, _previous = fixture(tmp_path)
     saved = fixed_input(

@@ -171,26 +171,3 @@ class ExtractionArtifact(Value):
             raise ValueError("artifact text identity differs")
         if any(span.end > len(document.text) for c in self.claims for span in c.spans):
             raise ValueError("claim span is outside the text projection")
-
-
-class SelectedArtifact(Value):
-    """採用は明示的。失敗時も新版refを選び、旧値を現行へ再包装しない。"""
-
-    current: ExtractionArtifact
-    baseline: ExtractionArtifact | None = None
-
-
-class TrendInputManifest(Value):
-    release_id: Name
-    release_sha256: Digest
-    cutoff: AwareDatetime
-    selection_revision: Name
-    scope_revision: Name
-    window_start: date
-    window_end: date
-    selected: tuple[ArtifactRef, ...]
-    baselines: tuple[ArtifactRef, ...]
-
-    @property
-    def sha256(self) -> str:
-        return digest(self.model_dump(mode="json"))

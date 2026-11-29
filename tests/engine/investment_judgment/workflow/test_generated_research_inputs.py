@@ -384,17 +384,10 @@ def test_shared_trend_payloads_survive_selection_and_operation_resume(tmp_path, 
     import sqlite3
     from contextlib import closing
 
-    from tests.helpers.trends import BOJ, document, fixed
-
     from baibai_engine.machine_analysis.generation.contracts import (
         GeneratedModel,
         GenerationSubject,
     )
-    from baibai_engine.machine_analysis.models.social_trends.calculations import (
-        REVISION,
-        calculate_social_trends,
-    )
-    from baibai_engine.machine_analysis.observations.trends.parsers import extract_boj_decision
 
     runs = tmp_path / "runs.sqlite"
     old = seed_generation(runs, now=NOW, as_of=AS_OF)
@@ -422,21 +415,21 @@ def test_shared_trend_payloads_survive_selection_and_operation_resume(tmp_path, 
     # payloads. Python dict insertion order before publication is not saved identity.
     old_bytes = stored_old_rows()
     old_decoded = read_generation(old.generation_id, path=runs).model_dump_json()
-    artifact = extract_boj_decision(document(BOJ, source="boj"), created_at=NOW)
-    prior = artifact.model_copy(
-        update={
-            "claims": (artifact.claims[0].model_copy(update={"occurred_on": date(2026, 7, 1)}),)
-        }
-    )
-    social = calculate_social_trends(fixed(artifact, baseline=prior, cutoff=NOW), as_of=AS_OF)
-    revision = REVISION
-    assert revision == "social-trends-v2"
-    assert social["comparisons"][0]["changed"] is True
-    if legacy_social:
-        # Frozen synthetic v1 semantics: equal amounts hid the different occurrence
-        # date. Saved readers must keep this flag, not upgrade it with current rules.
-        revision = "social-trends-v1"
-        social["comparisons"][0]["changed"] = False
+    artifact_ref = {"artifact_id": "retained-policy-example", "sha256": "a" * 64}
+    revision = "social-trends-v1" if legacy_social else "social-trends-v2"
+    # v1 preserved a false change flag for equal amounts with different occurrence
+    # dates. L3 must present the retained interpretation without recalculating it.
+    social = {
+        "input_manifest": {"selected": [artifact_ref]},
+        "observations": [{"claim": {"kind": "announced_plan", "scheduled_for": "2026-09-24"}}],
+        "comparisons": [
+            {
+                "changed": not legacy_social,
+                "current": {"claim": {"occurred_on": "2026-09-18", "quantity": {"value": "1.75"}}},
+                "baseline": {"claim": {"occurred_on": "2026-07-01", "quantity": {"value": "1.75"}}},
+            }
+        ],
+    }
     planned = tuple(model.model_id for model in old.models if model.subject == "1234")
     new = old.model_copy(
         update={
@@ -484,7 +477,7 @@ def test_shared_trend_payloads_survive_selection_and_operation_resume(tmp_path, 
         before["shared_subjects"]["market:global"]["calculation_revisions"]["social_trends"]
         == revision
     )
-    assert shared["input_manifest"]["selected"] == [artifact.ref.model_dump(mode="json")]
+    assert shared["input_manifest"]["selected"] == [artifact_ref]
     assert any(row["claim"]["kind"] == "announced_plan" for row in shared["observations"])
     assert stored_old_rows() == old_bytes
     assert read_generation(old.generation_id, path=runs).model_dump_json() == old_decoded

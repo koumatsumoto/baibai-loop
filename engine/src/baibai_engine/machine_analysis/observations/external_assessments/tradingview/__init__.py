@@ -1,1 +1,1 @@
-"""TradingView observations acquired through the official MCP server."""
+"""Contracts and read-only interpretation for retained TradingView observations."""

@@ -17,10 +17,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.tradingvie
 from baibai_engine.machine_analysis.observations.external_assessments.tradingview.contract import (
     TABLE,
 )
-from baibai_engine.machine_analysis.observations.external_assessments.tradingview.observations import (
-    COLUMNS,
-    normalize_batch,
-)
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 DAY = date(2026, 9, 18)
@@ -47,6 +43,7 @@ PROVIDER_ROW = {
     "close": 100,
     "currency": "JPY",
 }
+PROVIDER_COLUMNS = tuple(PROVIDER_ROW)
 
 
 def _sdk(body: dict) -> CallToolResult:
@@ -83,7 +80,7 @@ def retain_result(
     *,
     day: date = DAY,
     master: date = DAY,
-    columns: tuple[str, ...] = tuple(COLUMNS),
+    columns: tuple[str, ...] = PROVIDER_COLUMNS,
     received=NOW,
     symbols: tuple[str, ...] = ("TSE:1000",),
 ) -> str:
@@ -114,7 +111,22 @@ def seed_snapshot(
     retain_result(
         path, _sdk(body), day=day, master=master, received=received, symbols=tuple(symbols)
     )
-    rows = normalize_batch(body, symbols, received)
+    # Already-published rows are separate historical fixtures, not reconstructed
+    # from the raw input using a current forecast writer.
+    rows = [
+        {
+            "ticker": symbol.removeprefix("TSE:"),
+            "provider_symbol": symbol,
+            "fetched_at_utc": received.astimezone(UTC).isoformat(),
+            "fetch_status": "unresolved" if symbol in missing else "ok",
+            **(
+                {}
+                if symbol in missing
+                else {"eps_forecast_next_fy": -5, "quote_close": 100, "quote_currency": "JPY"}
+            ),
+        }
+        for symbol in symbols
+    ]
     names = [name for name, *_ in TABLE_COLUMNS]
     with closing(open_connection(path)) as conn, conn:
         conn.executemany(
