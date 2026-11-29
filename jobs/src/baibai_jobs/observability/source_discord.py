@@ -21,6 +21,7 @@ def main() -> int:
     asof = sanitize_one_line(os.environ.get("ASOF", "unknown"))
     acquired = os.environ.get("ACQUIRE_RESULT", "unknown")
     staged = os.environ.get("STAGE_RESULT", "unknown")
+    stage_complete = staged in {"success", "native"}
     expected_unavailable = (
         source == PMI_SOURCE
         and os.environ.get("EXPECTED_UNAVAILABLE") == "true"
@@ -33,16 +34,17 @@ def main() -> int:
         label = "[FAILED]"
     elif "cancelled" in {acquired, staged}:
         label = "[CANCELLED]"
-    elif acquired == staged == "success":
+    elif acquired == "success" and stage_complete:
         label = "[OK]"
     else:
         label = "[SKIPPED]" if acquired == "skipped" else "[UNKNOWN]"
+    stage_label = "対象外（native L1を直接処理）" if staged == "native" else step_label(staged)
     message = render_run_notice(
         label=label,
         batch=f"情報取得（{source}）",
         asof=asof if asof != "unknown" else "",
         details=[
-            f"取得ジョブ: {step_label(acquired)} / private受領: {step_label(staged)}",
+            f"取得ジョブ: {step_label(acquired)} / private受領: {stage_label}",
             *(
                 ["既知のPMI HTTP 403。取得不達を保持し、繰返し通知のみ省略"]
                 if expected_unavailable
@@ -54,7 +56,9 @@ def main() -> int:
     )
     print(message, flush=True)
     if not expected_unavailable and (
-        acquired in {"failure", "cancelled"} or staged in {"failure", "cancelled"}
+        acquired in {"failure", "cancelled"}
+        or staged in {"failure", "cancelled"}
+        or (acquired == "success" and not stage_complete)
     ):
         failure = deliver(
             os.environ.get("DISCORD_WEBHOOK_URL", ""), message, timeout=DEFAULT_TIMEOUT_SECONDS
