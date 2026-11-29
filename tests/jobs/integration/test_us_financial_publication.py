@@ -1,0 +1,246 @@
+"""A second process can open the same Runs and read a SEC-only discovery path."""
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
+from json import dumps, loads
+from uuid import UUID
+
+import pytest
+from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
+
+from baibai_engine.investment_judgment.workflow.us_selection_context import (
+    read_us_discovery_context,
+)
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
+from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+    USQuarterEndEquity,
+)
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
+from baibai_engine.machine_analysis.screening.us_financial_projection import (
+    USFinancialOperands,
+    USFinancialPublicationInput,
+)
+from baibai_engine.storage.sqlite.snapshot import create_snapshot
+from baibai_jobs.integration.us_daily_plan import USPriceTarget
+from baibai_jobs.integration.us_technical_input import (
+    ReadyUSSplit,
+    USDiscoveryRow,
+    USTechnicalInput,
+)
+from baibai_jobs.integration.us_technical_publication import seed_us_publication
+
+
+def _financial_input(*, future=False):
+    sample = sec_fixture._master()
+    listing = replace(
+        sample,
+        slice=replace(
+            sample.slice,
+            rows=tuple(
+                replace(row, instrument_id=f"us:alpaca:{UUID(int=index)}")
+                for index, row in enumerate(sample.slice.rows, 1)
+            ),
+        ),
+    )
+    cik = sec_fixture._CIK
+    filing = sec_fixture._filing()
+    data = loads(filing.capture.body)
+    concepts = data["facts"]["us-gaap"]
+    sales = concepts["Revenues"]["units"]["USD"]
+    concepts["OperatingIncomeLoss"] = {
+        "units": {
+            "USD": [{**point, "val": val} for point, val in zip(sales, (30, 10), strict=True)]
+        }
+    }
+    raw = dumps(data).encode()
+    filing = replace(
+        filing, capture=replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest())
+    )
+    clock = sec_fixture._CLOSE - timedelta(minutes=1)
+    fixed = sec_fixture._bind(
+        master=listing,
+        filings={cik: filing},
+        directory=sec_fixture._directory(at=clock),
+        submissions={cik: sec_fixture._submissions("GOOG", "GOOGL", at=clock)},
+    )
+    technical = USTechnicalInput(
+        listing.slice.session,
+        listing.slice.session,
+        sec_fixture._CLOSE,
+        sec_fixture._CUTOFF,
+        "a" * 64,
+        listing.source,
+        listing.received_at,
+        (),
+        tuple(
+            USDiscoveryRow(
+                USPriceTarget(row.key, row.instrument_id),
+                TechnicalDiscovery("unavailable", None, False),
+                True,
+            )
+            for row in listing.slice.rows
+        ),
+    )
+    first = listing.slice.rows[0]
+    evidence = USFinancialOperands(
+        issuer_cik=cik,
+        reference="fixture:original-stock-class-balance-and-industry",
+        available_at=sec_fixture._CUTOFF + timedelta(seconds=1)
+        if future
+        else sec_fixture._RECEIVED,
+        common_stock=True,
+        operating_margin_applicable=True,
+        equity=USQuarterEndEquity(cik, filing.filing.accession, filing.report_end, Decimal(500)),
+    )
+    return ReadyUSSplit(
+        technical,
+        "b" * 64,
+        "c" * 64,
+        USFinancialPublicationInput(
+            "fixture:fixed-sec-inputs", fixed, {first.instrument_id: evidence}
+        ),
+    )
+
+
+def _publish(path, ready):
+    return seed_us_publication(
+        path, previous=None, ready=ready, source_key="fixture:split", cutoff=sec_fixture._CUTOFF
+    )
+
+
+def _read(path, *, question=None):
+    return read_us_discovery_context(
+        path=path,
+        as_of=sec_fixture._SESSION,
+        known_at=datetime.now(UTC),
+        generation_id=None,
+        selection_id=None,
+        page=0,
+        question=question,
+    )
+
+
+def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(tmp_path):
+    ready = _financial_input()
+    source = tmp_path / "runs.sqlite"
+    assert _publish(source, ready) == "published"
+    restored = tmp_path / "restored.sqlite"
+    create_snapshot(source, restored, compact=True)
+    case = _read(restored)
+    assert case["purpose"] == "multi_path_discovery_only"
+    assert (case["universe_count"], case["technical_matched_count"], case["price_ready_count"]) == (
+        2,
+        0,
+        0,
+    )
+    assert (
+        case["matched_count"],
+        case["financial_candidate_count"],
+        case["financial_input_unresolved_count"],
+    ) == (1, 1, 1)
+    (candidate,) = case["candidates"]
+    assert candidate["symbol"] == "GOOG"
+    assert candidate["technical_model"] is None
+    assert candidate["financial_screening"]["growth"]["matched_paths"] == ["operating_recovery"]
+    facts = candidate["financial_model"]["payload"]
+    assert (
+        facts["issuer_observations"]["periodic_accession"] == sec_fixture._filing().filing.accession
+    )
+    assert facts["issuer_cik"] == sec_fixture._CIK
+    assert facts["submissions_ref"]
+    assert _read(restored, question="operating_recovery")["candidates"] == [candidate]
+    assert _read(restored, question="earning_power")["candidates"] == []
+    saved = read_publication(path=restored, market="US")
+    assert "financial" in saved.generation.inputs
+    assert saved.selection.result.tickers == (candidate["instrument_id"],)
+
+
+def test_later_operand_does_not_become_earlier_evidence(tmp_path):
+    target = tmp_path / "runs.sqlite"
+    assert _publish(target, _financial_input(future=True)) == "published"
+    result = _read(target)
+    assert not result["candidates"]
+    assert result["financial_input_unresolved_count"] == 2
+
+
+def test_mismatched_financial_cutoff_cannot_be_published(tmp_path):
+    ready = _financial_input()
+    sec = replace(ready.financial.sec, cutoff=ready.technical.cutoff_at + timedelta(seconds=1))
+    ready = replace(ready, financial=replace(ready.financial, sec=sec))
+    assert _publish(tmp_path / "rejected.sqlite", ready) == "absent"
+
+
+@pytest.mark.parametrize(
+    ("observed_stock", "within_cutoff", "expected_stock", "admitted"),
+    [
+        (False, True, False, False),
+        (False, False, None, True),
+        (None, True, None, True),
+        (True, True, True, True),
+    ],
+)
+def test_ordinary_discovery_excludes_only_verified_non_common_while_keeping_technical_evidence(
+    tmp_path, observed_stock, within_cutoff, expected_stock, admitted
+):
+    ready = _financial_input(future=not within_cutoff)
+    first = ready.technical.rows[0]
+    instrument = first.target.instrument_id
+    mic, symbol = first.target.listing_key
+    measured = GeneratedModel(
+        model_id="technical_analysis",
+        subject=instrument,
+        calculation_revision="fixture",
+        payload={
+            "market": "US",
+            "primary_mic": mic,
+            "ticker": symbol,
+            "price_source": "alpaca_sip_daily_split",
+        },
+    )
+    first = replace(
+        first,
+        technical=TechnicalDiscovery("matched", ready.technical.price_session.isoformat(), True),
+        missing_current=False,
+    )
+    finance = replace(
+        ready.financial,
+        operands_by_instrument={
+            instrument: replace(
+                ready.financial.operands_by_instrument[instrument], common_stock=observed_stock
+            )
+        },
+    )
+    fixed = replace(
+        ready,
+        financial=finance,
+        technical=replace(
+            ready.technical, models=(measured,), rows=(first, *ready.technical.rows[1:])
+        ),
+    )
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, fixed) == "published"
+    saved = read_publication(path=path, market="US")
+    member = next(row for row in saved.selection.result.rows if row.instrument_id == instrument)
+    assert instrument in saved.selection.universe_tickers
+    assert member.technical_state == "matched"
+    assert member.financial.common_stock is expected_stock
+    assert member.admits_research is admitted
+
+    discovery = _read(path)
+    assert discovery["universe_count"] == 2
+    assert discovery["technical_matched_count"] == 1
+    assert discovery["financial_input_unresolved_count"] == (2 if expected_stock is None else 1)
+    assert discovery["matched_count"] == int(admitted)
+    assert [entry["instrument_id"] for entry in discovery["candidates"]] == (
+        [instrument] if admitted else []
+    )
+    for question in ("earning_power", "operating_recovery"):
+        expected = (
+            [instrument] if expected_stock is True and question == "operating_recovery" else []
+        )
+        assert [
+            entry["instrument_id"] for entry in _read(path, question=question)["candidates"]
+        ] == expected

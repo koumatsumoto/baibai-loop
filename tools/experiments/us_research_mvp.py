@@ -8,11 +8,9 @@ import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
-from html.parser import HTMLParser
 from math import isfinite
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urljoin
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -49,9 +47,13 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     observe_sec_revenue,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
-    SecFiscalQuarterInput,
-    SecFiscalYearInput,
     observe_sec_issuer_financials,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_periodic_input import (
+    SecComparisonPeriods,
+    SecFilingIndexCapture,
+    pin_sec_fiscal_input,
+    read_sec_public_filing_index,
 )
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     AlpacaBarSource,
@@ -69,9 +71,6 @@ _CONTENT_HEADERS = {
     "content-range",
     "transfer-encoding",
 }
-_SEC_INDEX_SECTIONS = ("START DOCUMENT DIV", "END DOCUMENT DIV", "START FILER DIV", "END FILER DIV")
-_SEC_INDEX_CONTAINERS = {"a", "div", "table"}
-_SEC_INDEX_END = re.compile(r"</div>\s*(?:</body>\s*)?(?:</html>)?", re.IGNORECASE)
 type _Record = dict[str, Any]
 type _Loader = Callable[[str], bytes]
 
@@ -264,225 +263,25 @@ def _filing(record: _Record) -> SecFilingWitness:
     )
 
 
-class _IndexDocument(HTMLParser):
-    """Recognize the SEC index title and the complete submission link in its body."""
-
-    def __init__(self, index_url: str) -> None:
-        super().__init__()
-        self._index_url = index_url
-        self._submission_url = index_url.removesuffix("-index.htm") + ".txt"
-        self.titles: list[str] = []
-        self.complete = False
-        self.is_native = False
-        self._in_head = False
-        self._in_body = False
-        self._body_closed = False
-        self._text: list[str] | None = None
-        self._link: bool | None = None
-        self._closed_link = False
-        self._nested_link = False
-        self._containers: list[str] = []
-        self._sections: list[tuple[str, tuple[int, int]]] = []
-        self._native_link = False
-        self._in_filer = False
-        self._native_filer = False
-        self._native_closed = False
-        self._native_invalid = False
-        self._form_group_depth = 0
-        self._form_field: tuple[Literal["heading", "value"], list[str]] | None = None
-        self._expect_report_end = False
-        self._report_ends: list[str | None] = []
-
-    def report_end(self) -> date:
-        if len(self._report_ends) != 1 or (value := self._report_ends[0]) is None:
-            raise ValueError("SEC filing index needs one Period of Report")
-        return _day(value)
-
-    def _open_form_field(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        expect_end = self._expect_report_end
-        self._expect_report_end = False
-        self._form_field = None
-        # The filing details precede document and filer sections.
-        if tag != "div" or not self._in_body or self._sections:
-            return
-        if not self._form_group_depth:
-            self._form_group_depth = int(("class", "formGrouping") in attrs)
-            return
-        if self._form_group_depth == 1:
-            if expect_end and ("class", "info") in attrs:
-                self._form_field = ("value", [])
-            elif ("class", "infoHead") in attrs:
-                self._form_field = ("heading", [])
-        self._form_group_depth += 1
-
-    def _close_form_field(self, tag: str) -> None:
-        field = self._form_field
-        self._form_field = None
-        self._expect_report_end = False
-        if tag != "div" or not self._form_group_depth:
-            return
-        self._form_group_depth -= 1
-        if self._form_group_depth == 1 and field is not None:
-            role, fragments = field
-            value = "".join(fragments).strip()
-            if role == "value":
-                self._report_ends[-1] = value
-            elif value == "Period of Report":
-                self._report_ends.append(None)
-                self._expect_report_end = True
-
-    @property
-    def has_submission(self) -> bool:
-        return self._closed_link and self._link is None and not self._nested_link
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "head":
-            self._in_head = True
-        elif tag == "title" and self._in_head:
-            self._text = []
-        elif tag == "body":
-            self._native_invalid |= self._in_body or self._body_closed
-            self._in_body = True
-        elif tag == "a" and self._in_body:
-            self._nested_link |= self._link is not None
-            hrefs = [value for key, value in attrs if key == "href"]
-            self._link = (
-                len(hrefs) == 1
-                and (href := hrefs[0]) is not None
-                and urljoin(self._index_url, href) == self._submission_url
-            )
-        if tag == "div" and ("id", "contentDiv") in attrs:
-            self.is_native = True
-            self._native_invalid |= (
-                not self._in_body or bool(self._containers) or self._native_closed
-            )
-            self._containers.append(tag)
-        elif self._containers and tag in _SEC_INDEX_CONTAINERS:
-            if len(self._sections) == 3 and self._containers == ["div"] and tag == "div":
-                self._in_filer = ("class", "filerDiv") in attrs
-            self._containers.append(tag)
-        self._open_form_field(tag, attrs)
-
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag not in _SEC_INDEX_CONTAINERS:
-            super().handle_startendtag(tag, attrs)
-        elif tag == "div" and ("id", "contentDiv") in attrs:
-            self.is_native = self._native_invalid = True
-        elif self._containers:
-            self._native_invalid = True
-        self._form_field = None
-        self._expect_report_end = False
-
-    def handle_endtag(self, tag: str) -> None:
-        self._close_form_field(tag)
-        if tag == "head":
-            self._in_head = False
-            self._text = None
-        elif tag == "title" and self._text is not None:
-            self.titles.append(" ".join("".join(self._text).split()))
-            self._text = None
-        elif tag == "a" and self._link is not None:
-            if self._link:
-                self._closed_link = True
-                self._native_link |= len(self._sections) == 1 and "table" in self._containers
-            self._link = None
-        elif tag == "body":
-            self._native_invalid |= not self._in_body or bool(self._containers)
-            if self._in_body:
-                self._in_body = False
-                self._body_closed = True
-        elif tag == "html":
-            self._native_invalid |= not self._native_closed
-            if self._body_closed:
-                self.complete = True
-        if self._containers and tag in _SEC_INDEX_CONTAINERS:
-            if tag != self._containers[-1]:
-                self._native_invalid = True
-            else:
-                self._containers.pop()
-                self._native_closed |= not self._containers
-                if self._containers == ["div"]:
-                    self._in_filer = False
-
-    def handle_comment(self, data: str) -> None:
-        name = data.strip()
-        if name not in _SEC_INDEX_SECTIONS:
-            return
-        self.is_native = True
-        if not self._containers or (name != _SEC_INDEX_SECTIONS[0] and self._containers != ["div"]):
-            self._native_invalid = True
-        self._sections.append((name, self.getpos()))
-
-    def handle_data(self, data: str) -> None:
-        if self._form_field is not None:
-            self._form_field[1].append(data)
-        if data.strip():
-            self._expect_report_end = False
-        if self._text is not None:
-            self._text.append(data)
-        elif self._in_filer and self.cdata_elem is None and any(c.isalnum() for c in data):
-            self._native_filer = True
-
-    def native_end(self, text: str) -> bool:
-        if (
-            self._native_invalid
-            or not self._native_closed
-            or not self._native_link
-            or not self._native_filer
-            or tuple(name for name, _ in self._sections) != _SEC_INDEX_SECTIONS
-        ):
-            return False
-        lines = text.split("\n")
-        # HTMLParser can also emit a comment event for a bogus declaration. Require
-        # the template's literal comments at the parser's actual source positions.
-        for name, (line, column) in self._sections:
-            if not lines[line - 1][column:].startswith(f"<!-- {name} -->"):
-                return False
-        name, (line, column) = self._sections[-1]
-        tail = "\n".join(lines[line - 1 :])[column:]
-        return _SEC_INDEX_END.fullmatch(tail.removeprefix(f"<!-- {name} -->").strip()) is not None
-
-
 def _public_index(
     record: _Record | None, load: _Loader, filing: SecFilingWitness, cutoff: datetime
 ) -> SecPublicFilingObservation | None:
-    # A future receipt must not contribute evidence or invalidate an earlier proof.
-    if record is None or _clock(record["received_at"]) > cutoff:
+    if record is None or (observed_at := _clock(record["received_at"])) > cutoff:
         return None
-    url = record["request_url"]
-    if not isinstance(url, str) or not _complete_single_hop(record, url):
-        raise ValueError("SEC filing index requires a complete, single-hop response")
-    body, status, observed_at = _native(record, load)
-    if status != 200:
-        raise ValueError("SEC filing index was not received with HTTP 200")
-    headers = _whole_identity_headers(record, body)
-    length = headers.get("Content-Length")
-    media = headers.get("Content-Type", "text/html").split(";", 1)[0].strip().lower()
-    if media not in {"text/html", "application/xhtml+xml"}:
-        raise ValueError("unsupported SEC filing index content type")
-    text = body.decode("utf-8", errors="replace")
-    parser = _IndexDocument(url)
-    parser.feed(text)
-    parser.close()
-    complete = parser.complete
-    if parser.is_native:
-        # Explicit outer tags cannot substitute for any part of recognized EDGAR content.
-        optional_end = media == "text/html" and "Content-Type" in headers and length is not None
-        complete = (complete or optional_end) and parser.native_end(text)
-    if not (
-        complete
-        and parser.has_submission
-        and parser.titles == [f"EDGAR Filing Documents for {filing.accession}"]
-    ):
-        raise ValueError("SEC filing index body is incomplete or identifies another accession")
-    identity = json.dumps([url, observed_at.isoformat(), record["sha256"]]).encode()
-    return SecPublicFilingObservation(
-        issuer_cik=filing.issuer_cik,
-        accession=filing.accession,
-        observed_at=observed_at,
-        receipt_id=f"sec-index:{sha256(identity).hexdigest()}",
-        index_url=url,
-        report_end=parser.report_end(),
+    return read_sec_public_filing_index(
+        SecFilingIndexCapture(
+            request_url=record["request_url"],
+            response_url=record["response_url"],
+            received_at=observed_at,
+            status=record["status"],
+            complete=record["complete"],
+            redirected=record["redirected"],
+            body_sha256=record["sha256"],
+            body=load(record["file"]),
+            headers=tuple(_content_headers(record).multi_items()),
+        ),
+        filing=filing,
+        cutoff=cutoff,
     )
 
 
@@ -507,15 +306,12 @@ def _sec_proof(
     return "; ".join(proof)
 
 
-type _SecComparison = tuple[str, SecReportedDuration, date, date] | SecReportedDuration
-
-
 def _sec(
     subject: _Record,
     load: _Loader,
     cutoff: datetime,
     *,
-    compare: _SecComparison | None = None,
+    compare: SecComparisonPeriods | None = None,
 ) -> tuple[list[str], str | None]:
     source = subject.get("companyfacts")
     if source is None:
@@ -562,23 +358,14 @@ def _sec(
         )
         observed = _public_index(public_index, load, filing, cutoff)
         if compare is not None:
-            selected: SecFiscalQuarterInput | SecFiscalYearInput
-            if isinstance(compare, SecReportedDuration):
-                selected = SecFiscalYearInput(capture, filing, period, compare, observed)
-                period_label = "指定会計年度 FY（報告額。日数差は調整しない）"
-            else:
-                reporting_quarter, prior, current_fiscal_start, prior_fiscal_start = compare
-                selected = SecFiscalQuarterInput(
-                    capture=capture,
-                    filing=filing,
-                    reporting_quarter=reporting_quarter,
-                    publicly_observed_by=observed,
-                    current_quarter=period,
-                    prior_quarter=prior,
-                    current_fiscal_start=current_fiscal_start,
-                    prior_fiscal_start=prior_fiscal_start,
-                )
-                period_label = f"指定会計四半期 `{reporting_quarter}`"
+            selected = pin_sec_fiscal_input(
+                capture, filing, current=period, comparison=compare, public_index=observed
+            )
+            period_label = (
+                "指定会計年度 FY（報告額。日数差は調整しない）"
+                if isinstance(compare, SecReportedDuration)
+                else f"指定会計四半期 `{compare[0]}`"
+            )
             (observation,) = observe_sec_issuer_financials((), {query.cik: selected}, cutoff=cutoff)
             comparison = observation.periodic
             if comparison == "invalid_periodic_evidence":
@@ -950,7 +737,7 @@ def _fixture() -> tuple[_Record, dict[str, bytes]]:
 def _compare_sec_report(bundle: _Record, load: _Loader, args: Sequence[str]) -> str:
     if bundle["schema"] != _SCHEMA:
         raise ValueError("unknown fixed receipt schema")
-    comparison: _SecComparison
+    comparison: SecComparisonPeriods
     match args:
         case [cik, "FY", start, end]:
             comparison = SecReportedDuration(_day(start), _day(end))

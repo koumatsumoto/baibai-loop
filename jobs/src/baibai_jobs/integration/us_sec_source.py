@@ -1,0 +1,1088 @@
+"""Acquire and replay SEC originals through the existing private daily store."""
+
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from time import monotonic, sleep
+from typing import Literal
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from httpx2 import BaseTransport, Request, Response
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from baibai_engine.data_collection.providers.sec_daily_directory import (
+    SecDailyDirectory,
+    SecIndexQuarter,
+    capture_sec_daily_directory,
+    read_sec_daily_directory,
+)
+from baibai_engine.data_collection.providers.sec_daily_index import (
+    SecDailyIndexReceipt,
+    capture_sec_daily_index,
+    read_sec_daily_index,
+)
+from baibai_engine.data_collection.providers.sec_edgar import (
+    SEC_TICKER_EXCHANGE_URL,
+    SecEdgarQuery,
+    SecEdgarReceipt,
+    SecPeriodicSubmissionMetadata,
+    SecTickerExchangeReceipt,
+    capture_sec_edgar,
+    capture_sec_ticker_exchange,
+    read_sec_periodic_submissions,
+    read_sec_ticker_exchange,
+    restore_sec_edgar_receipt,
+    sec_user_agent,
+)
+from baibai_engine.data_collection.providers.sec_edgar_native import (
+    SEC_ORIGINAL_OBJECT_PREFIX,
+    SavedSecIntakeCurrent,
+    SecFilingReceipts,
+    SecIntakeCurrent,
+    SecIssuerReceipts,
+    SecOriginalStore,
+    SecPrecloseIdentity,
+    SecRawReceipt,
+    read_sec_intake_current,
+    read_sec_original,
+    write_sec_intake_current,
+    write_sec_original,
+)
+from baibai_engine.data_collection.providers.sec_filing_archive import (
+    SecFilingDocumentQuery,
+    SecFilingDocumentReceipt,
+    available_sec_companyfacts_accessions,
+    capture_sec_filing_document,
+)
+from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
+from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
+    SecFilingCoverCapture,
+    is_sec_filing_cover_original,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_periodic_input import (
+    SecFilingIndexCapture,
+    read_sec_public_filing_index,
+)
+from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
+    sec_submissions_request_scope,
+)
+from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
+    CheckedObjectMetadataReader,
+    LakePublishError,
+    RemoteObject,
+    VerifiedObjectMetadataReader,
+)
+from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, USSecIdentityStatus
+from baibai_jobs.integration.us_sec_index_days import sec_index_quarters, select_sec_index_days
+from baibai_jobs.integration.us_sec_intake_plan import (
+    SecPeriodicAccession,
+    USSecIntakePlan,
+    plan_us_sec_intake,
+)
+
+# One conservative start budget for all endpoints in a configured daily owner.
+# SEC fair access is across all machines and hosts, not per endpoint.
+_INTERVAL = 0.25
+_RESPONSE_MARGIN = timedelta(seconds=20)
+_NY = ZoneInfo("America/New_York")
+
+
+class USSecSourceConfig(BaseModel):
+    """No API key, operation dates, URLs or credentials in the SEC source config."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    contact_email: str
+
+    @field_validator("contact_email")
+    @classmethod
+    def declared_contact(cls, value: str) -> str:
+        sec_user_agent(value)
+        return value
+
+
+@dataclass(slots=True)
+class _SecAccess:
+    next_start: float
+    paused: bool = False
+
+
+class _WindowTransport(BaseTransport):
+    """Share provider pacing and rejection across one US job's different deadlines."""
+
+    def __init__(
+        self,
+        transport: BaseTransport,
+        *,
+        deadline: datetime,
+        clock: Callable[[], datetime],
+        wait: Callable[[float], None],
+        monotonic_clock: Callable[[], float],
+        access: _SecAccess,
+    ) -> None:
+        self._transport = transport
+        self._deadline = deadline
+        self._clock = clock
+        self._wait = wait
+        self._monotonic = monotonic_clock
+        self._access = access
+
+    def handle_request(self, request: Request) -> Response:
+        delay = max(0.0, self._access.next_start - self._monotonic())
+        if (
+            self._access.paused
+            or self._clock() + timedelta(seconds=delay) + _RESPONSE_MARGIN >= self._deadline
+        ):
+            raise AcquisitionDeadlineExceeded("SEC request cutoff reached")
+        if delay:
+            self._wait(delay)
+        if self._clock() + _RESPONSE_MARGIN >= self._deadline:
+            raise AcquisitionDeadlineExceeded("SEC request window closed while pacing")
+        self._access.next_start = self._monotonic() + _INTERVAL
+        response = self._transport.handle_request(request)
+        if response.status_code in (403, 429):
+            self._access.paused = True
+        return response
+
+
+class _WindowStore:
+    """No new SEC store operation starts after its optional stage expires."""
+
+    def __init__(
+        self, store: SecOriginalStore, *, deadline: datetime, clock: Callable[[], datetime]
+    ) -> None:
+        self._store = store
+        self._deadline = deadline
+        self._clock = clock
+        self._confirmed_originals: dict[str, RemoteObject] = {}
+
+    def _remember_original(self, key: str, found: RemoteObject | None) -> None:
+        # Reuse only positive, same-stage proof for an immutable SEC original.
+        # A missing original or mutable checkpoint still needs a real request.
+        if (
+            found is not None
+            and found.etag
+            and found.size > 0
+            and key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
+            and found.metadata.get("sha256") == key.removeprefix(SEC_ORIGINAL_OBJECT_PREFIX)
+        ):
+            self._confirmed_originals[key] = found
+
+    def _check(self) -> None:
+        # An admitted operation may finish later. Do not retry it or start
+        # subsequent verification/validation/CAS after the deadline.
+        if self._clock() >= self._deadline:
+            raise AcquisitionDeadlineExceeded("SEC original store window closed")
+
+    def head(self, key: str) -> RemoteObject | None:
+        self._check()
+        if (confirmed := self._confirmed_originals.get(key)) is not None:
+            return confirmed
+        found = (
+            self._store.head(key, single_attempt=True)
+            if isinstance(self._store, Boto3R2Store)
+            else self._store.head(key)
+        )
+        self._remember_original(key, found)
+        return found
+
+    def get_bytes(self, key: str) -> bytes:
+        self._check()
+        return self._store.get_bytes(key)
+
+    def download_file(self, key: str, path: Path, *, expect_bytes: int | None = None) -> None:
+        self._check()
+        self._store.download_file(key, path, expect_bytes=expect_bytes)
+
+    def get_verified_object(
+        self, key: str, *, sha256: str, max_bytes: int
+    ) -> tuple[bytes, RemoteObject] | None:
+        self._check()
+        found = (
+            self._store.get_verified_object(
+                key, sha256=sha256, max_bytes=max_bytes, single_attempt=True
+            )
+            if isinstance(self._store, Boto3R2Store)
+            else self._store.get_verified_object(key, sha256=sha256, max_bytes=max_bytes)
+        )
+        if found is not None:
+            self._remember_original(key, found[1])
+        return found
+
+    def put_file(
+        self,
+        key: str,
+        path: Path,
+        *,
+        sha256: str,
+        content_md5: str,
+        content_type: str,
+        if_match: str | None = None,
+        if_none_match: bool = False,
+    ) -> RemoteObject:
+        self._check()
+        if isinstance(self._store, Boto3R2Store):
+            saved = self._store.put_file(
+                key,
+                path,
+                sha256=sha256,
+                content_md5=content_md5,
+                content_type=content_type,
+                if_match=if_match,
+                if_none_match=if_none_match,
+                single_attempt=True,
+            )
+        else:
+            saved = self._store.put_file(
+                key,
+                path,
+                sha256=sha256,
+                content_md5=content_md5,
+                content_type=content_type,
+                if_match=if_match,
+                if_none_match=if_none_match,
+            )
+        self._remember_original(key, saved)
+        return saved
+
+
+class _WindowCheckedStore(_WindowStore):
+    def get_checked_object(self, key: str, *, max_bytes: int) -> tuple[bytes, RemoteObject] | None:
+        self._check()
+        if isinstance(self._store, Boto3R2Store):
+            return self._store.get_checked_object(key, max_bytes=max_bytes, single_attempt=True)
+        assert isinstance(self._store, CheckedObjectMetadataReader)
+        return self._store.get_checked_object(key, max_bytes=max_bytes)
+
+
+def read_saved_sec_directory(
+    store: VerifiedObjectMetadataReader, receipt: SecRawReceipt
+) -> SecTickerExchangeReceipt:
+    if receipt.url != SEC_TICKER_EXCHANGE_URL or receipt.attempt_id is None:
+        raise ValueError("SEC directory ref differs from the native request")
+    body = read_sec_original(store, body_sha256=receipt.body_sha256, size=receipt.size)
+    return SecTickerExchangeReceipt(receipt.attempt_id, receipt.received_at, 200, body, None)
+
+
+def read_saved_sec_json(
+    store: VerifiedObjectMetadataReader, receipt: SecRawReceipt, query: SecEdgarQuery
+) -> SecEdgarReceipt:
+    if receipt.url != query.url or receipt.attempt_id is None or receipt.receipt_id is None:
+        raise ValueError("SEC JSON ref differs from the native request")
+    body = read_sec_original(store, body_sha256=receipt.body_sha256, size=receipt.size)
+    return restore_sec_edgar_receipt(
+        query,
+        received_at=receipt.received_at,
+        attempt_id=receipt.attempt_id,
+        receipt_id=receipt.receipt_id,
+        body=body,
+    )
+
+
+def _save_sec_json(store: SecOriginalStore, receipt: SecEdgarReceipt) -> SecRawReceipt:
+    if receipt.state != "received" or receipt.status_code != 200:
+        raise ValueError("cannot save an incomplete SEC JSON observation")
+    ref = SecRawReceipt(
+        url=receipt.request.url,
+        received_at=receipt.received_at,
+        status_code=200,
+        body_sha256=receipt.body_sha256,
+        size=len(receipt.body),
+        attempt_id=receipt.attempt_id,
+        receipt_id=receipt.receipt_id,
+    )
+    write_sec_original(store, ref, receipt.body)
+    return ref
+
+
+def _save_sec_directory(
+    store: SecOriginalStore,
+    receipt: SecTickerExchangeReceipt,
+) -> SecRawReceipt:
+    ref = SecRawReceipt(
+        url=SEC_TICKER_EXCHANGE_URL,
+        received_at=receipt.received_at,
+        status_code=200,
+        body_sha256=receipt.body_sha256,
+        size=len(receipt.body),
+        attempt_id=receipt.attempt_id,
+    )
+    write_sec_original(store, ref, receipt.body)
+    return ref
+
+
+def _save_sec_daily_index(store: SecOriginalStore, receipt: SecDailyIndexReceipt) -> SecRawReceipt:
+    ref = SecRawReceipt(
+        url=receipt.url,
+        received_at=receipt.received_at,
+        status_code=200,
+        body_sha256=receipt.body_sha256,
+        size=len(receipt.body),
+        attempt_id=receipt.attempt_id,
+        receipt_id=receipt.receipt_id,
+        headers=receipt.headers,
+    )
+    write_sec_original(store, ref, receipt.body)
+    return ref
+
+
+type USSecOriginalStatus = Literal[
+    "ready",
+    "amendment_originals",
+    "submissions_unavailable",
+    "accession_unverified",
+    "index_unavailable",
+    "cover_unavailable",
+    "companyfacts_unavailable",
+    "preceding_10k_unavailable",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class USSecFilingsAdvance:
+    checkpoint: SavedSecIntakeCurrent | None
+    plan: USSecIntakePlan
+    outcomes: dict[SecPeriodicAccession, USSecOriginalStatus]
+
+
+def _annual_bridge(
+    periodic: Iterable[SecPeriodicSubmissionMetadata],
+    native: Mapping[str, SecPeriodicSubmissionMetadata],
+) -> tuple[str, SecPeriodicSubmissionMetadata] | None:
+    # Only the latest requested quarter can add one prerequisite for this issuer.
+    # Receipt rows share one confirmed CIK, provenance and availability cutoff.
+    quarters = [row for row in periodic if row.form in ("10-Q", "10-Q/A")]
+    if not quarters:
+        return None
+    latest = max((row.report_end, row.accepted_at) for row in quarters)
+    exactly_latest = [row for row in quarters if (row.report_end, row.accepted_at) == latest]
+    if len(exactly_latest) != 1:
+        return None
+    (quarter,) = exactly_latest
+    prior = [
+        row
+        for row in native.values()
+        if row.form in ("10-K", "10-K/A") and row.report_end < quarter.report_end
+    ]
+    if not prior:
+        return None
+    report_end = max(row.report_end for row in prior)
+    originals = [row for row in prior if row.report_end == report_end and row.form == "10-K"]
+    if len(originals) != 1:
+        return None
+    (annual,) = originals
+    # An amendment is never a replacement original. The reader independently
+    # excludes amended annual facts from TTM while retaining the fiscal dates.
+    if annual.accepted_at >= quarter.accepted_at:
+        return None  # Do not fall back to an older year because the nearest is not usable.
+    return quarter.accession, annual
+
+
+def _bootstrap_accession(rows: Iterable[SecPeriodicSubmissionMetadata]) -> str | None:
+    """Choose one most recent native reporting period, not the most recent late amendment."""
+    received = tuple(rows)
+    latest_end = max((row.report_end for row in received), default=None)
+    usable = [row for row in received if row.report_end == latest_end and row.form != "10-K/A"]
+    latest_acceptance = max((row.accepted_at for row in usable), default=None)
+    latest = [row.accession for row in usable if row.accepted_at == latest_acceptance]
+    return latest[0] if len(latest) == 1 else None
+
+
+class USSecDailySource:
+    """One configured US job's SEC producer; the model reader never uses its transport."""
+
+    def __init__(
+        self,
+        store: SecOriginalStore,
+        config: USSecSourceConfig,
+        transport: BaseTransport,
+        *,
+        clock: Callable[[], datetime],
+        wait: Callable[[float], None] = sleep,
+        monotonic_clock: Callable[[], float] = monotonic,
+    ) -> None:
+        self._store = store
+        self._config = config
+        self._transport = transport
+        self._clock = clock
+        self._wait = wait
+        self._monotonic = monotonic_clock
+        self._access = _SecAccess(monotonic_clock())
+
+    def store_within(self, deadline: datetime) -> SecOriginalStore:
+        """Use the same bounded, one-attempt original store for this optional US stage."""
+        cls = (
+            _WindowCheckedStore
+            if isinstance(self._store, CheckedObjectMetadataReader)
+            else _WindowStore
+        )
+        return cls(self._store, deadline=deadline, clock=self._clock)
+
+    def capture_identity(
+        self,
+        target: USSecDailyTarget,
+        *,
+        deadline: datetime,
+    ) -> USSecIdentityStatus:
+        deadline = min(deadline, target.price_close_at)
+        store = self.store_within(deadline)
+        try:
+            return self._capture_identity(store, target, deadline=deadline)
+        except AcquisitionDeadlineExceeded:
+            return "unavailable"
+
+    def _capture_identity(
+        self,
+        store: SecOriginalStore,
+        target: USSecDailyTarget,
+        *,
+        deadline: datetime,
+    ) -> USSecIdentityStatus:
+        previous = read_sec_intake_current(store)
+        checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
+        session = target.listing.slice.session
+        digest = target.listing_sha256
+        prior = checkpoint.preclose_identity(
+            listing_session=session, listing_sha256=digest, price_close_at=target.price_close_at
+        )
+        if checkpoint.identity is not None and checkpoint.identity.listing_session > session:
+            return "unavailable"
+        transport = _WindowTransport(
+            self._transport,
+            deadline=deadline,
+            clock=self._clock,
+            wait=self._wait,
+            monotonic_clock=self._monotonic,
+            access=self._access,
+        )
+        if prior is not None:
+            directory = read_saved_sec_directory(store, prior.directory)
+        else:
+            try:
+                fresh = capture_sec_ticker_exchange(
+                    transport=transport,
+                    contact_email=self._config.contact_email,
+                    attempt_id=uuid4(),
+                    clock=self._clock,
+                )
+            except AcquisitionDeadlineExceeded:
+                return "unavailable"
+            if isinstance(fresh, str) or fresh.received_at >= deadline:
+                return "unavailable"
+            directory = fresh
+        rows = read_sec_ticker_exchange(directory, cutoff=self._clock())
+        if isinstance(rows, str):
+            return "unavailable"
+        scope = sec_submissions_request_scope(target.listing, rows)
+        if not scope:
+            return "unavailable"
+        ref = prior.directory if prior is not None else _save_sec_directory(store, directory)
+        # A new master never inherits the old directory. Unchanged issuer originals
+        # may be reused only if they are newer than the exact listing UUID.
+        saved = dict(prior.submissions) if prior is not None else {}
+        cache = {
+            cik: receipt
+            for proof in (checkpoint.previous_identity, checkpoint.identity)
+            if proof is not None
+            for cik, receipt in proof.submissions.items()
+        }
+        for cik, seen_at in sorted(scope.items()):
+            sources = [r for r in (saved.get(cik), cache.get(cik)) if r is not None]
+            eligible = [r for r in sources if seen_at <= r.received_at <= self._clock()]
+            if eligible:
+                saved[cik] = max(eligible, key=lambda r: r.received_at)
+                continue
+            try:
+                receipt = capture_sec_edgar(
+                    SecEdgarQuery("submissions", cik),
+                    transport=transport,
+                    contact_email=self._config.contact_email,
+                    attempt_id=uuid4(),
+                    clock=self._clock,
+                )
+            except AcquisitionDeadlineExceeded:
+                break
+            if (
+                isinstance(receipt, SecEdgarReceipt)
+                and receipt.state == "received"
+                and (seen_at <= receipt.received_at < deadline)
+            ):
+                saved[cik] = _save_sec_json(store, receipt)
+        proof = SecPrecloseIdentity(
+            listing_session=session,
+            listing_sha256=digest,
+            directory=ref,
+            submissions={cik: orig for cik, orig in saved.items() if cik in scope},
+        )
+        advanced = checkpoint.with_preclose_identity(proof, price_close_at=target.price_close_at)
+        if self._clock() >= deadline:
+            return "unavailable"
+        if advanced != checkpoint:
+            write_sec_intake_current(store, advanced, previous=previous)
+        if set(scope) - saved.keys():
+            return "partial"
+        return "updated" if advanced != checkpoint else "unchanged"
+
+    def _fresh_json(
+        self,
+        query: SecEdgarQuery,
+        *,
+        transport: _WindowTransport,
+        deadline: datetime,
+    ) -> SecEdgarReceipt | None:
+        try:
+            raw = capture_sec_edgar(
+                query,
+                transport=transport,
+                contact_email=self._config.contact_email,
+                attempt_id=uuid4(),
+                clock=self._clock,
+            )
+        except AcquisitionDeadlineExceeded:
+            return None
+        if isinstance(raw, str) or raw.state != "received" or raw.received_at >= deadline:
+            return None
+        return raw
+
+    def _archive_original(
+        self,
+        store: SecOriginalStore,
+        query: SecFilingDocumentQuery,
+        prior: SecRawReceipt | None,
+        *,
+        transport: _WindowTransport,
+        deadline: datetime,
+    ) -> SecFilingDocumentReceipt | None:
+        if prior is not None and prior.url == query.url and prior.attempt_id is not None:
+            raw = SecFilingDocumentReceipt(
+                query,
+                prior.attempt_id,
+                prior.received_at,
+                prior.status_code,
+                read_sec_original(store, body_sha256=prior.body_sha256, size=prior.size),
+                None,
+                prior.headers,
+            )
+            if raw.receipt_id != prior.receipt_id:
+                raise ValueError("saved SEC archive receipt differs from its original identity")
+            return raw
+        try:
+            fresh = capture_sec_filing_document(
+                query,
+                transport=transport,
+                contact_email=self._config.contact_email,
+                attempt_id=uuid4(),
+                clock=self._clock,
+            )
+        except AcquisitionDeadlineExceeded:
+            return None
+        if (
+            isinstance(fresh, str)
+            or fresh.status_code != 200
+            or fresh.transfer_failure is not None
+            or fresh.received_at >= deadline
+        ):
+            return None
+        return fresh
+
+    def _save_archive(
+        self,
+        store: SecOriginalStore,
+        raw: SecFilingDocumentReceipt,
+        prior: SecRawReceipt | None,
+    ) -> SecRawReceipt:
+        ref = SecRawReceipt(
+            url=raw.query.url,
+            received_at=raw.received_at,
+            status_code=200,
+            body_sha256=raw.body_sha256,
+            size=len(raw.body),
+            attempt_id=raw.attempt_id,
+            receipt_id=raw.receipt_id,
+            headers=raw.headers,
+        )
+        if ref != prior:
+            write_sec_original(store, ref, raw.body)
+        return ref
+
+    def _filing_originals(
+        self,
+        store: SecOriginalStore,
+        filing: SecPeriodicSubmissionMetadata,
+        prior: SecFilingReceipts,
+        *,
+        transport: _WindowTransport,
+        deadline: datetime,
+    ) -> SecFilingReceipts:
+        query = SecFilingDocumentQuery(filing.issuer_cik, filing.accession)
+        index = self._archive_original(
+            store, query, prior.index, transport=transport, deadline=deadline
+        )
+        if index is None:
+            return SecFilingReceipts()
+        captured = SecFilingIndexCapture(
+            index.query.url,
+            index.query.url,
+            index.received_at,
+            200,
+            True,
+            False,
+            index.body_sha256,
+            index.body,
+            index.headers,
+        )
+        try:
+            public = read_sec_public_filing_index(captured, filing=filing, cutoff=self._clock())
+        except ValueError:
+            return SecFilingReceipts()
+        if public is None or public.report_end != filing.report_end or self._clock() >= deadline:
+            return SecFilingReceipts()
+        index_ref = self._save_archive(store, index, prior.index)
+        cover = self._archive_original(
+            store,
+            SecFilingDocumentQuery(filing.issuer_cik, filing.accession, filing.primary_document),
+            prior.cover,
+            transport=transport,
+            deadline=deadline,
+        )
+        if (
+            cover is None
+            or not is_sec_filing_cover_original(
+                SecFilingCoverCapture(
+                    cover.query.url,
+                    cover.query.url,
+                    cover.received_at,
+                    200,
+                    True,
+                    False,
+                    cover.body_sha256,
+                    cover.body,
+                ),
+                filing=filing,
+                primary_document=filing.primary_document,
+                cutoff=self._clock(),
+            )
+            or self._clock() >= deadline
+        ):
+            return SecFilingReceipts(index=index_ref)
+        return SecFilingReceipts(
+            index=index_ref, cover=self._save_archive(store, cover, prior.cover)
+        )
+
+    def _acquire_issuer(
+        self,
+        store: SecOriginalStore,
+        cik: str,
+        accessions: tuple[str, ...],
+        previous: SecIssuerReceipts,
+        *,
+        identity_submissions: SecRawReceipt | None,
+        transport: _WindowTransport,
+        deadline: datetime,
+    ) -> tuple[SecIssuerReceipts, dict[SecPeriodicAccession, USSecOriginalStatus]]:
+        query = SecEdgarQuery("submissions", cik)
+        submissions_ref = max(
+            (ref for ref in (previous.submissions, identity_submissions) if ref is not None),
+            key=lambda ref: ref.received_at,
+            default=None,
+        )
+        submissions = (
+            read_saved_sec_json(store, submissions_ref, query)
+            if submissions_ref is not None and submissions_ref.received_at <= self._clock()
+            else None
+        )
+
+        native = (
+            read_sec_periodic_submissions(submissions, cutoff=self._clock())
+            if submissions is not None
+            else {}
+        )
+        if any(accession not in native for accession in accessions):
+            fresh = self._fresh_json(query, transport=transport, deadline=deadline)
+            if fresh is not None and self._clock() < deadline:
+                submissions_ref = _save_sec_json(store, fresh)
+                native = read_sec_periodic_submissions(fresh, cutoff=self._clock())
+                submissions = fresh
+
+        origins = dict(previous.filings)
+        outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
+        need_facts: dict[str, SecPeriodicSubmissionMetadata] = {}
+        for accession in accessions:
+            filing = native.get(accession)
+            key = (cik, accession)
+            if filing is None:
+                outcomes[key] = "accession_unverified" if submissions else "submissions_unavailable"
+                continue
+            staged = self._filing_originals(
+                store,
+                filing,
+                origins.get(accession, SecFilingReceipts()),
+                transport=transport,
+                deadline=deadline,
+            )
+            origins[accession] = staged
+            if staged.index is None:
+                outcomes[key] = "index_unavailable"
+            elif staged.cover is None:
+                outcomes[key] = "cover_unavailable"
+            elif filing.form == "10-K/A":
+                origins[accession] = staged.model_copy(
+                    update={"acquisition": "amendment_originals"}
+                )
+                outcomes[key] = "amendment_originals"
+            else:
+                need_facts[accession] = filing
+
+        bridge = _annual_bridge(
+            (native[accession] for accession in accessions if accession in native), native
+        )
+        if bridge is not None and bridge[0] in need_facts:
+            _, annual = bridge
+            if annual.accession not in need_facts and (cik, annual.accession) not in outcomes:
+                staged = self._filing_originals(
+                    store,
+                    annual,
+                    origins.get(annual.accession, SecFilingReceipts()),
+                    transport=transport,
+                    deadline=deadline,
+                )
+                origins[annual.accession] = staged
+                if staged.index is not None and staged.cover is not None:
+                    need_facts[annual.accession] = annual
+
+        facts_ref = previous.companyfacts
+        if need_facts:
+            query = SecEdgarQuery("companyfacts", cik)
+            facts = (
+                read_saved_sec_json(store, facts_ref, query)
+                if facts_ref is not None and facts_ref.received_at <= self._clock()
+                else None
+            )
+            available = (
+                available_sec_companyfacts_accessions(facts, need_facts, cutoff=self._clock())
+                if facts is not None
+                else frozenset()
+            )
+            if len(available) != len(need_facts):
+                fresh = self._fresh_json(query, transport=transport, deadline=deadline)
+                if fresh is not None and self._clock() < deadline:
+                    facts_ref = _save_sec_json(store, fresh)
+                    available = available_sec_companyfacts_accessions(
+                        fresh,
+                        need_facts,
+                        cutoff=self._clock(),
+                    )
+            for accession in need_facts:
+                if accession not in available:
+                    status: USSecOriginalStatus = "companyfacts_unavailable"
+                elif (
+                    bridge is not None
+                    and accession == bridge[0]
+                    and bridge[1].accession not in available
+                ):
+                    # Keep the triggering 10-Q pending so a temporarily missing
+                    # annual archive or CompanyFacts row can be retried next run.
+                    status = "preceding_10k_unavailable"
+                else:
+                    origins[accession] = origins[accession].model_copy(
+                        update={"acquisition": "ready"}
+                    )
+                    status = "ready"
+                if accession in accessions:
+                    outcomes[cik, accession] = status
+        return SecIssuerReceipts(
+            submissions=submissions_ref,
+            companyfacts=facts_ref,
+            filings=origins,
+        ), outcomes
+
+    def _discover_index_days(
+        self,
+        transport: _WindowTransport,
+        *,
+        started: datetime,
+        deadline: datetime,
+        scanned_through: date | None,
+    ) -> Iterator[date]:
+        ny_day = started.astimezone(_NY).date()
+        directories: dict[SecIndexQuarter, SecDailyDirectory] = {}
+        emitted = 0
+        for quarter in sec_index_quarters(cutoff=started, scanned_through=scanned_through):
+            if self._clock().astimezone(_NY).date() != ny_day:
+                return  # This run's calendar window must not silently move at midnight.
+            try:
+                receipt = capture_sec_daily_directory(
+                    quarter,
+                    transport=transport,
+                    contact_email=self._config.contact_email,
+                    attempt_id=uuid4(),
+                    clock=self._clock,
+                )
+            except AcquisitionDeadlineExceeded:
+                return
+            observed_at = self._clock()
+            if (
+                isinstance(receipt, str)
+                or observed_at >= deadline
+                or observed_at.astimezone(_NY).date() != ny_day
+            ):
+                return
+            observed = read_sec_daily_directory(receipt, cutoff=observed_at)
+            if isinstance(observed, str):
+                return  # A missing quarter is not empty and cannot be skipped.
+            directories[quarter] = observed
+            days = select_sec_index_days(
+                directories,
+                cutoff=observed_at,
+                scanned_through=scanned_through,
+            ).expected_index_days
+            # Yield immediately so the caller verifies these files before visiting
+            # a later quarter or starting more EDGAR requests.
+            yield from days[emitted:]
+            emitted = len(days)
+            if scanned_through is None and days:
+                return
+
+    def queue_periodic_filings(
+        self,
+        target: USSecDailyTarget,
+        *,
+        deadline: datetime,
+        max_filings: int,
+        expected_index_days: Sequence[date] | None = None,
+    ) -> tuple[SavedSecIntakeCurrent | None, USSecIntakePlan]:
+        """Discover native dates without acquiring issuer documents (replay/test boundary)."""
+        result = self._run_periodics(
+            target,
+            deadline=deadline,
+            max_filings=max_filings,
+            expected_index_days=expected_index_days,
+            acquire_originals=False,
+        )
+        return result.checkpoint, result.plan
+
+    def advance_periodic_filings(
+        self,
+        target: USSecDailyTarget,
+        *,
+        deadline: datetime,
+        max_filings: int,
+    ) -> USSecFilingsAdvance:
+        """Advance the stored SEC cursor and attempt one bounded group of pending originals."""
+        return self._run_periodics(
+            target,
+            deadline=deadline,
+            max_filings=max_filings,
+            expected_index_days=None,
+            acquire_originals=True,
+        )
+
+    def _run_periodics(
+        self,
+        target: USSecDailyTarget,
+        *,
+        deadline: datetime,
+        max_filings: int,
+        expected_index_days: Sequence[date] | None,
+        acquire_originals: bool,
+    ) -> USSecFilingsAdvance:
+        # The day plan belongs to the EDGAR service, not the exchange's trading calendar.
+        # Do not treat an unpublished, missing or failed expected index as an empty day.
+        checked = self._clock()
+        if checked.utcoffset() is None or deadline.utcoffset() is None:
+            raise ValueError("SEC intake clocks must be timezone-aware")
+        if expected_index_days is not None and any(
+            day >= checked.astimezone(_NY).date() for day in expected_index_days
+        ):
+            raise ValueError("do not start an open EDGAR index day")
+        if type(max_filings) is not int or max_filings < 0:
+            raise ValueError("SEC intake requires a nonnegative filing limit")
+        store = self.store_within(deadline)
+        previous = None
+        try:
+            previous = read_sec_intake_current(store)
+            return self._advance_filing_checkpoint(
+                store,
+                target,
+                previous=previous,
+                started=checked,
+                deadline=deadline,
+                max_filings=max_filings,
+                expected_index_days=expected_index_days,
+                acquire_originals=acquire_originals,
+            )
+        except AcquisitionDeadlineExceeded:
+            checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
+            return USSecFilingsAdvance(
+                previous, USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending), {}
+            )
+
+    def _bootstrap_periodics(
+        self,
+        store: SecOriginalStore,
+        proof: SecPrecloseIdentity,
+        issuers: dict[str, SecIssuerReceipts],
+        *,
+        eligible_ciks: Set[str],
+        plan: USSecIntakePlan,
+        max_filings: int,
+        cutoff: datetime,
+        deadline: datetime,
+    ) -> USSecIntakePlan:
+        remaining = max_filings - len(plan.requested)
+        if remaining == 0 or self._access.paused:
+            return plan
+        queued = {cik for cik, _ in (*plan.requested, *plan.deferred)}
+        additional = []
+        for cik, ref in sorted(proof.submissions.items()):
+            if remaining == 0 or self._clock() + _RESPONSE_MARGIN >= deadline:
+                break
+            if cik not in eligible_ciks or cik in issuers or cik in queued:
+                continue
+            remaining -= 1  # Count inspections, including issuers without a supported filing.
+            try:
+                original = read_saved_sec_json(store, ref, SecEdgarQuery("submissions", cik))
+            except (OSError, ValueError, LakePublishError):
+                continue
+            accession = _bootstrap_accession(
+                read_sec_periodic_submissions(original, cutoff=cutoff).values()
+            )
+            # This slot means only that this exact Submissions was inspected. Future daily
+            # notices still refresh it; no filing is marked ready without the archive originals.
+            issuers[cik] = SecIssuerReceipts(submissions=ref)
+            if accession is not None:
+                additional.append((cik, accession))
+        return USSecIntakePlan(plan.scanned_through, (*plan.requested, *additional), plan.deferred)
+
+    def _advance_filing_checkpoint(
+        self,
+        store: SecOriginalStore,
+        target: USSecDailyTarget,
+        *,
+        previous: SavedSecIntakeCurrent | None,
+        started: datetime,
+        deadline: datetime,
+        max_filings: int,
+        expected_index_days: Sequence[date] | None,
+        acquire_originals: bool,
+    ) -> USSecFilingsAdvance:
+        checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
+        proof = checkpoint.preclose_identity(
+            listing_session=target.listing.slice.session,
+            listing_sha256=target.listing_sha256,
+            price_close_at=target.price_close_at,
+        )
+        scope = None
+        if proof is not None:
+            original = read_saved_sec_directory(store, proof.directory)
+            rows = read_sec_ticker_exchange(original, cutoff=started)
+            if not isinstance(rows, str):
+                scope = sec_submissions_request_scope(target.listing, rows).keys()
+        completed = frozenset(
+            (cik, accession)
+            for cik, issuer in checkpoint.issuers.items()
+            for accession, original in issuer.filings.items()
+            if original.acquisition is not None
+        )
+        last_ref = checkpoint.last_daily_index
+        days: dict[date, tuple[SecPeriodicAccession, ...] | None] = {}
+        transport = None
+        if scope is not None:
+            transport = _WindowTransport(
+                self._transport,
+                deadline=deadline,
+                clock=self._clock,
+                wait=self._wait,
+                monotonic_clock=self._monotonic,
+                access=self._access,
+            )
+            index_days = (
+                self._discover_index_days(
+                    transport,
+                    started=started,
+                    deadline=deadline,
+                    scanned_through=checkpoint.scanned_through,
+                )
+                if expected_index_days is None
+                else iter(sorted(set(expected_index_days)))
+            )
+            for day in index_days:
+                if checkpoint.scanned_through is not None and day <= checkpoint.scanned_through:
+                    continue
+                try:
+                    receipt = capture_sec_daily_index(
+                        day,
+                        transport=transport,
+                        contact_email=self._config.contact_email,
+                        attempt_id=uuid4(),
+                        clock=self._clock,
+                    )
+                except AcquisitionDeadlineExceeded:
+                    break
+                if isinstance(receipt, str) or receipt.received_at >= deadline:
+                    break
+                approved = read_sec_daily_index(receipt, cutoff=self._clock())
+                if isinstance(approved, str):
+                    break
+                last_ref = _save_sec_daily_index(store, receipt)
+                days[day] = approved.keys
+        plan = plan_us_sec_intake(
+            scanned_through=checkpoint.scanned_through,
+            filings_by_index_day=days,
+            usable_ciks=scope,
+            completed=completed,
+            previous_pending=checkpoint.pending,
+            max_filings=max_filings,
+        )
+        issuers = dict(checkpoint.issuers)
+        outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
+        if acquire_originals and scope is not None and transport is not None and proof is not None:
+            # The daily cursor remains authoritative. Spare source slots warm the
+            # already observed universe without scanning or backdating EDGAR days.
+            plan = self._bootstrap_periodics(
+                store,
+                proof,
+                issuers,
+                eligible_ciks=scope,
+                plan=plan,
+                max_filings=max_filings,
+                cutoff=started,
+                deadline=deadline,
+            )
+            for cik, accessions in plan.by_issuer.items():
+                result, progress = self._acquire_issuer(
+                    store,
+                    cik,
+                    accessions,
+                    issuers.get(cik, SecIssuerReceipts()),
+                    identity_submissions=proof.submissions.get(cik),
+                    transport=transport,
+                    deadline=deadline,
+                )
+                issuers[cik] = result
+                outcomes.update(progress)
+        done = frozenset(
+            key for key, outcome in outcomes.items() if outcome in {"ready", "amendment_originals"}
+        )
+        pending = (
+            plan.pending_after(done) if acquire_originals else (*plan.requested, *plan.deferred)
+        )
+        advanced = checkpoint.model_copy(
+            update={
+                "scanned_through": plan.scanned_through,
+                "pending": pending,
+                "last_daily_index": last_ref,
+                "issuers": issuers,
+            }
+        )
+        if self._clock() >= deadline:
+            raise AcquisitionDeadlineExceeded("SEC filing window closed before checkpoint CAS")
+        if advanced == checkpoint:
+            return USSecFilingsAdvance(previous, plan, outcomes)
+        return USSecFilingsAdvance(
+            write_sec_intake_current(store, advanced, previous=previous),
+            plan,
+            outcomes,
+        )

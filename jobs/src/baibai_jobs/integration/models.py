@@ -77,6 +77,7 @@ from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURREN
 from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY, read_current_us_technical
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 from baibai_jobs.integration.us_technical_publication import (
+    previous_financial_reference,
     previous_source_sha256,
     seed_us_publication,
 )
@@ -526,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         with (
             closing(Boto3R2Store(bucket=bucket)) as store,
-            # A bounded optional GET has independent connections/latch, not JP transfer timeouts.
+            # Bounded single-attempt US reads have independent connections and short timeouts.
             # The caller's explicitly requested shared rejection stop remains authoritative.
             closing(Boto3R2Store(bucket=bucket, socket_timeout_seconds=5)) as split_store,
             closing(
@@ -540,7 +541,13 @@ def main(argv: list[str] | None = None) -> int:
             # No scheduler edge or wait for US. Read at the owner's existing input freeze.
             result = integrate_models(
                 read_us_split=lambda cutoff, previous: read_current_us_technical(
-                    split_store, cutoff=cutoff, previous_sha256=previous
+                    split_store,
+                    cutoff=cutoff,
+                    previous_sha256=previous,
+                    previous_financial_reference=previous_financial_reference(args.runs)
+                    if previous is not None
+                    else None,
+                    use_prepared_financial=True,
                 ),
                 store=store,
                 machine_store=machine_store,

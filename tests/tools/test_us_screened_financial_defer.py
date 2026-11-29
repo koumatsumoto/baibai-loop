@@ -1,0 +1,260 @@
+"""Replay a finance-only discovery through the real non-executing US proposal and serving."""
+
+import gzip
+import json
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+
+from tests.helpers.us_research_admission import (
+    current_flags,
+    observe_alpaca_us,
+    write_calendar_capture,
+)
+from tests.jobs.integration import test_us_financial_publication as financial
+from tests.tools.test_us_research_report import _draft, _write
+from tools.diagnostics.check_served_proposal import main as check_served
+from tools.experiments.us_research_report import main
+
+from baibai_engine.investment_judgment.workflow.us_selection_context import (
+    read_us_discovery_context,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    sec_filing_index_url,
+)
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    encode_current_listing_master,
+)
+from baibai_engine.machine_analysis.screening import selection_store
+from baibai_engine.storage.paths import APPLICATION_DB_PATH
+from baibai_engine.storage.sqlite.application.write import initialize_database
+from baibai_engine.storage.sqlite.snapshot import create_snapshot
+from baibai_web.materialize import export_read_models
+
+_PUBLISHED = datetime(2026, 11, 28, 13, tzinfo=UTC)
+_BASIS_FIELDS = ("generation_id", "screening_selection_id", "selection_sha256")
+
+
+def _wire_sha(value):
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return sha256(encoded.encode()).hexdigest()
+
+
+def test_financial_recovery_without_price_becomes_an_exact_reviewed_defer(
+    tmp_path, capsys, monkeypatch
+):
+    class SelectionClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return _PUBLISHED.astimezone(tz)
+
+    monkeypatch.setattr(selection_store, "datetime", SelectionClock)
+    ready = financial._financial_input()
+    source = tmp_path / "computed-runs.sqlite"
+    assert financial._publish(source, ready) == "published"
+    runs = tmp_path / "pinned-runs.sqlite"
+    create_snapshot(source, runs, compact=True)
+    original_runs = sha256(runs.read_bytes()).hexdigest()
+    session = ready.technical.price_session
+    context = read_us_discovery_context(
+        path=runs,
+        as_of=session,
+        known_at=_PUBLISHED,
+        generation_id=None,
+        selection_id=None,
+        page=0,
+        question="operating_recovery",
+    )
+    assert context["status"] == "ready"
+    assert context["technical_matched_count"] == context["price_ready_count"] == 0
+    assert context["financial_candidate_count"] == context["matched_count"] == 1
+    (candidate,) = context["candidates"]
+    assert candidate["technical_model"] is None
+    assert candidate["financial_screening"]["growth"]["matched_paths"] == ["operating_recovery"]
+    evidence = candidate["financial_model"]["payload"]
+    cik, issuer = evidence["issuer_cik"], evidence["issuer_observations"]
+    (operating,) = (
+        row
+        for row in issuer["periodic"]
+        if row["metric"] == "operating_income" and row["basis"] == "quarter"
+    )
+    assert (operating["current"]["amount"], operating["prior"]["amount"]) == ("30", "10")
+    basis = {name: context[name] for name in _BASIS_FIELDS}
+    with closing(sqlite3.connect(runs)) as connection:
+        (compressed,) = connection.execute(
+            "SELECT payload_gzip FROM screening_selection WHERE selection_id=?",
+            (basis["screening_selection_id"],),
+        ).fetchone()
+    assert basis["selection_sha256"] == sha256(gzip.decompress(compressed)).hexdigest()
+
+    listing = tmp_path / "pinned-listing.json"
+    listing.write_bytes(
+        encode_current_listing_master(
+            {
+                "US": observe_alpaca_us(
+                    ((("XNAS", "GOOG"), 1), (("XNAS", "GOOGL"), 2)),
+                    at=ready.technical.listing_received_at,
+                )
+            }
+        )
+    )
+    calendar = write_calendar_capture(
+        tmp_path / "pinned-calendar.json",
+        start=session,
+        end=session + timedelta(days=1),
+        sessions={session: "13:00"},
+        received_at=_PUBLISHED,
+    )
+    flags = ["--runs-path", str(runs), *current_flags(listing, calendar)]
+    raw = _draft(ticker=candidate["symbol"])
+    raw.update(
+        report_id="us-report-financial-only-synthetic",
+        screening_basis=basis,
+        listing_basis={
+            "listing_session_et": str(session),
+            "instrument_id": candidate["instrument_id"],
+        },
+        financial_evidence=[
+            {
+                "source_url": sec_filing_index_url(cik, issuer["periodic_accession"]),
+                "period_end": operating["current"]["period_end"],
+                "observed_at": operating["current"]["companyfacts_received_at"],
+                "fact_and_scope": "合成の同一発行体・比較可能な四半期営業利益。30対10 USD。",
+            }
+        ],
+        thesis="合成の当期営業利益率の改善。",
+        strongest_countercase="合成の一時費用反転は持続的回復とは限らない。",
+        iex_band=None,
+        official_close=None,
+        daily_close=None,
+        comparison=None,
+        unresolved=["同一上場銘柄・同一立会の価格を未観測。"],
+    )
+    assert raw["cik"] == cik
+    wrong = _write(tmp_path / "wrong-issuer.json", {**raw, "cik": "0000123456"})
+    assert (
+        main(["draft-digest", wrong, *flags], now=datetime.fromisoformat(raw["prepared_at"])) == 2
+    )
+    assert capsys.readouterr().err == "FAIL draft\n"
+    draft = _write(tmp_path / "draft.json", raw)
+    report_prepared = datetime.fromisoformat(raw["prepared_at"])
+    assert main(["draft-digest", draft, *flags], now=report_prepared) == 0
+    report_binding = json.loads(capsys.readouterr().out)
+    report_reviewed = report_prepared + timedelta(hours=1)
+    report_review = _write(
+        tmp_path / "report-review.json",
+        {
+            **report_binding,
+            "reviewer_identity": "independent synthetic financial reviewer",
+            "reviewed_at": report_reviewed.isoformat(),
+            "conclusion": "pass",
+            "notes": "合成の四半期値・発行体・価格未観測を別担当で確認。",
+        },
+    )
+    reviewed = tmp_path / "reviewed.json"
+    assert (
+        main(["save", draft, report_review, "--output", str(reviewed), *flags], now=report_reviewed)
+        == 0
+    )
+    assert capsys.readouterr().err == ""
+    analysis = json.loads(reviewed.read_bytes())
+    assert analysis["draft"]["screening_basis"] == basis
+    assert analysis["draft"]["cik"] == cik
+    assert report_binding["draft_sha256"] == _wire_sha(analysis["draft"])
+    assert main(["render", str(reviewed)]) == 0
+    private_report = capsys.readouterr().out.encode()
+    assert sha256(private_report).hexdigest() == analysis["rendered_sha256"]
+
+    decision_prepared = report_reviewed + timedelta(hours=1)
+    decision_reviewed = decision_prepared + timedelta(hours=1)
+    publish_at = decision_reviewed + timedelta(hours=1)
+    decision = _write(
+        tmp_path / "decision.json",
+        {
+            "proposal_id": "us-proposal-financial-only-synthetic",
+            "author_identity": "synthetic decision author",
+            "prepared_at": decision_prepared.isoformat(),
+            "action": "defer",
+            "reason": "比較に使える同じ立会の株価を確認できていない。",
+            "revisit_when": "同一取引銘柄の適格な価格が確認できたとき。",
+        },
+    )
+    assert main(["proposal-digest", str(reviewed), decision, *flags], now=decision_prepared) == 0
+    decision_binding = json.loads(capsys.readouterr().out)
+    decision_review = _write(
+        tmp_path / "decision-review.json",
+        {
+            **decision_binding,
+            "reviewer_identity": "independent synthetic decision reviewer",
+            "reviewed_at": decision_reviewed.isoformat(),
+            "conclusion": "pass",
+            "notes": "株価を補わず保留する合成判断を別担当で確認。",
+        },
+    )
+    app = tmp_path / APPLICATION_DB_PATH
+    initialize_database(app)
+    assert (
+        main(
+            ["proposal-save", str(reviewed), decision, decision_review, "--db", str(app), *flags],
+            now=publish_at,
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == decision_binding
+    assert sha256(runs.read_bytes()).hexdigest() == original_runs
+    runs.rename(runs.with_suffix(".sealed"))
+
+    proposal_id = decision_binding["proposal_id"]
+    assert main(["proposal-show", "--db", str(app), "--proposal-id", proposal_id]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["analysis"] == analysis
+    assert saved["decision"]["action"] == "defer"
+    assert saved["review"]["draft_sha256"] == decision_binding["draft_sha256"]
+    assert decision_binding["draft_sha256"] == _wire_sha(
+        {"analysis": analysis, "decision": saved["decision"]}
+    )
+    before_web = sha256(app.read_bytes()).hexdigest()
+    with closing(sqlite3.connect(app)) as connection:
+        assert connection.execute("SELECT proposal_id FROM us_equity_proposal").fetchall() == [
+            (proposal_id,)
+        ]
+        for table in ("investment_proposal", "ledger_event"):
+            assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
+
+    out = tmp_path / "serving"
+    export_read_models(tmp_path, out)
+    latest = out / "views/latest-us-proposal.json"
+    view = json.loads(latest.read_bytes())
+    assert view["status"] == "ready"
+    served = view["proposal"]
+    assert (served["proposal_id"], served["draft_sha256"]) == (
+        proposal_id,
+        decision_binding["draft_sha256"],
+    )
+    assert served["action"] == "defer"
+    assert served["comparison_price"] is served["comparison"] is None
+    assert "screening_basis" not in served
+    assert basis["selection_sha256"].encode() not in latest.read_bytes()
+    assert (
+        check_served(
+            [
+                "--market",
+                "US",
+                "--db",
+                str(app),
+                "--latest-json",
+                str(latest),
+                "--proposal-id",
+                proposal_id,
+            ]
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.splitlines() == [
+        "PASS app_us_publication",
+        "PASS captured_us_proposal",
+    ]
+    assert sha256(app.read_bytes()).hexdigest() == before_web

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from typing import Literal
@@ -25,6 +26,22 @@ _CONTACT = re.compile(
     r"[A-Za-z0-9_+%\-]+(?:\.[A-Za-z0-9_+%\-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 )
 _CORE_RECENT_COLUMNS = {"accessionNumber", "form", "acceptanceDateTime"}
+_PERIODIC_COLUMNS = (
+    "accessionNumber",
+    "form",
+    "acceptanceDateTime",
+    "reportDate",
+    "primaryDocument",
+)
+_ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
+SEC_TICKER_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
+_REPRESENTATION_HEADERS = {
+    "content-type",
+    "content-length",
+    "content-encoding",
+    "content-range",
+    "transfer-encoding",
+}
 
 type SecEdgarEndpoint = Literal["submissions", "companyfacts"]
 type _TransferFailure = Literal[
@@ -37,6 +54,15 @@ type _TransferFailure = Literal[
     "unsupported_content_encoding",
 ]
 type SecEdgarState = _TransferFailure | Literal["received", "invalid_envelope", "issuer_mismatch"]
+
+
+@dataclass(frozen=True, slots=True)
+class _SecWire:
+    body: bytes = field(repr=False)
+    received_at: datetime
+    status_code: int
+    transfer_failure: _TransferFailure | None
+    headers: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +124,66 @@ class SecEdgarReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class SecTickerExchangeReceipt:
+    """The dated EDGAR search directory, not authoritative for listing status or product type."""
+
+    attempt_id: UUID
+    received_at: datetime
+    status_code: int
+    body: bytes = field(repr=False)
+    transfer_failure: _TransferFailure | None
+
+    @property
+    def body_sha256(self) -> str:
+        return sha256(self.body).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class SecTickerExchangeRow:
+    issuer_cik: str
+    ticker: str
+    exchange: str
+    json_pointer: str
+
+
+def read_sec_ticker_exchange(
+    receipt: SecTickerExchangeReceipt, *, cutoff: datetime
+) -> tuple[SecTickerExchangeRow, ...] | Literal["not_yet_received", "invalid_directory"]:
+    """Read explicitly paired native ticker/exchange rows; blank exchanges prove neither."""
+    if any(stamp.utcoffset() is None for stamp in (receipt.received_at, cutoff)):
+        raise ValueError("SEC directory clocks require a timezone offset")
+    if receipt.received_at.astimezone(UTC) > cutoff.astimezone(UTC):
+        return "not_yet_received"
+    if receipt.transfer_failure is not None or receipt.status_code != 200:
+        return "invalid_directory"
+    payload = _read_payload(receipt.body)
+    if (
+        payload is None
+        or payload.get("fields") != ["cik", "name", "ticker", "exchange"]
+        or not isinstance(rows := payload.get("data"), list)
+        or not rows
+    ):
+        return "invalid_directory"
+    result = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, list) or len(row) != 4:
+            return "invalid_directory"
+        raw_cik, _, ticker, exchange = row
+        cik = _cik(raw_cik)
+        if (
+            cik is None
+            or not isinstance(ticker, str)
+            or not ticker
+            or ticker != ticker.strip()
+            or (exchange is not None and not isinstance(exchange, str))
+        ):
+            return "invalid_directory"
+        if exchange:
+            result.append(SecTickerExchangeRow(cik, ticker, exchange, f"/data/{index}"))
+    return tuple(result)
+
+
+@dataclass(frozen=True, slots=True)
 class SecReportedTicker:
     """One literal ticker the SEC reported for this issuer at receipt, not listing history."""
 
@@ -121,12 +207,18 @@ type SecReportedTickerResult = (
         "issuer_mismatch",
         "ticker_list_unverified",
         "ticker_not_reported",
+        "exchange_not_reported",
     ]
 )
 
 
 def observe_reported_ticker(
-    receipt: SecEdgarReceipt, *, symbol: str, expected_cik: str, cutoff: datetime
+    receipt: SecEdgarReceipt,
+    *,
+    symbol: str,
+    expected_cik: str,
+    cutoff: datetime,
+    expected_exchange: str | None = None,
 ) -> SecReportedTickerResult:
     """Require successful, fixed Submissions evidence before joining a quote label to a CIK.
 
@@ -172,6 +264,14 @@ def observe_reported_ticker(
         return "ticker_list_unverified"
     if symbol not in tickers:
         return "ticker_not_reported"
+    if expected_exchange is not None:
+        exchanges = payload.get("exchanges")
+        # These are issuer-level labels. Do not pair two independent arrays by position.
+        if not isinstance(exchanges, list) or not any(
+            isinstance(exchange, str) and exchange.casefold() == expected_exchange.casefold()
+            for exchange in exchanges
+        ):
+            return "exchange_not_reported"
     return SecReportedTicker(
         symbol,
         expected.cik,
@@ -180,6 +280,210 @@ def observe_reported_ticker(
         received_at,
         f"/tickers/{tickers.index(symbol)}",
     )
+
+
+def sec_user_agent(contact_email: str) -> str:
+    if (
+        type(contact_email) is not str
+        or len(contact_email) > 254
+        or not _CONTACT.fullmatch(contact_email)
+    ):
+        raise ValueError("SEC fair access requires a declared contact email")
+    return f"Baibai Loop {contact_email}"
+
+
+def restore_sec_edgar_receipt(
+    query: SecEdgarQuery,
+    *,
+    received_at: datetime,
+    attempt_id: UUID,
+    receipt_id: str,
+    body: bytes,
+) -> SecEdgarReceipt:
+    """Re-validate complete native JSON and the immutable original receipt identity."""
+    if received_at.utcoffset() is None or attempt_id.int == 0:
+        raise ValueError("invalid saved SEC receipt clock or attempt")
+    state, older = _payload_state(query, _read_payload(body))
+    receipt = SecEdgarReceipt(query, attempt_id, received_at, 200, body, state, older, None)
+    if receipt.state != "received" or receipt.receipt_id != receipt_id:
+        raise ValueError("saved SEC receipt differs from the original JSON identity")
+    return receipt
+
+
+@dataclass(frozen=True, slots=True)
+class SecPeriodicSubmission:
+    form: Literal["10-K", "10-Q", "10-Q/A"]
+    accepted_at: datetime
+    report_end: date
+    primary_document: str
+
+
+@dataclass(frozen=True, slots=True)
+class SecPeriodicSubmissionMetadata:
+    """An observed filing row, not proof of publication or of amended financial statements."""
+
+    issuer_cik: str
+    accession: str
+    form: Literal["10-K", "10-K/A", "10-Q", "10-Q/A"]
+    accepted_at: datetime
+    report_end: date
+    primary_document: str
+    received_at: datetime
+    receipt_id: str
+
+
+def read_sec_periodic_submission(
+    receipt: SecEdgarReceipt, accession: str, *, cutoff: datetime
+) -> SecPeriodicSubmission | None:
+    """Read declared metadata for supported period consumers, not annual amendments."""
+    declared = read_sec_periodic_submission_metadata(receipt, accession, cutoff=cutoff)
+    if declared is None or declared.form == "10-K/A":
+        return None
+    return SecPeriodicSubmission(
+        declared.form, declared.accepted_at, declared.report_end, declared.primary_document
+    )
+
+
+def read_sec_periodic_submission_metadata(
+    receipt: SecEdgarReceipt, accession: str, *, cutoff: datetime
+) -> SecPeriodicSubmissionMetadata | None:
+    """Retain a native periodic row, including annual amendments, for separate review."""
+    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    if recent is None or not recent.keys() >= set(_PERIODIC_COLUMNS):
+        return None
+    matches = [
+        (form, accepted, end, document)
+        for candidate, form, accepted, end, document in zip(
+            *(recent[key] for key in _PERIODIC_COLUMNS), strict=True
+        )
+        if candidate == accession
+    ]
+    return _periodic_submission(receipt, accession, *matches[0]) if len(matches) == 1 else None
+
+
+def read_sec_periodic_submissions(
+    receipt: SecEdgarReceipt, *, cutoff: datetime
+) -> dict[str, SecPeriodicSubmissionMetadata]:
+    """Read unique periodic rows from this fixed recent response, never its linked files."""
+    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    if recent is None or not recent.keys() >= set(_PERIODIC_COLUMNS):
+        return {}
+    counts = Counter(value for value in recent["accessionNumber"] if isinstance(value, str))
+    rows = {}
+    for accession, form, accepted, end, document in zip(
+        *(recent[key] for key in _PERIODIC_COLUMNS), strict=True
+    ):
+        if (
+            isinstance(accession, str)
+            and counts[accession] == 1
+            and (row := _periodic_submission(receipt, accession, form, accepted, end, document))
+            is not None
+        ):
+            rows[accession] = row
+    return rows
+
+
+def _periodic_submission(
+    receipt: SecEdgarReceipt,
+    accession: str,
+    form: object,
+    accepted: object,
+    end: object,
+    document: object,
+) -> SecPeriodicSubmissionMetadata | None:
+    if (
+        not _ACCESSION.fullmatch(accession)
+        or not isinstance(document, str)
+        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.html?", document) is None
+    ):
+        return None
+    match form:
+        case "10-K" | "10-K/A" | "10-Q" | "10-Q/A" as periodic:
+            period = _native_period_times(accepted, end, received_at=receipt.received_at)
+            if period is None:
+                return None
+            accepted_at, report_end = period
+            return SecPeriodicSubmissionMetadata(
+                receipt.request.cik,
+                accession,
+                periodic,
+                accepted_at,
+                report_end,
+                document,
+                receipt.received_at.astimezone(UTC),
+                receipt.receipt_id,
+            )
+        case _:
+            return None
+
+
+def read_sec_observed_annual_amendment_ends(
+    receipt: SecEdgarReceipt, *, cutoff: datetime
+) -> frozenset[date]:
+    """Find explicitly dated amendments in recent Submissions, including unacquired originals.
+
+    A valid row warns that the old year's numbers may have changed. It does not
+    prove any revision, determine that it was cover-only, or supply restated facts.
+    """
+    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate")
+    if recent is None or not recent.keys() >= set(columns):
+        return frozenset()
+    ends = set()
+    for accession, form, accepted, end in zip(*(recent[key] for key in columns), strict=True):
+        if (
+            form == "10-K/A"
+            and isinstance(accession, str)
+            and _ACCESSION.fullmatch(accession)
+            and (period := _native_period_times(accepted, end, received_at=receipt.received_at))
+            is not None
+        ):
+            ends.add(period[1])
+    return frozenset(ends)
+
+
+def _admitted_recent_submissions(
+    receipt: SecEdgarReceipt, *, cutoff: datetime
+) -> dict[str, list[object]] | None:
+    if cutoff.utcoffset() is None or receipt.received_at.utcoffset() is None:
+        raise ValueError("SEC Submissions clocks require a timezone offset")
+    if (
+        receipt.request.endpoint != "submissions"
+        or receipt.state != "received"
+        or receipt.status_code != 200
+        or receipt._transfer_failure is not None
+        or receipt.received_at.astimezone(UTC) > cutoff.astimezone(UTC)
+    ):
+        return None
+    payload = _read_payload(receipt.body)
+    state, _ = _payload_state(receipt.request, payload)
+    if payload is None or state != "received":
+        return None
+    filings = payload.get("filings")
+    recent = filings.get("recent") if isinstance(filings, dict) else None
+    if not isinstance(recent, dict):
+        return None
+    return {key: column for key, column in recent.items() if isinstance(column, list)}
+
+
+def _native_period_times(
+    accepted: object, end: object, *, received_at: datetime
+) -> tuple[datetime, date] | None:
+    if not isinstance(accepted, str) or not isinstance(end, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(accepted)
+        report_end = date.fromisoformat(end)
+    except ValueError:
+        return None
+    if (
+        stamp.utcoffset() is None
+        or stamp.astimezone(UTC) > received_at.astimezone(UTC)
+        or report_end.isoformat() != end
+        or report_end > stamp.date()
+    ):
+        return None
+    return stamp.astimezone(UTC), report_end
 
 
 def capture_sec_edgar(
@@ -198,22 +502,75 @@ def capture_sec_edgar(
     """
     if type(query) is not SecEdgarQuery:
         raise ValueError("public SEC capture requires a validated SEC query")
-    if (
-        type(contact_email) is not str
-        or len(contact_email) > 254
-        or not _CONTACT.fullmatch(contact_email)
-    ):
-        raise ValueError("SEC fair access requires a declared contact email")
+    wire = _capture_sec_response(
+        query.url,
+        transport=transport,
+        contact_email=contact_email,
+        attempt_id=attempt_id,
+        clock=clock,
+    )
+    if isinstance(wire, str):
+        return wire
+    transfer_failure = wire.transfer_failure
+    state, older = (
+        (transfer_failure, None)
+        if transfer_failure is not None
+        else _payload_state(query, _read_payload(wire.body))
+    )
+    return SecEdgarReceipt(
+        request=query,
+        attempt_id=attempt_id,
+        received_at=wire.received_at,
+        status_code=wire.status_code,
+        body=wire.body,
+        state=state,
+        older_submissions_advertised=older,
+        _transfer_failure=transfer_failure,
+    )
+
+
+def capture_sec_ticker_exchange(
+    *,
+    transport: BaseTransport,
+    contact_email: str,
+    attempt_id: UUID,
+    clock: Callable[[], datetime],
+) -> SecTickerExchangeReceipt | Literal["transport_error"]:
+    """GET the fixed SEC directory once under the same caller-owned fair-access limit."""
+    wire = _capture_sec_response(
+        SEC_TICKER_EXCHANGE_URL,
+        transport=transport,
+        contact_email=contact_email,
+        attempt_id=attempt_id,
+        clock=clock,
+    )
+    if isinstance(wire, str):
+        return wire
+    return SecTickerExchangeReceipt(
+        attempt_id, wire.received_at, wire.status_code, wire.body, wire.transfer_failure
+    )
+
+
+def _capture_sec_response(
+    url: str,
+    *,
+    transport: BaseTransport,
+    contact_email: str,
+    attempt_id: UUID,
+    clock: Callable[[], datetime],
+    accept: str = _ACCEPT,
+    response_media: frozenset[str] | None = None,
+) -> _SecWire | Literal["transport_error"]:
+    user_agent = sec_user_agent(contact_email)
     if type(attempt_id) is not UUID or attempt_id.int == 0:
         raise ValueError("SEC capture requires a nonzero attempt UUID")
-    url = query.url
     request = Request(
         "GET",
         url,
         headers={
-            "Accept": _ACCEPT,
+            "Accept": accept,
             "Accept-Encoding": _ENCODING,
-            "User-Agent": f"Baibai Loop {contact_email}",
+            "User-Agent": user_agent,
         },
         extensions={"timeout": dict(_TIMEOUT)},
     )
@@ -227,21 +584,24 @@ def capture_sec_edgar(
         received_at = clock()
         if type(received_at) is not datetime or received_at.utcoffset() is None:
             raise ValueError("SEC receipt time must have a timezone offset")
-        transfer_failure = _transfer_failure(response, request, url, body, stopped)
-        state, older = (
-            (transfer_failure, None)
-            if transfer_failure is not None
-            else _payload_state(query, _read_payload(body))
+        transfer_failure = _transfer_failure(
+            response,
+            request,
+            url,
+            body,
+            stopped,
+            response_media=response_media or frozenset({accept}),
         )
-        return SecEdgarReceipt(
-            request=query,
-            attempt_id=attempt_id,
-            received_at=received_at.astimezone(UTC),
-            status_code=response.status_code,
-            body=body,
-            state=state,
-            older_submissions_advertised=older,
-            _transfer_failure=transfer_failure,
+        return _SecWire(
+            body,
+            received_at.astimezone(UTC),
+            response.status_code,
+            transfer_failure,
+            tuple(
+                pair
+                for pair in response.headers.multi_items()
+                if pair[0] in _REPRESENTATION_HEADERS
+            ),
         )
 
 
@@ -271,6 +631,8 @@ def _transfer_failure(
     url: str,
     body: bytes,
     stopped: _TransferFailure | None,
+    *,
+    response_media: frozenset[str],
 ) -> _TransferFailure | None:
     try:
         reported = response.request
@@ -304,7 +666,7 @@ def _transfer_failure(
     if response.headers.get("Content-Encoding", _ENCODING).strip().lower() != _ENCODING:
         return "unsupported_content_encoding"
     media = response.headers.get("Content-Type")
-    if media is not None and media.split(";", 1)[0].strip().lower() != _ACCEPT:
+    if media is not None and media.split(";", 1)[0].strip().lower() not in response_media:
         return "invalid_response"
     return None
 

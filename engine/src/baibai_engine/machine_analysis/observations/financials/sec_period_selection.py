@@ -1,0 +1,243 @@
+"""Select fiscal columns already reported in fixed SEC receipts; never invent dates."""
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecCompanyFactsCapture,
+    SecFilingWitness,
+    SecPublicFilingObservation,
+    SecReportedDuration,
+    _cik,
+    _clock,
+    _object,
+    _pin_companyfacts,
+    _quarter_position,
+    _reported_date,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecFiscalQuarterInput,
+    SecFiscalYearInput,
+)
+
+type SecPeriodicFiling = tuple[SecFilingWitness, SecPublicFilingObservation]
+
+
+@dataclass(frozen=True, slots=True)
+class SecFiscalSelection:
+    periodic: SecFiscalQuarterInput | SecFiscalYearInput
+    preceding_year: SecFiscalYearInput | None = None
+
+
+def select_sec_fiscal_periods(
+    capture: SecCompanyFactsCapture,
+    filings: Sequence[SecPeriodicFiling],
+    *,
+    expected_cik: str,
+    cutoff: datetime,
+) -> SecFiscalSelection | None:
+    """Use a public index's report end and a preceding original 10-K as anchors.
+
+    A genuinely missing or ambiguous column leaves that comparison unavailable.
+    Do not turn a newer filing of an older period, a transition year or a sole
+    standalone quarter into evidence of the current fiscal year's start.
+    """
+    asof = _clock(cutoff)
+    cik = _cik(expected_cik)
+    if _clock(capture.received_at) > asof:
+        return None
+    eligible = tuple(
+        (filing, index)
+        for filing, index in filings
+        if (
+            filing.issuer_cik == cik
+            and index.issuer_cik == cik
+            and filing.accession == index.accession
+            and filing.form in {"10-K", "10-Q", "10-Q/A"}
+            and _clock(filing.received_at) <= asof
+            and _clock(index.observed_at) <= asof
+        )
+    )
+    latest = _latest(eligible)
+    if latest is None:
+        return None
+    filing, index = latest
+    spans = _operating_income_spans(capture, latest, cik=cik, cutoff=asof)
+    if filing.form == "10-K":
+        columns = _fiscal_years(spans, index.report_end)
+        annual = _annual_input(capture, latest, columns)
+        return SecFiscalSelection(annual) if annual is not None else None
+
+    previous = _latest(
+        (witness, public)
+        for witness, public in eligible
+        if (
+            witness.form == "10-K"
+            and public.report_end < index.report_end
+            and _clock(witness.accepted_at) < _clock(filing.accepted_at)
+        )
+    )
+    if previous is None:
+        return None
+    annual_spans = _operating_income_spans(capture, previous, cik=cik, cutoff=asof)
+    columns = _fiscal_years(annual_spans, previous[1].report_end)
+    if columns is None:
+        return None
+    quarter = _quarter_input(capture, latest, spans, columns[0])
+    if quarter is None:
+        return None
+    return SecFiscalSelection(quarter, _annual_input(capture, previous, columns))
+
+
+def _latest(filings: Iterable[SecPeriodicFiling]) -> SecPeriodicFiling | None:
+    # A new amendment to an old period must not displace a newer reporting period.
+    dated = {
+        (index.report_end, _clock(filing.accepted_at), (filing, index)) for filing, index in filings
+    }
+    if not dated:
+        return None
+    key = max((end, accepted) for end, accepted, _ in dated)
+    return _only({evidence for end, accepted, evidence in dated if (end, accepted) == key})
+
+
+def _only[T](candidates: set[T]) -> T | None:
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def _operating_income_spans(
+    capture: SecCompanyFactsCapture,
+    evidence: SecPeriodicFiling,
+    *,
+    cik: str,
+    cutoff: datetime,
+) -> set[SecReportedDuration]:
+    filing, index = evidence
+    try:
+        source = _pin_companyfacts(
+            capture,
+            filing,
+            issuer=cik,
+            cutoff=cutoff,
+            publicly_observed_by=index,
+            current_period_end=index.report_end,
+        )
+        if (
+            isinstance(source, str)
+            or source.publicly_observed_by is None
+            or source.received_at < (source.published_at or source.accepted_at)
+        ):
+            return set()
+        concept = _object(source.gaap.get("OperatingIncomeLoss"), "operating income concept")
+        rows = _object(concept.get("units"), "operating income units").get("USD")
+        if not isinstance(rows, list):
+            return set()
+        result = set()
+        for raw in rows:
+            row = _object(raw, "operating income row")
+            if row.get("accn") != filing.accession:
+                continue
+            if row.get("form") != filing.form or type(row.get("val")) not in (int, Decimal):
+                return set()
+            result.add(
+                SecReportedDuration(
+                    _reported_date(row.get("start")), _reported_date(row.get("end"))
+                )
+            )
+        return result
+    except (ValueError, ArithmeticError):
+        return set()
+
+
+type _FiscalYears = tuple[SecReportedDuration, SecReportedDuration | None]
+
+
+def _fiscal_years(spans: set[SecReportedDuration], report_end: date) -> _FiscalYears | None:
+    regular = {span for span in spans if span.fits_regular_fiscal_year}
+    current = _only({span for span in regular if span.end == report_end})
+    if current is None:
+        return None
+    prior = _only({span for span in regular if (current.start - span.end).days == 1})
+    return current, prior
+
+
+def _annual_input(
+    capture: SecCompanyFactsCapture,
+    evidence: SecPeriodicFiling,
+    columns: _FiscalYears | None,
+) -> SecFiscalYearInput | None:
+    if columns is None or columns[1] is None:
+        return None
+    filing, index = evidence
+    return SecFiscalYearInput(capture, filing, columns[0], columns[1], index)
+
+
+def _quarter_input(
+    capture: SecCompanyFactsCapture,
+    evidence: SecPeriodicFiling,
+    spans: set[SecReportedDuration],
+    preceding_year: SecReportedDuration,
+) -> SecFiscalQuarterInput | None:
+    filing, index = evidence
+    # Adjacency is a predicate on dates present in the filing, not a manufactured span.
+    current_ytd = _only(
+        {
+            span
+            for span in spans
+            if span.end == index.report_end and (span.start - preceding_year.end).days == 1
+        }
+    )
+    if current_ytd is None:
+        return None
+    prior_ytds = {
+        span.end: span
+        for span in spans
+        if (
+            span.start == preceding_year.start
+            and span.end < preceding_year.end
+            and 364 <= (current_ytd.end - span.end).days <= 371
+        )
+    }
+    current_quarters = _quarters_ending_at(spans, current_ytd)
+    prior_quarters = (
+        (span, prior_ytds[span.end])
+        for span in spans
+        if span.end in prior_ytds and span.fits_regular_quarter
+    )
+    choices = set()
+    for prior, prior_ytd in prior_quarters:
+        for current, position in current_quarters:
+            if 364 <= (current.start - prior.start).days <= 371 and position == _position(
+                prior, prior_ytd
+            ):
+                choices.add(
+                    SecFiscalQuarterInput(
+                        capture,
+                        filing,
+                        position,
+                        current,
+                        prior,
+                        current_ytd.start,
+                        prior_ytd.start,
+                        index,
+                    )
+                )
+    return _only(choices)
+
+
+def _quarters_ending_at(
+    spans: set[SecReportedDuration], ytd: SecReportedDuration
+) -> tuple[tuple[SecReportedDuration, str], ...]:
+    return tuple(
+        (span, position)
+        for span in spans
+        if span.end == ytd.end and (position := _position(span, ytd)) is not None
+    )
+
+
+def _position(span: SecReportedDuration, ytd: SecReportedDuration) -> str | None:
+    try:
+        return _quarter_position(span, ytd)
+    except ValueError:
+        return None

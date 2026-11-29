@@ -84,11 +84,12 @@ def load_generated_selection_context(
             request.scope != "discover_new"
             or request.requested_tickers
             or comparison_tickers
-            or discovery_question is not None
             or price_coordinate_min is not None
             or reported_pbr_max is not None
         ):
-            raise ValueError("US selection-context supports only unfiltered technical discovery")
+            raise ValueError(
+                "US selection-context expects discover_new without price or subject filters"
+            )
         return read_us_discovery_context(
             path=runs_path,
             as_of=research_as_of,
@@ -96,6 +97,7 @@ def load_generated_selection_context(
             generation_id=generation_id,
             selection_id=screening_selection_id,
             page=screening_page,
+            question=discovery_question,
         )
     comparison_tickers = tuple(normalize_ticker(ticker) for ticker in comparison_tickers)
     validate_japanese_research_codes((*request.requested_tickers, *comparison_tickers))
