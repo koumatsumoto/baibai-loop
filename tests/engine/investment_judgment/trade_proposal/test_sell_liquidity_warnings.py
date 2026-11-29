@@ -80,18 +80,26 @@ def test_sell_adv_uses_quote_times_saved_quantity_not_author_floor(tmp_path, lim
     assert proposal.model_dump_json() == before
 
 
-@pytest.mark.parametrize("adv", [None, Decimal(0), Decimal(-1)])
-def test_sell_unknown_or_nonpositive_adv_is_not_zero_risk(complete_sell, adv):
+@pytest.mark.parametrize(
+    ("adv", "warning"),
+    [
+        (None, "adv_participation_unassessed"),
+        (Decimal(-1), "adv_participation_unassessed"),
+        (Decimal(0), "adv_participation_zero_turnover"),
+    ],
+)
+def test_sell_distinguishes_zero_turnover_from_unassessed_liquidity(complete_sell, adv, warning):
     result = build_proposal_warnings(
         complete_sell.inputs, complete_sell.items, _liquidity(adv), assessments={}
     )
-    assert result.terms_warnings["1234"] == ("adv_participation_unassessed",)
+    assert result.terms_warnings["1234"] == (warning,)
 
 
 @pytest.mark.parametrize(
     "unknown", ["quote_missing", "quote_stale", "quote_future", "basis", "position_missing"]
 )
-def test_sell_unconfirmed_reference_notional_is_unassessed(complete_sell, unknown):
+@pytest.mark.parametrize("adv", [Decimal(0), Decimal(2000000)])
+def test_sell_unconfirmed_reference_notional_is_unassessed(complete_sell, unknown, adv):
     quote = complete_sell.inputs.quotes[0]
     positions = complete_sell.inputs.positions
     if unknown == "position_missing":
@@ -105,9 +113,7 @@ def test_sell_unconfirmed_reference_notional_is_unassessed(complete_sell, unknow
     inputs = complete_sell.inputs.model_copy(
         update={"quotes": () if unknown == "quote_missing" else (quote,), "positions": positions}
     )
-    result = build_proposal_warnings(
-        inputs, complete_sell.items, _liquidity(Decimal(2000000)), assessments={}
-    )
+    result = build_proposal_warnings(inputs, complete_sell.items, _liquidity(adv), assessments={})
     assert result.terms_warnings["1234"] == ("adv_participation_unassessed",)
 
 
@@ -125,20 +131,24 @@ def test_sell_equality_is_warning_free_and_unconfirmed_terms_do_not_invent_scale
     assert result.terms_warnings == {}
 
 
-def _case_with_liquidity(tmp_path):
+def _case_with_liquidity(tmp_path, *, adv_oku=0.02):
     model = GeneratedModel(
         model_id="market_context",
         subject="1234",
         calculation_revision="synthetic-market-v1",
-        payload={"price": {"avg_turnover_20d_oku": 0.02, "resolved_date": "2026-10-14"}},
+        payload={"price": {"avg_turnover_20d_oku": adv_oku, "resolved_date": "2026-10-14"}},
     )
     return backend_case(tmp_path, holding=True, broken=True, models=(model,))
 
 
-def test_sell_warning_follows_normal_check_save_exact_retry_and_preview(tmp_path):
-    case = _case_with_liquidity(tmp_path)
+@pytest.mark.parametrize(
+    ("adv_oku", "warning"),
+    [(0.02, "adv_participation_exceeds_warning"), (0.0, "adv_participation_zero_turnover")],
+)
+def test_sell_warning_follows_normal_check_save_exact_retry_and_preview(tmp_path, adv_oku, warning):
+    case = _case_with_liquidity(tmp_path, adv_oku=adv_oku)
     proposal = _sell(case, limit=500)
-    assert proposal.items[0].terms.warnings == ("adv_participation_exceeds_warning",)
+    assert proposal.items[0].terms.warnings == (warning,)
     service = TradeProposalService(
         case.app,
         listing_reader=case.listing_reader,
@@ -159,7 +169,7 @@ def test_sell_warning_follows_normal_check_save_exact_retry_and_preview(tmp_path
         sqlite_path=case.market,
         now=PUBLISHED,
     )
-    assert preview.items[0]["current_terms_warnings"] == ["adv_participation_exceeds_warning"]
+    assert preview.items[0]["current_terms_warnings"] == [warning]
     assert preview.items[0]["blockers"] == []
     assert preview.items[0]["saved_terms"]["quantity"] == 100
     assert preview.current_inputs.available_cash_yen == proposal.inputs.available_cash_yen
@@ -167,14 +177,21 @@ def test_sell_warning_follows_normal_check_save_exact_retry_and_preview(tmp_path
     assert store.load_with_head() == ledger_before
 
 
-def test_legacy_saved_sell_without_warning_remains_exact_but_preview_adds_current_attention(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("adv_oku", "saved_warnings", "current_warning"),
+    [
+        (0.02, (), "adv_participation_exceeds_warning"),
+        (0.0, ("adv_participation_unassessed",), "adv_participation_zero_turnover"),
+    ],
+)
+def test_legacy_saved_sell_warning_stays_exact_but_preview_uses_current_attention(
+    tmp_path, monkeypatch, adv_oku, saved_warnings, current_warning
 ):
-    case = _case_with_liquidity(tmp_path)
+    case = _case_with_liquidity(tmp_path, adv_oku=adv_oku)
 
     def legacy(*args, **kwargs):
         result = build_proposal_warnings(*args, **kwargs)
-        return replace(result, terms_warnings={})
+        return replace(result, terms_warnings={"1234": saved_warnings})
 
     service = TradeProposalService(
         case.app,
@@ -187,7 +204,7 @@ def test_legacy_saved_sell_without_warning_remains_exact_but_preview_adds_curren
         old.setattr(service_owner, "build_proposal_warnings", legacy)
         proposal = _sell(case)
         saved = service.publish(proposal)
-    assert saved.items[0].terms.warnings == ()
+    assert saved.items[0].terms.warnings == saved_warnings
     with pytest.raises(ProposalConflictError, match="terms warnings differ"):
         service.check(proposal)
     before = case.app.read_bytes()
@@ -200,8 +217,8 @@ def test_legacy_saved_sell_without_warning_remains_exact_but_preview_adds_curren
         sqlite_path=case.market,
         now=PUBLISHED,
     )
-    assert preview.items[0]["saved_terms"]["warnings"] == []
-    assert preview.items[0]["current_terms_warnings"] == ["adv_participation_exceeds_warning"]
+    assert preview.items[0]["saved_terms"]["warnings"] == list(saved_warnings)
+    assert preview.items[0]["current_terms_warnings"] == [current_warning]
     assert case.app.read_bytes() == before
 
 

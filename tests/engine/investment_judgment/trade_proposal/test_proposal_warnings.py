@@ -144,12 +144,12 @@ def test_budget_guide_lines_remain_warnings(case, limit, quantity, minimum, maxi
 @pytest.mark.parametrize(
     ("adv", "expected"),
     [
-        ("0", "adv_participation_unassessed"),
+        ("0", "adv_participation_zero_turnover"),
         ("-1", "adv_participation_unassessed"),
         ("5999999", "adv_participation_exceeds_warning"),
     ],
 )
-def test_nonpositive_adv_is_retained_but_unassessed_and_positive_adv_uses_existing_line(
+def test_buy_distinguishes_zero_adv_from_invalid_adv_and_measured_participation(
     case, adv, expected
 ):
     context = liquidity(adv)
