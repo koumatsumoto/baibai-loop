@@ -30,6 +30,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_comparison_re
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_comparisons import (
     extract_comparisons,
+    reusable_comparison_seed,
 )
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     normalize_financial_summary,
@@ -169,19 +170,72 @@ def test_q1_is_not_inferred_from_supported_annual_source():
     assert not result.pairs
 
 
-def test_same_basis_partial_conflict_does_not_discard_independent_sales():
-    original = (FIXTURES / "S100YRSR.xbrl").read_text()
-    start = original.index("<jpigp_cor:OperatingProfitLossIFRS")
-    stop = original.index("</jpigp_cor:OperatingProfitLossIFRS>", start) + len(
-        "</jpigp_cor:OperatingProfitLossIFRS>"
-    )
-    fact = original[start:stop]
-    changed = {fact.encode(): (fact + fact.replace("1232568000", "1232568001")).encode()}
-    result = extract(replace=changed)
+def _operating_profit_fact(value: str) -> bytes:
+    original = (FIXTURES / "S100YRSR.xbrl").read_bytes()
+    ending = f">{value}</jpigp_cor:OperatingProfitLossIFRS>".encode()
+    stop = original.index(ending) + len(ending)
+    start = original.rindex(b"<jpigp_cor:OperatingProfitLossIFRS", 0, stop)
+    return original[start:stop]
+
+
+@pytest.mark.parametrize(
+    ("reported", "missing", "observed", "unchanged"),
+    [
+        ("1232568000", "comparative", "current", "1500178000"),
+        ("1500178000", "current", "comparative", "1232568000"),
+    ],
+)
+def test_a_conflicting_column_leaves_the_other_operand_and_sales_observed(
+    reported, missing, observed, unchanged
+):
+    fact = _operating_profit_fact(reported)
+    conflict = fact.replace(reported.encode(), str(int(reported) + 1).encode())
+    result = extract(replace={fact: fact + conflict})
     pairs = {p.metric: p for p in result.pairs}
-    assert pairs["operating_profit"].reason == "comparison_fact_conflict"
+    operating = pairs["operating_profit"]
+    assert operating.reason == "comparison_fact_conflict"
+    assert getattr(operating, missing) is None
+    assert getattr(operating, observed).amount == unchanged
     assert pairs["sales"].current.amount == "3525761000"
     assert pairs["sales"].comparative.amount == "3126231000"
+    (report,) = reported_filing_comparisons((result,), ticker=result.ticker, as_of=ASOF)
+    assert [change.metric for change in report.changes] == ["sales"]
+    assert reusable_comparison_seed(result.model_dump(mode="json")) == result
+
+
+@pytest.mark.parametrize(
+    ("first", "equivalent"),
+    [("1232568000", "1232568000.0"), ("0", "-0.00")],
+)
+def test_equivalent_decimal_spellings_keep_source_amount_and_all_locations(first, equivalent):
+    fact = _operating_profit_fact("1232568000")
+    repeated = fact.replace(b"1232568000", first.encode()) + fact.replace(
+        b"1232568000", equivalent.encode()
+    )
+    result = extract(replace={fact: repeated})
+    pair = next(pair for pair in result.pairs if pair.metric == "operating_profit")
+    assert pair.reason is None
+    assert pair.current.amount == "1500178000"
+    assert pair.comparative.amount == first
+    assert len(pair.comparative.locators) == 2
+    assert reusable_comparison_seed(result.model_dump(mode="json")) == result
+    if first == "0":
+        (report,) = reported_filing_comparisons((result,), ticker=result.ticker, as_of=ASOF)
+        change = next(change for change in report.changes if change.metric == "operating_profit")
+        assert change.from_value == 0
+        assert change.difference == 1500178000
+        assert change.rate is None
+        assert change.reason == "nonpositive_base"
+
+
+def test_equal_amounts_do_not_resolve_conflicting_reported_precision():
+    fact = _operating_profit_fact("1232568000")
+    modified = fact.replace(b'decimals="-3"', b'decimals="-2"')
+    result = extract(replace={fact: fact + modified})
+    pair = next(pair for pair in result.pairs if pair.metric == "operating_profit")
+    assert pair.reason == "comparison_fact_conflict"
+    assert pair.comparative is None
+    assert pair.current.amount == "1500178000"
 
 
 @pytest.mark.parametrize("conflicting_measure", [b"iso4217:USD", b"xbrli:pure"])
@@ -204,6 +258,7 @@ def test_ambiguous_unit_does_not_hide_unrelated_comparison(conflicting_measure):
     pairs = {pair.metric: pair for pair in result.pairs}
     assert pairs["operating_profit"].reason == "comparison_currency_unsupported"
     assert pairs["operating_profit"].comparative is None
+    assert pairs["operating_profit"].current.amount == "1500178000"
     assert pairs["sales"].reason is None
     assert pairs["sales"].current.amount == "3525761000"
     assert pairs["sales"].comparative.amount == "3126231000"
