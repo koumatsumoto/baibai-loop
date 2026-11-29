@@ -565,7 +565,11 @@ def run_us_market_daily(
 
     def preserve_retry_pin(attempt: L1PriceStage[_PriorPriceReceipt]) -> Literal["store"] | None:
         nonlocal split_preflight, retry_pin_status
-        if not has_preclose_pin or clock() >= retry_deadline:
+        if not has_preclose_pin:
+            return None
+        if clock() >= retry_deadline:
+            if attempt.resolution == "retry":
+                retry_pin_status = "budget_exhausted"
             return None
         assert closed_session is not None
         assert pin is not None
@@ -578,7 +582,7 @@ def run_us_market_daily(
                 )
                 if split_preflight.status in {"covered", "newer"}:
                     return None
-            if clock() < retry_deadline:
+            disposition = (
                 save_us_split_retry_listing(
                     store,
                     listing=previous,
@@ -587,6 +591,11 @@ def run_us_market_daily(
                     cutoff=clock(),
                     before_write=lambda: clock() < retry_deadline,
                 )
+                if clock() < retry_deadline
+                else "budget_exhausted"
+            )
+            if attempt.resolution == "retry" and disposition in {"budget_exhausted", "newer"}:
+                retry_pin_status = disposition
         except R2OperationStopped:
             retry_pin_status = "unavailable:R2OperationStopped"
             return "store"

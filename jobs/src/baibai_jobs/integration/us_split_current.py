@@ -60,6 +60,7 @@ SPLIT_CURRENT_KEY = "l1/alpaca/sip-split-window/v1/current.json.zst"
 SPLIT_RETRY_LISTING_KEY = "l1/alpaca/sip-split-window/v1/retry-listing.json"
 _LOG = logging.getLogger(__name__)
 _NY = ZoneInfo("America/New_York")
+type RetryListingDisposition = Literal["preserved", "unchanged", "newer", "budget_exhausted"]
 type SaveDisposition = Literal[
     "updated",
     "unchanged",
@@ -122,8 +123,8 @@ def save_us_split_retry_listing(
     raw: SavedAlpacaSIPDay | None,
     cutoff: datetime,
     before_write: Callable[[], bool],
-) -> None:
-    """Retain the exact source even when none of this close's raw batches could be saved."""
+) -> RetryListingDisposition:
+    """Retain the exact prior scope, or report why it did not get a write."""
     _require_retry_scope(listing, session, raw, cutoff=cutoff)
     body = encode_current_listing_master({"US": listing})
     limit = LISTING_MASTER_MAX_BYTES
@@ -132,20 +133,24 @@ def save_us_split_retry_listing(
     if saved is not None:
         prior_body, metadata = saved
         prior = _retry_listing(prior_body)
-        if prior.slice.session > listing.slice.session or prior_body == body:
-            return
+        if prior_body == body:
+            return "unchanged"
+        if prior.slice.session > listing.slice.session:
+            return "newer"
         if prior.slice.session == listing.slice.session:
             raise ValueError("US split retry already pins different listing bytes for this date")
         prior_etag = metadata.etag
-    if before_write():
-        put_private(
-            store,
-            SPLIT_RETRY_LISTING_KEY,
-            body,
-            previous_etag=prior_etag,
-            max_bytes=limit,
-            single_attempt=True,
-        )
+    if not before_write():
+        return "budget_exhausted"
+    put_private(
+        store,
+        SPLIT_RETRY_LISTING_KEY,
+        body,
+        previous_etag=prior_etag,
+        max_bytes=limit,
+        single_attempt=True,
+    )
+    return "preserved"
 
 
 def read_us_split_retry_listing(
