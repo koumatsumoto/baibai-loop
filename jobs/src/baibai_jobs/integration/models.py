@@ -480,7 +480,6 @@ def integrate_models(
         "selection_method": selection.result.policy.method,
         "company_count": len(subjects),
         "model_count": saved.model_count,
-        "candidate_count": len(selection.result.tickers),
         "screening_price_inputs": selection.price_inputs,
         "screening_summary": selection.result.summary,
         "growth_start": None if growth_start is None else growth_start.isoformat(),
