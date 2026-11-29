@@ -68,7 +68,7 @@ uv run --offline python -m tools.experiments.us_research_report save \
   --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
 ```
 
-XASE・ARCX・BATSは、`calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録し、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使う。取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。
+XASE・ARCX・BATSは、`calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。価格を使う場合は、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。価格が未確認なら、現行マスターと受領済みの暦で同じ銘柄・立会を確認し、価格・IEX・現金比較を書かず、未確認事項と再確認条件を明記して `defer` としてのみ保存できる。
 
 XNAS・XNYSで日足を原稿に記録しない保留や取引所からの直接受領では `--daily-close-proof` を外す。Nasdaqの公式値をSIPから採る場合のみ[別の証拠](#nasdaqの公式終値を固定受領から読む)を指定する。保存は私有新規ファイル。原稿を変えたら再査読する。表示用の本文も必要なら、未使用の私有ファイルへ出し `check-render` で原稿と本文を照合する。両方とも原本の再取得はしない。
 

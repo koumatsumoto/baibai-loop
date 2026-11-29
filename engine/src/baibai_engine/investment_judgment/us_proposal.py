@@ -277,15 +277,19 @@ class ReportDraft(_Record):
     unresolved: tuple[Text, ...]
 
     @property
-    def requires_daily_handoff(self) -> bool:
+    def uses_only_alpaca_price_evidence(self) -> bool:
         return self.venue not in _EXCHANGE_HOST
+
+    @property
+    def requires_daily_handoff(self) -> bool:
+        return self.uses_only_alpaca_price_evidence and self.daily_close is not None
 
     @model_validator(mode="after")
     def _evidence(self) -> Self:
         cutoff_et = _exchange_date(self.cutoff_at)
         calendar_cited = (
             str(self.calendar_source_url) == CALENDAR_URL
-            if self.requires_daily_handoff
+            if self.uses_only_alpaca_price_evidence
             else _listing_https(self.calendar_source_url, self.venue)
         )
         if (
@@ -315,8 +319,8 @@ class ReportDraft(_Record):
             raise ValueError("IEX window does not establish the expected session at cutoff")
         daily = self.daily_close
         close = self.official_close
-        if self.requires_daily_handoff and daily is None:
-            raise ValueError("this US listing venue requires the raw SIP daily close")
+        if self.uses_only_alpaca_price_evidence and daily is None and band is not None:
+            raise ValueError("IEX does not replace a missing raw SIP daily close")
         if daily is not None and (
             close is not None
             or daily.symbol != self.ticker
@@ -803,6 +807,12 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
     if draft.prepared_at < analysis.review.reviewed_at:
         raise ValueError("decision must follow the analysis review")
     report = analysis.draft
+    if (
+        report.uses_only_alpaca_price_evidence
+        and report.daily_close is None
+        and draft.action != "defer"
+    ):
+        raise ValueError("only an explicit defer can be saved without this venue's raw SIP close")
     if draft.comparison_required and report.comparison is None:
         raise ValueError(f"{draft.action} requires a comparison with observed price evidence")
     if (
