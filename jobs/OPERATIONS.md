@@ -89,7 +89,7 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 2. 前立会の日足が不足しても、NY当日が立会日かつ引け前なら、共有銘柄マスターのUS区画だけをAlpaca Assetsで更新する。初回はこの準備から始める。JP区画は変えない。
 3. 未確認がなく、1銘柄以上の日足と同日マスターが揃えば、無調整SIPは上書きせず、テクニカル用の分割調整済み日足を最大21完了立会分、別途取得して現行入力にする。今日のマスター更新だけの失敗では、固定済みの前立会入力で進める（R2の停止条件に当たる場合は除く）。新しいI/Oを開始できるのは補助取得の開始から15分と元run作成から80分の早い方までで、実行中のI/Oをこの期限で強制中断はしない。
 
-米国株のSEC財務準備は同じジョブで行う。ActionsのリポジトリSecrets（手元の実行では同名の環境変数）に、SECへのリクエストに記載してよい担当連絡先 `SEC_CONTACT_EMAIL` を設定する。未設定・不正な形式は `sec_configuration` に `not_configured` / `invalid_contact` と出て、SECへは送信しない。Alpaca側の成功とは別に `sec_identity` / `sec_filings` / `sec_prepared` を確認し、財務の準備ができたことと区別する。
+米国株のSEC財務準備は同じジョブで行う。SECへの `User-Agent` にコードで定めたプロジェクトの運用連絡先を添える。Actions Secretsや環境変数への登録は不要。Alpacaの成功を財務準備済みとはみなさず、`sec_identity` / `sec_filings` / `sec_prepared` を別に確認する。
 
 日本株のモデル統合は米国側の完了を待たない。評価時点までに確認できた新しい適格な米国テクニカル入力を `Runs` に採用し、なければ有効な前回分を保持する（採用・維持・なしは `published` / `retained` / `absent`）。`us-market` の成功は任意の `split_technical` の成功を要求しない。テクニカルは `split_technical` と `Runs` の採用結果を別々に読み、提案・Web公開の証拠にはしない。日足の用途は[価格basis](../docs/reference/model-observations.md#daily-price-bases)。
 

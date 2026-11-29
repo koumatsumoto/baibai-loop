@@ -76,6 +76,7 @@ _SEC_BUDGET = timedelta(minutes=15)
 _SEC_IDENTITY_BUDGET = timedelta(minutes=8)
 _SEC_FILINGS_RESERVE = timedelta(minutes=5)
 _SEC_FILINGS_LIMIT = 64
+_SEC_CONTACT_EMAIL = "system@baibai-loop.dev"
 
 
 def _now() -> datetime:
@@ -615,14 +616,6 @@ def main(
     try:
         credentials = alpaca_paper_credentials_from_env()
         bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
-        contact = os.environ.get("SEC_CONTACT_EMAIL", "").strip()
-        config = None
-        invalid_contact = False
-        if contact and capture_sec_identity is None:
-            try:
-                config = USSecSourceConfig(contact_email=contact)
-            except ValueError:
-                invalid_contact = True
         with (
             closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as store,
             HTTPTransport(trust_env=False, retries=0) as transport,
@@ -635,14 +628,17 @@ def main(
                 transport=transport,
                 clock=_now,
                 capture_sec_identity=capture_sec_identity,
-                sec_source=USSecDailySource(store, config, transport, clock=_now)
-                if config is not None
-                else None,
+                sec_source=(
+                    USSecDailySource(
+                        store,
+                        USSecSourceConfig(contact_email=_SEC_CONTACT_EMAIL),
+                        transport,
+                        clock=_now,
+                    )
+                    if capture_sec_identity is None
+                    else None
+                ),
             )
-            if capture_sec_identity is None and config is None:
-                report["sec_configuration"] = (
-                    "invalid_contact" if invalid_contact else "not_configured"
-                )
     except (Exception, R2OperationStopped) as error:
         code, report = 1, {"status": "failed", "reason": type(error).__name__}
     print(json.dumps(report, sort_keys=True))
