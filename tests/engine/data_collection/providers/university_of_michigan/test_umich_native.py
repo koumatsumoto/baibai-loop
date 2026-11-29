@@ -26,7 +26,9 @@ from baibai_engine.machine_analysis.observations.economic_indicators.service imp
 )
 
 
-def test_missing_revision_and_empty_history_do_not_restore_prior_value(tmp_path, monkeypatch):
+def test_blank_month_revises_value_but_header_only_history_keeps_confirmed_data(
+    tmp_path, monkeypatch
+):
     path = tmp_path / "indicators.sqlite"
     series = load_definitions().by_id()["us.consumer_sentiment"]
     first, second = date(2026, 5, 1), date(2026, 6, 1)
@@ -35,6 +37,7 @@ def test_missing_revision_and_empty_history_do_not_restore_prior_value(tmp_path,
             "Month,YYYY,ICS_ALL,unused\nMay,2026,50,kept\nJune,2026,51,other\n",
             "Month,YYYY,ICS_ALL,unused\nMay,2026,,kept\nJune,2026,51,other\n",
             "Month,YYYY,ICS_ALL,unused\n",
+            "Month,YYYY,ICS_ALL,unused\nApril,2026,49,elsewhere\n",
         ]
     )
     monkeypatch.setattr(umich_sca, "fetch_text", lambda *args, **kwargs: next(replies))
@@ -61,6 +64,20 @@ def test_missing_revision_and_empty_history_do_not_restore_prior_value(tmp_path,
         assert snapshot.records == (
             {"Month": "May", "YYYY": "2026", "ICS_ALL": "", "unused": "kept"},
         )
+    outcome = acquisition.refresh_sources(
+        [series.source_id], db_path=path, start=first, end=second
+    )[0]
+    assert isinstance(outcome, acquisition.SourceRefreshFailure)
+    assert "no dated observations" in outcome.message
+    with closing(db.open_read_only_connection(path)) as connection:
+        snapshot = next(read_snapshots(connection, second, second, source_id=series.source_id))
+        assert snapshot.records == (
+            {"Month": "June", "YYYY": "2026", "ICS_ALL": "51", "unused": "other"},
+        )
+    kept = service.get_range(series.series_id, start=first, end=second)
+    assert [(row.observed_at, row.value) for row in kept.observations] == [(second, 51.0)]
+
+    # A real, dated full table can explicitly omit the requested range.
     outcome = acquisition.refresh_sources(
         [series.source_id], db_path=path, start=first, end=second
     )[0]
