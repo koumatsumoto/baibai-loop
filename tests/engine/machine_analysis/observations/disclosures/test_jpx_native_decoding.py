@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from baibai_engine.machine_analysis.observations.disclosures.jpx_decode import (
+    _current_designation_index,
     _decode_html_text,
     _EarningsCalendarFile,
     _parse_special_attention_html_rows,
@@ -501,6 +502,29 @@ class JPXNativeDecodingTests(unittest.TestCase):
             "https://www.jpx.co.jp/listing/market-alerts/supervision/",
         )
         self.assertEqual(rows, ["4917"])
+
+    def test_jpx_nested_company_cell_preserves_other_columns(self) -> None:
+        original = self._read_jpx_fixture("reorganization_nested.html").decode()
+        start = original.index('<table class="inner">')
+        end = original.index("</table>", start) + len("</table>")
+        nested = original[start:end]
+        source = (
+            original.replace(nested, "", 1)
+            .replace("（株）マンダム", f"（株）{nested}マンダム", 1)
+            .replace("<td></td>", "<td>合成備考</td>", 1)
+        )
+        (table,) = _current_designation_index(source).tables
+        self.assertEqual(
+            table.rows[1].cells,
+            ("2026/04/24", "（株）マンダム", "4917", "プライム", "", "合成備考"),
+        )
+        codes = parse_regulation_rows(
+            "整理銘柄", source.encode(), "https://www.jpx.co.jp/listing/market-alerts/supervision/"
+        )
+        self.assertEqual(
+            build_regulation_snapshot({"整理銘柄": codes}).flags_by_ticker,
+            {"4917": ("整理銘柄",)},
+        )
 
     def test_jpx_decode_html_text_prefers_content_type_charset(self) -> None:
         # JPX が cp932 ページを Content-Type で告知してきた場合、フォールバックの utf-8

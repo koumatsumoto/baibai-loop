@@ -59,7 +59,7 @@ def read_native_series(
 
 
 def _source_instant(value: object) -> datetime | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
         return datetime.fromtimestamp(value, UTC)

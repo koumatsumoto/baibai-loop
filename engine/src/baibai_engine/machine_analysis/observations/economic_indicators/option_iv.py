@@ -349,7 +349,7 @@ def _as_float(value: object) -> float | None:
         return None
     try:
         parsed = float(value)
-    except ValueError:
+    except (OverflowError, ValueError):
         return None
     return parsed if isfinite(parsed) else None
 

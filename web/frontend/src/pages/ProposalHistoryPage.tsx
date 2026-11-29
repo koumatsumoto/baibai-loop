@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, Clock3 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 
-import { fetchJson } from '../api/client'
+import { ApiError, fetchJson } from '../api/client'
 import type { ProposalHistoryView, SavedProposalView } from '../api/types'
 import { LoadingPage } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
@@ -133,7 +133,7 @@ export function ProposalHistory({ data, proposalId = null, ticker = null }: {
 
 export function ProposalPage() {
   const [data, setData] = useState<unknown>(undefined)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Error | null>(null)
   const [params] = useSearchParams()
   const proposalId = params.get('proposal')
   const ticker = params.get('ticker')
@@ -141,11 +141,22 @@ export function ProposalPage() {
     const controller = new AbortController()
     fetchJson<unknown>('/api/proposal/history', { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setData(value) })
-      .catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '売買提案を読み込めませんでした。') })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(reason instanceof Error ? reason : new Error('売買提案を読み込めませんでした。'))
+        }
+      })
     return () => controller.abort()
   }, [])
   // A report chosen near the bottom of a long list must open at its summary.
   useEffect(() => { window.scrollTo(0, 0) }, [proposalId, ticker])
-  if (error !== null) return <PageState message={error} title="日本株の提案履歴の通信エラー" />
+  if (error instanceof ApiError && error.status === 404) {
+    return <PageShell title="日本株の売買提案" width="reading">
+      <SectionCard padded title="日本株の提案履歴は配信準備中です">
+        <p>表示データが未配信です。保存された提案がないという意味ではありません。</p>
+      </SectionCard>
+    </PageShell>
+  }
+  if (error !== null) return <PageState message={error.message} title="日本株の提案履歴の通信エラー" />
   return <ProposalHistory data={data} proposalId={proposalId} ticker={ticker} />
 }

@@ -1,5 +1,6 @@
 """ECB source CSV keeps both currency legs before L2 cross-rate calculation."""
 
+import csv
 import io
 import zipfile
 from datetime import date
@@ -32,6 +33,17 @@ class NativeParserTests(TestCase):
     def test_parse_ecb_reference_csv_rejects_missing_date_column(self) -> None:
         with self.assertRaisesRegex(IndicatorsProviderError, "missing Date column"):
             parse_ecb_reference_csv("JPY\n184.37\n", start=date(2026, 5, 8), end=date(2026, 5, 8))
+
+
+def test_csv_refuses_incomplete_quote_instead_of_losing_a_later_date():
+    first, last = date(2026, 5, 1), date(2026, 5, 4)
+    text = 'Date,USD,JPY,Note\n2026-05-01,1.1,180,"first\nsecond"\n2026-05-04,1.2,181,N/A\n'
+    accepted = parse_ecb_reference_csv(text, start=first, end=last)
+    assert accepted[first][0]["Note"] == "first\nsecond"
+    assert accepted[last][0]["JPY"] == "181"
+
+    with pytest.raises(csv.Error):
+        parse_ecb_reference_csv(text.replace('second"', "second"), start=first, end=last)
 
 
 def archive_bytes(entries):

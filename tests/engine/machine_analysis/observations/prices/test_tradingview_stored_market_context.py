@@ -222,19 +222,24 @@ def test_equal_clock_does_not_equate_boolean_and_numeric_volume(tmp_path, volume
     assert "last_bar" not in bar
 
 
-def test_future_and_inconsistent_bars_do_not_become_prices(tmp_path):
-    from baibai_engine.data_collection.providers.tradingview.market_models import MarketToolCapture
-
+@pytest.mark.parametrize(
+    ("changes", "status"),
+    [
+        ({"t": int((CLOCK + timedelta(minutes=5)).timestamp())}, "future_bar_timestamp"),
+        ({"h": 10}, "inconsistent_bar_range"),
+    ],
+)
+def test_invalid_latest_bar_stays_failed_evidence(tmp_path, changes, status):
     path = tmp_path / "economic.sqlite"
-    future = capture(receipt_id="future-bar", bars=True).model_dump(by_alias=True)
-    future["result"]["structuredContent"]["bars"][-1]["t"] = int(
-        (CLOCK + timedelta(minutes=5)).timestamp()
-    )
+    raw = capture(receipt_id="latest-bar", bars=True).model_dump(by_alias=True)
+    raw["result"]["structuredContent"]["bars"][-1].update(changes)
     with closing(initialize_database(path)) as c:
-        retain_market_capture(c, MarketToolCapture.model_validate(future))
+        retain_market_capture(c, MarketToolCapture.model_validate(raw))
     context = stored_market_context(
         path, asof=date(2026, 1, 5), known_at=CLOCK + timedelta(hours=1)
     )
-    assert context["bars"][0]["status"] == "future_bar_timestamp"
-    assert context["bars"][0]["last_bar"] is None
+    (bar,) = context["bars"]
+    assert bar["status"] == status
+    assert bar["receipt_id"] == "latest-bar"
+    assert bar["last_bar"] is None
     assert context["coverage"] == "partial"

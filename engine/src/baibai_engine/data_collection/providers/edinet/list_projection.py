@@ -144,6 +144,21 @@ def _parse_finite_float(value: str) -> float:
     return parsed
 
 
+def _require_unicode_scalars(value: object) -> None:
+    """Reject decoded text that cannot be persisted as SQLite UTF-8."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if not item.isascii():
+                item.encode("utf-8")
+        elif isinstance(item, dict):
+            pending.extend(item)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+
+
 def decode_list_response(
     source: bytes | str,
     *,
@@ -157,6 +172,14 @@ def decode_list_response(
     )
     if not isinstance(payload, dict):
         raise ValueError("EDINET response JSON must be an object")
+    # A decoded non-scalar can come from an escape or a UTF-8 surrogate byte.
+    # Other JSON byte encodings contain NUL; str itself can hold a raw surrogate.
+    if isinstance(source, str):
+        source.encode("utf-8")
+        if "\\u" in source:
+            _require_unicode_scalars(payload)
+    elif b"\\u" in source or b"\xed" in source or b"\0" in source:
+        _require_unicode_scalars(payload)
     results = payload.get("results")
     if not isinstance(results, list) or any(not isinstance(item, dict) for item in results):
         raise ValueError("EDINET results must be a list of document objects")

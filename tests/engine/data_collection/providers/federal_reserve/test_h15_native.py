@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from datetime import date
 from typing import cast
 from unittest import TestCase
@@ -180,10 +181,19 @@ class NativeParserTests(TestCase):
             with self.subTest(text=text), self.assertRaises(IndicatorsProviderError):
                 parse_h15_csv(text, start=date(2026, 5, 1), end=date(2026, 5, 1))
 
-    def test_parse_h15_csv_preserves_newlines_inside_quoted_native_cells(self) -> None:
-        text = '"Time Period","RIFLGFCY10_N.B",OTHER\n2026-05-01,4.39,"first\nsecond"\n'
-        records = parse_h15_csv(text, start=date(2026, 5, 1), end=date(2026, 5, 1))
-        self.assertEqual(records[date(2026, 5, 1)][0]["row"]["OTHER"], "first\nsecond")
+    def test_parse_h15_csv_distinguishes_valid_multiline_from_incomplete_quote(self) -> None:
+        first, last = date(2026, 5, 1), date(2026, 5, 4)
+        text = (
+            '"Time Period","RIFLGFCY10_N.B",OTHER\n'
+            '2026-05-01,4.39,"first\nsecond"\n'
+            "2026-05-04,4.40,next\n"
+        )
+        records = parse_h15_csv(text, start=first, end=last)
+        self.assertEqual(records[first][0]["row"]["OTHER"], "first\nsecond")
+        self.assertEqual(records[last][0]["row"]["RIFLGFCY10_N.B"], "4.40")
+
+        with self.assertRaises(csv.Error):
+            parse_h15_csv(text.replace('second"', "second"), start=first, end=last)
 
     def test_parse_h15_csv_reports_non_csv_response_with_snippet(self) -> None:
         text = "<!DOCTYPE html>\n<html><head><title>Download unavailable</title></head></html>"

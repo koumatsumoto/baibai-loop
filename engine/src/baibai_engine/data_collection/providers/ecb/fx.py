@@ -76,7 +76,7 @@ class EcbFxSource:
 
 
 def parse_ecb_reference_csv(text: str, *, start: date, end: date) -> NativeRecords:
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text), strict=True)
     if "Date" not in (reader.fieldnames or ()):
         raise IndicatorsProviderError("ECB FX CSV missing Date column")
     if len(reader.fieldnames or ()) != len(set(reader.fieldnames or ())):

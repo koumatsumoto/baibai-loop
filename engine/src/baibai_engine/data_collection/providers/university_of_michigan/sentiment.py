@@ -73,7 +73,7 @@ def parse_umich_table(text: str, *, start: date, end: date) -> NativeRecords:
     fetch must fail instead of quietly returning a shorter history.
     """
 
-    reader = csv.DictReader(io.StringIO(text))
+    reader = csv.DictReader(io.StringIO(text), strict=True)
     columns = reader.fieldnames or []
     for column in ("Month", "YYYY"):
         if column not in columns:

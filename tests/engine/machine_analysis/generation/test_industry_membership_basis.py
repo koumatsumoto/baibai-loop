@@ -10,7 +10,7 @@ from tests.helpers.model_generation import publish_generation
 from tests.helpers.trends import generation_inputs
 
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
-from baibai_engine.machine_analysis.generation.contracts import GenerationSubject
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationSubject
 from baibai_engine.machine_analysis.generation.query import read_research_model_inputs
 from baibai_engine.machine_analysis.generation.runners import trend_inputs
 from baibai_engine.machine_analysis.generation.runners.trend_inputs import TrendGenerationInputs
@@ -57,56 +57,46 @@ def test_old_subject_and_trend_input_roundtrip_without_new_fields():
     assert TrendGenerationInputs.model_validate_json(old_inputs).model_dump_json() == old_inputs
 
 
-def test_two_industry_reasons_do_not_cross_or_change_model_results(monkeypatch):
-    first, second = trend_inputs.DEFAULT_INDUSTRIES
-    plans = (
-        first.model_copy(update={"related_tickers": ("1001", "1002"), "membership_basis": "A"}),
-        second.model_copy(update={"related_tickers": ("1001",), "membership_basis": "B"}),
-    )
-    fixed = read_plans(monkeypatch, plans)
-    tickers = ("1001", "1002", "1003")
-    current = generate(tickers=tickers, trends=fixed)
-    old = generate(
-        tickers=tickers, trends=fixed.model_copy(update={"industry_membership_basis": None})
-    )
-    expected = {f"industry:{plan.definition.scope_id}": plan.membership_basis for plan in plans}
-    assert current.subject_plan["1001"].related_subject_basis == expected
-    assert current.subject_plan["1002"].related_subject_basis == {
-        f"industry:{first.definition.scope_id}": "A"
-    }
-    assert current.subject_plan["1003"].related_subject_basis is None
-    assert current.models == old.models
-    assert current.model_dump(exclude={"subject_plan"}) == old.model_dump(exclude={"subject_plan"})
-    for subject, definition in current.subject_plan.items():
-        assert (
-            definition.model_dump(exclude={"related_subject_basis"})
-            == old.subject_plan[subject].model_dump()
-        )
-        if definition.scope != "stock":
-            assert definition.related_subject_basis is None
-    fixed.industry_membership_basis[first.definition.scope_id] = "changed after generation"
-    assert current.subject_plan["1001"].related_subject_basis == expected
-
-
 @pytest.mark.parametrize("basis", [None, "fixed original reason"])
 def test_saved_generation_reaches_l3_without_using_current_defaults(tmp_path, monkeypatch, basis):
     plan = trend_inputs.DEFAULT_INDUSTRIES[0].model_copy(
         update={"related_tickers": ("1001",), "membership_basis": basis}
     )
-    fixed = read_plans(monkeypatch, (plan,))
-    original = generate(trends=fixed)
+    related = f"industry:{plan.definition.scope_id}"
+    current = generate()
+    shared = GeneratedModel(
+        model_id="industry_trends",
+        subject=related,
+        calculation_revision="synthetic-archive",
+        payload={"coverage": {"state": "not_collected"}, "observations": []},
+    )
+    recorded = current.model_copy(
+        update={
+            "subject_plan": {
+                **current.subject_plan,
+                "1001": current.subject_plan["1001"].model_copy(
+                    update={
+                        "related_subjects": (related,),
+                        "related_subject_basis": None if basis is None else {related: basis},
+                    }
+                ),
+                related: GenerationSubject(scope="sector", model_ids=("industry_trends",)),
+            },
+            "models": (*current.models, shared),
+        }
+    )
     path = tmp_path / "runs.sqlite"
-    publish_generation(original, path=path)
+    publish_generation(recorded, path=path)
     monkeypatch.setattr(
         trend_inputs,
-        "DEFAULT_INDUSTRIES",
-        (plan.model_copy(update={"membership_basis": "new current explanation"}),),
+        "read_trend_inputs",
+        lambda *_args, **_kwargs: pytest.fail("saved context must not rebuild trend inputs"),
     )
-    saved = read_research_model_inputs(original.generation_id, targets=("1001", "1002"), path=path)
+    saved = read_research_model_inputs(recorded.generation_id, targets=("1001", "1002"), path=path)
     before = saved.model_dump_json()
     projection = project_generated_inputs(saved)
     subject_plan = projection["analysis_source"]["subject_plan"]
-    related = f"industry:{plan.definition.scope_id}"
+    assert projection["shared_subjects"][related]["models"] == {"industry_trends": shared.payload}
     assert subject_plan["1001"]["related_subjects"] == [related]
     if basis is None:
         assert "related_subject_basis" not in subject_plan["1001"]

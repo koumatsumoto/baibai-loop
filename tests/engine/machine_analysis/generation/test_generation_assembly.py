@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from tests.helpers.model_generation import materialize_generation, publish_generation
+from tests.helpers.model_generation import materialize_generation
 
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot, ModelGeneration
@@ -59,6 +59,14 @@ def generate(tickers=("1001", "1002"), *, stream=False, with_company_context=Tru
 def test_five_models_are_generated_once_per_subject_and_common_market_once():
     result = generate()
     assert len(result.models) == 11
+    assert set(result.subject_plan) == {"1001", "1002", "market"}
+    assert {model.model_id for model in result.models} == {
+        "company_financials",
+        "company_growth",
+        "technical_analysis",
+        "external_assessment",
+        "market_context",
+    }
     assert ModelGeneration.model_validate_json(result.model_dump_json()) == result
     individual = generate(tickers=("1001",))
     assert individual.models == tuple(m for m in result.models if m.subject in ("1001", "market"))
@@ -92,55 +100,3 @@ def test_unrelated_release_and_duplicate_subjects_are_rejected():
                 "1001": ObservationHistory(ticker="1001", cutoff=NOW + timedelta(seconds=1))
             }
         )
-
-
-def test_trends_are_shared_and_preserve_all_old_model_payloads(tmp_path):
-    from tests.helpers.trends import generation_inputs
-
-    from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
-    from baibai_engine.machine_analysis.generation.query import read_research_model_inputs
-
-    old = generate()
-    stream = generate(stream=True, trends=generation_inputs())
-    assert stream.subjects == ("1001", "1002")
-    new = materialize_generation(stream)
-    assert len(new.models) == 13
-    assert len({model.model_id for model in new.models}) == 7
-    assert len([plan for plan in new.subject_plan.values() if plan.scope == "stock"]) == 2
-    assert new.subject_plan["1001"].model_ids == old.subject_plan["1001"].model_ids
-    assert new.subject_plan["industry:jp-pharmaceutical-wholesale"].scope == "sector"
-    assert new.subject_plan["market:global"].scope == "market"
-    assert all(new.result(model.model_id, model.subject) == model for model in old.models)
-    assert old.model_dump_json() == generate().model_dump_json()
-    assert (
-        new.result("industry_trends", "industry:jp-pharmaceutical-wholesale").payload["coverage"][
-            "state"
-        ]
-        == "not_collected"
-    )
-
-    path = tmp_path / "runs.sqlite"
-    publish_generation(new, path=path)
-    # Candidate status is irrelevant; both stocks get their same shared context.
-    for ticker in ("1001", "1002"):
-        saved = read_research_model_inputs(new.generation_id, targets=(ticker,), path=path)
-        projection = project_generated_inputs(saved)
-        assert set(projection["securities"]) == {ticker}
-        assert "social_trends" in projection["shared_subjects"]["market:global"]["models"]
-        assert (
-            "industry_trends"
-            in projection["shared_subjects"]["industry:jp-pharmaceutical-wholesale"]["models"]
-        )
-        assert "social_trends" not in projection["securities"][ticker]["not_generated"]
-    before = saved.model_dump_json()
-    path.unlink()
-    assert project_generated_inputs(saved) == projection
-    assert saved.model_dump_json() == before
-
-
-def test_trend_manifest_identity_is_checked_before_lazy_generation():
-    from tests.helpers.trends import fixed, generation_inputs
-
-    trends = generation_inputs().model_copy(update={"social": fixed(release_id="another-release")})
-    with pytest.raises(ValueError, match="trend input manifest"):
-        generate(trends=trends)

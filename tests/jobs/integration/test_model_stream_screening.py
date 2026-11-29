@@ -12,7 +12,6 @@ import pytest
 from tests.engine.machine_analysis.generation.test_generation_assembly import generate
 from tests.engine.machine_analysis.screening.test_economic_path_inputs import payloads
 from tests.helpers.model_generation import publish_generation
-from tests.helpers.trends import generation_inputs
 from tests.jobs.integration.test_model_integration import integration as integration
 
 import baibai_engine.machine_analysis.generation.query as generation_query
@@ -243,14 +242,14 @@ def test_failed_candidate_selection_keeps_previous_runs(integration, monkeypatch
 
 
 def test_actual_assembly_emits_each_company_contiguously_before_shared_models():
-    stream = generate(tickers=("1001", "1002"), stream=True, trends=generation_inputs())
+    stream = generate(tickers=("1001", "1002"), stream=True)
     groups = [
         subject
         for subject, group in groupby(stream.models, key=lambda model: model.subject)
         if tuple(group)
     ]
-    assert groups[:2] == list(stream.subjects)
-    assert all(stream.metadata.subject_plan[subject].scope != "stock" for subject in groups[2:])
+    assert groups == ["1001", "1002", "market"]
+    assert stream.metadata.subject_plan["market"].scope == "market"
 
 
 def test_full_models_are_released_as_companies_are_consumed(tmp_path):

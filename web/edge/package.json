@@ -4,8 +4,6 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "build:ui": "npm --prefix ../frontend run build",
-    "deploy": "npm run build:ui && wrangler deploy",
     "dev": "wrangler dev",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -20,7 +18,9 @@
     "wrangler": "4.136.1"
   },
   "overrides": {
-    "undici": "^7.30.1",
-    "sharp": "0.35.5"
+    "@cloudflare/vitest-plugin": { "zod": "4.6.6" },
+    "undici": "^7.30.2",
+    "sharp": "0.35.5",
+    "vite": "8.3.8"
   }
 }

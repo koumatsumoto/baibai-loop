@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 from tests.helpers.assessment_v1 import NOW, assessment_id, pair_payload
 
-from baibai_engine.cli import company_research, investment_judgment, judgment_retrospective
+from baibai_engine.cli import (
+    _record_output,
+    company_research,
+    investment_judgment,
+    judgment_retrospective,
+)
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 
 
@@ -82,7 +87,6 @@ def test_failed_export_preserves_successful_authoritative_save(
 ):
     app, source, output = tmp_path / "app", tmp_path / "input.json", tmp_path / "export.json"
     if command == "company-research":
-        owner = company_research
         authored = {
             "research_id": "synthetic-research",
             "document": {
@@ -94,7 +98,6 @@ def test_failed_export_preserves_successful_authoritative_save(
         }
         get_args = ["get", "--research-id", authored["research_id"]]
     else:
-        owner = judgment_retrospective
         document, review = pair_payload()
         pair = AssessmentStoreService(app, clock=lambda: NOW).publish_reviewed_assessment(
             assessment_id(), document, review
@@ -120,7 +123,7 @@ def test_failed_export_preserves_successful_authoritative_save(
     def failed_export(_path: Path, _content: str):
         raise OSError("synthetic export failure")
 
-    monkeypatch.setattr(owner, "write_text_new", failed_export)
+    monkeypatch.setattr(_record_output, "write_text_new", failed_export)
     assert (
         investment_judgment.main(
             [command, "save", str(source), "--db", str(app), "--out", str(output)], now=NOW

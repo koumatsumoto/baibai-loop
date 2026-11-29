@@ -10,8 +10,7 @@ repository rootのBashで、依頼された対象だけを操作する。[archit
 | 公開済みの内容を読む | [固定release](#fixed-release-read)。release IDとmanifest SHAを固定する。 |
 | 反映が一部だけ成功した | [machine公開の結果不明](#machine公開の結果不明)／[seal・次input](#machine公開後の失敗再開)／[経済単独の再開](#経済単独公開と失敗再開)。日次を丸ごと再送しない。 |
 | 日本株の新規提案を本番データで検証する | [本番データで新規の売買提案を受け入れる](#production-proposal-acceptance)。日次成功・保存済み提案の表示とは別。 |
-| 楽天証券の米国普通株の対象範囲を確認する | [私有CSVの照合](#rakuten-us-universe-intake)。取扱・買付制限と上場・日足は別。 |
-| 米国株のAlpaca実接続を確認する | [Paper口座のIEX日足を手動確認](../docs/reference/us-research-mvp.md#us-iex-live-acceptance)。日本株の日次とは別。 |
+| 米国株の日足・銘柄マスターの進み具合を見る | [米国株の日次入力](#米国株の日次入力)。Alpacaの接続だけを確認する場合は[手動診断](../.github/workflows/us-iex-acceptance.yml)（IEX/SIPサンプル・Assets）。日次と異なり保存しない。 |
 | 提案・台帳を保存する | [application DBの更新](#application-db-を反映する)。[ローカルcheckpointの確認](#inspect-local-application-db)とは異なる。 |
 | Webだけを更新する | [表示の生成・原本との照合・配備](#web-serving)。表示失敗でcoreを巻き戻さない。 |
 
@@ -38,7 +37,9 @@ set +a
 <a id="日次実行と結果確認"></a>
 ## 日次と到達点
 
-[共通日次](../.github/workflows/cloud-daily-batch-current.yml)は22:43 JSTの独立した統合枠。各[取得枠](#sources)の完了を待たず、遅着は次の統合に回る。手動実行前に、対象の`main`と[日足](#price-native-l1)の受領を確認する。 切替後の確認・復旧は受入済みの`main`を指定して新規dispatchする。GitHubの「Re-run jobs」は元runのSHAで動くため、同じ現行workflow名でも旧SHAを再実行しない。ローカルも旧checkoutから操作しない。`asof`はモデルの基準日で、価格日でも全sourceの観測日でもない。
+[共通日次](../.github/workflows/cloud-daily-batch-current.yml)は毎日22:43 JST（13:43 UTC）。各[取得枠](#sources)を待たず、遅着は次回に回す。同じrunで日本株の `daily` と米国株の `us-market` は独立して動く。日本株は旧writer確認と共有公開leaseを通って[Machineを公開](#machine-publication)し、米国株は下記の入力を準備する。
+
+手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認してから1回起動する。`asof` は日本株モデルの基準日で、価格日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
 
 ```bash
 gh workflow run cloud-daily-batch-current.yml --ref main -f "asof=${ASOF:?基準日をYYYY-MM-DDで指定}"
@@ -46,7 +47,11 @@ gh run list --workflow cloud-daily-batch-current.yml --branch main --event workf
 gh run watch "${RUN_ID:?対象の日次run IDを指定}" --exit-status --interval 60
 ```
 
-[対象日の決め方](src/baibai_jobs/schedule.py): 手動の省略値は元run作成日のJST日付、定期は元run作成時点の直近cron枠。queue/rerunで時計を変えない。寄前・場中に完了した日次を使う場合は前日を明示する（前営業日に丸めて週末を落とさない）。監視timeoutだけで重複dispatchしない。
+[対象日](src/baibai_jobs/schedule.py)は手動の省略時は元run作成日のJST日付、定期は元run作成時点の直近cron枠。待機・再attemptで時計を変えない。寄前・場中はJSTの前日を明示する（前営業日に丸めない）。ローカルのActions起動には[コマンド単位で `GH_ACTIONS_TOKEN` を渡す](../docs/development.md#3-運用する端末に-env-を用意する)。
+
+### 旧writerの停止確認
+
+日次の `daily` と[経済取得](#economic-acquisition)は、[旧writer確認](../.github/workflows/cloud-writer-retirement.yml)の同一attemptで旧workflowの無効化とrun終端が確認できた場合だけ進む。起動先は `*-current.yml` の日次・経済workflow。[退役対象と確認条件](../tools/diagnostics/check_article_cutoff.py)にある旧stubや、呼出専用の `cloud-economic-source-current.yml` は手動起動先ではない。既知の旧日次が同じ `queued` 状態かつjob 0件の場合だけv2 leaseで続行し、例外が残る間はv2記録を削除・旧版化しない。一覧不明や状態変化は停止する。この確認ではローカルwriterや入力の充足は分からない。
 
 | 同じrun・attemptで確認する到達点 | 成功してもまだ保証しないこと |
 | --- | --- |
@@ -57,22 +62,34 @@ gh run watch "${RUN_ID:?対象の日次run IDを指定}" --exit-status --interva
 | 一組の公開後、同じreleaseを読戻して市場の受領をseal | 市場の受領確定は正本の選択と別。[seal失敗](#machine公開後の失敗再開)は表示や経済inputの再発行で埋めない。 |
 | core成功後の[Web生成・転送](#web-serving)、lease解放、通知 | 受領・提案・取引の成否。表示はseal成功を条件にせず、表示・通知の失敗だけで正本を再公開しない。 |
 
-定期・手動とも、公開後のRunsには今回のGenerationとSelectionだけを残す。過去の提案・保存済みOperationはAppから読む。未保存の旧機械結果は、該当世代を含む隔離copyが手元にある場合だけ[保持copyからの復元](#保持copyから欠落generationを戻す)で照合できる。旧IDを現行値で補わない。
+定期・手動とも、日本株については、公開後のRunsに今回分のGenerationとSelectionだけを残す。米国株は[独立して採用・保持を判定](#米国株の日次入力)する。過去の提案・保存済みOperationはAppから読む。未保存の旧機械結果は、該当世代を含む隔離copyが手元にある場合だけ[保持copyからの復元](#保持copyから欠落generationを戻す)で照合できる。旧IDを現行値で補わない。
 
 EDINET revisionを明示受入する場合だけ、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を`edinet_metrics_acceptance`へ渡す。同じ明示asofを指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを生成前に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
-失敗時は同じrun/attemptの成功工程・停止点、正本の読戻しとlease解放を確認する。通知の `[FAILED]` や監視の `MISSING` だけでは、Machineが公開済みかは分からない。そのrunの公開が読戻しで確認できたら、正本は再発行せず、失敗した工程から再開する。成功runでも全sourceの最新入力を採用できたとは限らないため、必要なsourceの採用日・入力延期を確認する。公開受入の診断は`release_acceptance`のreason codeと登録dataset名、未分類は型までで、原本や識別子は出さない。候補0は投資機会なしではない。[不足理由](../docs/reference/screening-runtime.md#入力不足と品質)を参照する。過去の機械結果をIDで照合する場合は、その世代を含む隔離Runsを明示する。
+同じrun/attemptで対象jobの成功工程・停止点、正本の読戻し、lease解放を確認する。全体runの失敗は `daily` と `us-market` のどちらか一方でも起きる。通知の `[FAILED]` や監視の `MISSING` だけではMachine公開の成否を判断できない。公開済みなら失敗工程だけを再開し、監視の待ち時間超過で重複起動しない。成功runでもsourceの採用日と延期を確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名で、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
-[watchdog](../.github/workflows/cloud-batch-watchdog.yml)は履歴を読み、実行・cancel・再dispatchはしない。対象日の判断は[判定実装](src/baibai_jobs/observability/watchdog.py)が持つ。
+[watchdog](../.github/workflows/cloud-batch-watchdog.yml)は毎日、21:00 JSTに市場・経済の取得枠、翌01:00 JSTに共通日次の日本株 `daily` の対象日と結果を[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・新規提案の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。
 
 | 通知 | 確認すること |
 | --- | --- |
-| `MISSING` | 成功/進行中を確認できない。検索は各workflowの最新100runまでで、過去日まで届かなければ履歴不足として通知しない。削除済みの状態は再現しない。 |
-| `DELAYED` | 対象日の成功がなく、初回dailyがqueueで210分超。再実行の待機・実行中の遅延・原因は推定しない。定期監視なので閾値到達時の即時通知ではない。 |
+| `MISSING` | 監視枠に対象日の成功・進行中のrunを確認できない。未公開の証拠ではない。各workflow最新100runまでを読み、過去日を明示して履歴が足りなければ判定せず失敗する。 |
+| `DELAYED` | 対象日の成功がなく、初回 `daily` がqueueで210分超。再attemptや実行中の遅延は対象外。定時の判定であり、閾値超過時の即時通知ではない。 |
+
+`check_date` を省くと実際の監視時刻、指定するとそのUTC日付の定時（12:00または16:00 UTC）までの履歴で判定する。
 
 ```bash
 gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対象日をYYYY-MM-DDで指定}"
 ```
+
+### 米国株の日次入力
+
+定期は同じ共通日次、手動は `-f us_market=true` を付けたときだけ `us-market` が動く。`asof` は日本株だけ。元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決め、NY日付をまたぐ待機や、元run時点にまだ引けていなかった立会へのずれを検出したら別日の取得に切り替えない。
+
+1. 引け済みの直近立会について、同じ立会の引け前に取得したAlpaca Assetsの銘柄マスターを使って無調整SIP日足を保存する。受領・確認済み欠測・未確認を分け、確定済みの立会は取り直さない。全対象が確認済み欠測なら `no_observations` であり、価格を取得できた意味ではない。引け前の同日マスターがないときは `preclose_master_unavailable`。今日のマスターで過去を埋めず、未確認分は同じマスターが残る間だけ再試行できる。
+2. 前立会の日足が不足しても、NY当日が立会日かつ引け前なら、共有銘柄マスターのUS区画だけをAlpaca Assetsで更新する。初回はこの準備から始める。JP区画は変えない。
+3. 未確認がなく、1銘柄以上の日足と同日マスターが揃えば、無調整SIPは上書きせず、テクニカル用の分割調整済み日足を最大21完了立会分、別途取得して現行入力にする。今日のマスター更新だけの失敗では、固定済みの前立会入力で進める（R2の停止条件に当たる場合は除く）。新しいI/Oを開始できるのは補助取得の開始から15分と元run作成から80分の早い方までで、実行中のI/Oをこの期限で強制中断はしない。
+
+日本株のモデル統合は米国側の完了を待たない。評価時点までに確認できた新しい適格な米国テクニカル入力を `Runs` に採用し、なければ有効な前回分を保持する（採用・維持・なしは `published` / `retained` / `absent`）。`us-market` の成功は任意の `split_technical` の成功を要求しない。テクニカルは `split_technical` と `Runs` の採用結果を別々に読み、提案・Web公開の証拠にはしない。日足の用途は[価格basis](../docs/reference/model-observations.md#daily-price-bases)。
 
 <a id="fixed-release-read"></a>
 ## 固定releaseを読む
@@ -101,18 +118,12 @@ uv run baibai-jobs snapshots hydrate \
 
 ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済みParquetの `baibai.source_kind` に保存した `legacy_sqlite_import` は、既存objectのSHA・key・固定releaseの読取を変えないためそのまま使う。物理タグの変更は既存releaseの読取を含む別の契約移行とし、通常publishで既存objectを書き換えない。
 
-### 米国株の日次入力
-
-同じ[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の `us-market` ジョブが、22:43 JSTの定期実行で米国株のL1を準備する。PaperのNY立会暦で短縮・休場も区別し、元runの開始枠で引け済みの立会について、引け前に取得済みの同日Alpaca銘柄マスターだけからSIP日足を保存する。確定済みの立会は取り直さず、受領・欠測・未確認の件数を分ける。その後、NY当日が立会日でまだ引け前なら同じ銘柄マスターファイルのUS区画のみ更新する。初回に前立会のマスターがない場合は、当日分を準備して次の立会取得から始める。今日のマスターで以前の立会を埋めない。同じ引け前のマスターが現行に残る間だけ再試行で未確認分を補える。更新後は、その立会の保存済み行や未確認件数をそのまま残す。
-
-手動は既存の日次に `-f us_market=true` を付けた場合だけ米国ジョブも動く。 `asof` は引き続き日本株用で、米国株だけの日付指定には使わない。米国株の失敗があっても、日本株ジョブは通常どおり独立して実行・通知する。全体runが失敗でも日本株の結果は `daily`、米国株は `us-market` を確認し、全体を重複起動しない。SIP保存は米国株のL2・提案・Web更新ではない。
-
 <a id="production-proposal-acceptance"></a>
 ## 本番データで新規の売買提案を受け入れる
 
 [日次](#daily)は材料を作り、[表示生成](#web-serving)は既存提案を表示する。どちらの成功も新規提案の受入ではない。正規の入口は [Investment Judgment](../.agents/skills/investment-judgment/SKILL.md)。既存コマンドを本番入力が揃う認可済み作業環境で実行する。入力が揃っていればDBの再取得や別環境への転送は不要。
 
-手動日次に `-f jp_input_probe_ticker=7203`（例）を加えると、同じrunnerでその日次が生成したGeneration・Selectionの1銘柄と、その期待価格日の未調整終値を確認する。追加入力DB・再転送は不要。dispatch入力は秘密ではないため公開テスト銘柄だけを指定する。通常の日次と独立した結果はActionsのJob summaryで確認する。これだけでは調査・正式提案・本番公開を証明しない。
+手動日次に `-f jp_input_probe_ticker=7203`（例）を加えると、Machine公開後に同じrunnerでそのGeneration・Selectionの1銘柄と期待価格日の未調整終値を診断する。公開テスト銘柄だけを指定し、結果はActionsのJob summaryで確認する。補助診断の失敗だけで `daily` は失敗に変わらない。ここでは新規提案を作成・保存・公開しない。
 
 1. 検証CLIのcommitと日次runのcommitを別々に記録し、日次の同一run/attempt、[現行ポインタ](#machine-publication)のETag・Lake release ID・manifest SHA・Machine UUIDとMarket/Runsの各SHAを固定する。同じポインタに合うMarketのorigin、RunsのGenerationとSelectionを確認する。現行が進んで元の組を取得できない場合は、元runの再現とはみなさない。Appは別正本なので、[取得元・取得版・時刻を固定した作業copy](#application-db-を反映する)を使う。保存先は隔離Appのみ。必要な入力を同じ出所で読めない場合は、別日や最新のデータで補わず、そこで止める。
 2. 隔離Appを指定して `operation --db <APP_DB> --format json show --status active` を先に確認する。同じ案件は[保存したOperation IDで再開](../.agents/skills/investment-judgment/SKILL.md#完了と再開)し、別案件なら新規の `prepare` は止める。受入のためだけに別案件を閉じず、本番Appも変更しない。
@@ -194,7 +205,7 @@ with_publication_lease() (
 
 日次の通常writerはMarket・ポインタを単一PUTし、上限超のRunsのみ固有キーへmultipartする。条件付き完成と応答不明時の停止、未完partの期限、実転送・独立読戻しは別のmultipart受入。模擬S3や縮小fixtureを実R2の証拠にはしない。
 
-単一ポインタへの一回限りの移行は[完了済み](https://github.com/koumatsumoto/baibai-loop/pull/2963#issuecomment-7183844510)。旧版のwriterや移行手順を日次復旧に使わない。
+旧版のwriterや移行手順を現行の日次復旧に使わない。
 
 ### 保持copyから欠落Generationを戻す
 
@@ -258,7 +269,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?GH_ACTIONS_TOKENを設定してください}" \
 
 [`publish.sh`](scripts/publish.sh)は、台帳事前確認 → 取得ETagとR2の比較 → Appのスナップショット作成・指定ID確認 → 取得ETagで条件付きPUT → PUT応答のETagを記録 → Web生成依頼の順。ID確認はアップロードするDBに指定した提案があることだけを確かめる。他の行が変わっていないことや、IDが新規・最新であることまでは判定しない。DBとETagは、取得時と同じ作業領域・R2アカウント・バケットで使う。ETag自体はアカウントやバケットを照合しないため、別環境の取得物や版を持ち込まない。未確認世代を現HEADから補わない。通常のApp反映ではR2に日付別バックアップは作らない。
 
-成功は正本から対象Proposal/評価等のIDで読戻す。競合したら未公開差分を保ち、fresh正本へ正規serviceで再適用する。非0・応答不明では元世代と対象IDを確認し、盲再送しない。PUT済みで表示runがない時だけ`cloud-materialize`を再依頼する。旧schemaや未公開の事実のあるDBは原copyを保ち、正本へ丸ごと戻さない。
+正本から対象Proposal等のIDで読戻す。競合時は未公開差分を保ち、最新の正本に正規serviceで再適用する。非0・応答不明でAppを再送せず、取得時の版と正本の対象IDを照合する。PUTだけが済んで表示runがなければ[表示生成だけを起動](#web-serving)する。旧schemaや未公開情報のあるDBは原copyを保ち、正本へ丸ごと戻さない。
 
 <a id="inspect-local-application-db"></a>
 ### ローカルの application DB を確認する
@@ -276,50 +287,23 @@ schemaが合わない・台帳を読めない場合に初期化や変換はし�
 <a id="sources"></a>
 ## source取得と再開
 
-取得はproviderごとに独立し、共通日次で全sourceを待ち合わせない。運用上違うのは **次にどの正本を見るか** である。時刻は起動枠で、完了時刻ではない。
+取得はproviderごとに独立し、共通日次から待ち合わせない。時刻はJSTの起動枠で、完了時刻ではない。
 
-| 取得の入口 | 日次・判断への受け渡し |
+| 取得の入口 | 起動枠・受け渡し |
 | --- | --- |
-| [市場取得](../.github/workflows/cloud-market-sources.yml) | [J-Quants](#jquants-native-operations)と[EDINET](#edinet-list-native-l1)はsource固有のnative L1を先に確定。JPXは[原本packet](#jpx-pdf)をstageし、統合で投影する。 |
-| [経済取得](../.github/workflows/cloud-economic-sources-current.yml) | group別に部分受領をstageし、共通日次の先頭で[経済正本を別途公開](#経済単独公開と失敗再開)する。 |
-| [記事の必要時調査と停止時の取扱い](#article-acquisition) | 新規の定期・手動一括取得は行わない。日次の新規統合も行わず、固定済みの出典は別経路で読む。 |
-| [数値の外部評価](../.github/workflows/cloud-external-assessment.yml) | 固定planで確認済みの集合（ready）を通常統合で採用する。 |
+| [市場取得](../.github/workflows/cloud-market-sources.yml) | 16:43 市場・一覧、17:43 EDINET指標、18:13 財務（J-Quants財務は平日のみ）。[J-Quants](#jquants-native-operations)と[EDINET](#edinet-list-native-l1)はsource固有L1を確定し、[JPX原本packet](#jpx-pdf)は統合で投影する。 |
+| [経済取得](../.github/workflows/cloud-economic-sources-current.yml) | 毎日16:43。group別に部分受領をstageし、共通日次の先頭で[経済正本を別途公開](#経済単独公開と失敗再開)する。 |
+| [数値の外部評価](../.github/workflows/cloud-external-assessment.yml) | 19:13、23:13、翌07:13を同じサイクルとし、固定planで確認済みの集合（ready）を通常統合で採用する。 |
+| [記事](#article-acquisition) | 必要時の調査だけ。新規の定期・手動一括取得や日次統合はなく、固定済みの出典は別経路で読む。 |
 
 取得時には全market/applicationをhydrateしない。同source/groupのqueueと共有quotaを守り、L2不足だけで再GETしない。[経済のsource input](#経済単独公開と失敗再開)は経済統合から発行し、元bindingで再開する。計画材料が欠けたときは空seedや全DB取得で代用しない。形式変更時は対応readerを先行させ、非対応writerをdrainする。
 
 破損handoffは当該sourceの失敗として他を進める。経済等の正本やR2全体の障害では止まる。`needs_explicit_recovery`は元ID/hash/時計/markerを保った限定回復とし、正常nullや遅着を一律全期間取得で埋めない。
 
 <a id="rakuten-us-universe-intake"></a>
-### 楽天証券の米国普通株の取込確認
+### 旧楽天CSVの限定照合
 
-[楽天証券のPCウェブ](https://www.rakuten-sec.co.jp/web/us/stock/lineup/)の許可済み画面で、**米国株の現物、普通株、取引可能銘柄のみ**を確認する。銘柄・価格・指数・業種などの追加フィルターは使わない。[CSV出力がある画面](https://www.rakuten-sec.co.jp/web/us/pdf/us_margin_guidebook.pdf)でも、信用取引や情報閲覧用の検索結果で代用しない。実際に選べた市場・画面の総件数・市場別件数と、全ページまたはCSV全体の行数を突き合わせる。1ページ分・上限付き出力・不明な市場は完全とみなさない。ETF・ADRは別の商品一覧とし、この普通株の入力に含めない。保有・口座情報・価格も不要。
-
-受領した一覧を私有のUTF-8 CSV `ticker,exchange` にする。[売付のみの一覧](https://www.rakuten-sec.co.jp/web/us/stock/lineup/sell.html)と別に掲示される買付停止案内の有効分を確認し、独立した `ticker,exchange,restriction`（`sell_only` または `buy_suspended`）を作る。制限は一覧にない銘柄も含める。同じ銘柄・市場の重複は元資料で解消し、合計は照合済みの一意な制限件数。全制限を確認し実際に0件なら、ヘッダーだけと `--restrictions-count 0` を渡す。未取得は0としない。市場名は `NASDAQ`、`NYSE`、`NYSE American`、`NYSE Arca`、`Cboe` にそろえる。楽天の制限一覧にある `AMEX` と `CBOE` はそれぞれ `NYSE American` と `Cboe` として照合する。NYSEのA/B株の区切りは既存の照合に任せ、それ以外の記号を推測で変えない。
-
-対象の立会日と一覧・制限の有効範囲を確かめ、別々の実受領時刻を時差付きで記録する。一覧の総数・市場別件数には、整形後のCSVから数え直した値ではなく、同じ範囲で楽天側に表示された件数を使う。確認できなかった市場に0を入れない。対象5市場すべての件数を確認し、CSVと合わない場合は買付対象を作らない。
-
-```bash
-uv run --offline baibai-jobs rakuten-universe-check \
-  --session "$NY_SESSION" \
-  --catalog "$PRIVATE/catalog.csv" --catalog-count "$BROKER_TOTAL" \
-  --catalog-received-at "$CATALOG_RECEIVED_AT" \
-  --venue-count "NASDAQ=$NASDAQ_TOTAL" --venue-count "NYSE=$NYSE_TOTAL" \
-  --venue-count "NYSE American=$AMERICAN_TOTAL" --venue-count "NYSE Arca=$ARCA_TOTAL" \
-  --venue-count "Cboe=$CBOE_TOTAL" \
-  --restrictions "$PRIVATE/restrictions.csv" --restrictions-count "$RESTRICTIONS_TOTAL" \
-  --restrictions-received-at "$RESTRICTIONS_RECEIVED_AT"
-```
-
-[楽天証券の現物の取扱市場](https://www.rakuten-sec.co.jp/web/us/stock/rule/ground_rules.html)は5市場。出力の `catalog_count: null` は市場未確認、0は確認済み0件。未対応市場は `listing_supported: false` とし、候補に数えない。終了0は5市場の入力件数が合い、制限を除いた取込対象があることだけ。終了1は入力は読めたが取込対象が不足、2は件数・日時・CSV不整合や読取失敗。照合結果は指定日だけに有効で、過去日の通過は最新の取込根拠にならない。全市場取得・上場との結合・Alpaca取込・注文可否を証明しない。通常は集計だけを出す。
-
-同じNY立会日の検証済みのNasdaq Trader原本2ファイル（`nasdaqlisted.txt`、`otherlisted.txt`）があれば、上のコマンドへ次を追加し、1回の取得に使う私有のマスターを組み立てられる。両ファイルは対象立会を覆う全件であることを取得側で確認し、別々の実受領時刻を渡す。ヘッダーと作成日だけでは全件性を証明しない。[Nasdaq Traderの定義](https://www.nasdaqtrader.com/Trader.aspx?id=SymbolDirDefs) に従い、Cboeは主上場コードZのBZX、NYSE AmericanとNYSE Arcaは別の上場市場として、CQSの銘柄表記と照合する。ETFフラグの不在は普通株の証明ではない。
-
-```text
---listing-directory "$PRIVATE/nasdaq" --output-master "$PRIVATE/current.json"
---nasdaqlisted-received-at "$NASDAQ_RECEIVED_AT" --otherlisted-received-at "$OTHERLISTED_RECEIVED_AT"
-```
-
-NY日付が変わる前に実行し、出力先は未作成の私有ファイルとする。既に固定した前回のマスターがある場合だけ `--previous-master` で指定し、継続が確認できる銘柄のIDとJP区画を残す。初回のIDに当日より前の価格を結び付けない。SIPの取得計画に渡す楽天普通株数は `listing_sip_targets`。Alpacaの銘柄同一性、受領できた価格、全銘柄カバレッジの証明ではない。照合で0件ならファイルを作らない。ネット接続・DB/R2更新は行わず、[無調整SIPの取得](../docs/reference/us-research-mvp.md#現行対象の日足を作業用に取得する)に同じファイルを渡す。
+現行の米国株対象は[Alpaca Assets](#米国株の日次入力)。楽天の全件調査やNasdaqの上場CSVとの照合は日次の条件ではない。既存の私有入力を明示的に照合する場合だけ [照合CLIの入力契約](src/baibai_jobs/acquisition/rakuten_universe_check.py)を参照する。照合結果を現行銘柄の採用・注文可否の根拠にしない。
 
 <a id="economic-acquisition"></a>
 ### 経済原本
@@ -385,9 +369,7 @@ validateはL2算式/L3履歴の証明でない。原本更新時だけ経済push
 
 TSRデータインサイト・日銀新着の定期収集と、その他の媒体を含む手動一括取得は終了した。[必要時の企業調査](../docs/reference/stock-assessment.md#recent-news-research)で発表元の一覧から原文を読み、判断に使った出典を残す。[経済原本](#economic-acquisition)（日銀の経済数値を含む）と[数値の外部評価](#external-assessment-acquisition)は同じ入口で継続する。
 
-日次は圧縮済みの現行Marketから始め、旧releaseの記事本文・観測・抽出・投影を復元も再発行もしない。[旧記事workflow](../.github/workflows/cloud-article-sources-current.yml)は無効のままにし、旧runを再実行しない。この日次は記事の旧版を移行・削除するジョブではない。
-
-最新提案の表示はAppの保存済み本文と根拠から行い、旧Lake releaseを読まない。旧提案を再表示・再調査するための物理データは保持の対象にしない。記事を含まない新しい現行が確認できた後、現行処理や未完の受領に不要な旧記事オブジェクトを退役させる。過去記事の原本照合や、旧releaseの全量hydrateは保証しない。
+日次は現行Marketから始め、旧releaseの記事本文・観測・抽出・投影を復元・再発行しない。旧記事workflowを動かさず、日次は記事の移行・削除に使わない。提案の表示はAppの保存済み本文と根拠から行い、旧Lakeを読まない。過去記事を含む旧releaseの全量再現は保証しない。
 
 公表済み提案は保存した根拠で読み、Lakeに記録した出典は指定の固定releaseで同じID・hashを照合する。stageだけが分かる場合は、元のstage ID・manifest SHA・receipt ID・receipt SHAを指定し、原本を私有ディレクトリにコピーする。304の原本は同じ内容の別受領ではなく、その304が指定する元200。
 
@@ -397,12 +379,6 @@ uv run baibai-jobs article-evidence --source <SOURCE> --stage-id <STAGE_ID> --ma
 ```
 
 固定stageの読取は、Lakeへの所属や抽出成功の証明ではない。原本が照合できない場合は出典を未確認とし、現在のWeb本文で置き換えない。
-
-### 先行切替の旧writerフェンス (#2913 / #2829)
-
-日次・経済取得の前に、[旧writer確認](../.github/workflows/cloud-writer-retirement.yml)が停止した記事・経済・日次workflowの明示無効とrunの終端を確かめる。対象のID・パスと例外のrun・SHAは[診断実装](../tools/diagnostics/check_article_cutoff.py)が持ち、workflowは `--report-v2-condition` で判定する。この確認だけでは現在の記事取得停止や入力の充足を証明しない。
-
-未終了runの例外は、既知の旧日次が同じqueued状態でjobが0件と確認でき、現行writerがv2 leaseを検証した場合だけ。それ以外の未終了runや例外の状態変化、一覧不明なら止める。例外が残る間はv2の記録を削除・旧版化しない。
 
 ### JPX PDF
 
@@ -653,7 +629,9 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 <a id="web-serving"></a>
 ## 保有・運用Webの表示更新
 
-[表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つある。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有銘柄マスターを渡す。表示だけの更新は `gh workflow run cloud-materialize.yml --ref main`。lease内でAppと現行Marketを取得し、日足・立会暦だけを展開してから銘柄マスターを一度固定する。Runsは取得しない。Marketの取得・展開が失敗したら未検証の時価を使わず、Appに保存された取引・成績・提案を表示する。銘柄マスターだけが読めない場合は確認済みの時価を残し、銘柄名の代わりにコードを表示する。旧入力に戻さず、取得・固定の失敗はrunに残す。
+[表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つ。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有銘柄マスターを渡す。表示だけの更新は `gh workflow run cloud-materialize.yml --ref main`。lease内でApp、現行Marketの日足・立会暦、銘柄マスターを取得する。Runsは読まない。Marketを確認できなければAppだけを使い、マスターだけが読めなければ確認済みの価格と銘柄コードを使う。失敗はrunに残し、旧入力で埋めない。
+
+表示だけを更新するrunは生成後、アップロード前に実行SHAと現在の `main` を比較する。異なればその表示は公開せず、最新 `main` から表示だけを再生成する。すでに成功したAppのPUTはやり直さない。
 
 ```bash
 uv run python -m baibai_web.materialize --output-dir /tmp/baibai-serving \
@@ -671,7 +649,7 @@ uv run python -m tools.diagnostics.check_served_proposal \
 
 診断は訂正を反映した正式latestの本文、履歴の形式・発行索引・生成時刻、Caseの対象/結果/Selectionを照合する。正式latest以外は、選択した過去レポートの本文や後日の人間報告がAppと一致するかまでは確認しない。`--proposal-id`で正式latestのIDを指定できる。`--require-completed`はCase完了参照まで同じ提案であることを求める場合だけ使う（後日の訂正で異なり得る）。終了0は配備・実画面・新規提案発行や売買の証明ではない。
 
-[Web workflow](../.github/workflows/web.yml)は `main` へのpushでWeb入力が変わった場合だけ、Webの検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、データ形式の切替中に一時的に表示が崩れることは許容する。配備を待たせたり、旧形式に対応する実装を残したりしない。
+[Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。配備を待たせたり旧形式の互換実装を残したりしない。
 
 ```bash
 gh run list --workflow web.yml --branch main --event push --commit <TARGET_SHA> --limit 5

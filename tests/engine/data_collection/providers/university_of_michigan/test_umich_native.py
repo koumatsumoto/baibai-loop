@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from contextlib import closing
 from datetime import date
 from unittest import TestCase
@@ -99,6 +100,21 @@ class NativeParserTests(TestCase):
             observations[date(2026, 6, 1)],
             [{"Month": "June", "YYYY": "2026", "ICS_ALL": ""}],
         )
+
+    def test_parse_umich_table_rejects_a_truncated_quoted_field(self) -> None:
+        start, end = date(2026, 5, 1), date(2026, 6, 1)
+        text = (
+            "Month,YYYY,ICS_ALL,unused\r\n"
+            'May,2026,50,"one\r\ntwo ""quoted"""\r\n'
+            "June,2026,51,other\r\n"
+        )
+        observations = parse_umich_table(text, start=start, end=end)
+        self.assertEqual(observations[start][0]["unused"], 'one\r\ntwo "quoted"')
+        self.assertEqual(observations[end][0]["ICS_ALL"], "51")
+
+        malformed = text.replace('"""\r\n', '""\r\n')
+        with self.assertRaises(csv.Error):
+            parse_umich_table(malformed, start=start, end=end)
 
     def test_parse_umich_table_rejects_a_row_that_is_not_a_month_of_a_year(self) -> None:
         text = "Month,YYYY,ICS_ALL\nQ2,2026,49.5\n"

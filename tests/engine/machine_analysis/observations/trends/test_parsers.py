@@ -70,6 +70,21 @@ def test_tsr_second_sentence_family_and_precision_are_not_article_id_specific():
     assert claims["revenue_concentration_employees"].quantity.value == Decimal("82.3")
 
 
+@pytest.mark.parametrize(
+    ("text", "percentage", "independent"),
+    [
+        (PHARMA, "42.7％", {"revenue", "profitable_company_share"}),
+        (INFORMATION, "82.3％", {"revenue", "net_income"}),
+    ],
+)
+def test_tsr_bad_concentration_keeps_independent_values(text, percentage, independent):
+    damaged = text.replace(percentage, "42.7.1％")
+    assert damaged != text
+    result = extract_tsr_performance(document(damaged), created_at=NOW)
+    assert result.status == "extracted"
+    assert {claim.predicate for claim in result.claims} == independent
+
+
 def test_tsr_pharmaceutical_survey_preserves_explicit_population_exclusion():
     text = "医薬品・医療用品卸売業の調査は医療機器を除く。" + PHARMA
     projected = document(text, article_id="another-pharmaceutical-survey")

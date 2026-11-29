@@ -63,13 +63,15 @@ def test_option_reader_reuses_day_calculation_and_replaces_changed_native_vintag
     definitions = load_definitions()
     first = datetime(2026, 7, 30, tzinfo=UTC)
     corrected = datetime(2026, 7, 31, tzinfo=UTC)
+    records = _chain_records()
+    records.append({**records[0], "IV": 10**309})
     with closing(initialize_database(path)) as writer, writer:
         store_snapshot(
             writer,
             source_id="jquants-options-n225",
             observed_at=ASOF,
             fetched_at=first,
-            records=_chain_records(),
+            records=records,
         )
     before = path.read_bytes()
     calculate = options.option_iv_readings

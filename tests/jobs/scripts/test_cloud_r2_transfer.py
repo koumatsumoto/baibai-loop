@@ -134,7 +134,7 @@ def _push_app(tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], list[st
         '"etag-stable"\n', encoding="utf-8"
     )
     completed = subprocess.run(
-        [TRANSFER_SCRIPT, "push-app"],
+        [TRANSFER_SCRIPT, "push-app", "--expect-bucket", "baibai-stores"],
         cwd=REPO_ROOT,
         env=env,
         check=False,
@@ -161,7 +161,7 @@ def test_application_push_refuses_unknown_or_changed_generation(
     if failure == "put-race":
         env["AWS_FAKE_REJECT_CONDITIONAL_PUT"] = "1"
     result = subprocess.run(
-        [TRANSFER_SCRIPT, "push-app"],
+        [TRANSFER_SCRIPT, "push-app", "--expect-bucket", "baibai-stores"],
         cwd=REPO_ROOT,
         env=env,
         check=False,
@@ -201,7 +201,7 @@ def test_application_can_publish_again_using_its_put_response(tmp_path: Path) ->
     generation.write_text('"etag-stable"\n')
     for expected in ('"etag-put-1"', '"etag-put-2"'):
         result = subprocess.run(
-            [TRANSFER_SCRIPT, "push-app"],
+            [TRANSFER_SCRIPT, "push-app", "--expect-bucket", "baibai-stores"],
             cwd=REPO_ROOT,
             env=env,
             check=False,
@@ -225,7 +225,7 @@ def test_application_put_without_usable_etag_removes_stale_marker(tmp_path: Path
     generation = Path(env["R2_GENERATION_DIR"]) / "baibai.sqlite.etag"
     generation.write_text('"etag-stable"\n')
     result = subprocess.run(
-        [TRANSFER_SCRIPT, "push-app"],
+        [TRANSFER_SCRIPT, "push-app", "--expect-bucket", "baibai-stores"],
         cwd=REPO_ROOT,
         env=env,
         check=False,
@@ -427,6 +427,7 @@ def test_indicator_push_uploads_nothing_when_the_merge_refuses(tmp_path: Path) -
         ("pull-machine", "extra"),
         ("pull-portfolio-market", "extra"),
         ("pull-indicators", "extra"),
+        ("push-app",),
         ("push-app", "extra"),
         ("pull-market",),
         ("pull-runs",),
@@ -562,7 +563,7 @@ def test_application_push_does_not_require_the_common_lease(tmp_path):
     env.pop("PUBLICATION_LEASE_HANDLE")
     (Path(env["R2_GENERATION_DIR"]) / "baibai.sqlite.etag").write_text('"etag-stable"\n')
     result = subprocess.run(
-        [root / "jobs/scripts/r2_transfer.sh", "push-app"],
+        [root / "jobs/scripts/r2_transfer.sh", "push-app", "--expect-bucket", "baibai-stores"],
         env=env,
         cwd=root,
         capture_output=True,
