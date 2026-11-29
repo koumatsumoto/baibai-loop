@@ -17,7 +17,7 @@ from baibai_jobs.integration.us_sec_prepared import (
     CURRENT_PREPARED_US_FINANCIAL_KEY,
     PreparedUSFinancialPin,
     prepare_us_financial,
-    read_prepared_us_financial,
+    read_prepared_us_pair,
     save_prepared_us_financial,
 )
 from baibai_jobs.integration.us_split_wire import decode_wire
@@ -30,7 +30,9 @@ def prepared(capture):
     store = _Store()
     assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
     split = store.values[us_split_current.SPLIT_CURRENT_KEY].body
-    pin = PreparedUSFinancialPin.from_split(decode_wire(split), sha256=sha256(split).hexdigest())
+    pin = PreparedUSFinancialPin.from_split(
+        decode_wire(split), sha256=sha256(split).hexdigest(), body=split
+    )
     evaluated = source.cutoff_at + timedelta(seconds=20)
     clock = evaluated + timedelta(seconds=7)
     finance = _saved_finance(pin.target, evaluated, available_at=evaluated - timedelta(seconds=4))
@@ -49,25 +51,28 @@ def test_one_checked_financial_read_preserves_actual_us_evaluation_clock(prepare
     )
     assert result is not None
     assert result.financial == finance
-    assert store.get_keys == [us_split_current.SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY]
+    assert store.get_keys == [CURRENT_PREPARED_US_FINANCIAL_KEY]
     assert store.head_keys == []
     assert result.financial.sec.cutoff < freeze
-    assert read_prepared_us_financial(store, pin, cutoff=prepared_at) == finance
-    assert read_prepared_us_financial(store, pin, cutoff=finance.sec.cutoff) is None
+    assert read_prepared_us_pair(store, cutoff=prepared_at)[1:] == (pin.split_sha256, finance)
+    assert read_prepared_us_pair(store, cutoff=finance.sec.cutoff) is None
 
 
 @pytest.mark.parametrize("field", ["split_sha256", "raw_day_sha256", "raw_scope_sha256"])
 def test_different_price_or_scope_is_not_another_way_to_find_current_finance(prepared, field):
     store, pin, finance, stamp = prepared
     artifact = prepare_us_financial(pin, finance, prepared_at=stamp)
-    assert save_prepared_us_financial(store, artifact, before_write=lambda: True) == "updated"
-    assert (
-        read_prepared_us_financial(store, replace(pin, **{field: "9" * 64}), cutoff=stamp) is None
+    altered = artifact.packet.model_copy(update={field: "9" * 64})
+    doc = zstd.compress(altered.model_dump_json().encode())
+    store.store_object(
+        CURRENT_PREPARED_US_FINANCIAL_KEY, len(doc).to_bytes(4, "big") + doc + pin.body
     )
+    assert read_prepared_us_pair(store, cutoff=stamp) is None
 
 
-def test_newer_split_with_no_exact_preparation_retains_the_unchanged_us_financial_pair(
-    capture, prepared, tmp_path
+@pytest.mark.parametrize("lost", ["missing", "corrupt"])
+def test_missing_prepared_pair_retains_prior_finance_without_blocking_initial_technical(
+    capture, prepared, tmp_path, lost
 ):
     _, raw, src, _, _ = capture
     store, pin, finance, stamp = prepared
@@ -88,6 +93,10 @@ def test_newer_split_with_no_exact_preparation_retains_the_unchanged_us_financia
     )
     newer = replace(src, cutoff_at=src.cutoff_at + timedelta(seconds=1))
     assert us_split_current.save_current_us_split(store, newer, raw_day=raw) == "updated"
+    if lost == "missing":
+        store.values.pop(CURRENT_PREPARED_US_FINANCIAL_KEY)
+    else:
+        store.store_object(CURRENT_PREPARED_US_FINANCIAL_KEY, b"damaged")
     # A new/technical-only install keeps the independent baseline behavior.
     initial = us_split_current.read_current_us_technical(
         store, cutoff=stamp, use_prepared_financial=True
@@ -173,7 +182,7 @@ def test_save_is_cas_newer_only_and_a_failed_prepare_does_not_replace_valid_inpu
     assert save_prepared_us_financial(store, first, before_write=lambda: True) == "conflict"
     assert save_prepared_us_financial(store, first, before_write=lambda: True) == "older"
     assert save_prepared_us_financial(store, later, before_write=lambda: False) == "cutoff"
-    assert read_prepared_us_financial(store, pin, cutoff=next_stamp) == next_finance
+    assert read_prepared_us_pair(store, cutoff=next_stamp)[1:] == (pin.split_sha256, next_finance)
     assert store.put_keys.count(CURRENT_PREPARED_US_FINANCIAL_KEY) == 2  # One rejected CAS.
     assert set(store.values) == {
         us_split_current.SPLIT_CURRENT_KEY,
@@ -183,8 +192,12 @@ def test_save_is_cas_newer_only_and_a_failed_prepare_does_not_replace_valid_inpu
 
 def test_late_replay_of_older_split_cannot_replace_newer_same_day_packet(prepared):
     store, pin, finance, stamp = prepared
-    newer = replace(
-        pin, split_sha256="5" * 64, split_cutoff=pin.split_cutoff + timedelta(seconds=1)
+    newer_data = decode_wire(pin.body).model_copy(
+        update={"cutoff": pin.split_cutoff + timedelta(seconds=1)}
+    )
+    body = zstd.compress(newer_data.model_dump_json().encode())
+    newer = PreparedUSFinancialPin.from_split(
+        newer_data, sha256=sha256(body).hexdigest(), body=body
     )
     good = prepare_us_financial(newer, finance, prepared_at=stamp)
     assert save_prepared_us_financial(store, good, before_write=lambda: True) == "updated"
@@ -195,7 +208,7 @@ def test_late_replay_of_older_split_cannot_replace_newer_same_day_packet(prepare
         prepared_at=late,
     )
     assert save_prepared_us_financial(store, stale, before_write=lambda: True) == "older"
-    assert read_prepared_us_financial(store, newer, cutoff=late) == finance
+    assert read_prepared_us_pair(store, cutoff=late)[1:] == (newer.split_sha256, finance)
 
 
 def test_corrupt_multiple_or_oversize_frames_are_unavailable_but_r2_stop_escapes(
@@ -206,14 +219,14 @@ def test_corrupt_multiple_or_oversize_frames_are_unavailable_but_r2_stop_escapes
     key = CURRENT_PREPARED_US_FINANCIAL_KEY
     good = us_sec_prepared._encode(artifact)
     store.store_object(key, good + zstd.compress(b"{}"))
-    assert read_prepared_us_financial(store, pin, cutoff=stamp) is None
+    assert read_prepared_us_pair(store, cutoff=stamp) is None
     store.store_object(key, good)
     monkeypatch.setattr(us_sec_prepared, "EXPANDED_LIMIT", 32)
-    assert read_prepared_us_financial(store, pin, cutoff=stamp) is None
+    assert read_prepared_us_pair(store, cutoff=stamp) is None
 
     def stopped(*_, **__):
         raise R2OperationStopped("configured stop")
 
     monkeypatch.setattr(store, "get_checked_object", stopped)
     with pytest.raises(R2OperationStopped, match="configured stop"):
-        read_prepared_us_financial(store, pin, cutoff=stamp)
+        read_prepared_us_pair(store, cutoff=stamp)

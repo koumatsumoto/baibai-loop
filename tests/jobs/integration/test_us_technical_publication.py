@@ -518,18 +518,20 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
 
     original = read_current_us_split_wire(store)
     assert original is not None
-    split, split_sha = original
+    split, split_sha, split_body = original
     fin_cutoff = split.cutoff + timedelta(seconds=15)
     if prepared_financial:
-        pin = PreparedUSFinancialPin.from_split(split, sha256=split_sha)
+        pin = PreparedUSFinancialPin.from_split(split, sha256=split_sha, body=split_body)
         finance = _saved_finance(pin.target, fin_cutoff, symbol="AAPL", venue="Nasdaq")
         packet = prepare_us_financial(pin, finance, prepared_at=fin_cutoff + timedelta(seconds=5))
         assert save_prepared_us_financial(store, packet, before_write=lambda: True) == "updated"
 
     store.get_keys.clear()
     assert job.main(args) == 0
-    assert us_reads == [SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY]
-    assert store.get_keys.count(SPLIT_CURRENT_KEY) == 1
+    expected_us_reads = [CURRENT_PREPARED_US_FINANCIAL_KEY]
+    if not prepared_financial:
+        expected_us_reads.append(SPLIT_CURRENT_KEY)
+    assert us_reads == expected_us_reads
     assert json.loads(notice.read_text())["us_technical_publication"] == "published"
     result = read_publication(path=kwargs["runs"], market="US")
     assert result is not None
@@ -593,7 +595,7 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         )
         us_reads.clear()
         assert job.main(args) == 0
-        assert us_reads == [SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY]
+        assert us_reads == expected_us_reads
         assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
         assert _us_wire(kwargs["runs"]) == retained
         if prepared_financial:
@@ -603,15 +605,17 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
             fix_base("new-release", "a" * 64)
             us_reads.clear()
             assert job.main(args) == 0
-            assert us_reads == [SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY]
+            assert us_reads == expected_us_reads
             assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
             assert _us_wire(kwargs["runs"]) == retained
             assert read_publication(path=kwargs["runs"]) == jp
     store.values.pop(SPLIT_CURRENT_KEY)
+    if prepared_financial:
+        store.values.pop(CURRENT_PREPARED_US_FINANCIAL_KEY)
     fix_base("new-release", "a" * 64)
     us_reads.clear()
     assert job.main(args) == 0
-    assert us_reads == [SPLIT_CURRENT_KEY]
+    assert us_reads == expected_us_reads
     assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
     assert _us_wire(kwargs["runs"]) == retained
     assert read_publication(path=kwargs["runs"], market="US") == result

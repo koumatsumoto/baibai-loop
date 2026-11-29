@@ -371,7 +371,7 @@ def _read_sec_split_pin(
         return "budget_exhausted"
     if found is None:
         return "split_unavailable"
-    split, digest = found
+    split, digest, body = found
     day = raw.day
     if (
         split.raw_sha256 != raw.sha256
@@ -381,7 +381,7 @@ def _read_sec_split_pin(
         or not day.closed_at <= split.cutoff <= cutoff
     ):
         return "split_mismatch"
-    pin = PreparedUSFinancialPin.from_split(split, sha256=digest)
+    pin = PreparedUSFinancialPin.from_split(split, sha256=digest, body=body)
     if not _matches_preclose_master(pin.target.listing, day.session, day.closed_at):
         return "split_mismatch"
     return pin
