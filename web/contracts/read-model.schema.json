@@ -883,6 +883,16 @@
       "title": "PortfolioOutcomeView",
       "type": "object"
     },
+    "PrimaryUSVenue": {
+      "enum": [
+        "XNAS",
+        "XNYS",
+        "XASE",
+        "ARCX",
+        "BATS"
+      ],
+      "type": "string"
+    },
     "ProposalCorrection": {
       "additionalProperties": false,
       "properties": {
@@ -4228,12 +4238,7 @@
           "type": "string"
         },
         "venue": {
-          "enum": [
-            "XNAS",
-            "XNYS"
-          ],
-          "title": "Venue",
-          "type": "string"
+          "$ref": "#/$defs/PrimaryUSVenue"
         },
         "share_class": {
           "title": "Share Class",

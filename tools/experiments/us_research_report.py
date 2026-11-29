@@ -271,7 +271,14 @@ def _proof(
     draft: ReportDraft, args: argparse.Namespace, *, bind_current: bool = False
 ) -> tuple[CloseProof | None, str | None]:
     if args.daily_close_proof is not None:
-        return _daily_close_proof(draft, args.daily_close_proof, bind_current=bind_current)
+        capture, pin = _daily_close_proof(
+            draft,
+            args.daily_close_proof,
+            bind_current=bind_current or draft.requires_daily_handoff,
+        )
+        if draft.requires_daily_handoff and pin is None:
+            raise ValueError("this US listing venue requires a committed daily handoff")
+        return capture, pin
     return _sip_proof(draft, args.sip_proof), None
 
 

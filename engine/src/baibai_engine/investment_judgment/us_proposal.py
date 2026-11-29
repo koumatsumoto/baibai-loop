@@ -38,7 +38,11 @@ from baibai_engine.data_collection.providers.alpaca_auctions import (
     SipAuctionReceipt,
     read_nasdaq_official_close,
 )
-from baibai_engine.data_collection.providers.alpaca_calendar import AlpacaCalendarReading
+from baibai_engine.data_collection.providers.alpaca_calendar import (
+    CALENDAR_URL,
+    AlpacaCalendarReading,
+)
+from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.investment_judgment.contracts import PerspectiveAssessment, PerspectiveModel
 from baibai_engine.investment_judgment.us_research_admission import (
     USResearchListingBasis,
@@ -55,7 +59,9 @@ from baibai_engine.primitives.numbers import finite_decimal
 from baibai_engine.storage.sqlite.application.write import connect_existing
 
 _ET = ZoneInfo("America/New_York")
-_EXCHANGE_HOST = {"XNAS": "nasdaq.com", "XNYS": "nyse.com"}
+# These are the only supported direct listing-exchange citations. Other MICs
+# use the verified Paper calendar and the same raw SIP source as the daily path.
+_EXCHANGE_HOST: dict[PrimaryUSVenue, str] = {"XNAS": "nasdaq.com", "XNYS": "nyse.com"}
 _TICKER_PATTERN = r"^[A-Z][A-Z0-9]*(?:\.[A-Z0-9]+)?$"
 _TICKER_MAX_LENGTH = 8
 
@@ -233,16 +239,20 @@ def _public_https(url: HttpUrl) -> bool:
     return url.scheme == "https" and url.username is None and url.password is None
 
 
-def _listing_https(url: HttpUrl, venue: str) -> bool:
-    host, listing_host = url.host or "", _EXCHANGE_HOST[venue]
-    return _public_https(url) and (host == listing_host or host.endswith("." + listing_host))
+def _listing_https(url: HttpUrl, venue: PrimaryUSVenue) -> bool:
+    host, listing_host = url.host or "", _EXCHANGE_HOST.get(venue)
+    return (
+        listing_host is not None
+        and _public_https(url)
+        and (host == listing_host or host.endswith("." + listing_host))
+    )
 
 
 class ReportDraft(_Record):
     kind: Literal["us_stock_analytical_report"]
     report_id: ReportId
     author_identity: Text
-    venue: Literal["XNAS", "XNYS"]
+    venue: PrimaryUSVenue
     ticker: Annotated[str, Field(pattern=_TICKER_PATTERN, max_length=_TICKER_MAX_LENGTH)]
     cik: Annotated[str, Field(min_length=10, max_length=10, pattern=r"^0*[1-9][0-9]*$")]
     share_class: Text
@@ -266,14 +276,23 @@ class ReportDraft(_Record):
     comparison: _Comparison | None
     unresolved: tuple[Text, ...]
 
+    @property
+    def requires_daily_handoff(self) -> bool:
+        return self.venue not in _EXCHANGE_HOST
+
     @model_validator(mode="after")
     def _evidence(self) -> Self:
         cutoff_et = _exchange_date(self.cutoff_at)
+        calendar_cited = (
+            str(self.calendar_source_url) == CALENDAR_URL
+            if self.requires_daily_handoff
+            else _listing_https(self.calendar_source_url, self.venue)
+        )
         if (
             self.prepared_at < self.cutoff_at
             or self.session_close_at > self.cutoff_at
             or _exchange_date(self.session_close_at) != self.expected_session_et
-            or not _listing_https(self.calendar_source_url, self.venue)
+            or not calendar_cited
             or (
                 self.listing_basis is not None
                 and not self.expected_session_et
@@ -296,6 +315,8 @@ class ReportDraft(_Record):
             raise ValueError("IEX window does not establish the expected session at cutoff")
         daily = self.daily_close
         close = self.official_close
+        if self.requires_daily_handoff and daily is None:
+            raise ValueError("this US listing venue requires the raw SIP daily close")
         if daily is not None and (
             close is not None
             or daily.symbol != self.ticker

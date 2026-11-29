@@ -50,7 +50,13 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 
 _NY = ZoneInfo("America/New_York")
-_EXCHANGE = {"XNAS": "NASDAQ", "XNYS": "NYSE"}
+_EXCHANGE = {
+    "XNAS": "NASDAQ",
+    "XNYS": "NYSE",
+    "XASE": "AMEX",
+    "ARCX": "ARCA",
+    "BATS": "BATS",
+}
 
 
 def write_sip_daily_price(
