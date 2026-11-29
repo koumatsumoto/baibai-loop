@@ -41,7 +41,7 @@ from baibai_jobs.integration.us_technical_input import (
 from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 
-def _financial_input(*, future=False, income=(30, 10)):
+def _financial_input(*, future=False, income=(30, 10), published_at=None):
     sample = sec_fixture._master()
     listing = replace(
         sample,
@@ -54,7 +54,15 @@ def _financial_input(*, future=False, income=(30, 10)):
         ),
     )
     cik = sec_fixture._CIK
-    filing = sec_fixture._filing()
+    filing = (
+        sec_fixture._filing()
+        if published_at is None
+        else sec_fixture._filing(
+            accepted=published_at - timedelta(minutes=1),
+            published=published_at,
+            received=sec_fixture._CUTOFF,
+        )
+    )
     data = loads(filing.capture.body)
     concepts = data["facts"]["us-gaap"]
     sales = concepts["Revenues"]["units"]["USD"]
@@ -96,7 +104,7 @@ def _financial_input(*, future=False, income=(30, 10)):
         reference="fixture:original-stock-class-balance-and-industry",
         available_at=sec_fixture._CUTOFF + timedelta(seconds=1)
         if future
-        else sec_fixture._RECEIVED,
+        else published_at or sec_fixture._RECEIVED,
         common_stock=True,
         operating_margin_applicable=True,
         equity=USQuarterEndEquity(cik, filing.filing.accession, filing.report_end, Decimal(500)),
@@ -389,3 +397,39 @@ def test_input_review_distinguishes_unpriced_recovery_from_a_known_negative(
     assert (row in _read(path, question="input_gap")["subjects"]) is (gap or not with_price)
     assert _read(path, question="operating_recovery")["candidates"] == []
     assert _read(path)["candidates"] == []
+
+
+@pytest.mark.parametrize("later", [False, True], ids=["preclose", "postclose"])
+def test_published_input_gap_compares_release_clock_against_the_actual_short_close(tmp_path, later):
+    published_at = sec_fixture._CLOSE + timedelta(minutes=10 if later else -10)
+    ready = _financial_input(published_at=published_at)
+    target = ready.technical.rows[0].target
+    instrument = target.instrument_id
+    operand = ready.financial.operands_by_instrument[instrument]
+    path = tmp_path / "positive-growth.sqlite"
+    assert _publish(path, _with_flat_price(ready, target)) == "published"
+    (growth,) = _read(path)["candidates"]
+    assert growth["instrument_id"] == instrument
+    assert growth["financial_screening"]["growth"]["state"] == "research_candidate"
+
+    # The same proven timing is relevant to economic recovery only if it can
+    # compare with the price; growth without a price cannot supply that proof.
+    ready = replace(
+        ready,
+        financial=replace(
+            ready.financial,
+            operands_by_instrument={
+                instrument: replace(operand, equity=replace(operand.equity, amount_usd=Decimal(-1)))
+            },
+        ),
+    )
+    negative = tmp_path / "growth-not-selected.sqlite"
+    assert _publish(negative, _with_flat_price(ready, target)) == "published"
+    rows = _read(negative, question="input_gap")["subjects"]
+    missing_cap = tuple(item for item in rows if item["instrument_id"] == instrument)
+    if later:
+        assert not missing_cap
+    else:
+        (member,) = missing_cap
+        assert member["financial"]["recovery_input_gap"] == "issuer_capitalization_unverified"
+    assert not _read(negative)["candidates"]
