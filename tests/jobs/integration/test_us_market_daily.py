@@ -54,6 +54,7 @@ class _NativeStore(_Store, VerifiedMemoryR2Store):
 
 @pytest.fixture
 def run(monkeypatch, capsys):
+    monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)
     for name, value in _ENV.items():
         monkeypatch.setenv(name, value)
     store = _NativeStore()
