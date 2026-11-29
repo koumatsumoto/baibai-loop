@@ -230,3 +230,155 @@ def test_current_requires_one_complete_wire_frame_not_only_matching_object_sha()
         store.store_object(SEC_INTAKE_CURRENT_KEY, bad, content_type="application/zstd")
         with pytest.raises(LakePublishError, match="SEC intake checkpoint"):
             read_sec_intake_current(store)
+
+
+def _proof(store, day, fingerprint, *, hour=14, minute=10, submissions=True):
+    published = datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC)
+    directory_body = b"directory " + published.isoformat().encode()
+    directory = SecRawReceipt(
+        url=DIRECTORY,
+        received_at=published,
+        status_code=200,
+        body_sha256=sha256(directory_body).hexdigest(),
+        size=len(directory_body),
+    )
+    write_sec_original(store, directory, directory_body)
+    by_cik = {}
+    if submissions:
+        body = b"submissions " + published.isoformat().encode()
+        ref = SecRawReceipt(
+            url=SUBMISSIONS,
+            received_at=published,
+            status_code=200,
+            body_sha256=sha256(body).hexdigest(),
+            size=len(body),
+        )
+        write_sec_original(store, ref, body)
+        by_cik[CIK] = ref
+    return SecPrecloseIdentity(
+        listing_session=day,
+        listing_sha256=fingerprint * 64,
+        directory=directory,
+        submissions=by_cik,
+    )
+
+
+def _close(day, *, hour=21):
+    return datetime(day.year, day.month, day.day, hour, tzinfo=UTC)
+
+
+def _lookup(state, day, fingerprint, *, hour=21):
+    return state.preclose_identity(
+        listing_session=day, listing_sha256=fingerprint * 64, price_close_at=_close(day, hour=hour)
+    )
+
+
+def test_first_open_session_after_weekend_keeps_exact_prior_shortened_session():
+    store = _Store()
+    monday = date(2026, 11, 30)
+    wednesday = _proof(store, PREVIOUS_DAY, "a")
+    friday = _proof(store, DAY, "b")
+    # Thursday was a holiday; Friday closes early. Monday's identity must not displace Friday.
+    initial = write_sec_intake_current(
+        store,
+        SecIntakeCurrent().with_preclose_identity(wednesday, price_close_at=_close(PREVIOUS_DAY)),
+        previous=None,
+    )
+    before_weekend = write_sec_intake_current(
+        store,
+        initial.checkpoint.with_preclose_identity(friday, price_close_at=_close(DAY, hour=18)),
+        previous=initial,
+    )
+    monday_proof = _proof(store, monday, "c")
+    write_sec_intake_current(
+        store,
+        before_weekend.checkpoint.with_preclose_identity(
+            monday_proof, price_close_at=_close(monday)
+        ),
+        previous=before_weekend,
+    )
+
+    reread = read_sec_intake_current(store).checkpoint
+    assert _lookup(reread, monday, "c") == monday_proof
+    assert _lookup(reread, DAY, "b", hour=18) == friday
+    assert _lookup(reread, DAY, "c", hour=18) is None
+    assert _lookup(reread, PREVIOUS_DAY, "a") is None
+    assert reread.with_preclose_identity(friday, price_close_at=_close(DAY, hour=18)) == reread
+    # A saved report can still open the raw original by SHA, not a stale identity scope.
+    assert sha256(
+        read_sec_original(store, body_sha256=wednesday.directory.body_sha256)
+    ).hexdigest() == (wednesday.directory.body_sha256)
+    assert [key for key in store.values if "/current" in key] == [SEC_INTAKE_CURRENT_KEY]
+
+
+def test_same_scope_retry_reuses_clock_and_does_not_drop_prior_or_partial_issuer_data():
+    store = _Store()
+    first = _proof(store, PREVIOUS_DAY, "a")
+    active = _proof(store, DAY, "b", minute=20)
+    latest_directory = _proof(store, DAY, "b", minute=30, submissions=False)
+    older = _proof(store, DAY, "b", minute=15)
+    initial = SecIntakeCurrent().with_preclose_identity(first, price_close_at=_close(PREVIOUS_DAY))
+    current = initial.with_preclose_identity(active, price_close_at=_close(DAY, hour=18))
+
+    assert current.with_preclose_identity(active, price_close_at=_close(DAY, hour=18)) is current
+    updated = current.with_preclose_identity(latest_directory, price_close_at=_close(DAY, hour=18))
+    assert updated.with_preclose_identity(older, price_close_at=_close(DAY, hour=18)) == updated
+    reread = _lookup(updated, DAY, "b", hour=18)
+    assert reread.directory == latest_directory.directory
+    assert reread.submissions[CIK] == active.submissions[CIK]
+    assert _lookup(updated, PREVIOUS_DAY, "a") == first
+
+
+def test_same_session_reappearance_never_inherits_the_prior_roster_submissions():
+    store = _Store()
+    older = _proof(store, PREVIOUS_DAY, "a")
+    missing_then_reappeared = _proof(store, DAY, "b")
+    new_listing = _proof(store, DAY, "c", minute=20, submissions=False)
+    late_retry_of_old_capture = _proof(store, DAY, "b", minute=15)
+    initial = SecIntakeCurrent().with_preclose_identity(older, price_close_at=_close(PREVIOUS_DAY))
+    initial = initial.with_preclose_identity(
+        missing_then_reappeared, price_close_at=_close(DAY, hour=18)
+    )
+    updated = initial.with_preclose_identity(new_listing, price_close_at=_close(DAY, hour=18))
+
+    assert _lookup(updated, DAY, "c", hour=18) == new_listing
+    assert not _lookup(updated, DAY, "c", hour=18).submissions
+    assert _lookup(updated, DAY, "b", hour=18) is None
+    assert _lookup(updated, PREVIOUS_DAY, "a") == older
+    assert (
+        updated.with_preclose_identity(
+            late_retry_of_old_capture, price_close_at=_close(DAY, hour=18)
+        )
+        is updated
+    )
+
+
+def test_actual_submissions_clock_and_verified_close_are_required():
+    store = _Store()
+    earlier = _proof(store, DAY, "a")
+    after_close = _proof(store, DAY, "a", hour=20)
+    mixed = earlier.model_copy(update={"submissions": after_close.submissions})
+    with pytest.raises(ValueError, match="after the price close"):
+        SecIntakeCurrent().with_preclose_identity(mixed, price_close_at=_close(DAY, hour=18))
+    with pytest.raises(ValueError, match="verified close"):
+        SecIntakeCurrent().with_preclose_identity(earlier, price_close_at=_close(PREVIOUS_DAY))
+    with pytest.raises(ValueError, match="verified close"):
+        SecIntakeCurrent().with_preclose_identity(
+            earlier,
+            price_close_at=datetime(2026, 11, 27, 18),  # noqa: DTZ001
+        )
+    assert _lookup(SecIntakeCurrent(identity=mixed), DAY, "a", hour=18) is None
+
+
+def test_direct_writes_cannot_drop_previous_or_regress_same_day_identity():
+    store = _Store()
+    friday = _proof(store, DAY, "a", minute=20)
+    older = _proof(store, DAY, "a", minute=10)
+    monday = _proof(store, date(2026, 11, 30), "b")
+    first = write_sec_intake_current(store, SecIntakeCurrent(identity=friday), previous=None)
+
+    with pytest.raises(ValueError, match="discard the previous"):
+        write_sec_intake_current(store, SecIntakeCurrent(identity=monday), previous=first)
+    with pytest.raises(ValueError, match="older evidence"):
+        write_sec_intake_current(store, SecIntakeCurrent(identity=older), previous=first)
+    assert read_sec_intake_current(store) == first

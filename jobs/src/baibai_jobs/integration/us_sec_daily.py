@@ -27,7 +27,7 @@ class USSecDailyTarget:
         return us_sec_listing_sha256(self.listing)
 
 
-type USSecIdentityStatus = Literal["updated", "unchanged", "unavailable"]
+type USSecIdentityStatus = Literal["updated", "unchanged", "partial", "unavailable"]
 
 
 class CaptureUSSecIdentity(Protocol):

@@ -450,8 +450,8 @@ def _observe(
 
 def _read_amount(
     source: _PinnedCompanyFacts,
-    period: SecReportedDuration,
-    concept: SecReportedConcept,
+    period: SecReportedDuration | date,
+    concept: SecReportedConcept | Literal["us-gaap:StockholdersEquity"],
 ) -> tuple[Decimal, tuple[str, ...]] | _MissingAmount:
     tag = concept.removeprefix("us-gaap:")
     if tag not in source.gaap:
@@ -479,13 +479,20 @@ def _read_amount(
             raise ValueError("CompanyFacts fact was received before filing acceptance")
         if source.published_at is not None and source.received_at < source.published_at:
             raise ValueError("CompanyFacts fact was received before witnessed filing publication")
-        start, end = _reported_date(row.get("start")), _reported_date(row.get("end"))
-        if start > end:
-            raise ValueError(f"invalid SEC {label} period")
+        end = _reported_date(row.get("end"))
         if end > latest_civil_date:
             raise ValueError(f"SEC {label} period end is after the filing acceptance date bound")
-        if (start, end) != (period.start, period.end):
-            continue
+        if isinstance(period, SecReportedDuration):
+            start = _reported_date(row.get("start"))
+            if start > end:
+                raise ValueError(f"invalid SEC {label} period")
+            if (start, end) != (period.start, period.end):
+                continue
+        else:
+            if end != period:
+                continue
+            if "start" in row:
+                raise ValueError(f"SEC {label} must be an instant, not a duration")
         raw_amount = row.get("val")
         if type(raw_amount) not in (int, Decimal):
             raise ValueError(f"SEC {label} value must be a JSON number")

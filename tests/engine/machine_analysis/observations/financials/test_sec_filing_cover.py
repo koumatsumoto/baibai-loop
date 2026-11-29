@@ -95,6 +95,7 @@ def _observe(receipt, *, symbol="ABC.A", venue="XNYS", filing=_FILING, cutoff=_C
         ("Ordinary Shares, no par value", True),
         ("Common Stock and warrants", None),
         ("Common Stock Plan Interests", None),
+        ("Common Shares Purchase Warrants", None),
         ("Warrants to purchase Common Stock", None),
         ("Series B Preferred Stock", False),
         ("Redeemable Preference Shares", False),
@@ -131,6 +132,15 @@ def test_one_share_class_does_not_inherit_another_class_title():
     assert class_b.common_stock is False
     assert class_a.context_ref != class_b.context_ref
     assert _observe(receipt, symbol="ABC") == "no_matching_context"
+
+
+def test_nyse_american_common_shares_form_of_title_is_ordinary_not_main_nyse():
+    receipt = _capture(_row("Common shares, no par value", symbol="UUUU", venue="NYSE American"))
+    observed = _observe(receipt, symbol="UUUU", venue="XASE")
+    assert isinstance(observed, SecCoverSecurity)
+    assert observed.common_stock is True
+    assert observed.security_title == "Common shares, no par value"
+    assert _observe(receipt, symbol="UUUU", venue="XNYS") == "no_matching_context"
 
 
 @pytest.mark.parametrize(

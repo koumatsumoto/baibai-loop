@@ -392,7 +392,10 @@ def run_us_market_daily(
                     clock=clock,
                 )
             )
-        except (Exception, R2OperationStopped) as error:
+        except R2OperationStopped:
+            report["sec_identity"] = "unavailable:R2OperationStopped"
+            complete = False
+        except Exception as error:
             report["sec_identity"] = "unavailable:" + type(error).__name__
     return int(not complete), report
 

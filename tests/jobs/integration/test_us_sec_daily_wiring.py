@@ -103,6 +103,17 @@ def test_optional_sec_source_failure_leaves_sip_and_census_success_intact(run):
     assert report["sec_identity"] == "unavailable:OSError"
 
 
+def test_explicit_sec_stop_fails_us_job_without_erasing_finished_stages(run):
+    def stop(*_, **__):
+        raise R2OperationStopped("explicit configured stop")
+
+    code, report, _, _ = run(capture_sec_identity=stop)
+    assert code == 1
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["listing_master"]["status"] == "updated"
+    assert report["sec_identity"] == "unavailable:R2OperationStopped"
+
+
 def _saved_finance(target, cutoff, *, symbol="BRK.B", venue="NYSE", available_at=None):
     # SEC identity was observed before the frozen close, CompanyFacts after it.
     available_at = available_at or cutoff

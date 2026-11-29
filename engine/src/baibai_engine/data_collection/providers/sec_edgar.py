@@ -26,6 +26,13 @@ _CONTACT = re.compile(
 )
 _CORE_RECENT_COLUMNS = {"accessionNumber", "form", "acceptanceDateTime"}
 SEC_TICKER_EXCHANGE_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
+_REPRESENTATION_HEADERS = {
+    "content-type",
+    "content-length",
+    "content-encoding",
+    "content-range",
+    "transfer-encoding",
+}
 
 type SecEdgarEndpoint = Literal["submissions", "companyfacts"]
 type _TransferFailure = Literal[
@@ -38,6 +45,15 @@ type _TransferFailure = Literal[
     "unsupported_content_encoding",
 ]
 type SecEdgarState = _TransferFailure | Literal["received", "invalid_envelope", "issuer_mismatch"]
+
+
+@dataclass(frozen=True, slots=True)
+class _SecWire:
+    body: bytes = field(repr=False)
+    received_at: datetime
+    status_code: int
+    transfer_failure: _TransferFailure | None
+    headers: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +273,34 @@ def observe_reported_ticker(
     )
 
 
+def sec_user_agent(contact_email: str) -> str:
+    if (
+        type(contact_email) is not str
+        or len(contact_email) > 254
+        or not _CONTACT.fullmatch(contact_email)
+    ):
+        raise ValueError("SEC fair access requires a declared contact email")
+    return f"Baibai Loop {contact_email}"
+
+
+def restore_sec_edgar_receipt(
+    query: SecEdgarQuery,
+    *,
+    received_at: datetime,
+    attempt_id: UUID,
+    receipt_id: str,
+    body: bytes,
+) -> SecEdgarReceipt:
+    """Re-validate complete native JSON and the immutable original receipt identity."""
+    if received_at.utcoffset() is None or attempt_id.int == 0:
+        raise ValueError("invalid saved SEC receipt clock or attempt")
+    state, older = _payload_state(query, _read_payload(body))
+    receipt = SecEdgarReceipt(query, attempt_id, received_at, 200, body, state, older, None)
+    if receipt.state != "received" or receipt.receipt_id != receipt_id:
+        raise ValueError("saved SEC receipt differs from the original JSON identity")
+    return receipt
+
+
 def capture_sec_edgar(
     query: SecEdgarQuery,
     *,
@@ -282,18 +326,18 @@ def capture_sec_edgar(
     )
     if isinstance(wire, str):
         return wire
-    body, received_at, status_code, transfer_failure = wire
+    transfer_failure = wire.transfer_failure
     state, older = (
         (transfer_failure, None)
         if transfer_failure is not None
-        else _payload_state(query, _read_payload(body))
+        else _payload_state(query, _read_payload(wire.body))
     )
     return SecEdgarReceipt(
         request=query,
         attempt_id=attempt_id,
-        received_at=received_at,
-        status_code=status_code,
-        body=body,
+        received_at=wire.received_at,
+        status_code=wire.status_code,
+        body=wire.body,
         state=state,
         older_submissions_advertised=older,
         _transfer_failure=transfer_failure,
@@ -317,8 +361,9 @@ def capture_sec_ticker_exchange(
     )
     if isinstance(wire, str):
         return wire
-    body, received_at, status_code, transfer_failure = wire
-    return SecTickerExchangeReceipt(attempt_id, received_at, status_code, body, transfer_failure)
+    return SecTickerExchangeReceipt(
+        attempt_id, wire.received_at, wire.status_code, wire.body, wire.transfer_failure
+    )
 
 
 def _capture_sec_response(
@@ -328,22 +373,19 @@ def _capture_sec_response(
     contact_email: str,
     attempt_id: UUID,
     clock: Callable[[], datetime],
-) -> tuple[bytes, datetime, int, _TransferFailure | None] | Literal["transport_error"]:
-    if (
-        type(contact_email) is not str
-        or len(contact_email) > 254
-        or not _CONTACT.fullmatch(contact_email)
-    ):
-        raise ValueError("SEC fair access requires a declared contact email")
+    accept: str = _ACCEPT,
+    response_media: frozenset[str] | None = None,
+) -> _SecWire | Literal["transport_error"]:
+    user_agent = sec_user_agent(contact_email)
     if type(attempt_id) is not UUID or attempt_id.int == 0:
         raise ValueError("SEC capture requires a nonzero attempt UUID")
     request = Request(
         "GET",
         url,
         headers={
-            "Accept": _ACCEPT,
+            "Accept": accept,
             "Accept-Encoding": _ENCODING,
-            "User-Agent": f"Baibai Loop {contact_email}",
+            "User-Agent": user_agent,
         },
         extensions={"timeout": dict(_TIMEOUT)},
     )
@@ -357,8 +399,25 @@ def _capture_sec_response(
         received_at = clock()
         if type(received_at) is not datetime or received_at.utcoffset() is None:
             raise ValueError("SEC receipt time must have a timezone offset")
-        transfer_failure = _transfer_failure(response, request, url, body, stopped)
-        return body, received_at.astimezone(UTC), response.status_code, transfer_failure
+        transfer_failure = _transfer_failure(
+            response,
+            request,
+            url,
+            body,
+            stopped,
+            response_media=response_media or frozenset({accept}),
+        )
+        return _SecWire(
+            body,
+            received_at.astimezone(UTC),
+            response.status_code,
+            transfer_failure,
+            tuple(
+                pair
+                for pair in response.headers.multi_items()
+                if pair[0] in _REPRESENTATION_HEADERS
+            ),
+        )
 
 
 def _read_raw(response: Response) -> tuple[bytes, _TransferFailure | None]:
@@ -387,6 +446,8 @@ def _transfer_failure(
     url: str,
     body: bytes,
     stopped: _TransferFailure | None,
+    *,
+    response_media: frozenset[str],
 ) -> _TransferFailure | None:
     try:
         reported = response.request
@@ -420,7 +481,7 @@ def _transfer_failure(
     if response.headers.get("Content-Encoding", _ENCODING).strip().lower() != _ENCODING:
         return "unsupported_content_encoding"
     media = response.headers.get("Content-Type")
-    if media is not None and media.split(";", 1)[0].strip().lower() != _ACCEPT:
+    if media is not None and media.split(";", 1)[0].strip().lower() not in response_media:
         return "invalid_response"
     return None
 

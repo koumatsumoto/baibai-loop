@@ -51,7 +51,7 @@ _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
 }
 _COMMON = re.compile(
     r"^(?:(?:class [a-z0-9]+(?:-[a-z0-9]+)?|voting|non[- ]?voting)\s+)*"
-    r"(?:common stock|ordinary shares?)\b"
+    r"(?:common (?:stock|shares?)|ordinary shares?)\b"
 )
 _NON_COMMON = re.compile(
     r"\b(?:adrs?|adss?|deposit(?:ary|ory) (?:shares?|receipts?)|"

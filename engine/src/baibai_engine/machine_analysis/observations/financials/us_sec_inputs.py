@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -28,6 +28,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import Li
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
+    active_us_listing_ids,
     encode_current_listing_master,
 )
 
@@ -93,6 +94,42 @@ def _identities(
             ):
                 matched[key] = None
     return matched
+
+
+def _directory_candidates(
+    keys: Iterable[ListingKey], rows: tuple[SecTickerExchangeRow, ...]
+) -> dict[ListingKey, SecTickerExchangeRow | str]:
+    keys = tuple(keys)
+    identities = _identities(rows)
+    counts = Counter(_issuer_key(*key) for key in keys)
+    candidates: dict[ListingKey, SecTickerExchangeRow | str] = {}
+    for key in keys:
+        alias = _issuer_key(*key)
+        match = identities.get(alias)
+        if counts[alias] > 1 or (match is None and alias in identities):
+            candidates[key] = "issuer_ambiguous"
+        elif match is None:
+            candidates[key] = "issuer_not_listed"
+        else:
+            candidates[key] = match
+    return candidates
+
+
+def sec_submissions_request_scope(
+    current: CurrentListingMarket, rows: tuple[SecTickerExchangeRow, ...]
+) -> dict[str, datetime]:
+    """Plan only unique native candidates; reuse must cover their newest UUID clock."""
+    if current.source != ALPACA_ASSETS_SOURCE:
+        raise ValueError("SEC capture requires the Alpaca US census")
+    candidates = _directory_candidates(active_us_listing_ids(current), rows)
+    scope: dict[str, datetime] = {}
+    for row in current.slice.rows:
+        candidate = candidates.get(row.key)
+        first_seen = row.identity_observed_at
+        if isinstance(candidate, SecTickerExchangeRow) and first_seen is not None:
+            cik = candidate.issuer_cik
+            scope[cik] = max(scope.get(cik, first_seen), first_seen)
+    return scope
 
 
 def _bound_reported_ticker(
@@ -186,20 +223,13 @@ def bind_us_sec_inputs(
         )
     assert directory is not None
     directory_received = directory.received_at.astimezone(UTC)
-    candidates = _identities(rows)
-    class_counts = Counter(_issuer_key(*key) for key, _ in scope)
+    candidates = _directory_candidates((key for key, _ in scope), rows)
     bindings: dict[str, SecListingIssuer] = {}
     unbound: dict[str, str] = {}
     for key, instrument_id in scope:
-        lookup_key = _issuer_key(*key)
-        if class_counts[lookup_key] > 1:
-            unbound[instrument_id] = "issuer_ambiguous"
-            continue
-        candidate = candidates.get(lookup_key)
-        if candidate is None:
-            unbound[instrument_id] = (
-                "issuer_ambiguous" if lookup_key in candidates else "issuer_not_listed"
-            )
+        candidate = candidates[key]
+        if isinstance(candidate, str):
+            unbound[instrument_id] = candidate
             continue
         submissions_receipt = submissions.get(candidate.issuer_cik)
         if submissions_receipt is None:
