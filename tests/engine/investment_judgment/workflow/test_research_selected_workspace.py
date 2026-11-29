@@ -884,6 +884,35 @@ def test_tampered_projection_and_manifest_are_rejected_and_force_keeps_authored_
         )
 
 
+@pytest.mark.parametrize(
+    ("filename", "key", "label"),
+    [
+        ("manifest.yaml", "purpose", "workspace manifest"),
+        ("domain-inputs.yaml", "analysis_source", "domain inputs"),
+    ],
+)
+def test_status_rejects_duplicate_fixed_workspace_fields_without_writes(
+    tmp_path, capsys, filename, key, label
+):
+    prepared = prepare(tmp_path)
+    db = tmp_path / "app"
+    path = prepared.workspace / filename
+    original = path.read_text(encoding="utf-8")
+    assert key in yaml.safe_load(original)
+    marker = "synthetic-shadowed-workspace-field"
+    conflicting = f"{key}: {marker}\n" + original
+    path.write_text(conflicting, encoding="utf-8")
+    saved = db.read_bytes()
+
+    assert main(["status", "--workspace", str(prepared.workspace), "--db", str(db)], now=NOW) == 3
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "invalid_source"
+    assert f"invalid {label} YAML" in result["reason"]
+    assert marker not in result["reason"]
+    assert db.read_bytes() == saved
+    assert path.read_text(encoding="utf-8") == conflicting
+
+
 @pytest.fixture
 def holding_case(tmp_path):
     from tests.helpers.db_seed import seed_ledger

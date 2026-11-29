@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from baibai_engine.primitives.yaml import safe_load
+from baibai_engine.primitives.yaml import strict_safe_load
 from baibai_engine.storage.filesystem import write_text_atomic
 
 
@@ -43,9 +43,10 @@ def _load_mapping(path: Path, *, label: str) -> dict[str, object]:
     if not path.exists():
         raise ResearchWorkspaceDataError(f"{label} not found: {path}")
     try:
-        raw = safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as error:
-        raise ValueError(f"invalid {label} YAML: {path}: {error}") from error
+        raw = strict_safe_load(path.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, ValueError):
+        # Parser diagnostics can include private material from a workspace file.
+        raise ValueError(f"invalid {label} YAML: {path}") from None
     if not isinstance(raw, Mapping):
         raise ResearchWorkspaceDataError(f"{label} root must be a mapping: {path}")
     return dict(raw)
