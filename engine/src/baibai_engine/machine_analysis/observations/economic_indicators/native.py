@@ -21,8 +21,8 @@ from baibai_engine.machine_analysis.observations.economic_indicators.observation
     ObservationRecord,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
-    UnavailableObservationError,
     reading_observation,
+    single_observation_value,
 )
 
 
@@ -111,12 +111,10 @@ def _one_value(series: SeriesDefinition, records: Sequence[Mapping[str, object]]
         current_url = urljoin(series.source_url, "../jgbcm.csv")
         current = [row for row in records if row.get("source_url") == current_url]
         records = current or records
-    values = {_record_value(series, row) for row in records}
-    # A missing component must not hide a conflict between observed values.
-    if len(values - {None}) > 1:
-        raise UnavailableObservationError(f"conflicting native inputs for {series.series_id}")
-    # Do not use one valid duplicate to conceal a missing source component.
-    return None if None in values else values.pop()
+    return single_observation_value(
+        {_record_value(series, row) for row in records},
+        conflict=f"conflicting native inputs for {series.series_id}",
+    )
 
 
 def _record_value(series: SeriesDefinition, row: Mapping[str, object]) -> float | None:
