@@ -220,7 +220,13 @@ def seed_us_publication(
             # This path belongs solely to this attempt and has never contained JP or prior US.
             next_runs.unlink(missing_ok=True)
             if ready.financial is not None:
-                # A failed SEC projection must not prevent valid, newer SIP-only intake.
+                if (
+                    previous is not None
+                    and previous_financial_reference(previous) is not None
+                    and store.retain_latest_us(previous)
+                ):
+                    return "retained"
+                # Before financial rollout, keep the baseline technical-only result on failure.
                 return seed_us_publication(
                     next_runs,
                     previous=previous,

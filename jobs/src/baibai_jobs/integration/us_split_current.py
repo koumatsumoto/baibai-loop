@@ -30,6 +30,10 @@ from baibai_engine.storage.objects.r2 import (
 )
 from baibai_jobs.integration.listing_master_current import ListingMasterStore
 from baibai_jobs.integration.us_sec_daily import ReadUSSecFinancial, USSecDailyTarget
+from baibai_jobs.integration.us_sec_prepared import (
+    PreparedUSFinancialPin,
+    read_prepared_us_financial,
+)
 from baibai_jobs.integration.us_split_starter import (
     USSplitStarterSource,
     admit_us_split_starter,
@@ -195,9 +199,12 @@ def read_current_us_technical(
     previous_sha256: str | None = None,
     previous_financial_reference: str | None = None,
     read_financial: ReadUSSecFinancial | None = None,
+    use_prepared_financial: bool = False,
 ) -> ReadyUSSplit | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US source read needs an explicit aware cutoff")
+    if use_prepared_financial and read_financial is not None:
+        raise ValueError("choose one SEC reader")
     try:
         found = _current(store)
         if found is None:
@@ -206,13 +213,19 @@ def read_current_us_technical(
         same_split = metadata.metadata["sha256"] == previous_sha256
         # The saved input does not need a second 13k-model calculation unless another
         # fixed input can change the Selection.
-        if same_split and read_financial is None:
+        if same_split and read_financial is None and not use_prepared_financial:
             return None
         wire = decode_wire(data)
         if wire.cutoff > cutoff:
             return None
         financial = None
-        if read_financial is not None:
+        if use_prepared_financial:
+            pin = PreparedUSFinancialPin.from_split(wire, sha256=metadata.metadata["sha256"])
+            financial = read_prepared_us_financial(store, pin, cutoff=cutoff)
+            if financial is None and previous_financial_reference is not None:
+                # Do not overwrite a complete US pair with the next price-only split.
+                return None
+        elif read_financial is not None:
             listing = decode_current_listing_master(wire.listing.encode()).get("US")
             if listing is not None:
                 target = USSecDailyTarget(listing, wire.raw_closed_at)
