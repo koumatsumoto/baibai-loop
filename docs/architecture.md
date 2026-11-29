@@ -63,6 +63,8 @@
 
 現在は、L1の日次遷移を [日米共通の進行](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)、銘柄一覧の時点を [固定区画の共通照合](../engine/src/baibai_engine/machine_analysis/observations/stocks/listing_master.py)、選抜の版・時計の読戻しを [共通ヘッダー読取](../engine/src/baibai_engine/machine_analysis/screening/selection_query.py)、査読順序を [共通の時刻判定](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py) に置く。各市場の正規入口からこれらを呼び出し、入口独自の同じ条件は増やさない。
 
+取得済み原本の同一性、原本の採用・計算に使ったルールの版、今回の読戻しの成否は別に扱う。ルールだけを変えたら同じ原本を再評価するが、再評価中の一時的な読取失敗で、その原本から採用済みの完全な結果を置き換えない。別の原本や正式な訂正、または根拠を読めたうえでの正当な欠測は、新しい入力として判定する。
+
 境界を修正する試験は、成功例だけでなく「書込み前後で中断して再開」「次立会への更新」「別の時点・IDの入力」「本当にデータがない」のうち、変更で結果が違う対照を**次の正規入口**まで通す。新しいDB・バッチや過去版の再生成を前提にしない。
 
 <a id="store-authority"></a>

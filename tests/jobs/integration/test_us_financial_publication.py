@@ -20,6 +20,9 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
     require_saved_us_candidate,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecReportedDuration,
+)
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
@@ -27,7 +30,9 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
     evaluate_us_technical_strategy,
 )
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+    USIssuerCapitalization,
     USQuarterEndEquity,
+    USTTMOperatingIncome,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
@@ -36,6 +41,7 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
 )
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
+from baibai_jobs.integration.us_sec_prepared import PreparedUSFinancial
 from baibai_jobs.integration.us_technical_input import (
     ReadyUSSplit,
     USDiscoveryRow,
@@ -103,9 +109,10 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None):
         ),
     )
     first = listing.slice.rows[0]
+    reference = "fixture:fixed-sec-inputs"
     evidence = USFinancialOperands(
         issuer_cik=cik,
-        reference="fixture:original-stock-class-balance-and-industry",
+        reference=reference,
         available_at=sec_fixture._CUTOFF + timedelta(seconds=1)
         if future
         else published_at or sec_fixture._RECEIVED,
@@ -117,9 +124,7 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None):
         technical,
         "b" * 64,
         "c" * 64,
-        USFinancialPublicationInput(
-            "fixture:fixed-sec-inputs", fixed, {first.instrument_id: evidence}
-        ),
+        USFinancialPublicationInput(reference, fixed, {first.instrument_id: evidence}),
     )
 
 
@@ -548,3 +553,50 @@ def test_cli_and_report_admission_use_same_saved_candidate_evidence(
     else:
         with pytest.raises(ValueError, match=error):
             admit()
+
+
+@pytest.mark.parametrize("from_prepared", [False, True], ids=["new", "saved"])
+@pytest.mark.parametrize("field", ["reference", "annual", "equity", "capitalization"])
+def test_issuer_amounts_must_belong_to_the_exact_sec_financial_input(from_prepared, field):
+    ready = _financial_input()
+    ((instrument, operand),) = ready.financial.operands_by_instrument.items()
+    issuer = operand.issuer_cik
+    end = operand.equity.period_end
+    ytd_next = end + timedelta(days=1)
+    period = SecReportedDuration(ytd_next.replace(year=ytd_next.year - 1), end)
+    operand = replace(
+        operand,
+        annual=USTTMOperatingIncome(issuer, period, Decimal(30)),
+        capitalization=USIssuerCapitalization(issuer, ready.technical.price_session, Decimal(500)),
+    )
+    financial = replace(ready.financial, operands_by_instrument={instrument: operand})
+    value = "fixture:other-sec-inputs" if field == "reference" else "0000000001"
+    problem = "fixed SEC source" if field == "reference" else "different issuer"
+
+    if not from_prepared:
+        altered = (
+            value if field == "reference" else replace(getattr(operand, field), issuer_cik=value)
+        )
+        with pytest.raises(ValueError, match=problem):
+            replace(
+                financial, operands_by_instrument={instrument: replace(operand, **{field: altered})}
+            )
+        return
+
+    packet = PreparedUSFinancial(
+        split_sha256=ready.sha256,
+        raw_day_sha256=ready.raw_sha256,
+        raw_scope_sha256="d" * 64,
+        split_cutoff=ready.technical.cutoff_at,
+        prepared_at=financial.sec.cutoff,
+        financial=financial,
+    )
+    assert PreparedUSFinancial.model_validate_json(packet.model_dump_json()).financial == financial
+    body = packet.model_dump(mode="json")
+    saved = body["financial"]["operands_by_instrument"][instrument]
+    if field == "reference":
+        saved[field] = value
+    else:
+        saved[field]["issuer_cik"] = value
+    with pytest.raises(ValueError, match=problem):
+        PreparedUSFinancial.model_validate_json(dumps(body), strict=True)

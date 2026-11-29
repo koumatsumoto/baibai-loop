@@ -173,19 +173,13 @@ def _handoff_listing_pin(
     return pin
 
 
-def _daily_close_proof(
-    draft: ReportDraft, manifest: Path, *, bind_current: bool
-) -> tuple[BarsCapture, str | None]:
+def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture, str | None]:
     body = manifest.read_bytes()
     spec = _decode(body)
     if not isinstance(spec, dict) or not isinstance(symbols := spec.get("symbols"), list):
         raise ValueError("daily close manifest requires the fixed request symbols")
-    listing_pin = (
-        _handoff_listing_pin(
-            manifest, spec=spec, body=body, price_session=draft.expected_session_et
-        )
-        if bind_current
-        else None
+    listing_pin = _handoff_listing_pin(
+        manifest, spec=spec, body=body, price_session=draft.expected_session_et
     )
     capture = _fixed_alpaca_capture(
         spec,
@@ -268,15 +262,9 @@ def _current_inputs(
     )
 
 
-def _proof(
-    draft: ReportDraft, args: argparse.Namespace, *, bind_current: bool = False
-) -> tuple[CloseProof | None, str | None]:
+def _proof(draft: ReportDraft, args: argparse.Namespace) -> tuple[CloseProof | None, str | None]:
     if args.daily_close_proof is not None:
-        capture, pin = _daily_close_proof(
-            draft,
-            args.daily_close_proof,
-            bind_current=bind_current or draft.requires_daily_handoff,
-        )
+        capture, pin = _daily_close_proof(draft, args.daily_close_proof)
         if draft.requires_daily_handoff and pin is None:
             raise ValueError("this US listing venue requires a committed daily handoff")
         return capture, pin
@@ -371,7 +359,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     try:
         if args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
-            proof, listing_pin = _proof(draft, args, bind_current=True)
+            proof, listing_pin = _proof(draft, args)
             current = _current_inputs(args, expected_listing_sha=listing_pin)
             checked_at = checked_time()
             draft = admit_new_us_report(

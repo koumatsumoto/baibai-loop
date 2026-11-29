@@ -248,6 +248,7 @@ def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(targ
         read_periods=confirmed,
     )
     assert result is not None
+    assert ":recipe:" not in result.reference  # An injected period reader has its own identity.
     assert result.sec.cutoff == cutoff
     assert result.sec.by_issuer[sec._CIK].periodic_period_end == period.report_end
     (instrument,) = result.operands_by_instrument
@@ -306,13 +307,9 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     target, originals, monkeypatch
 ):
     store, period, cover, cutoff = originals
-    canonical = reader.canonical_json
     with monkeypatch.context() as old_recipe:
-        old_recipe.setattr(
-            reader,
-            "canonical_json",
-            lambda value: canonical({**value, "selector": "native-fiscal-v4"}),
-        )
+        # Native fixed originals use the same underlying digest as the former V5 replay.
+        old_recipe.setattr(reader, "_NATIVE_REPLAY_SUFFIX", "")
         previous = read_fixed_us_sec_financial(
             store, target, cutoff=cutoff, previous_reference=None
         )
@@ -321,7 +318,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
         store, target, cutoff=cutoff, previous_reference=previous.reference
     )
     assert result is not None
-    assert result.reference != previous.reference
+    assert result.reference == previous.reference + ":recipe:native-fiscal-v6"
     issuer = result.sec.by_issuer[sec._CIK]
     assert issuer.periodic_period_end == period.report_end
     assert issuer.periodic_accession == period.filing.accession
@@ -372,6 +369,10 @@ def test_a_transient_cover_read_does_not_claim_the_complete_replay_reference(
     assert recovered.reference != partial.reference
     assert reader.incomplete_sec_replay_base(partial.reference) == recovered.reference
     assert reader.incomplete_sec_replay_base(recovered.reference) is None
+    complete_bundle = recovered.reference.partition(":recipe:")[0]
+    incomplete_base = reader.incomplete_sec_replay_base(partial.reference)
+    assert reader.would_downgrade_sec_replay(incomplete_base, complete_bundle)
+    assert not reader.would_downgrade_sec_replay(incomplete_base, partial.reference)
     operands = recovered.operands_by_instrument["us:alpaca:class-c"]
     assert operands.common_stock is True
     assert operands.equity.amount_usd == 80
@@ -701,6 +702,57 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
     assert projected.discovery.growth.state == growth_state
     assert projected.discovery.growth.missing == missing
     assert not projected.discovery.admits_research
+
+
+def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sales_and_equity(
+    target, originals
+):
+    store, period, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    assert saved is not None
+    cik, accession = period.filing.issuer_cik, period.filing.accession
+    ref = saved.checkpoint.issuers[cik]
+    facts = json.loads(period.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    operating = gaap["OperatingIncomeLoss"]["units"]["USD"]
+    gaap["Revenues"]["units"]["USD"] = [
+        {**column, "val": 10 * column["val"]} for column in operating if column["accn"] == accession
+    ]
+    gaap["OperatingIncomeLoss"]["units"]["USD"] = [
+        column for column in operating if column["accn"] != accession
+    ]
+    observed = capture_sec_edgar(
+        SecEdgarQuery("companyfacts", cik),
+        transport=sec._transport(facts),
+        contact_email="team@baibai.test",
+        attempt_id=UUID(int=916),
+        clock=lambda: cutoff,
+    )
+    updated = ref.model_copy(update={"companyfacts": _save_sec_json(store, observed)})
+    write_sec_intake_current(
+        store, saved.checkpoint.model_copy(update={"issuers": {cik: updated}}), previous=saved
+    )
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    by_name = {row.metric: row for row in result.sec.by_issuer[cik].periodic}
+    assert (by_name["revenue"].current.amount, by_name["revenue"].prior.amount) == (300, 200)
+    assert by_name["operating_income"].current == "no_fact_for_scope"
+    instrument = "us:alpaca:class-c"
+    assert result.operands_by_instrument[instrument].equity.amount_usd == 80
+    assert result.operands_by_instrument[instrument].annual is None
+    projection = project_us_listing_financials(
+        instrument,
+        ("XNAS", "GOOG"),
+        price_session=target.listing.slice.session,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    )
+    assert projection.model is not None
+    assert not projection.discovery.admits_research  # Selection still requires observed earnings.
+    assert (
+        projection.model.payload["issuer_observations"]["periodic"][0]["current"]["amount"] == "300"
+    )
 
 
 def _observe_annual_amendment(store, report_end, *, received_at):

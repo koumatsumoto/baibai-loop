@@ -74,6 +74,11 @@ from baibai_jobs.integration.us_sec_source import read_saved_sec_directory, read
 
 _FIXED_REPLAY = "sec:fixed:v2:"
 _INCOMPLETE_REPLAY = ":incomplete:"
+_REPLAY_RECIPE = ":recipe:"
+# The original native bundle ID used this wire profile. Its digest stays stable
+# when the evaluator changes; the recipe is named separately in the replay ID.
+_NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v6"
 
 
 def incomplete_sec_replay_base(reference: str) -> str | None:
@@ -83,13 +88,20 @@ def incomplete_sec_replay_base(reference: str) -> str | None:
 
 
 def would_downgrade_sec_replay(incomplete_base: str | None, previous_reference: str | None) -> bool:
-    if incomplete_base is None or previous_reference is None:
+    if (
+        incomplete_base is None
+        or previous_reference is None
+        or _INCOMPLETE_REPLAY in previous_reference
+    ):
         return False
     # V1 used the same bundle digest without identifying a failed reopen. Only
     # this veto recognizes it; a successful V2 replay still repairs a saved V1.
     if previous_reference.startswith("sec:fixed:v1:"):
         previous_reference = _FIXED_REPLAY + previous_reference.removeprefix("sec:fixed:v1:")
-    return incomplete_base == previous_reference
+    return (
+        incomplete_base.partition(_REPLAY_RECIPE)[0]
+        == previous_reference.partition(_REPLAY_RECIPE)[0]
+    )
 
 
 class ReadUSSecIssuerPeriods(Protocol):
@@ -335,12 +347,14 @@ def _read_fixed(
             canonical_json(
                 {
                     "identity": proof.model_dump(mode="json"),
-                    "selector": "native-fiscal-v5" if read_periods is None else "explicit-v4",
+                    "selector": _NATIVE_BUNDLE_PROFILE if read_periods is None else "explicit-v4",
                     "filings": {cik: refs.model_dump(mode="json") for cik, refs in by_cik.items()},
                 }
             )
         ).hexdigest()
     )
+    if read_periods is None:
+        reference += _NATIVE_REPLAY_SUFFIX
     if reference == previous_reference:
         return None
     submitted = {}

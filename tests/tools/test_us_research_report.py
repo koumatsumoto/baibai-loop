@@ -727,7 +727,7 @@ def test_hold_cannot_label_a_base_case_below_cash_as_sufficient(tmp_path, capsys
     )
     draft = USProposalDraft.model_validate(decision)
     reviewed = ReviewedReport.model_validate_json(Path(analysis).read_bytes())
-    proof, _ = _daily_close_proof(reviewed.draft, tmp_path / "opinion-sip.json", bind_current=False)
+    proof, _ = _daily_close_proof(reviewed.draft, tmp_path / "opinion-sip.json")
     with pytest.raises(ValueError, match="sufficient remaining reward must exceed cash"):
         prepare_us_proposal(draft, reviewed, sip_proof=proof)
 
@@ -918,9 +918,7 @@ def test_action_horizon_uses_recorded_et_dates_instead_of_the_read_clock(
     draft = USProposalDraft.model_validate(decision)
     proof = None
     if kind is not None:
-        proof, _ = _daily_close_proof(
-            analysis.draft, tmp_path / "opinion-sip.json", bind_current=False
-        )
+        proof, _ = _daily_close_proof(analysis.draft, tmp_path / "opinion-sip.json")
 
     def review_for(draft):
         return USProposalReview(

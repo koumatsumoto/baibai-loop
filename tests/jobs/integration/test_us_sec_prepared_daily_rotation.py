@@ -1,6 +1,5 @@
 """Production-shaped independently scheduled daily US/JP readers, with a slow SEC replay."""
 
-from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from json import dumps
 from urllib.parse import parse_qs, urlsplit
@@ -9,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from httpx2 import MockTransport
 from tests.jobs.integration.test_listing_master_current import _Store
-from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
+from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance, _with_finance_reference
 from tests.jobs.integration.test_us_technical_handoff import _AUTH, _body, _preclose_test_roster
 from tests.jobs.integration.test_us_technical_input import _DAYS, _FRI, _MON, _calendars
 
@@ -137,9 +136,9 @@ def _admit_daily_split(store, session):
 
 
 def _after_freeze(store, pin, when):
-    finance = replace(
+    finance = _with_finance_reference(
         _saved_finance(pin.target, when - timedelta(seconds=1)),
-        reference=f"fx:financial:{pin.target.listing.slice.session.isoformat()}",
+        f"fx:financial:{pin.target.listing.slice.session.isoformat()}",
     )
     packet = prepare_us_financial(pin, finance, prepared_at=when)
     assert save_prepared_us_financial(store, packet, before_write=lambda: True) == "updated"

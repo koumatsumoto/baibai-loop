@@ -20,6 +20,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecFiscalYearInput,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_operands import (
+    SecParentEquity,
     SecTTMOperatingIncome,
     observe_sec_financial_operands,
 )
@@ -341,6 +342,160 @@ def test_the_10k_metadata_rule_does_not_admit_invalid_quarterly_operands():
     quarter, annual, rows = _packet()
     invalid = [*rows[:5], {**rows[5], "val": None}]
     assert _select((annual, quarter), invalid) is None
+
+
+@pytest.mark.parametrize("missing_operating", [True, False])
+def test_one_complete_quarterly_sales_concept_preserves_independent_facts(missing_operating):
+    quarter, annual, rows = _packet()
+    operating = rows[:2] if missing_operating else [*rows[:3], {**rows[3], "val": None}, *rows[4:]]
+    equity = {
+        "accn": quarter[0].accession,
+        "form": "10-Q",
+        "end": _QUARTER_END.isoformat(),
+        "val": 80,
+    }
+    selected = _select(
+        (annual, quarter),
+        operating,
+        other_facts={
+            "Revenues": {"units": {"USD": rows[2:]}},
+            "StockholdersEquity": {"units": {"USD": [equity]}},
+        },
+    )
+    assert selected is not None
+    periodic = selected.periodic
+    assert isinstance(periodic, SecFiscalQuarterInput)
+    assert periodic.reporting_quarter == "Q3"
+    assert periodic.current_quarter == SecReportedDuration(date(2026, 7, 1), _QUARTER_END)
+    observations = periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    income = {row.metric: row for row in observations}
+    assert (income["revenue"].current.amount, income["revenue"].prior.amount) == (25, 20)
+    if missing_operating:
+        assert income["operating_income"].current == "no_fact_for_scope"
+        assert income["operating_income"].prior == "no_fact_for_scope"
+    else:
+        assert income["operating_income"].current.amount == 25
+        assert income["operating_income"].prior == "invalid_fact"
+    operands = observe_sec_financial_operands(
+        periodic, selected.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+    )
+    assert isinstance(operands.equity, SecParentEquity)
+    assert operands.equity.amount_usd == 80
+    if missing_operating:
+        assert operands.ttm_operating_income == "no_fact_for_scope"
+    else:
+        assert isinstance(operands.ttm_operating_income, SecTTMOperatingIncome)
+        assert operands.ttm_operating_income.amount_usd == 110
+
+
+def test_first_quarter_can_use_the_same_reported_dates_for_quarter_and_ytd():
+    _, annual, rows = _packet()
+    current_end = date(2026, 3, 31)
+    quarter = _evidence("10-Q", sequence=2, end=current_end)
+    sales = [
+        _row(quarter, date(2026, 1, 1), current_end, 20),
+        _row(quarter, date(2025, 1, 1), date(2025, 3, 31), 15),
+    ]
+    result = _select(
+        (annual, quarter), rows[:2], other_facts={"Revenues": {"units": {"USD": sales}}}
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.periodic.reporting_quarter == "Q1"
+    assert result.periodic.current_fiscal_start == result.periodic.current_quarter.start
+    assert result.periodic.prior_fiscal_start == result.periodic.prior_quarter.start
+
+
+def test_complete_quarterly_operating_dates_do_not_move_when_sales_uses_a_different_column():
+    quarter, annual, rows = _packet()
+    revenue = [{**rows[2], "start": "2026-07-02"}, *rows[3:]]
+    selected = _select(
+        (annual, quarter), rows, other_facts={"Revenues": {"units": {"USD": revenue}}}
+    )
+    assert selected is not None
+    assert isinstance(selected.periodic, SecFiscalQuarterInput)
+    assert selected.periodic.current_quarter.start == date(2026, 7, 1)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "missing_ytd",
+        "nil_ytd",
+        "mixed",
+        "cashflow",
+        "foreign_unit",
+        "different_accession",
+        "different_form",
+    ],
+)
+def test_quarterly_sales_cannot_make_up_an_independently_unproved_period(problem):
+    quarter, annual, rows = _packet()
+    name = "NetCashProvidedByUsedInOperatingActivities" if problem == "cashflow" else "Revenues"
+    unit = "EUR" if problem == "foreign_unit" else "USD"
+    revenue = rows[2:]
+    other_facts = {name: {"units": {unit: revenue}}}
+    if problem in {"missing_ytd", "mixed"}:
+        missing = revenue.pop()
+        if problem == "mixed":
+            other_facts["RevenueFromContractWithCustomerExcludingAssessedTax"] = {
+                "units": {"USD": [missing]}
+            }
+    elif problem == "nil_ytd":
+        revenue[-1] = {**revenue[-1], "val": None}
+    elif problem == "different_accession":
+        revenue[-1] = {**revenue[-1], "accn": "0001234567-26-999999"}
+    elif problem == "different_form":
+        revenue[-1] = {**revenue[-1], "form": "10-K"}
+    assert _select((annual, quarter), rows[:2], other_facts=other_facts) is None
+
+
+@pytest.mark.parametrize("where", ["operating", "other_revenue"])
+@pytest.mark.parametrize("outside_comparison", [False, True])
+def test_an_incomplete_concept_can_still_dispute_a_candidate_quarter_date(
+    where, outside_comparison
+):
+    quarter, annual, rows = _packet()
+    shifted = {**rows[2], "start": "2026-07-02", "val": None}
+    revenue = rows[2:]
+    if outside_comparison:
+        revenue[0] = {**revenue[0], "start": "2026-07-03"}
+        revenue[1] = {**revenue[1], "start": "2025-07-04"}
+    operating = rows[:2]
+    evidence = {"Revenues": {"units": {"USD": revenue}}}
+    if where == "operating":
+        operating.append(shifted)
+    else:
+        evidence["RevenueFromContractWithCustomerExcludingAssessedTax"] = {
+            "units": {"USD": [shifted]}
+        }
+    assert _select((annual, quarter), operating, other_facts=evidence) is None
+
+
+def test_dated_prior_ytd_disputes_fallback_even_without_its_own_standalone_quarter():
+    quarter, annual, rows = _packet()
+    competing = {**rows[-1], "end": "2025-10-01", "val": None}
+    evidence = {"Revenues": {"units": {"USD": rows[2:]}}}
+    assert _select((annual, quarter), [*rows[:2], competing], other_facts=evidence) is None
+
+
+def test_equivalent_revenue_dates_prove_the_quarter_without_silently_picking_an_amount():
+    quarter, annual, rows = _packet()
+    first = rows[2:]
+    second = [{**rows[2], "val": 21}, *rows[3:]]
+    result = _select(
+        (annual, quarter),
+        rows[:2],
+        other_facts={
+            "Revenues": {"units": {"USD": first}},
+            "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": second}},
+        },
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert observations[0].current.reason == "conflicting_amounts"
 
 
 @pytest.mark.parametrize("reported_operating_current", [False, True])
