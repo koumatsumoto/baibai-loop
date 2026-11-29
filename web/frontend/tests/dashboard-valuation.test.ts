@@ -92,7 +92,7 @@ describe('Dashboard valuation display', () => {
       { reservation_id: 'sell', side: 'sell', ticker: '2222', sector: '情報・通信業', remaining_quantity: 100, price_guard_yen: '900', reserved_yen: 0, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },
     ]
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
-      createElement(MemoryRouter, null, createElement(PendingOrdersCard, { reservations })),
+      createElement(MemoryRouter, null, createElement(PendingOrdersCard, { reservations, generatedAt: '2026-10-16T06:00:00Z' })),
     ))
     expect(html).toContain('未約定注文')
     expect(html).toMatch(/買[\s\S]*1111/)
@@ -101,6 +101,31 @@ describe('Dashboard valuation display', () => {
     expect(html).not.toContain('￥90,000')
     expect(html.match(/今週中/g)).toHaveLength(2)
     expect(html.match(/取引所（自動振分）/g)).toHaveLength(2)
+  })
+
+  it('distinguishes passed deadlines using the generated view, not now or a reported expiry label', () => {
+    const base: ReservationView = {
+      reservation_id: 'base', side: 'buy', ticker: '1111', sector: '合成',
+      remaining_quantity: 100, price_guard_yen: '1000', reserved_yen: 100000,
+      expires_at: null, expiry_label: '今週中', route_label: null,
+    }
+    const reservations = [
+      { ...base, reservation_id: 'passed', ticker: '1111', expires_at: '2026-10-16T06:29:59Z' },
+      { ...base, reservation_id: 'future', ticker: '2222', expires_at: '2026-10-16T06:31:00Z' },
+      { ...base, reservation_id: 'label-only', ticker: '3333' },
+    ]
+    const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(
+      PendingOrdersCard, { reservations, generatedAt: '2026-10-16T15:30:00+09:00' },
+    )))
+    const rows = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
+    const row = (ticker: string) => rows.find(value => value.includes('>' + ticker + '<'))
+    expect(row('1111')).toContain('期限経過・結果未確認')
+    expect(row('2222')).not.toContain('期限経過・結果未確認')
+    expect(row('3333')).not.toContain('期限経過・結果未確認')
+    for (const ticker of ['1111', '2222', '3333']) {
+      expect(row(ticker)).toContain('￥100,000')
+      expect(row(ticker)).toContain('今週中')
+    }
   })
 
   it('shows complete assets, unrealized P&L, allocation, and the market basis date', () => {
@@ -310,7 +335,7 @@ it('preserves fractional holding prices and order guards while notionals remain 
           market_price_yen: '1052.5', market_value_yen: 210_500,
           unrealized_pnl_yen: 0, unrealized_pnl_pct: 0 }], warnings: [],
       }),
-      createElement(PendingOrdersCard, { reservations: [{
+      createElement(PendingOrdersCard, { generatedAt: '2026-10-16T06:00:00Z', reservations: [{
         reservation_id: 'fractional', side: 'buy', ticker: '2222', sector: 'test',
         remaining_quantity: 100, price_guard_yen: '1052.5', reserved_yen: 105_250,
         expires_at: null, expiry_label: null, route_label: null,
