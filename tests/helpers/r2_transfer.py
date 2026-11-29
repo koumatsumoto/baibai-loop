@@ -18,6 +18,9 @@ def _fake_aws(tmp_path: Path) -> tuple[Path, Path]:
     executable.write_text(
         """#!/usr/bin/env bash
 printf "%s\\n" "$*" >> "$AWS_LOG"
+if [[ -n "${AWS_FAKE_RETRY_LOG:-}" ]]; then
+  printf '%s %s %s\\n' "$1" "$2" "${AWS_MAX_ATTEMPTS:-unset}" >> "$AWS_FAKE_RETRY_LOG"
+fi
 if [[ -n "${EXPECT_FAKE_R2_CREDENTIALS:-}" && "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" != "$EXPECT_FAKE_R2_CREDENTIALS" ]]; then
   printf 'unexpected synthetic credentials; values withheld\\n' >&2
   exit 97
@@ -152,6 +155,7 @@ if [[ "$1 $2" == "s3api put-object" ]]; then
   fi
   cp "$body" "${AWS_FAKE_STATE}/put-${slug}" || exit 97
   printf 'x' >> "${AWS_FAKE_STATE}/generation-${slug}"
+  if [[ -n "${AWS_FAKE_PUT_UNCONFIRMED:-}" ]]; then exit 255; fi
   if [[ -n "$wants_etag" && -n "${AWS_FAKE_PUT_ETAG_OVERRIDE:-}" ]]; then
     printf '%s\\n' "$AWS_FAKE_PUT_ETAG_OVERRIDE"
   elif [[ -n "$wants_etag" && -z "${AWS_FAKE_MISSING_PUT_ETAG:-}" ]]; then

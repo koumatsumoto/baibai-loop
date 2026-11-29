@@ -47,6 +47,13 @@ gh run list --workflow cloud-daily-batch-current.yml --branch main --event workf
 gh run watch "${RUN_ID:?対象の日次run IDを指定}" --exit-status --interval 60
 ```
 
+watchの終了statusは日米を合わせたrun全体の結果。対象runのattempt番号を確認し、同じattemptの `daily` と `us-market` を別々に確認する。
+
+```bash
+gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象の日次run IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
+  --jq '.jobs[] | {name, status, conclusion}'
+```
+
 [対象日](src/baibai_jobs/schedule.py)は手動の省略時は元run作成日のJST日付、定期は元run作成時点の直近cron枠。待機・再attemptで時計を変えない。寄前・場中はJSTの前日を明示する（前営業日に丸めない）。ローカルのActions起動には[コマンド単位で `GH_ACTIONS_TOKEN` を渡す](../docs/development.md#3-運用する端末に-env-を用意する)。
 
 ### 旧writerの停止確認
@@ -216,7 +223,7 @@ with_publication_lease() (
 
 関数は処理の失敗後もreleaseを試す。解放失敗ではhandleを保持する。busyならowner/expiry/runを確認し、hard cancel後も元期限までは待つ。Actionsのqueueだけではlocal writerを排除できない。不正leaseは自動修復せず、全active/pending writerがいないと確認した明示復旧時だけexact keyを扱う。prefix削除や世代の書換えで古いwriterを通さない。
 
-原本に基づく修正は隔離copyで先に比較し、承認済みの共通日次へ同梱する。MarketやRunsだけの上書きは行わない。経済だけの承認済み変更は `with_publication_lease jobs/scripts/r2_transfer.sh push-indicators` を使い、L2利用のための再pushは不要。
+原本に基づく修正は隔離copyで先に比較し、承認済みの共通日次へ同梱する。MarketやRunsだけの上書きは行わない。経済だけの承認済み変更は `with_publication_lease jobs/scripts/r2_transfer.sh push-indicators` を使い、L2利用のための再pushは不要。App・経済の手動転送で条件付きPUTはリトライしない。応答不明・有効なETagなしでは、成功扱いせず正本を照合する。
 
 ### machine公開の結果不明
 

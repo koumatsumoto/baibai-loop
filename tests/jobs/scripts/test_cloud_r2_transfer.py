@@ -233,7 +233,7 @@ def test_application_put_without_usable_etag_removes_stale_marker(tmp_path: Path
         text=True,
     )
     assert result.returncode != 0
-    assert "application uploaded but no usable ETag returned" in result.stderr
+    assert "store PUT returned no usable ETag: baibai.sqlite" in result.stderr
     assert not generation.exists()
     assert (Path(env["AWS_FAKE_STATE"]) / "generation-baibai.sqlite").exists()
 
@@ -362,6 +362,52 @@ def test_indicator_push_merges_the_cloud_store_before_uploading(tmp_path: Path) 
     assert not any("indicators.sqlite.bak" in command for command in commands)
     assert "backup=" not in completed.stdout
     assert old_backup.read_bytes() == b"old backup is not a publication input"
+
+
+@pytest.mark.parametrize("key", ["baibai.sqlite", "indicators.sqlite"])
+@pytest.mark.parametrize("response", ["lost", "missing_etag"])
+def test_store_put_does_not_report_success_on_unconfirmed_response(
+    tmp_path: Path, key: str, response: str
+) -> None:
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    env = _environment(bin_dir, log)
+    retry_log = tmp_path / "aws-retries.log"
+    env.update(AWS_MAX_ATTEMPTS="9", AWS_FAKE_RETRY_LOG=str(retry_log))
+    env["AWS_FAKE_PUT_UNCONFIRMED" if response == "lost" else "AWS_FAKE_MISSING_PUT_ETAG"] = "1"
+    generation = Path(env["R2_GENERATION_DIR"]) / "baibai.sqlite.etag"
+    if key == "baibai.sqlite":
+        generation.write_text('"etag-stable"\n')
+        options = ["push-app", "--expect-bucket", "baibai-stores"]
+    else:
+        options = ["push-indicators"]
+
+    completed = subprocess.run(
+        [root / "jobs/scripts/r2_transfer.sh", *options],
+        cwd=root,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == (255 if response == "lost" else 1)
+    assert "store push:" not in completed.stdout
+    assert len(_remote_writes(log)) == 1
+    assert '--if-match "etag-stable"' in _remote_writes(log)[0]
+    assert (Path(env["AWS_FAKE_STATE"]) / f"generation-{key}").read_text() == "x"
+    expected_reads = (
+        ["s3api head-object 9"]
+        if key == "baibai.sqlite"
+        else ["s3api head-object 9", "s3api get-object 9", "s3api head-object 9"]
+    )
+    assert retry_log.read_text().splitlines() == [*expected_reads, "s3api put-object 1"]
+    assert "verify current R2 before retrying" in completed.stderr
+    if key == "baibai.sqlite":
+        if response == "lost":
+            assert generation.read_text() == '"etag-stable"\n'
+        else:
+            assert not generation.exists()
 
 
 @pytest.mark.parametrize("failure", ["lease", "generation"])
