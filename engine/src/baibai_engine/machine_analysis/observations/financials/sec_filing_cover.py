@@ -10,7 +10,11 @@ from typing import Literal
 from xml.etree import ElementTree as ET  # nosec B405
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES, PrimaryUSVenue
-from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery
+from baibai_engine.data_collection.providers.sec_edgar import (
+    SecEdgarQuery,
+    SecPeriodicSubmissionMetadata,
+)
+from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import SecFilingWitness
 
 _IX = "{http://www.xbrl.org/2013/inlineXBRL}"
@@ -19,8 +23,6 @@ _XHTML = "{http://www.w3.org/1999/xhtml}"
 _NIL = "{http://www.w3.org/2001/XMLSchema-instance}nil"
 _CIK_SCHEME = "http://www.sec.gov/CIK"
 _MAX_BYTES = 16 * 1024 * 1024
-_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.html?")
-_ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
 _DEI = re.compile(r"https?://xbrl\.sec\.gov/dei/[0-9]{4}(?:-[0-9]{2}-[0-9]{2})?")
 _INERT_HTML_DOCTYPE = re.compile(r"<!DOCTYPE\s+html\s*>", re.IGNORECASE)
 _DECLARATION = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
@@ -191,16 +193,13 @@ def _common_stock(title: str) -> bool | None:
     return False if _NON_COMMON.search(label) else None
 
 
-def observe_sec_cover_security(
+def _read_filing_cover(
     capture: SecFilingCoverCapture,
     *,
-    filing: SecFilingWitness,
+    filing: SecFilingWitness | SecPeriodicSubmissionMetadata,
     primary_document: str,
-    sec_symbol: str,
-    primary_mic: PrimaryUSVenue,
     cutoff: datetime,
-) -> SecCoverSecurity | SecCoverUnavailable:
-    """Verify a single security class in one issuer context, not its current listing status."""
+) -> tuple[ET.Element, dict[str, str]] | SecCoverUnavailable:
     if any(
         stamp.utcoffset() is None for stamp in (capture.received_at, cutoff, filing.accepted_at)
     ):
@@ -208,23 +207,14 @@ def observe_sec_cover_security(
     received = capture.received_at.astimezone(UTC)
     if received > cutoff.astimezone(UTC):
         return "not_yet_received"
-    issuer = SecEdgarQuery("submissions", filing.issuer_cik).cik
-    if primary_mic not in US_PRIMARY_VENUES or not sec_symbol or sec_symbol != sec_symbol.strip():
-        raise ValueError("SEC cover requires an exact primary venue and SEC symbol")
-    if not _ACCESSION.fullmatch(filing.accession) or not _FILE.fullmatch(primary_document):
-        raise ValueError("SEC cover requires a pinned accession and its primary XHTML filename")
-    archive = filing.accession.replace("-", "")
-    url = (
-        f"https://www.sec.gov/Archives/edgar/data/{issuer.lstrip('0')}/{archive}/{primary_document}"
-    )
+    query = SecFilingDocumentQuery(filing.issuer_cik, filing.accession, primary_document)
+    url = query.url
+    published_at = filing.published_at if isinstance(filing, SecFilingWitness) else None
     if (
         received < filing.accepted_at.astimezone(UTC)
         or (
-            filing.published_at is not None
-            and (
-                filing.published_at.utcoffset() is None
-                or received < filing.published_at.astimezone(UTC)
-            )
+            published_at is not None
+            and (published_at.utcoffset() is None or received < published_at.astimezone(UTC))
         )
         or capture.request_url != url
         or capture.response_url != url
@@ -236,9 +226,54 @@ def observe_sec_cover_security(
     ):
         return "unusable_filing_original"
     try:
-        root, namespaces = _parse_xhtml(capture.body)
+        return _parse_xhtml(capture.body)
     except (ET.ParseError, ValueError):
         return "unusable_filing_original"
+
+
+def is_sec_filing_cover_original(
+    capture: SecFilingCoverCapture,
+    *,
+    filing: SecFilingWitness | SecPeriodicSubmissionMetadata,
+    primary_document: str,
+    cutoff: datetime,
+) -> bool:
+    """Reject a successful HTTP landing/error page without inferring share eligibility."""
+    parsed = _read_filing_cover(
+        capture,
+        filing=filing,
+        primary_document=primary_document,
+        cutoff=cutoff,
+    )
+    if isinstance(parsed, str):
+        return False
+    root, _ = parsed
+    issuer = SecEdgarQuery("submissions", filing.issuer_cik).cik
+    return issuer in _contexts(root).values()
+
+
+def observe_sec_cover_security(
+    capture: SecFilingCoverCapture,
+    *,
+    filing: SecFilingWitness,
+    primary_document: str,
+    sec_symbol: str,
+    primary_mic: PrimaryUSVenue,
+    cutoff: datetime,
+) -> SecCoverSecurity | SecCoverUnavailable:
+    """Verify a single security class in one issuer context, not its current listing status."""
+    if primary_mic not in US_PRIMARY_VENUES or not sec_symbol or sec_symbol != sec_symbol.strip():
+        raise ValueError("SEC cover requires an exact primary venue and SEC symbol")
+    parsed = _read_filing_cover(
+        capture,
+        filing=filing,
+        primary_document=primary_document,
+        cutoff=cutoff,
+    )
+    if isinstance(parsed, str):
+        return parsed
+    root, namespaces = parsed
+    issuer = SecEdgarQuery("submissions", filing.issuer_cik).cik
     matches = []
     for context, fields in _cover_fields(root, namespaces, issuer).items():
         symbols = fields.get("TradingSymbol", set())
@@ -264,7 +299,7 @@ def observe_sec_cover_security(
         title,
         exchange,
         _common_stock(title),
-        received,
-        url,
+        capture.received_at.astimezone(UTC),
+        capture.request_url,
         capture.body_sha256,
     )

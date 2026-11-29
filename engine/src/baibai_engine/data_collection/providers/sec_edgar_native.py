@@ -113,6 +113,13 @@ def _same_day_identity(
 class SecFilingReceipts(_Record):
     index: SecRawReceipt | None = None
     cover: SecRawReceipt | None = None
+    acquisition: Literal["ready", "amendment_originals"] | None = None
+
+    @model_validator(mode="after")
+    def _completed_originals(self) -> Self:
+        if self.acquisition is not None and (self.index is None or self.cover is None):
+            raise ValueError("completed SEC acquisition needs both verified archive originals")
+        return self
 
 
 class SecIssuerReceipts(_Record):

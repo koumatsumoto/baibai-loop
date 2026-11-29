@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 
 from httpx2 import Headers
 
+from baibai_engine.data_collection.providers.sec_edgar import SecPeriodicSubmissionMetadata
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     SecFilingWitness,
@@ -226,7 +227,10 @@ class _IndexDocument(HTMLParser):
 
 
 def read_sec_public_filing_index(
-    capture: SecFilingIndexCapture, *, filing: SecFilingWitness, cutoff: datetime
+    capture: SecFilingIndexCapture,
+    *,
+    filing: SecFilingWitness | SecPeriodicSubmissionMetadata,
+    cutoff: datetime,
 ) -> SecPublicFilingObservation | None:
     """Confirm the accession and its report end, not the initial dissemination time."""
     if any(stamp.utcoffset() is None for stamp in (capture.received_at, cutoff)):
@@ -248,8 +252,9 @@ def read_sec_public_filing_index(
         raise ValueError("SEC filing index bytes do not match the receipt's SHA-256")
     if filing.accepted_at.utcoffset() is None or observed_at < filing.accepted_at.astimezone(UTC):
         raise ValueError("SEC public observation is before filing acceptance")
-    if filing.published_at is not None and (
-        filing.published_at.utcoffset() is None or observed_at < filing.published_at.astimezone(UTC)
+    published_at = filing.published_at if isinstance(filing, SecFilingWitness) else None
+    if published_at is not None and (
+        published_at.utcoffset() is None or observed_at < published_at.astimezone(UTC)
     ):
         raise ValueError("SEC public observation is before witnessed filing publication")
     headers = Headers(capture.headers)
