@@ -40,6 +40,9 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
     read_sec_public_filing_index,
 )
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
+from baibai_engine.machine_analysis.screening.us_financial_projection import (
+    project_us_listing_financials,
+)
 from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
@@ -574,6 +577,80 @@ def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(targ
     assert known.periodic_period_end == date(2025, 12, 31)
     assert known.periodic_accession != period.filing.accession
     assert not result.operands_by_instrument
+
+
+@pytest.mark.parametrize(
+    ("title", "cover_state", "expected_stock", "growth_state", "missing"),
+    [
+        ("Common Stock", "available", True, "input_unresolved", ("quarter_comparatives_missing",)),
+        ("Preferred Stock", "available", False, "not_selected", ()),
+        ("Common Stock", "too_late", None, "input_unresolved", ("common_stock_unverified",)),
+        ("Common Stock", "wrong_document", None, "input_unresolved", ("common_stock_unverified",)),
+    ],
+)
+def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quarterly_growth(
+    target, originals, title, cover_state, expected_stock, growth_state, missing
+):
+    store, quarter, front_page, cutoff = originals
+    cik = quarter.filing.issuer_cik
+    saved = read_sec_intake_current(store)
+    refs = saved.checkpoint.issuers[cik]
+    (accession,) = refs.filings.keys() - {quarter.filing.accession}
+    original = refs.filings[accession]
+    document = "unrelated.htm" if cover_state == "wrong_document" else "example-10k.htm"
+    raw = cover._capture(
+        cover._row(title, symbol="GOOG", venue="Nasdaq"),
+        contexts=cover._context(cik=cik),
+    ).body
+    assert original.index is not None
+    annual_cover = front_page.model_copy(
+        update={
+            "url": original.index.url.rsplit("/", 1)[0] + "/" + document,
+            "received_at": cutoff + timedelta(seconds=1)
+            if cover_state == "too_late"
+            else front_page.received_at,
+            "body_sha256": sha256(raw).hexdigest(),
+            "size": len(raw),
+        }
+    )
+    write_sec_original(store, annual_cover, raw)
+    annual_only = refs.model_copy(
+        update={"filings": {accession: original.model_copy(update={"cover": annual_cover})}}
+    )
+    write_sec_intake_current(
+        store,
+        saved.checkpoint.model_copy(update={"issuers": {cik: annual_only}}),
+        previous=saved,
+    )
+
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    assert result.sec.by_issuer[cik].periodic_accession == accession
+    instrument = "us:alpaca:class-c"
+    operands = result.operands_by_instrument.get(instrument)
+    if expected_stock is None:
+        assert operands is None
+    else:
+        assert operands is not None
+        assert operands.common_stock is expected_stock
+        assert operands.available_at == annual_cover.received_at
+        assert operands.equity is None
+        assert operands.annual is None
+        assert operands.capitalization is None
+    assert "us:alpaca:class-a" not in result.operands_by_instrument
+
+    projected = project_us_listing_financials(
+        instrument,
+        ("XNAS", "GOOG"),
+        price_session=target.listing.slice.session,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    )
+    assert projected.common_stock is expected_stock
+    assert projected.discovery.growth.state == growth_state
+    assert projected.discovery.growth.missing == missing
+    assert not projected.discovery.admits_research
 
 
 def _observe_annual_amendment(store, report_end, *, received_at):

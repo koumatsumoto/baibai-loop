@@ -49,10 +49,14 @@ class USFinancialSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     growth: GrowthDiscovery
     operating_recovery: USOperatingRecovery | None
+    common_stock: bool | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @property
     def admits_research(self) -> bool:
-        return USFinancialDiscovery(self.growth, self.operating_recovery).admits_research
+        return (
+            self.common_stock is not False
+            and USFinancialDiscovery(self.growth, self.operating_recovery).admits_research
+        )
 
 
 class USSelectionRow(BaseModel):
@@ -71,6 +75,9 @@ class USSelectionRow(BaseModel):
 
     @property
     def admits_research(self) -> bool:
+        # Keep the measured technical state even when a proved non-common class is excluded.
+        if self.financial is not None and self.financial.common_stock is False:
+            return False
         return self.technical_state == "matched" or (
             self.financial is not None and self.financial.admits_research
         )

@@ -307,7 +307,7 @@ def _read_fixed(
             canonical_json(
                 {
                     "identity": proof.model_dump(mode="json"),
-                    "selector": "native-fiscal-v3" if read_periods is None else "explicit-v3",
+                    "selector": "native-fiscal-v4" if read_periods is None else "explicit-v4",
                     "filings": {cik: refs.model_dump(mode="json") for cik, refs in by_cik.items()},
                 }
             )
@@ -400,7 +400,7 @@ def _read_fixed(
         sec.by_issuer[cik] = replace(replayed, symbols=sec.by_issuer[cik].symbols)
         validated = True
         cover = refs.filings[period.filing.accession].cover
-        if not isinstance(period, SecFiscalQuarterInput) or cover is None:
+        if cover is None:
             continue
         try:
             cover_bytes = body(cover)
@@ -416,13 +416,11 @@ def _read_fixed(
             cover.body_sha256,
             cover_bytes,
         )
-        derived = observe_sec_financial_operands(
-            period,
-            year,
-            expected_cik=cik,
-            cutoff=cutoff,
-        )
-        eq, ttm = derived.equity, derived.ttm_operating_income
+        # A verified 10-K cover identifies a security even without a supported Q4 comparison.
+        eq, ttm = None, None
+        if isinstance(period, SecFiscalQuarterInput):
+            derived = observe_sec_financial_operands(period, year, expected_cik=cik, cutoff=cutoff)
+            eq, ttm = derived.equity, derived.ttm_operating_income
         industry = industries.get(cik)
         margin_applicable = (
             None

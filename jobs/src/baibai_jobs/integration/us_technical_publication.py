@@ -107,6 +107,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
             financial_rows[subject] = USFinancialSelection(
                 growth=result.discovery.growth,
                 operating_recovery=result.discovery.operating_recovery,
+                common_stock=result.common_stock,
             )
     rows = tuple(
         USSelectionRow.model_validate(

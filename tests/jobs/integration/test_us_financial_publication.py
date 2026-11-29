@@ -7,11 +7,13 @@ from hashlib import sha256
 from json import dumps, loads
 from uuid import UUID
 
+import pytest
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
 
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USQuarterEndEquity,
@@ -169,3 +171,76 @@ def test_mismatched_financial_cutoff_cannot_be_published(tmp_path):
     sec = replace(ready.financial.sec, cutoff=ready.technical.cutoff_at + timedelta(seconds=1))
     ready = replace(ready, financial=replace(ready.financial, sec=sec))
     assert _publish(tmp_path / "rejected.sqlite", ready) == "absent"
+
+
+@pytest.mark.parametrize(
+    ("observed_stock", "within_cutoff", "expected_stock", "admitted"),
+    [
+        (False, True, False, False),
+        (False, False, None, True),
+        (None, True, None, True),
+        (True, True, True, True),
+    ],
+)
+def test_ordinary_discovery_excludes_only_verified_non_common_while_keeping_technical_evidence(
+    tmp_path, observed_stock, within_cutoff, expected_stock, admitted
+):
+    ready = _financial_input(future=not within_cutoff)
+    first = ready.technical.rows[0]
+    instrument = first.target.instrument_id
+    mic, symbol = first.target.listing_key
+    measured = GeneratedModel(
+        model_id="technical_analysis",
+        subject=instrument,
+        calculation_revision="fixture",
+        payload={
+            "market": "US",
+            "primary_mic": mic,
+            "ticker": symbol,
+            "price_source": "alpaca_sip_daily_split",
+        },
+    )
+    first = replace(
+        first,
+        technical=TechnicalDiscovery("matched", ready.technical.price_session.isoformat(), True),
+        missing_current=False,
+    )
+    finance = replace(
+        ready.financial,
+        operands_by_instrument={
+            instrument: replace(
+                ready.financial.operands_by_instrument[instrument], common_stock=observed_stock
+            )
+        },
+    )
+    fixed = replace(
+        ready,
+        financial=finance,
+        technical=replace(
+            ready.technical, models=(measured,), rows=(first, *ready.technical.rows[1:])
+        ),
+    )
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, fixed) == "published"
+    saved = read_publication(path=path, market="US")
+    member = next(row for row in saved.selection.result.rows if row.instrument_id == instrument)
+    assert instrument in saved.selection.universe_tickers
+    assert member.technical_state == "matched"
+    assert member.financial.common_stock is expected_stock
+    assert member.admits_research is admitted
+
+    discovery = _read(path)
+    assert discovery["universe_count"] == 2
+    assert discovery["technical_matched_count"] == 1
+    assert discovery["financial_input_unresolved_count"] == (2 if expected_stock is None else 1)
+    assert discovery["matched_count"] == int(admitted)
+    assert [entry["instrument_id"] for entry in discovery["candidates"]] == (
+        [instrument] if admitted else []
+    )
+    for question in ("earning_power", "operating_recovery"):
+        expected = (
+            [instrument] if expected_stock is True and question == "operating_recovery" else []
+        )
+        assert [
+            entry["instrument_id"] for entry in _read(path, question=question)["candidates"]
+        ] == expected

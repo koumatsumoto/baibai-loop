@@ -21,7 +21,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     evaluate_us_financial_discovery,
 )
 
-US_FINANCIAL_REVISION = "sec-issuer-comparatives-v1"
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +59,7 @@ class USFinancialPublicationInput:
 class USListingFinancialResult:
     discovery: USFinancialDiscovery
     model: GeneratedModel | None
+    common_stock: bool | None = None
 
 
 def project_us_listing_financials(
@@ -102,10 +103,11 @@ def project_us_listing_financials(
             raise ValueError("US stock operands require a receipt clock")
         if operands.available_at > cutoff:
             operands = None
+    common_stock = operands.common_stock if operands else None
     discovery = evaluate_us_financial_discovery(
         listing[1],
         issuer=issuer,
-        common_stock=operands.common_stock if operands else None,
+        common_stock=common_stock,
         operating_margin_applicable=operands.operating_margin_applicable if operands else None,
         equity=operands.equity if operands else None,
         annual=operands.annual if operands else None,
@@ -132,4 +134,4 @@ def project_us_listing_financials(
             "operands": _OPERANDS.dump_python(operands, mode="json") if operands else None,
         },
     )
-    return USListingFinancialResult(discovery, model)
+    return USListingFinancialResult(discovery, model, common_stock)

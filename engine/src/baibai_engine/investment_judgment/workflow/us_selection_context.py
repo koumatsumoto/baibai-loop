@@ -67,18 +67,19 @@ def _read_page(
     multi = saved.result.includes_financial_screening
     if question is not None and not multi:
         raise ValueError("the saved US selection contains no financial screening")
+    admitted = (row for row in saved.result.rows if row.admits_research)
     if question is None:
-        matched = tuple(row for row in saved.result.rows if row.admits_research)
+        matched = tuple(admitted)
     elif question == "earning_power":
         matched = tuple(
             row
-            for row in saved.result.rows
+            for row in admitted
             if row.financial and "profit_growth" in row.financial.growth.matched_paths
         )
     else:
         matched = tuple(
             row
-            for row in saved.result.rows
+            for row in admitted
             if row.financial
             and (
                 "operating_recovery" in row.financial.growth.matched_paths

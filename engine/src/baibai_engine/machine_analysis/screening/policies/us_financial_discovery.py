@@ -100,6 +100,8 @@ def evaluate_us_financial_discovery(
         for row in issuer.periodic
         if row.basis == "quarter" and row.current_period.end == issuer.periodic_period_end
     )
+    if not rows:
+        return _unresolved("quarter_comparatives_missing")
     sales, operating = (_quarter_operand(rows, key) for key in ("revenue", "operating_income"))
     aligned = (
         sales is not None
