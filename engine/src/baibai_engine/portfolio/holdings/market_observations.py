@@ -36,7 +36,7 @@ from baibai_engine.machine_analysis.observations.prices.calendar_reader import (
 from baibai_engine.machine_analysis.observations.prices.price_basis import share_unit_factor
 from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsAdjustmentFactorEvent,
-    close_conflicts_with_observed_range,
+    close_conflicts_with_jquants_row,
 )
 from baibai_engine.machine_analysis.observations.prices.sessions import latest_eligible_close_date
 from baibai_engine.portfolio.ledger.events import ShareConversionEvent, matches_share_conversion
@@ -77,7 +77,7 @@ def read_unadjusted_closes(
     """Read exact ticker quotes on one market-wide date and one read snapshot.
 
     Missing, adjusted-only or invalid closes are absent, including a close
-    contradicted by its own observed high/low. Never use an earlier ticker date.
+    contradicted by observed high/low or zero raw Vo/Va. Never use an earlier ticker date.
     A supplied connection's transaction belongs to the caller.
     """
     if not tickers:
@@ -113,11 +113,12 @@ def read_unadjusted_closes(
         for batch in batched(dict.fromkeys(tickers), 500, strict=False):
             placeholders = ", ".join("?" for _ in batch)
             rows = conn.execute(
-                "SELECT ticker, close, high, low FROM jquants_daily_bars "  # nosec B608
+                "SELECT ticker, close, high, low, volume, turnover_value "  # nosec B608
+                "FROM jquants_daily_bars "
                 f"WHERE traded_at = ? AND ticker IN ({placeholders})",
                 (price_as_of_text, *batch),
             )
-            for ticker, close, high, low in rows:
+            for ticker, close, high, low, volume, turnover in rows:
                 try:
                     close_yen = float(close)
                 except (TypeError, ValueError):
@@ -125,7 +126,9 @@ def read_unadjusted_closes(
                 if (
                     isfinite(close_yen)
                     and close_yen > 0
-                    and not close_conflicts_with_observed_range(close_yen, high=high, low=low)
+                    and not close_conflicts_with_jquants_row(
+                        close_yen, high=high, low=low, volume=volume, turnover_value=turnover
+                    )
                 ):
                     quotes[str(ticker)] = UnadjustedCloseObservation(close_yen, price_as_of)
         return quotes
