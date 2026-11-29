@@ -28,6 +28,7 @@ from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_web.readmodel.proposal_models import SavedProposalView
 from baibai_web.sources.proposal import read_saved_proposal_view
+from baibai_web.sources.us_proposal import read_us_proposal_in_snapshot
 
 
 def _fixed_case_completed(connection: sqlite3.Connection, proposal: TradeProposal) -> bool:
@@ -67,6 +68,41 @@ def _fixed_case_completed(connection: sqlite3.Connection, proposal: TradeProposa
     )
 
 
+def _check_us_view(args: argparse.Namespace) -> int:
+    stage = "captured_us_clock"
+    try:
+        captured = json.loads(args.latest_json.read_bytes())
+        generation = datetime.fromisoformat(captured["generated_at"])
+        if generation.utcoffset() is None:
+            raise ValueError
+        stage = "app_us_publication"
+        with closing(connect_read_only(args.db)) as connection:
+            connection.execute("BEGIN")
+            expected = read_us_proposal_in_snapshot(connection, generated_at=generation)
+        history = expected.history.proposals
+        available = ([expected.proposal] if expected.proposal is not None else []) + history
+        target = (
+            expected.proposal
+            if args.proposal_id is None
+            else next((row for row in available if row.proposal_id == args.proposal_id), None)
+        )
+        if target is None or any(row.published_at > generation for row in available):
+            raise ValueError
+        print(f"PASS {stage}")
+
+        stage = "captured_us_proposal"
+        # Compare the actual wire fields so omitted nulls, times, prices and the
+        # independent decision digest cannot be filled by revalidating the capture.
+        if encode_json(captured) != encode_json(expected.model_dump(mode="json")):
+            raise ValueError
+        print(f"PASS {stage}")
+    except Exception:
+        # Never print the captured proposal, path or validation details.
+        print(f"FAIL {stage}")
+        return 1
+    return 0
+
+
 class _Arguments(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
         self.exit(2, "FAIL arguments\n")
@@ -75,10 +111,11 @@ class _Arguments(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = _Arguments(description=__doc__)
     parser.add_argument("--db", required=True, type=Path)
+    parser.add_argument("--market", choices=("JP", "US"), default="JP")
     parser.add_argument("--latest-json", required=True, type=Path)
-    parser.add_argument("--history-json", required=True, type=Path)
+    parser.add_argument("--history-json", type=Path, help="required for JP; US carries its history")
     parser.add_argument(
-        "--proposal-id", help="require this exact ID to be the App's official latest"
+        "--proposal-id", help="check the JP latest, or this exact proposal in US latest/history"
     )
     parser.add_argument(
         "--require-completed",
@@ -89,7 +126,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.market == "US":
+        if args.history_json is not None or args.require_completed:
+            parser.error("US uses the combined view, not JP history or Case completion")
+        return _check_us_view(args)
+    if args.history_json is None:
+        parser.error("JP requires its history view")
     stage = "app_publication"
     try:
         with closing(connect_read_only(args.db)) as connection:

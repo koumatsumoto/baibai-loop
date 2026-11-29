@@ -649,6 +649,15 @@ uv run python -m tools.diagnostics.check_served_proposal \
 
 診断は訂正を反映した正式latestの本文、履歴の形式・発行索引・生成時刻、Caseの対象/結果/Selectionを照合する。正式latest以外は、選択した過去レポートの本文や後日の人間報告がAppと一致するかまでは確認しない。`--proposal-id`で正式latestのIDを指定できる。`--require-completed`はCase完了参照まで同じ提案であることを求める場合だけ使う（後日の訂正で異なり得る）。終了0は配備・実画面・新規提案発行や売買の証明ではない。
 
+米国株は認証済み本番の `/api/us-proposal/latest` を私有ファイルに取得し、同様に同じApp取得版と表示objectの版を固定して照合する。
+
+```bash
+uv run python -m tools.diagnostics.check_served_proposal --market US \
+  --db "$APP_COPY" --latest-json "$AUTH_US_JSON" --proposal-id "$PROPOSAL_ID"
+```
+
+指定IDの判断が公開範囲内（最新または直近履歴）にあり、保存済み査読SHA・判断・USD・立会日を含む表示JSON全体が固定Appの投影と一致する場合だけ成功。隔離生成にも使えるため、成功だけでは本番の認証応答・配信元のApp版や新規発行を証明しない。
+
 [Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。配備を待たせたり旧形式の互換実装を残したりしない。
 
 ```bash

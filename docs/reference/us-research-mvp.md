@@ -56,6 +56,8 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 2. 当期の開示・対象期間・必要な反対材料を実際に読み、原典・読取時刻と結論を区別する。比較時は同じ元手・終期で基本／下振れの一株価値・取得権のある分配と無利息USD現金を比べ、前提を示す。未確認の数量・執行条件・円換算・税費用は含めない。必要な根拠がなければ `comparison: null` と未確認理由を書く。
 3. 別担当が原典、価格と権利、期間、反証、比較前提を読み、出力の `report_id` と `draft_sha256` に査読者・時差付き日時・`conclusion: "pass"`・確認内容を結び付ける。[原稿と査読JSONの例](../../tests/tools/test_us_research_report.py)。CLIは資料の真偽や査読者本人を認証しない。
 
+通常選抜から選んだ銘柄は、`selection-context --market US` の `generation_id`・`screening_selection_id`・`selection_sha256` を原稿の `screening_basis` に記録し、四つの作成・保存入口へ同じ `--runs-path "$PINNED_RUNS"` を渡す。選抜された銘柄ID・市場・ティッカー・立会を照合し、保存済みのSECモデルがあればCIKも照合する。原稿の締切後に発行された候補は使わない。銘柄指定の原稿と発行済みの読戻しには不要。
+
 新規の `draft-digest` / `save` には取得時の現行マスターと固定したPaperのNY暦を渡す。`--calendar-proof` には取得の `calendar.json`、または[合成例の形式](../../tests/tools/test_us_research_report_daily_close.py)で固定した、`date_type=TRADING` の完全な実受領を使う。暦も価格も、URL・全文受領時刻・応答全文とSHAを後付けしない。
 
 ```bash
