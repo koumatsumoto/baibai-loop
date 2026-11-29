@@ -185,7 +185,7 @@ def test_sec_contact_blank_or_invalid_never_creates_a_source(run, contact, monke
         assert report["sec_configuration"] == "invalid_contact"
         assert contact not in json.dumps(report)
     else:
-        assert "sec_configuration" not in report
+        assert report["sec_configuration"] == "not_configured"
 
 
 def _companyfacts():

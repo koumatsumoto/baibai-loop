@@ -639,8 +639,10 @@ def main(
                 if config is not None
                 else None,
             )
-            if invalid_contact:
-                report["sec_configuration"] = "invalid_contact"
+            if capture_sec_identity is None and config is None:
+                report["sec_configuration"] = (
+                    "invalid_contact" if invalid_contact else "not_configured"
+                )
     except (Exception, R2OperationStopped) as error:
         code, report = 1, {"status": "failed", "reason": type(error).__name__}
     print(json.dumps(report, sort_keys=True))
