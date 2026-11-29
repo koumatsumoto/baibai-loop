@@ -134,7 +134,9 @@ def _period_spans(
     except (ValueError, ArithmeticError):
         return set()
 
-    operating = _concept_spans(source, "OperatingIncomeLoss")
+    # A malformed metric amount does not erase a verified annual filing's dates.
+    # Its value is checked separately when each certified period is observed.
+    operating = _concept_spans(source, "OperatingIncomeLoss", require_amount=filing.form != "10-K")
     if filing.form != "10-K":
         return operating
     selected = _fiscal_years(operating, index.report_end)
@@ -160,7 +162,9 @@ def _period_spans(
     }
 
 
-def _concept_spans(source: _PinnedCompanyFacts, tag: str) -> set[SecReportedDuration]:
+def _concept_spans(
+    source: _PinnedCompanyFacts, tag: str, *, require_amount: bool = True
+) -> set[SecReportedDuration]:
     try:
         concept = _object(source.gaap.get(tag), "fiscal period concept")
         rows = _object(concept.get("units"), "fiscal period units").get("USD")
@@ -171,7 +175,9 @@ def _concept_spans(source: _PinnedCompanyFacts, tag: str) -> set[SecReportedDura
             row = _object(raw, "fiscal period row")
             if row.get("accn") != source.filing.accession:
                 continue
-            if row.get("form") != source.filing.form or type(row.get("val")) not in (int, Decimal):
+            if row.get("form") != source.filing.form or (
+                require_amount and type(row.get("val")) not in (int, Decimal)
+            ):
                 return set()
             result.add(
                 SecReportedDuration(

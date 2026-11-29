@@ -292,6 +292,57 @@ def test_a_complete_operating_pair_keeps_its_dates_despite_a_competing_other_con
     assert result.periodic.prior_year.start == date(2024, 1, 1)
 
 
+@pytest.mark.parametrize("bad_amount", [None, False, "90"])
+@pytest.mark.parametrize("alternate_dates", ["matching", "shifted_prior", "shifted_both"])
+def test_annual_operating_fact_keeps_its_period_even_when_its_amount_is_invalid(
+    bad_amount, alternate_dates
+):
+    _, annual, rows = _packet()
+    alternate = rows[:2]
+    if alternate_dates != "matching":
+        alternate[1] = {**alternate[1], "start": "2024-01-02"}
+    if alternate_dates == "shifted_both":
+        alternate[0] = {**alternate[0], "start": "2025-01-02"}
+        alternate[1] = {**alternate[1], "end": "2025-01-01"}
+
+    result = _select(
+        (annual,),
+        [rows[0], {**rows[1], "val": bad_amount}],
+        other_facts={"Revenues": {"units": {"USD": alternate}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.current_year.start == date(2025, 1, 1)
+    assert result.periodic.prior_year.start == date(2024, 1, 1)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    by_metric = {row.metric: row for row in observations}
+    assert by_metric["operating_income"].current.amount == Decimal(100)
+    assert by_metric["operating_income"].prior == "invalid_fact"
+    if alternate_dates == "matching":
+        assert by_metric["revenue"].prior.amount == Decimal(90)
+    else:
+        assert by_metric["revenue"].prior == "no_fact_for_scope"
+
+
+def test_a_competing_operating_period_is_not_discarded_just_because_its_amount_is_invalid():
+    _, annual, rows = _packet()
+    assert (
+        _select(
+            (annual,),
+            [*rows[:2], {**rows[1], "start": "2024-01-02", "val": None}],
+            other_facts={"Revenues": {"units": {"USD": rows[:2]}}},
+        )
+        is None
+    )
+
+
+def test_the_10k_metadata_rule_does_not_admit_invalid_quarterly_operands():
+    quarter, annual, rows = _packet()
+    invalid = [*rows[:5], {**rows[5], "val": None}]
+    assert _select((annual, quarter), invalid) is None
+
+
 def test_later_amendment_of_older_quarter_never_becomes_the_latest_period():
     quarter, annual, rows = _packet()
     older = _evidence(
