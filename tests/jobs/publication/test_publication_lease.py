@@ -660,7 +660,12 @@ def test_verify_rechecks_lease_once_after_transport_failure(lease_get, outcome, 
 
 @pytest.mark.parametrize(
     ("status", "expected"),
-    [(None, R2Error), (404, lease.LeaseError), (403, R2OperationStopped), (429, R2OperationStopped)],
+    [
+        (None, R2Error),
+        (404, lease.LeaseError),
+        (403, R2OperationStopped),
+        (429, R2OperationStopped),
+    ],
 )
 def test_verify_does_not_retry_absence_or_http_rejection(lease_get, status, expected):
     prepare, calls = lease_get
