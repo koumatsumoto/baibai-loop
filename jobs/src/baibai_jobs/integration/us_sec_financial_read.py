@@ -2,8 +2,9 @@
 
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from hashlib import sha256
 from typing import Protocol
 
@@ -21,6 +22,11 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     read_sec_intake_current,
     read_sec_original,
 )
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecCompanyFactsCapture,
+    SecFilingWitness,
+    SecPublicFilingObservation,
+)
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
     SecCoverSecurity,
     SecFilingCoverCapture,
@@ -35,6 +41,13 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
     SecParentEquity,
     SecTTMOperatingIncome,
     observe_sec_financial_operands,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
+    SecFiscalSelection as USSecIssuerPeriods,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
+    SecPeriodicFiling,
+    select_sec_fiscal_periods,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_periodic_input import (
     SecFilingIndexCapture,
@@ -53,16 +66,9 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
 from baibai_engine.storage.json import canonical_json
+from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_source import read_saved_sec_directory, read_saved_sec_json
-
-
-@dataclass(frozen=True, slots=True)
-class USSecIssuerPeriods:
-    """A column owner's selection from the issuer's already acquired original filings."""
-
-    periodic: SecFiscalQuarterInput | SecFiscalYearInput
-    preceding_year: SecFiscalYearInput | None = None
 
 
 class ReadUSSecIssuerPeriods(Protocol):
@@ -107,6 +113,75 @@ def _issuer_refs(
     return usable
 
 
+def _read_public_index(
+    body: Callable[[SecRawReceipt], bytes],
+    index: SecRawReceipt,
+    filing: SecFilingWitness,
+    *,
+    cutoff: datetime,
+) -> SecPublicFilingObservation | None:
+    # Submissions proves acceptance, not when an original was publicly readable.
+    return read_sec_public_filing_index(
+        SecFilingIndexCapture(
+            index.url,
+            index.url,
+            index.received_at,
+            200,
+            True,
+            False,
+            index.body_sha256,
+            body(index),
+            index.headers,
+        ),
+        filing=filing,
+        cutoff=cutoff,
+    )
+
+
+def _read_native_periods(
+    store: SecOriginalStore,
+    body: Callable[[SecRawReceipt], bytes],
+    refs: SecIssuerReceipts,
+    submissions: SecEdgarReceipt,
+    *,
+    cutoff: datetime,
+) -> tuple[USSecIssuerPeriods, str] | None:
+    if refs.companyfacts is None:
+        return None
+    cik = submissions.request.cik
+    evidence: list[SecPeriodicFiling] = []
+    filenames = {}
+    for accession, original in refs.filings.items():
+        if original.index is None:
+            continue
+        source = read_sec_periodic_submission(submissions, accession, cutoff=cutoff)
+        if source is None:
+            continue
+        filing = SecFilingWitness(
+            issuer_cik=cik,
+            accession=accession,
+            form=source.form,
+            receipt_id=submissions.receipt_id,
+            accepted_at=source.accepted_at,
+            published_at=None,
+            publication_ref=None,
+            received_at=submissions.received_at,
+        )
+        index = _read_public_index(body, original.index, filing, cutoff=cutoff)
+        if index is None or index.report_end != source.report_end:
+            raise ValueError("SEC Submissions and public index disagree on the report period")
+        evidence.append((filing, index))
+        filenames[accession] = source.primary_document
+    if not evidence:
+        return None
+    facts = read_saved_sec_json(store, refs.companyfacts, SecEdgarQuery("companyfacts", cik))
+    capture = SecCompanyFactsCapture(
+        facts.receipt_id, facts.received_at, facts.body_sha256, facts.body
+    )
+    result = select_sec_fiscal_periods(capture, evidence, expected_cik=cik, cutoff=cutoff)
+    return (result, filenames[result.periodic.filing.accession]) if result is not None else None
+
+
 def _confirm_period(
     body: Callable[[SecRawReceipt], bytes],
     period: SecFiscalQuarterInput | SecFiscalYearInput,
@@ -139,23 +214,7 @@ def _confirm_period(
         or filing.published_at is not None
     ):
         raise ValueError("SEC period owner returned different native Submissions metadata")
-    # A Submissions receipt proves acceptance metadata, not independently witnessed publication.
-    # Require the original index even when the column selector happens to know the report date.
-    public = read_sec_public_filing_index(
-        SecFilingIndexCapture(
-            index.url,
-            index.url,
-            index.received_at,
-            200,
-            True,
-            False,
-            index.body_sha256,
-            body(index),
-            index.headers,
-        ),
-        filing=filing,
-        cutoff=cutoff,
-    )
+    public = _read_public_index(body, index, filing, cutoff=cutoff)
     if (
         public is None
         or public.report_end != period.report_end
@@ -171,7 +230,7 @@ def read_fixed_us_sec_financial(
     *,
     cutoff: datetime,
     previous_reference: str | None,
-    read_periods: ReadUSSecIssuerPeriods,
+    read_periods: ReadUSSecIssuerPeriods | None = None,
 ) -> USFinancialPublicationInput | None:
     """Reopen the exact old SEC roster and period receipts without changing any source."""
     if cutoff.utcoffset() is None:
@@ -196,6 +255,7 @@ def read_fixed_us_sec_financial(
             canonical_json(
                 {
                     "identity": proof.model_dump(mode="json"),
+                    "selector": "native-fiscal-v1" if read_periods is None else "explicit",
                     "filings": {cik: refs.model_dump(mode="json") for cik, refs in by_cik.items()},
                 }
             )
@@ -203,10 +263,12 @@ def read_fixed_us_sec_financial(
     )
     if reference == previous_reference:
         return None
-    submitted = {
-        cik: read_saved_sec_json(store, ref, SecEdgarQuery("submissions", cik))
-        for cik, ref in proof.submissions.items()
-    }
+    submitted = {}
+    for cik, ref in proof.submissions.items():
+        try:
+            submitted[cik] = read_saved_sec_json(store, ref, SecEdgarQuery("submissions", cik))
+        except (OSError, ValueError, LakePublishError):
+            continue  # A missing issuer identity does not invalidate the other originals.
     directory = read_saved_sec_directory(store, proof.directory)
     sec = bind_us_sec_inputs(
         target.listing,
@@ -223,33 +285,46 @@ def read_fixed_us_sec_financial(
         stocks[binding.issuer_cik].append((instrument_id, binding))
 
     validated = False
+    body = partial(_body, store)
     operands: dict[str, USFinancialOperands] = {}
     for cik, refs in sorted(by_cik.items()):
         if cik not in stocks or refs.submissions is None:
             continue
-        selected = read_periods(cik, refs, cutoff=cutoff)
-        if selected is None:
+        try:
+            recent = read_saved_sec_json(store, refs.submissions, SecEdgarQuery("submissions", cik))
+        except (OSError, ValueError, LakePublishError):
             continue
-        recent = read_saved_sec_json(store, refs.submissions, SecEdgarQuery("submissions", cik))
-        period = selected.periodic
-        primary = _confirm_period(
-            lambda ref: _body(store, ref),
-            period,
-            issuer_cik=cik,
-            refs=refs,
-            cutoff=cutoff,
-            submissions=recent,
-        )
-        year = selected.preceding_year
-        if year is not None:
-            _confirm_period(
-                lambda ref: _body(store, ref),
-                year,
+        if read_periods is None:
+            try:
+                native = _read_native_periods(store, body, refs, recent, cutoff=cutoff)
+            except (OSError, ValueError, LakePublishError):
+                continue
+            if native is None:
+                continue
+            selected, primary = native
+        else:
+            explicit = read_periods(cik, refs, cutoff=cutoff)
+            if explicit is None:
+                continue
+            selected = explicit
+            primary = _confirm_period(
+                body,
+                selected.periodic,
                 issuer_cik=cik,
                 refs=refs,
                 cutoff=cutoff,
                 submissions=recent,
             )
+            if selected.preceding_year is not None:
+                _confirm_period(
+                    body,
+                    selected.preceding_year,
+                    issuer_cik=cik,
+                    refs=refs,
+                    cutoff=cutoff,
+                    submissions=recent,
+                )
+        period, year = selected.periodic, selected.preceding_year
         (replayed,) = observe_sec_issuer_financials(
             tuple(binding.reported_ticker for _, binding in stocks[cik]),
             {cik: period},
@@ -260,6 +335,10 @@ def read_fixed_us_sec_financial(
         cover = refs.filings[period.filing.accession].cover
         if not isinstance(period, SecFiscalQuarterInput) or cover is None:
             continue
+        try:
+            cover_bytes = body(cover)
+        except (OSError, ValueError, LakePublishError):
+            continue  # Preserve the verified issuer periods without guessing a security class.
         original_cover = SecFilingCoverCapture(
             cover.url,
             cover.url,
@@ -268,7 +347,7 @@ def read_fixed_us_sec_financial(
             True,
             False,
             cover.body_sha256,
-            _body(store, cover),
+            cover_bytes,
         )
         derived = observe_sec_financial_operands(
             period,

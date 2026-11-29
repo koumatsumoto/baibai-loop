@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
@@ -13,10 +13,15 @@ from tests.engine.machine_analysis.observations.financials import test_us_sec_in
 from tests.jobs.integration.test_us_sec_source import _source
 from tests.jobs.integration.test_us_sec_source import target as target
 
-from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery, capture_sec_edgar
+from baibai_engine.data_collection.providers.sec_edgar import (
+    SEC_TICKER_EXCHANGE_URL,
+    SecEdgarQuery,
+    capture_sec_edgar,
+)
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SecFilingReceipts,
     SecIssuerReceipts,
+    SecPrecloseIdentity,
     SecRawReceipt,
     read_sec_intake_current,
     write_sec_intake_current,
@@ -30,6 +35,8 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
     SecFilingIndexCapture,
     read_sec_public_filing_index,
 )
+from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import (
     USSecIssuerPeriods,
     read_fixed_us_sec_financial,
@@ -49,6 +56,9 @@ def originals(target):
     filing = periodic.filing
     accession = filing.accession
     document = "example-10q.htm"
+    annual_accession = f"{cik}-26-000020"
+    annual_end = date(2025, 12, 31)
+    annual_accepted = datetime(2026, 2, 1, 20, tzinfo=UTC)
 
     def acquire(endpoint, body, attempt):
         receipt = capture_sec_edgar(
@@ -69,11 +79,14 @@ def originals(target):
             "filings": {
                 "files": [],
                 "recent": {
-                    "accessionNumber": [accession],
-                    "form": ["10-Q"],
-                    "acceptanceDateTime": [filing.accepted_at.isoformat()],
-                    "reportDate": [periodic.report_end.isoformat()],
-                    "primaryDocument": [document],
+                    "accessionNumber": [accession, annual_accession],
+                    "form": ["10-Q", "10-K"],
+                    "acceptanceDateTime": [
+                        filing.accepted_at.isoformat(),
+                        annual_accepted.isoformat(),
+                    ],
+                    "reportDate": [periodic.report_end.isoformat(), annual_end.isoformat()],
+                    "primaryDocument": [document, "example-10k.htm"],
                 },
             },
         },
@@ -89,6 +102,33 @@ def originals(target):
                     "form": "10-Q",
                     "val": 80,
                 }
+            ]
+        }
+    }
+    facts["facts"]["us-gaap"]["OperatingIncomeLoss"] = {
+        "units": {
+            "USD": [
+                {"accn": ident, "form": form, "start": str(start), "end": str(end), "val": val}
+                for ident, form, start, end, val in (
+                    (accession, "10-Q", periodic.current_quarter.start, periodic.report_end, 30),
+                    (
+                        accession,
+                        "10-Q",
+                        periodic.prior_quarter.start,
+                        periodic.prior_quarter.end,
+                        20,
+                    ),
+                    (accession, "10-Q", periodic.current_fiscal_start, periodic.report_end, 90),
+                    (
+                        accession,
+                        "10-Q",
+                        periodic.prior_fiscal_start,
+                        periodic.prior_quarter.end,
+                        70,
+                    ),
+                    (annual_accession, "10-K", date(2025, 1, 1), annual_end, 120),
+                    (annual_accession, "10-K", date(2024, 1, 1), date(2024, 12, 31), 110),
+                )
             ]
         }
     }
@@ -119,12 +159,19 @@ def originals(target):
         return ref
 
     index = html_ref(index_url, index_body, stamp + timedelta(seconds=1))
+    annual_body = index_body.replace(accession.encode(), annual_accession.encode()).replace(
+        str(periodic.report_end).encode(), str(annual_end).encode()
+    )
+    annual_index = html_ref(sec_filing_index_url(cik, annual_accession), annual_body, stamp)
     primary_url = index_url.rsplit("/", 1)[0] + "/" + document
     front_page = html_ref(primary_url, cover_body, stamp + timedelta(seconds=2))
     points = SecIssuerReceipts(
         submissions=recent_ref,
         companyfacts=facts_ref,
-        filings={accession: SecFilingReceipts(index=index, cover=front_page)},
+        filings={
+            accession: SecFilingReceipts(index=index, cover=front_page),
+            annual_accession: SecFilingReceipts(index=annual_index),
+        },
     )
     write_sec_intake_current(
         store,
@@ -232,3 +279,115 @@ def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, or
             previous_reference=None,
             read_periods=forged,
         )
+
+
+def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_caller_selector(
+    target, originals, monkeypatch
+):
+    store, period, cover, cutoff = originals
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    issuer = result.sec.by_issuer[sec._CIK]
+    assert issuer.periodic_period_end == period.report_end
+    assert issuer.periodic_accession == period.filing.accession
+    stock = result.operands_by_instrument["us:alpaca:class-c"]
+    assert stock.available_at == cover.received_at
+    assert stock.annual is not None
+    assert stock.annual.amount_usd == 140
+    assert stock.annual.period.end == period.report_end
+    assert stock.annual.period.start == date(2025, 10, 1)
+
+    def no_original_read(*_, **__):
+        pytest.fail("same eligible proof must not read the native originals again")
+
+    monkeypatch.setattr(store, "get_verified_object", no_original_read)
+    assert (
+        read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff, previous_reference=result.reference
+        )
+        is None
+    )
+
+
+def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(target, originals):
+    store, period, _, _ = originals
+    result = read_fixed_us_sec_financial(
+        store, target, cutoff=period.capture.received_at, previous_reference=None
+    )
+    assert result is not None
+    known = result.sec.by_issuer[sec._CIK]
+    assert known.periodic_period_end == date(2025, 12, 31)
+    assert known.periodic_accession != period.filing.accession
+    assert not result.operands_by_instrument
+
+
+@pytest.mark.parametrize("failure", ["missing_identity", "unavailable_period", "stop"])
+def test_missing_original_of_one_issuer_does_not_hide_independent_verified_periods(
+    target, originals, monkeypatch, failure
+):
+    store, _, _, cutoff = originals
+    prior = read_sec_intake_current(store)
+    old = prior.checkpoint.identity
+    other = sec._OTHER
+    listing = sec._master(listings=(*sec._STANDARD_LISTINGS, ("XNAS", "OTHER", "us:alpaca:other")))
+    target = USSecDailyTarget(listing, target.price_close_at)
+    directory = sec._directory(
+        [*sec._ALPHABET, [int(other), "Other Inc.", "OTHER", "Nasdaq"]],
+        at=old.directory.received_at + timedelta(minutes=1),
+    )
+    directory_ref = old.directory.model_copy(
+        update={
+            "url": SEC_TICKER_EXCHANGE_URL,
+            "body_sha256": directory.body_sha256,
+            "received_at": directory.received_at,
+            "attempt_id": directory.attempt_id,
+            "size": len(directory.body),
+        }
+    )
+    write_sec_original(store, directory_ref, directory.body)
+    other_identity = _save_sec_json(
+        store,
+        sec._submissions(
+            "OTHER", cik=other, venue="Nasdaq", at=directory.received_at + timedelta(seconds=1)
+        ),
+    )
+    proof = SecPrecloseIdentity(
+        listing_session=listing.slice.session,
+        listing_sha256=target.listing_sha256,
+        directory=directory_ref,
+        submissions={**old.submissions, other: other_identity},
+    )
+    checkpoint = prior.checkpoint.with_preclose_identity(
+        proof, price_close_at=target.price_close_at
+    )
+    # The second issuer has a valid pre-close identity but its periodic inputs cannot be reopened.
+    existing = prior.checkpoint.issuers[sec._CIK]
+    stale = existing.model_copy(update={"submissions": other_identity})
+    checkpoint = checkpoint.model_copy(update={"issuers": {sec._CIK: existing, other: stale}})
+    write_sec_intake_current(store, checkpoint, previous=prior)
+
+    get_verified = store.get_verified_object
+
+    def lost(key, **kwargs):
+        if key.endswith(other_identity.body_sha256):
+            if failure == "stop":
+                raise R2OperationStopped("fixture exact explicit stop")
+            if failure == "missing_identity":
+                return None
+        return get_verified(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", lost)
+    if failure == "stop":
+        with pytest.raises(R2OperationStopped):
+            read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+        return
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    assert result.sec.by_issuer[sec._CIK].periodic_period_end == date(2026, 9, 30)
+    if failure == "unavailable_period":
+        assert "us:alpaca:other" in result.sec.by_instrument
+        assert result.sec.by_issuer[other].periodic == "periodic_source_missing"
+        assert "us:alpaca:other" not in result.operands_by_instrument
+    else:
+        assert result.sec.unbound == {"us:alpaca:other": "submissions_missing"}
+    assert result.operands_by_instrument["us:alpaca:class-c"].annual is not None
