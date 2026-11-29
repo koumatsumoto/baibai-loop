@@ -18,8 +18,8 @@ def write_alpaca_sip_day(
 ) -> SavedAlpacaSIPDay | None:
     plan = collection.plan
     by_symbol, digest = native_sip_scope(plan)
-    bars = []
-    zero = []
+    bars: list[AlpacaSIPDayBar] = []
+    zero: list[AlpacaSIPDayBar] = []
     for target, row in (*collection.observations, *collection.zero_volume):
         mic, symbol = target.listing_key
         if row.feed != "sip" or row.adjustment != "raw" or row.trade_date != plan.price_session:
