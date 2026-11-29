@@ -1,0 +1,134 @@
+"""Connect the pinned US listing, SEC issuer facts and the common discovery policy."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date, datetime
+
+from pydantic import TypeAdapter
+
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecIssuerFinancialObservations,
+)
+from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import USSecInputs
+from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
+from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
+from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
+    USFinancialDiscovery,
+    USIssuerCapitalization,
+    USQuarterEndEquity,
+    USTTMOperatingIncome,
+    evaluate_us_financial_discovery,
+)
+
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class USFinancialOperands:
+    """Already-observed auxiliary facts; each stock keeps its own classification.
+
+    reference identifies the fixed source input (including its publication/capture
+    witnesses); this boundary does not manufacture any of these facts from Alpaca.
+    """
+
+    issuer_cik: str
+    reference: str
+    available_at: datetime
+    common_stock: bool | None = None
+    operating_margin_applicable: bool | None = None
+    equity: USQuarterEndEquity | None = None
+    annual: USTTMOperatingIncome | None = None
+    capitalization: USIssuerCapitalization | None = None
+
+
+_ISSUER = TypeAdapter(SecIssuerFinancialObservations)
+_OPERANDS = TypeAdapter(USFinancialOperands)
+
+
+@dataclass(frozen=True, slots=True)
+class USFinancialPublicationInput:
+    """An acquisition caller may attach an actual fixed native input; absence is not zero."""
+
+    reference: str
+    sec: USSecInputs
+    operands_by_instrument: Mapping[str, USFinancialOperands]
+
+
+@dataclass(frozen=True, slots=True)
+class USListingFinancialResult:
+    discovery: USFinancialDiscovery
+    model: GeneratedModel | None
+
+
+def project_us_listing_financials(
+    instrument_id: str,
+    listing: ListingKey,
+    *,
+    price_session: date,
+    cutoff: datetime,
+    sec: USSecInputs,
+    operands_by_instrument: Mapping[str, USFinancialOperands],
+) -> USListingFinancialResult:
+    """Project one member without requiring a technical signal or an observed price."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("US financial input cutoff requires an offset")
+    if (sec.price_session, sec.cutoff) != (price_session, cutoff):
+        raise ValueError("US financial inputs belong to a different session or evidence cutoff")
+    association = sec.by_instrument.get(instrument_id)
+    if association is None:
+        reason = sec.unbound.get(instrument_id)
+        if reason is None:
+            raise ValueError("US stock is outside the bound SEC input universe")
+        return USListingFinancialResult(
+            USFinancialDiscovery(GrowthDiscovery("input_unresolved", (), (reason,))), None
+        )
+    if (
+        association.listing_key != listing
+        or sec.directory_received_at is None
+        or sec.directory_sha256 is None
+        or sec.directory_received_at > cutoff
+        or association.reported_ticker.received_at > cutoff
+    ):
+        raise ValueError("US stock differs from its fixed SEC listing association")
+    issuer = sec.by_issuer.get(association.issuer_cik)
+    if issuer is None or issuer.issuer_cik != association.issuer_cik:
+        raise ValueError("US listing has no corresponding SEC issuer input")
+    operands = operands_by_instrument.get(instrument_id)
+    if operands is not None:
+        if operands.issuer_cik != issuer.issuer_cik or not operands.reference.strip():
+            raise ValueError("US stock operands require a fixed source for the same issuer")
+        if operands.available_at.utcoffset() is None:
+            raise ValueError("US stock operands require a receipt clock")
+        if operands.available_at > cutoff:
+            operands = None
+    discovery = evaluate_us_financial_discovery(
+        listing[1],
+        issuer=issuer,
+        common_stock=operands.common_stock if operands else None,
+        operating_margin_applicable=operands.operating_margin_applicable if operands else None,
+        equity=operands.equity if operands else None,
+        annual=operands.annual if operands else None,
+        capitalization=operands.capitalization if operands else None,
+        price_session=price_session,
+    )
+    # Save the observed inputs as a financial model; candidate policy is saved separately.
+    model = GeneratedModel(
+        model_id="company_financials",
+        subject=instrument_id,
+        calculation_revision=US_FINANCIAL_REVISION,
+        payload={
+            "market": "US",
+            "primary_mic": listing[0],
+            "ticker": listing[1],
+            "issuer_cik": issuer.issuer_cik,
+            "directory_sha256": sec.directory_sha256,
+            "directory_pointer": association.directory_pointer,
+            "submissions_ticker": association.reported_ticker.symbol,
+            "submissions_ref": association.reported_ticker.identity_ref,
+            "submissions_sha256": association.reported_ticker.body_sha256,
+            "issuer_observations": _ISSUER.dump_python(issuer, mode="json"),
+            "operands": _OPERANDS.dump_python(operands, mode="json") if operands else None,
+        },
+    )
+    return USListingFinancialResult(discovery, model)

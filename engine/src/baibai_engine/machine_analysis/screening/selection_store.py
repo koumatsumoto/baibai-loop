@@ -14,6 +14,7 @@ from baibai_engine.machine_analysis.generation.contracts import GenerationMarket
 from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
     USDiscoverySelection,
+    USMultiPathPolicy,
     USSelectionRow,
     validate_selection_source,
 )
@@ -102,6 +103,27 @@ class ScreeningSelectionStore:
                             if not row.missing_current
                         }:
                             raise ValueError("US selection differs from saved technical models")
+                        if isinstance(selection.result.policy, USMultiPathPolicy):
+                            financial_subjects = {
+                                r[0]
+                                for r in connection.execute(
+                                    "SELECT subject FROM generated_model "
+                                    "WHERE generation_id=? AND model_id='company_financials'",
+                                    (selection.generation_id,),
+                                )
+                            }
+                            if (
+                                any(
+                                    row.financial
+                                    and row.financial.admits_research
+                                    and row.instrument_id not in financial_subjects
+                                    for row in selection.result.rows
+                                )
+                                or "financial" not in metadata.inputs
+                            ):
+                                raise ValueError(
+                                    "US financial selection lacks its fixed model evidence"
+                                )
                 connection.execute(
                     "INSERT INTO screening_selection VALUES (?,?,?,?)",
                     (

@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import JsonValue
 
 from baibai_engine.machine_analysis.generation.contracts import (
+    GeneratedModel,
     GenerationMetadata,
     GenerationSubject,
     InputSnapshot,
@@ -23,15 +24,19 @@ from baibai_engine.machine_analysis.models.technical_analysis.calculations impor
     TECHNICAL_CALCULATION_REVISION,
 )
 from baibai_engine.machine_analysis.screening.contracts import (
-    US_TECHNICAL_METHOD,
     ScreeningSelection,
     USDiscoverySelection,
+    USFinancialSelection,
+    USMultiPathPolicy,
     USSelectionRow,
     USTechnicalPolicy,
-    us_technical_publication_id,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_latest_publication_input
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
+from baibai_engine.machine_analysis.screening.us_financial_projection import (
+    US_FINANCIAL_REVISION,
+    project_us_listing_financials,
+)
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import TECHNICAL_STARTER_SESSIONS
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
@@ -60,6 +65,33 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
     technical = ready.technical
     # No trial, partial calendar or mutable "now" roster can become a publication.
     technical.candidate_targets()
+    finance = ready.financial
+    financial_models: list[GeneratedModel] = []
+    financial_rows: dict[str, USFinancialSelection] = {}
+    if finance is not None:
+        expected = {row.target.instrument_id for row in technical.rows}
+        if (
+            expected != finance.sec.by_instrument.keys() | finance.sec.unbound.keys()
+            or finance.sec.by_instrument.keys() & finance.sec.unbound.keys()
+            or finance.operands_by_instrument.keys() - expected
+        ):
+            raise ValueError("US price and SEC scopes differ")
+        for row in technical.rows:
+            subject = row.target.instrument_id
+            result = project_us_listing_financials(
+                subject,
+                row.target.listing_key,
+                price_session=technical.price_session,
+                cutoff=technical.cutoff_at,
+                sec=finance.sec,
+                operands_by_instrument=finance.operands_by_instrument,
+            )
+            if result.model is not None:
+                financial_models.append(result.model)
+            financial_rows[subject] = USFinancialSelection(
+                growth=result.discovery.growth,
+                operating_recovery=result.discovery.operating_recovery,
+            )
     rows = tuple(
         USSelectionRow.model_validate(
             {
@@ -69,6 +101,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
                 "technical_state": row.technical.state,
                 "price_ready": row.technical.price_ready,
                 "missing_current": row.missing_current,
+                "financial": financial_rows.get(row.target.instrument_id),
             }
         )
         for row in technical.rows
@@ -89,27 +122,54 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         descriptor=descriptor,
         sha256=sha256(canonical_json(descriptor).encode()).hexdigest(),
     )
+    inputs = {"split": source}
+    model_ids: tuple[str, ...] = ("technical_analysis",)
+    policy: USTechnicalPolicy | USMultiPathPolicy = USTechnicalPolicy()
+    revision = TECHNICAL_CALCULATION_REVISION
+    if finance is not None:
+        # The Runs owns the exact exercised projection; its native reference identifies
+        # the separately retained acquisition input, not a later current SEC lookup.
+        constituents = sha256()
+        for model in financial_models:
+            constituents.update(canonical_json(model.model_dump(mode="json")).encode() + b"\n")
+        financial_descriptor: dict[str, JsonValue] = {
+            "directory_sha256": finance.sec.directory_sha256,
+            "directory_received_at": finance.sec.directory_received_at.isoformat()
+            if finance.sec.directory_received_at is not None
+            else None,
+            "listing_sha256": technical.listing_sha256,
+            "session": technical.price_session.isoformat(),
+            "cutoff_at": technical.cutoff_at.isoformat(),
+            "financial_inputs_sha256": constituents.hexdigest(),
+            "unbound_sha256": sha256(canonical_json(finance.sec.unbound).encode()).hexdigest(),
+        }
+        inputs["financial"] = InputSnapshot(
+            kind="native_l1",
+            reference=finance.reference,
+            descriptor=financial_descriptor,
+            sha256=sha256(canonical_json(financial_descriptor).encode()).hexdigest(),
+        )
+        model_ids = ("technical_analysis", "company_financials")
+        policy = USMultiPathPolicy()
+        revision += f"-{US_FINANCIAL_REVISION}-{inputs['financial'].sha256}"
     generation_id = (
-        f"models-us-{technical.price_session}-{source.sha256}-"
-        f"{TECHNICAL_CALCULATION_REVISION}-{US_TECHNICAL_METHOD}"
+        f"models-us-{technical.price_session}-{source.sha256}-{revision}-{policy.method}"
     )
-    plan = GenerationSubject(scope="stock", model_ids=("technical_analysis",))
+    plan = GenerationSubject(scope="stock", model_ids=model_ids)
     header = GenerationMetadata(
         schema_version=2,
         generation_id=generation_id,
         market="US",
         as_of=technical.price_session,
         evaluation_time=technical.cutoff_at,
-        inputs={"split": source},
+        inputs=inputs,
         subject_plan=dict.fromkeys(subjects, plan),
     )
-    selection = ScreeningSelection(
-        generation_id, subjects, USDiscoverySelection(USTechnicalPolicy(), rows)
-    )
+    selection = ScreeningSelection(generation_id, subjects, USDiscoverySelection(policy, rows))
     ModelGenerationStore(path).publish_stream(
-        ModelGenerationStream(header, subjects, iter(technical.models))
+        ModelGenerationStream(header, subjects, iter((*technical.models, *financial_models)))
     )
-    ScreeningSelectionStore(path).publish(us_technical_publication_id(generation_id), selection)
+    ScreeningSelectionStore(path).publish(f"selection-{generation_id}-{policy.method}", selection)
 
 
 def seed_us_publication(

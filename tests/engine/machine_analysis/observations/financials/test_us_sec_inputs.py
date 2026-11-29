@@ -37,7 +37,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 _SESSION = date(2026, 11, 27)
 _CLOSE = datetime(2026, 11, 27, 18, tzinfo=UTC)
 _FIRST = _CLOSE - timedelta(hours=3)
-_RECEIVED = _CLOSE + timedelta(minutes=10)
+_RECEIVED = _CLOSE - timedelta(minutes=10)
 _CUTOFF = _CLOSE + timedelta(hours=1)
 _CIK = "0001652044"
 _OTHER = "0000123456"
@@ -47,6 +47,10 @@ _ALPHABET = [
 ]
 _CONTACT = "team@baibai.test"
 _STAMP = datetime(2026, 10, 27, 20, tzinfo=UTC)
+_STANDARD_LISTINGS = (
+    ("XNAS", "GOOG", "us:alpaca:class-c"),
+    ("XNAS", "GOOGL", "us:alpaca:class-a"),
+)
 
 
 def _transport(document, *, status=200):
@@ -96,7 +100,7 @@ def _submissions(*labels, venue="Nasdaq", cik=_CIK, at=_RECEIVED):
     return receipt
 
 
-def _master(*, seen=_FIRST, received=_FIRST):
+def _master(*, seen=_FIRST, received=_FIRST, listings=_STANDARD_LISTINGS):
     # GOOG/GOOGL are distinct securities even when both map to one SEC filer.
     return CurrentListingMarket(
         ListingSlice(
@@ -104,7 +108,7 @@ def _master(*, seen=_FIRST, received=_FIRST):
             _SESSION,
             tuple(
                 ListingMasterRow(
-                    key=("XNAS", symbol),
+                    key=(mic, symbol),
                     security_name="Alphabet Inc.",
                     issue_type=None,
                     listing_state="listed",
@@ -112,20 +116,23 @@ def _master(*, seen=_FIRST, received=_FIRST):
                     identity_since=seen.date(),
                     identity_observed_at=seen,
                 )
-                for symbol, instrument in (
-                    ("GOOG", "us:alpaca:class-c"),
-                    ("GOOGL", "us:alpaca:class-a"),
-                )
+                for mic, symbol, instrument in listings
             ),
         ),
         ALPACA_ASSETS_SOURCE,
         received,
-        2,
+        len(listings),
         alpaca_assets_sha256="a" * 64,
     )
 
 
-def _filing(*, received=_STAMP, published=_STAMP - timedelta(minutes=30), cik=_CIK):
+def _filing(
+    *,
+    received=_STAMP,
+    published=_STAMP - timedelta(minutes=30),
+    cik=_CIK,
+    accepted=_STAMP - timedelta(hours=1),
+):
     accession = f"{cik}-26-000001"
     period = SecReportedDuration(date(2026, 7, 1), date(2026, 9, 30))
     prior = SecReportedDuration(date(2025, 7, 1), date(2025, 9, 30))
@@ -159,7 +166,7 @@ def _filing(*, received=_STAMP, published=_STAMP - timedelta(minutes=30), cik=_C
             accession,
             "10-Q",
             "filing:original",
-            _STAMP - timedelta(hours=1),
+            accepted,
             published,
             None if published is None else "public:original",
             received,
@@ -172,7 +179,7 @@ def _filing(*, received=_STAMP, published=_STAMP - timedelta(minutes=30), cik=_C
     )
 
 
-def _bind(*, master=None, **values):
+def _bind(*, master=None, cutoff=_CUTOFF, **values):
     options = {
         "directory": _directory(),
         "submissions": {_CIK: _submissions("GOOG", "GOOGL")},
@@ -183,7 +190,7 @@ def _bind(*, master=None, **values):
         _master() if master is None else master,
         price_session=_SESSION,
         price_close_at=_CLOSE,
-        cutoff=_CUTOFF,
+        cutoff=cutoff,
         **options,
     )
 
@@ -294,7 +301,7 @@ def test_wrong_symbol_fails_without_losing_the_other_class():
 
 def test_price_close_scope_cannot_be_reconstructed_with_a_postclose_master():
     with pytest.raises(ValueError, match="fixed preclose master"):
-        _bind(master=_master(seen=_RECEIVED, received=_RECEIVED))
+        _bind(master=_master(seen=_CLOSE, received=_CLOSE))
 
 
 @pytest.mark.parametrize(
@@ -311,3 +318,87 @@ def test_listing_identity_does_not_override_filing_cutoff_publication_or_cik(inp
     assert len(result.by_instrument) == 2
     assert not result.unbound
     assert result.by_issuer[_CIK].periodic == reason
+
+
+def test_dot_dash_spells_the_same_single_class_without_collapsing_class_a_and_b():
+    listings = (("XNYS", "BRK.A", "class-a-id"), ("XNYS", "BRK.B", "class-b-id"))
+    directory = _directory([[int(_CIK), "Issuer", f"BRK-{label}", "NYSE"] for label in "AB"])
+    result = _bind(
+        master=_master(listings=listings),
+        directory=directory,
+        submissions={_CIK: _submissions("BRK.A", "BRK-B", venue="NYSE")},
+    )
+    assert not result.unbound
+    assert result.by_issuer[_CIK].symbols == ("BRK.A", "BRK.B")
+    a, b = result.by_instrument["class-a-id"], result.by_instrument["class-b-id"]
+    assert a.directory_ticker == "BRK-A"
+    assert a.reported_ticker.symbol == "BRK.A"
+    assert b.directory_ticker == b.reported_ticker.symbol == "BRK-B"
+    assert b.listing_key == ("XNYS", "BRK.B")
+    assert a.directory_pointer != b.directory_pointer
+
+
+@pytest.mark.parametrize("duplicate_source", ["directory", "submissions", "assets"])
+def test_colliding_class_aliases_remain_unresolved(duplicate_source):
+    listings = [("XNYS", "BRK.B", "class-b-id")]
+    rows = [[int(_CIK), "Issuer", "BRK-B", "NYSE"]]
+    labels = ["BRK-B"]
+    if duplicate_source == "directory":
+        rows.append([int(_CIK), "Issuer", "BRK.B", "NYSE"])
+    elif duplicate_source == "submissions":
+        labels.append("BRK.B")
+    else:
+        listings.append(("XNYS", "BRK-B", "another-id"))
+    result = _bind(
+        master=_master(listings=listings),
+        directory=_directory(rows),
+        submissions={_CIK: _submissions(*labels, venue="NYSE")},
+    )
+    assert not result.by_instrument
+    assert set(result.unbound.values()) == {"issuer_ambiguous"}
+
+
+def test_generic_cboe_is_not_a_bzx_listing_and_long_suffixes_are_not_aliased():
+    listings = [("BATS", "EXA", "bzx-id"), ("XNYS", "BRK.PR", "other-product")]
+    for label, expected in [("CBOE", set()), ("Cboe BZX", {"bzx-id"})]:
+        result = _bind(
+            master=_master(listings=listings),
+            directory=_directory(
+                [[int(_CIK), "Issuer", "EXA", label], [int(_CIK), "Issuer", "BRK-PR", "NYSE"]]
+            ),
+            submissions={_CIK: _submissions("EXA", "BRK-PR", venue=label)},
+        )
+        assert set(result.by_instrument) == expected
+        assert result.unbound["other-product"] == "issuer_not_listed"
+
+
+@pytest.mark.parametrize("late_source", ["directory", "submissions", "both"])
+def test_monday_cik_cannot_be_bound_to_a_reused_friday_symbol(late_source):
+    next_monday = _RECEIVED + timedelta(days=3)
+    result = _bind(
+        master=_master(listings=(("XNAS", "REUSED", "friday-old-uuid"),)),
+        cutoff=next_monday + timedelta(minutes=5),
+        directory=_directory(
+            [[int(_OTHER), "Monday different issuer", "REUSED", "Nasdaq"]],
+            at=next_monday if late_source in {"directory", "both"} else _RECEIVED,
+        ),
+        submissions={
+            _OTHER: _submissions(
+                "REUSED",
+                cik=_OTHER,
+                at=next_monday if late_source in {"submissions", "both"} else _RECEIVED,
+            ),
+        },
+        filings={_OTHER: _filing(cik=_OTHER)},
+    )
+    assert not result.by_issuer
+    assert result.unbound == {"friday-old-uuid": "not_yet_received"}
+
+
+def test_eligible_issuer_facts_use_the_later_decision_cutoff_not_the_identity_cutoff():
+    accepted = _CLOSE + timedelta(minutes=1)
+    published = _CLOSE + timedelta(minutes=10)
+    source = _filing(accepted=accepted, published=published, received=_CUTOFF)
+    result = _bind(filings={_CIK: source})
+    assert not result.unbound
+    assert not isinstance(result.by_issuer[_CIK].periodic, str)

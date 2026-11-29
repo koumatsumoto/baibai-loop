@@ -527,13 +527,7 @@ def _public_index_asof(
         filing.publication_ref,
     ):
         raise ValueError("SEC public observation requires a distinct original index receipt")
-    accession_folder = filing.accession.replace("-", "")
-    cik_folder = filing.issuer_cik.lstrip("0")
-    expected_url = (
-        f"https://www.sec.gov/Archives/edgar/data/{cik_folder}/{accession_folder}/"
-        f"{filing.accession}-index.htm"
-    )
-    if observation.index_url != expected_url:
+    if observation.index_url != sec_filing_index_url(filing.issuer_cik, filing.accession):
         raise ValueError("SEC public observation index URL does not match the original filing")
     if observed_at < accepted:
         raise ValueError("SEC public observation is before filing acceptance")
@@ -542,6 +536,13 @@ def _public_index_asof(
     if type(observation.report_end) is not date:
         raise ValueError("invalid SEC index report date")
     return replace(observation, issuer_cik=filing.issuer_cik, observed_at=observed_at)
+
+
+def sec_filing_index_url(issuer_cik: str, accession: str) -> str:
+    """Canonical public archive document, not a URL inferred from a symbol."""
+    cik = _cik(issuer_cik).lstrip("0")
+    key = _accession(accession)
+    return f"https://www.sec.gov/Archives/edgar/data/{cik}/{key.replace('-', '')}/{key}-index.htm"
 
 
 def _valid_receipt_ref(value: object) -> bool:

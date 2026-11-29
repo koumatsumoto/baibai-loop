@@ -33,6 +33,9 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
     TechnicalDiscovery,
     evaluate_us_technical_strategy,
 )
+from baibai_engine.machine_analysis.screening.us_financial_projection import (
+    USFinancialPublicationInput,
+)
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_CLOSED_REQUEST_PREFIX,
@@ -88,6 +91,7 @@ class ReadyUSSplit:
     technical: USTechnicalInput
     sha256: str
     raw_sha256: str
+    financial: USFinancialPublicationInput | None = None
 
 
 @dataclass(frozen=True, slots=True)
