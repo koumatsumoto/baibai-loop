@@ -770,7 +770,7 @@ def test_the_batch_run_name_is_the_one_the_watchdog_parses() -> None:
     run_name = workflow["run-name"]
 
     assert run_name == (
-        "${{ inputs.us_only && '"
+        "${{ (inputs.us_only || inputs.us_current_roster_backfill != '') && '"
         + US_ONLY_RUN_TITLE
         + "' || format('daily {0}', inputs.asof || '') }}"
     )

@@ -283,6 +283,7 @@ def test_dispatch_does_not_offer_runs_pruning(workflow, by_id):
         "edinet_metrics_acceptance",
         "us_market",
         "us_only",
+        "us_current_roster_backfill",
     }
     for step in ("validate-input", "batch"):
         assert "--preserve-existing-generations" not in by_id[step]["run"]
@@ -360,10 +361,14 @@ def test_us_job_is_independent_and_manually_opt_in(workflow):
     job = workflow["jobs"]["us-market"]
     assert "github.ref == 'refs/heads/main'" in job["if"]
     assert "github.event_name == 'schedule'" in job["if"]
-    assert (
-        "github.event_name == 'workflow_dispatch' && (inputs.us_market || inputs.us_only)"
-        in job["if"]
-    )
+    assert "github.event_name == 'workflow_dispatch'" in job["if"]
+    for field in ("inputs.us_market", "inputs.us_only", "inputs.us_current_roster_backfill"):
+        assert field in job["if"]
+    assert job["concurrency"] == {
+        "group": "us-market-input-writer",
+        "queue": "max",
+        "cancel-in-progress": "false",
+    }
     assert "needs" not in job
     assert "continue-on-error" not in job
     assert "APCA_" not in str(workflow["jobs"]["daily"])
@@ -378,14 +383,39 @@ def test_us_job_is_independent_and_manually_opt_in(workflow):
     )
 
 
+def test_explicit_us_current_roster_backfill_is_us_only(workflow):
+    option = workflow["on"]["workflow_dispatch"]["inputs"]["us_current_roster_backfill"]
+    assert (option["type"], option["required"]) == ("string", "false")
+    us_only = "(inputs.us_only || inputs.us_current_roster_backfill != '')"
+    assert f"{us_only} && 'us-market-only'" in workflow["run-name"]
+    assert f"{us_only} && 'us-market-recovery'" in workflow["concurrency"]["group"]
+    assert (
+        "&& !inputs.us_only && inputs.us_current_roster_backfill == ''"
+        in workflow["jobs"]["retirement"]["if"]
+    )
+    assert workflow["jobs"]["daily"]["needs"] == "retirement"
+    assert "needs.retirement.result == 'success'" in workflow["jobs"]["daily"]["if"]
+
+
 @pytest.mark.parametrize("exit_code", [0, 1])
-def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(tmp_path, workflow, exit_code):
+@pytest.mark.parametrize(
+    ("event", "backfill"),
+    [
+        ("schedule", ""),
+        ("workflow_dispatch", "2026-11-27"),
+        ("workflow_dispatch", "not an ISO date"),
+    ],
+)
+def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
+    tmp_path, workflow, exit_code, event, backfill
+):
     steps = {step["id"]: step for step in workflow["jobs"]["us-market"]["steps"] if "id" in step}
     assert steps["clock"]["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert ".created_at" in steps["clock"]["run"]
     step = steps["us-market-inputs"]
     assert step["env"]["RUN_CREATED_AT"] == "${{ steps.clock.outputs.created_at }}"
-    assert "inputs." not in str(step)
+    assert step["env"]["US_CURRENT_ROSTER_BACKFILL"] == "${{ inputs.us_current_roster_backfill }}"
+    assert "inputs." not in step["run"]
     assert "ASOF" not in str(step)
     uv = tmp_path / "uv"
     uv.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/calls"\nexit {exit_code}\n')
@@ -399,7 +429,8 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(tmp_path, work
             "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
             "RUNNER_TEMP": str(tmp_path),
             "RUN_CREATED_AT": origin,
-            "GITHUB_EVENT_NAME": "schedule",
+            "GITHUB_EVENT_NAME": event,
+            "US_CURRENT_ROSTER_BACKFILL": backfill,
             "INTEGRATION_ASOF": "2026-11-27",
         },
         capture_output=True,
@@ -416,5 +447,6 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(tmp_path, work
         "--run-created-at",
         origin,
         "--event",
-        "schedule",
+        event,
+        *(["--current-roster-backfill", backfill] if backfill else []),
     ]

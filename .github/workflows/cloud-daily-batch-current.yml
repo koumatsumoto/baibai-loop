@@ -1,6 +1,8 @@
 name: cloud-daily-batch
 # The watchdog reads the actual as-of from the terminal result.
-run-name: "${{ inputs.us_only && 'us-market-only' || format('daily {0}', inputs.asof || '') }}"
+run-name: >-
+  ${{ (inputs.us_only || inputs.us_current_roster_backfill != '') && 'us-market-only'
+  || format('daily {0}', inputs.asof || '') }}
 
 on:
   schedule:
@@ -31,18 +33,26 @@ on:
         required: false
         type: boolean
         default: false
+      us_current_roster_backfill:
+        description: "任意: 引け済みのNY立会日（YYYY-MM-DD）を現在の銘柄一覧で補完。米国だけ実行し、当時の銘柄一覧を再現しない"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.us_only && 'us-market-recovery' || 'common-source-integration' }}
+  group: >-
+    ${{ (inputs.us_only || inputs.us_current_roster_backfill != '') && 'us-market-recovery'
+    || 'common-source-integration' }}
   queue: max
   cancel-in-progress: false
 
 jobs:
   retirement:
-    if: ${{ github.ref == 'refs/heads/main' && !inputs.us_only }}
+    if: >-
+      ${{ github.ref == 'refs/heads/main'
+      && !inputs.us_only && inputs.us_current_roster_backfill == '' }}
     uses: ./.github/workflows/cloud-writer-retirement.yml
     permissions:
       contents: read
@@ -344,7 +354,8 @@ jobs:
     if: >-
       ${{ github.ref == 'refs/heads/main'
       && (github.event_name == 'schedule'
-      || (github.event_name == 'workflow_dispatch' && (inputs.us_market || inputs.us_only))) }}
+      || (github.event_name == 'workflow_dispatch'
+      && (inputs.us_market || inputs.us_only || inputs.us_current_roster_backfill != ''))) }}
     # Standalone recovery need not wait for JP, but never start two US writers.
     concurrency:
       group: us-market-input-writer
@@ -380,11 +391,15 @@ jobs:
         id: us-market-inputs
         env:
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
+          US_CURRENT_ROSTER_BACKFILL: ${{ inputs.us_current_roster_backfill }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
           APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
         run: |
-          uv run --offline --no-sync python -m baibai_jobs.integration.us_market_daily \
-            --run-created-at "$RUN_CREATED_AT" --event "$GITHUB_EVENT_NAME"
+          args=(--run-created-at "$RUN_CREATED_AT" --event "$GITHUB_EVENT_NAME")
+          if [[ -n "${US_CURRENT_ROSTER_BACKFILL:-}" ]]; then
+            args+=(--current-roster-backfill "$US_CURRENT_ROSTER_BACKFILL")
+          fi
+          uv run --offline --no-sync python -m baibai_jobs.integration.us_market_daily "${args[@]}"

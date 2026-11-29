@@ -115,7 +115,8 @@ def read_alpaca_sip_day(store: ObjectStore, *, session: date) -> SavedAlpacaSIPD
     return _read_day(saved, session=session) if saved is not None else None
 
 
-def _merge(previous: AlpacaSIPDay, new: AlpacaSIPDay) -> AlpacaSIPDay:
+def merge_alpaca_sip_day(previous: AlpacaSIPDay, new: AlpacaSIPDay) -> AlpacaSIPDay:
+    """Combine verified read attempts of the same day and scope."""
     bars = {bar.asset_id: bar for bar in previous.bars}
     for bar in new.bars:
         old = bars.get(bar.asset_id)
@@ -151,7 +152,7 @@ def save_alpaca_sip_day(store: ObjectStore, day: AlpacaSIPDay) -> SavedAlpacaSIP
         previous.day.require_scope(day.session, day.closed_at, day.expected, day.scope_sha256)
     if not day.bars and not day.zero_volume and not day.missing:
         return previous  # No valid response in this attempt; there is no new coverage.
-    selected = _merge(previous.day, day) if previous is not None else day
+    selected = merge_alpaca_sip_day(previous.day, day) if previous is not None else day
     if previous is not None and selected == previous.day:
         return previous
     payload = canonical_json(
