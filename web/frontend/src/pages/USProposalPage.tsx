@@ -40,6 +40,11 @@ function hasDecimalText(value: unknown): value is string {
   return typeof value === 'string' && /^-?\d+(?:\.\d+)?(?:E[+-]?\d+)?$/.test(value)
 }
 
+function hasPositiveDecimalText(value: unknown): value is string {
+  // Inspect the decimal significand, without rounding the saved string through Number.
+  return hasDecimalText(value) && /^[0-9.]*[1-9]/.test(value)
+}
+
 function hasScenarioAmounts(scenario: USProposalComparisonScenarioView | undefined) {
   return hasDecimalText(scenario?.terminal_value_usd_per_share)
     && hasDecimalText(scenario?.eligible_distributions_usd_per_share)
@@ -57,8 +62,7 @@ function requiresComparison({ action, action_basis: basis }: USProposalView): bo
   switch (action) {
     case 'buy': {
       if (basis?.kind !== 'price_conditional_entry') return null
-      const ceiling = basis.valuation_ceiling_usd_per_share
-      return hasDecimalText(ceiling) && /^[0-9.]*[1-9]/.test(ceiling)
+      return hasPositiveDecimalText(basis.valuation_ceiling_usd_per_share)
         && typeof basis.condition_met_at_recorded_close === 'boolean' ? true : null
     }
     case 'hold':
@@ -88,12 +92,12 @@ function renderableProposal(proposal: USProposalView | null | undefined) {
   if (![proposal.proposal_id, proposal.draft_sha256, proposal.ticker, proposal.venue,
     proposal.share_class, proposal.reason, proposal.revisit_when, proposal.session_et].every(hasText)
     || ![cutoff_at, reviewed_at, published_at].every(hasZonedClock)
-    || (close !== null && (!hasDecimalText(close?.price_usd) || !hasZonedClock(close.observed_at)
+    || (close !== null && (!hasPositiveDecimalText(close?.price_usd) || !hasZonedClock(close.observed_at)
       || (close.origin !== 'listing_exchange' && close.origin !== 'alpaca_sip_daily_close'
         && (close.origin !== 'alpaca_sip_nasdaq_official_close' || proposal.venue !== 'XNAS'))))
     || (band !== null && (!band || !Number.isInteger(band.observations) || band.observations <= 0
       || ![band.first_session_et, band.last_session_et].every(hasText)
-      || ![band.low_usd, band.high_usd, band.last_usd].every(hasDecimalText)))
+      || ![band.low_usd, band.high_usd, band.last_usd].every(hasPositiveDecimalText)))
     || invalidComparison || !Array.isArray(proposal.unresolved) || !proposal.unresolved.every(hasText)) return null
   return proposal
 }
