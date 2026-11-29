@@ -65,7 +65,7 @@ class MofJgbSource:
 def parse_mof_jgb_csv(
     series: SourceDefinition, text: str, *, start: date, end: date
 ) -> NativeRecords:
-    reader = csv.reader(io.StringIO(text))
+    reader = csv.reader(io.StringIO(text), strict=True)
     header: list[str] | None = None
     preamble: list[list[str]] = []
     records: dict[date, list[dict[str, object]]] = defaultdict(list)
