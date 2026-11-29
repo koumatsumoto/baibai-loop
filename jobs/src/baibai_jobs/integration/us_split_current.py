@@ -389,4 +389,10 @@ def _replay_split(
     )
     if technical is None:
         return None
-    return ReadyUSSplit(technical, digest, wire.raw_sha256, financial)
+    return ReadyUSSplit(
+        technical,
+        digest,
+        wire.raw_sha256,
+        financial,
+        us_industry=technical.industry_observation(split_sha256=digest),
+    )

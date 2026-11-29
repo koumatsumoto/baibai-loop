@@ -12,6 +12,11 @@ from math import isfinite
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
 from baibai_engine.data_collection.providers.alpaca_calendar import AlpacaCalendarReading
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.models.market_context.us_industry import (
+    US_INDUSTRY_BENCHMARKS,
+    USIndustryMarketObservation,
+    calculate_us_industry_market_observation,
+)
 from baibai_engine.machine_analysis.models.technical_analysis.calculations import (
     TECHNICAL_CALCULATION_REVISION,
 )
@@ -58,6 +63,13 @@ class USDiscoveryRow:
 
 
 @dataclass(frozen=True, slots=True)
+class _IndustryCloses:
+    previous_session: date
+    received_at: datetime
+    closes: dict[str, dict[date, float]]
+
+
+@dataclass(frozen=True, slots=True)
 class USTechnicalInput:
     listing_session: date
     price_session: date
@@ -68,6 +80,7 @@ class USTechnicalInput:
     listing_received_at: datetime
     models: tuple[GeneratedModel, ...]
     rows: tuple[USDiscoveryRow, ...]
+    _industry_closes: _IndustryCloses | None = None
 
     @property
     def missing_current(self) -> tuple[USPriceTarget, ...]:
@@ -83,6 +96,21 @@ class USTechnicalInput:
             raise ValueError("US discovery candidates require the exact pre-close Alpaca scope")
         return tuple(row.target for row in self.rows if row.technical.state == "matched")
 
+    def industry_observation(self, *, split_sha256: str) -> USIndustryMarketObservation | None:
+        """Bind already admitted split closes to the exact verified wire digest."""
+        industry = self._industry_closes
+        if industry is None:
+            return None
+        return calculate_us_industry_market_observation(
+            previous_session=industry.previous_session,
+            latest_session=self.price_session,
+            us_session_close_at=self.closed_at,
+            received_at=industry.received_at,
+            split_sha256=split_sha256,
+            closes=industry.closes,
+            cutoff_at=self.cutoff_at,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ReadyUSSplit:
@@ -92,6 +120,7 @@ class ReadyUSSplit:
     sha256: str
     raw_sha256: str
     financial: USFinancialPublicationInput | None = None
+    us_industry: USIndustryMarketObservation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,10 +139,20 @@ def _fixed_panel(
     cutoff: datetime,
     trial: bool,
     closed_session_pin: bool,
-) -> dict[str, list[PriceBar]] | None:
+    collect_industry: bool,
+) -> tuple[dict[str, list[PriceBar]], _IndustryCloses | None] | None:
     by_day = {day: index for index, day in enumerate(days)}
     bars: dict[str, list[PriceBar]] = {symbol: [] for symbol in first}
     seen: set[str] = set()
+    industry_days = days[-2:]
+    industry_prices: dict[str, dict[date, float]] = (
+        {symbol: {} for symbol in US_INDUSTRY_BENCHMARKS}
+        if collect_industry
+        and len(industry_days) == 2
+        and all(symbol in first for symbol in US_INDUSTRY_BENCHMARKS)
+        else {}
+    )
+    industry_received: datetime | None = None
     for capture in captures:
         query = capture.query
         lo = by_day.get(query.start)
@@ -139,15 +178,34 @@ def _fixed_panel(
             if not isfinite(price) or price <= 0:
                 return None
             bars[row.returned_symbol].append(PriceBar(row.trade_date, price, None))
+            if (
+                row.returned_symbol in industry_prices
+                and row.trade_date in industry_days
+                and row.volume > 0
+            ):
+                industry_prices[row.returned_symbol][row.trade_date] = price
+                received = max(source.received_at for source in row.sources)
+                industry_received = (
+                    received if industry_received is None else max(industry_received, received)
+                )
     # Failed/unattempted requests cannot establish absence. Complete requests can:
     # retain only the subjects with a current close, never promote older prices.
     if seen != first.keys():
         return None
-    return {
+    selected = {
         symbol: series
         for symbol, series in bars.items()
         if series and series[-1].traded_at == days[-1]
-    } or None
+    }
+    if not selected:
+        return None
+    industry = (
+        _IndustryCloses(industry_days[0], industry_received, industry_prices)
+        if industry_received is not None
+        and all(len(prices) == len(industry_days) for prices in industry_prices.values())
+        else None
+    )
+    return selected, industry
 
 
 def _admit_models(
@@ -176,7 +234,7 @@ def _admit_models(
     if last_admitted_session is not None and session <= last_admitted_session:
         return None
     first = starter_history_first(scope) if starter else scope.first
-    bars = _fixed_panel(
+    panel = _fixed_panel(
         captures,
         days=scope.calendar.trading_dates,
         first=first,
@@ -184,9 +242,11 @@ def _admit_models(
         cutoff=cutoff,
         trial=sample is not None,
         closed_session_pin=closed_session_pin,
+        collect_industry=starter and closed_session_pin and current.source == ALPACA_ASSETS_SOURCE,
     )
-    if bars is None:
+    if panel is None:
         return None
+    bars, industry = panel
     models = {
         target: _technical_model(
             target.listing_key,
@@ -222,6 +282,7 @@ def _admit_models(
             )
             for target in scope.targets
         ),
+        _industry_closes=industry,
     )
 
 

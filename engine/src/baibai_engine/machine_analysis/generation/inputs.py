@@ -37,6 +37,9 @@ from baibai_engine.machine_analysis.models.market_context.activity import (
 )
 from baibai_engine.machine_analysis.models.market_context.benchmark import NIKKEI225_ETF_PROXY
 from baibai_engine.machine_analysis.models.market_context.price_path import compare_price_path
+from baibai_engine.machine_analysis.models.market_context.us_industry import (
+    USIndustryMarketObservation,
+)
 from baibai_engine.machine_analysis.models.technical_analysis.price_path import observe_price_path
 from baibai_engine.machine_analysis.observations.disclosures.edinet_document_store import (
     ObservedFilingHistory,
@@ -95,6 +98,7 @@ from baibai_engine.machine_analysis.observations.stocks.current_reader import (
 from baibai_engine.machine_analysis.observations.stocks.universe import ELIGIBLE_MARKETS
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.stocks import normalize_ticker
+from baibai_engine.primitives.time import JST
 from baibai_engine.storage.snapshots.writer import SealedSQLiteSnapshot
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 
@@ -335,6 +339,7 @@ def read_and_generate_models(
     margin_alerts_identity: InputSnapshot | None = None,
     margin_interest_identity: InputSnapshot | None = None,
     short_sale_reports_identity: InputSnapshot | None = None,
+    us_industry: USIndustryMarketObservation | None = None,
 ) -> ModelGenerationStream:
     """callerは同じmarket sealと保存した経済selectionから入力を固定する。
 
@@ -352,6 +357,12 @@ def read_and_generate_models(
         or edinet_input.selected_at > evaluation_time
     ):
         raise ValueError("EDINET input was selected after the generation seal or clock")
+    # Optional US evidence is as of the JP generation, not proven before Tokyo opened.
+    if us_industry is not None and (
+        us_industry.received_at > evaluation_time
+        or us_industry.us_session_close_at.astimezone(JST).date() > as_of
+    ):
+        us_industry = None
     path = market_snapshot.path
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
@@ -523,6 +534,7 @@ def read_and_generate_models(
                 if economic_input is None
                 else economic_input.context
             ),
+            **({"us_industry": us_industry.to_dict()} if us_industry is not None else {}),
         },
         market_context_revision="shared-market-context-v20-classified-sector-peers",
         shared_market_context_revision="shared-market-context-v23-current-listing-breadth",
