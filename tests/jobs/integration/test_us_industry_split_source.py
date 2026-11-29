@@ -3,6 +3,7 @@ from hashlib import sha256
 from itertools import count
 from math import log
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -28,7 +29,18 @@ NY = ZoneInfo("America/New_York")
 
 
 @pytest.mark.parametrize(
-    "case", ["complete", "zero", "missing_prior", "missing_current", "unsupported", "unbound"]
+    "case",
+    [
+        "complete",
+        "zero",
+        "missing_prior",
+        "missing_current",
+        "unsupported",
+        "unbound",
+        "raw_zero",
+        "raw_missing",
+        "unrelated_raw_missing",
+    ],
 )
 def test_real_closed_split_replay_exposes_opt_in_context(case):
     prior = [_asset(1, "AAPL"), _asset(2, "SPY", "ARCA"), _asset(3, "SOXX")]
@@ -45,7 +57,13 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
         previous=saved,
     ).current
     pin = encode_current_listing_master({"US": current})
-    raw = _raw(pin)
+    raw = _raw(
+        pin,
+        zero_volume="SPY" if case == "raw_zero" else None,
+        missing={"raw_missing": "SOXX", "unrelated_raw_missing": "AAPL"}.get(case),
+    )
+    if expected_unpriced := {"raw_zero": 2, "raw_missing": 3, "unrelated_raw_missing": 1}.get(case):
+        assert raw.day.unpriced_asset_ids == (UUID(int=expected_unpriced),)
     synthetic = _provider([], [], [])
 
     def get(request):
@@ -106,7 +124,13 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
         read_current_us_technical(store, cutoff=source.cutoff_at - timedelta(microseconds=1))
         is None
     )
-    if case != "complete":
+    if case in {"raw_zero", "raw_missing", "unrelated_raw_missing"}:
+        assert {model.payload["ticker"] for model in result.technical.models} == {
+            "AAPL",
+            "SPY",
+            "SOXX",
+        }
+    if case not in {"complete", "unrelated_raw_missing"}:
         assert result.us_industry is None
         assert result.technical.models
         return

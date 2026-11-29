@@ -343,7 +343,11 @@ def integrate_models(
             source_key=SPLIT_CURRENT_KEY,
             cutoff=evaluation_time,
         )
-        us_industry = us_input.us_industry if us_input is not None else None
+        us_industry = (
+            us_input.us_industry
+            if us_input is not None and us_status == "published" and us_input.sha256 != prior_digest
+            else None
+        )
         del us_input  # Release the full US model panel before JP model work.
         phase_started = _phase_progress("economic_input")
         economic_requests = (

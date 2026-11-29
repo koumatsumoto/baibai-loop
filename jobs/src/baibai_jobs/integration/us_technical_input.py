@@ -219,6 +219,7 @@ def _admit_models(
     sample: USTechnicalSampleKey | None = None,
     closed_session_pin: bool = False,
     starter: bool = False,
+    collect_industry: bool = False,
 ) -> USTechnicalInput | USTechnicalTrial | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US technical cutoff requires a timezone")
@@ -242,7 +243,7 @@ def _admit_models(
         cutoff=cutoff,
         trial=sample is not None,
         closed_session_pin=closed_session_pin,
-        collect_industry=starter and closed_session_pin and current.source == ALPACA_ASSETS_SOURCE,
+        collect_industry=collect_industry,
     )
     if panel is None:
         return None

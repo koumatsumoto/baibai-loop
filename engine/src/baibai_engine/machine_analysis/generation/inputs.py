@@ -319,6 +319,29 @@ def _schedule_price_read(
     return pending
 
 
+def _us_industry_input(context: dict[str, object]) -> InputSnapshot:
+    # Digest-bound provenance only. Do not promise replay from an old current packet.
+    descriptor = {
+        field: context[field]
+        for field in (
+            "split_sha256",
+            "previous_session",
+            "latest_session",
+            "us_session_close_at",
+            "received_at",
+            "price_basis",
+        )
+    }
+    return InputSnapshot.model_validate(
+        {
+            "kind": "native_l1",
+            "reference": f"alpaca-sip-split-{descriptor['split_sha256']}",
+            "sha256": sha256(canonical_json(descriptor).encode()).hexdigest(),
+            "descriptor": descriptor,
+        }
+    )
+
+
 def read_and_generate_models(
     *,
     generation_id: str,
@@ -363,6 +386,7 @@ def read_and_generate_models(
         or us_industry.us_session_close_at.astimezone(JST).date() > as_of
     ):
         us_industry = None
+    us_industry_context = us_industry.to_dict() if us_industry is not None else None
     path = market_snapshot.path
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
@@ -487,6 +511,11 @@ def read_and_generate_models(
                 sha256=market_release.manifest_sha256,
             ),
             **({"economic": economic_input.identity} if economic_input is not None else {}),
+            **(
+                {"us_industry": _us_industry_input(us_industry_context)}
+                if us_industry_context is not None
+                else {}
+            ),
             **({"edinet": edinet_input.identity} if edinet_input is not None else {}),
             **({"calendar": calendar_identity} if calendar_identity is not None else {}),
             **(
@@ -534,7 +563,7 @@ def read_and_generate_models(
                 if economic_input is None
                 else economic_input.context
             ),
-            **({"us_industry": us_industry.to_dict()} if us_industry is not None else {}),
+            **({"us_industry": us_industry_context} if us_industry_context is not None else {}),
         },
         market_context_revision="shared-market-context-v20-classified-sector-peers",
         shared_market_context_revision="shared-market-context-v23-current-listing-breadth",

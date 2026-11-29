@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -43,6 +44,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.machine_analysis.observations.stocks.models import SecurityMaster
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import TechnicalDiscovery
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
+from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.cli import main as jobs_cli
@@ -378,8 +380,9 @@ def _us_industry(closed, received):
     return result
 
 
-def test_jobs_cli_adds_only_shared_us_context_without_changing_discovery(
-    tmp_path, monkeypatch, cli_case
+@pytest.mark.parametrize("admission", ["new_split", "same_split", "rejected_us_publication"])
+def test_jobs_cli_adds_only_new_shared_us_context_without_changing_discovery(
+    tmp_path, monkeypatch, cli_case, admission
 ):
     # Receipt is after Tokyo opens on the JP model date, and visible by generation.
     observation = _us_industry(
@@ -390,7 +393,11 @@ def test_jobs_cli_adds_only_shared_us_context_without_changing_discovery(
             listing_session=observation.latest_session,
             price_session=observation.latest_session,
             closed_at=observation.us_session_close_at,
-            cutoff_at=observation.received_at,
+            cutoff_at=(
+                cli_case.seal.sealed_at + timedelta(minutes=2)
+                if admission == "rejected_us_publication"
+                else observation.received_at
+            ),
             listing_sha256="2" * 64,
             listing_source=ALPACA_ASSETS_SOURCE,
             listing_received_at=observation.us_session_close_at - timedelta(hours=2),
@@ -414,8 +421,15 @@ def test_jobs_cli_adds_only_shared_us_context_without_changing_discovery(
     assert status == 0
     assert without["us_technical_publication"] == "absent"
 
+    split_reads = []
+    prior_digest = observation.split_sha256 if admission == "same_split" else None
+    if prior_digest is not None:
+        monkeypatch.setattr(job, "previous_source_sha256", lambda *_: prior_digest)
+        monkeypatch.setattr(job, "previous_financial_reference", lambda _: None)
+
     def read_ready(_store, *, cutoff, previous_sha256, **_):
-        assert previous_sha256 is None
+        split_reads.append(cutoff)
+        assert previous_sha256 == prior_digest
         assert observation.received_at <= cutoff
         return ready
 
@@ -423,7 +437,9 @@ def test_jobs_cli_adds_only_shared_us_context_without_changing_discovery(
     _populate_listing(cli_case.listing)
     status, result = _run_cli(tmp_path, "with-us-context", listing=cli_case.listing)
     assert status == 0
-    assert result["us_technical_publication"] == "published"
+    assert result["us_technical_publication"] == (
+        "absent" if admission == "rejected_us_publication" else "published"
+    )
 
     without_runs = tmp_path / "without-us-context.sqlite"
     with_runs = tmp_path / "with-us-context.sqlite"
@@ -431,18 +447,36 @@ def test_jobs_cli_adds_only_shared_us_context_without_changing_discovery(
     saved = read_generation(result["generation_id"], path=with_runs)
     assert baseline is not None
     assert saved is not None
-    assert baseline.inputs == saved.inputs
+    assert split_reads == [saved.evaluation_time]
     assert baseline.subject_plan == saved.subject_plan
     assert [m for m in baseline.models if m.subject != "market"] == [
         m for m in saved.models if m.subject != "market"
     ]
-    before, after = (g.result("market_context", "market") for g in (baseline, saved))
-    assert after.calculation_revision == before.calculation_revision
-    assert after.payload == {**before.payload, "us_industry": observation.to_dict()}
-    assert after.payload["us_industry"]["jp_preopen_proven"] is False
     assert (
         read_publication(path=without_runs).selection == read_publication(path=with_runs).selection
     )
+    before, after = (g.result("market_context", "market") for g in (baseline, saved))
+    assert after.calculation_revision == before.calculation_revision
+    if admission != "new_split":
+        assert saved.inputs == baseline.inputs
+        assert after.payload == before.payload
+        return
+    inputs = dict(saved.inputs)
+    identity = inputs.pop("us_industry")
+    assert inputs == baseline.inputs
+    assert identity.kind == "native_l1"
+    assert identity.reference == f"alpaca-sip-split-{observation.split_sha256}"
+    assert identity.descriptor == {
+        "split_sha256": observation.split_sha256,
+        "previous_session": observation.previous_session.isoformat(),
+        "latest_session": observation.latest_session.isoformat(),
+        "us_session_close_at": observation.us_session_close_at.isoformat(),
+        "received_at": observation.received_at.isoformat(),
+        "price_basis": "split_adjusted_close_not_total_return",
+    }
+    assert identity.sha256 == sha256(canonical_json(identity.descriptor).encode()).hexdigest()
+    assert after.payload == {**before.payload, "us_industry": observation.to_dict()}
+    assert after.payload["us_industry"]["jp_preopen_proven"] is False
 
 
 @pytest.mark.parametrize("clock", ["late_receipt", "us_close_after_jp_model_date"])
@@ -463,6 +497,7 @@ def test_jp_generation_omits_us_context_outside_its_own_clocks(tmp_path, run_inp
         **run_inputs, current_master=pinned, us_industry=observation
     )
     saved = materialize_generation(stream)
+    assert "us_industry" not in saved.inputs
     assert "us_industry" not in saved.result("market_context", "market").payload
 
 
