@@ -18,8 +18,10 @@ def test_info_counts_quoted_tables_and_version_in_one_snapshot(tmp_path, capsys,
         writer.executescript(
             """
             CREATE TABLE a_balance (id INTEGER);
+            CREATE TABLE sqliteNotes (id INTEGER);
             CREATE TABLE "z""evidence" (id INTEGER);
             INSERT INTO a_balance VALUES (1);
+            INSERT INTO sqliteNotes VALUES (1);
             INSERT INTO "z""evidence" VALUES (1);
             PRAGMA user_version=17;
             """
@@ -54,7 +56,7 @@ def test_info_counts_quoted_tables_and_version_in_one_snapshot(tmp_path, capsys,
         assert yaml.safe_load(result.out) == {
             "path": str(db),
             "exists": True,
-            "tables": {"a_balance": 1, 'z"evidence': 1},
+            "tables": {"a_balance": 1, "sqliteNotes": 1, 'z"evidence': 1},
             "user_version": 17,
         }
 
@@ -62,7 +64,7 @@ def test_info_counts_quoted_tables_and_version_in_one_snapshot(tmp_path, capsys,
         assert yaml.safe_load(capsys.readouterr().out) == {
             "path": str(db),
             "exists": True,
-            "tables": {"a_balance": 2, 'z"evidence': 0},
+            "tables": {"a_balance": 2, "sqliteNotes": 1, 'z"evidence': 0},
             "user_version": 18,
         }
 

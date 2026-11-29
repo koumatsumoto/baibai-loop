@@ -73,7 +73,7 @@ def initialize_database(
                     "SELECT 1 FROM sqlite_schema LIMIT 1"
                     if require_empty_on_bootstrap
                     else "SELECT 1 FROM sqlite_schema "
-                    "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+                    "WHERE type = 'table' AND name NOT GLOB 'sqlite_*' LIMIT 1"
                 )
                 if (
                     current != 0
