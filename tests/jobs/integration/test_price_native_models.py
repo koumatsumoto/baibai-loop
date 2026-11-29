@@ -277,7 +277,7 @@ def test_saved_price_rebuild_keeps_rejections_nulls_and_partial_rows_on_retry(tm
             "SELECT status FROM source_coverage WHERE source='jquants_daily_bars'"
         ).fetchone() == ("partial",)
     assert [(row[0], classify_price_day(row[2:8])) for row in warm] == [
-        ("1301", "priced"),
+        ("1301", "invalid"),
         ("1303", "no_trade"),
         ("1304", "mixed"),
     ]

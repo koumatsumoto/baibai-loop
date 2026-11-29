@@ -333,8 +333,13 @@ def test_edinet_uses_one_fixed_shared_read_and_preserves_delayed_source_contract
         assert financial["edinet_source_doc_id"] in ("S100SAVED", "S100OTHER")
 
 
-@pytest.mark.parametrize(("market_cap", "high"), [(200.0, None), (None, None), (200.0, 9.0)])
-def test_optional_provider_capital_preserves_the_expected_price_basis(tmp_path, market_cap, high):
+@pytest.mark.parametrize(
+    ("market_cap", "high", "volume"),
+    [(200.0, None, None), (None, None, None), (200.0, 9.0, None), (200.0, None, 0.0)],
+)
+def test_optional_provider_capital_preserves_the_expected_price_basis(
+    tmp_path, market_cap, high, volume
+):
     path = market_store(
         tmp_path / "market.sqlite",
         daily_bars=(("1234", "2025-12-30", 9.0, 1.0), ("1234", "2026-01-05", 10.0, 1.0)),
@@ -345,8 +350,9 @@ def test_optional_provider_capital_preserves_the_expected_price_basis(tmp_path, 
             [(190.0, "2025-12-30"), (market_cap, "2026-01-05")],
         )
         connection.execute(
-            "UPDATE jquants_daily_bars SET high=? WHERE ticker='1234' AND traded_at='2026-01-05'",
-            (high,),
+            "UPDATE jquants_daily_bars SET high=?, volume=? "
+            "WHERE ticker='1234' AND traded_at='2026-01-05'",
+            (high, volume),
         )
         connection.executemany(
             "INSERT OR REPLACE INTO jquants_market_calendar(day,holiday_division) VALUES (?,?)",
@@ -376,11 +382,12 @@ def test_optional_provider_capital_preserves_the_expected_price_basis(tmp_path, 
         generated = materialize_generation(stream)
     payload = generated.result("company_financials", "1234").payload
     earnings = payload["earnings_price"]
+    current_close = high is None and volume != 0
     assert (earnings["price_date"], earnings["price_yen"]) == (
-        ("2026-01-05", 10.0) if high is None else ("2025-12-30", 9.0)
+        ("2026-01-05", 10.0) if current_close else ("2025-12-30", 9.0)
     )
     assert earnings["market_cap_yen"] is None  # No issuer shares in this fixture.
-    if market_cap is None or high is not None:
+    if market_cap is None or not current_close:
         assert payload["provider_capital_observation"] is None
     else:
         assert payload["provider_capital_observation"] == {

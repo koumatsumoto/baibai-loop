@@ -16,7 +16,7 @@ from baibai_engine.machine_analysis.observations.prices.price_observation import
 
 FIELDS = ("O", "H", "L", "C", "Vo", "Va")
 IDENTITY = {"Code": "13010", "Date": "2026-11-02"}
-PRICED = dict(zip(FIELDS, (100, 100, 100, 100, 0, 0), strict=True))
+PRICED = dict(zip(FIELDS, (100, 100, 100, 100, 10, 1000), strict=True))
 
 
 @pytest.mark.parametrize(
@@ -58,7 +58,7 @@ def test_overflowing_optional_price_values_keep_the_price_observation(field, bad
     )
     assert len(result.rows) == 1
     row = result.rows[0]
-    assert row[:8] == ("1301", "2026-11-02", 100.0, 100.0, 100.0, 100.0, 0.0, 0.0)
+    assert row[:8] == ("1301", "2026-11-02", 100.0, 100.0, 100.0, 100.0, 10.0, 1000.0)
     assert row[8] == (None if field == "AdjFactor" else 1.0)
     assert row[9:12] == (None, None, None)
     assert row[12] == (None if field == "MktCap" else 1000.0)
@@ -71,13 +71,15 @@ def test_overflowing_optional_price_values_keep_the_price_observation(field, bad
     [
         (dict.fromkeys(FIELDS), "no_trade"),
         ({"C": 100}, "mixed"),
-        ({"Vo": 0}, "mixed"),
+        ({"Vo": 0}, "invalid"),
+        ({**PRICED, "Vo": 0}, "invalid"),
+        ({**PRICED, "Va": 0}, "invalid"),
         ({**PRICED, "O": None}, "mixed"),
         (PRICED, "priced"),
         ({key: str(value) for key, value in PRICED.items()}, "priced"),
     ],
 )
-def test_explicit_nulls_partial_prices_and_zero_volume_keep_their_meaning(values, state):
+def test_explicit_nulls_partial_prices_and_invalid_activity_keep_their_meaning(values, state):
     result = normalize_daily_bars([{**IDENTITY, **values}])
     assert result.status == "ok"
     assert result.rejected_count == 0

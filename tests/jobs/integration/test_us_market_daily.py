@@ -203,15 +203,22 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
             "session": _FRI.isoformat(),
             "expected": 2,
             "observed": 1,
-            "missing": 1,
+            "zero_volume": int(reports_zero_volume),
+            "missing": int(not reports_zero_volume),
             "unverified": 0,
         },
-        "listing_master": {"status": "updated", "session": _MON.isoformat(), "received_assets": 3},
+        "listing_master": {
+            "status": "updated",
+            "session": _MON.isoformat(),
+            "received_assets": 3,
+        },
     }
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
     assert saved.day.closed_at == _SHORT_CLOSE
     assert saved.day.bars[0].symbol == "AAPL"
+    assert [row.symbol for row in saved.day.zero_volume] == list(no_volume)
+    assert all(row.close > 0 and row.volume == 0 for row in saved.day.zero_volume)
     assert read_current_listing_master(store)["US"].slice.session == _MON
     assert store.put_keys[-1] == LISTING_MASTER_CURRENT_KEY
     before = store.put_keys.copy()
@@ -238,14 +245,16 @@ def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(
         "session": _FRI.isoformat(),
         "expected": 2,
         "observed": 0,
-        "missing": 2,
+        "zero_volume": len(no_volume),
+        "missing": 2 - len(no_volume),
         "unverified": 0,
     }
     assert report["sip_prices"] == prices
     assert report["split_technical"] == "raw_unavailable"
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
-    assert len(saved.day.missing) == 2
+    assert len(saved.day.missing) == 2 - len(no_volume)
+    assert len(saved.day.zero_volume) == len(no_volume)
     assert not saved.day.unverified
 
     writes = store.put_keys.copy()
