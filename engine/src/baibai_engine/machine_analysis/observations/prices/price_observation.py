@@ -8,6 +8,10 @@ from datetime import date
 from math import isfinite
 from typing import Literal
 
+from baibai_engine.machine_analysis.observations.prices.price_models import (
+    jquants_has_zero_activity,
+)
+
 PriceDayState = Literal["priced", "no_trade", "mixed", "invalid"]
 PRICE_PATH_DIFFERENCES = (1, 20, 60, 252)
 
@@ -57,13 +61,15 @@ def classify_price_day(values: Sequence[float | None]) -> PriceDayState:
     """Classify saved O/H/L/C/Vo/Va, not the reason for a day without executions.
 
     J-Quants returns all six null for no executions, including a full-day suspension.
-    This uses the canonical projection of those six native fields. A partial null row
-    cannot establish that meaning; a close alone is not a validated priced row here.
+    An explicit raw Vo or Va of zero is anomalous, not a no-trade observation.
+    A partial null row cannot establish no trade either.
     """
     if len(values) != 6:
         raise ValueError("price day classification requires O/H/L/C/Vo/Va")
     if all(value is None for value in values):
         return "no_trade"
+    if jquants_has_zero_activity(volume=values[4], turnover_value=values[5]):
+        return "invalid"
     if any(value is None for value in values):
         return "mixed"
     present = [value for value in values if value is not None]

@@ -383,7 +383,7 @@ def test_saved_v14_does_not_gain_direction_turnover_from_new_code(tmp_path):
 
 @pytest.mark.parametrize("missing_close", ["previous", "current", "all"])
 @pytest.mark.parametrize("turnover", [0.0, 100000.0])
-def test_generation_keeps_turnover_independent_of_missing_own_closes(
+def test_generation_keeps_valid_turnover_independent_of_missing_own_closes(
     tmp_path, missing_close, turnover
 ):
     path, dates = activity_source(tmp_path)
@@ -400,18 +400,22 @@ def test_generation_keeps_turnover_independent_of_missing_own_closes(
             )
     result = generate(path, tickers=("1001",))
     market = result.result("market_context", "1001").payload
+    observed_value = None if turnover == 0 else turnover
     for benchmark in market["relative"]["market_conditioned_60d"]["benchmarks"].values():
         assert benchmark["unavailable_reason"] == "incomplete_price_window"
         for direction in ("up", "down"):
             observed = benchmark["turnover"][direction]
-            assert observed["status"] == "available"
-            assert observed["valid_turnover_days"] == observed["days"] == 1
-            assert observed["mean_yen"] == observed["median_yen"] == turnover
+            assert observed["status"] == ("unavailable" if observed_value is None else "available")
+            assert observed["days"] == 1
+            assert observed["valid_turnover_days"] == (0 if observed_value is None else 1)
+            assert observed["mean_yen"] == observed["median_yen"] == observed_value
     activity = market["price"]["turnover_activity_20d"]
-    assert activity["prior_valid_days"] == 20
-    assert activity["current_yen"] == activity["prior_mean_yen"] == turnover
-    assert activity["unavailable_reason"] == ("zero_prior_mean" if turnover == 0 else None)
-    if missing_close == "all":
+    assert activity["prior_valid_days"] == (0 if observed_value is None else 20)
+    assert activity["current_yen"] == activity["prior_mean_yen"] == observed_value
+    assert activity["unavailable_reason"] == (
+        "incomplete_turnover_window" if observed_value is None else None
+    )
+    if missing_close == "all" or observed_value is None:
         assert set(market["price"]) == {"turnover_activity_20d"}
         assert set(market["relative"]) == {"market_conditioned_60d"}
         assert result.result("technical_analysis", "1001").payload["history_end_date"] is None
