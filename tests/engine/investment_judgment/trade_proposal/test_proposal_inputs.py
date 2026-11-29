@@ -183,7 +183,7 @@ def test_collect_uses_one_quote_read_for_holdings_and_candidates(tmp_path):
     assert sum("SELECT MAX(traded_at)" in statement for statement in statements) == 1
     assert (
         sum(
-            "SELECT ticker, close, high, low FROM jquants_daily_bars" in statement
+            statement.startswith("SELECT ticker, close,") and "FROM jquants_daily_bars" in statement
             for statement in statements
         )
         == 1

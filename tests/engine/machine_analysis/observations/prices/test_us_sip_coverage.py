@@ -274,17 +274,44 @@ def test_batch_session_scope_cannot_disagree_with_the_planned_query():
 
 
 @pytest.mark.parametrize("adjustment", ["raw", "split"])
-def test_zero_native_volume_does_not_count_as_received_coverage(adjustment):
+def test_zero_volume_raw_row_is_retained_separately_without_affecting_split(adjustment):
     batch = replace(_batch(), query=replace(_batch().query, adjustment=adjustment))
     capture = _capture(
         batch.query, _page({"GOOG": [_row(_FRI)], "GOOGL": [{**_row(_FRI), "v": 0}]})
     )
     coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+    assert coverage.failure is None
+    assert coverage.unverified == ()
     if adjustment == "raw":
-        assert coverage.failure == "invalid_capture"
-        assert coverage.received == coverage.missing == ()
-        assert coverage.unverified == batch.expected
+        assert coverage.received == (("GOOG", _FRI),)
+        assert tuple((row.returned_symbol, row.trade_date) for row in coverage.zero_volume) == (
+            ("GOOGL", _FRI),
+        )
+        assert ("GOOGL", _FRI) not in coverage.missing
     else:
-        assert coverage.failure is None
         assert coverage.received == (("GOOG", _FRI), ("GOOGL", _FRI))
-        assert coverage.unverified == ()
+        assert ("GOOGL", _FRI) not in coverage.missing
+        assert coverage.zero_volume == ()
+
+
+def test_complete_zero_volume_raw_batch_has_no_usable_bars():
+    (batch,) = plan_alpaca_sip_daily_batches(_universe(), session_dates=(_FRI,), adjustment="raw")
+    capture = _capture(
+        batch.query,
+        _page({symbol: [{**_row(_FRI), "v": 0}] for symbol in batch.query.symbols}),
+    )
+    coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+    assert coverage.failure is None
+    assert coverage.received == coverage.unverified == coverage.missing == ()
+    assert tuple((row.returned_symbol, row.trade_date) for row in coverage.zero_volume) == (
+        batch.expected
+    )
+
+
+def test_zero_volume_raw_row_does_not_hide_an_unexpected_session():
+    batch = _batch()
+    capture = _capture(batch.query, _page({"GOOG": [{**_row(_HOLIDAY), "v": 0}]}))
+    coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+    assert coverage.failure == "unexpected_session"
+    assert coverage.received == coverage.missing == ()
+    assert coverage.unverified == batch.expected

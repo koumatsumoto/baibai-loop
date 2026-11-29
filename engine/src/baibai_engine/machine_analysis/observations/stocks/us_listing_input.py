@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
-    US_PRIMARY_VENUES,
+    NASDAQ_DIRECTORY_VENUES,
     DirectoryFile,
     PrimaryUSVenue,
     USSymbolDirectory,
@@ -14,7 +14,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import Ob
 
 _VENUES: dict[DirectoryFile, frozenset[PrimaryUSVenue]] = {
     "nasdaqlisted.txt": frozenset({"XNAS"}),
-    "otherlisted.txt": US_PRIMARY_VENUES - {"XNAS"},
+    "otherlisted.txt": NASDAQ_DIRECTORY_VENUES - {"XNAS"},
 }
 
 

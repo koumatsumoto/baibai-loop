@@ -56,6 +56,7 @@ _EXCHANGE = {
     "XASE": "AMEX",
     "ARCX": "ARCA",
     "BATS": "BATS",
+    "TXSE": "TXSE",
 }
 
 

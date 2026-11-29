@@ -42,13 +42,17 @@ describe('保存注意の意味と元記録', () => {
     expect(malformed).not.toContain('未完了予約が残っています。')
   })
 
-  it.each([false, true])('ADV超過と未評価を日本語で区別し、buy/sellを変更しない: %s', sell => {
+  it.each([false, true])('ADV超過・平均売買代金0円・未評価を区別し、buy/sellを変更しない: %s', sell => {
     const exceeded = renderTerms(['adv_participation_exceeds_warning'], sell)
+    const zero = renderTerms(['adv_participation_zero_turnover'], sell)
     const unknown = renderTerms(['adv_participation_unassessed'], sell)
     expect(exceeded).toContain('売買代金に対する提案規模が、保存時の注意水準を超えています。')
+    expect(zero).toContain('参照した期間の平均売買代金は0円です。比率は算出できません。')
+    expect(zero).not.toContain('未評価です。')
     expect(unknown).toContain('売買代金に対する提案規模は未評価です。')
     expect(unknown).toContain('注意がない・小さいとは判定していません。')
-    for (const html of [exceeded, unknown]) {
+    expect(unknown).not.toContain('平均売買代金は0円')
+    for (const html of [exceeded, zero, unknown]) {
       expect(html).toContain(sell ? '全量売却 · sell' : '買付（指値） · buy')
       expect(html).toContain('現在の注文可否や、自動的な売買・数量変更の指示ではありません。')
       expect(html).toContain(termsFixture.limit_price_yen)
@@ -56,6 +60,7 @@ describe('保存注意の意味と元記録', () => {
     }
     expect(exceeded).toContain('<code')
     expect(exceeded).toContain('adv_participation_exceeds_warning')
+    expect(zero).toContain('adv_participation_zero_turnover')
     expect(unknown).toContain('adv_participation_unassessed')
     expect(unknown).not.toContain('保存時の注意水準を超えています。')
   })

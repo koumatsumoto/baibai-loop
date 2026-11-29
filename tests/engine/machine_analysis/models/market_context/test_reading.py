@@ -981,6 +981,44 @@ def test_reading_trend_anchors_on_a_date_not_an_observation_count() -> None:
     assert short_trend.direction == "up"
 
 
+@pytest.mark.parametrize(
+    ("series_id", "observed_anchor", "available"),
+    [
+        ("us.fed_funds.lower", date(2022, 1, 3), False),
+        ("us.fed_funds.lower", date(2026, 8, 27), True),
+        # ERP publishes its current monthly point daily but historical points
+        # are monthly. A nearby actual monthly anchor is not missing.
+        ("us.erp", date(2026, 8, 3), True),
+        ("us.erp", date(2026, 7, 1), False),
+    ],
+)
+def test_reading_withholds_stale_trend_anchor_without_erasing_zero(
+    series_id: str, observed_anchor: date, available: bool
+) -> None:
+    definition = load_definitions().by_id()[series_id]
+    asof = date(2026, 11, 27)
+    records = observations(series_id, [(observed_anchor, 0.0), (asof, 0.0)])
+
+    reading = compute_reading(
+        series=[definition],
+        reader=store_reader(records),
+        rules=load_reading_rules(DEFAULT_RULES_PATH),
+        rules_revision="test",
+        asof=asof,
+    ).series[0]
+
+    assert reading.latest_value == 0.0
+    assert not reading.stale
+    assert reading.long_trend is None
+    if available:
+        assert reading.short_trend is not None
+        assert reading.short_trend.anchor_observed_at == observed_anchor
+        assert reading.short_trend.change == 0.0
+        assert reading.short_trend.direction == "flat"
+    else:
+        assert reading.short_trend is None
+
+
 def test_reading_omits_a_trend_the_series_does_not_reach_back_for() -> None:
     definition = series_definition("test.new", frequency="monthly")
     records = observations(definition.series_id, [(date(2026, 7, 1), 50.0)])

@@ -54,7 +54,7 @@ class _NativeStore(_Store, VerifiedMemoryR2Store):
 
 @pytest.fixture
 def run(monkeypatch, capsys):
-    monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", lambda *_args, **_kw: None)
     for name, value in _ENV.items():
         monkeypatch.setenv(name, value)
     store = _NativeStore()
@@ -174,27 +174,51 @@ def run(monkeypatch, capsys):
     return invoke
 
 
-def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacquire(run):
-    result, report, calls, store = run(quoted=("AAPL",), pricing_before_assets=True)
+def _raw_reply(quoted, *, without_usable_volume):
+    def reply(request, symbols):
+        assert symbols == ["AAPL", "ETF"]
+        body = _payload(quoted)
+        for symbol in without_usable_volume:
+            body["bars"][symbol] = [{**body["bars"][symbol][0], "v": 0}]
+        return _whole(request, body)
+
+    return reply
+
+
+@pytest.mark.parametrize("reports_zero_volume", [False, True])
+def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacquire(
+    run, reports_zero_volume
+):
+    no_volume = ("ETF",) if reports_zero_volume else ()
+    result, report, calls, store = run(
+        bars_reply=_raw_reply(("AAPL", *no_volume), without_usable_volume=no_volume),
+        pricing_before_assets=True,
+    )
     assert result == 0
     assert calls == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
     assert report == {
-        "sec_configuration": "not_configured",
         "split_technical": "source_unavailable",
         "sip_prices": {
             "status": "saved",
             "session": _FRI.isoformat(),
             "expected": 2,
             "observed": 1,
-            "missing": 1,
+            "zero_volume": int(reports_zero_volume),
+            "missing": int(not reports_zero_volume),
             "unverified": 0,
         },
-        "listing_master": {"status": "updated", "session": _MON.isoformat(), "received_assets": 3},
+        "listing_master": {
+            "status": "updated",
+            "session": _MON.isoformat(),
+            "received_assets": 3,
+        },
     }
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
     assert saved.day.closed_at == _SHORT_CLOSE
     assert saved.day.bars[0].symbol == "AAPL"
+    assert [row.symbol for row in saved.day.zero_volume] == list(no_volume)
+    assert all(row.close > 0 and row.volume == 0 for row in saved.day.zero_volume)
     assert read_current_listing_master(store)["US"].slice.session == _MON
     assert store.put_keys[-1] == LISTING_MASTER_CURRENT_KEY
     before = store.put_keys.copy()
@@ -207,22 +231,30 @@ def test_monday_saves_friday_short_close_before_refresh_and_retry_does_not_reacq
 
 
 @pytest.mark.parametrize("stamp", [_MON_ORIGIN, _FRI_ORIGIN + timedelta(days=1)])
-def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(run, stamp):
-    code, report, _, store = run(stamp, quoted=())
+@pytest.mark.parametrize("reports_zero_volume", [False, True])
+def test_full_missing_universe_is_not_price_success_even_on_idempotent_replay(
+    run, stamp, reports_zero_volume
+):
+    no_volume = ("AAPL", "ETF") if reports_zero_volume else ()
+    code, report, _, store = run(
+        stamp, bars_reply=_raw_reply(no_volume, without_usable_volume=no_volume)
+    )
     assert code == 1
     prices = {
         "status": "no_observations",
         "session": _FRI.isoformat(),
         "expected": 2,
         "observed": 0,
-        "missing": 2,
+        "zero_volume": len(no_volume),
+        "missing": 2 - len(no_volume),
         "unverified": 0,
     }
     assert report["sip_prices"] == prices
     assert report["split_technical"] == "raw_unavailable"
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
-    assert len(saved.day.missing) == 2
+    assert len(saved.day.missing) == 2 - len(no_volume)
+    assert len(saved.day.zero_volume) == len(no_volume)
     assert not saved.day.unverified
 
     writes = store.put_keys.copy()
@@ -244,7 +276,7 @@ def partial_day(run):
         groups.append(symbols[0])
         body = _payload(s for s in symbols if s != "S05")
         if "S27" in symbols:
-            body["bars"]["S27"][0]["v"] = 0
+            body["bars"]["S27"] = [{**body["bars"]["S27"][0], "v": -1}]
         return _whole(request, body)
 
     code, report, _, store = run(stamp, assets=assets, bars_reply=first)

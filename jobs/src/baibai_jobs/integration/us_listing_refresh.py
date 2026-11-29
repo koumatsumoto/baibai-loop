@@ -10,7 +10,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
-    US_PRIMARY_VENUES,
+    NASDAQ_DIRECTORY_VENUES,
     DirectoryFile,
     read_us_symbol_directory,
 )
@@ -104,8 +104,8 @@ def prepare_us_listing_update(
     if any(version.native_minute.date() != target for version in versions):
         raise ValueError("US listing directory native creation date does not match the session")
     if any(
-        event.key[0] not in US_PRIMARY_VENUES
-        or (event.previous_key is not None and event.previous_key[0] not in US_PRIMARY_VENUES)
+        event.key[0] not in NASDAQ_DIRECTORY_VENUES
+        or (event.previous_key is not None and event.previous_key[0] not in NASDAQ_DIRECTORY_VENUES)
         for event in inputs.verified_events
     ):
         raise ValueError("US listing notice is outside the supported US venue scope")

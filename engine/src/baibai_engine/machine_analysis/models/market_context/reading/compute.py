@@ -199,8 +199,12 @@ def _read_series(
         statistic_value=statistic_value,
         percentile=None if ranked is None else _percentile(values, ranked),
         z_score=None if ranked is None else _z_score(values, ranked),
-        short_trend=_trend(observations, months=rule.short_trend_months, latest=latest, asof=asof),
-        long_trend=_trend(observations, months=rule.long_trend_months, latest=latest, asof=asof),
+        short_trend=_trend(
+            observations, months=rule.short_trend_months, latest=latest, asof=asof, rule=rule
+        ),
+        long_trend=_trend(
+            observations, months=rule.long_trend_months, latest=latest, asof=asof, rule=rule
+        ),
         flags=(*rule.matched_flags(latest.value), *latest.quality_flags),
         vintage_at=latest.vintage_at,
         notes=notes,
@@ -362,12 +366,12 @@ def _trend(
     months: int,
     latest: ObservationRecord,
     asof: date,
+    rule: ResolvedRule,
 ) -> SeriesTrend | None:
-    """Change from the latest observation on/before the anchor date to the latest one.
+    """Change from a usable observation on/before the anchor date to the latest one.
 
-    Anchoring on a date rather than a number of observations keeps the meaning the
-    same across frequencies, and returns nothing when the series does not reach
-    back that far instead of comparing against its own first reading.
+    An old reading alone cannot establish a change over the requested period.
+    Compare an actual, nearby observation without requiring an exact calendar date.
     """
 
     anchor_date = _months_before(asof, months)
@@ -379,6 +383,13 @@ def _trend(
     anchor = max(candidates, key=lambda observation: observation.observed_at)
     if anchor.observed_at == latest.observed_at:
         return None
+    if rule.is_stale(anchor.observed_at, asof=anchor_date):
+        # Some series update the current point daily but keep a declared monthly
+        # historical grid. Permit one sampling interval for an older anchor;
+        # never infer a coarser interval from missing observations.
+        sample_months = {"monthly": 1, "quarterly": 3}.get(rule.sampling_cadence)
+        if sample_months is None or anchor.observed_at < _months_before(anchor_date, sample_months):
+            return None
     change = latest.value - anchor.value
     return SeriesTrend(
         months=months,

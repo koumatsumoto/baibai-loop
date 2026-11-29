@@ -38,6 +38,7 @@ _SEC_MIC = {
     "nyse american": "XASE",
     "nyse arca": "ARCX",
     "cboe bzx": "BATS",
+    "txse": "TXSE",
 }
 _CLASS_LABEL = re.compile(r"([A-Z][A-Z0-9]*)[.-]([A-Z])")
 

@@ -48,6 +48,7 @@ class AlpacaSIPDay(BaseModel):
     closed_at: AwareDatetime
     scope_sha256: Digest
     bars: tuple[AlpacaSIPDayBar, ...]
+    zero_volume: tuple[AlpacaSIPDayBar, ...] = ()
     missing: tuple[UUID, ...]
     unverified: tuple[UUID, ...]
     feed: Literal["sip"] = "sip"
@@ -56,18 +57,23 @@ class AlpacaSIPDay(BaseModel):
 
     @model_validator(mode="after")
     def one_session(self) -> Self:
-        ids = (*[bar.asset_id for bar in self.bars], *self.missing, *self.unverified)
+        observed = self.bars + self.zero_volume
+        ids = (*[bar.asset_id for bar in observed], *self.missing, *self.unverified)
+        if any(not bar.volume > 0 for bar in self.bars) or any(
+            bar.volume != 0 for bar in self.zero_volume
+        ):
+            raise ValueError("SIP day separates traded and zero-volume bars")
         if not ids or len(set(ids)) != len(ids):
             raise ValueError("SIP day must account for each expected asset once")
         if self.closed_at.astimezone(_NY).date() != self.session or any(
-            bar.received_at < self.closed_at for bar in self.bars
+            bar.received_at < self.closed_at for bar in observed
         ):
             raise ValueError("SIP day requires the verified NY session and post-close receipts")
         return self
 
     @property
     def expected(self) -> int:
-        return len(self.bars) + len(self.missing) + len(self.unverified)
+        return len(self.bars) + len(self.zero_volume) + len(self.missing) + len(self.unverified)
 
     def require_scope(self, session: date, closed_at: datetime, expected: int, digest: str) -> None:
         if (self.session, self.closed_at, self.expected, self.scope_sha256) != (
@@ -77,6 +83,13 @@ class AlpacaSIPDay(BaseModel):
             digest,
         ):
             raise ValueError("cannot replace a SIP session with a different close or asset scope")
+
+    @property
+    def unpriced_asset_ids(self) -> tuple[UUID, ...]:
+        """Assets for which this exact raw receipt supplies no usable trading close."""
+        return tuple(
+            sorted((*self.missing, *self.unverified, *(bar.asset_id for bar in self.zero_volume)))
+        )
 
 
 class SavedAlpacaSIPDay(BaseModel):
@@ -108,14 +121,22 @@ def _merge(previous: AlpacaSIPDay, new: AlpacaSIPDay) -> AlpacaSIPDay:
         old = bars.get(bar.asset_id)
         if old is None or bar.received_at > old.received_at:
             bars[bar.asset_id] = bar
-    # Failure cannot erase a successful bar or convert a verified absence to unknown.
-    missing = (set(previous.missing) | set(new.missing)) - bars.keys()
-    unverified = (set(previous.unverified) | set(new.unverified)) - bars.keys() - missing
+    # A repeated batch cannot erase a traded bar. Preserve the latest zero-volume
+    # observation when neither attempt has a traded bar for that symbol.
+    zero = {bar.asset_id: bar for bar in previous.zero_volume if bar.asset_id not in bars}
+    for bar in new.zero_volume:
+        old = zero.get(bar.asset_id)
+        if bar.asset_id not in bars and (old is None or bar.received_at > old.received_at):
+            zero[bar.asset_id] = bar
+    observed = bars.keys() | zero.keys()
+    missing = (set(previous.missing) | set(new.missing)) - observed
+    unverified = (set(previous.unverified) | set(new.unverified)) - observed - missing
     return AlpacaSIPDay(
         session=new.session,
         closed_at=previous.closed_at,
         scope_sha256=previous.scope_sha256,
         bars=tuple(bars[key] for key in sorted(bars)),
+        zero_volume=tuple(zero[key] for key in sorted(zero)),
         missing=tuple(sorted(missing)),
         unverified=tuple(sorted(unverified)),
     )
@@ -128,12 +149,14 @@ def save_alpaca_sip_day(store: ObjectStore, day: AlpacaSIPDay) -> SavedAlpacaSIP
     previous = _read_day(saved, session=day.session) if saved is not None else None
     if previous is not None:
         previous.day.require_scope(day.session, day.closed_at, day.expected, day.scope_sha256)
-    if not day.bars and not day.missing:
+    if not day.bars and not day.zero_volume and not day.missing:
         return previous  # No valid response in this attempt; there is no new coverage.
     selected = _merge(previous.day, day) if previous is not None else day
     if previous is not None and selected == previous.day:
         return previous
-    payload = canonical_json(selected.model_dump(mode="json"))
+    payload = canonical_json(
+        selected.model_dump(mode="json", exclude=set() if selected.zero_volume else {"zero_volume"})
+    )
     try:
         put_private(
             store,

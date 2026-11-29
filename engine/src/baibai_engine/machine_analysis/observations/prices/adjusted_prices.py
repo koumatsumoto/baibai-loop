@@ -80,7 +80,7 @@ def read_adjusted_bars(
         parameters += tuple(tickers)
     query = (
         "SELECT ticker, traded_at, close, adjustment_factor, turnover_value, ex_right_type, "  # nosec B608
-        "high, low "
+        "high, low, volume "
         "FROM jquants_daily_bars WHERE traded_at >= ? AND traded_at <= ?"
         + clause
         + " ORDER BY ticker, traded_at"
@@ -90,7 +90,7 @@ def read_adjusted_bars(
     rows = connection.execute(query, parameters)
     for ticker, group in groupby(rows, key=lambda row: row[0]):
         entries: list[tuple[date, float | None, float | None, float | None]] = []
-        for _, traded_at, close, factor, turnover, action, high, low in group:
+        for _, traded_at, close, factor, turnover, action, high, low, volume in group:
             _require_action_factor(ticker, traded_at, factor, action)
             if not isinstance(traded_at, str):
                 continue
@@ -99,8 +99,8 @@ def read_adjusted_bars(
                 day = date.fromisoformat(traded_at)
                 dates[traded_at] = day
             raw_close = float(close) if isinstance(close, int | float) else None
-            if raw_close is not None and price_models.close_conflicts_with_observed_range(
-                raw_close, high=high, low=low
+            if raw_close is not None and price_models.close_conflicts_with_jquants_row(
+                raw_close, high=high, low=low, volume=volume, turnover_value=turnover
             ):
                 raw_close = None
             entries.append(
