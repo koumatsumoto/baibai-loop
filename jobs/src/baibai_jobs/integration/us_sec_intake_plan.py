@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date
 
-# Provider-validated, canonical 10-digit CIK and accession. No date or period inferred here.
+# Provider-validated 10-digit CIK and accession; an annual amendment remains a metadata candidate.
 type SecPeriodicAccession = tuple[str, str]
 
 

@@ -22,7 +22,7 @@ _NATIVE_PATH = re.compile(r"edgar/data/([0-9]{1,10})/([0-9]{10}-[0-9]{2}-[0-9]{6
 _CIK = re.compile(r"[0-9]{1,10}")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8}")
 
-type SecPeriodicForm = Literal["10-K", "10-Q", "10-Q/A"]
+type SecPeriodicForm = Literal["10-K", "10-K/A", "10-Q", "10-Q/A"]
 type SecDailyIndexUnavailable = Literal["not_yet_received", "unusable_receipt", "invalid_index"]
 
 
@@ -190,7 +190,7 @@ def _filings(body: bytes, day: date) -> tuple[SecDailyFiling, ...]:
         ):
             raise ValueError("unverified SEC master index row")
         match form:
-            case "10-K" | "10-Q" | "10-Q/A" as periodic:
+            case "10-K" | "10-K/A" | "10-Q" | "10-Q/A" as periodic:
                 row = SecDailyFiling(cik_raw.zfill(10), match[2], periodic, filed, path)
             case _:
                 continue

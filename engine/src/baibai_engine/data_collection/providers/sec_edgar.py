@@ -309,14 +309,44 @@ class SecPeriodicSubmission:
     primary_document: str
 
 
+@dataclass(frozen=True, slots=True)
+class SecPeriodicSubmissionMetadata:
+    """An observed filing row, not proof of publication or of amended financial statements."""
+
+    issuer_cik: str
+    accession: str
+    form: Literal["10-K", "10-K/A", "10-Q", "10-Q/A"]
+    accepted_at: datetime
+    report_end: date
+    primary_document: str
+    received_at: datetime
+    receipt_id: str
+
+
 def read_sec_periodic_submission(
     receipt: SecEdgarReceipt, accession: str, *, cutoff: datetime
 ) -> SecPeriodicSubmission | None:
-    """Acceptance, report date and primary filename from one exact native recent row."""
+    """Read declared metadata for supported period consumers, not annual amendments."""
+    declared = read_sec_periodic_submission_metadata(receipt, accession, cutoff=cutoff)
+    if declared is None or declared.form == "10-K/A":
+        return None
+    return SecPeriodicSubmission(
+        declared.form, declared.accepted_at, declared.report_end, declared.primary_document
+    )
+
+
+def read_sec_periodic_submission_metadata(
+    receipt: SecEdgarReceipt, accession: str, *, cutoff: datetime
+) -> SecPeriodicSubmissionMetadata | None:
+    """Retain a native periodic row, including annual amendments, for separate review."""
+    if cutoff.utcoffset() is None or receipt.received_at.utcoffset() is None:
+        raise ValueError("SEC Submissions clocks require a timezone offset")
     if (
         receipt.request.endpoint != "submissions"
         or receipt.state != "received"
-        or receipt.received_at > cutoff
+        or receipt.status_code != 200
+        or receipt._transfer_failure is not None
+        or receipt.received_at.astimezone(UTC) > cutoff.astimezone(UTC)
     ):
         return None
     payload = _read_payload(receipt.body)
@@ -340,7 +370,7 @@ def read_sec_periodic_submission(
     if len(matches) != 1:
         return None
     form, accepted, end, document = matches[0]
-    if form not in ("10-K", "10-Q", "10-Q/A") or not all(
+    if form not in ("10-K", "10-K/A", "10-Q", "10-Q/A") or not all(
         isinstance(x, str) for x in (accepted, end, document)
     ):
         return None
@@ -353,12 +383,21 @@ def read_sec_periodic_submission(
         return None
     if (
         stamp.utcoffset() is None
-        or stamp > receipt.received_at
+        or stamp.astimezone(UTC) > receipt.received_at.astimezone(UTC)
         or report_end.isoformat() != end
         or report_end > stamp.date()
     ):
         return None
-    return SecPeriodicSubmission(form, stamp.astimezone(UTC), report_end, document)
+    return SecPeriodicSubmissionMetadata(
+        receipt.request.cik,
+        accession,
+        form,
+        stamp.astimezone(UTC),
+        report_end,
+        document,
+        receipt.received_at.astimezone(UTC),
+        receipt.receipt_id,
+    )
 
 
 def capture_sec_edgar(

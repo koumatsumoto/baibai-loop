@@ -35,7 +35,9 @@ _QUARTER = "320193|Issuer A|10-Q|2026-11-27|edgar/data/320193/0000000042-26-0000
 _ANNUAL = "1000|Issuer B|10-K|20261126|edgar/data/1000/0001000000-26-000005.txt"
 _AMENDED = "3021|Issuer C|10-Q/A|2026-11-27|edgar/data/3021/0000003021-26-000003.txt"
 _EVENT = "21010|Late Event|8-K|2026-11-27|edgar/data/21010/0000021010-26-000007.txt"
-_ANNUAL_AMENDMENT = "3520|Issuer D|10-K/A|2026-11-27|edgar/data/3520/0000003520-26-000002.txt"
+_ANNUAL_AMENDMENT = (
+    "1590715|American Resources Corp|10-K/A|2026-11-27|edgar/data/1590715/0001477932-26-007323.txt"
+)
 
 
 def _body(*rows):
@@ -80,7 +82,9 @@ def test_literal_sec_url_uses_the_correct_quarter_and_never_accepts_a_time():
 
 
 def test_complete_original_receipt_keeps_the_dated_keys_and_actual_receipt_clock():
-    data = _body(_QUARTER, _EVENT, _ANNUAL, _QUARTER, _AMENDED, _ANNUAL_AMENDMENT)
+    data = _body(
+        _QUARTER, _EVENT, _ANNUAL, _QUARTER, _AMENDED, _ANNUAL_AMENDMENT, _ANNUAL_AMENDMENT
+    )
     seen = []
     receipt = _capture(data, seen=seen)
     assert len(seen) == 1
@@ -105,10 +109,11 @@ def test_complete_original_receipt_keeps_the_dated_keys_and_actual_receipt_clock
         ("0000001000", "0001000000-26-000005"),
         ("0000003021", "0000003021-26-000003"),
         ("0000320193", "0000000042-26-000001"),
+        ("0001590715", "0001477932-26-007323"),
     )
-    assert [row.form for row in observed.filings] == ["10-K", "10-Q/A", "10-Q"]
+    assert [row.form for row in observed.filings] == ["10-K", "10-Q/A", "10-Q", "10-K/A"]
     assert observed.filings[0].date_filed == date(2026, 11, 26)
-    assert observed.filings[-1].original_path == _QUARTER.split("|")[-1]
+    assert observed.filings[-1].original_path == _ANNUAL_AMENDMENT.split("|")[-1]
 
 
 def test_same_bytes_still_have_distinct_receipt_identity_and_future_does_not_supply_an_index():

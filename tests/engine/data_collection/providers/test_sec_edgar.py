@@ -5,7 +5,7 @@ import json
 import sys
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
 
@@ -497,6 +497,55 @@ def test_ticker_gate_does_not_substitute_companyfacts_or_failed_capture() -> Non
         )
         == "issuer_mismatch"
     )
+
+
+@pytest.mark.parametrize(
+    ("accession", "primary_document"),
+    [
+        ("0001477932-26-007323", "arec_10ka.htm"),
+        ("0001477932-26-007324", "cover-and-part-iii-only.htm"),
+    ],
+)
+def test_native_annual_amendment_metadata_does_not_qualify_for_annual_calculation(
+    accession, primary_document
+):
+    accepted = datetime(2026, 11, 27, 11, 11, 59, tzinfo=UTC)
+    received = accepted + timedelta(hours=2)
+    body = json.dumps(
+        {
+            "cik": 1590715,
+            "filings": {
+                "recent": {
+                    "accessionNumber": [accession],
+                    "form": ["10-K/A"],
+                    "acceptanceDateTime": [accepted.isoformat()],
+                    "reportDate": ["2025-12-31"],
+                    "primaryDocument": [primary_document],
+                },
+                "files": [],
+            },
+        }
+    ).encode()
+    receipt = _capture(
+        SecEdgarQuery("submissions", "1590715"), lambda _: _response(body), clock=lambda: received
+    )
+    assert isinstance(receipt, SecEdgarReceipt)
+    assert (
+        sec_edgar.read_sec_periodic_submission_metadata(
+            receipt, accession, cutoff=received - timedelta(microseconds=1)
+        )
+        is None
+    )
+    row = sec_edgar.read_sec_periodic_submission_metadata(receipt, accession, cutoff=received)
+    assert row is not None
+    assert (row.issuer_cik, row.accession, row.form) == ("0001590715", accession, "10-K/A")
+    assert (row.report_end, row.primary_document) == (date(2025, 12, 31), primary_document)
+    assert (row.accepted_at, row.received_at, row.receipt_id) == (
+        accepted,
+        received,
+        receipt.receipt_id,
+    )
+    assert sec_edgar.read_sec_periodic_submission(receipt, accession, cutoff=received) is None
 
 
 def test_reported_identity_is_not_available_before_actual_receipt() -> None:

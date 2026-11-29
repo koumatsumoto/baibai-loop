@@ -36,6 +36,7 @@ def _source(
     catalogs=None,
     native_days=None,
     request_times=None,
+    index_form="10-Q",
 ):
     clock = [target.price_close_at - timedelta(minutes=20)]
     starts = []
@@ -78,7 +79,7 @@ def _source(
         day = next(day for day in (native_days or _days(target)) if url == sec_daily_index_url(day))
         if day == missing_day:
             return _whole(request, {}, status=404)
-        body = _index(day)
+        body = _index(day, form=index_form)
         return Response(
             200,
             request=request,
@@ -106,13 +107,13 @@ def _days(target):
     return (day - timedelta(days=2), day - timedelta(days=1))
 
 
-def _index(day):
+def _index(day, *, form="10-Q"):
     return (
         "Description: Master Index of EDGAR Dissemination Feed\n"
         f"Last Data Received: {day:%B %d, %Y}\n\n"
         "CIK|Company Name|Form Type|Date Filed|Filename\n"
         "------------------------------------------------------------------\n"
-        f"1652044|Fixture Inc.|10-Q|{day}|edgar/data/1652044/{_ACCESSION}.txt\n"
+        f"1652044|Fixture Inc.|{form}|{day}|edgar/data/1652044/{_ACCESSION}.txt\n"
     ).encode()
 
 
@@ -160,6 +161,21 @@ def test_daily_original_cursor_and_queue_stop_at_first_unpublished_day(target):
     assert plan.requested == (key,)
     assert saved.checkpoint.pending == (key,)  # Found, not yet acquired.
     assert saved.checkpoint.last_daily_index.url == sec_daily_index_url(first)
+
+
+def test_annual_amendment_index_metadata_is_pending_not_qualified_or_acquired(target):
+    store = _Store()
+    first, _ = _days(target)
+    source, _ = _source(store, target, index_form="10-K/A")
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    saved, plan = source.queue_periodic_filings(
+        target, deadline=target.price_close_at, expected_index_days=[first], max_filings=1
+    )
+    key = (sec_fixture._CIK, _ACCESSION)
+    assert plan.requested == saved.checkpoint.pending == plan.pending_after(set()) == (key,)
+    assert saved.checkpoint.scanned_through == first
+    assert saved.checkpoint.last_daily_index.received_at.date() > first
+    assert not saved.checkpoint.issuers
 
 
 def test_preclose_429_pauses_requests_and_reports_partial_without_erasing_service_state(target):
