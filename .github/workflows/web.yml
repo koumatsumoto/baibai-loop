@@ -105,20 +105,6 @@ jobs:
         working-directory: web/edge
         run: npm ci
 
-      - name: Identify dependency advisories in this PR
-        if: ${{ github.event_name == 'pull_request' }}
-        working-directory: web/edge
-        run: |
-          audit_status=0
-          npm audit --json > "$RUNNER_TEMP/baibai-edge-npm-audit.json" || audit_status=$?
-          node - "$RUNNER_TEMP/baibai-edge-npm-audit.json" <<'NODE'
-          const report = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'))
-          if (!report.vulnerabilities) throw Error(report.error?.code ?? 'npm audit result unavailable')
-          for (const [name, v] of Object.entries(report.vulnerabilities))
-            console.log(JSON.stringify({ name, severity: v.severity, range: v.range, via: v.via.map(a => typeof a === 'string' ? a : {url:a.url, range:a.range}), fix: v.fixAvailable }))
-          NODE
-          echo "npm audit exit: $audit_status (diagnostic only)"
-
       - name: Check Worker generated types
         working-directory: web/edge
         run: npm run types:check
