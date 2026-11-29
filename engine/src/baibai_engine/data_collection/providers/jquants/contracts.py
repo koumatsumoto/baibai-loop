@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, Literal, cast
 
+from baibai_engine.primitives.json import unique_json_object
+
 JQuantsSource = Literal[
     "master",
     "daily_bars",
@@ -53,6 +55,12 @@ class JQuantsPage:
         object.__setattr__(self, "received_at", self.received_at.astimezone(UTC))
 
 
+def require_page_receipt_order(previous: datetime | None, current: datetime) -> None:
+    """Reject a backward capture clock, never replace the actual receipt with a new time."""
+    if previous is not None and current < previous:
+        raise JQuantsAcquisitionError("J-Quants page receipt clock moved backwards")
+
+
 def _finite_float(value: str) -> float:
     result = float(value)
     if not math.isfinite(result):
@@ -79,7 +87,12 @@ def _require_unicode_scalars(value: object) -> None:
 def page_envelope(page: JQuantsPage) -> dict[str, Any]:
     """Decode and validate native rows while preserving pagination metadata."""
     try:
-        payload = json.loads(page.body, parse_float=_finite_float, parse_constant=_finite_float)
+        payload = json.loads(
+            page.body,
+            object_pairs_hook=unique_json_object,
+            parse_float=_finite_float,
+            parse_constant=_finite_float,
+        )
         # UTF-8 surrogates require either a JSON escape or a raw 0xED lead byte
         # (json.loads accepts surrogatepass). UTF-16/32 JSON syntax contains NUL.
         if b"\\u" in page.body or b"\xed" in page.body or b"\0" in page.body:
@@ -136,9 +149,12 @@ def _complete_request(
         raise JQuantsAcquisitionError("J-Quants request starts at a continuation page")
     expected_query = dict(base)
     seen: set[str] = set()
+    previous_receipt: datetime | None = None
     for index, page in enumerate(pages):
         if page.source != source or dict(page.query) != expected_query:
             raise JQuantsAcquisitionError("J-Quants request pagination identity differs")
+        require_page_receipt_order(previous_receipt, page.received_at)
+        previous_receipt = page.received_at
         payload = page_envelope(page)
         if records is not None:
             records.extend(payload["data"])

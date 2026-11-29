@@ -95,6 +95,30 @@ def test_partial_overlap_recovery_does_not_recontaminate_resolved_days(tmp_path)
     assert {item.request_id for item in source.fixed().requests(store)} == {"A1", "B2"}
 
 
+def test_reversed_range_page_clocks_do_not_overwrite_the_last_calendar_day(tmp_path):
+    store, source = owner(tmp_path)
+    initial = attempt("initial")
+    source.commit([initial])
+    previous = source.fixed().value()["days"][DAY.isoformat()]
+    suspect = attempt("suspect", hour=2, rows=[], partial=True)
+    first = suspect.pages[0]
+    closing = attempt("second", hour=1, rows=[{"Date": DAY.isoformat(), "HolDiv": "0"}])
+    final = replace(closing.pages[0], query={**first.query, "pagination_key": "more"})
+    suspect = replace(suspect, pages=(first, final))
+    assert source.commit([suspect])["failed"] == ["suspect"]
+    fixed = source.fixed()
+    retained = fixed.value()["days"][DAY.isoformat()]
+    assert retained["adopted"] == previous["adopted"]
+    assert retained["confirmed_at"] == previous["confirmed_at"]
+    assert retained["last_attempt_at"] == first.received_at.isoformat()
+    assert retained["division"] == "1"
+    assert fixed.plan(start=DAY, end=DAY) == (DAY,)
+    assert next(a for a in fixed.requests(store) if a.request_id == "suspect").pages == (
+        first,
+        final,
+    )
+
+
 @pytest.mark.parametrize(
     ("rows", "missing"),
     [

@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Literal
 from urllib.parse import urlencode
 
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import canonical_json, unique_json_object
 
 BARS_URL = "https://data.alpaca.markets/v2/stocks/bars"
 MAX_SYMBOLS = 20
@@ -156,15 +156,6 @@ class BarsCapture:
         return bool(self.pages) and self.failure is None
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("ambiguous JSON object")
-        result[key] = value
-    return result
-
-
 def _non_json_number(_: str) -> None:
     raise ValueError("invalid JSON number")
 
@@ -173,7 +164,7 @@ def decode_alpaca_json(body: bytes) -> object:
     """Interpret native Alpaca JSON without losing price precision or duplicate fields."""
     return json.loads(
         body.decode("utf-8"),
-        object_pairs_hook=_unique_object,
+        object_pairs_hook=unique_json_object,
         parse_constant=_non_json_number,
         parse_float=Decimal,
     )

@@ -14,6 +14,7 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsRateLimitError,
     JQuantsSource,
     page_envelope,
+    require_page_receipt_order,
 )
 from baibai_engine.data_collection.transport.http import ReadRetry, check_acquisition_deadline
 
@@ -81,6 +82,7 @@ class JQuantsHTTP:
         base_query = dict(params)
         query = dict(base_query)
         seen: set[str] = set()
+        previous_receipt: datetime | None = None
         while True:
             check_acquisition_deadline()
             failure_kind: str | None = None
@@ -111,6 +113,8 @@ class JQuantsHTTP:
                 raise JQuantsAcquisitionError(f"J-Quants request failed: {failure_kind}")
             assert page is not None
             yield page
+            require_page_receipt_order(previous_receipt, page.received_at)
+            previous_receipt = page.received_at
             payload = page_envelope(page)
             cursor = payload.get("pagination_key")
             if cursor is None or cursor == "":

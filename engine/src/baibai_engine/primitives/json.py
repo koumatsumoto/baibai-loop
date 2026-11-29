@@ -25,6 +25,16 @@ def encode_json(value: object) -> str:
     )
 
 
+def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Decode one JSON object without choosing between repeated member names."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("ambiguous JSON object")
+        result[key] = value
+    return result
+
+
 def _normalize(value: object) -> Any:
     if value is None or isinstance(value, (str, int, bool)):
         return value
@@ -47,4 +57,4 @@ def _normalize(value: object) -> Any:
     raise TypeError(f"unsupported canonical JSON value: {type(value).__name__}")
 
 
-__all__ = ["canonical_json", "encode_json"]
+__all__ = ["canonical_json", "encode_json", "unique_json_object"]

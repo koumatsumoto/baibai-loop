@@ -24,6 +24,7 @@ from urllib3.response import HTTPResponse
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsAcquisitionError,
     JQuantsRateLimitError,
+    complete_request,
     page_records,
 )
 from baibai_engine.data_collection.providers.jquants.http import (
@@ -147,10 +148,30 @@ def test_two_pages_preserve_base_params_and_receipt_query():
         pages[0].query["code"] = "changed"
 
 
+def test_backward_page_is_retained_then_capture_and_replay_reject_it():
+    session = Session(
+        (200, payload([{"Code": "9682"}], cursor="second")),
+        (200, payload([{"Code": "9709"}], cursor="third")),
+        (200, payload([])),
+    )
+    clocks = iter((RECEIVED_AT, RECEIVED_AT - timedelta(seconds=1)))
+    client = JQuantsHTTP("synthetic", session=session, clock=lambda: next(clocks))
+    response = client.pages("daily_bars", {"date": "2026-10-16"})
+    pages = next(response), next(response)
+    assert pages[1].received_at < pages[0].received_at
+    with pytest.raises(JQuantsAcquisitionError, match="receipt clock moved backwards"):
+        next(response)
+    assert len(session.calls) == 2
+    with pytest.raises(JQuantsAcquisitionError, match="receipt clock moved backwards"):
+        complete_request(pages)
+
+
 @pytest.mark.parametrize(
     ("body", "message"),
     [
         (b"{", "not JSON"),
+        (b'{"data":[{}],"data":[]}', "not JSON"),
+        (b'{"data":[{"C":1,"C":2}]}', "not JSON"),
         (b'{"data":[{"value":NaN}]}', "not JSON"),
         (b'{"data":[{"value":Infinity}]}', "not JSON"),
         (b'{"data":[{"value":-Infinity}]}', "not JSON"),
