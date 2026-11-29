@@ -95,7 +95,7 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 米国株のSEC財務準備は同じジョブで行う。SECへの `User-Agent` にコードで定めたプロジェクトの運用連絡先を添える。Actions Secretsや環境変数への登録は不要。Alpacaの成功を財務準備済みとはみなさず、`sec_identity` / `sec_filings` / `sec_prepared` を別に確認する。
 
-日本株のモデル統合は米国側の完了を待たない。評価時点までに確認できた新しい適格な米国テクニカル入力を `Runs` に採用し、なければ有効な前回分を保持する（採用・維持・なしは `published` / `retained` / `absent`）。`us-market` の成功は任意の `split_technical` の成功を要求しない。共通統合のDiscord通知では、米国株テクニカルの `Runs` 採用状態を別の行に示す。`[OK]` でも `retained`・`absent` の場合があり、逆に `absent` だけでは米国株の取得ジョブ失敗を意味しない。テクニカルは `split_technical` と `Runs` の採用結果を別々に読み、提案・Web公開の証拠にはしない。日足の用途は[価格basis](../docs/reference/model-observations.md#daily-price-bases)。
+日本株のモデル統合は米国側の完了を待たない。評価時点までに確認できた新しい適格な米国テクニカル入力を `Runs` に採用し、なければ有効な前回分を保持する（採用・維持・なしは `published` / `retained` / `absent`）。`us-market` の成功は任意の `split_technical` の成功を要求しない。共通統合のDiscord通知では、米国株選抜の `Runs` 更新状態を別の行に示す。`[OK]` でも `retained`・`absent` の場合があり、逆に `absent` だけでは米国株の取得ジョブ失敗を意味しない。テクニカルは `split_technical` と `Runs` の採用結果を別々に読み、提案・Web公開の証拠にはしない。日足の用途は[価格basis](../docs/reference/model-observations.md#daily-price-bases)。
 
 <a id="fixed-release-read"></a>
 ## 固定releaseを読む

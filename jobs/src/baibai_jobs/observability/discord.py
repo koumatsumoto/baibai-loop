@@ -194,14 +194,14 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
     us_status = notice.get("us_technical_publication")
     us_adoption = (
         {
-            "published": "新しい入力を採用",
-            "retained": "前回分を保持（新規採用なし）",
+            "published": "この世代で更新",
+            "retained": "前回分を保持（更新なし）",
             "absent": "この世代には未採用",
         }.get(us_status)
         if isinstance(us_status, str)
         else None
     )
-    us_lines = [] if us_adoption is None else [f"米国株テクニカル（Runs）: {us_adoption}"]
+    us_lines = [] if us_adoption is None else [f"米国株選抜（Runs）: {us_adoption}"]
     counts = [notice.get(key) for key in ("company_count", "model_count", "candidate_count")]
     if any(type(value) is not int or value < 0 for value in counts):
         return ["モデル生成: 完了 / 件数未確認", *us_lines]

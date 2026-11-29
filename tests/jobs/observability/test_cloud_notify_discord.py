@@ -225,8 +225,8 @@ def test_render_message_is_one_headline_generation_counts_and_the_run(tmp_path: 
 @pytest.mark.parametrize(
     ("status", "detail"),
     [
-        ("published", "新しい入力を採用"),
-        ("retained", "前回分を保持（新規採用なし）"),
+        ("published", "この世代で更新"),
+        ("retained", "前回分を保持（更新なし）"),
         ("absent", "この世代には未採用"),
     ],
 )
@@ -244,19 +244,19 @@ def test_daily_notice_separates_us_runs_adoption_from_jp_success(tmp_path, statu
 
     assert message.startswith("**[OK]")
     assert "- 工程結果: Machine・Lake公開 成功" in message
-    assert f"- 米国株テクニカル（Runs）: {detail}" in message
+    assert f"- 米国株選抜（Runs）: {detail}" in message
 
 
 @pytest.mark.parametrize("status", [None, "failed", "unknown-value", {"untrusted": "payload"}])
 def test_daily_notice_does_not_infer_us_adoption_from_an_unknown_status(tmp_path, status):
     notice = load_notice(_notice(tmp_path / "notice.json", us_technical_publication=status))
-    assert not any("米国株テクニカル（Runs）" in line for line in discord.render_generation(notice))
+    assert not any("米国株選抜（Runs）" in line for line in discord.render_generation(notice))
 
 
 def test_known_us_adoption_does_not_depend_on_jp_model_counts():
     assert discord.render_generation(
         {"models_ready": True, "us_technical_publication": "absent"}
-    ) == ["モデル生成: 完了 / 件数未確認", "米国株テクニカル（Runs）: この世代には未採用"]
+    ) == ["モデル生成: 完了 / 件数未確認", "米国株選抜（Runs）: この世代には未採用"]
 
 
 @pytest.mark.parametrize(
@@ -266,7 +266,7 @@ def test_unconfirmed_machine_publication_does_not_report_us_adoption(
     tmp_path, outcome, machine_outcome
 ):
     notice = load_notice(_notice(tmp_path / "notice.json", us_technical_publication="published"))
-    assert "米国株テクニカル（Runs）" not in render_message(
+    assert "米国株選抜（Runs）" not in render_message(
         outcome=outcome,
         asof="2026-08-26",
         failed_steps=[],
