@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import zlib
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -248,6 +249,12 @@ def _listing_https(url: HttpUrl, venue: PrimaryUSVenue) -> bool:
     )
 
 
+class _ScreeningBasis(_Record):
+    generation_id: Text
+    screening_selection_id: Text
+    selection_sha256: Digest
+
+
 class ReportDraft(_Record):
     kind: Literal["us_stock_analytical_report"]
     report_id: ReportId
@@ -263,6 +270,9 @@ class ReportDraft(_Record):
     session_close_at: _ReportClock
     calendar_source_url: HttpUrl
     listing_basis: USResearchListingBasis | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    screening_basis: _ScreeningBasis | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     iex_band: _IEXBand | None = None
@@ -366,12 +376,41 @@ class ReportDraft(_Record):
         return self.daily_close or self.official_close
 
 
+def _require_screening_basis(draft: ReportDraft, path: Path | None) -> None:
+    ref = draft.screening_basis
+    if ref is None:
+        if path is not None:
+            raise ValueError("a pinned Runs requires an explicit US report screening basis")
+        return
+    if path is None or draft.listing_basis is None:
+        raise ValueError("a screening-based US report requires its pinned Runs and listing")
+    from baibai_engine.investment_judgment.workflow.us_selection_context import (
+        require_saved_us_candidate,
+    )
+
+    try:
+        require_saved_us_candidate(
+            path,
+            generation_id=ref.generation_id,
+            selection_id=ref.screening_selection_id,
+            selection_sha256=ref.selection_sha256,
+            session=draft.expected_session_et,
+            known_at=draft.cutoff_at,
+            listing=(draft.venue, draft.ticker),
+            instrument_id=draft.listing_basis.instrument_id,
+            issuer_cik=draft.cik,
+        )
+    except (EOFError, zlib.error) as error:
+        raise ValueError("the pinned US screening result is unreadable") from error
+
+
 def admit_new_us_report(
     draft: ReportDraft,
     current: CurrentListingMarket | None,
     calendar: AlpacaCalendarReading,
     *,
     checked_at: datetime,
+    runs_path: Path | None = None,
 ) -> ReportDraft:
     """Bind even a price-incomplete draft to the current listing and known session."""
     if checked_at.utcoffset() is None or draft.prepared_at > checked_at:
@@ -387,7 +426,9 @@ def admit_new_us_report(
     )
     if draft.listing_basis is not None and draft.listing_basis != basis:
         raise ValueError("US Research draft identifies a different listing instance")
-    return draft.model_copy(update={"listing_basis": basis})
+    admitted = draft.model_copy(update={"listing_basis": basis})
+    _require_screening_basis(admitted, runs_path)
+    return admitted
 
 
 @dataclass(frozen=True, slots=True)
@@ -910,7 +951,9 @@ def prepare_us_proposal(
     current: USProposalCurrentInputs,
     checked_at: datetime,
     sip_proof: CloseProof | None = None,
+    runs_path: Path | None = None,
 ) -> str:
+    _require_screening_basis(analysis.draft, runs_path)
     require_close_receipt(analysis.draft, sip_proof)
     _validate_decision(draft, analysis)
     _require_current_us_proposal(draft, analysis, current, checked_at=checked_at)
@@ -963,8 +1006,10 @@ def save_us_proposal(
     read_current: Callable[[], USProposalCurrentInputs],
     clock: Callable[[], datetime],
     sip_proof: CloseProof | None = None,
+    runs_path: Path | None = None,
 ) -> USProposal:
     """Check the caller's current local pin after acquiring the App write lock."""
+    _require_screening_basis(analysis.draft, runs_path)
     require_close_receipt(analysis.draft, sip_proof)
     render_reviewed_report(analysis)
     with closing(connect_existing(path)) as connection, connection:
