@@ -140,10 +140,11 @@ def _saved_finance(target, cutoff, *, symbol="BRK.B", venue="NYSE", available_at
         submissions={cik: sec_fixture._submissions(symbol, venue=venue, at=identity)},
         filings={cik: filing},
     )
+    reference = f"fixture:fixed-receipt-set-{available_at <= cutoff}"
     operands = {
         instrument_id: USFinancialOperands(
             issuer_cik=cik,
-            reference="fixture:equity-and-class",
+            reference=reference,
             available_at=available_at,
             common_stock=True,
             operating_margin_applicable=True,
@@ -153,8 +154,19 @@ def _saved_finance(target, cutoff, *, symbol="BRK.B", venue="NYSE", available_at
         )
         for instrument_id in sec.by_instrument
     }
-    admitted = available_at <= cutoff
-    return USFinancialPublicationInput(f"fixture:fixed-receipt-set-{admitted}", sec, operands)
+    return USFinancialPublicationInput(reference, sec, operands)
+
+
+def _with_finance_reference(finance: USFinancialPublicationInput, reference: str):
+    # Change the complete fixed source identity, not just the prepared packet label.
+    return replace(
+        finance,
+        reference=reference,
+        operands_by_instrument={
+            instrument: replace(operand, reference=reference)
+            for instrument, operand in finance.operands_by_instrument.items()
+        },
+    )
 
 
 def test_same_split_can_add_later_financial_receipts_and_then_remain_unchanged(

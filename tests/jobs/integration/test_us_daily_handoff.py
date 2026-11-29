@@ -393,6 +393,18 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
             == 2
         )
         assert capsys.readouterr().err == "FAIL US proposal draft\n"
+    # A formal author with only the batch still has its fixed pages, but not
+    # the generated handoff that the analytical author actually verified.
+    report.unlink()
+    assert (
+        research_cli(
+            ["proposal-digest", analysis, decision, *formal_context],
+            now=_CUTOFF + timedelta(minutes=4),
+        )
+        == 2
+    )
+    assert capsys.readouterr().err == "FAIL US proposal draft\n"
+    report.write_bytes(original_result)
     assert (
         research_cli(
             ["proposal-digest", analysis, decision, *formal_context],
@@ -413,21 +425,22 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
     )
     db = tmp_path / APPLICATION_DB_PATH
     initialize_database(db)
-    assert (
-        research_cli(
-            [
-                "proposal-save",
-                analysis,
-                decision,
-                decision_review,
-                "--db",
-                str(db),
-                *formal_context,
-            ],
-            now=_CUTOFF + timedelta(minutes=6),
-        )
-        == 0
-    )
+    publication = [
+        "proposal-save",
+        analysis,
+        decision,
+        decision_review,
+        "--db",
+        str(db),
+        *formal_context,
+    ]
+    before = db.read_bytes()
+    report.unlink()
+    assert research_cli(publication, now=_CUTOFF + timedelta(minutes=6)) == 2
+    assert capsys.readouterr().err == "FAIL US proposal draft\n"
+    assert db.read_bytes() == before
+    report.write_bytes(original_result)
+    assert research_cli(publication, now=_CUTOFF + timedelta(minutes=6)) == 0
     assert json.loads(capsys.readouterr().out) == proposal_binding
     manifest.unlink()
     assert (
