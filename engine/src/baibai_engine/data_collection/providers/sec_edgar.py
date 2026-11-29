@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from typing import Literal
@@ -299,6 +299,66 @@ def restore_sec_edgar_receipt(
     if receipt.state != "received" or receipt.receipt_id != receipt_id:
         raise ValueError("saved SEC receipt differs from the original JSON identity")
     return receipt
+
+
+@dataclass(frozen=True, slots=True)
+class SecPeriodicSubmission:
+    form: Literal["10-K", "10-Q", "10-Q/A"]
+    accepted_at: datetime
+    report_end: date
+    primary_document: str
+
+
+def read_sec_periodic_submission(
+    receipt: SecEdgarReceipt, accession: str, *, cutoff: datetime
+) -> SecPeriodicSubmission | None:
+    """Acceptance, report date and primary filename from one exact native recent row."""
+    if (
+        receipt.request.endpoint != "submissions"
+        or receipt.state != "received"
+        or receipt.received_at > cutoff
+    ):
+        return None
+    payload = _read_payload(receipt.body)
+    state, _ = _payload_state(receipt.request, payload)
+    if payload is None or state != "received":
+        return None
+    filings = payload.get("filings")
+    recent = filings.get("recent") if isinstance(filings, dict) else None
+    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate", "primaryDocument")
+    if not isinstance(recent, dict) or not all(
+        isinstance(recent.get(name), list) for name in columns
+    ):
+        return None
+    matches = [
+        (form, accepted, end, document)
+        for candidate, form, accepted, end, document in zip(
+            *(recent[key] for key in columns), strict=True
+        )
+        if candidate == accession
+    ]
+    if len(matches) != 1:
+        return None
+    form, accepted, end, document = matches[0]
+    if form not in ("10-K", "10-Q", "10-Q/A") or not all(
+        isinstance(x, str) for x in (accepted, end, document)
+    ):
+        return None
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.html?", document) is None:
+        return None
+    try:
+        stamp = datetime.fromisoformat(accepted)
+        report_end = date.fromisoformat(end)
+    except ValueError:
+        return None
+    if (
+        stamp.utcoffset() is None
+        or stamp > receipt.received_at
+        or report_end.isoformat() != end
+        or report_end > stamp.date()
+    ):
+        return None
+    return SecPeriodicSubmission(form, stamp.astimezone(UTC), report_end, document)
 
 
 def capture_sec_edgar(

@@ -306,6 +306,8 @@ class USSecDailySource:
             raise ValueError("SEC intake clocks must be timezone-aware")
         if any(day >= checked.astimezone(_NY).date() for day in expected_index_days):
             raise ValueError("do not start an open EDGAR index day")
+        if type(max_filings) is not int or max_filings < 0:
+            raise ValueError("SEC intake requires a nonnegative filing limit")
         previous = read_sec_intake_current(self._store)
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
         proof = checkpoint.preclose_identity(
@@ -371,6 +373,8 @@ class USSecDailySource:
                 "last_daily_index": last_ref,
             }
         )
+        if self._clock() >= deadline:
+            return previous, USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending)
         if advanced == checkpoint:
             return previous, plan
         return write_sec_intake_current(self._store, advanced, previous=previous), plan

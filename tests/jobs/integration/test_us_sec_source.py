@@ -13,6 +13,7 @@ from tests.jobs.integration.test_us_daily_handoff import _whole
 from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_index_url
 from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery
 from baibai_engine.data_collection.providers.sec_edgar_native import read_sec_intake_current
+from baibai_jobs.integration import us_sec_source
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_source import (
     USSecDailySource,
@@ -144,3 +145,29 @@ def test_preclose_429_pauses_requests_and_reports_partial_without_erasing_servic
     assert not saved.checkpoint.identity.submissions
     assert source.capture_identity(target, deadline=target.price_close_at) == "partial"
     assert len(starts) == 3
+
+
+def test_cursor_cannot_be_published_after_deadline_even_if_the_original_arrived(
+    target, monkeypatch
+):
+    store = _Store()
+    source, _, clock = _source(store, target, include_capture_log=True)
+    assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
+    before = read_sec_intake_current(store)
+    save = us_sec_source._save_sec_daily_index
+
+    def slow_write(*args):
+        original = save(*args)
+        clock[0] = target.price_close_at
+        return original
+
+    monkeypatch.setattr(us_sec_source, "_save_sec_daily_index", slow_write)
+    saved, plan = source.queue_periodic_filings(
+        target,
+        deadline=target.price_close_at,
+        expected_index_days=_days(target),
+        max_filings=1,
+    )
+    assert saved == before
+    assert not plan.requested
+    assert read_sec_intake_current(store) == before
