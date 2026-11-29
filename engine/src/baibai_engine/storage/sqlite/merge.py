@@ -1,14 +1,7 @@
-"""The part of a store merge that does not depend on which store is being merged.
+"""Merge verified SQLite fact rows without replacing shared payloads.
 
-Two machine stores have the same publishing problem: the cloud writes recent facts on
-a schedule while an operator deepens history locally, so each holds rows the other has
-never seen and publishing means merging the cloud copy in first. The proof that nothing
-is lost is the same in both cases — every shared key must carry the same payload, and no
-source row may remain unmatched once the merge has run — so it lives here and each store
-supplies only its own contracts.
-
-The merge itself is an ``INSERT OR IGNORE`` per table, keyed by whatever the store says
-identifies a row. A row only the source has is carried over verbatim.
+The economic receipt merge supplies table keys and eligibility. New source rows
+are inserted verbatim; conflicting payloads and unmatched source rows fail.
 """
 
 from __future__ import annotations
@@ -102,11 +95,6 @@ class MergeReport:
     def skipped(self) -> int:
         return sum(item.skipped for item in self.tables)
 
-    def notes(self) -> tuple[str, ...]:
-        """Lines a particular store adds under the table; none by default."""
-
-        return ()
-
     def render(self) -> str:
         # The name column is sized to the longest table so a store with long names does
         # not run its counts together with them.
@@ -121,7 +109,6 @@ class MergeReport:
                 f"{item.table:{width}}{item.source_rows:>12}{item.target_rows_before:>12}"
                 f"{item.inserted:>10}{item.skipped:>9}{item.target_rows_after:>12}"
             )
-        lines.extend(self.notes())
         return "\n".join(lines)
 
 
