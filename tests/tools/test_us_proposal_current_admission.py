@@ -104,6 +104,18 @@ def _prepare(tmp_path, capsys, *, action="no_action", unbound=False):
         "reason": "Synthetic decision justified by its separate analysis.",
         "revisit_when": "Upon new relevant issuer information.",
     }
+    if action == "buy":
+        source = json.loads(reviewed.read_bytes())["draft"]
+        decision_raw["action_basis"] = {
+            "kind": "price_conditional_entry",
+            "position": {
+                "source": "owner_confirmation",
+                "instrument_id": source["listing_basis"]["instrument_id"],
+                "confirmed_at": _REPORT_PREPARED.isoformat(),
+                "state": "not_held",
+            },
+            "valuation_ceiling_usd_per_share": "125",
+        }
     decision = _write(tmp_path / "decision.json", decision_raw)
     digest = ["proposal-digest", str(reviewed), decision, *flags]
     if not unbound:
@@ -154,7 +166,7 @@ def _prepare(tmp_path, capsys, *, action="no_action", unbound=False):
     return digest, publish, app, listing, calendar, expected
 
 
-@pytest.mark.parametrize("action", ["no_action", "defer"])
+@pytest.mark.parametrize("action", ["no_action", "defer", "buy"])
 def test_refreshed_same_session_identity_preserves_the_review_and_saved_read(
     tmp_path, capsys, action
 ):
@@ -253,8 +265,11 @@ def test_review_from_an_earlier_input_cannot_authorize_new_decision(tmp_path, ca
 
 
 @pytest.mark.parametrize("during_wait", ["clock", "pin"])
-def test_save_checks_after_a_real_app_write_lock_wait(tmp_path, capsys, monkeypatch, during_wait):
-    _, publish, app, listing, calendar, _ = _prepare(tmp_path, capsys)
+@pytest.mark.parametrize("action", ["no_action", "buy"])
+def test_save_checks_after_a_real_app_write_lock_wait(
+    tmp_path, capsys, monkeypatch, during_wait, action
+):
+    _, publish, app, listing, calendar, _ = _prepare(tmp_path, capsys, action=action)
     original_connect, original_read = owner.connect_existing, cli._current_inputs
     waiting = Event()
     active_clock = [_SAVE_AT]

@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, WithJsonSchema
 
+from baibai_engine.investment_judgment.us_proposal import USProposalAction
 from baibai_web.readmodel.perspective_vocabulary import PerspectiveAssessment, PerspectiveModel
 
 
@@ -61,6 +62,21 @@ class USProposalPerspectiveView(BaseModel):
     sources: list[USProposalPerspectiveSourceView]
 
 
+class USProposalEntryBasisView(BaseModel):
+    kind: Literal["price_conditional_entry"]
+    valuation_ceiling_usd_per_share: USProposalComparisonAmount
+    condition_met_at_recorded_close: bool
+
+
+class USProposalHoldingBasisView(BaseModel):
+    kind: Literal[
+        "thesis_intact",
+        "sufficient_remaining_reward",
+        "thesis_invalidated",
+        "insufficient_remaining_reward",
+    ]
+
+
 class USProposalView(BaseModel):
     proposal_id: str
     draft_sha256: str
@@ -72,7 +88,8 @@ class USProposalView(BaseModel):
     cutoff_at: datetime
     published_at: datetime
     reviewed_at: datetime
-    action: Literal["defer", "no_action"]
+    action: USProposalAction
+    action_basis: USProposalEntryBasisView | USProposalHoldingBasisView | None
     reason: str
     revisit_when: str
     model_perspectives: list[USProposalPerspectiveView]

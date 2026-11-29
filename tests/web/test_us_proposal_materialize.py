@@ -86,6 +86,8 @@ def _save_us(
     published_at=PUBLISHED_US,
     sip_proof=None,
     perspectives=(),
+    basis_kind=None,
+    ceiling=None,
 ):
     action = action or ("no_action" if comparable else "defer")
     official_close = {
@@ -126,6 +128,12 @@ def _save_us(
             "expected_session_et": "2026-06-02",
             "session_close_at": "2026-06-02T16:00:00-04:00",
             "calendar_source_url": "https://www.nasdaq.com/synthetic-calendar",
+            "listing_basis": None
+            if basis_kind is None
+            else {
+                "instrument_id": "us:alpaca:00000000-0000-0000-0000-000000000001",
+                "listing_session_et": "2026-06-02",
+            },
             "iex_band": {
                 "feed": "alpaca_iex",
                 "basis": "split_adjusted_closes",
@@ -175,14 +183,38 @@ def _save_us(
         }
     )
     analysis = reviewed_report(draft, report_review, sip_proof=sip_proof)
+    action_basis = None
+    if basis_kind is not None:
+        assert draft.listing_basis is not None
+        entry = basis_kind == "price_conditional_entry"
+        action_basis = {
+            "kind": basis_kind,
+            "position": {
+                "source": "owner_confirmation",
+                "instrument_id": draft.listing_basis.instrument_id,
+                "confirmed_at": "2026-06-03T16:15:00Z",
+                "state": "not_held" if entry else "held",
+            },
+            **(
+                {"valuation_ceiling_usd_per_share": ceiling}
+                if entry
+                else {
+                    "original_thesis": "Synthetic private original thesis",
+                    "financial_evidence_number": 1,
+                }
+            ),
+        }
     decision = USProposalDraft.model_validate(
         {
             "proposal_id": proposal_id,
             "author_identity": "synthetic formal author",
             "prepared_at": "2026-06-03T16:20:00Z",
             "action": action,
+            "action_basis": action_basis,
             "reason": (
-                "現金比較で見送り。"
+                "合成の査読済み判断。"
+                if basis_kind is not None
+                else "現金比較で見送り。"
                 if action == "no_action"
                 else "事業前提の未確認が残るため保留。"
                 if comparable
@@ -192,7 +224,7 @@ def _save_us(
             "model_perspectives": perspectives,
         }
     )
-    # Seed a pre-cutover record for the read-model test, not a new admission.
+    # Seed a saved record for the read model, without re-running formal admission.
     payload = {
         "decision": decision.model_dump(mode="json"),
         "analysis": analysis.model_dump(mode="json"),
@@ -310,6 +342,7 @@ def test_projection_uses_exact_formal_proof_no_hidden_body_or_legacy_change(
         "published_at": "2026-06-03T17:00:00Z",
         "reviewed_at": "2026-06-03T16:30:00Z",
         "action": "no_action",
+        "action_basis": None,
         "reason": "現金比較で見送り。",
         "revisit_when": "一次資料と価格を確認する。",
         "model_perspectives": perspectives,
@@ -343,6 +376,71 @@ def test_projection_uses_exact_formal_proof_no_hidden_body_or_legacy_change(
         "unresolved": [],
     }
     assert app.read_bytes() == original_app_bytes
+
+
+@pytest.mark.parametrize(
+    ("action", "kind", "comparable", "ceiling", "met"),
+    [
+        ("buy", "price_conditional_entry", True, "100.50", True),
+        ("buy", "price_conditional_entry", True, "1E-12", False),
+        ("hold", "thesis_intact", False, None, None),
+        ("hold", "sufficient_remaining_reward", True, None, None),
+        ("sell", "thesis_invalidated", False, None, None),
+        ("sell", "insufficient_remaining_reward", True, None, None),
+    ],
+)
+def test_action_modes_keep_exact_signoff_without_exporting_private_basis(
+    tmp_path, action, kind, comparable, ceiling, met
+):
+    db = tmp_path / APPLICATION_DB_PATH
+    initialize_database(db)
+    previous = _save_us(
+        db,
+        "us-proposal-synthetic-previous",
+        comparable=False,
+        published_at=PUBLISHED_US - timedelta(minutes=10),
+    )
+    current = _save_us(
+        db,
+        "us-proposal-synthetic-current",
+        action=action,
+        comparable=comparable,
+        basis_kind=kind,
+        ceiling=ceiling,
+    )
+    before = db.read_bytes()
+    payload = json.loads(_export(tmp_path, tmp_path / "export")["latest-us-proposal.json"])
+    view = payload["proposal"]
+    assert view["action"] == action
+    assert view["proposal_id"] == current.decision.proposal_id
+    assert view["draft_sha256"] == current.review.draft_sha256
+    assert view["reason"] == current.decision.reason
+    assert (view["comparison"] is not None) == comparable
+    assert view["action_basis"] == {
+        "kind": kind,
+        **(
+            {"valuation_ceiling_usd_per_share": ceiling, "condition_met_at_recorded_close": met}
+            if ceiling is not None
+            else {}
+        ),
+    }
+    (old_row,) = payload["history"]["proposals"]
+    assert old_row["proposal_id"] == previous.decision.proposal_id
+    assert old_row["draft_sha256"] == previous.review.draft_sha256
+    assert old_row["action"] == "defer"
+    assert old_row["action_basis"] is None
+    assert old_row["comparison"] is None
+    public = json.dumps(payload)
+    for private in (
+        "owner_confirmation",
+        "confirmed_at",
+        "us:alpaca:",
+        "financial_evidence_number",
+        "original_thesis",
+        "Synthetic private original thesis",
+    ):
+        assert private not in public
+    assert db.read_bytes() == before
 
 
 @pytest.mark.parametrize(

@@ -63,6 +63,43 @@ it('restores the top-level current exactly once; keeps publication order, identi
   expect(html).not.toMatch(/JPY|<form|<button/)
 })
 
+it('links each action mode to its own signed report without treating saved prices as present orders', () => {
+  const buy: USProposalView = {
+    ...current,
+    action: 'buy',
+    action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: false },
+    reason: '合成の購入条件。',
+  }
+  const hold: USProposalView = {
+    ...previous,
+    action: 'hold',
+    action_basis: { kind: 'thesis_intact' },
+    reason: '合成の保有理由。',
+  }
+  const sell: USProposalView = {
+    ...first,
+    action: 'sell',
+    action_basis: { kind: 'thesis_invalidated' },
+    reason: '合成の回収理由。',
+  }
+  const data: LatestUSProposalView = { ...snapshot, proposal: buy, history: { ...snapshot.history, proposals: [hold, sell] } }
+  const list = combined(data)
+  expect(list).toContain('条件付き購入')
+  expect(list).toContain('保存時の価格条件は未達')
+  expect(list).toContain('保有継続')
+  expect(list).toContain('売却を検討')
+  expect(list).not.toMatch(/<button|<form|JPY/)
+  for (const proposal of [buy, hold, sell]) {
+    const detail = combined(data, new URLSearchParams({ proposal: proposal.proposal_id, ticker: proposal.ticker }).toString())
+    expect(detail).toContain(proposal.proposal_id)
+    expect(detail).toContain(proposal.draft_sha256)
+    expect(detail).toContain(proposal.reason)
+    for (const other of [buy, hold, sell]) {
+      if (other !== proposal) expect(detail).not.toContain(other.reason)
+    }
+  }
+})
+
 it('shows each short signed reason whole and leaves a long reason to its exact saved detail', () => {
   const brief = '四半期の合成資料では売上が増えたが、運転資本が増えて現金回収は進まなかった。現金と同じ終期で比較すると、下振れに見合う差は出なかった。一次資料の売上と資金繰りの両方を照合した。受注残は前向きな材料だが、現時点では利益計画への反映時期が確定していない。'
   const long = '長い判断理由の合成例。' + '重要な比較前提。'.repeat(24) + 'ただし最後の条件も見逃せません。'
