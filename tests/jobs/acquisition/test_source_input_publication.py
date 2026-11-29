@@ -83,7 +83,8 @@ def test_failed_market_group_retains_prior_input_and_still_updates_economic_grou
     )
     previous = remote.values[input_key("tradingview")].body
 
-    def fail_market_input(*_args, **_kwargs):
+    def fail_market_input(*_args, **kwargs):
+        assert kwargs["group"] == "tradingview"
         raise ValueError("unavailable market input")
 
     monkeypatch.setattr(
