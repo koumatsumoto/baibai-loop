@@ -30,6 +30,7 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
     SavedAlpacaSIPDay,
 )
 from baibai_engine.data_collection.transport.http import wait_for_read_retry
+from baibai_engine.machine_analysis.models.market_context.us_industry import US_INDUSTRY_BENCHMARKS
 from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import AlpacaSIPDailyBatch
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
@@ -321,6 +322,11 @@ def _admit_starter(
         cutoff=source.cutoff_at,
         closed_session_pin=True,
         starter=True,
+        # Adjusted returns cannot substitute for an unavailable same-session raw benchmark.
+        collect_industry=not any(
+            target.listing_key[1] in US_INDUSTRY_BENCHMARKS and target.instrument_id in raw_unpriced
+            for target in scope.targets
+        ),
     )
     if result is None:
         return None

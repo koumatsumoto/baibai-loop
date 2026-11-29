@@ -1,0 +1,149 @@
+from datetime import UTC, date, datetime, time, timedelta
+from hashlib import sha256
+from itertools import count
+from math import log
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+import pytest
+from httpx2 import MockTransport
+from tests.helpers.r2_store import CheckedMemoryR2Store
+from tests.jobs.integration.test_alpaca_research_scope import _CLOSE, _asset, _receipt
+from tests.jobs.integration.test_us_split_starter import _raw
+from tests.jobs.integration.test_us_technical_handoff import _AUTH, _body, _provider
+from tests.jobs.integration.test_us_technical_input import _CUTOFF, _DAYS
+
+from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
+from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    prepare_alpaca_research_inventory,
+)
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    encode_current_listing_master,
+)
+from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY, read_current_us_technical
+from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
+from baibai_jobs.integration.us_split_wire import encode_source
+
+NY = ZoneInfo("America/New_York")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "complete",
+        "zero",
+        "missing_prior",
+        "missing_current",
+        "unsupported",
+        "unbound",
+        "raw_zero",
+        "raw_missing",
+        "unrelated_raw_missing",
+    ],
+)
+def test_real_closed_split_replay_exposes_opt_in_context(case):
+    prior = [_asset(1, "AAPL"), _asset(2, "SPY", "ARCA"), _asset(3, "SOXX")]
+    listings = prior[:]
+    if case == "unsupported":
+        listings[1] = _asset(2, "SPY", "OTC")
+    if case == "unbound":
+        listings[1] = _asset(7, "SPY", "ARCA")
+    saved = prepare_alpaca_research_inventory(
+        _receipt(*prior, received_at=datetime.combine(_DAYS[0], time(9), NY))
+    ).current
+    current = prepare_alpaca_research_inventory(
+        _receipt(*listings, received_at=_CLOSE - timedelta(minutes=10)),
+        previous=saved,
+    ).current
+    pin = encode_current_listing_master({"US": current})
+    raw = _raw(
+        pin,
+        zero_volume="SPY" if case == "raw_zero" else None,
+        missing={"raw_missing": "SOXX", "unrelated_raw_missing": "AAPL"}.get(case),
+    )
+    if expected_unpriced := {"raw_zero": 2, "raw_missing": 3, "unrelated_raw_missing": 1}.get(case):
+        assert raw.day.unpriced_asset_ids == (UUID(int=expected_unpriced),)
+    synthetic = _provider([], [], [])
+
+    def get(request):
+        part = urlsplit(str(request.url))
+        if part.path == "/v2/calendar":
+            return synthetic.handle_request(request)
+        assert part.path == "/v2/stocks/bars"
+        query = parse_qs(part.query)
+        assert query["feed"] == ["sip"]
+        assert query["adjustment"] == ["split"]
+        first, last = map(date.fromisoformat, (query["start"][0], query["end"][0]))
+        groups = {}
+        for symbol in query["symbols"][0].split(","):
+            for day in _DAYS:
+                if not first <= day <= last:
+                    continue
+                if symbol == "SPY" and (
+                    (case == "missing_prior" and day == _DAYS[-2])
+                    or (case == "missing_current" and day == _DAYS[-1])
+                ):
+                    continue
+                price = {"SPY": 105, "SOXX": 113}.get(symbol, 100) if day == last else 100
+                volume = 0 if case == "zero" and symbol == "SOXX" and day == last else 100
+                groups.setdefault(symbol, []).append(
+                    {
+                        "t": datetime.combine(day, time.min, NY).astimezone(UTC).isoformat(),
+                        "o": price,
+                        "h": price,
+                        "l": price,
+                        "c": price,
+                        "v": volume,
+                    }
+                )
+        return _body(request, {"bars": groups, "next_page_token": None})
+
+    step = count()
+    with synthetic, MockTransport(get) as transport:
+        source = acquire_us_split_starter(
+            listing_bytes=pin,
+            raw_day=raw,
+            credentials=AlpacaCredentials(*_AUTH),
+            transport=transport,
+            clock=lambda: _CUTOFF + timedelta(seconds=next(step)),
+            wait=lambda _: None,
+        )
+    assert source is not None
+    wire = encode_source(source, raw=raw)
+    digest = sha256(wire).hexdigest()
+    store = CheckedMemoryR2Store()
+    store.store_object(SPLIT_CURRENT_KEY, wire)
+    result = read_current_us_technical(store, cutoff=source.cutoff_at)
+    assert result is not None
+    assert result.sha256 == digest
+    assert not store.put_keys
+    assert store.get_keys == [SPLIT_CURRENT_KEY]
+    assert read_current_us_technical(store, cutoff=source.cutoff_at, previous_sha256=digest) is None
+    assert (
+        read_current_us_technical(store, cutoff=source.cutoff_at - timedelta(microseconds=1))
+        is None
+    )
+    if case in {"raw_zero", "raw_missing", "unrelated_raw_missing"}:
+        assert {model.payload["ticker"] for model in result.technical.models} == {
+            "AAPL",
+            "SPY",
+            "SOXX",
+        }
+    if case not in {"complete", "unrelated_raw_missing"}:
+        assert result.us_industry is None
+        assert result.technical.models
+        return
+    proof = result.us_industry
+    assert proof is not None
+    assert (proof.previous_session, proof.latest_session) == _DAYS[-2:]
+    assert proof.us_session_close_at == _CLOSE
+    assert proof.received_at == max(
+        page.response.received_at for cap in source.captures for page in cap.pages
+    )
+    assert _CLOSE <= proof.received_at < source.cutoff_at
+    assert proof.split_sha256 == digest
+    assert proof.spy_log_return_pct == pytest.approx(log(1.05) * 100)
+    assert proof.soxx_log_return_pct == pytest.approx(log(1.13) * 100)
+    assert proof.soxx_minus_spy_log_pp == pytest.approx(log(1.13 / 1.05) * 100)
+    assert not proof.to_dict()["jp_preopen_proven"]

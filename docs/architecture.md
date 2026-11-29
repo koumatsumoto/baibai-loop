@@ -11,7 +11,7 @@
 
 ### 現在の解析モデル
 
-- **日本株（JP）**：通常の日次は企業財務、企業成長、テクニカル、外部評価、市場環境の五つを生成対象にする。市場環境の個社観測と市場全体は対象を分ける。個社の数値外部評価は[Monex・株マップ](../jobs/OPERATIONS.md#external-assessment-acquisition)から、TradingViewの個社観測はL3補助。産業・社会の動向は必要時にL3で調べ、記事を日次で一括取得・生成しない。[七観点](reference/stock-assessment.md#analysis-domain-integration)は判断を説明する枠で、七つの必須モデルでも多数決でもない。
+- **日本株（JP）**：通常の日次は企業財務、企業成長、テクニカル、外部評価、市場環境の五つを生成対象にする。市場環境の個社観測と市場全体は対象を分ける。個社の数値外部評価は[Monex・株マップ](../jobs/OPERATIONS.md#external-assessment-acquisition)から、TradingViewの個社観測はL3補助。米国の業種価格は、実受領した同一基準のSPYとSOXXが揃うときだけ、共有市場環境に相対変化を観測として置く。産業・社会の動向の原因や個社への影響は必要時にL3で調べ、記事を日次で一括取得・生成しない。[七観点](reference/stock-assessment.md#analysis-domain-integration)は判断を説明する枠で、七つの必須モデルでも多数決でもない。
 - **米国株（US）**：[別ジョブの日次入力](../jobs/OPERATIONS.md#米国株の日次入力)はAlpacaの立会暦・適格銘柄・無調整SIP日足を扱い、条件が揃えば分割調整済み入力も用意する。[統合](../jobs/src/baibai_jobs/integration/models.py)はUSジョブを待たず、固定時点で適格なテクニカル入力をUS GenerationとSelectionとしてRunsへ載せる。同じ立会・証券集合の検証済みSEC入力が揃えば企業財務も生成し、財務・成長からの調査候補を加える。新しい適格入力がなければ前の適格なUS組を残し、異なる立会の組を混ぜない。[調査入口](../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)は同じRunsからその組を読む。日米のモデルが揃ったことや、新規提案の受入を意味しない。
 - **判断と保存**：日米とも評価と提案本文を別に査読し、各査読は元の原稿以降・記録時点以前の実時刻であることを[共通の規則](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)で確認する。本文と査読のSHA-256照合は査読者本人の認証ではない。日本株は現行Runsから調査の問いを絞り、未確認の事実だけL1・一次資料へ戻る。[通常手順](../.agents/skills/investment-judgment/SKILL.md)と[新規提案の受入](../jobs/OPERATIONS.md#production-proposal-acceptance)は別。米国株の固定IEX・SEC診断も日次L2と別。[USD建ての判断](reference/us-research-mvp.md)は独立査読した五つの判断をAppへ保存し、[Webの売買提案](../web/README.md#表示の意味)では同じ査読に結び付いた公開項目だけを読む。本人が確認した保有は提案の根拠であり、発注・口座操作・台帳への記帳はしない。
 

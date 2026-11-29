@@ -343,6 +343,11 @@ def integrate_models(
             source_key=SPLIT_CURRENT_KEY,
             cutoff=evaluation_time,
         )
+        us_industry = (
+            us_input.us_industry
+            if us_input is not None and us_status == "published" and us_input.sha256 != prior_digest
+            else None
+        )
         del us_input  # Release the full US model panel before JP model work.
         phase_started = _phase_progress("economic_input")
         economic_requests = (
@@ -370,6 +375,7 @@ def integrate_models(
                 manifest_sha256=prepared.release_sha256,
             ),
             economic_input=economic_input,
+            us_industry=us_industry,
             as_of=as_of,
             evaluation_time=evaluation_time,
             ttm_rules=DEFAULT_TTM_RULES,
