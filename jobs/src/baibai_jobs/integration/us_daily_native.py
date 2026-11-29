@@ -1,14 +1,11 @@
-"""Commit the existing validated US daily capture to native L1, not Market SQLite."""
+"""Project the existing validated US daily capture to native L1, not Market SQLite."""
 
 from datetime import UTC
 
 from baibai_engine.data_collection.providers.alpaca_sip_native import (
     AlpacaSIPDay,
     AlpacaSIPDayBar,
-    SavedAlpacaSIPDay,
-    save_alpaca_sip_day,
 )
-from baibai_engine.storage.objects.r2 import ObjectStore
 from baibai_jobs.integration.us_daily_prices import USDailyPriceCollection, native_sip_scope
 
 
@@ -60,8 +57,12 @@ def prepare_alpaca_sip_day(collection: USDailyPriceCollection) -> AlpacaSIPDay:
     )
 
 
-def write_alpaca_sip_day(
-    store: ObjectStore,
-    collection: USDailyPriceCollection,
-) -> SavedAlpacaSIPDay | None:
-    return save_alpaca_sip_day(store, prepare_alpaca_sip_day(collection))
+def alpaca_sip_coverage_counts(day: AlpacaSIPDay) -> dict[str, int]:
+    """Project exact position counts for either an attempted or a saved scope."""
+    return {
+        "expected": day.expected,
+        "observed": len(day.bars),
+        "zero_volume": len(day.zero_volume),
+        "missing": len(day.missing),
+        "unverified": len(day.unverified),
+    }

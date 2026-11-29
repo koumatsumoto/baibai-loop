@@ -18,12 +18,16 @@ from tests.jobs.integration.test_us_daily_prices import (
 )
 
 from baibai_engine.data_collection.providers.alpaca import MAX_SYMBOLS
-from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX, read_alpaca_sip_day
+from baibai_engine.data_collection.providers.alpaca_sip_native import (
+    PREFIX,
+    read_alpaca_sip_day,
+    save_alpaca_sip_day,
+)
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
-from baibai_jobs.integration.us_daily_native import write_alpaca_sip_day
+from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
 from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 
 _KEY = f"{PREFIX}{_FRI}.json"
@@ -62,10 +66,14 @@ def _collect(*, failure=None, missing="", cutoff=None, scope=None, price=10.5):
     return result
 
 
+def _save_capture(store, collection):
+    return save_alpaca_sip_day(store, prepare_alpaca_sip_day(collection))
+
+
 def test_native_session_retains_real_short_close_and_partial_retry_never_erases_rows():
     store = MemoryR2Store()
     initial = _collect(failure="batch", missing="S00")
-    saved = write_alpaca_sip_day(store, initial)
+    saved = _save_capture(store, initial)
     assert saved is not None
     assert saved.day.closed_at == _CLOSE
     assert saved.day.session == _FRI
@@ -84,12 +92,12 @@ def test_native_session_retains_real_short_close_and_partial_retry_never_erases_
     assert saved.sha256 == sha256(store.values[_KEY].body).hexdigest()
     assert read_alpaca_sip_day(store, session=_FRI) == saved
     assert read_alpaca_sip_day(store, session=_SAT) is None
-    assert write_alpaca_sip_day(store, initial) == saved
-    assert write_alpaca_sip_day(store, _collect(failure="all")) == saved
+    assert _save_capture(store, initial) == saved
+    assert _save_capture(store, _collect(failure="all")) == saved
     assert store.put_keys == [_KEY]
 
     retry = _collect(missing="S40", cutoff=_CLOSE + timedelta(minutes=25), price=10.8)
-    merged = write_alpaca_sip_day(store, retry)
+    merged = _save_capture(store, retry)
     assert merged is not None
     assert merged.day.expected == len(merged.day.bars) == MAX_SYMBOLS * 2 + 1
     assert not merged.day.missing
@@ -99,25 +107,25 @@ def test_native_session_retains_real_short_close_and_partial_retry_never_erases_
     assert merged.sha256 != saved.sha256
     assert store.put_keys == [_KEY, _KEY]
     assert tuple(store.values) == (_KEY,)
-    assert write_alpaca_sip_day(store, initial) == merged  # Old prices cannot replace new ones.
+    assert _save_capture(store, initial) == merged  # Old prices cannot replace new ones.
 
 
 def test_all_unverified_or_different_listing_evidence_does_not_replace_day():
     store = MemoryR2Store()
-    assert write_alpaca_sip_day(store, _collect(failure="all")) is None
+    assert _save_capture(store, _collect(failure="all")) is None
     assert not store.put_keys
     initial = _collect()
-    saved = write_alpaca_sip_day(store, initial)
+    saved = _save_capture(store, initial)
     scope = prepare_alpaca_research_inventory(_receipt(_asset(1, "NEW"))).current
     with pytest.raises(ValueError, match="different close or asset scope"):
-        write_alpaca_sip_day(store, _collect(scope=scope))
+        _save_capture(store, _collect(scope=scope))
     with pytest.raises(ValueError, match="different close or asset scope"):
-        write_alpaca_sip_day(store, _collect(scope=scope, failure="all"))
+        _save_capture(store, _collect(scope=scope, failure="all"))
     assert read_alpaca_sip_day(store, session=_FRI) == saved
     assert store.put_keys == [_KEY]
     before_close = replace(initial, session_close_at=_CLOSE + timedelta(hours=1))
     with pytest.raises(ValueError, match="post-close receipts"):
-        write_alpaca_sip_day(store, before_close)
+        _save_capture(store, before_close)
 
 
 def test_conditional_publish_recovers_committed_response_loss_but_not_concurrent_change():
@@ -128,13 +136,13 @@ def test_conditional_publish_recovers_committed_response_loss_but_not_concurrent
 
     source = _collect()
     store = LostResponse()
-    saved = write_alpaca_sip_day(store, source)
+    saved = _save_capture(store, source)
     assert read_alpaca_sip_day(store, session=_FRI) == saved
     assert store.put_keys == [_KEY]
 
     conflicting = MemoryR2Store()
     competing = _collect(cutoff=_CLOSE + timedelta(hours=1), price=10.9)
-    opponent = write_alpaca_sip_day(conflicting, competing)
+    opponent = _save_capture(conflicting, competing)
     competitor_body = conflicting.values[_KEY].body
 
     class Competitor(MemoryR2Store):
@@ -144,6 +152,6 @@ def test_conditional_publish_recovers_committed_response_loss_but_not_concurrent
 
     replacing = Competitor()
     with pytest.raises(LakeCASConflict):
-        write_alpaca_sip_day(replacing, source)
+        _save_capture(replacing, source)
     assert read_alpaca_sip_day(replacing, session=_FRI) == opponent
     assert replacing.put_keys == [_KEY]

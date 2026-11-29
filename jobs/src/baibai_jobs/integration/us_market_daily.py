@@ -24,8 +24,10 @@ from baibai_engine.data_collection.providers.alpaca_http import (
     receive_paper_us_assets,
 )
 from baibai_engine.data_collection.providers.alpaca_sip_native import (
+    AlpacaSIPDay,
     SavedAlpacaSIPDay,
     read_alpaca_sip_day,
+    save_alpaca_sip_day,
 )
 from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
@@ -53,7 +55,10 @@ from baibai_jobs.integration.us_daily_handoff import (
     receive_us_daily_calendar,
     receive_us_daily_prices,
 )
-from baibai_jobs.integration.us_daily_native import write_alpaca_sip_day
+from baibai_jobs.integration.us_daily_native import (
+    alpaca_sip_coverage_counts,
+    prepare_alpaca_sip_day,
+)
 from baibai_jobs.integration.us_daily_plan import plan_current_alpaca_research_prices
 from baibai_jobs.integration.us_daily_prices import (
     latest_closed_us_session,
@@ -103,19 +108,14 @@ def _usable_master(current: CurrentListingMarket | None, session: USRegularSessi
     )
 
 
-def _receipts(status: str, saved: SavedAlpacaSIPDay) -> dict[str, object]:
-    day = saved.day
+def _receipts(status: str, day: AlpacaSIPDay) -> dict[str, object]:
     if not day.bars and not day.unverified:
         # A complete response may have no traded bars, even with zero-volume rows.
         status = "no_observations"
     return {
         "status": status,
         "session": day.session.isoformat(),
-        "expected": day.expected,
-        "observed": len(day.bars),
-        "zero_volume": len(day.zero_volume),
-        "missing": len(day.missing),
-        "unverified": len(day.unverified),
+        **alpaca_sip_coverage_counts(day),
     }
 
 
@@ -160,7 +160,7 @@ def _save_previous_prices(
                         "saved SIP session has no eligible targets in its pinned listing"
                     )
                 require_native_sip_scope(saved.day, plan, closed_at=session.close_at)
-            return _receipts("already_saved", saved), saved
+            return _receipts("already_saved", saved.day), saved
     if not _usable_master(current, session):
         current = recover_listing(saved)
     if not _usable_master(current, session):
@@ -185,12 +185,15 @@ def _save_previous_prices(
             if (capture := receipt.capture) is not None and capture.failure == "http_status"
         }
     )
-    stored = write_alpaca_sip_day(store, received)
-    result: dict[str, object] = (
-        {"status": "prices_unavailable", "session": day.isoformat()}
-        if stored is None
-        else _receipts("partial" if stored.day.unverified else "saved", stored)
-    )
+    attempted = prepare_alpaca_sip_day(received)
+    stored = save_alpaca_sip_day(store, attempted)
+    if stored is None:
+        result: dict[str, object] = {"status": "prices_unavailable", "session": day.isoformat()}
+        # An attempted fixed roster is known even when no response is admissible.
+        if any(item.capture is not None for item in received.receipts):
+            result.update(alpaca_sip_coverage_counts(attempted))
+    else:
+        result = _receipts("partial" if stored.day.unverified else "saved", stored.day)
     if http_errors:
         result["http_errors"] = http_errors
     return result, stored
