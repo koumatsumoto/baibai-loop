@@ -80,6 +80,7 @@ function renderableProposal(proposal: USProposalView | null | undefined) {
   // Only check the fields the page renders. Missing serving data is not a saved null,
   // and the browser does not recalculate the comparison or select a replacement price.
   const { comparison_price: close, iex_band: band, cutoff_at, reviewed_at, published_at, comparison, comparison_horizon_et: horizon } = proposal
+  if (needsComparison && proposal.action !== 'no_action' && close?.origin !== 'alpaca_sip_daily_close') return null
   const invalidComparison = comparison === null
     ? horizon !== null || needsComparison
     : !close || !hasText(horizon) || comparison?.cash_basis !== 'same_usd_no_interest_tax_or_fees'

@@ -74,6 +74,7 @@ it.each([
   const proposal: USProposalView = {
     ...fixture.proposal!,
     action: 'buy',
+    comparison_price: { ...fixture.proposal!.comparison_price!, origin: 'alpaca_sip_daily_close' },
     action_basis: {
       kind: 'price_conditional_entry',
       valuation_ceiling_usd_per_share: ceiling,
@@ -102,7 +103,9 @@ it.each([
     ...fixture.proposal!,
     action,
     action_basis: { kind },
-    ...(!comparable ? { comparison_price: null, comparison: null, comparison_horizon_et: null } : {}),
+    ...(comparable
+      ? { comparison_price: { ...fixture.proposal!.comparison_price!, origin: 'alpaca_sip_daily_close' } }
+      : { comparison_price: null, comparison: null, comparison_horizon_et: null }),
   }
   const data: LatestUSProposalView = { ...fixture, proposal }
   const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
@@ -114,6 +117,9 @@ it.each([
 
 it.each([
   { action: 'buy', action_basis: null },
+  { action: 'buy', action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: false } },
+  { action: 'hold', action_basis: { kind: 'sufficient_remaining_reward' } },
+  { action: 'sell', action_basis: { kind: 'insufficient_remaining_reward' } },
   { action: 'buy', action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '0E+5', condition_met_at_recorded_close: false } },
   { action: 'buy', action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: 'true' } },
   { action: 'hold', action_basis: { kind: 'thesis_invalidated' } },

@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal, localcontext
 from hashlib import sha256
 from pathlib import Path
@@ -20,6 +20,8 @@ from tests.helpers.us_research_admission import (
 from tests.helpers.us_research_admission import (
     save_with_synthetic_current as save_us_proposal,
 )
+from tests.helpers.us_research_admission import write_sip_daily_price
+from tools.experiments.us_research_report import _daily_close_proof
 
 from baibai_engine.investment_judgment.us_proposal import (
     ReportDraft,
@@ -30,6 +32,7 @@ from baibai_engine.investment_judgment.us_proposal import (
     USProposalReview,
     draft_digest,
     render,
+    sip_daily_close_fields,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.paths import APPLICATION_DB_PATH
@@ -117,9 +120,9 @@ def _write(path, payload):
     return str(path)
 
 
-def _prepare(tmp_path, capsys, payload):
+def _prepare(tmp_path, capsys, payload, *, proof=()):
     draft = _write(tmp_path / "draft.json", payload)
-    assert main(["draft-digest", draft]) == 0
+    assert main(["draft-digest", draft, *proof]) == 0
     output = capsys.readouterr()
     assert output.err == ""
     binding = json.loads(output.out)
@@ -382,8 +385,12 @@ def test_changed_saved_draft_with_same_id_and_a_duplicate_json_key_are_rejected(
     assert captured.out == ""
 
 
+def _price_flags(tmp_path):
+    return ["--daily-close-proof", str(tmp_path / "opinion-sip.json")]
+
+
 def _decision_inputs(
-    tmp_path, capsys, *, comparable, horizon=None, ticker="GOOGL", base_terminal=None
+    tmp_path, capsys, *, comparable, horizon=None, ticker="GOOGL", base_terminal=None, sip=False
 ):
     # This test wrapper gives the actual CLI a fixed clock for the synthetic session.
     report = json.loads(
@@ -395,11 +402,39 @@ def _decision_inputs(
         report["comparison"]["horizon_et"] = horizon or "2026-11-27"
         if base_terminal is not None:
             report["comparison"]["base"]["terminal_value_usd_per_share"] = base_terminal
-    authored, review = _prepare(tmp_path, capsys, report)
+    proof = []
+    if comparable and sip:
+        session = date.fromisoformat(report["expected_session_et"])
+        close = report.pop("official_close")
+        capture = write_sip_daily_price(
+            tmp_path / "opinion-sip.json",
+            ticker=ticker,
+            session_et=session,
+            received_at=datetime.fromisoformat(close["observed_at"]),
+            price=close["price_usd"],
+        )
+        report["daily_close"] = sip_daily_close_fields(
+            capture,
+            ticker=ticker,
+            session_et=session,
+            session_close_at=datetime.fromisoformat(report["session_close_at"]),
+            cutoff_at=datetime.fromisoformat(report["cutoff_at"]),
+        )
+        proof = _price_flags(tmp_path)
+    authored, review = _prepare(tmp_path, capsys, report, proof=proof)
     review["reviewed_at"] = "2025-11-28T16:00:00Z"
     analysis = str(tmp_path / "analysis.json")
     assert (
-        main(["save", authored, _write(tmp_path / "review.json", review), "--output", analysis])
+        main(
+            [
+                "save",
+                authored,
+                _write(tmp_path / "review.json", review),
+                "--output",
+                analysis,
+                *proof,
+            ]
+        )
         == 0
     )
     return analysis, {
@@ -414,8 +449,8 @@ def _decision_inputs(
     }
 
 
-def _review_decision(analysis, decision_path, capsys):
-    assert main(["proposal-digest", analysis, decision_path]) == 0
+def _review_decision(analysis, decision_path, capsys, *, proof=()):
+    assert main(["proposal-digest", analysis, decision_path, *proof]) == 0
     return {
         **json.loads(capsys.readouterr().out),
         "reviewer_identity": "synthetic decision peer",
@@ -523,7 +558,8 @@ def _opinion_basis(analysis, kind, *, ceiling="125"):
 def test_reviewed_advisory_decisions_round_trip_through_the_private_cli(
     tmp_path, capsys, action, kind, comparable, ceiling, condition_met
 ):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=comparable)
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=comparable, sip=True)
+    proof = _price_flags(tmp_path) if comparable else []
     # An attested holding state is not a paper position, actual trade, or cash balance.
     decision.update(
         action=action,
@@ -531,7 +567,7 @@ def test_reviewed_advisory_decisions_round_trip_through_the_private_cli(
         reason="Synthetic decision with an independently reviewed rationale.",
     )
     decision_path = _write(tmp_path / "decision.json", decision)
-    review = _review_decision(analysis, decision_path, capsys)
+    review = _review_decision(analysis, decision_path, capsys, proof=proof)
     db = tmp_path / "app.sqlite"
     initialize_database(db)
     save = [
@@ -541,6 +577,7 @@ def test_reviewed_advisory_decisions_round_trip_through_the_private_cli(
         _write(tmp_path / "proposal-review.json", review),
         "--db",
         str(db),
+        *proof,
     ]
     assert main(save) == 0
     binding = json.loads(capsys.readouterr().out)
@@ -602,28 +639,83 @@ def test_reviewed_advisory_decisions_round_trip_through_the_private_cli(
 def test_an_opinion_requires_matching_confirmed_position_and_reviewed_evidence(
     tmp_path, capsys, action, kind, comparable, path, value
 ):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=comparable)
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=comparable, sip=True)
     basis = _opinion_basis(analysis, kind)
     if len(path) == 1:
         basis[path[0]] = value
     elif len(path) == 2:
         basis[path[0]][path[1]] = value
     decision.update(action=action, action_basis=basis)
-    assert main(["proposal-digest", analysis, _write(tmp_path / "decision.json", decision)]) == 2
+    proof = _price_flags(tmp_path) if comparable else []
+    assert (
+        main(["proposal-digest", analysis, _write(tmp_path / "decision.json", decision), *proof])
+        == 2
+    )
     captured = capsys.readouterr()
     assert captured.err == "FAIL US proposal draft\n"
     assert captured.out == ""
 
 
+@pytest.mark.parametrize(
+    ("action", "kind"),
+    [
+        ("buy", "price_conditional_entry"),
+        ("hold", "sufficient_remaining_reward"),
+        ("sell", "insufficient_remaining_reward"),
+    ],
+)
+def test_price_dependent_opinions_require_fixed_sip_not_an_authored_official_looking_price(
+    tmp_path, capsys, action, kind
+):
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True)
+    decision.update(action=action, action_basis=_opinion_basis(analysis, kind))
+    reviewed = ReviewedReport.model_validate_json(Path(analysis).read_bytes())
+    draft = USProposalDraft.model_validate(decision)
+    assert reviewed.draft.comparison_price is not None
+    assert reviewed.draft.comparison_price.origin == "listing_exchange"
+    with pytest.raises(ValueError, match="verified raw SIP daily close"):
+        prepare_us_proposal(draft, reviewed)
+
+    # Even a separately signed, old-format price-based opinion cannot be admitted by save.
+    decision_path = _write(tmp_path / "decision.json", decision)
+    old_payload = {
+        "decision": draft.model_dump(mode="json"),
+        "analysis": reviewed.model_dump(mode="json"),
+    }
+    old_sha = sha256(canonical_json(old_payload).encode()).hexdigest()
+    review_path = _write(
+        tmp_path / "judgment-review.json",
+        {
+            "proposal_id": draft.proposal_id,
+            "draft_sha256": old_sha,
+            "reviewer_identity": "synthetic decision peer",
+            "reviewed_at": "2025-11-28T18:00:00Z",
+            "conclusion": "pass",
+            "notes": "Synthetic authored price without independently retained receipt.",
+        },
+    )
+    db = tmp_path / "app.sqlite"
+    initialize_database(db)
+    initial = db.read_bytes()
+    assert main(["proposal-digest", analysis, decision_path]) == 2
+    assert capsys.readouterr().err == "FAIL US proposal draft\n"
+    assert main(["proposal-save", analysis, decision_path, review_path, "--db", str(db)]) == 2
+    assert capsys.readouterr().err == "FAIL US proposal save\n"
+    assert db.read_bytes() == initial
+
+
 def test_hold_cannot_label_a_base_case_below_cash_as_sufficient(tmp_path, capsys):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True, base_terminal="118")
+    analysis, decision = _decision_inputs(
+        tmp_path, capsys, comparable=True, base_terminal="118", sip=True
+    )
     decision.update(
         action="hold", action_basis=_opinion_basis(analysis, "sufficient_remaining_reward")
     )
     draft = USProposalDraft.model_validate(decision)
     reviewed = ReviewedReport.model_validate_json(Path(analysis).read_bytes())
+    proof, _ = _daily_close_proof(reviewed.draft, tmp_path / "opinion-sip.json", bind_current=False)
     with pytest.raises(ValueError, match="sufficient remaining reward must exceed cash"):
-        prepare_us_proposal(draft, reviewed)
+        prepare_us_proposal(draft, reviewed, sip_proof=proof)
 
 
 @pytest.mark.parametrize("confirmed_at", ["2025-11-27T13:00:00-05:00", "2025-11-28T17:00:00Z"])
@@ -639,11 +731,12 @@ def test_position_confirmation_at_session_close_or_decision_is_admissible(
 
 
 def test_opinion_price_basis_and_verified_position_are_part_of_the_review(tmp_path, capsys):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True)
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True, sip=True)
+    proof = _price_flags(tmp_path)
     basis = _opinion_basis(analysis, "price_conditional_entry")
     decision.update(action="buy", action_basis=basis)
     decision_path = _write(tmp_path / "decision.json", decision)
-    review = _review_decision(analysis, decision_path, capsys)
+    review = _review_decision(analysis, decision_path, capsys, proof=proof)
     db = tmp_path / "app.sqlite"
     initialize_database(db)
     initial = db.read_bytes()
@@ -652,10 +745,13 @@ def test_opinion_price_basis_and_verified_position_are_part_of_the_review(tmp_pa
         {**basis, "position": {**basis["position"], "confirmed_at": "2025-11-28T16:30:00Z"}},
     ):
         _write(Path(decision_path), {**decision, "action_basis": amendment})
-        current_review = _review_decision(analysis, decision_path, capsys)
+        current_review = _review_decision(analysis, decision_path, capsys, proof=proof)
         assert current_review["draft_sha256"] != review["draft_sha256"]
         review_path = _write(tmp_path / "proposal-review.json", review)
-        assert main(["proposal-save", analysis, decision_path, review_path, "--db", str(db)]) == 2
+        assert (
+            main(["proposal-save", analysis, decision_path, review_path, "--db", str(db), *proof])
+            == 2
+        )
         assert capsys.readouterr().err == "FAIL US proposal save\n"
         assert db.read_bytes() == initial
 
@@ -799,16 +895,23 @@ def test_app_read_detects_an_invalid_nested_review_even_with_matching_outer_dige
 def test_action_horizon_uses_recorded_et_dates_instead_of_the_read_clock(
     tmp_path, capsys, action, kind
 ):
-    report, decision = _decision_inputs(tmp_path, capsys, comparable=True, horizon="2025-12-01")
+    report, decision = _decision_inputs(
+        tmp_path, capsys, comparable=True, horizon="2025-12-01", sip=kind is not None
+    )
     if kind is not None:
         decision.update(action=action, action_basis=_opinion_basis(report, kind))
     analysis = ReviewedReport.model_validate_json(Path(report).read_bytes())
     draft = USProposalDraft.model_validate(decision)
+    proof = None
+    if kind is not None:
+        proof, _ = _daily_close_proof(
+            analysis.draft, tmp_path / "opinion-sip.json", bind_current=False
+        )
 
     def review_for(draft):
         return USProposalReview(
             proposal_id=draft.proposal_id,
-            draft_sha256=prepare_us_proposal(draft, analysis),
+            draft_sha256=prepare_us_proposal(draft, analysis, sip_proof=proof),
             reviewer_identity="synthetic peer",
             reviewed_at=datetime.fromisoformat("2025-11-28T18:00:00Z"),
             conclusion="pass",
@@ -821,12 +924,14 @@ def test_action_horizon_uses_recorded_et_dates_instead_of_the_read_clock(
     initial = db.read_bytes()
     horizon_start_et = datetime.fromisoformat("2025-12-01T05:00:00Z")
     with pytest.raises(ValueError, match="comparison horizon"):
-        save_us_proposal(db, draft, analysis, review, published_at=horizon_start_et)
+        save_us_proposal(
+            db, draft, analysis, review, published_at=horizon_start_et, sip_proof=proof
+        )
     assert db.read_bytes() == initial
 
     # It is Dec 1 UTC, but still Nov 30 ET. Reading it now never uses the current clock.
     before_et = horizon_start_et - timedelta(microseconds=1)
-    save_us_proposal(db, draft, analysis, review, published_at=before_et)
+    save_us_proposal(db, draft, analysis, review, published_at=before_et, sip_proof=proof)
     assert main(["proposal-show", "--db", str(db), "--proposal-id", draft.proposal_id]) == 0
     assert json.loads(capsys.readouterr().out)["review"]["draft_sha256"] == review.draft_sha256
 
@@ -838,13 +943,15 @@ def test_action_horizon_uses_recorded_et_dates_instead_of_the_read_clock(
             "proposal_id": "us-proposal-synthetic-deferred",
         }
     )
-    save_us_proposal(db, defer, analysis, review_for(defer), published_at=horizon_start_et)
+    save_us_proposal(
+        db, defer, analysis, review_for(defer), published_at=horizon_start_et, sip_proof=proof
+    )
     assert main(["proposal-show", "--db", str(db)]) == 0
     assert json.loads(capsys.readouterr().out)["decision"]["action"] == "defer"
 
     too_late = USProposalDraft.model_validate({**decision, "prepared_at": horizon_start_et})
     with pytest.raises(ValueError, match="comparison horizon"):
-        prepare_us_proposal(too_late, analysis)
+        prepare_us_proposal(too_late, analysis, sip_proof=proof)
 
 
 def test_saved_no_action_is_unreadable_if_its_recorded_publication_never_had_a_future_horizon(

@@ -784,6 +784,12 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
     report = analysis.draft
     if draft.comparison_required and report.comparison is None:
         raise ValueError(f"{draft.action} requires a comparison with observed price evidence")
+    if (
+        draft.action in {"buy", "hold", "sell"}
+        and draft.comparison_required
+        and report.daily_close is None
+    ):
+        raise ValueError(f"{draft.action} requires the verified raw SIP daily close")
     basis = draft.action_basis
     if draft.action in {"no_action", "defer"}:
         if basis is not None:

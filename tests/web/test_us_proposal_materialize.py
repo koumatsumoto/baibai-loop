@@ -13,6 +13,7 @@ import pytest
 from tests.helpers.outcome_publication import _publication
 from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
 from tests.helpers.screening_sqlite import seed_daily_bars
+from tests.helpers.us_research_admission import write_sip_daily_price
 
 from baibai_engine.data_collection.providers.alpaca_auctions import (
     NasdaqOfficialCloseQuery,
@@ -31,6 +32,7 @@ from baibai_engine.investment_judgment.us_proposal import (
     draft_digest,
     published_us_proposal_ids,
     reviewed_report,
+    sip_daily_close_fields,
     sip_official_close_fields,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
@@ -113,6 +115,24 @@ def _save_us(
         "eligible_distributions_usd_per_share": "1.0E-13" if precise else "1.25",
         "assumptions": ["synthetic comparison; not a Web input"],
     }
+    daily_proof = None
+    daily_close = None
+    if basis_kind is not None and comparable:
+        session = date(2026, 6, 2)
+        daily_proof = write_sip_daily_price(
+            app.parent / "synthetic-opinion-sip.json",
+            ticker="GOOGL",
+            session_et=session,
+            received_at=PRICE_CLOCK,
+            price="100.50",
+        )
+        daily_close = sip_daily_close_fields(
+            daily_proof,
+            ticker="GOOGL",
+            session_et=session,
+            session_close_at=datetime.fromisoformat("2026-06-02T16:00:00-04:00"),
+            cutoff_at=datetime.fromisoformat("2026-06-03T15:00:00Z"),
+        )
     draft = ReportDraft.model_validate(
         {
             "kind": "us_stock_analytical_report",
@@ -146,7 +166,8 @@ def _save_us(
                 "high_usd": "130.12",
                 "last_usd": "118.40",
             },
-            "official_close": official_close if comparable else None,
+            "official_close": official_close if comparable and daily_close is None else None,
+            "daily_close": daily_close,
             "financial_evidence": [
                 {
                     "source_url": "https://www.sec.gov/synthetic-filing",
@@ -182,7 +203,7 @@ def _save_us(
             "notes": "synthetic analysis notes, not a Web input",
         }
     )
-    analysis = reviewed_report(draft, report_review, sip_proof=sip_proof)
+    analysis = reviewed_report(draft, report_review, sip_proof=daily_proof or sip_proof)
     action_basis = None
     if basis_kind is not None:
         assert draft.listing_basis is not None
@@ -416,6 +437,9 @@ def test_action_modes_keep_exact_signoff_without_exporting_private_basis(
     assert view["draft_sha256"] == current.review.draft_sha256
     assert view["reason"] == current.decision.reason
     assert (view["comparison"] is not None) == comparable
+    assert (view["comparison_price"] or {}).get("origin") == (
+        "alpaca_sip_daily_close" if comparable else None
+    )
     assert view["action_basis"] == {
         "kind": kind,
         **(

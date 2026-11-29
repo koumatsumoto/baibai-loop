@@ -67,6 +67,7 @@ it('links each action mode to its own signed report without treating saved price
   const buy: USProposalView = {
     ...current,
     action: 'buy',
+    comparison_price: { ...current.comparison_price!, origin: 'alpaca_sip_daily_close' },
     action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: false },
     reason: '合成の購入条件。',
   }
