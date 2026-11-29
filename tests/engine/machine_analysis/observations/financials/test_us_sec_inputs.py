@@ -247,6 +247,33 @@ def test_only_an_unambiguous_exact_venue_and_symbol_can_propose_a_cik():
 
 
 @pytest.mark.parametrize(
+    ("directory_venue", "reported_venue", "reason"),
+    [
+        ("TXSE", "TXSE", None),
+        ("NYSE", "NYSE", "issuer_not_listed"),
+        ("NYSE Texas", "NYSE Texas", "issuer_not_listed"),
+        ("TXSE", "NYSE Texas", "exchange_not_reported"),
+    ],
+)
+def test_txse_requires_its_exact_sec_directory_and_submissions_venue(
+    directory_venue, reported_venue, reason
+):
+    result = _bind(
+        master=_master(listings=(("TXSE", "SYNTH", "txse-asset"),)),
+        directory=_directory([[int(_CIK), "Synthetic Inc.", "SYNTH", directory_venue]]),
+        submissions={_CIK: _submissions("SYNTH", venue=reported_venue)},
+    )
+    if reason is None:
+        assert result.by_instrument["txse-asset"].listing_key == ("TXSE", "SYNTH")
+        assert result.by_issuer[_CIK].symbols == ("SYNTH",)
+        assert not result.unbound
+    else:
+        assert result.unbound == {"txse-asset": reason}
+        assert not result.by_instrument
+        assert not result.by_issuer
+
+
+@pytest.mark.parametrize(
     ("options", "reason"),
     [
         (lambda: {"directory": None}, "directory_missing"),
