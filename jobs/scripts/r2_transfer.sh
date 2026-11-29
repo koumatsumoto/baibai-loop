@@ -227,7 +227,7 @@ pull_indicators() {
 
 push_key_if_version() {
   local key="$1" expected_version="$2" proposal_id="${3:-}" check_only="${4:-false}" current_version
-  local body started snapshot_seconds uploaded_version
+  local body started snapshot_seconds uploaded_version put_status
   current_version="$(remote_version "${key}")"
   if [[ "${current_version}" != "${expected_version}" ]]; then
     printf 'refusing store push: %s changed on R2 during the merge. ' "${key}" >&2
@@ -249,22 +249,28 @@ push_key_if_version() {
   fi
   started="${SECONDS}"
   if [[ "${key}" == "indicators.sqlite" ]]; then verify_publication_lease; fi
-  # The precheck avoids a snapshot after an already visible race. Only this PUT's
-  # If-Match closes the race through the snapshot and upload.
-  uploaded_version="$(aws s3api put-object \
+  # If-Match closes the race through the snapshot and upload. Do not let the AWS
+  # CLI retry this write if the first PUT completed but its response was lost.
+  uploaded_version="$(AWS_MAX_ATTEMPTS=1 aws s3api put-object \
     --bucket "${stores_bucket}" \
     --key "${key}" \
     --body "${body}" \
     --if-match "${expected_version}" \
     --endpoint-url "${endpoint}" \
-    --query ETag --output text)"
+    --query ETag --output text)" || {
+    put_status=$?
+    printf 'store PUT not confirmed: %s; verify current R2 before retrying\n' "${key}" >&2
+    return "${put_status}"
+  }
   if [[ "${key}" == "baibai.sqlite" ]]; then
     # A later HEAD could observe a different writer and authorize a stale copy.
     clear_pulled_versions "${key}"
-    if ! etag_body "${uploaded_version}" >/dev/null 2>&1; then
-      printf 'application uploaded but no usable ETag returned; check the remote App before retrying\n' >&2
-      return 1
-    fi
+  fi
+  if ! etag_body "${uploaded_version}" >/dev/null 2>&1; then
+    printf 'store PUT returned no usable ETag: %s; verify current R2 before retrying\n' "${key}" >&2
+    return 1
+  fi
+  if [[ "${key}" == "baibai.sqlite" ]]; then
     record_pulled_version "${key}" "${uploaded_version}"
   fi
   printf 'store push: key=%s bytes=%s snapshot=%ss upload=%ss\n' \

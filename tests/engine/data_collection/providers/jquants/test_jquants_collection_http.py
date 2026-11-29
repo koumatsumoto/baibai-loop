@@ -151,6 +151,8 @@ def test_two_pages_preserve_base_params_and_receipt_query():
     ("body", "message"),
     [
         (b"{", "not JSON"),
+        (b'{"data":[{}],"data":[]}', "not JSON"),
+        (b'{"data":[{"C":1,"C":2}]}', "not JSON"),
         (b'{"data":[{"value":NaN}]}', "not JSON"),
         (b'{"data":[{"value":Infinity}]}', "not JSON"),
         (b'{"data":[{"value":-Infinity}]}', "not JSON"),

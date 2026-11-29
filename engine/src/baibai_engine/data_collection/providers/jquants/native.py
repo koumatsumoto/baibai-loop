@@ -10,6 +10,7 @@ from baibai_engine.data_collection.transport.context import (
     ProviderFetchStoppedError,
     ProviderRateLimitError,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 
 def read_native_pages(
@@ -28,7 +29,7 @@ def read_native_pages(
     try:
         while True:
             with closing(client._get(url, params=params)) as response:
-                payload = response.json()
+                payload = response.json(object_pairs_hook=unique_json_object)
             if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
                 raise ProviderFetchStoppedError(f"{provider} page must contain a data list")
             records = payload["data"]

@@ -11,7 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from botocore.awsrequest import AWSResponse
 from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.httpsession import URLLib3Session
 
 import baibai_jobs.publication.lease as lease
 from baibai_engine.storage.objects.r2 import (
@@ -1020,6 +1022,69 @@ def test_cli_lease_uses_the_put_ack_or_checked_readback(monkeypatch, tmp_path, c
     else:
         assert not path.exists()
     assert calls == expected
+
+
+def test_r2_acquire_and_release_reconcile_lost_response_without_resending(monkeypatch):
+    old = lease.PublicationLease(
+        "released", "local:" + "a" * 32, "operator", NOW, NOW + lease.LEASE_TTL
+    )
+    payload = lease._encode(old)
+    etag = "previous"
+    attempts = []
+
+    class Raw(BytesIO):
+        def stream(self, *_args, **_kwargs):
+            yield self.read()
+
+    def send(_session, request):
+        nonlocal payload, etag
+        attempts.append(request.method)
+        if request.method == "GET":
+            return AWSResponse(
+                request.url,
+                200,
+                {
+                    "Content-Type": "application/json",
+                    "Content-Length": str(len(payload)),
+                    "ETag": f'"{etag}"',
+                    "x-amz-meta-sha256": hashlib.sha256(payload).hexdigest(),
+                },
+                Raw(payload),
+            )
+        assert request.method == "PUT"
+        if request.headers["If-Match"] != f'"{etag}"'.encode():
+            # The SDK retry still carries the first precondition after the first
+            # conditional write was applied but the caller missed the response.
+            body = b"<Error><Code>PreconditionFailed</Code></Error>"
+            return AWSResponse(
+                request.url,
+                412,
+                {"Content-Type": "application/xml", "Content-Length": str(len(body))},
+                Raw(body),
+            )
+        payload = request.body.read()
+        etag = lease._decode(payload).state
+        raise ReadTimeoutError(endpoint_url=request.url)
+
+    monkeypatch.setattr(URLLib3Session, "send", send)
+    store = Boto3R2Store(
+        bucket="test",
+        env={
+            "R2_ACCOUNT_ID": "a" * 32,
+            "R2_ACCESS_KEY_ID": "fixture",
+            "R2_SECRET_ACCESS_KEY": "fixture",
+        },
+        verify_put_with_head=False,
+    )
+    try:
+        handle, expired = lease.acquire(store, "operator", now=NOW, require_v2=True)
+        assert (handle.etag, expired) == ("held", False)
+        assert lease._decode(payload).owner == handle.owner
+        lease.release(store, handle)
+        assert lease._decode(payload).state == "released"
+    finally:
+        store.close()
+    assert attempts == ["GET", "PUT", "GET", "PUT", "GET"]
 
 
 def test_local_env_loads_from_module_location_without_overriding_process_env(

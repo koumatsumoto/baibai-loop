@@ -18,6 +18,7 @@ from baibai_engine.data_collection.transport.context import (
     IndicatorsProviderError,
     fetch_text,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 # Time codes are the year, the period kind, and the first and last month of the
 # period. "00" is the monthly kind; a year total is either the calendar-year kind
@@ -105,8 +106,8 @@ def parse_estat_json(
     series: SourceDefinition, text: str, *, start: date, end: date
 ) -> NativeRecords:
     try:
-        payload: object = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload: object = json.loads(text, object_pairs_hook=unique_json_object)
+    except ValueError as exc:
         raise IndicatorsProviderError(f"e-Stat response is not valid JSON: {exc}") from exc
     _, narrowing = _split_stats_data_id(series.provider_series_id)
     expectations = _narrowing_row_expectations(narrowing)

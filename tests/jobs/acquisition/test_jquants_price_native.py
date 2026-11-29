@@ -106,6 +106,51 @@ def test_price_partial_or_no_page_failure_is_durable_and_recoverable(tmp_path, n
     assert fresh.fixed().value()["scopes"][DAY.isoformat()]["failure"] is None
 
 
+def test_ambiguous_price_wire_retains_evidence_without_replacing_confirmed_day(tmp_path):
+    store = MemoryR2Store()
+    owner = PriceL1(store, tmp_path / "normal")
+    owner.initialize()
+    assert (
+        acquire_price_native(
+            owner, start=DAY, end=DAY, revision_overlap_days=0, client=Client(), clock=lambda: AT
+        )["changed"]
+        == 1
+    )
+    previous_scope = owner.fixed().value()["scopes"][DAY.isoformat()]
+    received_at = AT + timedelta(seconds=3)
+    native_price = {"Code": "13010", "Date": DAY.isoformat(), "C": 190}
+    raw_body = body([native_price])[:-1] + b', "data": []}'
+    session = Session(raw_body)
+    suspect = PriceL1(store, tmp_path / "suspect")
+    report = acquire_price_native(
+        suspect,
+        start=DAY,
+        end=DAY,
+        revision_overlap_days=0,
+        client=JQuantsHTTP("synthetic", session=session, clock=lambda: received_at),
+        clock=lambda: AT + timedelta(seconds=1),
+    )
+    assert report["failed"] == 1
+    assert report["changed"] == 0
+    assert len(session.calls) == 1
+    fixed = suspect.fixed()
+    head = fixed.value()
+    scope = head["scopes"][DAY.isoformat()]
+    assert scope["adopted"] == previous_scope["adopted"]
+    assert scope["confirmed_at"] == previous_scope["confirmed_at"]
+    assert scope["last_attempt_at"] == received_at.isoformat()
+    pack = head["receipts"][scope["failure"]]["pack"]
+    [stored] = json.loads(gzip.decompress(store.values[PREFIX + f"packs/{pack}.json.gz"].body))
+    retained_attempt = PriceAttempt.from_value(stored)
+    assert len(retained_attempt.pages) == 1
+    assert retained_attempt.pages[0].body == raw_body
+    assert retained_attempt.pages[0].received_at == received_at
+    projected = rebuild_price_days(tuple(fixed.requests(store, days=[DAY])), days=[DAY])[DAY]
+    assert projected.request_id == previous_scope["adopted"]
+    assert projected.incomplete_requests == 1
+    assert projected.rows[0][5] == 100
+
+
 @pytest.mark.parametrize(
     ("other_code", "time_suffix"), [("13010", ""), ("13011", ""), ("13010", "T00:00:00")]
 )

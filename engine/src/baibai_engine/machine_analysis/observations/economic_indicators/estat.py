@@ -17,6 +17,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.observation
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
     reading_observation,
+    single_observation_value,
 )
 
 _NULL_MARKERS = frozenset({"", "-", "***", "X", "…", "..."})
@@ -54,12 +55,10 @@ def estat_values(records: NativeRecords, *, final_only: bool = False) -> dict[da
     for observed_at, rows in sorted(records.items()):
         selected_rows = [row for row in rows if not final_only or row.get("@isProvisional") == "0"]
         units.update(str(row.get("@unit")) for row in selected_rows)
-        values = {_value(row.get("$")) for row in selected_rows}
-        if not values or None in values:
-            continue
-        if len(values) != 1:
-            raise ValueError("conflicting e-Stat monthly values")
-        value = values.pop()
+        value = single_observation_value(
+            {_value(row.get("$")) for row in selected_rows},
+            conflict="conflicting e-Stat monthly values",
+        )
         if value is not None:
             observations[observed_at] = value
     if len(units) > 1:

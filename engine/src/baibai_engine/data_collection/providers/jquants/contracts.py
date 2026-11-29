@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, Literal, cast
 
+from baibai_engine.primitives.json import unique_json_object
+
 JQuantsSource = Literal[
     "master",
     "daily_bars",
@@ -79,7 +81,12 @@ def _require_unicode_scalars(value: object) -> None:
 def page_envelope(page: JQuantsPage) -> dict[str, Any]:
     """Decode and validate native rows while preserving pagination metadata."""
     try:
-        payload = json.loads(page.body, parse_float=_finite_float, parse_constant=_finite_float)
+        payload = json.loads(
+            page.body,
+            object_pairs_hook=unique_json_object,
+            parse_float=_finite_float,
+            parse_constant=_finite_float,
+        )
         # UTF-8 surrogates require either a JSON escape or a raw 0xED lead byte
         # (json.loads accepts surrogatepass). UTF-16/32 JSON syntax contains NUL.
         if b"\\u" in page.body or b"\xed" in page.body or b"\0" in page.body:

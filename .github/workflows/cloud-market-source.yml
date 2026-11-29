@@ -31,7 +31,11 @@ jobs:
       queue: max
       cancel-in-progress: false
     outputs:
-      handoff: ${{ steps.stage.outputs.handoff || steps.acquire.outputs.native_l1 }}
+      handoff: ${{ steps.stage.outputs.handoff }}
+      stage_result: >-
+        ${{ steps.stage.outcome == 'success' && steps.stage.outputs.handoff == '' && 'unknown'
+        || steps.stage.outcome }}
+      native_l1: ${{ steps.acquire.outputs.native_l1 }}
     steps:
       - name: Reject unsupported source before acquisition
         env:
@@ -75,7 +79,7 @@ jobs:
           STAGE_ID: ${{ inputs.source }}-${{ inputs.asof }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: uv run python -m baibai_jobs.integration.source_handoff stage --source "$SOURCE" --stage-id "$STAGE_ID" --directory "$RUNNER_TEMP/source-handoff"
       - name: Market source result for ${{ inputs.asof }}
-        if: ${{ always() && steps.stage.outcome == 'success' }}
+        if: ${{ always() && steps.stage.outcome == 'success' && steps.stage.outputs.handoff != '' }}
         run: echo 'Market source private receipts saved; common integration is separate'
 
   notify:
@@ -83,7 +87,7 @@ jobs:
     # Healthy scheduled receipts already have acquisition logs; manual runs keep their summary.
     if: >-
       ${{ always() && (github.event_name != 'schedule' || needs.acquire.result != 'success'
-      || needs.acquire.outputs.handoff == '') }}
+      || (needs.acquire.outputs.handoff == '' && needs.acquire.outputs.native_l1 != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -96,5 +100,7 @@ jobs:
           SOURCE_GROUP: ${{ inputs.source }}
           ASOF: ${{ inputs.asof }}
           ACQUIRE_RESULT: ${{ needs.acquire.result }}
-          STAGE_RESULT: ${{ needs.acquire.outputs.handoff != '' && 'success' || 'failure' }}
+          STAGE_RESULT: >-
+            ${{ needs.acquire.outputs.native_l1 == 'true' && needs.acquire.outputs.stage_result == 'skipped' && 'native'
+            || needs.acquire.outputs.stage_result || 'unknown' }}
         run: python3 -m baibai_jobs.observability.source_discord

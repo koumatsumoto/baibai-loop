@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
+from contextlib import closing
+from datetime import UTC, date, datetime
 from typing import cast
 from unittest import TestCase
 
+import pytest
 from tests.helpers.provider_fixtures import (
     _DASHBOARD_SELECTORS,
     _dashboard_payload,
@@ -20,7 +22,16 @@ from tests.helpers.provider_fixtures import (
 from baibai_engine.data_collection.catalog import require_source
 from baibai_engine.data_collection.providers.estat.api import parse_estat_json
 from baibai_engine.data_collection.providers.estat.dashboard import parse_dashboard_json
+from baibai_engine.data_collection.receipts.native_sources.records import (
+    read_snapshots,
+    store_snapshot,
+)
+from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.data_collection.transport.context import IndicatorsProviderError
+from baibai_engine.machine_analysis.generation.runners.market_reading import (
+    READING_RULES_PATH,
+    read_store_snapshot,
+)
 from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
     load_definitions,
 )
@@ -317,3 +328,105 @@ class ReadingTests(TestCase):
             _parse_dashboard([_dashboard_row("20260500", "2.4"), _dashboard_row("20260500", "-")]),
             [],
         )
+
+
+@pytest.mark.parametrize("series_id", ["jp.cpi.headline", "jp.unemployment"])
+@pytest.mark.parametrize(
+    ("second", "missing", "reverse"),
+    [
+        (True, False, False),
+        (True, True, False),
+        (True, True, True),
+        (False, True, False),
+        (False, False, False),
+    ],
+    ids=[
+        "conflict",
+        "conflict-with-missing",
+        "conflict-reversed",
+        "only-explicit-missing",
+        "equal-cells",
+    ],
+)
+def test_conflicting_estat_month_isolated_at_reading_boundary(
+    tmp_path, series_id, second, missing, reverse
+):
+    prior, current = date(2026, 5, 1), date(2026, 6, 1)
+    series = load_definitions().by_id()[series_id]
+    source = require_source(series.source_id)
+    dashboard = series.provider == "estat_dashboard"
+    previous, normal, different = ("2.3", "2.4", "2.6") if dashboard else ("101", "102", "103")
+    cells = [normal, different if second else normal]
+    if missing:
+        cells.append("-")
+    if reverse:
+        cells.reverse()
+    if dashboard:
+        initial = _dashboard_row("20260500", previous)
+        newest = [_dashboard_row("20260600", value) for value in cells]
+        preliminary = _dashboard_row("20260600", different)
+        preliminary["VALUE"]["@isProvisional"] = "1"
+        records = parse_dashboard_json(
+            _dashboard_payload([initial, *newest, preliminary]),
+            start=prior,
+            end=current,
+            selectors=_DASHBOARD_SELECTORS,
+        )
+    else:
+        binding = {"@tab": "1", "@cat01": "0001", "@area": "00000", "@unit": "指数"}
+        records = parse_estat_json(
+            source,
+            _estat_payload(
+                [
+                    {**binding, "@time": "2026000505", "$": previous},
+                    *({**binding, "@time": "2026000606", "$": value} for value in cells),
+                ]
+            ),
+            start=prior,
+            end=current,
+        )
+
+    received = datetime(2026, 7, 1, tzinfo=UTC)
+    with closing(initialize_database(tmp_path / "indicators.sqlite")) as connection, connection:
+        for day, values in records.items():
+            store_snapshot(
+                connection,
+                source_id=source.source_id,
+                observed_at=day,
+                fetched_at=received,
+                records=values,
+            )
+        store_snapshot(
+            connection,
+            source_id="jquants-indices-topix",
+            observed_at=current,
+            fetched_at=received,
+            records=[{"Date": current.isoformat(), "C": 3000}],
+        )
+        snapshot = read_store_snapshot(connection, asof=current, rules_path=READING_RULES_PATH)
+        retained = next(read_snapshots(connection, current, current, source_id=source.source_id))
+        assert retained.records == tuple(records[current])
+    readings = {row.series_id: row for row in snapshot.series}
+    reading = readings[series_id]
+    if second:
+        assert (reading.latest_value, reading.observed_at, reading.flags) == (
+            None,
+            None,
+            ("source_unreadable",),
+        )
+    elif missing:
+        assert (reading.latest_value, reading.observed_at, reading.flags) == (
+            float(previous),
+            prior,
+            (),
+        )
+    else:
+        assert (reading.latest_value, reading.observed_at, reading.flags) == (
+            float(normal),
+            current,
+            (),
+        )
+    assert (readings["jp.topix"].latest_value, readings["jp.topix"].observed_at) == (
+        3000.0,
+        current,
+    )

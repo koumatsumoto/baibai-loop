@@ -228,7 +228,8 @@ def test_models_policy_and_lake_share_the_same_fixed_inputs_without_web(integrat
         not {"screening_status", "market_updated", "delta_measured", "entered", "exited"}
         & result.keys()
     )
-    assert result["candidate_count"] == 2
+    assert "candidate_count" not in result
+    assert result["screening_summary"]["planned_stocks"] == 2
     assert result["company_count"] == 2
     assert result["model_count"] == 2
     assert render_generation(result) == [

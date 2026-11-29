@@ -47,6 +47,9 @@ jobs:
       cancel-in-progress: false
     outputs:
       handoff: ${{ steps.stage.outputs.handoff }}
+      stage_result: >-
+        ${{ steps.stage.outcome == 'success' && steps.stage.outputs.handoff == '' && 'unknown'
+        || steps.stage.outcome }}
       expected_unavailable: ${{ steps.acquire.outputs.expected_unavailable }}
     steps:
       - name: Reserve time for private receipt export and staging
@@ -105,7 +108,7 @@ jobs:
             uv run python -m baibai_jobs.integration.economic_handoff stage --stage-id "$STAGE_ID" --directory "$RUNNER_TEMP/economic-handoff"
           fi
       - name: Economic result for ${{ inputs.asof }}
-        if: ${{ always() && steps.stage.outcome == 'success' }}
+        if: ${{ always() && steps.stage.outcome == 'success' && steps.stage.outputs.handoff != '' }}
         run: echo 'Economic private receipts saved; canonical and serving integration are separate'
 
   notify:
@@ -134,5 +137,5 @@ jobs:
           ASOF: ${{ inputs.asof }}
           ACQUIRE_RESULT: ${{ needs.acquire.result }}
           EXPECTED_UNAVAILABLE: ${{ needs.acquire.outputs.expected_unavailable }}
-          STAGE_RESULT: ${{ needs.acquire.outputs.handoff != '' && 'success' || 'failure' }}
+          STAGE_RESULT: ${{ needs.acquire.outputs.stage_result || 'unknown' }}
         run: python3 -m baibai_jobs.observability.source_discord

@@ -70,7 +70,8 @@ def parse_umich_table(text: str, *, start: date, end: date) -> NativeRecords:
 
     A row whose month or year cannot be read is rejected rather than skipped: the
     table has one shape, so an unreadable row means the source changed and the
-    fetch must fail instead of quietly returning a shorter history.
+    fetch must fail instead of quietly returning a shorter history. A complete
+    table has dated rows even when none fall inside the requested range.
     """
 
     reader = csv.DictReader(io.StringIO(text), strict=True)
@@ -81,12 +82,16 @@ def parse_umich_table(text: str, *, start: date, end: date) -> NativeRecords:
     if len(columns) != len(set(columns)):
         raise IndicatorsProviderError("UMich table has duplicate columns")
     records: dict[date, list[dict[str, object]]] = defaultdict(list)
+    has_dated_row = False
     for row in reader:
         if None in row:
             raise IndicatorsProviderError("UMich table row has more fields than its header")
         observed_at = _observed_at(row)
+        has_dated_row = True
         if start <= observed_at <= end:
             records[observed_at].append(dict(row))
+    if not has_dated_row:
+        raise IndicatorsProviderError("UMich full table has no dated observations")
     return dict(records)
 
 

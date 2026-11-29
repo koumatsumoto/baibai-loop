@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 
 import pytest
@@ -15,6 +17,7 @@ from tests.tools.test_us_research_report import _draft, _write
 from baibai_engine.data_collection.providers.alpaca import DailyBarsQuery
 from baibai_engine.storage.paths import APPLICATION_DB_PATH
 from baibai_engine.storage.sqlite.application.write import initialize_database
+from baibai_web.contracts_export import build_schema
 from baibai_web.materialize import export_read_models
 
 DAY = "2025-11-28"  # 13:00 ET early close in the synthetic report's market calendar.
@@ -22,7 +25,7 @@ PREVIOUS = "2025-11-26"
 RECEIVED = "2025-11-28T18:34:00Z"  # Same ET date, not an overnight IEX receipt.
 
 
-def _input(tmp_path, ticker, *, fault=None):
+def _input(tmp_path, ticker, *, fault=None, price="120.0100"):
     raw = _draft(ticker=ticker)
     observed_symbol = "GOOG" if fault == "wrong-class" else ticker
     observation_day = PREVIOUS if fault == "wrong-day" else DAY
@@ -42,9 +45,10 @@ def _input(tmp_path, ticker, *, fault=None):
         feed="iex" if fault == "iex" else "sip",
     )
     cursor = '"next"' if fault == "missing-page" else "null"
+    low = min(Decimal("110"), Decimal(price))
     body = (
         f'{{"bars":{{"{observed_symbol}":[{{"t":"{observation_day}T05:00:00Z",'
-        '"o":115,"h":127,"l":110,"c":120.0100,"v":120002}]},"next_page_token":'
+        f'"o":115,"h":127,"l":{low},"c":{price},"v":120002}}]}},"next_page_token":'
         f"{cursor}" + "}"
     ).encode()
     if fault == "zero-volume":
@@ -94,7 +98,7 @@ def _input(tmp_path, ticker, *, fault=None):
             "basis": "vendor_daily_aggregate_unadjusted",
             "symbol": ticker,
             "session_et": DAY,
-            "price_usd": "120.0200" if fault == "price" else "120.0100",
+            "price_usd": "120.0200" if fault == "price" else price,
             "observed_at": RECEIVED,
             "native_response_sha256": digest,
             "source_json_pointer": f"/bars/{ticker}/0",
@@ -104,9 +108,20 @@ def _input(tmp_path, ticker, *, fault=None):
     return raw, manifest, body_path
 
 
-@pytest.mark.parametrize("ticker", ["GOOGL", "BRK.B"])
-def test_daily_close_binds_the_full_authoring_and_web_readback(ticker, tmp_path, capsys):
-    raw, manifest, body_path = _input(tmp_path, ticker)
+@pytest.mark.parametrize(
+    ("ticker", "native_price", "served_price"),
+    [
+        ("GOOGL", "120.0100", "120.0100"),
+        ("BRK.B", "120.0100", "120.0100"),
+        ("GOOGL", "1.2E+2", "120"),
+        ("GOOGL", "1E-12", "0.000000000001"),
+    ],
+)
+def test_daily_close_binds_the_full_authoring_and_web_readback(
+    ticker, native_price, served_price, tmp_path, capsys
+):
+    raw, manifest, body_path = _input(tmp_path, ticker, price=native_price)
+    cash_difference = Decimal("137") - Decimal(native_price)
     proof = ["--daily-close-proof", manifest]
     source = _write(tmp_path / "draft.json", raw)
     assert main(["draft-digest", source]) == 2
@@ -130,9 +145,9 @@ def test_daily_close_binds_the_full_authoring_and_web_readback(ticker, tmp_path,
     assert main([*save, *proof]) == 0
     assert main(["render", str(saved)]) == 0
     rendered = capsys.readouterr().out
-    assert "Alpaca SIPの無調整日足終値: USD 120.0100" in rendered
+    assert f"Alpaca SIPの無調整日足終値: USD {native_price}" in rendered
     assert "取引所の公式終値・約定値ではありません。" in rendered
-    assert "現金との差 USD +16.9900" in rendered
+    assert f"現金との差 USD +{cash_difference}" in rendered
     assert "IEX観測帯: 未確認。" not in rendered
     decision = _write(
         tmp_path / "decision.json",
@@ -182,10 +197,12 @@ def test_daily_close_binds_the_full_authoring_and_web_readback(ticker, tmp_path,
     view = json.loads((tmp_path / "serving/views/latest-us-proposal.json").read_bytes())["proposal"]
     assert view["comparison_price"] == {
         "origin": "alpaca_sip_daily_close",
-        "price_usd": "120.0100",
+        "price_usd": served_price,
         "observed_at": RECEIVED,
     }
-    assert view["comparison"]["base"]["difference_from_cash_usd_per_share"] == "16.9900"
+    schema = build_schema()["$defs"]["USProposalComparisonPriceView"]["properties"]
+    assert re.fullmatch(schema["price_usd"]["pattern"], served_price)
+    assert view["comparison"]["base"]["difference_from_cash_usd_per_share"] == str(cash_difference)
     assert view["draft_sha256"] == binding["draft_sha256"]
     with closing(sqlite3.connect(db)) as connection:
         assert connection.execute("SELECT count(*) FROM ledger_event").fetchone() == (0,)
