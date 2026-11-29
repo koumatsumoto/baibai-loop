@@ -615,6 +615,7 @@ class USSecDailySource:
         *,
         transport: _WindowTransport,
         deadline: datetime,
+        include_cover: bool = True,
     ) -> SecFilingReceipts:
         query = SecFilingDocumentQuery(filing.issuer_cik, filing.accession)
         index = self._archive_original(
@@ -640,6 +641,8 @@ class USSecDailySource:
         if public is None or public.report_end != filing.report_end or self._clock() >= deadline:
             return SecFilingReceipts()
         index_ref = self._save_archive(store, index, prior.index)
+        if not include_cover:
+            return prior.model_copy(update={"index": index_ref})
         cover = self._archive_original(
             store,
             SecFilingDocumentQuery(filing.issuer_cik, filing.accession, filing.primary_document),
@@ -738,22 +741,27 @@ class USSecDailySource:
         bridge = _annual_bridge(
             (native[accession] for accession in accessions if accession in native), native
         )
+        fact_targets = dict(need_facts)
         if bridge is not None and bridge[0] in need_facts:
             _, annual = bridge
-            if annual.accession not in need_facts and (cik, annual.accession) not in outcomes:
-                staged = self._filing_originals(
-                    store,
-                    annual,
-                    origins.get(annual.accession, SecFilingReceipts()),
-                    transport=transport,
-                    deadline=deadline,
-                )
-                origins[annual.accession] = staged
-                if staged.index is not None and staged.cover is not None:
-                    need_facts[annual.accession] = annual
+            if annual.accession not in need_facts:
+                staged = origins.get(annual.accession, SecFilingReceipts())
+                if (cik, annual.accession) not in outcomes:
+                    # The bridge uses the older filing's fiscal periods, not its stock classes.
+                    staged = self._filing_originals(
+                        store,
+                        annual,
+                        staged,
+                        transport=transport,
+                        deadline=deadline,
+                        include_cover=False,
+                    )
+                    origins[annual.accession] = staged
+                if staged.index is not None:
+                    fact_targets[annual.accession] = annual
 
         facts_ref = previous.companyfacts
-        if need_facts:
+        if fact_targets:
             query = SecEdgarQuery("companyfacts", cik)
             facts = (
                 read_saved_sec_json(store, facts_ref, query)
@@ -761,17 +769,17 @@ class USSecDailySource:
                 else None
             )
             available = (
-                available_sec_companyfacts_accessions(facts, need_facts, cutoff=self._clock())
+                available_sec_companyfacts_accessions(facts, fact_targets, cutoff=self._clock())
                 if facts is not None
                 else frozenset()
             )
-            if len(available) != len(need_facts):
+            if len(available) != len(fact_targets):
                 fresh = self._fresh_json(query, transport=transport, deadline=deadline)
                 if fresh is not None and self._clock() < deadline:
                     facts_ref = _save_sec_json(store, fresh)
                     available = available_sec_companyfacts_accessions(
                         fresh,
-                        need_facts,
+                        fact_targets,
                         cutoff=self._clock(),
                     )
             for accession in need_facts:
@@ -790,8 +798,7 @@ class USSecDailySource:
                         update={"acquisition": "ready"}
                     )
                     status = "ready"
-                if accession in accessions:
-                    outcomes[cik, accession] = status
+                outcomes[cik, accession] = status
         return SecIssuerReceipts(
             submissions=submissions_ref,
             companyfacts=facts_ref,
