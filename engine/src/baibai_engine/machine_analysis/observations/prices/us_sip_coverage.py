@@ -113,6 +113,7 @@ def inspect_alpaca_sip_daily_batch(
 
     An incomplete or invalid receipt chain establishes neither presence nor absence.
     Its expected pairs stay unverified with a distinct failure, not confirmed missing.
+    A raw row with zero volume is not a usable daily price, even in a complete chain.
     """
     if capture is None:
         return AlpacaSIPDailyCoverage(batch, (), "not_attempted")
@@ -124,11 +125,12 @@ def inspect_alpaca_sip_daily_batch(
         observations = normalize_alpaca_daily_bars(capture)
     except (ValueError, ArithmeticError):
         return AlpacaSIPDailyCoverage(batch, (), "invalid_capture")
-    # Alpaca emits native daily bars only when every OHLCV field is nonzero.
-    if batch.query.adjustment == "raw" and any(row.volume == 0 for row in observations):
-        return AlpacaSIPDailyCoverage(batch, (), "invalid_capture")
     dates = set(batch.session_dates)
     if any(row.trade_date not in dates for row in observations):
         return AlpacaSIPDailyCoverage(batch, (), "unexpected_session")
+    if batch.query.adjustment == "raw":
+        # A well-formed zero-volume row leaves that symbol/date without a usable
+        # raw bar. Keep the complete receipt and any other valid daily prices.
+        observations = tuple(row for row in observations if row.volume > 0)
     ordered = tuple(sorted(observations, key=lambda row: (row.returned_symbol, row.trade_date)))
     return AlpacaSIPDailyCoverage(batch, ordered, None)
