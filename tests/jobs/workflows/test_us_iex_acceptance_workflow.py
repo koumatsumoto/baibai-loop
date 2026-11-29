@@ -1,5 +1,6 @@
 """Private annual collection stays separate from the non-retaining Alpaca probes and daily."""
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -169,24 +170,14 @@ def test_full_history_rejects_malformed_through_before_credentials(
     assert "unsafe" not in result.stdout
 
 
-@pytest.mark.parametrize("cli_exit", [0, 2])
-@pytest.mark.parametrize("through", ["", "2025-11-28"])
-def test_aggregate_stdout_and_exit_are_preserved_but_diagnostics_are_not(
-    history_mode, tmp_path, cli_exit, through
-):
-    mode, history = history_mode
+def _run_archive_step(history, tmp_path, child, through=""):
     executable = tmp_path / "uv"
-    executable.write_text(
-        "#!/bin/sh\n"
-        'printf "%s\\n" "$@" > "$ARGS_FILE"\n'
-        'printf "%s\\n" \'{"year":2025,"rows":42}\'\n'
-        'printf "%s\\n" "private provider body" >&2\n'
-        f"exit {cli_exit}\n"
-    )
+    executable.write_text("#!/bin/sh\n" + child)
     executable.chmod(0o700)
     args_file = tmp_path / "args"
     result = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", history["steps"][-1]["run"]],
+        ["bash", "-e", "-c", history["steps"][-1]["run"]],
+        cwd=ROOT,
         env={
             "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
             "ARGS_FILE": str(args_file),
@@ -197,9 +188,65 @@ def test_aggregate_stdout_and_exit_are_preserved_but_diagnostics_are_not(
         capture_output=True,
         text=True,
     )
-    assert result.returncode == cli_exit
-    assert result.stdout == '{"year":2025,"rows":42}\n'
-    assert not result.stderr
+    return result, args_file
+
+
+@pytest.mark.parametrize("cli_exit", [0, 1])
+@pytest.mark.parametrize("through", ["", "2025-11-28"])
+def test_public_archive_report_preserves_safe_progress_not_private_proof(
+    history_mode, tmp_path, cli_exit, through
+):
+    mode, history = history_mode
+    full = mode == "save-sip-history-full"
+    public = {"status": "saved", "year": 2025}
+    if full:
+        public.update(
+            pages_verified=2,
+            eligible_symbols=42,
+            source_requests=3,
+            unverified=17 if cli_exit else 0,
+            through=through or None,
+        )
+    else:
+        public["pages"] = 2
+    if cli_exit:
+        if full:
+            public.update(status="budget_exhausted", checkpoint_error_type="R2Error")
+        else:
+            public.update(status="capture_incomplete", reason="http_status", http_status=429)
+    private = {
+        **public,
+        "sha256": "synthetic-private-archive-digest",
+        "roster_sha256": "synthetic-private-roster-digest",
+        "manifest_bytes": 1040,
+        "bytes": 3000,
+        "key": "synthetic/private/archive",
+        "receipt": {"source": "synthetic-private-receipt"},
+        "error_type": "SyntheticPrivateError",
+        "exception": "synthetic private exception text",
+        "missing": {"private": "must-not-escape-with-a-known-key"},
+        "first_session": "synthetic private timestamp",
+    }
+    if full:
+        private["first_session"] = public["first_session"] = "2025-01-02"
+    elif not cli_exit:
+        private["coverage"] = {
+            "PRIVATE_TICKER_A": {"count": 12, "first": "2025-01-02"},
+            "PRIVATE_TICKER_B": {"count": 10, "last": "2025-11-28"},
+        }
+        public.update(symbols_observed=2, observations=22)
+    run, args_file = _run_archive_step(
+        history,
+        tmp_path,
+        'printf "%s\\n" "$@" > "$ARGS_FILE"\n'
+        f"printf '%s\\n' '{json.dumps(private)}'\n"
+        'printf "%s\\n" "synthetic exception diagnostics" >&2\n'
+        f"exit {cli_exit}\n",
+        through,
+    )
+    assert run.returncode == cli_exit
+    assert json.loads(run.stdout) == public
+    assert not run.stderr
     assert args_file.read_text().splitlines() == [
         "run",
         "--offline",
@@ -214,3 +261,24 @@ def test_aggregate_stdout_and_exit_are_preserved_but_diagnostics_are_not(
         "--year=2025",
         *(["--through", through] if mode == "save-sip-history-full" and through else []),
     ]
+
+
+@pytest.mark.parametrize(
+    ("child", "exit_code"),
+    [
+        ('printf "%s\\n" "synthetic private error" >&2; exit 2', 2),
+        ('printf "%s\\n" "synthetic invalid JSON"; exit 0', 1),
+        ("""printf '%s\\n' '{"status":"synthetic unsafe status"}'; exit 0""", 1),
+        ("""printf '%s\\n' '{"status":"saved"}' "extra private line"; exit 2""", 2),
+        ('printf "%70000s" "synthetic overflow"; exit 2', 2),
+        ('kill -TERM "$$"', 143),
+    ],
+)
+def test_public_archive_step_never_echoes_unexpected_output(
+    history_mode, tmp_path, child, exit_code
+):
+    _, history = history_mode
+    run, _ = _run_archive_step(history, tmp_path, child)
+    assert run.returncode == exit_code
+    assert json.loads(run.stdout) == {"status": "failed"}
+    assert "synthetic" not in run.stderr

@@ -252,9 +252,14 @@ jobs:
           R2_STOP_ON_REJECTION: '1'
         run: |
           umask 077
-          # The CLI writes aggregate evidence only to stdout; never publish request diagnostics.
+          # The local CLI carries private proof. Only the allowlisted report leaves this step.
+          set -o pipefail
+          statuses=(0 0)
           uv run --offline --no-sync python -m baibai_jobs.integration.us_history_sample \
-            --year="$HISTORY_YEAR" 2>/dev/null
+            --year="$HISTORY_YEAR" 2>/dev/null |
+            python jobs/src/baibai_jobs/integration/us_history_public_summary.py 2>/dev/null ||
+            statuses=("${PIPESTATUS[@]}")
+          exit "$((statuses[0] != 0 ? statuses[0] : statuses[1]))"
 
   save-sip-history-full:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' && inputs.feed == 'sip-history-full' }}
@@ -306,10 +311,15 @@ jobs:
           R2_STOP_ON_REJECTION: '1'
         run: |
           umask 077
-          # The CLI writes aggregate evidence only to stdout; never publish request diagnostics.
+          # The local CLI carries private proof. Only the allowlisted report leaves this step.
           args=(--year="$HISTORY_YEAR")
           if [[ -n "$HISTORY_THROUGH" ]]; then
             args+=(--through "$HISTORY_THROUGH")
           fi
+          set -o pipefail
+          statuses=(0 0)
           uv run --offline --no-sync python -m baibai_jobs.integration.us_history_full \
-            "${args[@]}" 2>/dev/null
+            "${args[@]}" 2>/dev/null |
+            python jobs/src/baibai_jobs/integration/us_history_public_summary.py 2>/dev/null ||
+            statuses=("${PIPESTATUS[@]}")
+          exit "$((statuses[0] != 0 ? statuses[0] : statuses[1]))"
