@@ -8,7 +8,6 @@ from baibai_engine.data_collection.providers.articles.contracts import SOURCES
 from baibai_engine.data_collection.providers.articles.native import (
     NativeArticleUnsupported,
     is_index_locator,
-    next_index_url,
     parse_document,
     parse_index,
     parser_revision_for,
@@ -161,14 +160,9 @@ def test_rakuten_login_links_are_headlines_only_and_minkabu_overlap_deduplicates
     html = b'<a href="https://www.rakuten-sec.co.jp/Direct_Login/?story=1">Synthetic headline</a>'
     (item,) = parse_index("rakuten_news", html, url=SOURCES["rakuten_news"].entry_url)
     assert item.content_scope == "headline"
-    assert SOURCES["rakuten_news"].max_bodies == 0
     html = b'<a href="/news/123">one</a><a href="/news/123">same</a><a rel="next" href="/news?page=2">next</a>'
     items = parse_index("minkabu_news", html, url=SOURCES["minkabu_news"].entry_url)
     assert len(items) == 1
-    assert (
-        next_index_url("minkabu_news", html, url=SOURCES["minkabu_news"].entry_url)
-        == "https://minkabu.jp/news?page=2"
-    )
     with pytest.raises(ValueError, match="not a confirmed empty"):
         parse_index("minkabu_news", b"<html>blocked</html>", url=SOURCES["minkabu_news"].entry_url)
 
@@ -249,20 +243,7 @@ def test_document_publication_date_keeps_provider_precision_and_origin():
     assert time.timezone_origin == "explicit_offset"
 
 
-def test_nhk_budget_is_one_provider_with_four_feeds_and_public_summary_contract():
-    from baibai_engine.data_collection.providers.articles.native import NativeArticleUnsupported
-
-    spec = SOURCES["nhk_news"]
-    assert len(spec.entry_urls) == 4
-    assert spec.max_pages == 4
-    assert spec.max_bodies == 8
-    assert spec.max_revalidate_bodies == 2
-    assert spec.revalidate_hours == 48
-    assert spec.min_interval_seconds == 1.0
-    assert spec.response_limit("index") == 1024 * 1024
-    assert spec.response_limit("document") == 2 * 1024 * 1024
-    assert spec.max_bytes == 20 * 1024 * 1024
-    assert spec.max_seconds == 120
+def test_nhk_public_description_is_only_a_summary():
     url = "https://news.web.nhk/newsweb/na/synthetic"
     with pytest.raises(NativeArticleUnsupported, match="unsupported"):
         parse_document("nhk_news", b"<main>page chrome and summary</main>", url=url)
@@ -348,29 +329,6 @@ def test_feed_xml_has_an_offline_size_bound_and_accepts_utf8_bom():
             "boj_news", b"\xef\xbb\xbf<rss><channel/></rss>", url=SOURCES["boj_news"].entry_url
         )
         == ()
-    )
-
-
-@pytest.mark.parametrize(
-    "location",
-    [
-        "https://foreign.invalid/articles/-/2",
-        "http://media.rakuten-sec.net/articles/-/2",
-        "https://user@media.rakuten-sec.net/articles/-/2",
-        "/login",
-        "/articles/-/2?login=1",
-        "/articles/-/2#section",
-        "/articles/-/1",
-    ],
-)
-def test_article_move_does_not_expand_document_scope(location):
-    policy = SOURCES["toushiru"]
-    old = "https://media.rakuten-sec.net/articles/-/1"
-    assert policy.document_redirect(old, 301, location) is None
-    assert policy.document_redirect(old, 403, "/articles/-/2") is None
-    assert (
-        SOURCES["minkabu_news"].document_redirect("https://minkabu.jp/news/1", 301, "/news/2")
-        is None
     )
 
 

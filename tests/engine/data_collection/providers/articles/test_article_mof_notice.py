@@ -4,7 +4,6 @@ import pytest
 
 from baibai_engine.data_collection.providers.articles.native import (
     NativeArticleUnsupported,
-    discover_links,
     parse_document,
     parser_revision_for,
 )
@@ -54,23 +53,18 @@ def test_notice_does_not_expand_host_scheme_credentials_port_or_redirect_chain(t
         parse_document("mof_news", notice(target), url=NOTICE)
 
 
-def test_customs_notice_is_a_separate_bounded_link_and_listing_does_not_expand_history():
+def test_customs_notice_and_listed_attachments_remain_separate_references():
     origin = "https://www.mof.go.jp/outside_link/synthetic.html"
     target = "https://www.customs.go.jp/toukei/latest/index.htm"
-    links = discover_links("mof_news", notice(target), url=origin)
-    assert [(item.locator, item.url) for item in links] == [("/html/meta-refresh", target)]
     item = parse_document("mof_news", notice(target), url=origin)
+    assert (item.locator, item.url) == ("/html/meta-refresh", origin)
     assert item.content_scope == "unavailable"
+    assert item.metadata["redirect_target_url"] == target
     body = b'<div id="main"><h1>Latest</h1><a href="../old.pdf">Old</a></div>'
-    assert discover_links("mof_news", body, url=target) == ()
     projected = parse_document("mof_news", body, url=target)
     assert projected.metadata["attachments"] == ["https://www.customs.go.jp/toukei/old.pdf"]
     assert projected.metadata["attachment_scope"] == "rolling_listing_reference_only"
     assert projected.published_raw is None
-
-
-def test_link_discovery_does_not_require_pdf_body_projection():
-    assert discover_links("mof_news", b"%PDF-not-extractable", url=TARGET) == ()
 
 
 @pytest.mark.parametrize(

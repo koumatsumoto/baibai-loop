@@ -311,20 +311,6 @@ def parse_index(
     return tuple(result)
 
 
-def next_index_url(source: str, body: bytes, *, url: str, encoding: str = "utf-8") -> str | None:
-    if source != "minkabu_news":
-        return None
-    for node in parse_html(body.decode(encoding)).walk():
-        if node.tag == "a" and (
-            "next" in node.attrs.get("rel", "").split()
-            or node.text().strip() in {"次へ", "次", "次のページ"}
-        ):
-            candidate = urljoin(url, node.attrs.get("href", ""))
-            if urlsplit(candidate).hostname == "minkabu.jp" and urlsplit(candidate).path == "/news":
-                return candidate
-    return None
-
-
 def _nhk_public_description(
     nodes: list[Node], *, url: str, title: str, canonical: str | None
 ) -> NativeArticle:
@@ -553,38 +539,6 @@ def _rolling_reference(source: str, url: str) -> bool:
         ("www.mof.go.jp", "/pri/research/seminar/lmeeting.htm"),
         ("www.customs.go.jp", "/toukei/latest/index.htm"),
     }
-
-
-def discovery_revision_for(source: str) -> str:
-    if source not in {"boj_news", "mof_news"}:
-        raise ValueError("source does not discover nested article documents")
-    return f"article-links-{source}-v1"
-
-
-def discover_links(
-    source: str, body: bytes, *, url: str, encoding: str = "utf-8"
-) -> tuple[NativeLink, ...]:
-    """Discover explicit native links without requiring a successful body projection.
-
-    No GET, timestamps or progress live here. The caller retains the exact input
-    and atomically admits children before considering their parent processed.
-    """
-    discovery_revision_for(source)
-    if (
-        body.startswith(b"%PDF-")
-        or (source == "boj_news" and body.startswith(b"PK\x03\x04"))
-        or (source == "mof_news" and url in _MOF_YIELD_CSV_URLS)
-    ):
-        return ()
-    nodes = parse_html(body.decode(encoding)).walk()
-    if source == "mof_news":
-        notice = _mof_redirect_notice(nodes, url=url, title="")
-        if notice is not None:
-            target = notice.metadata["redirect_target_url"]
-            assert isinstance(target, str)
-            return (NativeLink(notice.locator, target),)
-    region, _ = _document_region(source, nodes, url=url, title="")
-    return () if _rolling_reference(source, url) else _attachment_links(region, url)
 
 
 def parse_document(
