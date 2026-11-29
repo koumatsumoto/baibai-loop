@@ -14,8 +14,6 @@ from baibai_engine.investment_judgment.workflow.case_screening import (
 from baibai_engine.machine_analysis.generation.query import (
     read_research_model_inputs_from_connection,
 )
-from baibai_engine.machine_analysis.screening.contracts import USMultiPathPolicy, USSelectionRow
-from baibai_engine.machine_analysis.screening.us_financial_projection import US_FINANCIAL_REVISION
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 _PAGE_SIZE = 24
@@ -63,26 +61,30 @@ def read_us_discovery_context(
     return {**base, "status": "inputs_required", "reason": "no_saved_us_selection"}
 
 
-def _select(row: USSelectionRow, question: str | None) -> bool:
-    if question is None:
-        return row.admits_research
-    if row.financial is None:
-        return False
-    if question == "earning_power":
-        return "profit_growth" in row.financial.growth.matched_paths
-    return (
-        "operating_recovery" in row.financial.growth.matched_paths
-        or row.financial.operating_recovery is not None
-    )
-
-
 def _read_page(
     connection: Connection, saved: SavedUSTechnicalSelection, page: int, question: str | None
 ) -> dict[str, Any]:
-    multi = isinstance(saved.result.policy, USMultiPathPolicy)
+    multi = saved.result.includes_financial_screening
     if question is not None and not multi:
         raise ValueError("the saved US selection contains no financial screening")
-    matched = tuple(row for row in saved.result.rows if _select(row, question))
+    if question is None:
+        matched = tuple(row for row in saved.result.rows if row.admits_research)
+    elif question == "earning_power":
+        matched = tuple(
+            row
+            for row in saved.result.rows
+            if row.financial and "profit_growth" in row.financial.growth.matched_paths
+        )
+    else:
+        matched = tuple(
+            row
+            for row in saved.result.rows
+            if row.financial
+            and (
+                "operating_recovery" in row.financial.growth.matched_paths
+                or row.financial.operating_recovery is not None
+            )
+        )
     start = page * _PAGE_SIZE
     if page and start >= len(matched):
         raise ValueError("US discovery page exceeds the saved selection")
@@ -112,19 +114,15 @@ def _read_page(
         ):
             raise ValueError("US candidate differs from its saved technical evidence")
         financial = evidence.result("company_financials", row.instrument_id) if evidence else None
-        if (
-            row.financial is not None
-            and row.financial.admits_research
+        if (financial is None and row.financial is not None and row.financial.admits_research) or (
+            financial is not None
             and (
-                financial is None
-                or financial.calculation_revision != US_FINANCIAL_REVISION
-                or (
-                    financial.payload.get("market"),
-                    financial.payload.get("primary_mic"),
-                    financial.payload.get("ticker"),
-                )
-                != ("US", row.primary_mic, row.symbol)
+                financial.payload.get("market"),
+                financial.payload.get("primary_mic"),
+                financial.payload.get("ticker"),
+                financial.payload.get("source"),
             )
+            != ("US", row.primary_mic, row.symbol, "sec_edgar")
         ):
             raise ValueError("US financial candidate differs from its saved SEC model")
         candidates.append(

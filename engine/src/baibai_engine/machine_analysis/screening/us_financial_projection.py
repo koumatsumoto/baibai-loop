@@ -119,6 +119,7 @@ def project_us_listing_financials(
         calculation_revision=US_FINANCIAL_REVISION,
         payload={
             "market": "US",
+            "source": "sec_edgar",
             "primary_mic": listing[0],
             "ticker": listing[1],
             "issuer_cik": issuer.issuer_cik,

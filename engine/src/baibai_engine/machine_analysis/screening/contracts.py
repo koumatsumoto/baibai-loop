@@ -97,6 +97,10 @@ class USDiscoverySelection:
     rows: tuple[USSelectionRow, ...]
 
     @property
+    def includes_financial_screening(self) -> bool:
+        return isinstance(self.policy, USMultiPathPolicy)
+
+    @property
     def tickers(self) -> tuple[str, ...]:
         return tuple(row.instrument_id for row in self.rows if row.admits_research)
 
@@ -135,7 +139,7 @@ def validate_selection_source(
     us_id = us_technical_publication_id(generation_id)
     multi_id = f"selection-{generation_id}-{US_MULTI_PATH_METHOD}"
     if isinstance(result, USDiscoverySelection):
-        multi = isinstance(result.policy, USMultiPathPolicy)
+        multi = result.includes_financial_screening
         if any((r.financial is not None) != multi for r in result.rows):
             raise ValueError("financial screening rows differ from the saved US policy")
         if selection_id != (multi_id if multi else us_id):

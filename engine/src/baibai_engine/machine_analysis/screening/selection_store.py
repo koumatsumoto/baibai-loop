@@ -14,7 +14,6 @@ from baibai_engine.machine_analysis.generation.contracts import GenerationMarket
 from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
     USDiscoverySelection,
-    USMultiPathPolicy,
     USSelectionRow,
     validate_selection_source,
 )
@@ -103,7 +102,7 @@ class ScreeningSelectionStore:
                             if not row.missing_current
                         }:
                             raise ValueError("US selection differs from saved technical models")
-                        if isinstance(selection.result.policy, USMultiPathPolicy):
+                        if selection.result.includes_financial_screening:
                             financial_subjects = {
                                 r[0]
                                 for r in connection.execute(
