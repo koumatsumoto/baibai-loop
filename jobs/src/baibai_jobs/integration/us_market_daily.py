@@ -356,19 +356,14 @@ def _advance_sec_filings(
     }
 
 
-def _prepare_sec_financial(
+def _read_sec_split_pin(
     store: ListingMasterStore,
-    source: USSecDailySource,
-    *,
-    target: USSecDailyTarget,
     raw: SavedAlpacaSIPDay,
+    *,
     deadline: datetime,
     clock: Callable[[], datetime],
-) -> str:
-    def within_budget() -> bool:
-        return clock() < deadline
-
-    if not within_budget():
+) -> PreparedUSFinancialPin | str:
+    if clock() >= deadline:
         return "budget_exhausted"
     found = read_current_us_split_wire(store)
     cutoff = clock()
@@ -387,9 +382,33 @@ def _prepare_sec_financial(
     ):
         return "split_mismatch"
     pin = PreparedUSFinancialPin.from_split(split, sha256=digest)
+    if not _matches_preclose_master(pin.target.listing, day.session, day.closed_at):
+        return "split_mismatch"
+    return pin
+
+
+def _prepare_sec_financial(
+    store: ListingMasterStore,
+    source: USSecDailySource,
+    *,
+    target: USSecDailyTarget,
+    raw: SavedAlpacaSIPDay,
+    deadline: datetime,
+    clock: Callable[[], datetime],
+    recovered: PreparedUSFinancialPin | None = None,
+) -> str:
+    def within_budget() -> bool:
+        return clock() < deadline
+
+    pin = recovered or _read_sec_split_pin(store, raw, deadline=deadline, clock=clock)
+    if isinstance(pin, str):
+        return pin
     if pin.target.listing_sha256 != target.listing_sha256:
         return "split_mismatch"
 
+    cutoff = clock()
+    if cutoff >= deadline:
+        return "budget_exhausted"
     # This job owns the optional SEC R2 traffic. Do not refetch prices, reach a
     # provider, or move the fixed evidence clock while reading the originals.
     data = read_fixed_us_sec_financial(
@@ -528,6 +547,19 @@ def run_us_market_daily(
         except Exception as error:
             report["sec_identity"] = "unavailable:" + type(error).__name__
         if sec_source is not None:
+            recovered = None
+            if not stopped and filing_target == "preclose_master_unavailable" and raw is not None:
+                # A same-session retry may follow a successful master rotation. Only the
+                # earlier admitted split can supply the original roster; never today's.
+                try:
+                    pinned = _read_sec_split_pin(store, raw, deadline=deadline, clock=clock)
+                    if isinstance(pinned, PreparedUSFinancialPin):
+                        recovered, filing_target = pinned, pinned.target
+                except R2OperationStopped:
+                    stopped = True
+                    complete = False
+                except Exception:
+                    pass  # Preserve the original unavailability; no target was admitted.
             if stopped:
                 report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
             elif isinstance(filing_target, str):
@@ -548,7 +580,9 @@ def run_us_market_daily(
                 report["sec_prepared"] = "unavailable:R2OperationStopped"
             elif isinstance(filing_target, str):
                 report["sec_prepared"] = filing_target
-            elif raw is None or split not in {"updated", "unchanged", "covered"}:
+            elif raw is None or (
+                recovered is None and split not in {"updated", "unchanged", "covered"}
+            ):
                 report["sec_prepared"] = "split_unavailable"
             else:
                 try:
@@ -559,6 +593,7 @@ def run_us_market_daily(
                         raw=raw,
                         deadline=deadline,
                         clock=clock,
+                        recovered=recovered,
                     )
                 except AcquisitionDeadlineExceeded:
                     report["sec_prepared"] = "budget_exhausted"
