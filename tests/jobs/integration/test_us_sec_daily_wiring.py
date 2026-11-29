@@ -60,7 +60,6 @@ def test_existing_daily_captures_current_identity_after_prior_raw_census_and_spl
         return "updated"
 
     code, report, requests, _ = run(
-        pricing_before_assets=True,
         quoted=("AAPL",),
         identity_seen=_FRI_ORIGIN - timedelta(days=60),
         split_reply=answer_split,
@@ -70,7 +69,7 @@ def test_existing_daily_captures_current_identity_after_prior_raw_census_and_spl
     assert report["split_technical"] == "updated"
     assert report["sec_identity"] == "updated"
     assert len(observed) == 1
-    assert requests == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
+    assert requests == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
 
 
 @pytest.mark.parametrize(

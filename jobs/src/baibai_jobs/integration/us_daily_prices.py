@@ -139,6 +139,7 @@ def collect_current_us_daily_prices(
     clock: Callable[[], datetime],
     transport: Callable[[str], BarsResponse],
     expected_price_session: date | None = None,
+    session_cutoff: datetime | None = None,
     closed_session_pin: bool = False,
     previous_day: AlpacaSIPDay | None = None,
     wait_and_retry: Callable[[BarsCapture], bool] | None = None,
@@ -150,7 +151,11 @@ def collect_current_us_daily_prices(
     handoff. None means the scope was not ready; no fallback is attempted.
     """
     cutoff = clock()
-    session = latest_closed_us_session(calendar, cutoff=cutoff)
+    if session_cutoff is not None and (
+        cutoff.utcoffset() is None or session_cutoff.utcoffset() is None or session_cutoff > cutoff
+    ):
+        raise ValueError("US price session cutoff cannot follow receipt acquisition")
+    session = latest_closed_us_session(calendar, cutoff=session_cutoff or cutoff)
     if session is None or (
         expected_price_session is not None and session.trading_date != expected_price_session
     ):

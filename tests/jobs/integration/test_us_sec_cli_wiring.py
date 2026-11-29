@@ -92,7 +92,7 @@ def test_sec_cli_gives_current_identity_and_prior_sip_filings_separate_budgets(r
     calls, _ = configured
     code, report, alpaca, _ = run(quoted=("AAPL",))
     assert code == 0
-    assert alpaca == ["/v2/calendar", "/v2/stocks/bars", "/v2/assets"]
+    assert alpaca == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
     (identity_step, identity, identity_by), (filing_step, filings, filings_by) = calls
     assert (identity_step, filing_step) == ("identity", "filings")
     assert identity.listing.slice.session == _MON
