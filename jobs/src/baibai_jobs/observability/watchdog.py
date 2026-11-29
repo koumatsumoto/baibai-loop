@@ -60,6 +60,7 @@ DAILY_QUEUED_ALERT_AFTER = timedelta(minutes=210)
 # In-flight runs use explicit recovery inputs or the original run clock.
 # Success is bound to the notice as-of carried by the actual terminal step result.
 RESULT_STEP_PREFIX = "Notify Discord #batch-runs for "
+US_ONLY_RUN_TITLE = "us-market-only"
 MARKET_SCOPE_SCHEDULES = {
     "inputs": "43 7 * * *",
     "edinet-metrics": "43 8 * * *",
@@ -165,7 +166,7 @@ def _parse_instant(value: object, *, field: str) -> datetime:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
-def parse_runs(payload: object) -> tuple[WorkflowRun, ...]:
+def parse_runs(payload: object, *, jp_daily: bool = False) -> tuple[WorkflowRun, ...]:
     """Read the ``workflow_runs`` array of a ``gh api`` listing.
 
     A malformed listing raises rather than returning an empty tuple: "no runs" is
@@ -185,6 +186,13 @@ def parse_runs(payload: object) -> tuple[WorkflowRun, ...]:
         if not isinstance(run_number, int) or isinstance(run_number, bool):
             raise WatchdogInputError("run run_number must be an integer")
         event = str(entry.get("event", "unknown"))
+        # A US-only dispatch never runs JP, even while its jobs have not appeared.
+        if (
+            jp_daily
+            and event == "workflow_dispatch"
+            and entry.get("display_title") == US_ONLY_RUN_TITLE
+        ):
+            continue
         created_at = _parse_instant(entry.get("created_at"), field="created_at")
         updated_at = _parse_instant(entry.get("updated_at"), field="updated_at")
         status = str(entry.get("status", "unknown"))
@@ -529,7 +537,7 @@ def main(
                         retained.append(row)
                         break
             payload["workflow_runs"] = retained
-        runs = parse_runs(payload)
+        runs = parse_runs(payload, jp_daily=not (args.economic or args.market))
         if args.read_run_results:
             runs = resolve_run_results(
                 runs,

@@ -18,6 +18,7 @@ from baibai_jobs.observability.watchdog import (
     STATE_HEALTHY,
     STATE_IN_FLIGHT,
     STATE_MISSING,
+    US_ONLY_RUN_TITLE,
     WatchdogInputError,
     evaluate,
     main,
@@ -768,8 +769,11 @@ def test_the_batch_run_name_is_the_one_the_watchdog_parses() -> None:
     )
     run_name = workflow["run-name"]
 
-    assert run_name.startswith("daily ")
-    assert "inputs.asof" in run_name
+    assert run_name == (
+        "${{ inputs.us_only && '"
+        + US_ONLY_RUN_TITLE
+        + "' || format('daily {0}', inputs.asof || '') }}"
+    )
 
 
 def test_financial_evening_scope_matches_the_workflow_run_name() -> None:
@@ -1259,6 +1263,45 @@ def test_scheduled_check_keeps_its_existing_missing_notice_with_truncated_histor
     payload = _listing(_run(created_at=FIRED_AT - timedelta(hours=1), conclusion="failure"))
     payload["total_count"] = 101
     code, transport = _run_main(tmp_path, monkeypatch, payload)
+    assert code == 0
+    assert "[MISSING]" in _delivered_message(transport)
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress", "completed"])
+def test_us_only_dispatch_cannot_cover_a_missing_jp_day(tmp_path, monkeypatch, status):
+    def unexpected_jobs(*args, **kwargs):
+        pytest.fail("US-only dispatch is not a JP attempt")
+
+    monkeypatch.setattr("baibai_jobs.observability.watchdog.subprocess.run", unexpected_jobs)
+    row = _run(
+        created_at=FIRED_AT - timedelta(hours=1),
+        event="workflow_dispatch",
+        display_title=US_ONLY_RUN_TITLE,
+        status=status,
+        batch_asof=None,
+    )
+    code, transport = _run_main(
+        tmp_path,
+        monkeypatch,
+        _listing(row),
+        argv=["--check-date", "2026-08-03", "--read-run-results"],
+    )
+    assert code == 0
+    assert "[MISSING]" in _delivered_message(transport)
+
+
+def test_historical_window_can_use_an_old_us_only_run_to_bound_the_unfiltered_page(
+    tmp_path, monkeypatch
+):
+    row = _run(
+        created_at=FIRED_AT - timedelta(hours=DEFAULT_WINDOW_HOURS + 1),
+        event="workflow_dispatch",
+        display_title=US_ONLY_RUN_TITLE,
+        batch_asof=None,
+    )
+    history = _listing(row)
+    history["total_count"] = 101
+    code, transport = _run_main(tmp_path, monkeypatch, history, argv=["--check-date", "2026-08-03"])
     assert code == 0
     assert "[MISSING]" in _delivered_message(transport)
 

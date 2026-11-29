@@ -282,6 +282,7 @@ def test_dispatch_does_not_offer_runs_pruning(workflow, by_id):
         "jp_input_probe_ticker",
         "edinet_metrics_acceptance",
         "us_market",
+        "us_only",
     }
     for step in ("validate-input", "batch"):
         assert "--preserve-existing-generations" not in by_id[step]["run"]
@@ -349,12 +350,20 @@ def test_economic_l1_follows_machine_admission_but_is_independent_of_hydration(s
 
 
 def test_us_job_is_independent_and_manually_opt_in(workflow):
-    option = workflow["on"]["workflow_dispatch"]["inputs"]["us_market"]
-    assert (option["type"], option["default"], option["required"]) == ("boolean", "false", "false")
+    for key in ("us_market", "us_only"):
+        option = workflow["on"]["workflow_dispatch"]["inputs"][key]
+        assert (option["type"], option["default"], option["required"]) == (
+            "boolean",
+            "false",
+            "false",
+        )
     job = workflow["jobs"]["us-market"]
     assert "github.ref == 'refs/heads/main'" in job["if"]
     assert "github.event_name == 'schedule'" in job["if"]
-    assert "github.event_name == 'workflow_dispatch' && inputs.us_market == true" in job["if"]
+    assert (
+        "github.event_name == 'workflow_dispatch' && (inputs.us_market || inputs.us_only)"
+        in job["if"]
+    )
     assert "needs" not in job
     assert "continue-on-error" not in job
     assert "APCA_" not in str(workflow["jobs"]["daily"])
