@@ -29,7 +29,7 @@ from baibai_engine.storage.sqlite.machine_analysis import (
     initialize_run_store,
 )
 
-from .selection_query import find_publication_header, read_selection
+from .selection_query import find_publication_header, parse_publication_header, read_selection
 
 _CODEC = TypeAdapter(ScreeningSelection)
 
@@ -147,16 +147,14 @@ class ScreeningSelectionStore:
             header = find_publication_header(source, market="US")
             if header is None:
                 return False
-            selection_id, published, generation_id, session, cutoff = header
             try:
-                session_date = date.fromisoformat(session)
-                evaluated_at = datetime.fromisoformat(cutoff)
-                published_at = datetime.fromisoformat(published)
+                saved = parse_publication_header(header)
             except ValueError:
                 return False
-            if evaluated_at.utcoffset() is None or published_at.utcoffset() is None:
-                return False
-            if unless_newer is not None and unless_newer > (session_date, evaluated_at):
+            if unless_newer is not None and unless_newer > (
+                saved.model_as_of,
+                saved.evaluation_time,
+            ):
                 return False
             initialize_run_store(self._path)
             with closing(connect_rw(self._path)) as target, target:
@@ -165,17 +163,17 @@ class ScreeningSelectionStore:
                     (
                         "SELECT * FROM model_generation WHERE generation_id=?",
                         "INSERT INTO model_generation VALUES (?,?,?,?)",
-                        generation_id,
+                        saved.generation_id,
                     ),
                     (
                         "SELECT * FROM generated_model WHERE generation_id=?",
                         "INSERT INTO generated_model VALUES (?,?,?,?,?)",
-                        generation_id,
+                        saved.generation_id,
                     ),
                     (
                         "SELECT * FROM screening_selection WHERE selection_id=?",
                         "INSERT INTO screening_selection VALUES (?,?,?,?)",
-                        selection_id,
+                        saved.selection_id,
                     ),
                 ):
                     # The selected immutable group belongs to the existing schema on both ends.

@@ -274,7 +274,8 @@ def run_with_synthetic_current(args: list[str]) -> int:
     try:
         if research:
             draft = ReportDraft.model_validate_json(path.read_bytes())
-            now = draft.prepared_at
+            # Save fixtures run after review, independently of the review file's clock.
+            now = draft.prepared_at + timedelta(hours=2) if args[0] == "save" else draft.prepared_at
         else:
             draft = ReviewedReport.model_validate_json(path.read_bytes()).draft
             decision = USProposalDraft.model_validate_json(Path(args[2]).read_bytes())

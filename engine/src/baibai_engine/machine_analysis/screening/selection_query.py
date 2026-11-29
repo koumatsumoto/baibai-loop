@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -40,6 +41,53 @@ def _decode_selection(payload: bytes) -> ScreeningSelection:
     return _CODEC.validate_python(_load_selection_json(gzip.decompress(payload)))
 
 
+@dataclass(frozen=True, slots=True)
+class ScreeningPublicationHeader:
+    """One stored Generation/Selection pair, without reading model or selection bodies."""
+
+    selection_id: str
+    generation_id: str
+    model_as_of: date
+    evaluation_time: datetime
+    published_at: datetime
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "selection_id": self.selection_id,
+            "generation_id": self.generation_id,
+            "model_as_of": self.model_as_of.isoformat(),
+            "evaluation_time": self.evaluation_time.isoformat(),
+            "published_at": self.published_at.isoformat(),
+        }
+
+
+def parse_publication_header(
+    row: tuple[str, str, str, str, str],
+) -> ScreeningPublicationHeader:
+    """Read the saved publication date and aware clocks without interpreting its body."""
+    selection, published, generation, day, evaluated = row
+    applied = datetime.fromisoformat(evaluated)
+    saved = datetime.fromisoformat(published)
+    if applied.utcoffset() is None or saved.utcoffset() is None:
+        raise ValueError("the publication clock must include an offset")
+    return ScreeningPublicationHeader(
+        selection, generation, date.fromisoformat(day), applied, saved
+    )
+
+
+def read_publication_headers(
+    path: Path, *, selection_ids: Mapping[GenerationMarket, str | None]
+) -> dict[GenerationMarket, ScreeningPublicationHeader | None]:
+    """Read explicit selections or the saved market heads in one read-only Runs transaction."""
+    headers: dict[GenerationMarket, ScreeningPublicationHeader | None] = {}
+    with closing(connect_read_only(path)) as connection:
+        connection.execute("BEGIN")
+        for market, selection in selection_ids.items():
+            raw = find_publication_header(connection, selection_id=selection, market=market)
+            headers[market] = parse_publication_header(raw) if raw is not None else None
+    return headers
+
+
 def read_latest_publication_input(
     path: Path, *, market: GenerationMarket, name: str
 ) -> InputSnapshot | None:
@@ -49,16 +97,11 @@ def read_latest_publication_input(
         header = find_publication_header(conn, market=market)
         if header is None:
             return None
-        _, published, _, session, evaluated = header
-        date.fromisoformat(session)
-        if any(
-            datetime.fromisoformat(value).utcoffset() is None for value in (published, evaluated)
-        ):
-            raise ValueError("the publication clock must include an offset")
+        pinned = parse_publication_header(header)
         row = conn.execute(
             "SELECT i.value FROM model_generation g,json_each(g.header,'$.inputs') i "
             "WHERE g.generation_id=? AND i.key=?",
-            (header[2], name),
+            (pinned.generation_id, name),
         ).fetchone()
     return InputSnapshot.model_validate_json(row[0]) if row is not None else None
 

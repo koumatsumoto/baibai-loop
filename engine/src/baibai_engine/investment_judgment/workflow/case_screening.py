@@ -10,9 +10,11 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from baibai_engine.investment_judgment.workflow.selection import CaseScreening, PopulationGroup
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, ModelInputSlice
 from baibai_engine.machine_analysis.screening.contracts import (
     JPScreeningResult,
     USDiscoverySelection,
+    USSelectionRow,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import DiscoverySelection
 from baibai_engine.machine_analysis.screening.policies.economic_paths import EconomicPathSelection
@@ -76,6 +78,39 @@ def read_us_technical_selection_from_connection(
     return SavedUSTechnicalSelection(
         identity, generation, price_session, evaluated_at, published, digest, selection.result
     )
+
+
+def validate_saved_us_candidate_models(
+    evidence: ModelInputSlice | None, row: USSelectionRow
+) -> tuple[GeneratedModel | None, GeneratedModel | None]:
+    """Verify the evidence claimed by a saved row at either L3 entrance."""
+    if evidence is None:
+        raise ValueError("selected US model generation is unavailable")
+    model = evidence.result("technical_analysis", row.instrument_id)
+    if (model is None and row.technical_state == "matched") or (
+        model is not None
+        and (
+            model.payload.get("market"),
+            model.payload.get("primary_mic"),
+            model.payload.get("ticker"),
+            model.payload.get("price_source"),
+        )
+        != ("US", row.primary_mic, row.symbol, "alpaca_sip_daily_split")
+    ):
+        raise ValueError("US candidate differs from its saved technical evidence")
+    financial = evidence.result("company_financials", row.instrument_id)
+    if (financial is None and row.financial is not None and row.financial.admits_research) or (
+        financial is not None
+        and (
+            financial.payload.get("market"),
+            financial.payload.get("primary_mic"),
+            financial.payload.get("ticker"),
+            financial.payload.get("source"),
+        )
+        != ("US", row.primary_mic, row.symbol, "sec_edgar")
+    ):
+        raise ValueError("US financial candidate differs from its saved SEC model")
+    return model, financial
 
 
 def _state(value: object) -> str | None:

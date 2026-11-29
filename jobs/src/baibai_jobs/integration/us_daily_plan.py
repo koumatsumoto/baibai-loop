@@ -26,6 +26,7 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
 )
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     alpaca_research_ids_for_close,
+    matches_alpaca_preclose_listing,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
@@ -173,9 +174,10 @@ def plan_current_alpaca_research_prices(
     if current is None or not identities:
         return None
     if closed_session_pin and (
-        current.slice.session != price_session
-        or price_close_at is None
-        or current.received_at >= price_close_at
+        price_close_at is None
+        or not matches_alpaca_preclose_listing(
+            current, session=price_session, close_at=price_close_at
+        )
     ):
         return None
     targets = [USPriceTarget(key, instrument_id) for key, instrument_id in identities]

@@ -12,6 +12,7 @@ from functools import cache
 from pathlib import Path
 
 from baibai_engine.investment_judgment.draft_files import parse_authored_yaml
+from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.stock_assessment.store import (
     ReviewedAssessment,
     latest_assessment_id,
@@ -348,7 +349,10 @@ def _check_proposal(
     if (
         proposal.prepared_at > now
         or proposal.inputs.checked_at > now
-        or (review is not None and review.reviewed_at > now)
+        or (
+            review is not None
+            and not review_is_in_order(proposal.prepared_at, review.reviewed_at, by=now)
+        )
     ):
         blockers.append(
             GateReason(

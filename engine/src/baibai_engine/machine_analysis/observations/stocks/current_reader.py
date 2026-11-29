@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from sqlite3 import Connection
 from typing import Protocol
 
@@ -14,7 +14,10 @@ from baibai_engine.machine_analysis.observations.prices.calendar_context import 
     observation_calendar_context,
 )
 from baibai_engine.machine_analysis.observations.stocks.contracts import MasterSnapshot
-from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingSlice
+from baibai_engine.machine_analysis.observations.stocks.listing_master import (
+    ListingSlice,
+    matches_frozen_listing_section,
+)
 from baibai_engine.machine_analysis.observations.stocks.master_snapshot import (
     project_primary_security,
 )
@@ -47,18 +50,19 @@ def read_current_jp_master(
         raise ValueError("current JP master requires an aware evaluation time")
     if current is None or current.slice.market != "JP":
         return None
-    received_at = current.received_at
-    if received_at.utcoffset() is None:
-        raise ValueError("current JP master requires an aware receipt")
-    if as_of > evaluation_time.astimezone(JST).date() or received_at.astimezone(
-        UTC
-    ) > evaluation_time.astimezone(UTC):
+    if as_of > evaluation_time.astimezone(JST).date():
         return None
     try:
         session, _ = observation_calendar_context(calendar, as_of)
     except ValueError:
         return None
-    if current.slice.session != session:
+    if not matches_frozen_listing_section(
+        current.slice,
+        received_at=current.received_at,
+        market="JP",
+        session=session,
+        available_at=evaluation_time,
+    ):
         return None
 
     codes = None if tickers is None else {f"{normalize_ticker(ticker)}0" for ticker in tickers}

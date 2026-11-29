@@ -28,6 +28,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarResponse,
     read_paper_us_calendar,
 )
+from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_proposal import (
     CloseProof,
     ReportDraft,
@@ -283,8 +284,15 @@ def _proof(
 
 
 def _save(
-    path: Path, draft: ReportDraft, review: ReportReview, *, sip_proof: CloseProof | None
+    path: Path,
+    draft: ReportDraft,
+    review: ReportReview,
+    *,
+    sip_proof: CloseProof | None,
+    checked_at: datetime,
 ) -> None:
+    if not review_is_in_order(draft.prepared_at, review.reviewed_at, by=checked_at):
+        raise ValueError("US Research review is after the admission instant")
     saved = reviewed_report(draft, review, sip_proof=sip_proof)
     content = canonical_json(saved.model_dump(mode="json")).encode() + b"\n"
     # One create-only private file. Do not replace a draft, prior report or symlink.
@@ -364,10 +372,12 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         if args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
             proof, listing_pin = _proof(draft, args, bind_current=True)
+            current = _current_inputs(args, expected_listing_sha=listing_pin)
+            checked_at = checked_time()
             draft = admit_new_us_report(
                 draft,
-                *_current_inputs(args, expected_listing_sha=listing_pin),
-                checked_at=checked_time(),
+                *current,
+                checked_at=checked_at,
                 runs_path=args.runs_path,
             )
             if args.command == "save":
@@ -377,6 +387,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     draft,
                     ReportReview.model_validate(_read(args.review)),
                     sip_proof=proof,
+                    checked_at=checked_at,
                 )
             else:
                 require_close_receipt(draft, proof)

@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSTechnicalSelection,
     read_us_technical_selection_from_connection,
+    validate_saved_us_candidate_models,
 )
 from baibai_engine.machine_analysis.generation.query import (
     read_research_model_inputs_from_connection,
@@ -149,30 +150,7 @@ def _read_page(
     )
     candidates = []
     for row in rows:
-        model = evidence.result("technical_analysis", row.instrument_id) if evidence else None
-        if (model is None and row.technical_state == "matched") or (
-            model is not None
-            and (
-                model.payload.get("market"),
-                model.payload.get("primary_mic"),
-                model.payload.get("ticker"),
-                model.payload.get("price_source"),
-            )
-            != ("US", row.primary_mic, row.symbol, "alpaca_sip_daily_split")
-        ):
-            raise ValueError("US candidate differs from its saved technical evidence")
-        financial = evidence.result("company_financials", row.instrument_id) if evidence else None
-        if (financial is None and row.financial is not None and row.financial.admits_research) or (
-            financial is not None
-            and (
-                financial.payload.get("market"),
-                financial.payload.get("primary_mic"),
-                financial.payload.get("ticker"),
-                financial.payload.get("source"),
-            )
-            != ("US", row.primary_mic, row.symbol, "sec_edgar")
-        ):
-            raise ValueError("US financial candidate differs from its saved SEC model")
+        model, financial = validate_saved_us_candidate_models(evidence, row)
         candidates.append(
             {
                 "instrument_id": row.instrument_id,
@@ -254,40 +232,11 @@ def require_saved_us_candidate(
         row = next(
             (item for item in saved.result.rows if item.instrument_id == instrument_id), None
         )
-        if (
-            row is None
-            or (row.primary_mic, row.symbol) != listing
-            or instrument_id not in saved.result.tickers
-        ):
+        if row is None or (row.primary_mic, row.symbol) != listing or not row.admits_research:
             raise ValueError("report does not describe the selected US screening candidate")
         models = read_research_model_inputs_from_connection(
             connection, generation_id, targets=(instrument_id,), market="US"
         )
-        if models is None:
-            raise ValueError("selected US model generation is unavailable")
-        technical = models.result("technical_analysis", instrument_id)
-        if row.technical_state == "matched" and (
-            technical is None
-            or (
-                technical.payload.get("market"),
-                technical.payload.get("primary_mic"),
-                technical.payload.get("ticker"),
-                technical.payload.get("price_source"),
-            )
-            != ("US", *listing, "alpaca_sip_daily_split")
-        ):
-            raise ValueError("report differs from its selected US technical evidence")
-        financial = models.result("company_financials", instrument_id)
-        if financial is None:
-            if row.technical_state != "matched":
-                raise ValueError("financial candidate requires its saved SEC evidence")
-            return
-        payload = financial.payload
-        if (
-            payload.get("market"),
-            payload.get("source"),
-            payload.get("primary_mic"),
-            payload.get("ticker"),
-            payload.get("issuer_cik"),
-        ) != ("US", "sec_edgar", *listing, issuer_cik):
+        _, financial = validate_saved_us_candidate_models(models, row)
+        if financial is not None and financial.payload.get("issuer_cik") != issuer_cik:
             raise ValueError("report issuer differs from its selected SEC evidence")
