@@ -79,13 +79,10 @@ def _packet():
     return quarter, annual, rows
 
 
-def _select(filings, rows, *, cutoff=_CUTOFF):
-    body = dumps(
-        {
-            "cik": int(_CIK),
-            "facts": {"us-gaap": {"OperatingIncomeLoss": {"units": {"USD": rows}}}},
-        }
-    ).encode()
+def _select(filings, rows, *, cutoff=_CUTOFF, other_facts=None):
+    facts = {"OperatingIncomeLoss": {"units": {"USD": rows}}}
+    facts.update(other_facts or {})
+    body = dumps({"cik": int(_CIK), "facts": {"us-gaap": facts}}).encode()
     captured = SecCompanyFactsCapture(
         "companyfacts:capture",
         cutoff - timedelta(microseconds=1),
@@ -139,6 +136,275 @@ def test_original_annual_itself_uses_the_adjacent_comparative_not_an_older_third
     assert isinstance(result.periodic, SecFiscalYearInput)
     assert result.periodic.prior_year.end == date(2024, 12, 31)
     assert result.preceding_year is None
+
+
+@pytest.mark.parametrize("invalid_operating_row", [False, True])
+def test_annual_replay_keeps_sales_and_cashflow_without_operating_income(invalid_operating_row):
+    _, annual, rows = _packet()
+    operating = [{**rows[0], "val": None}] if invalid_operating_row else []
+    result = _select(
+        (annual,),
+        operating,
+        other_facts={
+            "Revenues": {"units": {"USD": [{**rows[0], "val": 250}, {**rows[1], "val": 200}]}},
+            "NetCashProvidedByUsedInOperatingActivities": {
+                "units": {"USD": [{**rows[0], "val": 0}, {**rows[1], "val": -5}]},
+            },
+        },
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    by_metric = {row.metric: row for row in observations}
+    assert by_metric["revenue"].current.amount == Decimal(250)
+    assert by_metric["revenue"].prior.amount == Decimal(200)
+    assert by_metric["operating_cash_flow"].current.amount == Decimal(0)
+    assert by_metric["operating_cash_flow"].prior.amount == Decimal(-5)
+    assert by_metric["operating_income"].current == (
+        "invalid_fact" if invalid_operating_row else "no_fact_for_scope"
+    )
+
+
+def test_alternative_annual_columns_do_not_resolve_competing_dates_or_accept_foreign_units():
+    _, annual, rows = _packet()
+    dates = rows[:2]
+    other_start = [{**rows[0], "start": "2025-01-02"}, rows[1]]
+    assert (
+        _select(
+            (annual,),
+            [],
+            other_facts={
+                "Revenues": {"units": {"USD": dates}},
+                "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": other_start}},
+            },
+        )
+        is None
+    )
+    assert _select((annual,), [], other_facts={"Revenues": {"units": {"JPY": dates}}}) is None
+
+
+def test_annual_dates_allow_quarterly_replay_without_inventing_prior_fy_operating_income():
+    quarter, annual, rows = _packet()
+    result = _select(
+        (quarter, annual),
+        rows[2:],
+        other_facts={"Revenues": {"units": {"USD": rows[:2]}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.periodic.reporting_quarter == "Q3"
+    assert (
+        observe_sec_financial_operands(
+            result.periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+        ).ttm_operating_income
+        == "no_fact_for_scope"
+    )
+
+
+def test_known_annual_dates_can_gain_an_independent_prior_column_without_inventing_prior_income():
+    quarter, annual, rows = _packet()
+    alternatives = {"Revenues": {"units": {"USD": rows[:2]}}}
+    selected_year = _select((annual,), [{**rows[0], "val": 0}], other_facts=alternatives)
+    assert selected_year is not None
+    assert isinstance(selected_year.periodic, SecFiscalYearInput)
+    observations = selected_year.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    operating = next(row for row in observations if row.metric == "operating_income")
+    assert operating.current.amount == Decimal(0)
+    assert operating.prior == "no_fact_for_scope"
+
+    selected_quarter = _select((annual, quarter), [rows[0], *rows[2:]], other_facts=alternatives)
+    assert selected_quarter is not None
+    assert isinstance(selected_quarter.periodic, SecFiscalQuarterInput)
+    ttm = observe_sec_financial_operands(
+        selected_quarter.periodic,
+        selected_quarter.preceding_year,
+        expected_cik=_CIK,
+        cutoff=_CUTOFF,
+    ).ttm_operating_income
+    assert isinstance(ttm, SecTTMOperatingIncome)
+    assert ttm.amount_usd == Decimal(110)
+
+
+@pytest.mark.parametrize("supplement", ["different_current", "invalid_value", "competing_priors"])
+def test_unsound_annual_supplement_does_not_displace_the_verified_current_anchor(supplement):
+    quarter, annual, rows = _packet()
+    supplemental = rows[:2]
+    if supplement == "different_current":
+        supplemental[0] = {**rows[0], "start": "2025-01-02"}
+    elif supplement == "invalid_value":
+        supplemental[1] = {**rows[1], "val": None}
+    else:
+        supplemental.append({**rows[1], "start": "2024-01-02"})
+    result = _select(
+        (annual, quarter),
+        [rows[0], *rows[2:]],
+        other_facts={"Revenues": {"units": {"USD": supplemental}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.preceding_year is None
+
+
+def test_alternative_revenue_concepts_can_confirm_dates_without_choosing_conflicting_amounts():
+    _, annual, rows = _packet()
+    combined = {
+        "Revenues": {"units": {"USD": rows[:2]}},
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {
+            "units": {"USD": [{**rows[0], "val": 101}, rows[1]]},
+        },
+        "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": rows[:2]}},
+    }
+    result = _select((annual,), [rows[0]], other_facts=combined)
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    by_metric = {row.metric: row for row in observations}
+    assert by_metric["revenue"].current.reason == "conflicting_amounts"
+    assert by_metric["operating_cash_flow"].prior.amount == Decimal(90)
+
+
+def test_other_concept_cannot_select_one_of_two_competing_operating_prior_periods():
+    quarter, annual, rows = _packet()
+    other_prior = {**rows[1], "start": "2024-01-02"}
+    result = _select(
+        (annual, quarter),
+        [*rows, other_prior],
+        other_facts={"Revenues": {"units": {"USD": rows[:2]}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    assert result.preceding_year is None
+
+
+def test_a_complete_operating_pair_keeps_its_dates_despite_a_competing_other_concept():
+    _, annual, rows = _packet()
+    alternate_prior = {**rows[1], "start": "2024-01-02"}
+    result = _select(
+        (annual,),
+        rows[:2],
+        other_facts={"Revenues": {"units": {"USD": [rows[0], alternate_prior]}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.prior_year.start == date(2024, 1, 1)
+
+
+@pytest.mark.parametrize("bad_amount", [None, False, "90"])
+@pytest.mark.parametrize("alternate_dates", ["matching", "shifted_prior", "shifted_both"])
+def test_annual_operating_fact_keeps_its_period_even_when_its_amount_is_invalid(
+    bad_amount, alternate_dates
+):
+    _, annual, rows = _packet()
+    alternate = rows[:2]
+    if alternate_dates != "matching":
+        alternate[1] = {**alternate[1], "start": "2024-01-02"}
+    if alternate_dates == "shifted_both":
+        alternate[0] = {**alternate[0], "start": "2025-01-02"}
+        alternate[1] = {**alternate[1], "end": "2025-01-01"}
+
+    result = _select(
+        (annual,),
+        [rows[0], {**rows[1], "val": bad_amount}],
+        other_facts={"Revenues": {"units": {"USD": alternate}}},
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.current_year.start == date(2025, 1, 1)
+    assert result.periodic.prior_year.start == date(2024, 1, 1)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    by_metric = {row.metric: row for row in observations}
+    assert by_metric["operating_income"].current.amount == Decimal(100)
+    assert by_metric["operating_income"].prior == "invalid_fact"
+    if alternate_dates == "matching":
+        assert by_metric["revenue"].prior.amount == Decimal(90)
+    else:
+        assert by_metric["revenue"].prior == "no_fact_for_scope"
+
+
+def test_a_competing_operating_period_is_not_discarded_just_because_its_amount_is_invalid():
+    _, annual, rows = _packet()
+    assert (
+        _select(
+            (annual,),
+            [*rows[:2], {**rows[1], "start": "2024-01-02", "val": None}],
+            other_facts={"Revenues": {"units": {"USD": rows[:2]}}},
+        )
+        is None
+    )
+
+
+def test_the_10k_metadata_rule_does_not_admit_invalid_quarterly_operands():
+    quarter, annual, rows = _packet()
+    invalid = [*rows[:5], {**rows[5], "val": None}]
+    assert _select((annual, quarter), invalid) is None
+
+
+@pytest.mark.parametrize("reported_operating_current", [False, True])
+@pytest.mark.parametrize("cash_flow_dates", ["matching", "shifted_prior", "shifted_both"])
+def test_other_annual_concepts_cannot_hide_an_invalid_amount_by_shifting_its_dates(
+    reported_operating_current, cash_flow_dates
+):
+    _, annual, rows = _packet()
+    revenue = [{**rows[0], "val": 250}, {**rows[1], "val": None}]
+    cash_flow = [{**rows[0], "val": 0}, {**rows[1], "val": -5}]
+    if cash_flow_dates != "matching":
+        cash_flow[1]["start"] = "2024-01-02"
+    if cash_flow_dates == "shifted_both":
+        cash_flow[0]["start"] = "2025-01-02"
+        cash_flow[1]["end"] = "2025-01-01"
+    result = _select(
+        (annual,),
+        [rows[0]] if reported_operating_current else [],
+        other_facts={
+            "Revenues": {"units": {"USD": revenue}},
+            "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": cash_flow}},
+        },
+    )
+    if cash_flow_dates != "matching":
+        assert result is None
+        return
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    by_metric = {item.metric: item for item in observations}
+    assert by_metric["revenue"].current.amount == Decimal(250)
+    assert by_metric["revenue"].prior == "invalid_fact"
+    assert by_metric["operating_cash_flow"].current.amount == Decimal(0)
+    assert by_metric["operating_cash_flow"].prior.amount == Decimal(-5)
+
+
+@pytest.mark.parametrize("invalid_column", [0, 1])
+def test_a_non_numeric_alternative_cannot_be_the_only_support_for_an_annual_period(invalid_column):
+    _, annual, rows = _packet()
+    revenue = rows[:2]
+    revenue[invalid_column] = {**revenue[invalid_column], "val": None}
+    assert _select((annual,), [], other_facts={"Revenues": {"units": {"USD": revenue}}}) is None
+
+
+@pytest.mark.parametrize("wrong_scope", ["accession", "currency"])
+def test_wrong_scope_does_not_veto_supported_same_filing_annual_dates(wrong_scope):
+    _, annual, rows = _packet()
+    invalid = {**rows[1], "start": "2024-01-02", "val": None}
+    if wrong_scope == "accession":
+        invalid["accn"] = "0001234567-26-999999"
+    result = _select(
+        (annual,),
+        [],
+        other_facts={
+            "Revenues": {
+                "units": {"JPY" if wrong_scope == "currency" else "USD": [rows[0], invalid]}
+            },
+            "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": rows[:2]}},
+        },
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.prior_year.start == date(2024, 1, 1)
 
 
 def test_later_amendment_of_older_quarter_never_becomes_the_latest_period():

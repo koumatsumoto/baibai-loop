@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    _REVENUE_CONCEPTS,
     SecCompanyFactsCapture,
     SecFilingWitness,
     SecPublicFilingObservation,
@@ -14,6 +15,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     _clock,
     _object,
     _pin_companyfacts,
+    _PinnedCompanyFacts,
     _quarter_position,
     _reported_date,
 )
@@ -64,7 +66,7 @@ def select_sec_fiscal_periods(
     if latest is None:
         return None
     filing, index = latest
-    spans = _operating_income_spans(capture, latest, cik=cik, cutoff=asof)
+    spans = _period_spans(capture, latest, cik=cik, cutoff=asof)
     if filing.form == "10-K":
         columns = _fiscal_years(spans, index.report_end)
         annual = _annual_input(capture, latest, columns)
@@ -81,7 +83,7 @@ def select_sec_fiscal_periods(
     )
     if previous is None:
         return None
-    annual_spans = _operating_income_spans(capture, previous, cik=cik, cutoff=asof)
+    annual_spans = _period_spans(capture, previous, cik=cik, cutoff=asof)
     columns = _fiscal_years(annual_spans, previous[1].report_end)
     if columns is None:
         return None
@@ -106,7 +108,7 @@ def _only[T](candidates: set[T]) -> T | None:
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _operating_income_spans(
+def _period_spans(
     capture: SecCompanyFactsCapture,
     evidence: SecPeriodicFiling,
     *,
@@ -129,37 +131,101 @@ def _operating_income_spans(
             or source.received_at < (source.published_at or source.accepted_at)
         ):
             return set()
-        concept = _object(source.gaap.get("OperatingIncomeLoss"), "operating income concept")
-        rows = _object(concept.get("units"), "operating income units").get("USD")
-        if not isinstance(rows, list):
-            return set()
-        result = set()
-        for raw in rows:
-            row = _object(raw, "operating income row")
-            if row.get("accn") != filing.accession:
-                continue
-            if row.get("form") != filing.form or type(row.get("val")) not in (int, Decimal):
-                return set()
-            result.add(
-                SecReportedDuration(
-                    _reported_date(row.get("start")), _reported_date(row.get("end"))
-                )
-            )
-        return result
     except (ValueError, ArithmeticError):
         return set()
+
+    # A malformed amount does not erase a verified annual filing's dates.
+    # The individual metric readers still determine whether each value is usable.
+    operating, supported = _concept_spans(
+        source, "OperatingIncomeLoss", require_amount=filing.form != "10-K"
+    )
+    if filing.form != "10-K":
+        return operating
+    selected = _fiscal_years(operating, index.report_end)
+    if selected is not None and selected[1] is not None:
+        return operating
+
+    duration_concepts = (
+        *[concept.removeprefix("us-gaap:") for concept in _REVENUE_CONCEPTS],
+        "NetCashProvidedByUsedInOperatingActivities",
+    )
+    alternatives = tuple(
+        _concept_spans(source, tag, require_amount=False) for tag in duration_concepts
+    )
+    if selected is not None:
+        current, _ = selected
+        # Supplement the known year, never substitute a different current year.
+        alternatives = tuple(
+            (dates, amounts)
+            for dates, amounts in alternatives
+            if _year_end_span(dates, index.report_end) == current
+        )
+        supported = supported | {current}
+
+    # A dated but malformed supplemental row can disagree with a different
+    # calendar. It cannot, on its own, establish a new fiscal period.
+    dates = operating.union(*(observed for observed, _ in alternatives))
+    supported = supported.union(*(amounts for _, amounts in alternatives))
+    selected = _fiscal_years(dates, index.report_end)
+    if selected is None or selected[0] not in supported:
+        return set()
+    current, prior = selected
+    return {current, prior} if prior is not None and prior in supported else {current}
+
+
+def _concept_spans(
+    source: _PinnedCompanyFacts, tag: str, *, require_amount: bool
+) -> tuple[set[SecReportedDuration], set[SecReportedDuration]]:
+    """Return verified date spans and those with a numeric USD row."""
+    try:
+        concept = _object(source.gaap.get(tag), "fiscal period concept")
+        rows = _object(concept.get("units"), "fiscal period units").get("USD")
+        if not isinstance(rows, list):
+            return set(), set()
+        dates, numeric = set(), set()
+        for raw in rows:
+            row = _object(raw, "fiscal period row")
+            if row.get("accn") != source.filing.accession:
+                continue
+            amount = row.get("val")
+            valid = type(amount) is int or (type(amount) is Decimal and amount.is_finite())
+            if row.get("form") != source.filing.form or (require_amount and not valid):
+                return set(), set()
+            span = SecReportedDuration(
+                _reported_date(row.get("start")), _reported_date(row.get("end"))
+            )
+            dates.add(span)
+            if valid:
+                numeric.add(span)
+        return dates, numeric
+    except (ValueError, ArithmeticError):
+        return set(), set()
 
 
 type _FiscalYears = tuple[SecReportedDuration, SecReportedDuration | None]
 
 
 def _fiscal_years(spans: set[SecReportedDuration], report_end: date) -> _FiscalYears | None:
-    regular = {span for span in spans if span.fits_regular_fiscal_year}
-    current = _only({span for span in regular if span.end == report_end})
+    current = _year_end_span(spans, report_end)
     if current is None:
         return None
-    prior = _only({span for span in regular if (current.start - span.end).days == 1})
-    return current, prior
+    return current, _only(_preceding_year_spans(spans, current))
+
+
+def _year_end_span(spans: set[SecReportedDuration], report_end: date) -> SecReportedDuration | None:
+    return _only(
+        {span for span in spans if span.fits_regular_fiscal_year and span.end == report_end}
+    )
+
+
+def _preceding_year_spans(
+    spans: set[SecReportedDuration], current: SecReportedDuration
+) -> set[SecReportedDuration]:
+    return {
+        span
+        for span in spans
+        if span.fits_regular_fiscal_year and (current.start - span.end).days == 1
+    }
 
 
 def _annual_input(
