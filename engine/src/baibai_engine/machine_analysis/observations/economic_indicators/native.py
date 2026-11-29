@@ -112,12 +112,11 @@ def _one_value(series: SeriesDefinition, records: Sequence[Mapping[str, object]]
         current = [row for row in records if row.get("source_url") == current_url]
         records = current or records
     values = {_record_value(series, row) for row in records}
-    # Do not use one valid duplicate to conceal a missing source component.
-    if None in values:
-        return None
-    if len(values) != 1:
+    # A missing component must not hide a conflict between observed values.
+    if len(values - {None}) > 1:
         raise UnavailableObservationError(f"conflicting native inputs for {series.series_id}")
-    return values.pop()
+    # Do not use one valid duplicate to conceal a missing source component.
+    return None if None in values else values.pop()
 
 
 def _record_value(series: SeriesDefinition, row: Mapping[str, object]) -> float | None:
