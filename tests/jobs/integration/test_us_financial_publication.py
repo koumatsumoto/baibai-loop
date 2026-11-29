@@ -123,8 +123,34 @@ def _read(path, *, question=None):
     )
 
 
-def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(tmp_path):
+@pytest.mark.parametrize("has_adjusted_evidence", [False, True])
+def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
+    tmp_path, has_adjusted_evidence
+):
     ready = _financial_input()
+    if has_adjusted_evidence:
+        # Current split evidence remains attached even when no corresponding
+        # usable raw close qualifies this subject as a technical candidate.
+        first, *other = ready.technical.rows
+        measured = GeneratedModel(
+            model_id="technical_analysis",
+            subject=first.target.instrument_id,
+            calculation_revision="fixture",
+            payload={
+                "market": "US",
+                "primary_mic": first.target.listing_key[0],
+                "ticker": first.target.listing_key[1],
+                "price_source": "alpaca_sip_daily_split",
+            },
+        )
+        ready = replace(
+            ready,
+            technical=replace(
+                ready.technical,
+                models=(measured,),
+                rows=(replace(first, missing_current=False), *other),
+            ),
+        )
     source = tmp_path / "runs.sqlite"
     assert _publish(source, ready) == "published"
     restored = tmp_path / "restored.sqlite"
@@ -143,7 +169,8 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(tmp_
     ) == (1, 1, 1)
     (candidate,) = case["candidates"]
     assert candidate["symbol"] == "GOOG"
-    assert candidate["technical_model"] is None
+    assert (candidate["technical_model"] is not None) is has_adjusted_evidence
+    assert case["missing_current_count"] == (1 if has_adjusted_evidence else 2)
     assert candidate["financial_screening"]["growth"]["matched_paths"] == ["operating_recovery"]
     facts = candidate["financial_model"]["payload"]
     assert (

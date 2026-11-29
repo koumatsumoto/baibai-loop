@@ -284,6 +284,7 @@ def _replay_split(
         raw_scope_sha256=wire.raw_scope_sha256,
         raw_closed_at=wire.raw_closed_at,
         raw_expected=wire.raw_expected,
+        raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
     )
     if technical is None:
         return None

@@ -228,6 +228,7 @@ def admit_us_split_starter(
         raw_scope_sha256=day.scope_sha256,
         raw_closed_at=day.closed_at,
         raw_expected=day.expected,
+        raw_unpriced_asset_ids=day.unpriced_asset_ids,
         day=day,
     )
 
@@ -238,13 +239,18 @@ def replay_us_split_starter(
     raw_scope_sha256: str,
     raw_closed_at: datetime,
     raw_expected: int,
+    raw_unpriced_asset_ids: tuple[UUID, ...] | None,
 ) -> USTechnicalInput | None:
     """L2: consume one complete, producer-verified body; no native-price or latest-master GET."""
+    if raw_unpriced_asset_ids is None:
+        # A previously written split wire can be read for its write precondition, not price proof.
+        return None
     return _admit_starter(
         source,
         raw_scope_sha256=raw_scope_sha256,
         raw_closed_at=raw_closed_at,
         raw_expected=raw_expected,
+        raw_unpriced_asset_ids=raw_unpriced_asset_ids,
         day=None,
     )
 
@@ -255,6 +261,7 @@ def _admit_starter(
     raw_scope_sha256: str,
     raw_closed_at: datetime,
     raw_expected: int,
+    raw_unpriced_asset_ids: tuple[UUID, ...],
     day: AlpacaSIPDay | None,
 ) -> USTechnicalInput | None:
     if not source.calendars:
@@ -290,6 +297,12 @@ def _admit_starter(
     )
     if scope is None:
         return None
+    raw_unpriced = {f"us:alpaca:{asset_id}" for asset_id in raw_unpriced_asset_ids}
+    if len(raw_unpriced) != len(raw_unpriced_asset_ids) or not raw_unpriced < {
+        target.instrument_id for target in scope.targets
+    }:
+        return None
+
     listing_sha = sha256(pin).hexdigest()
     expected = _requests(scope, listing_sha, source.raw_sha256, source.calendars)
     if any(
@@ -309,5 +322,17 @@ def _admit_starter(
         closed_session_pin=True,
         starter=True,
     )
-    assert result is None or isinstance(result, USTechnicalInput)
-    return result
+    if result is None:
+        return None
+    assert isinstance(result, USTechnicalInput)
+    # The two series have distinct purposes. Do not erase split observations or
+    # let them substitute for the same listing's unavailable raw close.
+    return replace(
+        result,
+        rows=tuple(
+            replace(row, technical=replace(row.technical, state="unavailable", price_ready=False))
+            if row.target.instrument_id in raw_unpriced
+            else row
+            for row in result.rows
+        ),
+    )

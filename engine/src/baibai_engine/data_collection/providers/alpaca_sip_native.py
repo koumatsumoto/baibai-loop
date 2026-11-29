@@ -84,6 +84,13 @@ class AlpacaSIPDay(BaseModel):
         ):
             raise ValueError("cannot replace a SIP session with a different close or asset scope")
 
+    @property
+    def unpriced_asset_ids(self) -> tuple[UUID, ...]:
+        """Assets for which this exact raw receipt supplies no usable trading close."""
+        return tuple(
+            sorted((*self.missing, *self.unverified, *(bar.asset_id for bar in self.zero_volume)))
+        )
+
 
 class SavedAlpacaSIPDay(BaseModel):
     model_config = ConfigDict(frozen=True)
