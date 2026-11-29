@@ -65,8 +65,11 @@ from baibai_jobs.integration.us_sec_prepared import (
 )
 from baibai_jobs.integration.us_sec_source import USSecDailySource, USSecSourceConfig
 from baibai_jobs.integration.us_split_current import (
+    SplitAcquisitionCheck,
     read_current_us_split_wire,
+    read_us_split_retry_listing,
     save_current_us_split,
+    save_us_split_retry_listing,
     split_acquisition_status,
 )
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
@@ -197,6 +200,7 @@ def _refresh_current_master(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
+    before_rotation: Callable[[], None],
 ) -> dict[str, object]:
     if session is None:
         return {"status": "market_closed", "session": now_ny_day.isoformat()}
@@ -219,6 +223,7 @@ def _refresh_current_master(
             return None
         return prepare_alpaca_research_inventory(receipt, previous=prior).current
 
+    before_rotation()
     status = apply_listing_market_update(store, "US", replace_us)
     return {"status": status, "session": day, "received_assets": len(receipt.assets)}
 
@@ -234,6 +239,7 @@ def _refresh_split_starter(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
+    preflight: SplitAcquisitionCheck | None,
 ) -> str:
     # An ordinary failure refreshing today's roster does not invalidate yesterday's source.
     if master_stopped:
@@ -269,7 +275,7 @@ def _refresh_split_starter(
             return transport.handle_request(request)
 
     checked_clock()
-    disposition = split_acquisition_status(
+    disposition = preflight or split_acquisition_status(
         store, session=day.session, raw_sha256=raw.sha256, listing_bytes=pin
     )
     if disposition.status != "acquire":
@@ -473,8 +479,40 @@ def run_us_market_daily(
         )
     except (Exception, R2OperationStopped) as error:
         prices = {"status": "failed", "reason": type(error).__name__}
+    split_preflight = None
+    retry_pin_status = None
+    split_deadline = run_created_at + timedelta(minutes=80)
+    has_complete_raw = raw is not None and not raw.day.unverified and bool(raw.day.bars)
+    has_preclose_pin = (
+        raw is not None
+        and previous is not None
+        and _matches_preclose_master(previous, raw.day.session, raw.day.closed_at)
+    )
+
+    def preserve_split_pin() -> None:
+        nonlocal split_preflight, retry_pin_status
+        if not has_complete_raw or not has_preclose_pin or clock() >= split_deadline:
+            return
+        assert raw is not None
+        assert pin is not None
+        assert previous is not None
+        try:
+            split_preflight = split_acquisition_status(
+                store, session=raw.day.session, raw_sha256=raw.sha256, listing_bytes=pin
+            )
+            if split_preflight.status not in {"covered", "newer"} and clock() < split_deadline:
+                save_us_split_retry_listing(
+                    store,
+                    listing=previous,
+                    raw=raw,
+                    cutoff=clock(),
+                    before_write=lambda: clock() < split_deadline,
+                )
+        except (Exception, R2OperationStopped) as error:
+            retry_pin_status = "unavailable:" + type(error).__name__
+
     # The current session still needs a pre-close master for the next run, even
-    # when the earlier price collection failed. Do not publish prices from this refresh.
+    # when the earlier price collection or the optional retry pin failed.
     master_stopped = False
     try:
         master = _refresh_current_master(
@@ -485,6 +523,7 @@ def run_us_market_daily(
             credentials=credentials,
             transport=transport,
             clock=clock,
+            before_rotation=preserve_split_pin,
         )
     except (Exception, R2OperationStopped) as error:
         master = {"status": "failed", "reason": type(error).__name__}
@@ -492,17 +531,34 @@ def run_us_market_daily(
     complete = prices["status"] in ("saved", "already_saved", "no_closed_session") and master[
         "status"
     ] in ("market_closed", "already_current", "updated", "unchanged")
+    split_pin, split_listing = pin, previous
+    if (
+        has_complete_raw
+        and not has_preclose_pin
+        and not master_stopped
+        and clock() < split_deadline
+    ):
+        assert raw is not None
+        try:
+            retry = read_us_split_retry_listing(store, raw=raw, cutoff=clock())
+            if retry is not None:
+                split_pin, split_listing = retry
+                retry_pin_status = "reused"
+        except (Exception, R2OperationStopped) as error:
+            retry_pin_status = "unavailable:" + type(error).__name__
+
     try:
         split = _refresh_split_starter(
             store,
-            pin=pin,
-            previous=previous,
+            pin=split_pin,
+            previous=split_listing,
             raw=raw,
             master_stopped=master_stopped,
             run_created_at=run_created_at,
             credentials=credentials,
             transport=transport,
             clock=clock,
+            preflight=split_preflight,
         )
     except AcquisitionDeadlineExceeded:
         split = "budget_exhausted"
@@ -513,6 +569,8 @@ def run_us_market_daily(
         "listing_master": master,
         "split_technical": split,
     }
+    if retry_pin_status is not None:
+        report["split_retry_pin"] = retry_pin_status
     if sec_source is not None:
         capture_sec_identity = sec_source.capture_identity
     if capture_sec_identity is not None:
@@ -520,12 +578,13 @@ def run_us_market_daily(
             master_stopped
             or prices.get("reason") == "R2OperationStopped"
             or split == "unavailable:R2OperationStopped"
+            or retry_pin_status == "unavailable:R2OperationStopped"
         )
         # SIP and split run first. Reserve time for filing originals within the remainder
         # of the 90-minute job instead of giving all of it to preclose identity.
         started = clock()
         deadline = min(started + _SEC_BUDGET, run_created_at + timedelta(minutes=80))
-        filing_target = _sec_filing_target(previous, raw)
+        filing_target = _sec_filing_target(split_listing, raw)
         has_filing_work = sec_source is not None and isinstance(filing_target, USSecDailyTarget)
         identity_deadline = min(
             started + _SEC_IDENTITY_BUDGET,

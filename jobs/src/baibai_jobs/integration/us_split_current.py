@@ -12,17 +12,22 @@ from functools import partial
 from hashlib import md5, sha256
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from compression import zstd
 
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
+    LISTING_MASTER_MAX_BYTES,
+    CurrentListingMarket,
     decode_current_listing_master,
+    encode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
+from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
@@ -32,6 +37,8 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_jobs.integration.listing_master_current import ListingMasterStore
+from baibai_jobs.integration.us_daily_plan import plan_current_alpaca_research_prices
+from baibai_jobs.integration.us_daily_prices import require_native_sip_scope
 from baibai_jobs.integration.us_sec_daily import ReadUSSecFinancial, USSecDailyTarget
 from baibai_jobs.integration.us_sec_prepared import read_prepared_us_pair
 from baibai_jobs.integration.us_split_starter import (
@@ -49,7 +56,9 @@ from baibai_jobs.integration.us_split_wire import (
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 
 SPLIT_CURRENT_KEY = "l1/alpaca/sip-split-window/v1/current.json.zst"
+SPLIT_RETRY_LISTING_KEY = "l1/alpaca/sip-split-window/v1/retry-listing.json"
 _LOG = logging.getLogger(__name__)
+_NY = ZoneInfo("America/New_York")
 type SaveDisposition = Literal[
     "updated",
     "unchanged",
@@ -62,13 +71,95 @@ type SaveDisposition = Literal[
 ]
 
 
-def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] | None:
+def _checked(
+    store: CheckedObjectMetadataReader, key: str, *, max_bytes: int
+) -> tuple[bytes, RemoteObject] | None:
     # Only the object observed in a single response matters, not whether it stays current.
     if isinstance(store, Boto3R2Store):
-        return store.get_checked_object(
-            SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT, single_attempt=True
+        return store.get_checked_object(key, max_bytes=max_bytes, single_attempt=True)
+    return store.get_checked_object(key, max_bytes=max_bytes)
+
+
+def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] | None:
+    return _checked(store, SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
+
+
+def _retry_listing(body: bytes) -> CurrentListingMarket:
+    markets = decode_current_listing_master(body)
+    if markets.keys() != {"US"}:
+        raise ValueError("US split retry pin must contain only its fixed US section")
+    return markets["US"]
+
+
+def _require_retry_scope(
+    listing: CurrentListingMarket, raw: SavedAlpacaSIPDay, *, cutoff: datetime
+) -> None:
+    day = raw.day
+    plan = plan_current_alpaca_research_prices(
+        listing,
+        today_open=False,
+        price_session=day.session,
+        price_close_at=day.closed_at,
+        cutoff=cutoff,
+        adjustment="raw",
+        closed_session_pin=True,
+    )
+    if (
+        not day.bars
+        or day.unverified
+        or plan is None
+        or listing.received_at.astimezone(_NY).date() != day.session
+    ):
+        raise ValueError("US split retry requires complete raw prices and their pre-close pin")
+    require_native_sip_scope(day, plan, closed_at=day.closed_at)
+
+
+def save_us_split_retry_listing(
+    store: ListingMasterStore,
+    *,
+    listing: CurrentListingMarket,
+    raw: SavedAlpacaSIPDay,
+    cutoff: datetime,
+    before_write: Callable[[], bool],
+) -> None:
+    """Retain one actual fixed US input before the shared master advances."""
+    _require_retry_scope(listing, raw, cutoff=cutoff)
+    body = encode_current_listing_master({"US": listing})
+    limit = LISTING_MASTER_MAX_BYTES
+    saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=limit)
+    prior_etag = None
+    if saved is not None:
+        prior_body, metadata = saved
+        prior = _retry_listing(prior_body)
+        if prior.slice.session > listing.slice.session or prior_body == body:
+            return
+        if prior.slice.session == listing.slice.session:
+            raise ValueError("US split retry already pins different listing bytes for this date")
+        prior_etag = metadata.etag
+    if before_write():
+        put_private(
+            store,
+            SPLIT_RETRY_LISTING_KEY,
+            body,
+            previous_etag=prior_etag,
+            max_bytes=limit,
+            single_attempt=True,
         )
-    return store.get_checked_object(SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
+
+
+def read_us_split_retry_listing(
+    store: CheckedObjectMetadataReader, *, raw: SavedAlpacaSIPDay, cutoff: datetime
+) -> tuple[bytes, CurrentListingMarket] | None:
+    """Reuse only the actual completed raw day's original pre-close membership."""
+    saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=LISTING_MASTER_MAX_BYTES)
+    if saved is None:
+        return None
+    body, _ = saved
+    listing = _retry_listing(body)
+    if listing.slice.session != raw.day.session:
+        return None
+    _require_retry_scope(listing, raw, cutoff=cutoff)
+    return body, listing
 
 
 def read_current_us_split_wire(
