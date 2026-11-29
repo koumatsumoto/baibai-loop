@@ -1,6 +1,7 @@
 """Bind a chosen US Runs candidate through independent reviews without pinning old reports."""
 
 import json
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
@@ -274,3 +275,23 @@ def test_unselected_share_class_is_not_a_candidate_but_can_be_an_explicit_report
     assert capsys.readouterr().err == "FAIL draft\n"
     assert main(["draft-digest", draft]) == 0
     assert json.loads(capsys.readouterr().out)["report_id"] == raw["report_id"]
+
+
+@pytest.mark.parametrize("damage", ["truncated", "bad_deflate"])
+@pytest.mark.parametrize(
+    "broken_payload_table",
+    ["screening_selection", "generated_model"],
+)
+def test_unreadable_runs_is_a_draft_error_not_a_traceback(
+    tmp_path, screening, capsys, damage, broken_payload_table
+):
+    runs, raw = screening()
+    draft = _write(tmp_path / "draft.json", raw)
+    with sqlite3.connect(runs) as connection:
+        if damage == "truncated":
+            expression = "substr(payload_gzip, 1, length(payload_gzip)-3)"
+        else:
+            expression = "X'1F8B08000000000000FF070000000000000000'"
+        connection.execute(f"UPDATE {broken_payload_table} SET payload_gzip={expression}")
+    assert main(["draft-digest", draft, "--runs-path", str(runs)]) == 2
+    assert capsys.readouterr().err == "FAIL draft\n"

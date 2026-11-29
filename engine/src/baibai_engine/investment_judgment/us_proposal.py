@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import zlib
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
@@ -387,17 +388,20 @@ def _require_screening_basis(draft: ReportDraft, path: Path | None) -> None:
         require_saved_us_candidate,
     )
 
-    require_saved_us_candidate(
-        path,
-        generation_id=ref.generation_id,
-        selection_id=ref.screening_selection_id,
-        selection_sha256=ref.selection_sha256,
-        session=draft.expected_session_et,
-        known_at=draft.cutoff_at,
-        listing=(draft.venue, draft.ticker),
-        instrument_id=draft.listing_basis.instrument_id,
-        issuer_cik=draft.cik,
-    )
+    try:
+        require_saved_us_candidate(
+            path,
+            generation_id=ref.generation_id,
+            selection_id=ref.screening_selection_id,
+            selection_sha256=ref.selection_sha256,
+            session=draft.expected_session_et,
+            known_at=draft.cutoff_at,
+            listing=(draft.venue, draft.ticker),
+            instrument_id=draft.listing_basis.instrument_id,
+            issuer_cik=draft.cik,
+        )
+    except (EOFError, zlib.error) as error:
+        raise ValueError("the pinned US screening result is unreadable") from error
 
 
 def admit_new_us_report(
