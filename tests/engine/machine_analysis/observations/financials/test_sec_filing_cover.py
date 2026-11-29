@@ -193,14 +193,21 @@ def test_conflicting_titles_and_duplicate_matching_contexts_are_ambiguous():
         ("NYSE American LLC", "XASE"),
         ("NYSE Arca, Inc.", "ARCX"),
         ("Cboe BZX Exchange, Inc.", "BATS"),
+        ("The Texas Stock Exchange", "TXSE"),
+        ("TXSE", "TXSE"),
     ],
 )
-def test_exact_cover_venue_distinguishes_nyse_family_and_cboe_bzx(visible, mic):
+def test_filing_cover_requires_the_identified_primary_listing_venue(visible, mic):
     correct = _observe(_capture(_row(venue=visible)), venue=mic)
     assert isinstance(correct, SecCoverSecurity)
     assert (correct.exchange_label, correct.primary_mic) == (visible, mic)
     wrong = "XNYS" if mic != "XNYS" else "XASE"
     assert _observe(_capture(_row(venue=visible)), venue=wrong) == "no_matching_context"
+
+
+@pytest.mark.parametrize("venue", ["NYSE", "NYSE Texas", "Nasdaq Texas", "TXSD"])
+def test_other_texas_venues_and_the_previous_nyse_listing_are_not_txse_cover_evidence(venue):
+    assert _observe(_capture(_row(venue=venue)), venue="TXSE") == "no_matching_context"
 
 
 @pytest.mark.parametrize("generic_venue", ["CBOE", "Cboe BYX Exchange, Inc.", "NYSE Group"])

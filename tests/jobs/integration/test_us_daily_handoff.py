@@ -206,7 +206,7 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
             _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed)
 
 
-@pytest.mark.parametrize("venue", ["XASE", "ARCX", "BATS"])
+@pytest.mark.parametrize("venue", ["XASE", "ARCX", "BATS", "TXSE"])
 def test_additional_primary_venue_requires_its_generated_daily_handoff(
     invoke, tmp_path, capsys, venue
 ):

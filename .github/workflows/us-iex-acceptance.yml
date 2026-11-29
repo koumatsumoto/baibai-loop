@@ -17,10 +17,10 @@ permissions:
   contents: read
 
 jobs:
-  sec-live-smoke:
+  current-scope-sip:
     if: ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/dot/3110-sec-live-smoke' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -33,57 +33,8 @@ jobs:
           enable-cache: false
       - id: uvdeps
         run: uv sync --locked --no-dev
-      - name: Request Alpaca Paper calendar with the existing job credentials
+      - name: Fetch flattened 11/27 SIP coverage from the current Alpaca roster
         env:
           APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
           APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
-        run: |
-          uv run --offline --no-sync python - <<'PY'
-          import json
-          from datetime import UTC, datetime
-          from httpx2 import HTTPTransport
-          from baibai_jobs.integration.us_daily_handoff import (
-              alpaca_paper_credentials_from_env, receive_us_daily_calendar,
-          )
-          def now():
-              return datetime.now(UTC)
-          try:
-              creds = alpaca_paper_credentials_from_env()
-          except ValueError:
-              raise SystemExit("alpaca_credentials_invalid_or_missing") from None
-          with HTTPTransport(trust_env=False, retries=0) as transport:
-              cal, wire = receive_us_daily_calendar(credentials=creds, transport=transport, clock=now)
-          print(json.dumps({
-              "calendar_http": wire.response.status_code if wire else None,
-              "problem": cal.problem, "calendar_date": cal.end.isoformat(),
-              "calendar_date_open": cal.is_open(cal.end),
-              "window_sessions": len(cal.sessions),
-              "last_session": cal.sessions[-1].trading_date.isoformat() if cal.sessions else None,
-          }, sort_keys=True))
-          raise SystemExit(int(cal.problem is not None))
-          PY
-      - name: Request SEC CompanyFacts for one public issuer
-        if: ${{ !cancelled() && steps.uvdeps.conclusion == 'success' }}
-        run: |
-          uv run --offline --no-sync python - <<'PY'
-          import json
-          from datetime import UTC, datetime
-          from uuid import uuid4
-          from httpx2 import HTTPTransport
-          from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery, capture_sec_edgar
-          from baibai_jobs.integration.us_market_daily import _SEC_CONTACT_EMAIL
-          def now():
-              return datetime.now(UTC)
-          with HTTPTransport(trust_env=False, retries=0) as transport:
-              receipt = capture_sec_edgar(
-                  SecEdgarQuery("companyfacts", "21344"), transport=transport,
-                  contact_email=_SEC_CONTACT_EMAIL, attempt_id=uuid4(), clock=now,
-              )
-          if isinstance(receipt, str):
-              raise SystemExit(receipt)
-          print(json.dumps({
-              "companyfacts_http": receipt.status_code,
-              "cik": receipt.request.cik, "state": receipt.state, "bytes": len(receipt.body),
-          }, sort_keys=True))
-          raise SystemExit(int(receipt.status_code != 200 or receipt.state != "received"))
-          PY
+        run: uv run --offline --no-sync python tools/diagnostics/us_current_roster_coverage_once.py

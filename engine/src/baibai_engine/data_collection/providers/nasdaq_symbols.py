@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Literal
 
-type PrimaryUSVenue = Literal["XNAS", "XNYS", "XASE", "ARCX", "BATS"]
+type PrimaryUSVenue = Literal["XNAS", "XNYS", "XASE", "ARCX", "BATS", "TXSE"]
 type DirectoryFile = Literal["nasdaqlisted.txt", "otherlisted.txt"]
 
 # Nasdaq Trader's otherlisted listing codes, not the execution venue of a quote.
@@ -17,7 +17,8 @@ _OTHER_LISTED: dict[str, PrimaryUSVenue] = {
     "P": "ARCX",
     "Z": "BATS",  # Cboe BZX Equities, not Cboe's other venues.
 }
-US_PRIMARY_VENUES: frozenset[PrimaryUSVenue] = frozenset({"XNAS", *_OTHER_LISTED.values()})
+NASDAQ_DIRECTORY_VENUES: frozenset[PrimaryUSVenue] = frozenset({"XNAS", *_OTHER_LISTED.values()})
+US_PRIMARY_VENUES: frozenset[PrimaryUSVenue] = NASDAQ_DIRECTORY_VENUES | {"TXSE"}
 
 _CREATION_MINUTE = r"[0-9]{10}:[0-9]{2}"
 _DEPOSITARY_DESCRIPTION = re.compile(
