@@ -343,6 +343,70 @@ def test_the_10k_metadata_rule_does_not_admit_invalid_quarterly_operands():
     assert _select((annual, quarter), invalid) is None
 
 
+@pytest.mark.parametrize("reported_operating_current", [False, True])
+@pytest.mark.parametrize("cash_flow_dates", ["matching", "shifted_prior", "shifted_both"])
+def test_other_annual_concepts_cannot_hide_an_invalid_amount_by_shifting_its_dates(
+    reported_operating_current, cash_flow_dates
+):
+    _, annual, rows = _packet()
+    revenue = [{**rows[0], "val": 250}, {**rows[1], "val": None}]
+    cash_flow = [{**rows[0], "val": 0}, {**rows[1], "val": -5}]
+    if cash_flow_dates != "matching":
+        cash_flow[1]["start"] = "2024-01-02"
+    if cash_flow_dates == "shifted_both":
+        cash_flow[0]["start"] = "2025-01-02"
+        cash_flow[1]["end"] = "2025-01-01"
+    result = _select(
+        (annual,),
+        [rows[0]] if reported_operating_current else [],
+        other_facts={
+            "Revenues": {"units": {"USD": revenue}},
+            "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": cash_flow}},
+        },
+    )
+    if cash_flow_dates != "matching":
+        assert result is None
+        return
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    observations = result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(observations, tuple)
+    by_metric = {item.metric: item for item in observations}
+    assert by_metric["revenue"].current.amount == Decimal(250)
+    assert by_metric["revenue"].prior == "invalid_fact"
+    assert by_metric["operating_cash_flow"].current.amount == Decimal(0)
+    assert by_metric["operating_cash_flow"].prior.amount == Decimal(-5)
+
+
+@pytest.mark.parametrize("invalid_column", [0, 1])
+def test_a_non_numeric_alternative_cannot_be_the_only_support_for_an_annual_period(invalid_column):
+    _, annual, rows = _packet()
+    revenue = rows[:2]
+    revenue[invalid_column] = {**revenue[invalid_column], "val": None}
+    assert _select((annual,), [], other_facts={"Revenues": {"units": {"USD": revenue}}}) is None
+
+
+@pytest.mark.parametrize("wrong_scope", ["accession", "currency"])
+def test_wrong_scope_does_not_veto_supported_same_filing_annual_dates(wrong_scope):
+    _, annual, rows = _packet()
+    invalid = {**rows[1], "start": "2024-01-02", "val": None}
+    if wrong_scope == "accession":
+        invalid["accn"] = "0001234567-26-999999"
+    result = _select(
+        (annual,),
+        [],
+        other_facts={
+            "Revenues": {
+                "units": {"JPY" if wrong_scope == "currency" else "USD": [rows[0], invalid]}
+            },
+            "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": rows[:2]}},
+        },
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.prior_year.start == date(2024, 1, 1)
+
+
 def test_later_amendment_of_older_quarter_never_becomes_the_latest_period():
     quarter, annual, rows = _packet()
     older = _evidence(

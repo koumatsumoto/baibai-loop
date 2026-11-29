@@ -134,59 +134,72 @@ def _period_spans(
     except (ValueError, ArithmeticError):
         return set()
 
-    # A malformed metric amount does not erase a verified annual filing's dates.
-    # Its value is checked separately when each certified period is observed.
-    operating = _concept_spans(source, "OperatingIncomeLoss", require_amount=filing.form != "10-K")
+    # A malformed amount does not erase a verified annual filing's dates.
+    # The individual metric readers still determine whether each value is usable.
+    operating, supported = _concept_spans(
+        source, "OperatingIncomeLoss", require_amount=filing.form != "10-K"
+    )
     if filing.form != "10-K":
         return operating
     selected = _fiscal_years(operating, index.report_end)
     if selected is not None and selected[1] is not None:
         return operating
 
-    # A 10-K can report other complete annual columns without operating income.
-    # Use their dates only; the individual metric readers still admit each amount.
     duration_concepts = (
         *[concept.removeprefix("us-gaap:") for concept in _REVENUE_CONCEPTS],
         "NetCashProvidedByUsedInOperatingActivities",
     )
-    alternatives = tuple(_concept_spans(source, tag) for tag in duration_concepts)
-    if selected is None:
-        return operating.union(*alternatives)
-    current, _ = selected
-    # A known annual anchor may gain a prior column, not a different current year.
-    return operating | {
-        prior
-        for spans in alternatives
-        if _year_end_span(spans, index.report_end) == current
-        for prior in _preceding_year_spans(spans, current)
-    }
+    alternatives = tuple(
+        _concept_spans(source, tag, require_amount=False) for tag in duration_concepts
+    )
+    if selected is not None:
+        current, _ = selected
+        # Supplement the known year, never substitute a different current year.
+        alternatives = tuple(
+            (dates, amounts)
+            for dates, amounts in alternatives
+            if _year_end_span(dates, index.report_end) == current
+        )
+        supported = supported | {current}
+
+    # A dated but malformed supplemental row can disagree with a different
+    # calendar. It cannot, on its own, establish a new fiscal period.
+    dates = operating.union(*(observed for observed, _ in alternatives))
+    supported = supported.union(*(amounts for _, amounts in alternatives))
+    selected = _fiscal_years(dates, index.report_end)
+    if selected is None or selected[0] not in supported:
+        return set()
+    current, prior = selected
+    return {current, prior} if prior is not None and prior in supported else {current}
 
 
 def _concept_spans(
-    source: _PinnedCompanyFacts, tag: str, *, require_amount: bool = True
-) -> set[SecReportedDuration]:
+    source: _PinnedCompanyFacts, tag: str, *, require_amount: bool
+) -> tuple[set[SecReportedDuration], set[SecReportedDuration]]:
+    """Return verified date spans and those with a numeric USD row."""
     try:
         concept = _object(source.gaap.get(tag), "fiscal period concept")
         rows = _object(concept.get("units"), "fiscal period units").get("USD")
         if not isinstance(rows, list):
-            return set()
-        result = set()
+            return set(), set()
+        dates, numeric = set(), set()
         for raw in rows:
             row = _object(raw, "fiscal period row")
             if row.get("accn") != source.filing.accession:
                 continue
-            if row.get("form") != source.filing.form or (
-                require_amount and type(row.get("val")) not in (int, Decimal)
-            ):
-                return set()
-            result.add(
-                SecReportedDuration(
-                    _reported_date(row.get("start")), _reported_date(row.get("end"))
-                )
+            amount = row.get("val")
+            valid = type(amount) is int or (type(amount) is Decimal and amount.is_finite())
+            if row.get("form") != source.filing.form or (require_amount and not valid):
+                return set(), set()
+            span = SecReportedDuration(
+                _reported_date(row.get("start")), _reported_date(row.get("end"))
             )
-        return result
+            dates.add(span)
+            if valid:
+                numeric.add(span)
+        return dates, numeric
     except (ValueError, ArithmeticError):
-        return set()
+        return set(), set()
 
 
 type _FiscalYears = tuple[SecReportedDuration, SecReportedDuration | None]

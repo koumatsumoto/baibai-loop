@@ -12,10 +12,8 @@ from baibai_engine.storage.objects.r2 import ObjectStore
 from baibai_jobs.integration.us_daily_prices import USDailyPriceCollection, native_sip_scope
 
 
-def write_alpaca_sip_day(
-    store: ObjectStore,
-    collection: USDailyPriceCollection,
-) -> SavedAlpacaSIPDay | None:
+def prepare_alpaca_sip_day(collection: USDailyPriceCollection) -> AlpacaSIPDay:
+    """Project validated observations to the common native day, without choosing a store key."""
     plan = collection.plan
     by_symbol, digest = native_sip_scope(plan)
     bars: list[AlpacaSIPDayBar] = []
@@ -39,7 +37,7 @@ def write_alpaca_sip_day(
                 receipt_sha256=source.body_sha256,
             )
         )
-    day = AlpacaSIPDay(
+    return AlpacaSIPDay(
         session=plan.price_session,
         closed_at=collection.session_close_at.astimezone(UTC),
         scope_sha256=digest,
@@ -60,4 +58,10 @@ def write_alpaca_sip_day(
             )
         ),
     )
-    return save_alpaca_sip_day(store, day)
+
+
+def write_alpaca_sip_day(
+    store: ObjectStore,
+    collection: USDailyPriceCollection,
+) -> SavedAlpacaSIPDay | None:
+    return save_alpaca_sip_day(store, prepare_alpaca_sip_day(collection))

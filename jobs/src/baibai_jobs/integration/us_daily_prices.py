@@ -167,9 +167,33 @@ def collect_current_us_daily_prices(
     if plan is None:
         return None
 
+    return collect_planned_us_daily_prices(
+        plan,
+        closed_at=session.close_at,
+        cutoff=cutoff,
+        attempt_id=attempt_id,
+        clock=clock,
+        transport=transport,
+        previous_day=previous_day,
+        wait_and_retry=wait_and_retry,
+    )
+
+
+def collect_planned_us_daily_prices(
+    plan: USDailyPricePlan,
+    *,
+    closed_at: datetime,
+    cutoff: datetime,
+    attempt_id: UUID,
+    clock: Callable[[], datetime],
+    transport: Callable[[str], BarsResponse],
+    previous_day: AlpacaSIPDay | None = None,
+    wait_and_retry: Callable[[BarsCapture], bool] | None = None,
+) -> USDailyPriceCollection:
+    """Capture a fixed scope after its verified close, without deciding its roster basis."""
     retry_symbols: set[str] | None = None
     if previous_day is not None:
-        by_symbol = require_native_sip_scope(previous_day, plan, closed_at=session.close_at)
+        by_symbol = require_native_sip_scope(previous_day, plan, closed_at=closed_at)
         pending = set(previous_day.unverified)
         retry_symbols = {symbol for symbol, asset in by_symbol.items() if asset in pending}
 
@@ -206,4 +230,4 @@ def collect_current_us_daily_prices(
                 429,
             }
         receipts.append(USPriceBatchReceipt(capture, coverage))
-    return USDailyPriceCollection(plan, tuple(receipts), session.close_at)
+    return USDailyPriceCollection(plan, tuple(receipts), closed_at)
