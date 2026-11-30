@@ -280,7 +280,10 @@ def has_received_share_action(
         )
         and (
             str(traded_at) in confirmed_days
-            or factor is None
+            # An invalid received factor is unresolved, not proof of a zero balance.
+            or not isinstance(factor, int | float)
+            or not isfinite(factor)
+            or factor <= 0
             or share_unit_factor(
                 JQuantsAdjustmentFactorEvent(
                     ticker=ticker,
