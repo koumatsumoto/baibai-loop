@@ -80,6 +80,14 @@ def read_us_discovery_selection_from_connection(
     )
 
 
+def read_latest_us_discovery_id_from_connection(
+    connection: sqlite3.Connection, *, as_of: date, known_at: datetime
+) -> str | None:
+    """Read only the latest eligible US publication's ID in the same Runs snapshot."""
+    header = find_publication_header(connection, market="US", as_of=as_of, known_at=known_at)
+    return header[0] if header is not None else None
+
+
 def validate_saved_us_candidate_models(
     evidence: ModelInputSlice | None, row: USSelectionRow
 ) -> tuple[GeneratedModel | None, GeneratedModel | None]:

@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
+    read_latest_us_discovery_id_from_connection,
     read_us_discovery_selection_from_connection,
     validate_saved_us_candidate_models,
 )
@@ -16,7 +17,6 @@ from baibai_engine.machine_analysis.generation.query import (
     read_research_model_inputs_from_connection,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
-from baibai_engine.machine_analysis.screening.selection_query import find_publication_header
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 _PAGE_SIZE = 24
@@ -236,10 +236,10 @@ def require_saved_us_candidate(
         if selection_session is not None and selection_session != session:
             # The original evidence must be knowable at the report cutoff. A later
             # publication in the supplied Runs may supersede it before a new save.
-            latest = find_publication_header(
-                connection, market="US", as_of=session, known_at=checked_at or known_at
+            latest_id = read_latest_us_discovery_id_from_connection(
+                connection, as_of=session, known_at=checked_at or known_at
             )
-            if latest is None or latest[0] != selection_id:
+            if latest_id != selection_id:
                 raise ValueError("a newer US screening publication supersedes the delayed basis")
         row = next(
             (item for item in saved.result.rows if item.instrument_id == instrument_id), None
