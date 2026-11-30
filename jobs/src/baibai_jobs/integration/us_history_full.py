@@ -540,9 +540,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument(
-        "--through", type=_ny_date, help="a trading date whose New York day has already ended"
+        "--through",
+        type=_ny_date,
+        help="a trading date whose New York day has ended; omit for a full year",
     )
     args = parser.parse_args(argv)
+    try:
+        history_period_prefix(args.year, through=args.through)
+    except ValueError as error:
+        parser.error(str(error))
     try:
         with (
             closing(

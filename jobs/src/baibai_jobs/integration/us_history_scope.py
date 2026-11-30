@@ -118,4 +118,6 @@ def history_period_prefix(year: int, *, through: date | None = None) -> str:
         return prefix
     if type(through) is not date or through.year != year:
         raise ValueError("historical SIP through date must belong to its requested year")
+    if through == date(year, 12, 31):
+        raise ValueError("omit --through for a full New York calendar year")
     return f"{prefix}through-{through.isoformat()}/"
