@@ -15,6 +15,9 @@ from typing import Any, cast
 
 from pydantic import JsonValue
 
+from baibai_engine.data_collection.providers.jquants.full_day_native import (
+    require_visible_full_day_scopes,
+)
 from baibai_engine.data_collection.providers.jquants.margin_alerts_native import (
     FixedMarginAlertsL1,
     MarginAlertsL1,
@@ -61,18 +64,6 @@ def _days(start: date, end: date) -> tuple[date, ...]:
     return tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
 
 
-def _validate_clock(scopes: dict[str, Any], evaluated_at: datetime) -> None:
-    if evaluated_at.utcoffset() is None:
-        raise ValueError("evaluation time requires a timezone")
-    if any(
-        datetime.fromisoformat(stamp) > evaluated_at
-        for scope in scopes.values()
-        for field in ("confirmed_at", "last_attempt_at", "changed_at")
-        if (stamp := scope.get(field))
-    ):
-        raise ValueError("margin alerts state is later than the evaluation clock")
-
-
 def fixed_input(
     store: ObjectStore,
     fixed: FixedMarginAlertsL1,
@@ -84,7 +75,7 @@ def fixed_input(
     """Fix requested publication days and current native state, not a projected population."""
     head = fixed.value()
     scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in _days(start, end)}
-    _validate_clock(scopes, evaluated_at)
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     summary: dict[str, Any] = {
         "selection_start": start.isoformat(),
         "selection_end": end.isoformat(),
@@ -216,7 +207,7 @@ def _project_days(
     evaluated_at = datetime.fromisoformat(str(summary["evaluated_at"]))
     selected = read_margin_alerts_input(store, descriptor, days=days)
     scopes: dict[str, Any] = selected["scopes"]
-    _validate_clock(scopes, evaluated_at)
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     adopted = {scope["adopted"]: day for day, scope in scopes.items() if scope.get("adopted")}
     found = set()
     # The source writer replaces adopted days; clear only days it will not write.

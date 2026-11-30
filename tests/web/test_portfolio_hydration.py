@@ -274,21 +274,15 @@ def test_scoped_fill_retains_release_integrity_and_leaves_failed_store_unchanged
         item = fixed.dataset_manifest("jquants.daily_bars").partitions[0].objects[0]
         (mirror / item.key).write_bytes(b"corrupt")
     else:
-        calls = 0
-
-        def moved_after_load():
-            nonlocal calls
-            calls += 1
-            return (
-                (origin.release_id, origin.release_manifest_sha256)
-                if calls == 1
-                else ("newer", "c" * 64)
-            )
-
         mocker.patch.object(
-            snapshot_write_cli, "_resolve_release_target", return_value=(fixed, moved_after_load)
+            snapshot_write_cli,
+            "recheck_current_release",
+            side_effect=[(origin.release_id, origin.release_manifest_sha256), ("newer", "c" * 64)],
         )
     before = market.read_bytes()
     assert _fill("hydrate-portfolio", mirror, market) == 1
-    assert "error:" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "error:" in error
+    if failure == "moved":
+        assert "the current release moved" in error
     assert market.read_bytes() == before

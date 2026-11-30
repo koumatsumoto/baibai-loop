@@ -8,8 +8,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from baibai_engine.investment_judgment.workflow.case_screening import (
-    SavedUSTechnicalSelection,
-    read_us_technical_selection_from_connection,
+    SavedUSDiscoverySelection,
+    read_us_discovery_selection_from_connection,
     validate_saved_us_candidate_models,
 )
 from baibai_engine.machine_analysis.generation.query import (
@@ -51,7 +51,7 @@ def read_us_discovery_context(
     if path.is_file():
         with closing(connect_read_only(path)) as connection:
             connection.execute("BEGIN")
-            saved = read_us_technical_selection_from_connection(
+            saved = read_us_discovery_selection_from_connection(
                 connection,
                 selection_id=selection_id,
                 as_of=as_of,
@@ -66,7 +66,7 @@ def read_us_discovery_context(
 
 
 def _read_page(
-    connection: Connection, saved: SavedUSTechnicalSelection, page: int, question: str | None
+    connection: Connection, saved: SavedUSDiscoverySelection, page: int, question: str | None
 ) -> dict[str, Any]:
     multi = saved.result.includes_financial_screening
     inspection = question in ("input_gap", "universe")
@@ -216,7 +216,7 @@ def require_saved_us_candidate(
     """Verify an explicitly selected subject and its evidence using one fixed Runs read."""
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
-        saved = read_us_technical_selection_from_connection(
+        saved = read_us_discovery_selection_from_connection(
             connection,
             selection_id=selection_id,
             as_of=session,

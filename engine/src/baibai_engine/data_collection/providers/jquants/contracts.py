@@ -100,6 +100,19 @@ def page_envelope(page: JQuantsPage) -> dict[str, Any]:
     return payload
 
 
+def next_page_query(
+    payload: Mapping[str, object], base: Mapping[str, str], seen: set[str]
+) -> dict[str, str] | None:
+    """Consume the provider cursor once for both live reception and retained pages."""
+    cursor = payload.get("pagination_key")
+    if cursor is None or cursor == "":
+        return None
+    if not isinstance(cursor, str) or cursor in seen:
+        raise JQuantsAcquisitionError("invalid or repeated J-Quants pagination key")
+    seen.add(cursor)
+    return {**base, "pagination_key": cursor}
+
+
 def page_records(page: JQuantsPage) -> list[dict[str, Any]]:
     """Read all source fields without normalizing dates, numbers or missing values."""
     return cast(list[dict[str, Any]], page_envelope(page)["data"])
@@ -149,15 +162,12 @@ def _complete_request(
         payload = page_envelope(page)
         if records is not None:
             records.extend(payload["data"])
-        cursor = payload.get("pagination_key")
-        if cursor is None or cursor == "":
+        next_query = next_page_query(payload, base, seen)
+        if next_query is None:
             if index != len(pages) - 1:
                 raise JQuantsAcquisitionError("J-Quants request continues after its final page")
             return JQuantsRequest(source, pages[0].query, tuple(pages))
-        if not isinstance(cursor, str) or cursor in seen:
-            raise JQuantsAcquisitionError("invalid or repeated J-Quants pagination key")
-        seen.add(cursor)
-        expected_query = {**base, "pagination_key": cursor}
+        expected_query = next_query
     raise JQuantsAcquisitionError("J-Quants request is incomplete")
 
 
