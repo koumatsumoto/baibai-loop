@@ -110,7 +110,7 @@ Company Research factsは年次/訂正と比較年度の任意入力。外部/�
 
 - **日本株**：J-Quantsの未調整価格は円/株。[分析用の価格換算](../../engine/src/baibai_engine/machine_analysis/observations/prices/price_basis.py)は固定入力内で同じ基準に揃える。権利落ちの価格係数を株数・配当に流用せず、株式単位は確定した分割・併合で換算する。OHLC・出来高・売買代金の[六つとも明示null](../../engine/src/baibai_engine/machine_analysis/observations/prices/jquants_normalization.py)の行だけを提供元の「売買なし」と読み、行不在・部分欠測・不正値を区別する。
   生のVoまたはVaが0の行は[J-Quants仕様](https://jpx-jquants.com/ja/spec/eq-bars-daily)と矛盾する。原本を残し、終値・売買代金の根拠には採用しない。調整済み出来高の丸め値とは区別する。
-- **米国株**：実暦のNY立会と引け前に確認した同じ立会の銘柄を照合する。[SIP無調整日足](../../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py)は引け以降に受領したUSD/株と株数、受領時刻・本文ハッシュを保つ。公式終値や約定値ではない。完全応答で足がない場合と、取得失敗・未完了で確認できない場合は別。全件が確認済み不在なら、記録は残っても価格取得成功やL2算出に数えない。
+- **米国株**：実暦でNYの日足対象日とその前営業日を確定し、前営業日に受領したAlpaca一覧の資産IDを対象として固定する。日足の立会日と銘柄一覧の日付は別に扱う。[SIP無調整日足](../../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py)は引け以降に受領したUSD/株と株数、受領時刻・本文ハッシュを保つ。公式終値や約定値ではない。完全応答で足がない場合と、取得失敗・未完了で確認できない場合は別。全件が確認済み不在なら、記録は残っても価格取得成功やL2算出に数えない。
 - **用途**：米国の[テクニカル](../../jobs/src/baibai_jobs/integration/us_technical_input.py)は別のSIP分割調整済み日足を使う。受領した調整版を固定するが、各立会当時の調整版は再現しない。最新足がない銘柄は判定不能、履歴が足りない指標は未算出。調整値を評価価格や注文値にせず、IEX・前立会値・別取得世代・0で不足を補わない。保存済みの結果も新方式で補完しない。
 
 <a id="relative-market-comparison"></a>

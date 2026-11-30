@@ -102,13 +102,16 @@ def plan_current_us_daily_prices(
     adjustment: Literal["raw", "split"],
     price_close_at: datetime | None = None,
     closed_session_pin: bool = False,
+    previous_session: date | None = None,
 ) -> USDailyPricePlan | None:
     """Use today's scope on an open NY day, even before its close.
 
     Use the explicitly supplied pin's source, not an automatic provider fallback.
     A weekend does not create a retroactive listing, broker decision or price.
     """
-    if closed_session_pin and (current is None or current.source != ALPACA_ASSETS_SOURCE):
+    if (closed_session_pin or previous_session is not None) and (
+        current is None or current.source != ALPACA_ASSETS_SOURCE
+    ):
         return None
     if current is not None and current.source == ALPACA_ASSETS_SOURCE:
         return plan_current_alpaca_research_prices(
@@ -119,6 +122,7 @@ def plan_current_us_daily_prices(
             adjustment=adjustment,
             price_close_at=price_close_at,
             closed_session_pin=closed_session_pin,
+            previous_session=previous_session,
         )
     if cutoff.utcoffset() is None:
         raise ValueError("US daily price plan requires a timezone")
@@ -162,6 +166,7 @@ def plan_current_alpaca_research_prices(
     adjustment: Literal["raw", "split"],
     price_close_at: datetime | None = None,
     closed_session_pin: bool = False,
+    previous_session: date | None = None,
 ) -> USDailyPricePlan | None:
     """Plan explicit current research coverage without making broker-order claims."""
     identities = alpaca_research_ids_for_close(
@@ -170,13 +175,18 @@ def plan_current_alpaca_research_prices(
         price_session=price_session,
         price_close_at=price_close_at,
         cutoff=cutoff,
+        previous_session=previous_session,
     )
     if current is None or not identities:
         return None
-    if closed_session_pin and (
-        price_close_at is None
-        or not matches_alpaca_preclose_listing(
-            current, session=price_session, close_at=price_close_at
+    if (
+        closed_session_pin
+        and previous_session is None
+        and (
+            price_close_at is None
+            or not matches_alpaca_preclose_listing(
+                current, session=price_session, close_at=price_close_at
+            )
         )
     ):
         return None
@@ -225,7 +235,10 @@ def _daily_plan(
 
 
 def _verified_window(
-    readings: Iterable[AlpacaCalendarReading], *, cutoff: datetime
+    readings: Iterable[AlpacaCalendarReading],
+    *,
+    cutoff: datetime,
+    expected_price_session: date | None = None,
 ) -> tuple[PriceCalendar, tuple[datetime, ...], datetime, bool] | None:
     today = cutoff.astimezone(_NY).date()
     known: dict[date, USRegularSession | None] = {}
@@ -251,10 +264,14 @@ def _verified_window(
             known[day] = row
     if confirmed_at is None or today not in known:
         return None
+    if expected_price_session is not None:
+        expected = known.get(expected_price_session)
+        if expected is None or expected.close_at > cutoff:
+            return None
     # Walk civil days, not just provider's open dates, so missing calendar pages
     # can never silently shorten the momentum/path windows.
     sessions: list[USRegularSession] = []
-    day = today
+    day = today if expected_price_session is None else expected_price_session
     while len(sessions) < TECHNICAL_WINDOW_SESSIONS:
         if day not in known:
             return None
@@ -294,16 +311,22 @@ def plan_us_technical_scope(
     cutoff: datetime,
     sample: USTechnicalSampleKey | None = None,
     closed_session_pin: bool = False,
+    previous_session: date | None = None,
+    expected_price_session: date | None = None,
 ) -> USTechnicalScope | None:
     """Keep the ordinary scope unless using the exact previous finished session's pin."""
     if closed_session_pin and sample is not None:
         raise ValueError("closed-session technical scope cannot be used for a trial")
     if cutoff.utcoffset() is None:
         raise ValueError("US technical cutoff requires a timezone")
-    window = _verified_window(calendars, cutoff=cutoff)
+    window = _verified_window(
+        calendars, cutoff=cutoff, expected_price_session=expected_price_session
+    )
     if current is None or window is None:
         return None
     calendar, closes, start_clock, today_open = window
+    if previous_session is not None and calendar.trading_dates[-2] != previous_session:
+        return None
     plan = plan_current_us_daily_prices(
         current,
         today_open=today_open,
@@ -312,6 +335,7 @@ def plan_us_technical_scope(
         cutoff=cutoff,
         adjustment="split",
         closed_session_pin=closed_session_pin,
+        previous_session=previous_session,
     )
     if plan is None:
         return None

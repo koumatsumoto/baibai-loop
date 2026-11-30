@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Annotated
 from zoneinfo import ZoneInfo
+
+from pydantic import Field
 
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
@@ -27,6 +30,21 @@ class USResearchListingBasis:
 
     listing_session_et: date
     instrument_id: str
+    # A prior roster has a real date of its own; keep the admission session for rechecks.
+    admission_session_et: Annotated[date | None, Field(exclude_if=lambda d: d is None)] = None
+
+    @property
+    def admitted_session(self) -> date:
+        return self.admission_session_et or self.listing_session_et
+
+    def permits_recheck(self, current: USResearchListingBasis) -> bool:
+        # A fresher verification of the same security is fine; never downgrade a signed basis.
+        return self == current or (
+            self.admission_session_et is not None
+            and current.admission_session_et is None
+            and self.admitted_session == current.admitted_session
+            and self.instrument_id == current.instrument_id
+        )
 
     def __post_init__(self) -> None:
         if not self.instrument_id.strip():
@@ -58,6 +76,7 @@ def require_us_research_listing(
     checked_at: datetime,
     price_session: date,
     session_close_at: datetime,
+    allow_previous_roster: bool,
 ) -> USResearchListingBasis:
     """Do not bind old prices to a relisted/reused/venue-transferred security."""
     if any(instant.utcoffset() is None for instant in (cutoff, checked_at, session_close_at)):
@@ -79,16 +98,24 @@ def require_us_research_listing(
         or completed.close_at.astimezone(UTC) != session_close_at.astimezone(UTC)
     ):
         raise ValueError("US Research price session is not the latest verified completed session")
+    prior = (
+        calendar.previous_session_date(completed)
+        if allow_previous_roster and current is not None and current.slice.session < price_session
+        else None
+    )
     identities = alpaca_research_ids_for_close(
         current,
         today_open=listing_session == cutoff.astimezone(_NY).date(),
         price_session=price_session,
         price_close_at=completed.close_at,
         cutoff=cutoff,
+        previous_session=prior,
     )
     instrument_id = next((identity for candidate, identity in identities if candidate == key), None)
     if instrument_id is None:
         raise ValueError(
             "US Research requires the exact current Alpaca identity at the price close"
         )
+    if prior is not None:
+        return USResearchListingBasis(prior, instrument_id, admission_session_et=listing_session)
     return USResearchListingBasis(listing_session, instrument_id)
