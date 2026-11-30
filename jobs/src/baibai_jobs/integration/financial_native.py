@@ -21,6 +21,9 @@ from baibai_engine.data_collection.providers.jquants.financial_native import (
     FixedFinancialL1,
     read_financial_requests,
 )
+from baibai_engine.data_collection.providers.jquants.full_day_native import (
+    require_visible_full_day_scopes,
+)
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.financial_inputs import (
     FINANCIAL_PROJECTION_REVISION,
@@ -47,8 +50,6 @@ def model_input(
     store: ObjectStore, fixed: FixedFinancialL1, *, as_of: date, evaluated_at: datetime
 ) -> FinancialModelInput:
     """Use retained native documents, with exact membership and acquisition state saved together."""
-    if evaluated_at.utcoffset() is None:
-        raise ValueError("evaluation time requires a timezone")
     head = fixed.value()
     # Disclosure-date selection belongs to each model. Growth intentionally uses
     # later retained corrections for old accounting periods.
@@ -59,11 +60,7 @@ def model_input(
     end = max(as_of, max(retained_days))
     days = tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
     scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in days}
-    for scope in scopes.values():
-        for field in ("confirmed_at", "last_attempt_at", "changed_at"):
-            stamp = scope.get(field)
-            if stamp is not None and datetime.fromisoformat(stamp) > evaluated_at:
-                raise ValueError("financial confirmation state is later than the evaluation clock")
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     identities = {
         identity
         for scope in scopes.values()

@@ -13,7 +13,7 @@ import json
 import sqlite3
 import zlib
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -186,6 +186,28 @@ class FullDayAttempt:
             ),
             value["failure"],
         )
+
+
+def require_visible_full_day_scopes(
+    scopes: Iterable[Mapping[str, object]], evaluated_at: datetime
+) -> None:
+    """Require selected head metadata to be known by the cutoff, not the native rows it names."""
+    if evaluated_at.utcoffset() is None:
+        raise ValueError("evaluation time requires a timezone")
+    for scope in scopes:
+        for field in ("confirmed_at", "last_attempt_at", "changed_at"):
+            value = scope.get(field)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise ValueError(f"J-Quants {field} must be a timestamp")
+            stamp = datetime.fromisoformat(value)
+            if stamp.utcoffset() is None:
+                raise ValueError(f"J-Quants {field} requires a timezone")
+            if stamp > evaluated_at:
+                raise ValueError(
+                    f"J-Quants {field}: confirmation state is later than the evaluation clock"
+                )
 
 
 @dataclass(frozen=True, slots=True)

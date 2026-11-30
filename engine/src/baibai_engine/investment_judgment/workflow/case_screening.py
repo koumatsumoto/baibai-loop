@@ -33,7 +33,7 @@ from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 
 @dataclass(frozen=True, slots=True)
-class SavedUSTechnicalSelection:
+class SavedUSDiscoverySelection:
     selection_id: str
     generation_id: str
     price_session: str
@@ -43,14 +43,14 @@ class SavedUSTechnicalSelection:
     result: USDiscoverySelection
 
 
-def read_us_technical_selection_from_connection(
+def read_us_discovery_selection_from_connection(
     connection: sqlite3.Connection,
     *,
     selection_id: str | None,
     as_of: date,
     known_at: datetime,
     expected_generation_id: str | None,
-) -> SavedUSTechnicalSelection | None:
+) -> SavedUSDiscoverySelection | None:
     """Bind typed US screening evidence in the caller's Runs read transaction."""
     header = find_publication_header(
         connection,
@@ -71,11 +71,11 @@ def read_us_technical_selection_from_connection(
         market="US",
     )
     if saved is None:
-        raise ValueError("US technical discovery publication unavailable")
+        raise ValueError("US discovery publication unavailable")
     published, digest, selection = saved
     if not isinstance(selection.result, USDiscoverySelection):
-        raise ValueError("saved selection is not a US technical publication")
-    return SavedUSTechnicalSelection(
+        raise ValueError("saved selection is not a US discovery publication")
+    return SavedUSDiscoverySelection(
         identity, generation, price_session, evaluated_at, published, digest, selection.result
     )
 

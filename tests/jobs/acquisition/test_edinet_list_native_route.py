@@ -612,6 +612,7 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
 
     from baibai_engine.storage.objects import r2
     from baibai_engine.storage.sqlite.snapshot import backup_to_new_file
+    from baibai_jobs.publication import _snapshot_target
     from baibai_jobs.publication import snapshot_write_cli as cli
 
     store, owner = owner_at(tmp_path, [receipt()])
@@ -632,7 +633,13 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
 
     monkeypatch.setattr(cli, "open_lake", opened)
     monkeypatch.setattr(cli, "prefetching_hydration_cache", prefetched)
-    monkeypatch.setattr(cli, "_resolve_release_target", lambda *args: (release, None))
+
+    def read_pinned(source, release_id, *, manifest_sha256):
+        assert source is cache.source
+        assert (release_id, manifest_sha256) == ("fixture-release", "a" * 64)
+        return release
+
+    monkeypatch.setattr(_snapshot_target, "resolve_release", read_pinned)
     seen = []
 
     def write(*args, **kwargs):
@@ -652,6 +659,10 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
         cli.main(
             [
                 command,
+                "--release",
+                "fixture-release",
+                "--manifest-sha256",
+                "a" * 64,
                 "--mirror",
                 str(tmp_path / "mirror"),
                 "--store",

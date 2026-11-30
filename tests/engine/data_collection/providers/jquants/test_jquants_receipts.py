@@ -132,6 +132,8 @@ def test_malformed_json_is_committed_before_parse_failure(conn):
         (b"[]", "lacks a data array"),
         (b'{"data":{}}', "lacks a data array"),
         (b'{"data":[null],"pagination_key":"next"}', "non-record row"),
+        (b'{"data":[],"pagination_key":false}', "invalid or repeated"),
+        (b'{"data":[],"pagination_key":[]}', "invalid or repeated"),
     ],
 )
 def test_invalid_envelope_is_retained_and_rejected_again_on_complete_read(conn, body, message):
@@ -161,8 +163,11 @@ def test_second_page_http_failure_leaves_first_page_explicitly_incomplete(conn):
     assert not conn.in_transaction
 
 
-def test_empty_data_is_a_complete_raw_observation(conn):
-    body = b'{ "data": [] }'
+@pytest.mark.parametrize(
+    "body",
+    [b'{ "data": [] }', b'{"data":[],"pagination_key":null}', b'{"data":[],"pagination_key":""}'],
+)
+def test_empty_data_is_a_complete_raw_observation(conn, body):
     request_id = acquire_request(conn, client(Session(body)), "market_calendar", {})
     request = read_complete_request(conn, request_id)
     assert len(request.pages) == 1
