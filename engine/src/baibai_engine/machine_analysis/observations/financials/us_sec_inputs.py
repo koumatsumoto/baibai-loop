@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
 )
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     alpaca_research_ids_for_close,
+    matches_alpaca_preclose_listing,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
@@ -190,11 +191,8 @@ def bind_us_sec_inputs(
     if any(stamp.utcoffset() is None for stamp in (price_close_at, cutoff)):
         raise ValueError("US SEC binding requires timezone-aware clocks")
     cutoff, close = cutoff.astimezone(UTC), price_close_at.astimezone(UTC)
-    if (
-        current.source != ALPACA_ASSETS_SOURCE
-        or current.slice.session != price_session
-        or current.received_at >= close
-        or close > cutoff
+    if close > cutoff or not matches_alpaca_preclose_listing(
+        current, session=price_session, close_at=close
     ):
         raise ValueError("US SEC inputs require a fixed preclose master for the price session")
     scope = alpaca_research_ids_for_close(

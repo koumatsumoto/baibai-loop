@@ -1,5 +1,6 @@
 """Exercise the source-to-stock binding with recorded-shape SEC receipts."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -326,9 +327,20 @@ def test_wrong_symbol_fails_without_losing_the_other_class():
     assert result.by_issuer[_CIK].symbols == ("GOOGL",)
 
 
-def test_price_close_scope_cannot_be_reconstructed_with_a_postclose_master():
+@pytest.mark.parametrize(
+    "receipt", [_FIRST - timedelta(days=1), _CLOSE], ids=["prior-ny-date", "at-close"]
+)
+def test_sec_binding_requires_the_roster_actually_received_before_close_on_the_session(receipt):
     with pytest.raises(ValueError, match="fixed preclose master"):
-        _bind(master=_master(seen=_CLOSE, received=_CLOSE))
+        _bind(master=_master(seen=receipt, received=receipt))
+
+
+def test_sec_binding_rejects_a_complete_roster_with_no_price_eligible_listings():
+    # All received assets can be outside the SIP research scope.
+    master = _master()
+    empty = replace(master, slice=replace(master.slice, rows=()))
+    with pytest.raises(ValueError, match="fixed preclose master"):
+        _bind(master=empty)
 
 
 @pytest.mark.parametrize(

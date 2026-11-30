@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 import sqlite3
-from collections.abc import Mapping
 from datetime import datetime
 
-from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.portfolio.ledger.events import round_valuation_yen
 from baibai_engine.primitives.time import JST
-from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 from baibai_web.readmodel.builders.presentation import (
     holding_view,
     percentage,
@@ -25,8 +21,6 @@ from baibai_web.sources.protocols import (
     LedgerSource,
     MarketSource,
 )
-
-_LOGGER = logging.getLogger(__name__)
 
 
 def build_dashboard(
@@ -54,16 +48,13 @@ def build_dashboard(
         )
 
     snapshot = portfolio.snapshot
-    security_names: Mapping[str, str] = {}
-    if snapshot.holdings:
-        try:
-            security_names = market.security_names(
-                at=now, tickers=tuple(holding.ticker for holding in snapshot.holdings)
-            )
-        except (OSError, JQuantsProviderError, SQLiteSchemaError, sqlite3.Error) as error:
-            _LOGGER.warning(
-                "保有の銘柄名を取得できないためtickerで表示します (%s)", type(error).__name__
-            )
+    security_names = (
+        market.security_names(
+            at=now, tickers=tuple(holding.ticker for holding in snapshot.holdings)
+        )
+        if snapshot.holdings
+        else {}
+    )
     holdings = [
         holding_view(
             holding,
