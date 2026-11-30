@@ -5,15 +5,14 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from tests.engine.machine_analysis.observations.financials.test_edinet_comparison_native import (
-    ByteConnection,
-    correction,
-    fixed_archives,
-)
-from tests.engine.machine_analysis.observations.financials.test_edinet_comparisons import (
+from tests.helpers.edinet_comparisons import (
     ASOF,
     archive,
+    archive_connection,
+    correction,
+    fixed_archives,
     metadata,
+    serialized,
 )
 
 from baibai_engine.machine_analysis.models.company_financials.reported_comparisons import (
@@ -22,17 +21,7 @@ from baibai_engine.machine_analysis.models.company_financials.reported_compariso
 from baibai_engine.machine_analysis.observations.disclosures import edinet_document_store
 from baibai_engine.machine_analysis.observations.financials import edinet_comparison_reader as owner
 from baibai_engine.machine_analysis.observations.financials import edinet_comparisons as extraction
-from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError
-
-
-def serialized(population):
-    return canonical_json(
-        {
-            ticker: [item.model_dump(mode="json") for item in items]
-            for ticker, items in population.items()
-        }
-    )
 
 
 @pytest.fixture
@@ -54,18 +43,20 @@ def read(monkeypatch):
 
     def run(documents, bodies, *, seeds=(), route="native", fixed=None, **kwargs):
         counts.update(extract=0, xml=0)
-        store, archives = fixed or fixed_archives({(doc, 1): body for doc, body in bodies})
+        retained = {(doc, 1): body for doc, body in bodies}
+        store, archives = fixed or fixed_archives(retained)
         store.get_keys.clear()
         monkeypatch.setattr(
             edinet_document_store, "read_observed_documents", lambda *a, **k: documents
         )
-        result = owner.read_comparison_population(
-            ByteConnection(bodies, forbidden=route == "native"),
-            as_of=kwargs.pop("as_of", ASOF),
-            archives=archives if route == "native" else None,
-            prior_observations=seeds,
-            **kwargs,
-        )
+        with archive_connection(retained, native=route == "native") as connection:
+            result = owner.read_comparison_population(
+                connection,
+                as_of=kwargs.pop("as_of", ASOF),
+                archives=archives if route == "native" else None,
+                prior_observations=seeds,
+                **kwargs,
+            )
         return result, dict(counts), store.get_keys
 
     return run

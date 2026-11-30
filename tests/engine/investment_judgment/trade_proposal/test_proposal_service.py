@@ -1680,7 +1680,7 @@ def test_old_uncertain_no_action_keeps_exact_read_and_retry(tmp_path):
     assert _counts(case.app) == before
 
 
-def test_live_latest_gate_applies_to_buy_but_not_no_action(case):
+def test_same_assessment_core_new_review_blocks_buy_but_preserves_no_action(case):
     buy = reviewed_proposal(case)
     no_action = reviewed_proposal(case, action="no_action")
     document, review = pair_payload(review_number=22)

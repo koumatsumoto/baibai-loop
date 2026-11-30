@@ -13,6 +13,7 @@ from tests.helpers.proposal import (
 )
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
+from baibai_engine.investment_judgment.trade_proposal.contracts import ProposalError
 from baibai_engine.investment_judgment.trade_proposal.inputs import build_proposal_context
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 
@@ -28,11 +29,17 @@ def _context(case):
     )
 
 
-def _new_pair(case, *, ticker="1234", unresolved=False):
+def _new_pair(case, *, ticker="1234", unresolved=False, unsupported=False):
     document, review = pair_payload(
         ticker=ticker,
         review_number=3,
-        price_case="undetermined" if unresolved else "supported_at_quote",
+        price_case=(
+            "undetermined"
+            if unresolved
+            else "not_supported_at_quote"
+            if unsupported
+            else "supported_at_quote"
+        ),
     )
     if unresolved:
         document["conclusion"]["stance"] = "uncertain"
@@ -50,6 +57,11 @@ def _new_pair(case, *, ticker="1234", unresolved=False):
     else:
         document["valuation"]["base"]["terminal_value_per_share_yen"] = "2200"
         review["recalculated_projections"][0]["terminal_value_per_share_yen"] = "2200"
+    if unsupported:
+        document["conclusion"]["stance"] = "unsupported"
+        document["investment_case"].update(
+            status="broken", status_reason="合成の追加開示で旧仮説を反証した。"
+        )
     update_review_hash(document, review)
     return AssessmentStoreService(
         case.app, clock=lambda: PUBLISHED + timedelta(minutes=2)
@@ -142,3 +154,45 @@ def test_old_saved_no_action_exact_read_and_retry_are_not_a_current_projection(t
     assert read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app) == saved
     assert service.publish(draft) == saved
     assert case.app.read_bytes() == original
+
+
+@pytest.mark.parametrize("new_assessment", ["unresolved", "unsupported"])
+def test_new_cash_retention_cannot_reuse_support_withdrawn_by_a_new_assessment(
+    tmp_path, new_assessment
+):
+    case = backend_case(tmp_path)
+    no_action = reviewed_proposal(case, action="no_action")
+    defer = reviewed_proposal(case, action="defer")
+    service = TradeProposalService(
+        case.app,
+        listing_reader=case.listing_reader,
+        sqlite_path=case.market,
+        clock=lambda: PUBLISHED,
+    )
+    assert service.check(no_action).valid
+
+    newer = _new_pair(
+        case, unresolved=new_assessment == "unresolved", unsupported=new_assessment == "unsupported"
+    )
+    assert (
+        newer.document.valuation.status == "unresolved"
+        if new_assessment == "unresolved"
+        else newer.document.conclusion.stance == "unsupported"
+    )
+    before = case.app.read_bytes()
+    current = TradeProposalService(
+        case.app,
+        listing_reader=case.listing_reader,
+        sqlite_path=case.market,
+        clock=lambda: PUBLISHED + timedelta(minutes=3),
+    )
+    validation = current.check(no_action)
+    assert not validation.valid
+    assert [reason.code for reason in validation.blockers] == ["latest_assessment_required"]
+    with pytest.raises(ProposalError, match="見送りを確定できません"):
+        current.publish(no_action)
+    assert case.app.read_bytes() == before
+    assert current.check(defer).valid
+    saved = current.publish(defer)
+    assert saved.items[0].action == "defer"
+    assert saved.items[0].assessment_ref == no_action.items[0].assessment_ref

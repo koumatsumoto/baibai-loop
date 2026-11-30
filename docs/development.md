@@ -63,7 +63,7 @@ uv run lint-imports
 
 採用条件の反例は[入力の境界](architecture.md#external-input-contract)に従う。容量不足なら `df -h . "${TMPDIR:-/tmp}"` を確認し、空の実行専用一時領域を `TMPDIR` に指定して対象テストをやり直す。既存データのある場所を `--basetemp` にしない。
 
-[Python CI](../.github/workflows/ci.yml)はmain向けPRと手動、[Web CI](../.github/workflows/web.yml)のPR検証はフロント・Worker・配信契約などの変更時に動く。[通常のfixture](../tests/conftest.py)は実通信を止める。[R2実通信テスト](../tests/integration/test_lake_r2_acceptance.py)は通常スキップし、明示承認された書込・削除用の専用非本番bucketでだけ `-n 0` を使う。固有prefixのうち作成が確かめられたkeyだけを掃除し、不明ならログのprefixを確認する。CIの成功を本番受入とは扱わない。
+[Python CI](../.github/workflows/ci.yml)はmain向けPRと手動、[Web CI](../.github/workflows/web.yml)のPR検証はフロント・Worker・配信契約などの変更時に動く。[通常のfixture](../tests/conftest.py)は実通信を止める。[R2実通信テスト](../tests/integration/test_lake_r2_acceptance.py)は通常スキップし、明示承認された書込・削除用の専用非本番bucketでだけ `-n 0` を使う。固有prefixのうち作成が確かめられたkeyだけを掃除し、不明ならログのprefixを確認する。検証結果には、対象版、使った入口、正常例と反例、未確認の範囲を残す。CLIでは終了コードだけでなく、利用者が読む出力と、書込みを伴う場合は失敗時に残った状態まで確かめる。隔離fixture・CIの成功と本番の証拠は別に記録する。
 
 <a id="webの確認"></a>
 ## Webの確認

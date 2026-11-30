@@ -2,13 +2,16 @@
 
 import hashlib
 import json
-import zipfile
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
-from io import BytesIO
-from pathlib import Path
 
 import pytest
+from tests.helpers.edinet_comparisons import (
+    ASOF,
+    FIXTURES,
+    archive,
+    metadata,
+)
 from tests.helpers.edinet_documents import store_edinet_documents
 
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
@@ -37,27 +40,7 @@ from baibai_engine.machine_analysis.observations.financials.financial_documents 
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
-FIXTURES = Path(__file__).parents[4] / "fixtures" / "edinet" / "comparisons"
-ASOF = date(2026, 10, 30)
 RELEASE = InputRelease(release_id="synthetic-comparisons", manifest_sha256="a" * 64)
-
-
-def archive(doc="S100YRSR", replace=None):
-    stream = BytesIO()
-    with zipfile.ZipFile(stream, "w") as bundle:
-        for suffix in [".xbrl", "_pre.xml"]:
-            content = (FIXTURES / (doc + suffix)).read_bytes()
-            for before, after in (replace or {}).items():
-                content = content.replace(before, after)
-            entry = zipfile.ZipInfo(
-                "XBRL/PublicDoc/" + doc + suffix, date_time=(2000, 1, 1, 0, 0, 0)
-            )
-            bundle.writestr(entry, content)
-    return stream.getvalue()
-
-
-def metadata(doc="S100YRSR"):
-    return json.loads((FIXTURES / (doc + ".json")).read_text())
 
 
 def extract(doc="S100YRSR", **kwargs):

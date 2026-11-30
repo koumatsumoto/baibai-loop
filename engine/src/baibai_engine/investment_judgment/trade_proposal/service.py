@@ -16,6 +16,7 @@ from baibai_engine.investment_judgment.independent_review.lifecycle import revie
 from baibai_engine.investment_judgment.stock_assessment.store import (
     ReviewedAssessment,
     latest_assessment_id,
+    load_reviewed_assessment,
     require_assessment_ref,
 )
 from baibai_engine.investment_judgment.trade_proposal.conditions import (
@@ -76,6 +77,19 @@ def _limit_for_partial_buy(item: BuyItem) -> Decimal:
         return item.terms.limit_price_yen
     assert item.proposed_limit_yen is not None
     return item.proposed_limit_yen
+
+
+def _newer_assessment_withdraws_support(
+    connection: sqlite3.Connection, pair: ReviewedAssessment
+) -> bool:
+    """現在評価の否定・未算出を、旧支持のままの見送りで回避しない。"""
+    if pair.document.conclusion.stance != "supported":
+        return False
+    head_id = latest_assessment_id(connection, pair.document.input_snapshot.ticker)
+    if head_id is None or head_id == pair.assessment_id:
+        return False
+    head = load_reviewed_assessment(connection, head_id).document
+    return head.conclusion.stance == "unsupported" or head.valuation.status == "unresolved"
 
 
 def _validate_action(
@@ -404,6 +418,17 @@ def _check_proposal(
                 )
             )
         if item.action == "no_action":
+            if _newer_assessment_withdraws_support(connection, pair):
+                blockers.append(
+                    GateReason(
+                        code="latest_assessment_required",
+                        message=(
+                            "新しい公開評価で旧評価の支持が維持されないため、"
+                            "旧評価で見送りを確定できません。再比較するかdeferで記録してください。"
+                        ),
+                    )
+                )
+                continue
             reason = no_action_blocker(
                 pair,
                 inputs=proposal.inputs,
