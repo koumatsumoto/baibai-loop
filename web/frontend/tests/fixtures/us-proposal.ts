@@ -12,6 +12,7 @@ export const usProposalFixture: LatestUSProposalView = {
     share_class: 'Class A common',
     currency: 'USD',
     session_et: '2026-11-27',
+    screening_session_et: null,
     cutoff_at: '2026-11-28T16:00:00Z',
     published_at: '2026-11-28T17:10:00Z',
     reviewed_at: '2026-11-28T17:00:00Z',

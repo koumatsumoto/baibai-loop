@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
+    read_latest_us_discovery_id_from_connection,
     read_us_discovery_selection_from_connection,
     validate_saved_us_candidate_models,
 )
@@ -208,12 +209,14 @@ def require_saved_us_candidate(
     selection_id: str,
     selection_sha256: str,
     session: date,
+    selection_session: date | None = None,
+    checked_at: datetime | None = None,
     known_at: datetime,
     listing: ListingKey,
     instrument_id: str,
     issuer_cik: str,
 ) -> None:
-    """Verify an explicitly selected subject and its evidence using one fixed Runs read."""
+    """Verify the signed selection. Only the latest known selection may bridge a price-day lag."""
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
         saved = read_us_discovery_selection_from_connection(
@@ -225,10 +228,19 @@ def require_saved_us_candidate(
         )
         if (
             saved is None
-            or saved.price_session != session.isoformat()
+            or saved.selection_id != selection_id
+            or saved.price_session != (selection_session or session).isoformat()
             or saved.sha256 != selection_sha256
         ):
             raise ValueError("report differs from its fixed US screening publication")
+        if selection_session is not None and selection_session != session:
+            # The original evidence must be knowable at the report cutoff. A later
+            # publication in the supplied Runs may supersede it before a new save.
+            latest_id = read_latest_us_discovery_id_from_connection(
+                connection, as_of=session, known_at=checked_at or known_at
+            )
+            if latest_id != selection_id:
+                raise ValueError("a newer US screening publication supersedes the delayed basis")
         row = next(
             (item for item in saved.result.rows if item.instrument_id == instrument_id), None
         )

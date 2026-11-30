@@ -679,6 +679,7 @@ export interface USProposalView {
   share_class: string
   currency: 'USD'
   session_et: string
+  screening_session_et: string | null
   cutoff_at: string
   published_at: string
   reviewed_at: string

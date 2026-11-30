@@ -30,20 +30,28 @@ class USResearchListingBasis:
 
     listing_session_et: date
     instrument_id: str
-    # A prior roster has a real date of its own; keep the admission session for rechecks.
+    # A retained roster has its own date; keep the admission session for rechecks.
     admission_session_et: Annotated[date | None, Field(exclude_if=lambda d: d is None)] = None
 
     @property
     def admitted_session(self) -> date:
         return self.admission_session_et or self.listing_session_et
 
-    def permits_recheck(self, current: USResearchListingBasis) -> bool:
-        # A fresher verification of the same security is fine; never downgrade a signed basis.
+    def permits_recheck(
+        self, current: USResearchListingBasis, *, allow_retained_roster: bool
+    ) -> bool:
+        if self.instrument_id != current.instrument_id:
+            return False
+        if allow_retained_roster:
+            return (
+                self.listing_session_et <= current.listing_session_et
+                and self.admitted_session <= current.admitted_session
+            )
+        # A newly received roster can confirm the retained one within the signed session.
         return self == current or (
             self.admission_session_et is not None
             and current.admission_session_et is None
             and self.admitted_session == current.admitted_session
-            and self.instrument_id == current.instrument_id
         )
 
     def __post_init__(self) -> None:
@@ -92,8 +100,10 @@ def require_us_research_listing(
     ):
         raise ValueError("US Research requires a verified calendar received by the cutoff")
     listing_session, completed = _sessions_at(calendar, cutoff)
+    checked_session, checked_close = _sessions_at(calendar, checked_at)
     if (
-        (listing_session, completed) != _sessions_at(calendar, checked_at)
+        completed != checked_close
+        or (listing_session != checked_session and not allow_previous_roster)
         or completed.trading_date != price_session
         or completed.close_at.astimezone(UTC) != session_close_at.astimezone(UTC)
     ):
@@ -105,7 +115,8 @@ def require_us_research_listing(
     )
     identities = alpaca_research_ids_for_close(
         current,
-        today_open=listing_session == cutoff.astimezone(_NY).date(),
+        require_today_roster=listing_session == cutoff.astimezone(_NY).date()
+        and not allow_previous_roster,
         price_session=price_session,
         price_close_at=completed.close_at,
         cutoff=cutoff,
@@ -116,6 +127,10 @@ def require_us_research_listing(
         raise ValueError(
             "US Research requires the exact current Alpaca identity at the price close"
         )
-    if prior is not None:
-        return USResearchListingBasis(prior, instrument_id, admission_session_et=listing_session)
+    if current is not None and (
+        prior is not None or current.slice.session == price_session < listing_session
+    ):
+        return USResearchListingBasis(
+            current.slice.session, instrument_id, admission_session_et=listing_session
+        )
     return USResearchListingBasis(listing_session, instrument_id)
