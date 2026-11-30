@@ -695,6 +695,29 @@ def test_transfer_lease_verifies_the_selected_stores_bucket_not_a_late_env_overr
     assert all("--bucket selected-stores " in line for line in _remote_writes(log))
 
 
+def test_serving_transfer_outside_actions_stops_before_helpers_or_credentials(tmp_path):
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    env = _environment(bin_dir, log)
+    for name in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"):
+        env.pop(name)
+    (root / ".env").write_text('printf "dotenv sourced\\n" >> "$AWS_LOG"\n')
+    (bin_dir / "uv").write_text('#!/bin/bash\nprintf "helper called\\n" >> "$AWS_LOG"\n')
+
+    result = subprocess.run(
+        [root / "jobs/scripts/r2_transfer.sh", "upload-portfolio-views", "views"],
+        cwd=tmp_path,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 2
+    assert "refusing serving upload outside GitHub Actions" in result.stderr
+    assert _transfer_commands(log) == []
+
+
 @pytest.mark.parametrize(
     ("invalid", "shape"),
     [
@@ -704,16 +727,14 @@ def test_transfer_lease_verifies_the_selected_stores_bucket_not_a_late_env_overr
         ("latest-us-proposal", "directory"),
     ],
 )
-@pytest.mark.parametrize("in_actions", [False, True])
 def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
-    tmp_path, invalid, shape, in_actions, monkeypatch
+    tmp_path, invalid, shape, monkeypatch
 ):
     monkeypatch.setenv("R2_SERVING_BUCKET", "operator-selected-serving")
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
     environment = _environment(bin_dir, log)
-    if in_actions:
-        environment["GITHUB_ACTIONS"] = "true"
+    environment["GITHUB_ACTIONS"] = "true"
     export = tmp_path / "export"
     views = export / "views"
     views.mkdir(parents=True)
@@ -740,11 +761,6 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
         for command in commands
         if command.startswith("s3 cp ") and command.split()[3].startswith("s3://")
     ]
-    if not in_actions:
-        assert completed.returncode == 2
-        assert uploads == []
-        assert "refusing serving upload outside GitHub Actions" in completed.stderr
-        return
     if invalid is not None:
         assert completed.returncode == 2
         assert commands == []
