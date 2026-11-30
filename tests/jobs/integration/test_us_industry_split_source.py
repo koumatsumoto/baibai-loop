@@ -32,6 +32,8 @@ NY = ZoneInfo("America/New_York")
     "case",
     [
         "complete",
+        "previous_roster",
+        "new_previous_roster_identity_after_close",
         "zero",
         "missing_prior",
         "missing_current",
@@ -47,20 +49,30 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
     listings = prior[:]
     if case == "unsupported":
         listings[1] = _asset(2, "SPY", "OTC")
-    if case == "unbound":
+    if case in {"unbound", "new_previous_roster_identity_after_close"}:
         listings[1] = _asset(7, "SPY", "ARCA")
+    previous_session = (
+        _DAYS[-2]
+        if case in {"previous_roster", "new_previous_roster_identity_after_close"}
+        else None
+    )
+    observed = (
+        datetime.combine(previous_session, time(17), NY)
+        if previous_session is not None
+        else _CLOSE - timedelta(minutes=10)
+    )
     saved = prepare_alpaca_research_inventory(
         _receipt(*prior, received_at=datetime.combine(_DAYS[0], time(9), NY))
     ).current
     current = prepare_alpaca_research_inventory(
-        _receipt(*listings, received_at=_CLOSE - timedelta(minutes=10)),
-        previous=saved,
+        _receipt(*listings, received_at=observed), previous=saved
     ).current
     pin = encode_current_listing_master({"US": current})
     raw = _raw(
         pin,
         zero_volume="SPY" if case == "raw_zero" else None,
         missing={"raw_missing": "SOXX", "unrelated_raw_missing": "AAPL"}.get(case),
+        previous_session=previous_session,
     )
     if expected_unpriced := {"raw_zero": 2, "raw_missing": 3, "unrelated_raw_missing": 1}.get(case):
         assert raw.day.unpriced_asset_ids == (UUID(int=expected_unpriced),)
@@ -108,6 +120,7 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
             transport=transport,
             clock=lambda: _CUTOFF + timedelta(seconds=next(step)),
             wait=lambda _: None,
+            previous_session=previous_session,
         )
     assert source is not None
     wire = encode_source(source, raw=raw)
@@ -117,6 +130,7 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
     result = read_current_us_technical(store, cutoff=source.cutoff_at)
     assert result is not None
     assert result.sha256 == digest
+    assert result.technical.previous_roster_session == previous_session
     assert not store.put_keys
     assert store.get_keys == [SPLIT_CURRENT_KEY]
     assert read_current_us_technical(store, cutoff=source.cutoff_at, previous_sha256=digest) is None
@@ -130,7 +144,13 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
             "SPY",
             "SOXX",
         }
-    if case not in {"complete", "unrelated_raw_missing"}:
+    if case == "new_previous_roster_identity_after_close":
+        # Friday's new SPY identity is price-eligible; its Wednesday close is not.
+        assert any(
+            row.target.instrument_id == f"us:alpaca:{UUID(int=7)}" and not row.missing_current
+            for row in result.technical.rows
+        )
+    if case not in {"complete", "previous_roster", "unrelated_raw_missing"}:
         assert result.us_industry is None
         assert result.technical.models
         return
