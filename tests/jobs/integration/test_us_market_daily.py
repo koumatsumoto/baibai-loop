@@ -19,12 +19,16 @@ from tests.jobs.integration.test_us_daily_prices import _payload
 from tests.jobs.integration.test_us_technical_input import _DAYS
 
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
+from baibai_engine.data_collection.providers.alpaca_calendar import USRegularSession
 from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX, read_alpaca_sip_day
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    encode_current_listing_master,
+)
 from baibai_engine.storage.objects.r2 import LakeCASConflict, R2OperationStopped
-from baibai_jobs.integration import us_market_daily
+from baibai_jobs.integration import listing_master_current, us_market_daily
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
     apply_listing_market_update,
@@ -86,6 +90,72 @@ def _seed_listing(store, received_at, assets):
 def _seed_outgoing(store, received_at, assets):
     save_previous_us_listing(store, read_current_listing_master(store)["US"])
     _seed_listing(store, received_at, assets)
+
+
+def _seed_master_roll():
+    store = _NativeStore()
+    _refresh(store, "JP", (_JP,))
+    _seed_listing(store, _WED_ORIGIN, _ROWS)
+    _seed_outgoing(store, _FRI_ORIGIN, _ROWS)
+    receipt = AlpacaAssetsReceipt(_MON_ORIGIN, json.dumps([*_ROWS, _asset(4, "NEW")]).encode())
+    session = USRegularSession(_MON, _MON_ORIGIN.replace(hour=14, minute=30), _MON_CLOSE)
+    return store, receipt, session
+
+
+def test_oversized_current_master_keeps_current_and_previous_us_objects(monkeypatch):
+    store, receipt, session = _seed_master_roll()
+    whole = store.values[LISTING_MASTER_CURRENT_KEY]
+    previous = store.values[US_PREVIOUS_LISTING_KEY]
+    before = store.put_keys.copy()
+    entries = read_current_listing_master(store)
+    outgoing = entries["US"]
+    entries["US"] = prepare_alpaca_research_inventory(receipt, previous=outgoing).current
+    exact_size = len(encode_current_listing_master(entries))
+
+    assert len(whole.body) < exact_size - 1
+    monkeypatch.setattr(listing_master_current, "LISTING_MASTER_MAX_BYTES", exact_size - 1)
+    with pytest.raises(ValueError, match="invalid private JSON payload size"):
+        us_market_daily._refresh_current_master(store, receipt, session)
+    assert store.values[LISTING_MASTER_CURRENT_KEY] == whole
+    assert store.values[US_PREVIOUS_LISTING_KEY] == previous
+    assert store.put_keys == before
+
+    monkeypatch.setattr(listing_master_current, "LISTING_MASTER_MAX_BYTES", exact_size)
+    assert us_market_daily._refresh_current_master(store, receipt, session)["status"] == "updated"
+    assert read_current_listing_master(store) == entries
+    retained = read_previous_us_listing(store)
+    assert retained is not None
+    assert retained[1] == outgoing
+    assert store.put_keys == [*before, US_PREVIOUS_LISTING_KEY, LISTING_MASTER_CURRENT_KEY]
+
+
+def test_us_master_retries_after_concurrent_jp_cas_without_replacing_previous_twice():
+    store, receipt, session = _seed_master_roll()
+    outgoing = read_current_listing_master(store)["US"]
+    new_jp = replace(_JP, key=("XTKS", "72200"))
+    before = len(store.put_keys)
+
+    def refresh_jp():
+        assert _refresh(store, "JP", (_JP, new_jp), day=_MON, received=_MON_ORIGIN) == "updated"
+
+    # Schedule the concurrent JP write after retaining the previous US partition.
+    store.before_put = lambda: setattr(store, "before_put", refresh_jp)
+    assert us_market_daily._refresh_current_master(store, receipt, session)["status"] == "updated"
+
+    current = read_current_listing_master(store)
+    assert {row.key for row in current["JP"].slice.rows} == {_JP.key, new_jp.key}
+    assert current["US"].received_at == receipt.received_at
+    aapl = next(row for row in current["US"].slice.rows if row.key == ("XNAS", "AAPL"))
+    assert aapl.identity_observed_at == _WED_ORIGIN
+    retained = read_previous_us_listing(store)
+    assert retained is not None
+    assert retained[1] == outgoing
+    assert store.put_keys[before:] == [
+        US_PREVIOUS_LISTING_KEY,
+        LISTING_MASTER_CURRENT_KEY,  # the concurrent JP write
+        LISTING_MASTER_CURRENT_KEY,  # the stale ETag failed
+        LISTING_MASTER_CURRENT_KEY,  # the rebased US write kept JP's partition
+    ]
 
 
 @pytest.fixture
