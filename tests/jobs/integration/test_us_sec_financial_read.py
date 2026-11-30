@@ -443,9 +443,7 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
         directory=_save_sec_directory(store, sec._directory(rows, at=stamp)),
         submissions={**old.submissions, **refs},
     )
-    checkpoint = previous.checkpoint.with_preclose_identity(
-        proof, price_close_at=target.price_close_at
-    )
+    checkpoint = previous.checkpoint.with_observed_identity(proof, as_of=target.price_close_at)
     previous = write_sec_intake_current(store, checkpoint, previous=previous)
 
     # The preclose roster is no longer current by the time the separately pinned reader opens it.
@@ -460,7 +458,7 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
     )
     write_sec_intake_current(
         store,
-        checkpoint.with_preclose_identity(newer, price_close_at=target.price_close_at + after),
+        checkpoint.with_observed_identity(newer, as_of=target.price_close_at + after),
         previous=previous,
     )
     get_verified = store.get_verified_object
@@ -888,9 +886,7 @@ def test_missing_original_of_one_issuer_does_not_hide_independent_verified_perio
         directory=directory_ref,
         submissions={**old.submissions, other: other_identity},
     )
-    checkpoint = prior.checkpoint.with_preclose_identity(
-        proof, price_close_at=target.price_close_at
-    )
+    checkpoint = prior.checkpoint.with_observed_identity(proof, as_of=target.price_close_at)
     # The second issuer has a valid pre-close identity but its periodic inputs cannot be reopened.
     existing = prior.checkpoint.issuers[sec._CIK]
     stale = existing.model_copy(update={"submissions": other_identity})

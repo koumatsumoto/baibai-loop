@@ -76,10 +76,18 @@ def _bound_scope(
     expected: int,
     scope_sha256: str,
     day: AlpacaSIPDay | None,
+    previous_session: date | None,
 ) -> USTechnicalScope | None:
     if current is None or current.source != ALPACA_ASSETS_SOURCE:
         return None
-    scope = plan_us_technical_scope(current, readings, cutoff=cutoff, closed_session_pin=True)
+    scope = plan_us_technical_scope(
+        current,
+        readings,
+        cutoff=cutoff,
+        closed_session_pin=True,
+        previous_session=previous_session,
+        expected_price_session=session,
+    )
     if scope is None or scope.calendar.as_of != session or scope.closed_at != closed_at:
         return None
     # today_open is not used for the previous closed-session pin.
@@ -91,6 +99,7 @@ def _bound_scope(
         adjustment="raw",
         price_close_at=scope.closed_at,
         closed_session_pin=True,
+        previous_session=previous_session,
     )
     if plan is None:
         return None
@@ -150,6 +159,7 @@ def acquire_us_split_starter(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
+    previous_session: date | None = None,
     wait: Callable[[float], None] = wait_for_read_retry,
     monotonic_clock: Callable[[], float] = monotonic,
 ) -> USSplitStarterSource | None:
@@ -181,6 +191,7 @@ def acquire_us_split_starter(
         expected=day.expected,
         scope_sha256=day.scope_sha256,
         day=day,
+        previous_session=previous_session,
     )
     if scope is None:
         return None
@@ -205,7 +216,17 @@ def acquire_us_split_starter(
             return None
         captures.append(captured)
     cutoff = clock()
-    if plan_us_technical_scope(current, readings, cutoff=cutoff, closed_session_pin=True) != scope:
+    if (
+        plan_us_technical_scope(
+            current,
+            readings,
+            cutoff=cutoff,
+            closed_session_pin=True,
+            previous_session=previous_session,
+            expected_price_session=day.session,
+        )
+        != scope
+    ):
         return None
     return USSplitStarterSource(
         listing_bytes,
@@ -286,8 +307,16 @@ def _admit_starter(
             return None
         readings.append(replay)
     pin = source.listing_bytes
+    listing = decode_current_listing_master(pin).get("US")
+    # The wire retains both actual dates. An earlier listing is not trusted as
+    # the previous session until checked against the retained provider calendar.
+    previous_session = (
+        listing.slice.session
+        if listing is not None and listing.slice.session < source.session
+        else None
+    )
     scope = _bound_scope(
-        decode_current_listing_master(pin).get("US"),
+        listing,
         tuple(readings),
         source.cutoff_at,
         session=source.session,
@@ -295,6 +324,7 @@ def _admit_starter(
         expected=raw_expected,
         scope_sha256=raw_scope_sha256,
         day=day,
+        previous_session=previous_session,
     )
     if scope is None:
         return None
@@ -321,6 +351,8 @@ def _admit_starter(
         captures=source.captures,
         cutoff=source.cutoff_at,
         closed_session_pin=True,
+        previous_session=previous_session,
+        expected_price_session=source.session,
         starter=True,
         # Adjusted returns cannot substitute for an unavailable same-session raw benchmark.
         collect_industry=not any(

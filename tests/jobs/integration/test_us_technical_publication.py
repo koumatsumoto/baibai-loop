@@ -380,9 +380,10 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
 
     from tests.jobs.integration.test_us_market_daily import (
         _FRI,
-        _FRI_ORIGIN,
         _MON,
         _MON_ORIGIN,
+        _WED,
+        _WED_ORIGIN,
         _native_split_fixture,
     )
     from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
@@ -417,15 +418,17 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     )
     from baibai_jobs.integration.us_split_wire import source_from_wire
 
-    # The actual US daily entry runs before the actual JP model entry. Its synthetic
-    # services enforce pre-close pin/readback and give one genuine, bounded match.
+    # The actual US daily entry gives the JP model entry a sealed Wednesday/Friday
+    # source. Keep the two dates and the exact candidate through read-back.
     code, report, _, store = us_daily(
         quoted=("AAPL",),
-        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        identity_seen=_WED_ORIGIN - timedelta(days=60),
         split_reply=_native_split_fixture([], expect_master=_MON),
     )
     assert code == 0
     assert report["split_technical"] == "updated"
+    assert report["sip_prices"]["listing_session"] == _WED.isoformat()
+    assert report["sip_prices"]["session"] == _FRI.isoformat()
     raw = read_alpaca_sip_day(store, session=_FRI)
     assert raw is not None
     kwargs, _ = integration
@@ -521,6 +524,8 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     fin_cutoff = split.cutoff + timedelta(seconds=15)
     if prepared_financial:
         pin = PreparedUSFinancialPin.from_split(split, sha256=split_sha, body=split_body)
+        assert pin.target.price_session == _FRI
+        assert pin.target.previous_session == pin.target.listing.slice.session == _WED
         finance = _saved_finance(pin.target, fin_cutoff, symbol="AAPL", venue="Nasdaq")
         packet = prepare_us_financial(pin, finance, prepared_at=fin_cutoff + timedelta(seconds=5))
         assert save_prepared_us_financial(store, packet, before_write=lambda: True) == "updated"
@@ -537,6 +542,11 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     assert result is not None
     assert result.generation.as_of == _FRI
     assert result.selection.result.tickers == (f"us:alpaca:{UUID(int=1)}",)
+    assert result.generation.inputs["split"].descriptor["listing_session"] == _WED.isoformat()
+    assert (
+        result.generation.inputs["split"].descriptor["listing_received_at"]
+        == _WED_ORIGIN.isoformat()
+    )
     assert result.generation.inputs["split"].descriptor["max_split_history_sessions"] == 21
     assert result.generation.inputs["split"].descriptor["raw_day_sha256"] == raw.sha256
     assert (

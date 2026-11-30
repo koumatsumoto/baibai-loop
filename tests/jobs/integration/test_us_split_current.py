@@ -12,8 +12,11 @@ import pytest
 from botocore.awsrequest import AWSResponse
 from botocore.httpsession import URLLib3Session
 from compression import zstd
+from tests.jobs.integration.test_alpaca_research_scope import _CLOSE
 from tests.jobs.integration.test_listing_master_current import _JP, _refresh, _Store
-from tests.jobs.integration.test_us_split_starter import _acquire
+from tests.jobs.integration.test_us_split_starter import _acquire, _raw
+from tests.jobs.integration.test_us_technical_handoff import _preclose_test_roster
+from tests.jobs.integration.test_us_technical_input import _CUTOFF, _DAYS, _FRI, _calendars
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
@@ -23,7 +26,9 @@ from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationS
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
+    read_us_split_retry_listing,
     save_current_us_split,
+    save_us_split_retry_listing,
     split_acquisition_status,
 )
 from baibai_jobs.integration.us_split_starter import admit_us_split_starter
@@ -35,6 +40,72 @@ from baibai_jobs.integration.us_split_wire import (
 )
 
 pytest_plugins = ("tests.jobs.integration.test_us_split_starter",)
+
+
+def test_retries_restore_previous_session_roster_without_relabelling_raw_day():
+    prior = _DAYS[-2]
+    observed_at = _CLOSE - timedelta(days=(_FRI - prior).days)
+    pinned = _preclose_test_roster(observed_at)
+    listing = decode_current_listing_master(pinned)["US"]
+    raw = _raw(pinned, previous_session=prior)
+    session = _calendars(start=prior, end=_FRI)[0].session(_FRI)
+    assert session is not None
+    store = _Store()
+    assert (
+        save_us_split_retry_listing(
+            store,
+            listing=listing,
+            session=session,
+            raw=raw,
+            cutoff=_CUTOFF,
+            before_write=lambda: True,
+            previous_session=prior,
+        )
+        == "preserved"
+    )
+    args = dict(session=session, raw=raw, cutoff=_CUTOFF)
+    assert read_us_split_retry_listing(store, **args, previous_session=prior) == (
+        pinned,
+        listing,
+    )
+    assert read_us_split_retry_listing(store, **args) is None
+    with pytest.raises(ValueError, match="scope"):
+        read_us_split_retry_listing(
+            store,
+            **{
+                **args,
+                "raw": raw.model_copy(
+                    update={"day": raw.day.model_copy(update={"scope_sha256": "0" * 64})}
+                ),
+            },
+            previous_session=prior,
+        )
+
+
+def test_identical_previous_roster_and_native_raw_skip_split_reacquisition():
+    prior = _DAYS[-2]
+    observed_at = _CLOSE - timedelta(days=(_FRI - prior).days)
+    pin = _preclose_test_roster(observed_at)
+    raw = _raw(pin, previous_session=prior)
+    source, *_ = _acquire(pin, raw, previous_session=prior)
+    assert source is not None
+    store = _Store()
+    assert save_current_us_split(store, source, raw_day=raw) == "updated"
+    store.get_keys.clear()
+    args = dict(session=_FRI, raw_sha256=raw.sha256)
+    covered = split_acquisition_status(store, **args, listing_bytes=pin)
+    assert covered.status == "covered"
+    assert store.get_keys == [SPLIT_CURRENT_KEY]
+    assert (
+        split_acquisition_status(store, session=_FRI, raw_sha256="1" * 64, listing_bytes=pin).status
+        == "acquire"
+    )
+    older = _preclose_test_roster(observed_at - timedelta(days=1))
+    mismatched = decode_wire(encode_source(source, raw=raw)).model_copy(
+        update={"listing": older.decode()}
+    )
+    store.store_object(SPLIT_CURRENT_KEY, zstd.compress(mismatched.model_dump_json().encode()))
+    assert split_acquisition_status(store, **args, listing_bytes=older).status == "acquire"
 
 
 def test_one_checked_read_matches_real_acquisition_and_never_reloads_raw(capture):

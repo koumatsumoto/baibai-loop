@@ -66,6 +66,23 @@ class AlpacaCalendarReading:
             return None
         return self.session(trading_date) is not None
 
+    def previous_session_date(self, session: USRegularSession) -> date | None:
+        """Find the preceding open date proved by this same receipt."""
+        if (
+            self.problem is not None
+            or self.received_at is None
+            or self.session(session.trading_date) != session
+        ):
+            return None
+        return max(
+            (
+                day.trading_date
+                for day in self.sessions
+                if day.trading_date < session.trading_date and day.close_at < session.open_at
+            ),
+            default=None,
+        )
+
 
 def _clock(value: object) -> time:
     if not isinstance(value, str) or re.fullmatch(r"[0-9]{2}:[0-9]{2}", value) is None:

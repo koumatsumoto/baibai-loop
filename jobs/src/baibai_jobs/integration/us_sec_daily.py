@@ -1,8 +1,9 @@
 """The existing daily acquires SEC identity separately from the saved-financial replay."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Protocol
+from zoneinfo import ZoneInfo
 
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
     us_sec_listing_sha256,
@@ -16,15 +17,28 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
 
 
 @dataclass(frozen=True, slots=True)
-class USSecDailyTarget:
-    """The frozen US section; JP-only changes to the shared file do not affect it."""
+class USSecIdentityTarget:
+    """The actual Alpaca roster being identified, independent of when prices settle."""
 
     listing: CurrentListingMarket
-    price_close_at: datetime
 
     @property
     def listing_sha256(self) -> str:
         return us_sec_listing_sha256(self.listing)
+
+
+@dataclass(frozen=True, slots=True)
+class USSecDailyTarget(USSecIdentityTarget):
+    """D is the verified NY price close; P is the immediately preceding calendar session."""
+
+    price_close_at: datetime
+    previous_session: date | None = None
+
+    @property
+    def price_session(self) -> date:
+        if self.price_close_at.utcoffset() is None:
+            raise ValueError("SEC settlement requires a timezone-aware price close")
+        return self.price_close_at.astimezone(ZoneInfo("America/New_York")).date()
 
 
 type USSecIdentityStatus = Literal["updated", "unchanged", "partial", "unavailable"]
@@ -33,7 +47,9 @@ type USSecIdentityStatus = Literal["updated", "unchanged", "partial", "unavailab
 class CaptureUSSecIdentity(Protocol):
     """Persist identity receipts for this exact pin before the deadline; no filing work."""
 
-    def __call__(self, target: USSecDailyTarget, *, deadline: datetime) -> USSecIdentityStatus: ...
+    def __call__(
+        self, target: USSecIdentityTarget, *, deadline: datetime
+    ) -> USSecIdentityStatus: ...
 
 
 class ReadUSSecFinancial(Protocol):

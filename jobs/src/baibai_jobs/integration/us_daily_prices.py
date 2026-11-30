@@ -113,10 +113,12 @@ def latest_closed_us_session(
     calendar: AlpacaCalendarReading,
     *,
     cutoff: datetime,
+    close_as_of: datetime | None = None,
 ) -> USRegularSession | None:
-    """Find the exact latest closed regular session in a calendar proving today's state."""
-    if cutoff.utcoffset() is None:
-        raise ValueError("US price acquisition requires a timezone-aware clock")
+    """Verify the calendar at cutoff; select the latest close at the original run clock."""
+    closed_by = close_as_of if close_as_of is not None else cutoff
+    if cutoff.utcoffset() is None or closed_by.utcoffset() is None or closed_by > cutoff:
+        raise ValueError("US close selection requires aware clocks and a verified receipt cutoff")
     if (
         calendar.problem is not None
         or calendar.received_at is None
@@ -125,7 +127,7 @@ def latest_closed_us_session(
     ):
         return None
     return max(
-        (day for day in calendar.sessions if day.close_at <= cutoff),
+        (day for day in calendar.sessions if day.close_at <= closed_by),
         key=lambda day: day.trading_date,
         default=None,
     )
@@ -140,7 +142,9 @@ def collect_current_us_daily_prices(
     transport: Callable[[str], BarsResponse],
     expected_price_session: date | None = None,
     session_cutoff: datetime | None = None,
+    close_as_of: datetime | None = None,
     closed_session_pin: bool = False,
+    previous_session: date | None = None,
     previous_day: AlpacaSIPDay | None = None,
     wait_and_retry: Callable[[BarsCapture], bool] | None = None,
 ) -> USDailyPriceCollection | None:
@@ -155,10 +159,14 @@ def collect_current_us_daily_prices(
         cutoff.utcoffset() is None or session_cutoff.utcoffset() is None or session_cutoff > cutoff
     ):
         raise ValueError("US price session cutoff cannot follow receipt acquisition")
-    session = latest_closed_us_session(calendar, cutoff=session_cutoff or cutoff)
+    session = latest_closed_us_session(
+        calendar, cutoff=session_cutoff or cutoff, close_as_of=close_as_of
+    )
     if session is None or (
         expected_price_session is not None and session.trading_date != expected_price_session
     ):
+        return None
+    if previous_session is not None and calendar.previous_session_date(session) != previous_session:
         return None
     plan = plan_current_us_daily_prices(
         current,
@@ -168,6 +176,7 @@ def collect_current_us_daily_prices(
         cutoff=cutoff,
         adjustment="raw",
         closed_session_pin=closed_session_pin,
+        previous_session=previous_session,
     )
     if plan is None:
         return None

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import sha256
 from math import isfinite
+from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
 from baibai_engine.data_collection.providers.alpaca_calendar import AlpacaCalendarReading
@@ -53,6 +54,7 @@ from baibai_jobs.integration.us_daily_plan import (
 )
 
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
+_NY = ZoneInfo("America/New_York")
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,16 +83,21 @@ class USTechnicalInput:
     models: tuple[GeneratedModel, ...]
     rows: tuple[USDiscoveryRow, ...]
     _industry_closes: _IndustryCloses | None = None
+    previous_roster_session: date | None = None
 
     @property
     def missing_current(self) -> tuple[USPriceTarget, ...]:
         return tuple(row.target for row in self.rows if row.missing_current)
 
     def require_publication_scope(self) -> None:
-        """A publishable US roster is the exact Alpaca observation from before the close."""
+        """Keep the admitted roster and the completed SIP session as distinct dates."""
+        expected = self.previous_roster_session or self.price_session
         if (
             self.listing_source != ALPACA_ASSETS_SOURCE
-            or self.listing_session != self.price_session
+            or self.listing_session != expected
+            or (self.previous_roster_session is not None and expected >= self.price_session)
+            or self.listing_received_at.utcoffset() is None
+            or self.listing_received_at.astimezone(_NY).date() != self.listing_session
             or self.listing_received_at >= self.closed_at
         ):
             raise ValueError("US discovery candidates require the exact pre-close Alpaca scope")
@@ -222,6 +229,8 @@ def _admit_models(
     last_admitted_session: date | None = None,
     sample: USTechnicalSampleKey | None = None,
     closed_session_pin: bool = False,
+    previous_session: date | None = None,
+    expected_price_session: date | None = None,
     starter: bool = False,
     collect_industry: bool = False,
 ) -> USTechnicalInput | USTechnicalTrial | None:
@@ -231,7 +240,13 @@ def _admit_models(
         return None
     current = decode_current_listing_master(listing_bytes).get("US")
     scope = plan_us_technical_scope(
-        current, calendars, cutoff=cutoff, sample=sample, closed_session_pin=closed_session_pin
+        current,
+        calendars,
+        cutoff=cutoff,
+        sample=sample,
+        closed_session_pin=closed_session_pin,
+        previous_session=previous_session,
+        expected_price_session=expected_price_session,
     )
     if scope is None or current is None:
         return None
@@ -288,6 +303,7 @@ def _admit_models(
             for target in scope.targets
         ),
         _industry_closes=industry,
+        previous_roster_session=previous_session,
     )
 
 
