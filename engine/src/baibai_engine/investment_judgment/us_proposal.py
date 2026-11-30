@@ -964,6 +964,10 @@ def _require_current_us_proposal(
     report = analysis.draft
     if report.listing_basis is None:
         raise ValueError("new US decision requires a currently admitted analytical report")
+    allow_retained_roster = report.screening_basis is not None and draft.action in {
+        "no_action",
+        "defer",
+    }
     actual = require_us_research_listing(
         *current,
         key=(report.venue, report.ticker),
@@ -971,10 +975,11 @@ def _require_current_us_proposal(
         checked_at=checked_at,
         price_session=report.expected_session_et,
         session_close_at=report.session_close_at,
-        allow_previous_roster=report.screening_basis is not None
-        and draft.action in {"no_action", "defer"},
+        allow_previous_roster=allow_retained_roster,
     )
-    if not report.listing_basis.permits_recheck(actual):
+    if not report.listing_basis.permits_recheck(
+        actual, allow_retained_roster=allow_retained_roster
+    ):
         raise ValueError("US decision analysis identifies a different listing or session")
 
 

@@ -37,12 +37,21 @@ class USResearchListingBasis:
     def admitted_session(self) -> date:
         return self.admission_session_et or self.listing_session_et
 
-    def permits_recheck(self, current: USResearchListingBasis) -> bool:
-        # A fresher verification of the same security is fine; never downgrade a signed basis.
-        return (
-            self.instrument_id == current.instrument_id
-            and self.listing_session_et <= current.listing_session_et
-            and self.admitted_session <= current.admitted_session
+    def permits_recheck(
+        self, current: USResearchListingBasis, *, allow_retained_roster: bool
+    ) -> bool:
+        if self.instrument_id != current.instrument_id:
+            return False
+        if allow_retained_roster:
+            return (
+                self.listing_session_et <= current.listing_session_et
+                and self.admitted_session <= current.admitted_session
+            )
+        # A newly received roster can confirm the retained one within the signed session.
+        return self == current or (
+            self.admission_session_et is not None
+            and current.admission_session_et is None
+            and self.admitted_session == current.admitted_session
         )
 
     def __post_init__(self) -> None:

@@ -472,6 +472,112 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     assert saved["review"]["draft_sha256"] == decision_binding["draft_sha256"]
 
 
+@pytest.mark.parametrize("action", ["no_action", "defer", "buy", "hold", "sell"])
+def test_only_screened_advisory_decisions_preserve_a_review_across_the_next_open(
+    tmp_path, screening, capsys, action
+):
+    close = datetime(2026, 11, 27, 18, tzinfo=UTC)
+    cutoff = close + timedelta(hours=1)
+    next_open = datetime(2026, 11, 30, 15, tzinfo=UTC)
+    runs, raw = screening(with_sec=True, published=close + timedelta(minutes=30))
+    identity = ((("XNAS", "GOOGL"), 1),)
+    roster = observe_alpaca_us(identity, at=close - timedelta(hours=1))
+    master = tmp_path / "master.json"
+    master.write_bytes(encode_current_listing_master({"US": roster}))
+    calendar = write_calendar_capture(
+        tmp_path / "calendar.json",
+        start=_DAY,
+        end=next_open.date(),
+        sessions={_DAY: "13:00", next_open.date(): "16:00"},
+        received_at=cutoff,
+    )
+    capture = tmp_path / "friday-price.json"
+    observation = write_sip_daily_price(
+        capture, ticker="GOOGL", session_et=_DAY, received_at=cutoff, price="120"
+    )
+    raw.update(
+        cutoff_at=cutoff.isoformat(),
+        prepared_at=cutoff.isoformat(),
+        daily_close=sip_daily_close_fields(
+            observation, ticker="GOOGL", session_et=_DAY, session_close_at=close, cutoff_at=cutoff
+        ),
+        comparison=_draft()["comparison"],
+        unresolved=[],
+    )
+    draft = _write(tmp_path / "draft.json", raw)
+    current = ["--daily-close-proof", str(capture), *current_flags(master, calendar)]
+    flags = [*current, "--runs-path", str(runs)]
+
+    def review(name):
+        return _write(
+            tmp_path / f"{name}.json",
+            {
+                **json.loads(capsys.readouterr().out),
+                "reviewer_identity": name,
+                "reviewed_at": cutoff.isoformat(),
+                "conclusion": "pass",
+                "notes": "Independent review of this synthetic example.",
+            },
+        )
+
+    assert author(["draft-digest", draft, *flags], now=cutoff) == 0
+    analysis = tmp_path / "analysis.json"
+    analysis_review = review("analysis reviewer")
+    assert (
+        author(["save", draft, analysis_review, "--output", str(analysis), *flags], now=cutoff) == 0
+    )
+    payload = {
+        "proposal_id": "us-proposal-screened-rollover",
+        "author_identity": "decision author",
+        "prepared_at": cutoff.isoformat(),
+        "action": action,
+        "reason": "Synthetic independently reviewed case.",
+        "revisit_when": "When the evidence changes.",
+    }
+    advisory = action in {"no_action", "defer"}
+    if not advisory:
+        position = {
+            "source": "owner_confirmation",
+            "instrument_id": f"us:alpaca:{UUID(int=1)}",
+            "confirmed_at": cutoff.isoformat(),
+            "state": "not_held" if action == "buy" else "held",
+        }
+        details = (
+            {"kind": "price_conditional_entry", "valuation_ceiling_usd_per_share": "125"}
+            if action == "buy"
+            else {
+                "kind": "thesis_intact" if action == "hold" else "thesis_invalidated",
+                "original_thesis": "Synthetic prior hypothesis.",
+                "financial_evidence_number": 1,
+            }
+        )
+        payload["action_basis"] = {**details, "position": position}
+    decision = _write(tmp_path / "decision.json", payload)
+    digest = ["proposal-digest", str(analysis), decision]
+    assert author([*digest, *flags], now=cutoff) == 0
+    decision_review = review("decision reviewer")
+    app = tmp_path / "isolated.sqlite"
+    initialize_database(app)
+    before = app.read_bytes()
+    save = ["proposal-save", str(analysis), decision, decision_review, "--db", str(app)]
+
+    # Current master confirms the exact UUID, but only screened advisory review crosses sessions.
+    fresh = observe_alpaca_us(identity, at=next_open, previous=roster)
+    master.write_bytes(encode_current_listing_master({"US": fresh}))
+    assert author([*digest, *current], now=next_open) == 2  # Missing pinned Selection.
+    assert capsys.readouterr().err == "FAIL US proposal draft\n"
+    assert author([*digest, *flags], now=next_open) == (0 if advisory else 2)
+    capsys.readouterr()
+    assert author([*save, *flags], now=next_open) == (0 if advisory else 2)
+    if advisory:
+        saved = json.loads(capsys.readouterr().out)
+        signed = json.loads(Path(decision_review).read_bytes())
+        assert saved["draft_sha256"] == signed["draft_sha256"]
+    else:
+        assert capsys.readouterr().err == "FAIL US proposal save\n"
+        assert app.read_bytes() == before
+
+
 def test_latest_screening_may_precede_the_independently_verified_valuation_close(
     tmp_path, screening, capsys
 ):
