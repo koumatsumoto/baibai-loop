@@ -15,6 +15,7 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     assessment_core_hash,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import (
+    ResearchValidationError,
     load_reviewed_assessment,
     require_assessment_ref,
 )
@@ -152,7 +153,22 @@ def _case_status(
     if not case.assessment_errors and not case.review_errors:
         assert case.assessment is not None
         assert case.review is not None
-        assessment_id = _published_case(connection, case.assessment, case.review)
+        try:
+            assessment_id = _published_case(connection, case.assessment, case.review)
+        except ResearchValidationError as error:
+            # A failed exact read is neither an unpublished draft nor an App I/O failure.
+            return {
+                "ticker": ticker,
+                "status": "publication_unreadable",
+                "status_basis": "workspace_files",
+                "recorded_outcome": outcome.model_dump(mode="json")
+                if outcome is not None
+                else None,
+                "assessment_id": None,
+                "assessment_validation_errors": [str(error)],
+                "review_validation_errors": [],
+                "next_action": f"{ticker}: verify the saved Assessment and Review; no retry",
+            }
     # Publication is a historical fact; current eligibility only guides unpublished work.
     assessment_errors, review_errors = (
         (case.assessment_errors, case.review_errors)

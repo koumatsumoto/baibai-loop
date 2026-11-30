@@ -894,6 +894,72 @@ def test_status_requires_exact_pair_and_no_stale_review_promotion(case):
         promote(workspace=workspace, ticker="1234", db_path=db, now=NOW)
 
 
+@pytest.mark.parametrize("failure", ["saved_pair", "app_io"])
+def test_status_keeps_independent_cases_except_on_app_read_failure(
+    tmp_path, capsys, monkeypatch, failure
+):
+    db, runs, workspace = tmp_path / "app", tmp_path / "runs", tmp_path / "workspace"
+    tickers = ("1234", "5678")
+    selection = seed_generated_selection(runs=runs, now=NOW, tickers=tickers)
+    prepare_selected_workspace(
+        draft=generated_draft_for(selection),
+        db_path=db,
+        workspace=workspace,
+        runs_path=runs,
+        now=NOW,
+    )
+    for number, ticker in enumerate(tickers, 1):
+        document, review = pair_payload(ticker=ticker, review_number=number)
+        case_dir = workspace / ticker
+        case_dir.mkdir()
+        (case_dir / "assessment-draft.yaml").write_text(yaml.safe_dump(document))
+        (case_dir / "assessment-review.yaml").write_text(yaml.safe_dump(review))
+        (case_dir / "assessment-publication.yaml").write_text(
+            yaml.safe_dump({"assessment_id": assessment_id(number), "supersedes_id": None})
+        )
+        promote(workspace=workspace, ticker=ticker, db_path=db, now=NOW)
+
+    command = ["status", "--workspace", str(workspace), "--db", str(db)]
+    assert main(command, now=NOW) == 0
+    healthy = yaml.safe_load(capsys.readouterr().out)
+    assert healthy["workspace_status"] == "published"
+    assert tuple(row["ticker"] for row in healthy["cases"]) == tickers
+    if failure == "saved_pair":
+        # Only the synthetic stored review is unreadable; its exact lookup identity remains.
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute("DROP TRIGGER stock_assessment_review_immutable")
+            connection.execute(
+                "UPDATE stock_assessment_review SET payload='{}' WHERE assessment_id=?",
+                (assessment_id(),),
+            )
+    else:
+        from baibai_engine.investment_judgment.workflow.workspace import status
+
+        def interrupted_read(*_args):
+            raise sqlite3.OperationalError("simulated App read interruption")
+
+        monkeypatch.setattr(status, "load_reviewed_assessment", interrupted_read)
+
+    before = db.read_bytes()
+    exit_code = main(command, now=NOW)
+    emitted = yaml.safe_load(capsys.readouterr().out)
+    assert db.read_bytes() == before
+    if failure == "app_io":
+        assert exit_code == 3
+        assert emitted["status"] == "invalid_source"
+        assert "simulated App read interruption" in emitted["reason"]
+        return
+    assert exit_code == 0, emitted
+    assert emitted["workspace_status"] == "incomplete"
+    unreadable, unaffected = emitted["cases"]
+    assert unreadable["ticker"] == "1234"
+    assert unreadable["status"] == "publication_unreadable"
+    assert unreadable["recorded_outcome"] == healthy["cases"][0]["recorded_outcome"]
+    assert unreadable["assessment_id"] is None
+    assert "verify" in unreadable["next_action"]
+    assert unaffected == healthy["cases"][1]
+
+
 def test_refresh_scaffold_preserves_sources_and_requires_new_horizon_and_review(case, monkeypatch):
     db, workspace, _ = case
     scaffold(case)

@@ -426,6 +426,11 @@ fi
 
 # A mistyped or removed command must stop before helpers or credentials.
 validate_command "$@" || { usage >&2; exit 2; }
+# The serving route cannot run locally. Refuse it before loading credentials or helpers.
+if [[ "$1" == upload-portfolio-views && "${GITHUB_ACTIONS:-}" != true ]]; then
+  printf 'refusing serving upload outside GitHub Actions\n' >&2
+  exit 2
+fi
 (cd "${repo_root}" && uv run python -m baibai_jobs.observability.repository_layout)
 load_credentials
 stores_bucket="${R2_STORES_BUCKET:-baibai-stores}"
@@ -484,10 +489,6 @@ case "${1:-}" in
     push_key_if_version baibai.sqlite "${app_version}" "${proposal_id}" "${check_only}"
     ;;
   upload-portfolio-views)
-    [[ "${GITHUB_ACTIONS:-}" == "true" ]] || {
-      printf 'refusing serving upload outside GitHub Actions\n' >&2
-      exit 2
-    }
     verify_publication_lease
     upload_portfolio_views "$2"
     ;;

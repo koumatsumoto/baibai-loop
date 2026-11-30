@@ -67,9 +67,13 @@ def _latest_rows(
     # Restrict only Monex valuation rows, *before* ranking. The two newest receipts
     # can both be from after midnight; filtering the chosen pair would lose the last eligible row.
     bound = ""
-    params: tuple[str | None, ...] = (ticker, ticker, cutoff.isoformat(timespec="microseconds"))
+    params: tuple[str, ...] = (cutoff.isoformat(timespec="microseconds"),)
+    if ticker is not None:
+        # Keep the company lookup on the existing (ticker, fetched_at_utc) key.
+        bound = " AND ticker=?"
+        params += (ticker,)
     if monex_window is not None:
-        bound = " AND (distributor<>'monex' OR (snapshot_date<=? AND fetched_at_utc<=?))"
+        bound += " AND (distributor<>'monex' OR (snapshot_date<=? AND fetched_at_utc<=?))"
         params += (
             monex_window.as_of.isoformat(),
             utc_datetime(monex_window.received_through).isoformat(timespec="microseconds"),
@@ -79,7 +83,7 @@ def _latest_rows(
         f"SELECT {names} FROM (SELECT {names}, "  # nosec B608
         "row_number() OVER (PARTITION BY ticker, distributor ORDER BY fetched_at_utc DESC) "
         "AS receive_rank "
-        f"FROM {table} WHERE (? IS NULL OR ticker=?) AND fetched_at_utc<=?{bound}) "
+        f"FROM {table} WHERE fetched_at_utc<=?{bound}) "
         "WHERE receive_rank<=2 ORDER BY distributor, fetched_at_utc DESC",
         params,
     ).fetchall()
