@@ -95,9 +95,9 @@ def holding_case(tmp_path):
     return db, market, ledger
 
 
-@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("market_state", ["confirmed", "missing_close", "zero_factor"])
 def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
-    holding_case, tmp_path, monkeypatch, missing
+    holding_case, monkeypatch, market_state
 ):
     db, market, ledger = holding_case
 
@@ -109,10 +109,16 @@ def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
     monkeypatch.setattr(dashboard, "datetime", Clock)
     with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute("UPDATE jquants_daily_bars SET close=NULL WHERE traded_at='2026-07-01'")
-        if missing:
+        if market_state == "missing_close":
             connection.execute(
                 "UPDATE jquants_daily_bars SET close=NULL WHERE traded_at='2026-09-04'"
             )
+        elif market_state == "zero_factor":
+            connection.execute(
+                "UPDATE jquants_daily_bars SET adjustment_factor=0, ex_right_type='1' "
+                "WHERE traded_at='2026-07-01'"
+            )
+    missing = market_state != "confirmed"
     listing = CurrentListingMarket(
         ListingSlice(
             "JP",
@@ -349,9 +355,20 @@ def test_cash_only_dashboard_keeps_ledger_facts_without_inventing_a_quote_date(t
     assert not market.exists()
 
 
-@pytest.mark.parametrize("action", [False, True])
+@pytest.mark.parametrize(
+    ("factor", "kind", "unresolved"),
+    [
+        (1.0, None, False),
+        (0.8, "3", False),
+        (0.5, "1", True),
+        (None, "1", True),
+        (0.0, "1", True),
+        (0.0, None, True),
+        (-0.5, "1", True),
+    ],
+)
 def test_reported_full_sale_does_not_turn_unresolved_share_units_into_cash_only_nav(
-    holding_case, mocker, action
+    holding_case, mocker, factor, kind, unresolved
 ):
     db, market, _ = holding_case
     service = LedgerStoreService(db)
@@ -364,12 +381,12 @@ def test_reported_full_sale_does_not_turn_unresolved_share_units_into_cash_only_
         execution_id="synthetic-full-sale",
     )
     apply_draft(service, draft, human_confirmed=True)
-    if action:
-        with closing(sqlite3.connect(market)) as connection, connection:
-            connection.execute(
-                "UPDATE jquants_daily_bars SET adjustment_factor=0.5, ex_right_type='1' "
-                "WHERE traded_at='2026-09-04'"
-            )
+    with closing(sqlite3.connect(market)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET adjustment_factor=?, ex_right_type=? "
+            "WHERE traded_at='2026-09-04'",
+            (factor, kind),
+        )
     for module in (db_sources, dashboard):
         mocker.patch.object(module, "datetime").now.return_value = NOW
     before = db.read_bytes(), market.read_bytes()
@@ -380,8 +397,8 @@ def test_reported_full_sale_does_not_turn_unresolved_share_units_into_cash_only_
     assert view.available_cash_yen == 10190500
     assert view.reserved_cash_yen == 119000
     assert view.ledger_as_of == NOW
-    assert json.loads(view.model_dump_json())["holding_quantity_unresolved"] is action
-    if action:
+    assert json.loads(view.model_dump_json())["holding_quantity_unresolved"] is unresolved
+    if unresolved:
         assert view.valuation_error is not None
         assert "2331" in view.valuation_error
         assert "株数変更" in view.valuation_error
