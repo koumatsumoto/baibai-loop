@@ -5,13 +5,15 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 import pytest
+from botocore.exceptions import ReadTimeoutError
 from httpx2 import MockTransport
-from tests.helpers.r2_store import VerifiedMemoryR2Store
+from tests.helpers.r2_store import CheckedMemoryR2Store, VerifiedMemoryR2Store
 from tests.jobs.integration.test_us_daily_live import _daily_rows, _response
 
 from baibai_engine.data_collection.providers.alpaca_assets import ASSETS_URL
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
 from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX, read_alpaca_sip_day
+from baibai_engine.storage.objects.r2 import R2Error
 from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.integration.us_current_roster_backfill import (
@@ -67,8 +69,31 @@ def _healthy(request, symbols):
     return _response(request, _daily_rows(symbols))
 
 
-def test_cli_writes_only_scoped_native_day_and_reads_the_actual_later_roster(monkeypatch, capsys):
-    store = VerifiedMemoryR2Store()
+@pytest.mark.parametrize(
+    "receipt_outcome", ["acknowledged", "response_lost", "never_committed", "other_body", "denied"]
+)
+def test_cli_writes_only_scoped_native_day_and_reads_the_actual_later_roster(
+    monkeypatch, capsys, receipt_outcome
+):
+    class ResponseStore(CheckedMemoryR2Store):
+        def put_file(self, key, path, **options):
+            if receipt_outcome == "acknowledged":
+                return super().put_file(key, path, **options)
+            if receipt_outcome in {"response_lost", "other_body"}:
+                super().put_file(key, path, **options)
+                if receipt_outcome == "other_body":
+                    other = json.loads(path.read_bytes())
+                    other["current_roster"]["received_count"] += 1
+                    self.store_object(key, json.dumps(other).encode())
+            else:
+                self.put_keys.append(key)
+                if receipt_outcome == "denied":
+                    raise R2Error("fixture authorization refusal", http_status=403)
+            raise R2Error("R2 put-object timed out") from ReadTimeoutError(
+                endpoint_url="https://fixture.invalid"
+            )
+
+    store = ResponseStore()
     store.store_object(LISTING_MASTER_CURRENT_KEY, b"do not rotate shared master")
     store.store_object(_NATIVE, b"do not replace canonical day")
     calls = []
@@ -100,8 +125,17 @@ def test_cli_writes_only_scoped_native_day_and_reads_the_actual_later_roster(mon
         "--current-roster-backfill",
         str(_DAY),
     ]
-    assert us_market_daily.main(args) == 0
+    succeeded = receipt_outcome in {"acknowledged", "response_lost"}
+    assert us_market_daily.main(args) == int(not succeeded)
     report = json.loads(capsys.readouterr().out)
+    assert store.put_keys == [_KEY]
+    assert store.get_keys == [_KEY] * (1 if receipt_outcome == "denied" else 2)
+    assert store.values[_NATIVE].body == b"do not replace canonical day"
+    assert store.values[LISTING_MASTER_CURRENT_KEY].body == b"do not rotate shared master"
+    if not succeeded:
+        assert report == {"status": "failed", "reason": "R2Error"}
+        assert (_KEY in store.values) is (receipt_outcome == "other_body")
+        return
     assert report["scope"] == "current_alpaca_roster"
     assert report["historical_listing_identity_verified"] is False
     assert report["roster_received_at"] == _NOW.isoformat()
