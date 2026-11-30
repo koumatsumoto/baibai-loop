@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 from botocore.exceptions import ClientError
-from tests.engine.machine_analysis.observations.financials.test_edinet_comparison_native import (
-    ByteConnection,
+from tests.helpers.edinet_comparisons import (
+    NativeOnlyConnection,
     fixed_archives,
 )
 
@@ -64,7 +64,7 @@ def test_native_prefetch_batches_bound_count_and_declared_bytes(
     archives = BatchedArchives(zip(keys, sizes, strict=True), groups)
     result = list(
         owner._archive_contents(
-            ByteConnection([], forbidden=True),
+            NativeOnlyConnection(),
             doc_ids=(*keys, "not-retained"),
             tickers=None,
             archives=archives,
@@ -95,7 +95,7 @@ def test_immediate_failure_admits_no_later_read_or_next_batch():
     with pytest.raises(LakePublishError) as caught:
         list(
             owner._archive_contents(
-                ByteConnection([], forbidden=True),
+                NativeOnlyConnection(),
                 doc_ids=tuple(archives.sizes),
                 tickers=None,
                 archives=archives,
@@ -124,7 +124,7 @@ def test_failed_batch_joins_in_flight_reads_and_does_not_start_next_batch():
     with pytest.raises(LakePublishError) as caught:
         list(
             owner._archive_contents(
-                ByteConnection([], forbidden=True),
+                NativeOnlyConnection(),
                 doc_ids=tuple(archives.sizes),
                 tickers=None,
                 archives=archives,
@@ -166,7 +166,7 @@ def test_strict_store_still_stops_queued_batch_requests(tmp_path, monkeypatch, s
         with pytest.raises(R2OperationStopped):
             list(
                 owner._archive_contents(
-                    ByteConnection([], forbidden=True),
+                    NativeOnlyConnection(),
                     doc_ids=ids,
                     tickers=None,
                     archives=archives,

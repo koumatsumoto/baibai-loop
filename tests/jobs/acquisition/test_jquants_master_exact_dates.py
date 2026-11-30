@@ -17,11 +17,29 @@ from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.acquisition import jquants_master_native
 
 DAY = date(2026, 11, 5)
+ATTEMPTED = datetime(2026, 11, 4, 15, 5, tzinfo=UTC)  # 11/5 00:05 JST
+RECEIVED = ATTEMPTED + timedelta(seconds=13)
+
+
+@pytest.fixture
+def fixed_master_clock(monkeypatch):
+    def set_clock(now):
+        class FixedDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                assert tz is not None
+                return now.astimezone(tz)
+
+        monkeypatch.setattr(jquants_master_native, "datetime", FixedDateTime)
+
+    set_clock(ATTEMPTED)
+    monkeypatch.setattr(jquants_master_native, "load_project_env", lambda: None)
+    return set_clock
 
 
 @pytest.mark.parametrize("fault", ["none", "head", "provider"])
 def test_exact_dates_clean_only_success_and_retain_work_for_replay_without_http(
-    tmp_path, monkeypatch, capsys, fault
+    tmp_path, monkeypatch, capsys, fault, fixed_master_clock
 ):
     class Store(MemoryR2Store):
         def close(self):
@@ -40,7 +58,7 @@ def test_exact_dates_clean_only_success_and_retain_work_for_replay_without_http(
             body = {"data": [{"Code": "13010", "Date": DAY.isoformat()}]}
             if fault == "provider":
                 body["pagination_key"] = "next"
-            yield JQuantsPage(source, params, datetime.now(UTC), json.dumps(body).encode())
+            yield JQuantsPage(source, params, RECEIVED, json.dumps(body).encode())
             if fault == "provider":
                 raise ConnectionError("private provider failure")
 
@@ -77,13 +95,16 @@ def test_exact_dates_clean_only_success_and_retain_work_for_replay_without_http(
     attempts = list(directory.glob("attempt-*.json"))
     assert len(attempts) == 1
     original = attempts[0].read_bytes()
+    saved = json.loads(original)
+    assert saved["day"] == DAY.isoformat()
+    assert saved["attempted_at"] == ATTEMPTED.isoformat()
+    assert saved["pages"][0]["received_at"] == RECEIVED.isoformat()
     if fault == "head":
         assert MasterL1(store, tmp_path / "reader").fixed().value()["receipts"] == {}
         reject_head = False
         assert jquants_master_native.main(["commit-work", "--directory", str(directory)]) == 0
         assert len(calls) == 1
         assert attempts[0].read_bytes() == original
-        saved = json.loads(original)
         receipts = MasterL1(store, tmp_path / "reader").fixed().value()["receipts"]
         assert set(receipts) == {saved["request_id"]}
         pack = store.get_bytes(
@@ -92,8 +113,11 @@ def test_exact_dates_clean_only_success_and_retain_work_for_replay_without_http(
         assert json.loads(gzip.decompress(pack)) == [saved]
 
 
-def test_exact_dates_skip_unrequested_ranges_and_deduplicate(monkeypatch, capsys):
+def test_exact_dates_skip_unrequested_ranges_and_deduplicate(
+    monkeypatch, capsys, fixed_master_clock
+):
     next_date = DAY + timedelta(days=5)
+    fixed_master_clock(ATTEMPTED + timedelta(days=5))
     seen = []
 
     class Closeable:
@@ -150,8 +174,17 @@ def test_invalid_exact_date_combination_does_not_open_store(monkeypatch, argv):
     assert error.value.code == 2
 
 
-def test_exact_dates_refuse_future_before_opening_store(monkeypatch):
+def test_next_jst_day_is_rejected_before_loading_environment_or_opening_store(
+    monkeypatch, capsys, fixed_master_clock
+):
+    monkeypatch.setattr(
+        jquants_master_native, "load_project_env", lambda: pytest.fail("read environment file")
+    )
     monkeypatch.setattr(
         jquants_master_native, "Boto3R2Store", lambda **_: pytest.fail("opened store")
     )
-    assert jquants_master_native.main(["acquire", "--asof", "9999-12-31"]) == 1
+    assert (
+        jquants_master_native.main(["acquire", "--asof", (DAY + timedelta(days=1)).isoformat()])
+        == 1
+    )
+    assert capsys.readouterr().err == "master native L1 failed: ValueError\n"
