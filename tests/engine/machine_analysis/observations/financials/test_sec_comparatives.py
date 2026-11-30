@@ -151,6 +151,17 @@ def test_bad_or_conflicting_measure_does_not_hide_other_measure_or_period(bad):
     assert rows["operating_cash_flow"].current.amount == 0
 
 
+@pytest.mark.parametrize("bad_start", [None, "20250701", "2025-10-01"])
+def test_malformed_prior_duration_does_not_hide_a_current_zero(bad_start):
+    raw = _sample()
+    raw[_INCOME] = [_fact(_Q, 0), _fact(_PRIOR_Q, None, start=bad_start)]
+    row = _by_metric(_observe(_capture(raw)))["operating_income"]
+    assert isinstance(row.current, SecIssuerUsdObservation)
+    assert row.current.amount == Decimal(0)
+    assert row.current.fact_paths == ("/facts/us-gaap/OperatingIncomeLoss/units/USD/0",)
+    assert row.prior == "invalid_fact"
+
+
 @pytest.mark.parametrize(
     ("kwargs", "reason"),
     [

@@ -483,10 +483,12 @@ def _read_amount(
         if end > latest_civil_date:
             raise ValueError(f"SEC {label} period end is after the filing acceptance date bound")
         if isinstance(period, SecReportedDuration):
+            if end != period.end:
+                continue
             start = _reported_date(row.get("start"))
             if start > end:
                 raise ValueError(f"invalid SEC {label} period")
-            if (start, end) != (period.start, period.end):
+            if start != period.start:
                 continue
         else:
             if end != period:
