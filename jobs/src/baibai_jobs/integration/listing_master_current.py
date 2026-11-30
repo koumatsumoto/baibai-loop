@@ -248,8 +248,14 @@ def apply_listing_market_update(
     store: ListingMasterStore,
     market: ListingMarket,
     prepare: ListingMarketUpdate,
+    *,
+    before_replace: Callable[[CurrentListingMarket], None] | None = None,
 ) -> ListingUpdateStatus:
-    """Prepare one partition against the latest read on each conditional attempt."""
+    """Prepare one partition against the latest read on each conditional attempt.
+
+    The callback sees the prior partition after size validation and before this
+    object's conditional write. It can run again after a write conflict.
+    """
     for last_attempt in (False, True):
         current, etag = _read(store)
         prior = current.get(market)
@@ -260,6 +266,11 @@ def apply_listing_market_update(
             return "unchanged"
         current[market] = replacement
         payload = encode_current_listing_master(current)
+        if prior is not None and before_replace is not None:
+            # Reject an oversized shared object before updating a retained partition.
+            if len(payload) > LISTING_MASTER_MAX_BYTES:
+                raise ValueError("invalid private JSON payload size")
+            before_replace(prior)
         try:
             put_private(
                 store,

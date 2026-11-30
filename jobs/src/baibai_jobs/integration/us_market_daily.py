@@ -273,18 +273,16 @@ def _refresh_current_master(
                 return None
         projected = prepare_alpaca_research_inventory(receipt, previous=prior).current
         empty_projection = not projected.slice.rows
-        if (
-            not empty_projection
-            and prior is not None
-            and prior.slice.session < session.trading_date
-            and matches_alpaca_listing_receipt(prior, session=prior.slice.session)
-        ):
-            # Save the same outgoing US section selected by the shared-file CAS.
-            # A JP-only retry sees the same sidecar and adds no duplicate write.
-            save_previous_us_listing(store, prior)
         return None if empty_projection else projected
 
-    status = apply_listing_market_update(store, "US", replace_us)
+    def preserve_outgoing(prior: CurrentListingMarket) -> None:
+        if prior.slice.session < session.trading_date and matches_alpaca_listing_receipt(
+            prior, session=prior.slice.session
+        ):
+            # A JP-only retry sees the same sidecar and adds no duplicate write.
+            save_previous_us_listing(store, prior)
+
+    status = apply_listing_market_update(store, "US", replace_us, before_replace=preserve_outgoing)
     return {
         "status": "no_eligible_assets" if empty_projection else status,
         "session": day,
