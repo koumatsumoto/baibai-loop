@@ -150,7 +150,7 @@ def matches_alpaca_preclose_listing(
 def alpaca_research_ids_for_close(
     current: CurrentListingMarket | None,
     *,
-    today_open: bool,
+    require_today_roster: bool,
     price_session: date,
     price_close_at: datetime | None,
     cutoff: datetime,
@@ -180,7 +180,9 @@ def alpaca_research_ids_for_close(
             close_at=price_close_at,
         ):
             return ()
-    elif current.slice.session not in ((today,) if today_open else (today, price_session)):
+    elif current.slice.session not in (
+        (today,) if require_today_roster else (today, price_session)
+    ):
         return ()
     return tuple(
         (row.key, row.instrument_id)

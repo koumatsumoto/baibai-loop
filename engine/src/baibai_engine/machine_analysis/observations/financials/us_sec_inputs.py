@@ -205,7 +205,7 @@ def bind_us_sec_inputs(
         raise ValueError("US SEC inputs require a fixed preclose master for the price session")
     scope = alpaca_research_ids_for_close(
         current,
-        today_open=False,
+        require_today_roster=False,
         price_session=price_session,
         previous_session=previous_session,
         price_close_at=close,

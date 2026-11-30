@@ -171,7 +171,7 @@ def plan_current_alpaca_research_prices(
     """Plan explicit current research coverage without making broker-order claims."""
     identities = alpaca_research_ids_for_close(
         current,
-        today_open=today_open and not closed_session_pin,
+        require_today_roster=today_open and not closed_session_pin,
         price_session=price_session,
         price_close_at=price_close_at,
         cutoff=cutoff,

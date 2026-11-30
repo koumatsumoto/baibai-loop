@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.generation.query import (
     read_research_model_inputs_from_connection,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
+from baibai_engine.machine_analysis.screening.selection_query import find_publication_header
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 _PAGE_SIZE = 24
@@ -208,12 +209,14 @@ def require_saved_us_candidate(
     selection_id: str,
     selection_sha256: str,
     session: date,
+    selection_session: date | None = None,
+    checked_at: datetime | None = None,
     known_at: datetime,
     listing: ListingKey,
     instrument_id: str,
     issuer_cik: str,
 ) -> None:
-    """Verify an explicitly selected subject and its evidence using one fixed Runs read."""
+    """Verify the signed selection. Only the latest known selection may bridge a price-day lag."""
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
         saved = read_us_discovery_selection_from_connection(
@@ -225,10 +228,19 @@ def require_saved_us_candidate(
         )
         if (
             saved is None
-            or saved.price_session != session.isoformat()
+            or saved.selection_id != selection_id
+            or saved.price_session != (selection_session or session).isoformat()
             or saved.sha256 != selection_sha256
         ):
             raise ValueError("report differs from its fixed US screening publication")
+        if selection_session is not None and selection_session != session:
+            # The original evidence must be knowable at the report cutoff. A later
+            # publication in the supplied Runs may supersede it before a new save.
+            latest = find_publication_header(
+                connection, market="US", as_of=session, known_at=checked_at or known_at
+            )
+            if latest is None or latest[0] != selection_id:
+                raise ValueError("a newer US screening publication supersedes the delayed basis")
         row = next(
             (item for item in saved.result.rows if item.instrument_id == instrument_id), None
         )

@@ -94,6 +94,7 @@ class USProposalView(BaseModel):
     share_class: str
     currency: Literal["USD"]
     session_et: date
+    screening_session_et: date | None
     cutoff_at: datetime
     published_at: datetime
     reviewed_at: datetime

@@ -55,11 +55,13 @@ _GENERATION = "models-us-screened-report-fixture"
 
 @pytest.fixture
 def screening(tmp_path, monkeypatch):
-    def prepare(venue="XNAS", *, with_sec=False):
+    def prepare(venue="XNAS", *, with_sec=False, day=_DAY, published=_PUBLISHED):
+        generation = f"{_GENERATION}-{day}"
+
         class Clock(datetime):
             @classmethod
             def now(cls, tz=None):
-                return _PUBLISHED.astimezone(tz)
+                return published.astimezone(tz)
 
         monkeypatch.setattr(selection_store, "datetime", Clock)
         runs = tmp_path / "pinned-runs.sqlite"
@@ -92,13 +94,13 @@ def screening(tmp_path, monkeypatch):
                     },
                 )
             )
-        pin = {"session": str(_DAY)}
+        pin = {"session": str(day)}
         header = GenerationMetadata(
             schema_version=2,
-            generation_id=_GENERATION,
+            generation_id=generation,
             market="US",
-            as_of=_DAY,
-            evaluation_time=_PUBLISHED - timedelta(minutes=1),
+            as_of=day,
+            evaluation_time=published - timedelta(minutes=1),
             inputs={
                 "split": InputSnapshot(
                     kind="native_l1",
@@ -137,15 +139,15 @@ def screening(tmp_path, monkeypatch):
             ),
         )
         assert ScreeningSelectionStore(runs).publish(
-            us_technical_publication_id(_GENERATION),
+            us_technical_publication_id(generation),
             ScreeningSelection(
-                _GENERATION, subjects, USDiscoverySelection(USTechnicalPolicy(), rows)
+                generation, subjects, USDiscoverySelection(USTechnicalPolicy(), rows)
             ),
         )
         saved = read_us_discovery_context(
             path=runs,
-            as_of=_DAY,
-            known_at=_PUBLISHED,
+            as_of=day,
+            known_at=published,
             generation_id=None,
             selection_id=None,
             page=0,
@@ -309,8 +311,11 @@ def test_unreadable_runs_is_a_draft_error_not_a_traceback(
     assert capsys.readouterr().err == "FAIL draft\n"
 
 
-def test_prethanksgiving_roster_prices_the_short_friday_and_saves_the_selected_proposal_on_monday(
-    tmp_path, capsys, screening
+@pytest.mark.parametrize(
+    "roster_day", [date(2026, 11, 25), _DAY], ids=["previous_roster", "completed_session_roster"]
+)
+def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_close(
+    tmp_path, capsys, screening, roster_day
 ):
     runs, raw = screening(with_sec=True)
     prior = date(2026, 11, 25)
@@ -332,6 +337,9 @@ def test_prethanksgiving_roster_prices_the_short_friday_and_saves_the_selected_p
     listing = tmp_path / "listing.json"
     identity = ((("XNAS", "GOOGL"), 1),)
     roster = observe_alpaca_us(identity, at=datetime(2026, 11, 25, 22, tzinfo=UTC))
+    if roster_day == _DAY:
+        # The Friday master was refreshed after its close, but this exact UUID existed before close.
+        roster = observe_alpaca_us(identity, at=friday_close + timedelta(hours=1), previous=roster)
     capture = tmp_path / "real-codec-synthetic-receipt.json"
     observations = write_sip_daily_price(
         capture,
@@ -455,10 +463,158 @@ def test_prethanksgiving_roster_prices_the_short_friday_and_saves_the_selected_p
     saved = json.loads(capsys.readouterr().out)
     signed = saved["analysis"]["draft"]
     assert signed["listing_basis"] == {
-        "listing_session_et": str(prior),
+        "listing_session_et": str(roster_day),
         "admission_session_et": str(monday),
         "instrument_id": f"us:alpaca:{UUID(int=1)}",
     }
     assert signed["expected_session_et"] == signed["daily_close"]["session_et"] == str(_DAY)
     assert signed["screening_basis"] == raw["screening_basis"]
     assert saved["review"]["draft_sha256"] == decision_binding["draft_sha256"]
+
+
+def test_latest_screening_may_precede_the_independently_verified_valuation_close(
+    tmp_path, screening, capsys
+):
+    runs, raw = screening(with_sec=True)
+    monday = date(2026, 11, 30)
+    close = datetime(2026, 11, 30, 21, tzinfo=UTC)
+    cutoff = close + timedelta(hours=1)
+    capture = tmp_path / "monday-price.json"
+    observation = write_sip_daily_price(
+        capture,
+        ticker="GOOGL",
+        session_et=monday,
+        received_at=close + timedelta(minutes=2),
+        price="135",
+    )
+    calendar = write_calendar_capture(
+        tmp_path / "calendar.json",
+        start=_DAY,
+        end=monday,
+        sessions={_DAY: "13:00", monday: "16:00"},
+        received_at=cutoff,
+    )
+    master = tmp_path / "master.json"
+    current = observe_alpaca_us(((("XNAS", "GOOGL"), 1),), at=close - timedelta(hours=2))
+    master.write_bytes(encode_current_listing_master({"US": current}))
+    raw.update(
+        expected_session_et=str(monday),
+        session_close_at=close.isoformat(),
+        prepared_at=cutoff.isoformat(),
+        cutoff_at=cutoff.isoformat(),
+        daily_close=sip_daily_close_fields(
+            observation, ticker="GOOGL", session_et=monday, session_close_at=close, cutoff_at=cutoff
+        ),
+        comparison=_draft()["comparison"],
+        unresolved=[],
+    )
+    reference = raw["screening_basis"]
+    file = tmp_path / "draft.json"
+    flags = [
+        "--runs-path",
+        str(runs),
+        "--daily-close-proof",
+        str(capture),
+        *current_flags(master, calendar),
+    ]
+
+    def digest():
+        _write(file, raw)
+        return author(["draft-digest", str(file), *flags], now=cutoff)
+
+    # No implicit use of old selection as Monday's selection; explicitly name the real date.
+    assert digest() == 2
+    capsys.readouterr()
+    reference["price_session"] = str(_DAY)
+    # Friday's selection does not authorize a Friday price to stand in for Monday's close.
+    short_close = datetime(2026, 11, 27, 18, tzinfo=UTC)
+    stale_proof = tmp_path / "older-sip.json"
+    write_sip_daily_price(
+        stale_proof,
+        ticker="GOOGL",
+        session_et=_DAY,
+        received_at=short_close + timedelta(minutes=2),
+        price="135",
+    )
+    _write(file, raw)
+    stale_flags = [str(stale_proof) if flag == str(capture) else flag for flag in flags]
+    assert author(["draft-digest", str(file), *stale_flags], now=cutoff) == 2
+    assert capsys.readouterr().err == "FAIL draft\n"
+    assert digest() == 0
+    binding = json.loads(capsys.readouterr().out)
+    review = _write(
+        tmp_path / "review.json",
+        {
+            **binding,
+            "reviewer_identity": "independent reviewer",
+            "reviewed_at": cutoff.isoformat(),
+            "conclusion": "pass",
+            "notes": "Friday discovery and Monday close verified independently.",
+        },
+    )
+    analysis = tmp_path / "analysis.json"
+    assert author(["save", str(file), review, "--output", str(analysis), *flags], now=cutoff) == 0
+    capsys.readouterr()
+    saved = json.loads(analysis.read_text())["draft"]
+    assert saved["screening_basis"]["price_session"] == str(_DAY)
+    assert saved["daily_close"]["session_et"] == str(monday)
+    assert author(["render", str(analysis)]) == 0
+    assert f"選抜の価格日（ET）: {_DAY}" in capsys.readouterr().out
+    # This is an opinion, not an order. Current identity, position and raw SIP still apply.
+    decision = _write(
+        tmp_path / "decision.json",
+        {
+            "proposal_id": "us-proposal-lag-example",
+            "author_identity": "decision author",
+            "prepared_at": cutoff.isoformat(),
+            "action": "buy",
+            "reason": "Synthetic conditional case.",
+            "revisit_when": "When the reviewed evidence changes.",
+            "action_basis": {
+                "kind": "price_conditional_entry",
+                "valuation_ceiling_usd_per_share": "130",
+                "position": {
+                    "source": "owner_confirmation",
+                    "instrument_id": f"us:alpaca:{UUID(int=1)}",
+                    "confirmed_at": cutoff.isoformat(),
+                    "state": "not_held",
+                },
+            },
+        },
+    )
+    assert author(["proposal-digest", str(analysis), decision, *flags], now=cutoff) == 0
+    decision_binding = json.loads(capsys.readouterr().out)
+    reviewed = _write(
+        tmp_path / "decision-review.json",
+        {
+            **decision_binding,
+            "reviewer_identity": "decision reviewer",
+            "reviewed_at": cutoff.isoformat(),
+            "conclusion": "pass",
+            "notes": "Verified independent price evidence and basis.",
+        },
+    )
+    later = cutoff + timedelta(minutes=10)
+    screening(day=monday, published=later)
+    # A future publication does not invalidate what was known at the earlier cutoff.
+    assert digest() == 0
+    capsys.readouterr()
+    app = tmp_path / APPLICATION_DB_PATH
+    initialize_database(app)
+    save = ["proposal-save", str(analysis), decision, reviewed, "--db", str(app), *flags]
+    # It does prevent *new* publication once available. No record is written on failure.
+    assert author(save, now=later) == 2
+    assert capsys.readouterr().err == "FAIL US proposal save\n"
+    with sqlite3.connect(app) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM us_equity_proposal").fetchone()[0] == 0
+    assert author(save, now=cutoff) == 0
+    capsys.readouterr()
+    export_read_models(tmp_path, tmp_path / "serving")
+    served = json.loads((tmp_path / "serving/views/latest-us-proposal.json").read_bytes())[
+        "proposal"
+    ]
+    assert served["action"] == "buy"
+    assert served["comparison_price"]["price_usd"] == "135"
+    assert (served["screening_session_et"], served["session_et"]) == (str(_DAY), str(monday))
+    assert "screening_basis" not in served
+    assert served["action_basis"]["condition_met_at_recorded_close"] is False

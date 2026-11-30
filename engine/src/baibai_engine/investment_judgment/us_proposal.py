@@ -254,6 +254,7 @@ class _ScreeningBasis(_Record):
     generation_id: Text
     screening_selection_id: Text
     selection_sha256: Digest
+    price_session: date | None = Field(default=None, exclude_if=lambda day: day is None)
 
 
 class ReportDraft(_Record):
@@ -314,7 +315,9 @@ class ReportDraft(_Record):
                         self.listing_basis.admission_session_et is not None
                         and (
                             self.screening_basis is None
-                            or self.listing_basis.listing_session_et >= self.expected_session_et
+                            or self.listing_basis.listing_session_et > self.expected_session_et
+                            or self.listing_basis.listing_session_et
+                            >= self.listing_basis.admitted_session
                         )
                     )
                 )
@@ -382,7 +385,9 @@ class ReportDraft(_Record):
         return self.daily_close or self.official_close
 
 
-def _require_screening_basis(draft: ReportDraft, path: Path | None) -> None:
+def _require_screening_basis(
+    draft: ReportDraft, path: Path | None, *, checked_at: datetime
+) -> None:
     ref = draft.screening_basis
     if ref is None:
         if path is not None:
@@ -401,6 +406,8 @@ def _require_screening_basis(draft: ReportDraft, path: Path | None) -> None:
             selection_id=ref.screening_selection_id,
             selection_sha256=ref.selection_sha256,
             session=draft.expected_session_et,
+            selection_session=ref.price_session,
+            checked_at=checked_at,
             known_at=draft.cutoff_at,
             listing=(draft.venue, draft.ticker),
             instrument_id=draft.listing_basis.instrument_id,
@@ -434,7 +441,7 @@ def admit_new_us_report(
     if draft.listing_basis is not None and draft.listing_basis != basis:
         raise ValueError("US Research draft identifies a different listing instance")
     admitted = draft.model_copy(update={"listing_basis": basis})
-    _require_screening_basis(admitted, runs_path)
+    _require_screening_basis(admitted, runs_path, checked_at=checked_at)
     return admitted
 
 
@@ -621,12 +628,22 @@ def render(draft: ReportDraft, review: ReportReview) -> bytes:
         basis = draft.listing_basis
         if basis.admission_session_et is None:
             lines.insert(5, f"- 現行銘柄区分の対象立会（ET）: {basis.listing_session_et}")
+        elif basis.listing_session_et == draft.expected_session_et:
+            lines.insert(
+                5,
+                f"- 使用した価格日の銘柄マスター（ET）: {basis.listing_session_et}"
+                f"、調査の判定立会（ET）: {basis.admission_session_et}",
+            )
         else:
             lines.insert(
                 5,
                 f"- 使用した前立会の銘柄マスター（ET）: {basis.listing_session_et}"
                 f"、調査の判定立会（ET）: {basis.admission_session_et}",
             )
+    if draft.screening_basis is not None and draft.screening_basis.price_session is not None:
+        lines.insert(
+            5, f"- 調査候補を選んだ選抜の価格日（ET）: {draft.screening_basis.price_session}"
+        )
     band = draft.iex_band
     if band is None:
         if draft.daily_close is None:
@@ -970,10 +987,10 @@ def prepare_us_proposal(
     sip_proof: CloseProof | None = None,
     runs_path: Path | None = None,
 ) -> str:
-    _require_screening_basis(analysis.draft, runs_path)
     require_close_receipt(analysis.draft, sip_proof)
     _validate_decision(draft, analysis)
     _require_current_us_proposal(draft, analysis, current, checked_at=checked_at)
+    _require_screening_basis(analysis.draft, runs_path, checked_at=checked_at)
     _require_future_horizon(draft, analysis, at=checked_at)
     render_reviewed_report(analysis)
     return _decision_digest(draft, analysis)
@@ -1026,7 +1043,6 @@ def save_us_proposal(
     runs_path: Path | None = None,
 ) -> USProposal:
     """Check the caller's current local pin after acquiring the App write lock."""
-    _require_screening_basis(analysis.draft, runs_path)
     require_close_receipt(analysis.draft, sip_proof)
     render_reviewed_report(analysis)
     with closing(connect_existing(path)) as connection, connection:
@@ -1035,6 +1051,7 @@ def save_us_proposal(
         # A wait for the writer or file decoding can cross the NY session boundary.
         published_at = clock()
         _require_current_us_proposal(draft, analysis, current, checked_at=published_at)
+        _require_screening_basis(analysis.draft, runs_path, checked_at=published_at)
         proposal = USProposal(
             decision=draft, analysis=analysis, review=review, published_at=published_at
         )

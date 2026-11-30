@@ -58,7 +58,7 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 
 同じ `selection-context --market US` で `--discovery-question universe` は保存済みの全対象、`input_gap` はテクニカルまたは成長の判定材料が足りない対象を返す。当日価格のある普通株で成長は不採用でも、その日の実際の引けまでに公表された四半期の営業利益と利益率が改善し、発行体全体の同日株式時価を確認できない場合も、回復経路の入力不足として区別する。引け後に公表された情報は、評価時刻までに確認できれば価格に依存しない成長判定には使える。どの点検結果も、それだけで調査候補や発注対象にはならない。
 
-通常選抜から選んだ銘柄は、`selection-context --market US` の `generation_id`・`screening_selection_id`・`selection_sha256` を原稿の `screening_basis` に記録し、四つの作成・保存入口へ同じ `--runs-path "$PINNED_RUNS"` を渡す。選抜された銘柄ID・市場・ティッカー・立会を照合し、保存済みのSECモデルがあればCIKも照合する。原稿の締切後に発行された候補は使わない。銘柄指定の原稿と発行済みの読戻しには不要。
+通常選抜から選んだ銘柄は、`selection-context --market US` の `generation_id`・`screening_selection_id`・`selection_sha256` を原稿の `screening_basis` に記録し、四つの作成・保存入口へ同じ `--runs-path "$PINNED_RUNS"` を渡す。選抜が評価価格より遅れているときは、同じ出力の `price_session` も `screening_basis` に写す。原稿の締切までに発行済みで、作成・保存時に渡したRunsにもその評価価格日までに新しい米国選抜がない場合だけ使う。認証Webも、調査候補を選んだ価格日と評価の対象立会日を別々に表示する。評価には別に直近完了立会の無調整SIP等を照合する。次のNY立会がまだ引けていなければ、選抜と一致する価格日マスターでも調査・見送り・保留を進められる。購入・保有・売却には現行の同一銘柄と本人の保有状況の照合を残す。選抜された銘柄ID・市場・ティッカー・選抜の立会を照合し、保存済みのSECモデルがあればCIKも照合する。原稿の締切後に発行された候補は使わない。銘柄指定の原稿と発行済みの読戻しには不要。
 
 新規の `draft-digest` / `save` には取得時の現行マスターと固定したPaperのNY暦を渡す。`--calendar-proof` には取得の `calendar.json`、または[合成例の形式](../../tests/tools/test_us_research_report_daily_close.py)で固定した、`date_type=TRADING` の完全な実受領を使う。暦も価格も、URL・全文受領時刻・応答全文とSHAを後付けしない。
 

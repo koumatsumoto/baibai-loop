@@ -367,6 +367,7 @@ def test_projection_uses_exact_formal_proof_no_hidden_body_or_legacy_change(
         "share_class": "Class A",
         "currency": "USD",
         "session_et": "2026-06-02",
+        "screening_session_et": None,
         "cutoff_at": "2026-06-03T15:00:00Z",
         "published_at": "2026-06-03T17:00:00Z",
         "reviewed_at": "2026-06-03T16:30:00Z",
