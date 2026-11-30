@@ -641,7 +641,13 @@ def test_scheduled_reruns_cover_only_the_original_day(
     )
     assert code == 0
     if original_day == 2:
-        assert "[MISSING]" in _delivered_message(transport)
+        message = _delivered_message(transport)
+        assert "[MISSING]" in message
+        if mode == "--market":
+            scope = title.removeprefix("market-acquisition ")
+            assert f"未確認の取得枠: {scope} (2026-08-03)\n" in message
+        else:
+            assert "未確認の取得枠" not in message
     else:
         assert transport.calls == []
 
@@ -1133,24 +1139,44 @@ def test_market_watchdog_does_not_let_later_edinet_slots_mask_a_missing_market_i
             number=index,
             created_at=ACQUISITION_CHECK - timedelta(hours=1),
             display_title="market-acquisition " + scope,
+            batch_asof=None,
         )
         for index, scope in enumerate(("edinet-metrics", "financial-edinet-facts"), 1)
     ]
-    code, transport = _run_main(
-        tmp_path, monkeypatch, _listing(*rows), argv=["--market", "--check-date", "2026-08-03"]
-    )
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", WEBHOOK)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+
+    def read_jobs(repo: str, run_id: int, attempt: int) -> object:
+        assert (repo, run_id, attempt) in {("owner/repo", index, 1) for index in (1, 2, 3)}
+        return {
+            "jobs": [
+                {"steps": [{"name": "Market source result for 2026-08-03", "status": "completed"}]}
+            ]
+        }
+
+    args = ["--market", "--read-run-results", "--check-date", "2026-08-03"]
+
+    def run_check() -> tuple[int, FakeTransport]:
+        transport = FakeTransport()
+        runs_path = _write_listing(tmp_path, _listing(*rows))
+        return main(
+            ["--runs-json", str(runs_path), *args], transport=transport, read_jobs=read_jobs
+        ), transport
+
+    code, transport = run_check()
     assert code == 0
-    assert "cloud-market-sources" in _delivered_message(transport)
+    message = _delivered_message(transport)
+    assert "cloud-market-sources" in message
+    assert "未確認の取得枠: inputs (2026-08-03)\n" in message
     rows.append(
         _run(
             number=3,
             created_at=ACQUISITION_CHECK - timedelta(hours=2),
             display_title="market-acquisition inputs",
+            batch_asof=None,
         )
     )
-    code, transport = _run_main(
-        tmp_path, monkeypatch, _listing(*rows), argv=["--market", "--check-date", "2026-08-03"]
-    )
+    code, transport = run_check()
     assert code == 0
     assert transport.calls == []
 

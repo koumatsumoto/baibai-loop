@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from typing import get_args
 
@@ -96,6 +97,7 @@ def _save_us(
     perspectives=(),
     basis_kind=None,
     ceiling=None,
+    iex_prices=("99.50", "130.12", "118.40"),
 ):
     action = action or ("no_action" if comparable else "defer")
     official_close = {
@@ -168,9 +170,9 @@ def _save_us(
                 "first_session_et": "2026-05-20",
                 "last_session_et": "2026-06-02",
                 "observations": 10,
-                "low_usd": "99.50",
-                "high_usd": "130.12",
-                "last_usd": "118.40",
+                "low_usd": iex_prices[0],
+                "high_usd": iex_prices[1],
+                "last_usd": iex_prices[2],
             },
             "official_close": official_close if comparable and daily_close is None else None,
             "daily_close": daily_close,
@@ -703,6 +705,29 @@ def test_saved_comparison_is_not_computed_from_action_or_todays_price(tmp_path, 
         assert view["iex_band"]["last_usd"] == "118.40"
         assert view["comparison_horizon_et"] is None
         assert view["comparison"] is None
+    assert app.read_bytes() == before
+
+
+def test_saved_iex_band_uses_the_published_decimal_notation_without_rewriting(tmp_path):
+    app = tmp_path / APPLICATION_DB_PATH
+    initialize_database(app)
+    prices = ("1E-12", "1.4E+2", "118.40")
+    saved = _save_us(app, "us-proposal-iex-notation", comparable=False, iex_prices=prices)
+    before = app.read_bytes()
+    data = json.loads(_export(tmp_path, tmp_path / "serving")["latest-us-proposal.json"])
+    assert data["status"] == "ready"
+    assert data["proposal"]["draft_sha256"] == saved.review.draft_sha256
+    band = data["proposal"]["iex_band"]
+    schema = build_schema()["$defs"]["USProposalIexBandView"]["properties"]
+    for key, exact, fixed in zip(
+        ("low_usd", "high_usd", "last_usd"),
+        prices,
+        ("0.000000000001", "140", "118.40"),
+        strict=True,
+    ):
+        assert band[key] == fixed
+        assert Decimal(band[key]) == Decimal(exact)
+        assert re.fullmatch(schema[key]["pattern"], band[key])
     assert app.read_bytes() == before
 
 

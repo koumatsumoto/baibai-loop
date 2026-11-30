@@ -3,17 +3,14 @@
 from io import StringIO
 
 import pytest
-from tests.engine.machine_analysis.observations.financials.test_edinet_comparison_native import (
-    ByteConnection,
-    fixed_archives,
-)
-from tests.engine.machine_analysis.observations.financials.test_edinet_comparison_reuse import (
-    serialized,
-)
-from tests.engine.machine_analysis.observations.financials.test_edinet_comparisons import (
+from tests.helpers.edinet_comparisons import (
     ASOF,
+    NativeOnlyConnection,
     archive,
+    archive_connection,
+    fixed_archives,
     metadata,
+    serialized,
 )
 
 from baibai_engine.machine_analysis.observations.disclosures import edinet_document_store
@@ -31,18 +28,20 @@ def test_diagnostics_preserve_canonical_get_order_and_report_only_aggregates(
         ("S100YRSR", archive()),
         ("S100YV6Y", archive("S100YV6Y", replace={b">IFRS<": b">Japan GAAP<"})),
     ]
-    store, fixed = fixed_archives({(doc, 1): body for doc, body in bodies})
+    retained = {(doc, 1): body for doc, body in bodies}
+    store, fixed = fixed_archives(retained)
     monkeypatch.setattr(edinet_document_store, "read_observed_documents", lambda *a, **k: documents)
 
     def read(*, seeds=(), diagnostics=None):
         store.get_keys.clear()
-        result = owner.read_comparison_population(
-            ByteConnection(bodies, forbidden=route == "native"),
-            as_of=ASOF,
-            archives=fixed if route == "native" else None,
-            prior_observations=seeds,
-            diagnostics=diagnostics,
-        )
+        with archive_connection(retained, native=route == "native") as connection:
+            result = owner.read_comparison_population(
+                connection,
+                as_of=ASOF,
+                archives=fixed if route == "native" else None,
+                prior_observations=seeds,
+                diagnostics=diagnostics,
+            )
         return result, list(store.get_keys)
 
     cold, expected_gets = read()
@@ -112,7 +111,7 @@ def test_diagnostics_preserve_failure_and_stop_before_later_get(monkeypatch, fai
         store.get_keys.clear()
         with pytest.raises(expected_error) as error:
             owner.read_comparison_population(
-                ByteConnection([], forbidden=True),
+                NativeOnlyConnection(),
                 as_of=ASOF,
                 archives=fixed,
                 diagnostics=diagnostics,
@@ -141,7 +140,7 @@ def test_blocked_original_is_counted_and_validated_without_consuming_seed(monkey
 
     output = StringIO()
     result = owner.read_comparison_population(
-        ByteConnection([], forbidden=True),
+        NativeOnlyConnection(),
         as_of=ASOF,
         archives=fixed,
         prior_observations=forbidden_seed(),

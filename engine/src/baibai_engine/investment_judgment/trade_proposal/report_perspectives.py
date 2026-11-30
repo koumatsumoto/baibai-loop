@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from baibai_engine.investment_judgment.cash_flow_use import CashFlowLimit, cash_flow_limit
 from baibai_engine.machine_analysis.models.company_financials import REPORTED_PROFIT_BASIS
 from baibai_engine.machine_analysis.models.external_assessment.models import ExternalAssessment
+from baibai_engine.primitives.stocks import sector_33_peer_key
 from baibai_engine.primitives.time import JST
 
 Row = dict[str, Any]
@@ -573,14 +574,14 @@ def _household_economy(market: Row, limit: date, cutoff: datetime) -> Reading | 
 
 def _sector_price(sec: Row, limit: date) -> Reading | None:
     peer = _obj(_at(sec, "relative", "sector"))
-    sector = _at(sec, "master", "sector_33")
+    sector = sector_33_peer_key(_at(sec, "master", "sector_33"))
     start, end = (
         _day(peer.get("comparison_start_date"), limit),
         _day(peer.get("comparison_end_date"), limit),
     )
     val, n = _num(peer.get("peer_median_return_20d")), peer.get("peer_count")
     if (
-        not isinstance(sector, str)
+        sector is None
         or peer.get("sector_33") != sector
         or val is None
         or type(n) is not int

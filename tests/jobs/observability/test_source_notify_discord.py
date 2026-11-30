@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import pytest
+import yaml
 
 from baibai_jobs.observability import source_discord
 
@@ -7,7 +10,7 @@ from baibai_jobs.observability import source_discord
     ("acquired", "staged", "expected_calls"),
     [
         ("success", "success", 0),
-        ("success", "skipped", 0),
+        ("success", "skipped", 1),
         ("skipped", "success", 0),
         ("skipped", "failure", 1),
         ("failure", "failure", 1),
@@ -87,3 +90,52 @@ def test_only_confirmed_pmi_refusal_with_saved_receipts_is_quiet(
     assert source_discord.main() == 0
     assert deliver.call_count == (0 if quiet else 1)
     assert ("[UNAVAILABLE]" in capsys.readouterr().out) is quiet
+
+
+@pytest.mark.parametrize(
+    ("acquired", "staged", "headline", "receipt", "alert"),
+    [
+        ("success", "native", "[OK]", "対象外（native L1を直接処理）", False),
+        ("failure", "native", "[FAILED]", "対象外（native L1を直接処理）", True),
+        ("cancelled", "skipped", "[CANCELLED]", "未実行", True),
+        ("failure", "success", "[FAILED]", "成功", True),
+        ("success", "unknown", "[UNKNOWN]", "未確認", True),
+    ],
+)
+def test_source_notice_preserves_independent_receipt_disposition(
+    monkeypatch, mocker, capsys, acquired, staged, headline, receipt, alert
+):
+    monkeypatch.setenv("SOURCE_GROUP", "jquants-market")
+    monkeypatch.setenv("ACQUIRE_RESULT", acquired)
+    monkeypatch.setenv("STAGE_RESULT", staged)
+    deliver = mocker.patch.object(source_discord, "deliver", return_value=None)
+    assert source_discord.main() == 0
+    text = capsys.readouterr().out
+    assert text.startswith(f"**{headline} 情報取得")
+    assert f"private受領: {receipt}\n" in text
+    assert deliver.call_count == int(alert)
+
+
+@pytest.mark.parametrize(
+    "workflow_name", ["cloud-market-source.yml", "cloud-economic-source-current.yml"]
+)
+def test_notifier_reads_real_stage_outcome_not_absence_of_an_id(workflow_name):
+    path = Path(__file__).resolve().parents[3] / ".github/workflows" / workflow_name
+    jobs = yaml.load(path.read_text(), Loader=yaml.BaseLoader)["jobs"]
+    outputs = jobs["acquire"]["outputs"]
+    env = next(step["env"] for step in jobs["notify"]["steps"] if "env" in step)
+    assert outputs["handoff"] == "${{ steps.stage.outputs.handoff }}"
+    assert "steps.stage.outcome" in outputs["stage_result"]
+    assert "steps.stage.outputs.handoff == '' && 'unknown'" in outputs["stage_result"]
+    assert "needs.acquire.outputs.stage_result" in env["STAGE_RESULT"]
+    assert "'failure'" not in env["STAGE_RESULT"]
+    assert env["ACQUIRE_RESULT"] == "${{ needs.acquire.result }}"
+    receipt_step = next(
+        step for step in jobs["acquire"]["steps"] if "private receipts saved" in step.get("run", "")
+    )
+    assert "steps.stage.outcome == 'success'" in receipt_step["if"]
+    assert "steps.stage.outputs.handoff != ''" in receipt_step["if"]
+    if workflow_name == "cloud-market-source.yml":
+        assert outputs["native_l1"] == "${{ steps.acquire.outputs.native_l1 }}"
+        assert "needs.acquire.outputs.native_l1 == 'true'" in env["STAGE_RESULT"]
+        assert "'skipped' && 'native'" in env["STAGE_RESULT"]

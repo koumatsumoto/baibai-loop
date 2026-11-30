@@ -24,6 +24,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
 )
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaHTTPReceipt
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
+from baibai_jobs.integration.us_daily_plan import _verified_window
 from baibai_jobs.integration.us_split_starter import USSplitStarterSource
 
 WIRE_LIMIT = 24 * 1024 * 1024
@@ -65,6 +66,21 @@ def _calendar(data: _Calendar) -> tuple[AlpacaCalendarReading, AlpacaHTTPReceipt
     if reading.problem:
         raise ValueError("invalid saved split calendar")
     return reading, wire
+
+
+def split_previous_session(wire: SplitWire) -> date | None:
+    """Verify the roster's preceding NY session without opening split price pages."""
+    window = _verified_window(
+        (_calendar(row)[0] for row in wire.calendars),
+        cutoff=wire.cutoff,
+        expected_price_session=wire.session,
+    )
+    if window is None:
+        return None
+    calendar, closes, _, _ = window
+    if (calendar.as_of, closes[-1]) != (wire.session, wire.raw_closed_at):
+        return None
+    return calendar.trading_dates[-2]
 
 
 def _reader(pages: Iterator[_Page]) -> Callable[[str], BarsResponse]:

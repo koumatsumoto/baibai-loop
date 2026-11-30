@@ -81,8 +81,7 @@ def _evaluation_time(ready: ReadyUSSplit) -> datetime:
 
 def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
     technical = ready.technical
-    # No trial, partial calendar or mutable "now" roster can become a publication.
-    technical.candidate_targets()
+    technical.require_publication_scope()
     finance = ready.financial
     evaluation_time = _evaluation_time(ready)
     financial_models: list[GeneratedModel] = []
@@ -135,6 +134,8 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         "split_sha256": ready.sha256,
         "raw_day_sha256": ready.raw_sha256,
         "listing_sha256": technical.listing_sha256,
+        "listing_session": technical.listing_session.isoformat(),
+        "listing_received_at": technical.listing_received_at.isoformat(),
         "session": technical.price_session.isoformat(),
         "cutoff_at": technical.cutoff_at.isoformat(),
         "basis": "fixed_vendor_split_at_receipt",

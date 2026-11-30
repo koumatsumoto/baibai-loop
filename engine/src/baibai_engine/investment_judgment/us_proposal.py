@@ -308,9 +308,16 @@ class ReportDraft(_Record):
             or not calendar_cited
             or (
                 self.listing_basis is not None
-                and not self.expected_session_et
-                <= self.listing_basis.listing_session_et
-                <= cutoff_et
+                and (
+                    not self.expected_session_et <= self.listing_basis.admitted_session <= cutoff_et
+                    or (
+                        self.listing_basis.admission_session_et is not None
+                        and (
+                            self.screening_basis is None
+                            or self.listing_basis.listing_session_et >= self.expected_session_et
+                        )
+                    )
+                )
             )
         ):
             raise ValueError("invalid report cutoff or calendar citation")
@@ -422,6 +429,7 @@ def admit_new_us_report(
         checked_at=checked_at,
         price_session=draft.expected_session_et,
         session_close_at=draft.session_close_at,
+        allow_previous_roster=draft.screening_basis is not None,
     )
     if draft.listing_basis is not None and draft.listing_basis != basis:
         raise ValueError("US Research draft identifies a different listing instance")
@@ -610,7 +618,15 @@ def render(draft: ReportDraft, review: ReportReview) -> bytes:
         "## 観測価格と評価",
     ]
     if draft.listing_basis is not None:
-        lines.insert(5, f"- 現行銘柄区分の対象立会（ET）: {draft.listing_basis.listing_session_et}")
+        basis = draft.listing_basis
+        if basis.admission_session_et is None:
+            lines.insert(5, f"- 現行銘柄区分の対象立会（ET）: {basis.listing_session_et}")
+        else:
+            lines.insert(
+                5,
+                f"- 使用した前立会の銘柄マスター（ET）: {basis.listing_session_et}"
+                f"、調査の判定立会（ET）: {basis.admission_session_et}",
+            )
     band = draft.iex_band
     if band is None:
         if draft.daily_close is None:
@@ -938,8 +954,10 @@ def _require_current_us_proposal(
         checked_at=checked_at,
         price_session=report.expected_session_et,
         session_close_at=report.session_close_at,
+        allow_previous_roster=report.screening_basis is not None
+        and draft.action in {"no_action", "defer"},
     )
-    if actual != report.listing_basis:
+    if not report.listing_basis.permits_recheck(actual):
         raise ValueError("US decision analysis identifies a different listing or session")
 
 

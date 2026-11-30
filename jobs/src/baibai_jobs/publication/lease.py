@@ -15,6 +15,7 @@ import uuid
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -186,7 +187,14 @@ def _put(store: ObjectStore, payload: bytes, *, etag: str | None) -> str:
     try:
         with os.fdopen(descriptor, "wb") as output:
             output.write(payload)
-        result = store.put_file(
+        # The caller resolves an uncertain acknowledgement by reading the
+        # exact lease body. Do not resend its conditional write below that layer.
+        put = (
+            partial(store.put_file, single_attempt=True)
+            if isinstance(store, r2.Boto3R2Store)
+            else store.put_file
+        )
+        result = put(
             PUBLICATION_LEASE_KEY,
             path,
             sha256=hashlib.sha256(payload).hexdigest(),

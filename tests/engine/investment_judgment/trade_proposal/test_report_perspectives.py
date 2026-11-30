@@ -299,13 +299,13 @@ def test_sector_gap_uses_its_recorded_endpoints_not_the_market_calendar(excess, 
         s,
         "market_context",
         {
-            "master": {"sector_33": "合成業"},
+            "master": {"sector_33": "その他製品"},
             "price_path_relative": {
                 "comparisons": {"R20": {"comparison_start_date": "2026-09-17", "own_return": 0.5}}
             },
             "relative": {
                 "sector": {
-                    "sector_33": "合成業",
+                    "sector_33": "その他製品",
                     "peer_count": 3,
                     "peer_median_return_20d": -0.02,
                     "relative_return_20d": excess,
@@ -319,9 +319,38 @@ def test_sector_gap_uses_its_recorded_endpoints_not_the_market_calendar(excess, 
     assert row["assessment"] == "context_only"
     assert "2026-08-17〜2026-10-19" in row["summary"]
     assert "20立会" not in row["summary"]
+    assert "市場で見るその他製品" in row["summary"]
     assert "自社を除く3社" in row["summary"]
     assert "中央値 -2.0%" in row["summary"]
     assert f"（自社の騰落−同業中央値）は{shown}ポイント" in row["summary"]
+
+
+@pytest.mark.parametrize("sector", ["その他", "0"])
+def test_unclassified_saved_sector_is_not_same_industry_evidence(sector):
+    s = _sel(4)
+    _put(s, "technical_analysis", _technical())
+    before = _estimate(s)["technical_analysis"]
+    assert before["assessment"] == "mixed"
+    _put(
+        s,
+        "market_context",
+        {
+            "master": {"sector_33": sector},
+            "relative": {
+                "sector": {
+                    "sector_33": sector,
+                    "peer_count": 3,
+                    "peer_median_return_20d": 0.2,
+                    "relative_return_20d": -0.2,
+                    "comparison_start_date": "2026-08-17",
+                    "comparison_end_date": "2026-10-19",
+                }
+            },
+        },
+    )
+    saved_selection = deepcopy(s)
+    assert _estimate(s)["technical_analysis"] == before
+    assert s == saved_selection
 
 
 def test_exact_legacy_financial_identity_only_and_duplicate_models_not_summed():

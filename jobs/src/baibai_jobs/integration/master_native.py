@@ -20,6 +20,9 @@ import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from pydantic import JsonValue
 
 from baibai_engine.data_collection.providers.jquants.contracts import RetainedRequest
+from baibai_engine.data_collection.providers.jquants.full_day_native import (
+    require_visible_full_day_scopes,
+)
 from baibai_engine.data_collection.providers.jquants.master_native import (
     FixedMasterL1,
     MasterL1,
@@ -71,15 +74,6 @@ def _days(start: date, end: date) -> tuple[date, ...]:
     if start > end:
         raise ValueError("invalid master rebuild interval")
     return tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
-
-
-def _validate_clock(scopes: dict[str, Any], evaluated_at: datetime) -> None:
-    if evaluated_at.utcoffset() is None:
-        raise ValueError("evaluation time requires a timezone")
-    for scope in scopes.values():
-        for field in ("confirmed_at", "last_attempt_at", "changed_at"):
-            if (stamp := scope.get(field)) and datetime.fromisoformat(stamp) > evaluated_at:
-                raise ValueError("master confirmation state is later than the evaluation clock")
 
 
 def _project(
@@ -236,7 +230,7 @@ def fixed_input(
         else dict(scope)
         for day, scope in scopes.items()
     }
-    _validate_clock(scopes, evaluated_at)
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     basis = closed_bases.get(as_of, as_of)
     retained_days = sorted(scopes)
     identities = {
@@ -374,7 +368,7 @@ def materialize_saved_input(
     if not isinstance(clock, str):
         raise ValueError("native master selection requires its evaluation clock")
     evaluated_at = datetime.fromisoformat(clock)
-    _validate_clock(scopes, evaluated_at)
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     # This execution copy is the staging area. No reader sees any replacement
     # or coverage change until every fixed request has been checked.
     uri = market.resolve().as_uri() + "?mode=rw"
@@ -514,7 +508,7 @@ def rebuild_saved_input(
     if not isinstance(clock, str):
         raise ValueError("native master selection requires its evaluation clock")
     evaluated_at = datetime.fromisoformat(clock)
-    _validate_clock(scopes, evaluated_at)
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     output.mkdir(parents=True, exist_ok=False)
     with _projection() as projection:
         result = _project(

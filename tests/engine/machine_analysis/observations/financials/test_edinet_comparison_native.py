@@ -4,15 +4,20 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
 import pytest
-from tests.engine.machine_analysis.observations.financials.test_edinet_comparisons import (
+from tests.helpers.edinet_comparisons import (
     ASOF,
+    AT,
+    NativeOnlyConnection,
     archive,
+    archive_connection,
+    correction,
+    fixed_archives,
     metadata,
 )
 from tests.helpers.edinet_documents import store_edinet_documents
@@ -23,7 +28,6 @@ from baibai_engine.data_collection.providers.edinet.archive_native import (
 )
 from baibai_engine.data_collection.providers.edinet.archive_native import (
     EdinetArchiveL1,
-    FixedEdinetArchives,
     NativeArchive,
 )
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
@@ -43,8 +47,6 @@ from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.integration.edinet_archive_native import materialize_archives
 from baibai_jobs.integration.edinet_list_native import materialize_lists
 
-AT = datetime(2026, 11, 1, tzinfo=UTC)
-
 
 @pytest.fixture(params=["sql", "native"])
 def route(request):
@@ -57,70 +59,20 @@ def work(tmp_path):
         yield Path(directory)
 
 
-def fixed_archives(bodies):
-    store = MemoryR2Store()
-    items = [
-        NativeArchive.from_response(doc_id, kind, EdinetResponse(AT, body))
-        for (doc_id, kind), body in bodies.items()
-    ]
-    for item in items:
-        store.store_object(
-            f"l1/edinet/archives/v1/objects/{item.metadata.sha256}.zip", item.content
-        )
-    return store, FixedEdinetArchives(
-        store,
-        {
-            "format": "edinet-archive-native-v1",
-            "archives": [item.metadata.model_dump(mode="json") for item in items],
-            "acquisition_scope": {"since": None, "doc_ids": [], "legacy_origins": []},
-        },
-    )
-
-
-class ByteCursor:
-    def __init__(self, rows):
-        self.rows = list(rows)
-
-    def fetchmany(self, size):
-        values, self.rows = self.rows[:size], self.rows[size:]
-        return values
-
-
-class ByteConnection:
-    def __init__(self, rows, *, forbidden=False):
-        self.rows = rows
-        self.forbidden = forbidden
-
-    def execute(self, statement, parameters):
-        assert not self.forbidden, "native bytes must not fall back to SQL"
-        assert "FROM edinet_source_archives WHERE source_type = 1" in statement
-        assert not parameters
-        return ByteCursor(self.rows)
-
-
 def population(monkeypatch, documents, rows, route):
     def read_documents(connection, *, through):
         assert through == ASOF
         return documents
 
     monkeypatch.setattr(edinet_document_store, "read_observed_documents", read_documents)
-    return owner.read_comparison_population(
-        ByteConnection(rows, forbidden=route == "native"),
-        as_of=ASOF,
-        archives=fixed_archives({(doc, 1): body for doc, body in rows})[1]
-        if route == "native"
-        else None,
-    )
-
-
-def correction(doc_id="S100FIX", parent="S100YRSR"):
-    return {
-        **metadata(),
-        "docID": doc_id,
-        "docTypeCode": "130",
-        "parentDocID": parent,
-        "submitDateTime": "2026-07-25 15:31",
-    }
+    native = route == "native"
+    bodies = {(doc, 1): body for doc, body in rows}
+    with archive_connection(bodies, native=native) as connection:
+        return owner.read_comparison_population(
+            connection,
+            as_of=ASOF,
+            archives=fixed_archives(bodies)[1] if native else None,
+        )
 
 
 def no_parse(**kwargs):
@@ -217,46 +169,58 @@ def test_native_member_damage_is_not_missing_acquisition_or_sql_fallback(
         edinet_document_store, "read_observed_documents", lambda *a, **k: [document]
     )
     with pytest.raises(LakePublishError):
-        owner.read_comparison_population(
-            ByteConnection([("S100YRSR", body)], forbidden=True), as_of=ASOF, archives=fixed
-        )
+        owner.read_comparison_population(NativeOnlyConnection(), as_of=ASOF, archives=fixed)
 
 
-def test_native_reads_only_selected_type_one_and_keeps_publication_cutoff(monkeypatch):
+def test_comparison_reads_only_selected_type_one_and_keeps_publication_cutoff(monkeypatch, route):
     document = metadata()
     other = {**document, "docID": "S100OTHER", "secCode": "12340"}
     body = archive()
-    store, fixed = fixed_archives(
-        {
-            ("S100YRSR", 1): body,
-            ("S100YRSR", 5): b"unrelated CSV",
-            ("S100OTHER", 1): b"unselected issuer",
-        }
-    )
+    retained = {
+        ("S100YRSR", 1): body,
+        ("S100YRSR", 5): b"unrelated CSV",
+        ("S100OTHER", 1): b"unselected issuer",
+    }
+    store, fixed = fixed_archives(retained)
+    native = route == "native"
+    archives = fixed if native else None
     monkeypatch.setattr(
         edinet_document_store, "read_observed_documents", lambda *a, **k: [document, other]
     )
+    parse = owner.extract_comparisons
+    parsed = []
+
+    def record_parse(**kwargs):
+        parsed.append(kwargs["content"])
+        return parse(**kwargs)
+
+    monkeypatch.setattr(owner, "extract_comparisons", record_parse)
     published = datetime.fromisoformat(document["submitDateTime"] + "+09:00")
-    connection = ByteConnection([], forbidden=True)
-    assert (
-        owner.read_comparison_population(
+    with archive_connection(retained, native=native) as connection:
+        assert (
+            owner.read_comparison_population(
+                connection,
+                as_of=ASOF,
+                tickers=("436A",),
+                known_at=published - timedelta(seconds=1),
+                archives=archives,
+            )
+            == {}
+        )
+        assert store.get_keys == parsed == []
+        result = owner.read_comparison_population(
             connection,
             as_of=ASOF,
             tickers=("436A",),
-            known_at=published - timedelta(seconds=1),
-            archives=fixed,
+            known_at=published,
+            archives=archives,
         )
-        == {}
-    )
-    assert store.get_keys == []
-    result = owner.read_comparison_population(
-        connection, as_of=ASOF, tickers=("436A",), known_at=published, archives=fixed
-    )
     assert set(result) == {"436A"}
     assert result["436A"][0].reason is None
-    assert store.get_keys == [
-        f"l1/edinet/archives/v1/objects/{hashlib.sha256(body).hexdigest()}.zip"
-    ]
+    assert parsed == [body]
+    assert store.get_keys == (
+        [f"l1/edinet/archives/v1/objects/{hashlib.sha256(body).hexdigest()}.zip"] if native else []
+    )
 
 
 def test_saved_partial_pair_survives_heads_and_does_not_borrow_sql_original(work):

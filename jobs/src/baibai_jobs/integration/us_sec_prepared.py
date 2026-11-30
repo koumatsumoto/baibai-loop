@@ -33,7 +33,7 @@ from baibai_jobs.integration.us_sec_financial_read import (
     would_downgrade_sec_replay,
 )
 from baibai_jobs.integration.us_split_wire import WIRE_LIMIT as SPLIT_WIRE_LIMIT
-from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire
+from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire, split_previous_session
 
 CURRENT_PREPARED_US_FINANCIAL_KEY = "l2/us/sec-financial/v1/current.bin"
 _FINANCIAL_WIRE_LIMIT = 12 * 1024 * 1024
@@ -58,14 +58,21 @@ class PreparedUSFinancialPin:
     @classmethod
     def from_split(cls, split: SplitWire, *, sha256: str, body: bytes) -> Self:
         listing = decode_current_listing_master(split.listing.encode()).get("US")
-        if listing is None or listing.slice.session != split.session:
+        if listing is None:
+            raise ValueError("prepared SEC input needs the exact US split listing")
+        previous = None if listing.slice.session == split.session else split_previous_session(split)
+        target = USSecDailyTarget(listing, split.raw_closed_at, previous_session=previous)
+        if target.price_session != split.session or listing.slice.session not in (
+            split.session,
+            previous,
+        ):
             raise ValueError("prepared SEC input needs the exact US split listing")
         return cls(
             sha256,
             split.raw_sha256,
             split.raw_scope_sha256,
             split.cutoff,
-            USSecDailyTarget(listing, split.raw_closed_at),
+            target,
             body,
         )
 
@@ -101,7 +108,7 @@ class PreparedUSFinancial(BaseModel):
             self.split_sha256 == pin.split_sha256
             and self.raw_day_sha256 == pin.raw_day_sha256
             and self.raw_scope_sha256 == pin.raw_scope_sha256
-            and sec.price_session == pin.target.listing.slice.session
+            and sec.price_session == pin.target.price_session
             and sec.price_close_at == pin.target.price_close_at
             and sec.listing_sha256 == pin.target.listing_sha256
             and self.split_cutoff == pin.split_cutoff

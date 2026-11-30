@@ -210,7 +210,7 @@ def test_calendar_does_not_load_master_or_write_before_proving_open(tmp_path, ca
         ("wrong-day", ValueError, "differs from the selected exact date"),
         ("other-response-date", JQuantsProviderError, "Date does not match"),
         ("future-page", ValueError, "original is later"),
-        ("future-confirmation", ValueError, "head is later"),
+        ("future-confirmation", ValueError, "confirmation state is later"),
     ],
 )
 def test_invalid_native_master_cannot_replace_last_good_current(tmp_path, case, exception, match):

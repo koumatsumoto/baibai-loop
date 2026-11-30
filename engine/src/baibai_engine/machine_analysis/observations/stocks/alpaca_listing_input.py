@@ -103,6 +103,31 @@ def prepare_alpaca_research_inventory(
     )
 
 
+def matches_alpaca_listing_receipt(current: CurrentListingMarket, *, session: date) -> bool:
+    """A genuine nonempty US master observed on its own New York date."""
+    return (
+        bool(current.slice.rows)
+        and current.source == ALPACA_ASSETS_SOURCE
+        and current.slice.market == "US"
+        and current.slice.session == session == current.received_at.astimezone(_NY).date()
+    )
+
+
+def matches_alpaca_previous_listing(
+    current: CurrentListingMarket, *, session: date, previous_session: date, close_at: datetime
+) -> bool:
+    """Match the roster to the preceding session established by the caller's calendar."""
+    return (
+        type(session) is date
+        and type(previous_session) is date
+        and previous_session < session
+        and close_at.utcoffset() is not None
+        and close_at.astimezone(_NY).date() == session
+        and matches_alpaca_listing_receipt(current, session=previous_session)
+        and current.received_at < close_at
+    )
+
+
 def matches_alpaca_preclose_listing(
     current: CurrentListingMarket, *, session: date, close_at: datetime
 ) -> bool:
@@ -129,6 +154,7 @@ def alpaca_research_ids_for_close(
     price_session: date,
     price_close_at: datetime | None,
     cutoff: datetime,
+    previous_session: date | None = None,
 ) -> tuple[tuple[ListingKey, str], ...]:
     """Select exact current Alpaca identities proven by the verified close."""
     if cutoff.utcoffset() is None:
@@ -140,12 +166,21 @@ def alpaca_research_ids_for_close(
         current is None
         or current.source != ALPACA_ASSETS_SOURCE
         or current.received_at > cutoff
-        or current.slice.session not in ((today,) if today_open else (today, price_session))
         or price_close_at is None
         or price_close_at.utcoffset() is None
         or price_close_at > cutoff
         or price_close_at.astimezone(_NY).date() != price_session
     ):
+        return ()
+    if previous_session is not None:
+        if not matches_alpaca_previous_listing(
+            current,
+            session=price_session,
+            previous_session=previous_session,
+            close_at=price_close_at,
+        ):
+            return ()
+    elif current.slice.session not in ((today,) if today_open else (today, price_session)):
         return ()
     return tuple(
         (row.key, row.instrument_id)

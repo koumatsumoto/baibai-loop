@@ -335,6 +335,7 @@ def _read_fixed(
         listing_session=target.listing.slice.session,
         listing_sha256=target.listing_sha256,
         price_close_at=target.price_close_at,
+        previous_session=target.previous_session,
     )
     if proof is None or proof.directory.received_at > cutoff:
         return None
@@ -371,8 +372,9 @@ def _read_fixed(
     directory = checked(partial(read_saved_sec_directory, store, proof.directory))
     sec = bind_us_sec_inputs(
         target.listing,
-        price_session=target.listing.slice.session,
+        price_session=target.price_session,
         price_close_at=target.price_close_at,
+        previous_session=target.previous_session,
         cutoff=cutoff,
         directory=directory,
         submissions=submitted,

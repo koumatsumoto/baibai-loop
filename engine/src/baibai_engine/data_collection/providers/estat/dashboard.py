@@ -17,6 +17,7 @@ from baibai_engine.data_collection.transport.context import (
     IndicatorsProviderError,
     fetch_text,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 # Selectors a registry entry must pin, because one IndicatorCode serves several
 # series at once: monthly / quarterly / annual cycles crossed with raw and
@@ -155,8 +156,8 @@ def parse_dashboard_json(
 
 def _extract_value_entries(text: str) -> list[Mapping[str, object]]:
     try:
-        payload: object = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload: object = json.loads(text, object_pairs_hook=unique_json_object)
+    except ValueError as exc:
         raise IndicatorsProviderError(
             f"e-Stat dashboard response is not valid JSON: {exc}"
         ) from exc

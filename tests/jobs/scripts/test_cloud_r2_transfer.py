@@ -233,7 +233,7 @@ def test_application_put_without_usable_etag_removes_stale_marker(tmp_path: Path
         text=True,
     )
     assert result.returncode != 0
-    assert "application uploaded but no usable ETag returned" in result.stderr
+    assert "store PUT returned no usable ETag: baibai.sqlite" in result.stderr
     assert not generation.exists()
     assert (Path(env["AWS_FAKE_STATE"]) / "generation-baibai.sqlite").exists()
 
@@ -362,6 +362,52 @@ def test_indicator_push_merges_the_cloud_store_before_uploading(tmp_path: Path) 
     assert not any("indicators.sqlite.bak" in command for command in commands)
     assert "backup=" not in completed.stdout
     assert old_backup.read_bytes() == b"old backup is not a publication input"
+
+
+@pytest.mark.parametrize("key", ["baibai.sqlite", "indicators.sqlite"])
+@pytest.mark.parametrize("response", ["lost", "missing_etag"])
+def test_store_put_does_not_report_success_on_unconfirmed_response(
+    tmp_path: Path, key: str, response: str
+) -> None:
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    env = _environment(bin_dir, log)
+    retry_log = tmp_path / "aws-retries.log"
+    env.update(AWS_MAX_ATTEMPTS="9", AWS_FAKE_RETRY_LOG=str(retry_log))
+    env["AWS_FAKE_PUT_UNCONFIRMED" if response == "lost" else "AWS_FAKE_MISSING_PUT_ETAG"] = "1"
+    generation = Path(env["R2_GENERATION_DIR"]) / "baibai.sqlite.etag"
+    if key == "baibai.sqlite":
+        generation.write_text('"etag-stable"\n')
+        options = ["push-app", "--expect-bucket", "baibai-stores"]
+    else:
+        options = ["push-indicators"]
+
+    completed = subprocess.run(
+        [root / "jobs/scripts/r2_transfer.sh", *options],
+        cwd=root,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert completed.returncode == (255 if response == "lost" else 1)
+    assert "store push:" not in completed.stdout
+    assert len(_remote_writes(log)) == 1
+    assert '--if-match "etag-stable"' in _remote_writes(log)[0]
+    assert (Path(env["AWS_FAKE_STATE"]) / f"generation-{key}").read_text() == "x"
+    expected_reads = (
+        ["s3api head-object 9"]
+        if key == "baibai.sqlite"
+        else ["s3api head-object 9", "s3api get-object 9", "s3api head-object 9"]
+    )
+    assert retry_log.read_text().splitlines() == [*expected_reads, "s3api put-object 1"]
+    assert "verify current R2 before retrying" in completed.stderr
+    if key == "baibai.sqlite":
+        if response == "lost":
+            assert generation.read_text() == '"etag-stable"\n'
+        else:
+            assert not generation.exists()
 
 
 @pytest.mark.parametrize("failure", ["lease", "generation"])
@@ -649,6 +695,29 @@ def test_transfer_lease_verifies_the_selected_stores_bucket_not_a_late_env_overr
     assert all("--bucket selected-stores " in line for line in _remote_writes(log))
 
 
+def test_serving_transfer_outside_actions_stops_before_helpers_or_credentials(tmp_path):
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    env = _environment(bin_dir, log)
+    for name in ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"):
+        env.pop(name)
+    (root / ".env").write_text('printf "dotenv sourced\\n" >> "$AWS_LOG"\n')
+    (bin_dir / "uv").write_text('#!/bin/bash\nprintf "helper called\\n" >> "$AWS_LOG"\n')
+
+    result = subprocess.run(
+        [root / "jobs/scripts/r2_transfer.sh", "upload-portfolio-views", "views"],
+        cwd=tmp_path,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 2
+    assert "refusing serving upload outside GitHub Actions" in result.stderr
+    assert _transfer_commands(log) == []
+
+
 @pytest.mark.parametrize(
     ("invalid", "shape"),
     [
@@ -658,16 +727,14 @@ def test_transfer_lease_verifies_the_selected_stores_bucket_not_a_late_env_overr
         ("latest-us-proposal", "directory"),
     ],
 )
-@pytest.mark.parametrize("in_actions", [False, True])
 def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
-    tmp_path, invalid, shape, in_actions, monkeypatch
+    tmp_path, invalid, shape, monkeypatch
 ):
     monkeypatch.setenv("R2_SERVING_BUCKET", "operator-selected-serving")
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
     environment = _environment(bin_dir, log)
-    if in_actions:
-        environment["GITHUB_ACTIONS"] = "true"
+    environment["GITHUB_ACTIONS"] = "true"
     export = tmp_path / "export"
     views = export / "views"
     views.mkdir(parents=True)
@@ -694,11 +761,6 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
         for command in commands
         if command.startswith("s3 cp ") and command.split()[3].startswith("s3://")
     ]
-    if not in_actions:
-        assert completed.returncode == 2
-        assert uploads == []
-        assert "refusing serving upload outside GitHub Actions" in completed.stderr
-        return
     if invalid is not None:
         assert completed.returncode == 2
         assert commands == []

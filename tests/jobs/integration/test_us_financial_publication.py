@@ -2,7 +2,7 @@
 
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from gzip import compress, decompress
 from hashlib import sha256
@@ -51,8 +51,13 @@ from baibai_jobs.integration.us_technical_input import (
 from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 
-def _financial_input(*, future=False, income=(30, 10), published_at=None):
-    sample = sec_fixture._master()
+def _financial_input(*, future=False, income=(30, 10), published_at=None, previous=None):
+    if previous is None:
+        sample = sec_fixture._master()
+    else:
+        received = datetime(previous.year, previous.month, previous.day, 22, tzinfo=UTC)
+        sample = sec_fixture._master(seen=received, received=received)
+        sample = replace(sample, slice=replace(sample.slice, session=previous))
     listing = replace(
         sample,
         slice=replace(
@@ -89,10 +94,11 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None):
         filings={cik: filing},
         directory=sec_fixture._directory(at=clock),
         submissions={cik: sec_fixture._submissions("GOOG", "GOOGL", at=clock)},
+        **({"previous_session": previous} if previous is not None else {}),
     )
     technical = USTechnicalInput(
         listing.slice.session,
-        listing.slice.session,
+        sec_fixture._SESSION,
         sec_fixture._CLOSE,
         sec_fixture._CUTOFF,
         "a" * 64,
@@ -107,6 +113,7 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None):
             )
             for row in listing.slice.rows
         ),
+        **({"previous_roster_session": previous} if previous is not None else {}),
     )
     first = listing.slice.rows[0]
     reference = "fixture:fixed-sec-inputs"
@@ -206,6 +213,37 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     saved = read_publication(path=restored, market="US")
     assert "financial" in saved.generation.inputs
     assert saved.selection.result.tickers == (candidate["instrument_id"],)
+
+
+def test_prior_ny_roster_and_short_close_survive_selection_and_research_readback(tmp_path):
+    # Thanksgiving was closed. The Wednesday roster is valid even though it
+    # was observed after Wednesday's close; the Tuesday roster is not the pin.
+    previous = date(2026, 11, 25)
+    ready = _financial_input(previous=previous)
+    source = tmp_path / "runs.sqlite"
+    assert _publish(source, ready) == "published"
+    restored = tmp_path / "restored.sqlite"
+    create_snapshot(source, restored, compact=True)
+    saved = read_publication(path=restored, market="US")
+    assert saved is not None
+    assert saved.generation.as_of == sec_fixture._SESSION
+    assert saved.generation.inputs["split"].descriptor["listing_session"] == str(previous)
+    assert saved.generation.inputs["split"].descriptor["session"] == str(sec_fixture._SESSION)
+    assert saved.generation.inputs["split"].descriptor["listing_received_at"] == (
+        "2026-11-25T22:00:00+00:00"
+    )
+    (candidate,) = _read(restored)["candidates"]
+    assert candidate["symbol"] == "GOOG"
+    assert candidate["financial_screening"]["growth"]["matched_paths"] == ["operating_recovery"]
+    assert saved.selection.result.tickers == (candidate["instrument_id"],)
+
+
+def test_financial_match_cannot_publish_a_roster_first_observed_at_the_close(tmp_path):
+    ready = _financial_input()
+    late = replace(ready.technical, listing_received_at=ready.technical.closed_at)
+    target = tmp_path / "runs.sqlite"
+    assert _publish(target, replace(ready, technical=late)) == "absent"
+    assert read_publication(path=target, market="US") is None
 
 
 def test_later_operand_does_not_become_earlier_evidence(tmp_path):

@@ -6,10 +6,15 @@ from collections.abc import Mapping
 from contextlib import closing
 from typing import Any
 
+from baibai_engine.data_collection.providers.jquants.contracts import (
+    JQuantsAcquisitionError,
+    next_page_query,
+)
 from baibai_engine.data_collection.transport.context import (
     ProviderFetchStoppedError,
     ProviderRateLimitError,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 
 def read_native_pages(
@@ -28,20 +33,22 @@ def read_native_pages(
     try:
         while True:
             with closing(client._get(url, params=params)) as response:
-                payload = response.json()
+                payload = response.json(object_pairs_hook=unique_json_object)
             if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
                 raise ProviderFetchStoppedError(f"{provider} page must contain a data list")
             records = payload["data"]
             if not all(isinstance(record, dict) for record in records):
                 raise ProviderFetchStoppedError(f"{provider} data must contain records")
             rows.extend(records)
-            key = payload.get("pagination_key")
-            if key is None or key == "":
+            try:
+                next_query = next_page_query(payload, params, seen)
+            except JQuantsAcquisitionError:
+                raise ProviderFetchStoppedError(
+                    f"invalid or repeated {provider} pagination_key"
+                ) from None
+            if next_query is None:
                 return rows
-            if not isinstance(key, str) or key in seen:
-                raise ProviderFetchStoppedError(f"invalid or repeated {provider} pagination_key")
-            seen.add(key)
-            params["pagination_key"] = key
+            params = next_query
     except Exception as exc:
         sanitized = str(exc).replace(api_key, "***") if api_key else str(exc)
         error_type = (

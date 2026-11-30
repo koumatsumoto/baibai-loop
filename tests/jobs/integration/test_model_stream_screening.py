@@ -320,6 +320,7 @@ def test_normal_job_publishes_all_t_g_states_without_old_economic_ranking(
         "input_unresolved": 2,
         "not_selected": 1,
     }
-    assert result["candidate_count"] == len(tickers)
+    assert "candidate_count" not in result
+    assert result["screening_summary"]["planned_stocks"] == len(tickers)
     assert publication.selection.generation_id == metadata.generation_id
     assert all("technical" not in row and "financial_gate" not in row for row in selected.rows)

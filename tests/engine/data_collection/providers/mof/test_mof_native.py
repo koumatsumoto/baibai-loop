@@ -39,6 +39,7 @@ def test_current_month_missing_cell_overrides_history_and_prior_value(tmp_path, 
             history,
             header + "R8.7.24,-,2.3\n",
             header,
+            header + "R8.7.23,0.9,1.9\n",
             header,
         ]
     )
@@ -86,9 +87,25 @@ def test_current_month_missing_cell_overrides_history_and_prior_value(tmp_path, 
     outcome = acquisition.refresh_sources(
         [series.source_id], db_path=path, start=first, end=second
     )[0]
+    assert isinstance(outcome, acquisition.SourceRefreshFailure)
+    assert "no dated observations" in outcome.message
+    after_bad_history = service.get_range(series.series_id, start=first, end=second)
+    assert [(row.observed_at, row.value) for row in after_bad_history.observations] == [
+        (second, 1.1),
+    ]
+
+    # Genuine history has a dated row outside this range, and the current-month
+    # file may be header-only. Neither must fabricate an in-window observation.
+    outcome = acquisition.refresh_sources(
+        [series.source_id], db_path=path, start=first, end=second
+    )[0]
     assert isinstance(outcome, acquisition.SourceRefreshSuccess)
     assert service.get_range(series.series_id, start=first, end=second).observations == ()
-    assert urls == [series.source_url, current_url] * 3
+    assert urls == [series.source_url, current_url] * 2 + [
+        series.source_url,
+        series.source_url,
+        current_url,
+    ]
 
 
 class NativeParserTests(TestCase):

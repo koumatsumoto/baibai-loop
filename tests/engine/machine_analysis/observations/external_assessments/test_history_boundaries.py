@@ -1,12 +1,14 @@
 """Analysis boundary rejection and real SQLite transaction isolation/failure."""
 
 import sqlite3
+from contextlib import closing
 from datetime import timedelta
 
 import pytest
 from tests.helpers.external_assessment_observations import RECEIVED, rating, valuation
 
 import baibai_engine.machine_analysis.observations.external_assessments.reader as reader
+from baibai_engine.cli import external_assessment
 from baibai_engine.machine_analysis.models.external_assessment.analysis import analyze
 from baibai_engine.machine_analysis.observations.external_assessments.contract import (
     ANALYST_RATING_TABLE,
@@ -134,3 +136,47 @@ def test_storage_abort_rolls_back_prior_inserts_in_every_dataset(tmp_path):
     assert history.analyst_ratings[0].latest == first_rating
     assert history.model_valuations[0].previous is None
     assert history.analyst_ratings[0].previous is None
+
+
+def test_single_company_cli_read_does_not_scan_unrelated_history(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "market.sqlite"
+    later = RECEIVED + timedelta(hours=1)
+    save_observations(db, [valuation(), valuation(later, consensus_target=1300)])
+    connect = reader.connect_read_only
+    work = 0
+
+    def measured_connect(path):
+        connection = connect(path)
+
+        def count():
+            nonlocal work
+            work += 1
+            return 0
+
+        connection.set_progress_handler(count, 100)
+        return connection
+
+    monkeypatch.setattr(reader, "connect_read_only", measured_connect)
+    command = ["show", "--db", str(db), "--ticker", "1234", "--cutoff", later.isoformat()]
+    assert external_assessment.main(command) == 0
+    baseline = capsys.readouterr()
+    small_work, work = work, 0
+    with closing(open_connection(db)) as connection, connection:
+        # Use the same owner schema and many unrelated companies, without changing the
+        # target's history. Count SQLite operations instead of asserting wall time.
+        connection.execute(
+            f"""
+            WITH RECURSIVE companies(n) AS (
+                VALUES(5000) UNION ALL SELECT n+1 FROM companies WHERE n<6999
+            )
+            INSERT INTO {MODEL_VALUATION_TABLE}
+              (ticker, fetched_at_utc, snapshot_date, distributor, source_url,
+               parser_version, contract_version)
+            SELECT CAST(n AS TEXT), fetched_at_utc, snapshot_date, distributor, source_url,
+                   parser_version, contract_version
+            FROM companies JOIN {MODEL_VALUATION_TABLE} selected ON selected.ticker='1234'
+            """
+        )
+    assert external_assessment.main(command) == 0
+    assert capsys.readouterr() == baseline
+    assert work <= small_work + 5

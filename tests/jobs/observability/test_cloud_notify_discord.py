@@ -895,8 +895,23 @@ def test_discovery_labels_population_not_candidates(method):
             "models_ready": True,
             "company_count": 2,
             "model_count": 5,
-            "candidate_count": 2,
+            "candidate_count": 1,  # An old/mislabelled candidate count is not this population.
+            "screening_summary": {"planned_stocks": 2},
             "selection_method": method,
             "screening_price_inputs": {"valid_count": 1, "universe_count": 2},
         }
     ) == ["モデル生成: 2社 / 5件 / 探索母集団2社", "同日価格観測: 適格1/2社"]
+
+
+@pytest.mark.parametrize("summary", [None, {}, {"planned_stocks": False}])
+def test_unknown_discovery_population_does_not_fall_back_to_old_candidate_count(summary):
+    assert discord.render_generation(
+        {
+            "models_ready": True,
+            "company_count": 2,
+            "model_count": 5,
+            "candidate_count": 2,
+            "screening_summary": summary,
+            "selection_method": "opportunity-discovery-v3",
+        }
+    ) == ["モデル生成: 完了 / 件数未確認"]

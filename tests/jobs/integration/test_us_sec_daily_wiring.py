@@ -24,6 +24,9 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import bind_us_sec_inputs
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    decode_current_listing_master,
+)
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USQuarterEndEquity,
@@ -54,8 +57,7 @@ def test_existing_daily_captures_current_identity_after_prior_raw_census_and_spl
         assert read_alpaca_sip_day(store, session=_FRI) is not None
         assert target.listing == read_current_listing_master(store)["US"]
         assert target.listing.slice.session == _MON
-        assert target.price_close_at == datetime(2026, 11, 30, 21, tzinfo=UTC)
-        assert _MON_ORIGIN < deadline <= target.price_close_at
+        assert _MON_ORIGIN < deadline < datetime(2026, 12, 1, 5, tzinfo=UTC)
         observed.append(target.listing_sha256)
         return "updated"
 
@@ -133,7 +135,8 @@ def _saved_finance(target, cutoff, *, symbol="BRK.B", venue="NYSE", available_at
     )
     sec = bind_us_sec_inputs(
         target.listing,
-        price_session=target.listing.slice.session,
+        price_session=target.price_session,
+        previous_session=target.previous_session,
         price_close_at=target.price_close_at,
         cutoff=cutoff,
         directory=sec_fixture._directory([[int(cik), "Fixture Inc.", symbol, venue]], at=identity),
@@ -175,6 +178,7 @@ def test_same_split_can_add_later_financial_receipts_and_then_remain_unchanged(
     monkeypatch,
 ):
     _, raw, source, *_ = capture
+    source_listing_session = decode_current_listing_master(source.listing_bytes)["US"].slice.session
     store = _Store()
     assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
     prior = us_split_current.read_current_us_technical(store, cutoff=source.cutoff_at)
@@ -191,7 +195,8 @@ def test_same_split_can_add_later_financial_receipts_and_then_remain_unchanged(
     monkeypatch.setattr(selection_store, "datetime", PublicationClock)
 
     def read_sec(target, *, cutoff, previous_reference):
-        assert target.listing.slice.session == _FRI
+        assert target.listing.slice.session == source_listing_session
+        assert target.price_session == _FRI
         assert target.price_close_at == raw.day.closed_at
         if previous_reference is not None:
             assert previous_reference == "fixture:fixed-receipt-set-True"

@@ -23,6 +23,8 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
 )
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     alpaca_research_ids_for_close,
+    matches_alpaca_preclose_listing,
+    matches_alpaca_previous_listing,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
@@ -174,6 +176,7 @@ def bind_us_sec_inputs(
     submissions: Mapping[str, SecEdgarReceipt],
     filings: Mapping[str, SecFiscalQuarterInput | SecFiscalYearInput],
     deferred_period_ciks: Set[str] = frozenset(),
+    previous_session: date | None = None,
 ) -> USSecInputs:
     """Keep stocks by their native UUID, and calculate entity-wide facts once per CIK.
 
@@ -181,8 +184,9 @@ def bind_us_sec_inputs(
     class identity. Only a single-letter class's dot/dash spelling can differ.
     A fixed Submissions receipt corroborates that association; neither source
     proves a stock class or applies issuer facts to share-specific metrics.
-    Bindings must be observed between the listing identity and its verified
-    close. Later SEC receipts can identify the next issuer after symbol reuse.
+    Bindings must be observed between the listing identity and the verified
+    price close. The master retains its receipt and digest; later SEC receipts
+    can identify a different issuer following symbol reuse.
     A bound issuer's statements only need to be public and received by the
     analysis cutoff, which is separate from the price close. Deferred issuers
     with no eligible period remain unresolved without opening Submissions.
@@ -190,15 +194,22 @@ def bind_us_sec_inputs(
     if any(stamp.utcoffset() is None for stamp in (price_close_at, cutoff)):
         raise ValueError("US SEC binding requires timezone-aware clocks")
     cutoff, close = cutoff.astimezone(UTC), price_close_at.astimezone(UTC)
-    if (
-        current.source != ALPACA_ASSETS_SOURCE
-        or current.slice.session != price_session
-        or current.received_at >= close
-        or close > cutoff
-    ):
+    matches = (
+        matches_alpaca_preclose_listing(current, session=price_session, close_at=close)
+        if previous_session is None
+        else matches_alpaca_previous_listing(
+            current, session=price_session, previous_session=previous_session, close_at=close
+        )
+    )
+    if close > cutoff or not matches:
         raise ValueError("US SEC inputs require a fixed preclose master for the price session")
     scope = alpaca_research_ids_for_close(
-        current, today_open=False, price_session=price_session, price_close_at=close, cutoff=cutoff
+        current,
+        today_open=False,
+        price_session=price_session,
+        previous_session=previous_session,
+        price_close_at=close,
+        cutoff=cutoff,
     )
     observed = {row.key: row.identity_observed_at for row in current.slice.rows}
     if len(observed) != len(current.slice.rows) or len(

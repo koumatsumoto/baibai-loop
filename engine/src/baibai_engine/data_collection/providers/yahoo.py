@@ -16,6 +16,7 @@ from baibai_engine.data_collection.transport.context import (
     IndicatorsProviderError,
     fetch_text,
 )
+from baibai_engine.primitives.json import unique_json_object
 
 # Yahoo rate-limits the default requests User-Agent; a browser UA is required for 200s.
 _USER_AGENT = (
@@ -69,8 +70,8 @@ def parse_yahoo_chart(
     series: SourceDefinition, text: str, *, start: date, end: date
 ) -> NativeRecords:
     try:
-        payload: object = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload: object = json.loads(text, object_pairs_hook=unique_json_object)
+    except ValueError as exc:
         raise IndicatorsProviderError(f"Yahoo response is not valid JSON: {exc}") from exc
     result = _extract_result(payload, series.provider_series_id)
     timestamps = result.get("timestamp")

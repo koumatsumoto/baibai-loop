@@ -1,5 +1,6 @@
 """Exercise the source-to-stock binding with recorded-shape SEC receipts."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -24,7 +25,10 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
     SecFiscalQuarterInput,
 )
-from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import bind_us_sec_inputs
+from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
+    bind_us_sec_inputs,
+    us_sec_listing_sha256,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingMasterRow,
     ListingSlice,
@@ -100,12 +104,12 @@ def _submissions(*labels, venue="Nasdaq", cik=_CIK, at=_RECEIVED):
     return receipt
 
 
-def _master(*, seen=_FIRST, received=_FIRST, listings=_STANDARD_LISTINGS):
+def _master(*, seen=_FIRST, received=_FIRST, listings=_STANDARD_LISTINGS, session=_SESSION):
     # GOOG/GOOGL are distinct securities even when both map to one SEC filer.
     return CurrentListingMarket(
         ListingSlice(
             "US",
-            _SESSION,
+            session,
             tuple(
                 ListingMasterRow(
                     key=(mic, symbol),
@@ -326,9 +330,44 @@ def test_wrong_symbol_fails_without_losing_the_other_class():
     assert result.by_issuer[_CIK].symbols == ("GOOGL",)
 
 
-def test_price_close_scope_cannot_be_reconstructed_with_a_postclose_master():
+@pytest.mark.parametrize(
+    "receipt", [_FIRST - timedelta(days=1), _CLOSE], ids=["prior-ny-date", "at-close"]
+)
+def test_sec_binding_requires_the_roster_actually_received_before_close_on_the_session(receipt):
     with pytest.raises(ValueError, match="fixed preclose master"):
-        _bind(master=_master(seen=_CLOSE, received=_CLOSE))
+        _bind(master=_master(seen=receipt, received=receipt))
+
+
+def test_previous_trading_roster_after_its_close_keeps_its_ids_under_fridays_price():
+    # Wednesday's 17:00 NY roster is valid for Friday's 13:00 shortened session.
+    # No Thursday/fictitious Friday roster or identity is introduced.
+    previous = date(2026, 11, 25)
+    received = datetime(2026, 11, 25, 22, tzinfo=UTC)
+    listing = _master(seen=received, received=received, session=previous)
+    digest = us_sec_listing_sha256(listing)
+    result = _bind(master=listing, previous_session=previous)
+    assert result.price_session == _SESSION
+    assert result.price_close_at == _CLOSE
+    assert result.listing_sha256 == digest
+    assert set(result.by_instrument) == {row.instrument_id for row in listing.slice.rows}
+    for wrong_previous in (date(2026, 11, 24), date(2026, 11, 26), _SESSION):
+        with pytest.raises(ValueError, match="fixed preclose master"):
+            _bind(master=listing, previous_session=wrong_previous)
+    late = _bind(
+        master=listing,
+        previous_session=previous,
+        directory=_directory(at=_CLOSE + timedelta(seconds=1)),
+    )
+    assert not late.by_instrument
+    assert not late.by_issuer
+
+
+def test_sec_binding_rejects_a_complete_roster_with_no_price_eligible_listings():
+    # All received assets can be outside the SIP research scope.
+    master = _master()
+    empty = replace(master, slice=replace(master.slice, rows=()))
+    with pytest.raises(ValueError, match="fixed preclose master"):
+        _bind(master=empty)
 
 
 @pytest.mark.parametrize(

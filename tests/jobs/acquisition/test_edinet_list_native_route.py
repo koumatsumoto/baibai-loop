@@ -201,6 +201,38 @@ def contents(database):
         }
 
 
+def test_duplicate_edinet_results_cannot_withdraw_the_confirmed_document_list(tmp_path):
+    row = {"seqNumber": 1, "docID": "S100TEST", "legalStatus": "1", "secCode": "20000"}
+    first = receipt(body=payload(DAY, rows=[row]))
+    _, owner = owner_at(tmp_path, [first])
+    warm = tmp_path / "warm.sqlite"
+    materialize_lists(owner.freeze(), warm)
+    body = payload(DAY).replace(
+        b'"results": []', b'"results": ' + json.dumps([row]).encode() + b', "results": []'
+    )
+    suspect = Client(AT + timedelta(seconds=1), responses={DAY: body})
+    report = acquire_lists(owner, suspect, start=DAY, end=DAY, today=DAY)
+    assert report["status"] == "failed"
+    assert report["received_count"] == 1
+    fixed = owner.freeze()
+    assert list(fixed.iter_receipts())[-1].decoded().body == body
+    cold = tmp_path / "cold.sqlite"
+    assert materialize_lists(fixed, warm) == materialize_lists(fixed, cold)
+    for output in (warm, cold):
+        with closing(sqlite3.connect(output)) as connection:
+            assert connection.execute("SELECT doc_id FROM edinet_documents").fetchall() == [
+                ("S100TEST",)
+            ]
+            assert connection.execute(
+                "SELECT selected_receipt_id FROM edinet_document_lists"
+            ).fetchone() == (first.receipt_id,)
+    empty = Client(AT + timedelta(seconds=4))
+    assert acquire_lists(owner, empty, start=DAY, end=DAY, today=DAY)["status"] == "received"
+    materialize_lists(owner.freeze(), warm)
+    with closing(sqlite3.connect(warm)) as connection:
+        assert connection.execute("SELECT doc_id FROM edinet_documents").fetchall() == []
+
+
 @pytest.mark.parametrize("bad_kind", ["malformed", "tied"])
 def test_cold_and_warm_rebuild_preserve_same_eligible_prior_and_report_failure(tmp_path, bad_kind):
     row = {"seqNumber": 1, "docID": "S100TEST", "legalStatus": "1", "secCode": "20000"}
@@ -580,6 +612,7 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
 
     from baibai_engine.storage.objects import r2
     from baibai_engine.storage.sqlite.snapshot import backup_to_new_file
+    from baibai_jobs.publication import _snapshot_target
     from baibai_jobs.publication import snapshot_write_cli as cli
 
     store, owner = owner_at(tmp_path, [receipt()])
@@ -600,7 +633,13 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
 
     monkeypatch.setattr(cli, "open_lake", opened)
     monkeypatch.setattr(cli, "prefetching_hydration_cache", prefetched)
-    monkeypatch.setattr(cli, "_resolve_release_target", lambda *args: (release, None))
+
+    def read_pinned(source, release_id, *, manifest_sha256):
+        assert source is cache.source
+        assert (release_id, manifest_sha256) == ("fixture-release", "a" * 64)
+        return release
+
+    monkeypatch.setattr(_snapshot_target, "resolve_release", read_pinned)
     seen = []
 
     def write(*args, **kwargs):
@@ -620,6 +659,10 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
         cli.main(
             [
                 command,
+                "--release",
+                "fixture-release",
+                "--manifest-sha256",
+                "a" * 64,
                 "--mirror",
                 str(tmp_path / "mirror"),
                 "--store",
