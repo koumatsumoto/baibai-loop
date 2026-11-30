@@ -33,7 +33,10 @@ def read_native_series(
     start: date,
     end: date,
     vintage_cutoff: date | None = None,
+    mof_month_end: bool = False,
 ) -> tuple[ObservationRecord, ...]:
+    if mof_month_end and series.provider != "mof_jgb":
+        raise ValueError("MOF month-end selection requires a MOF JGB series")
     if series.provider in {"estat", "estat_dashboard"}:
         return read_estat_series(connection, series, start=start, end=end)
     if series.provider == "jquants_flows":
@@ -41,8 +44,14 @@ def read_native_series(
             connection, series, start=start, end=end, publication_cutoff=vintage_cutoff or end
         )
     observations = []
+    dated_tails: dict[date, date] = {}
     for snapshot in read_snapshots(connection, start, end, source_id=series.source_id):
         records = snapshot.records
+        # An explicit missing cell in a dated MOF row is not an undated print gap.
+        # Keep the closing row's date even when that maturity has no usable value.
+        if mof_month_end and records:
+            day = snapshot.observed_at
+            dated_tails[day.replace(day=1)] = day
         value = _one_value(series, records)
         if value is not None:
             observation = reading_observation(
@@ -55,6 +64,12 @@ def read_native_series(
                 flags, notes = _yahoo_bar_context(records, snapshot.fetched_at)
                 observation = replace(observation, quality_flags=flags, notes=notes)
             observations.append(observation)
+    if mof_month_end:
+        return tuple(
+            row
+            for row in observations
+            if row.observed_at == dated_tails[row.observed_at.replace(day=1)]
+        )
     return tuple(observations)
 
 

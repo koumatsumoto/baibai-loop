@@ -151,10 +151,14 @@ def build_store_observation_reader(
         if definition is None:
             raise KeyError(f"unknown indicator series: {series_id}")
         if definition.provider == "derived":
-            inputs = {
-                key: read(key, *bounds)
-                for key, bounds in _derived_input_ranges(definition, start, end).items()
-            }
+            inputs = {}
+            for key, (first, last) in _derived_input_ranges(definition, start, end).items():
+                if (definition.reading_key, key) == ("jp.real_10y_proxy", "jp.10y"):
+                    inputs[key] = read_native_series(
+                        connection, definitions[key], start=first, end=last, mof_month_end=True
+                    )
+                else:
+                    inputs[key] = read(key, first, last)
             return derive_series(definition, inputs, start=start, end=end)
         if definition.provider in NATIVE_BULK_PROVIDERS:
             return read_native_series(
