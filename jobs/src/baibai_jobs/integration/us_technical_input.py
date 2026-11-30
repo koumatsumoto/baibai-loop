@@ -86,14 +86,18 @@ class USTechnicalInput:
     def missing_current(self) -> tuple[USPriceTarget, ...]:
         return tuple(row.target for row in self.rows if row.missing_current)
 
-    def candidate_targets(self) -> tuple[USPriceTarget, ...]:
-        """Return matches only from the Alpaca scope observed before this session closed."""
+    def require_publication_scope(self) -> None:
+        """A publishable US roster is the exact Alpaca observation from before the close."""
         if (
             self.listing_source != ALPACA_ASSETS_SOURCE
             or self.listing_session != self.price_session
             or self.listing_received_at >= self.closed_at
         ):
             raise ValueError("US discovery candidates require the exact pre-close Alpaca scope")
+
+    def candidate_targets(self) -> tuple[USPriceTarget, ...]:
+        """Technical matches only; published research membership may also use financials."""
+        self.require_publication_scope()
         return tuple(row.target for row in self.rows if row.technical.state == "matched")
 
     def industry_observation(self, *, split_sha256: str) -> USIndustryMarketObservation | None:

@@ -385,6 +385,21 @@ def test_refresh_reader_rechecks_prior_review_arithmetic_without_inherited_revie
         published_at=NOW,
         supersedes_id=prior.assessment_id,
     )
+    next_draft, next_review = same_day_refresh(
+        refreshed,
+        assessed_at="2026-10-14T16:15:00+09:00",
+        checked_at="2026-10-14T16:10:00+09:00",
+        reviewed_at="2026-10-14T16:20:00+09:00",
+    )
+    next_review["review_id"] = review_id(5)
+    newest = publish_reviewed_assessment(
+        connection,
+        assessment_id(5),
+        next_draft,
+        next_review,
+        published_at=datetime.fromisoformat("2026-10-14T16:21:00+09:00"),
+        supersedes_id=refreshed.assessment_id,
+    )
     tampered = prior.review.model_dump(mode="json")
     tampered["recalculated_projections"][0]["cash_distribution_per_share_yen"] = "61"
     connection.execute("DROP TRIGGER stock_assessment_review_immutable")
@@ -394,6 +409,10 @@ def test_refresh_reader_rechecks_prior_review_arithmetic_without_inherited_revie
     )
     with pytest.raises(ResearchValidationError, match="cash_distribution_per_share_yen mismatch"):
         load_reviewed_assessment(connection, refreshed.assessment_id)
+    # The newest names its immediate prior, not the grandparent.
+    with pytest.raises(ResearchValidationError, match="cash_distribution_per_share_yen mismatch"):
+        load_reviewed_assessment(connection, prior.assessment_id)
+    assert load_reviewed_assessment(connection, newest.assessment_id) == newest
 
 
 def same_day_prior(connection):

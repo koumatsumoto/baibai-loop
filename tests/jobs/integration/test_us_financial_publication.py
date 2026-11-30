@@ -208,6 +208,14 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     assert saved.selection.result.tickers == (candidate["instrument_id"],)
 
 
+def test_financial_match_cannot_publish_a_roster_first_observed_at_the_close(tmp_path):
+    ready = _financial_input()
+    late = replace(ready.technical, listing_received_at=ready.technical.closed_at)
+    target = tmp_path / "runs.sqlite"
+    assert _publish(target, replace(ready, technical=late)) == "absent"
+    assert read_publication(path=target, market="US") is None
+
+
 def test_later_operand_does_not_become_earlier_evidence(tmp_path):
     target = tmp_path / "runs.sqlite"
     assert _publish(target, _financial_input(future=True)) == "published"
