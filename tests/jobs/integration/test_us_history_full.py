@@ -317,6 +317,23 @@ def test_no_immutable_run_until_throughs_ny_day_has_ended(started):
     assert not store.put_keys
 
 
+def test_full_year_has_no_second_archive_under_an_explicit_year_end(monkeypatch, capsys):
+    store = _CreateOnly()
+    with pytest.raises(ValueError, match="omit --through"):
+        _run(store, through=date(_YEAR, 12, 31), admit_assets=False, admit_calendar=False)
+    assert not store.get_keys
+    assert not store.head_keys
+    assert not store.put_keys
+
+    monkeypatch.setattr(
+        job, "Boto3R2Store", lambda **_: pytest.fail("invalid period must not open R2")
+    )
+    with pytest.raises(SystemExit) as invalid:
+        job.main(["--year", str(_YEAR), "--through", f"{_YEAR}-12-31"])
+    assert invalid.value.code == 2
+    assert "omit --through" in capsys.readouterr().err
+
+
 def test_full_history_can_start_at_exact_ny_midnight_after_through():
     through = date(2026, 11, 27)
     store = _CreateOnly()

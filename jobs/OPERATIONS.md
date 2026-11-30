@@ -133,7 +133,7 @@ gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main
 ```bash
 gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
   -f feed=sip-history-full -f history_year=2025
-# 年途中は、NYで暦日が終わった対象年の立会日を一つ固定する
+# 年途中は、NYで暦日が終わった対象年の立会日を一つ固定する。通年は history_through を省略する。
 gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
   -f feed=sip-history-full -f history_year=2026 -f history_through=2026-11-27
 ```
