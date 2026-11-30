@@ -37,7 +37,10 @@ from baibai_engine.storage.objects.r2 import (
     ObjectStore,
     R2Error,
 )
-from baibai_jobs.integration.us_history_scope import history_period_prefix
+from baibai_jobs.integration.us_history_scope import (
+    history_period_prefix,
+    is_completed_history_date,
+)
 
 _NY = ZoneInfo("America/New_York")
 # 16 whole 128 KiB bodies grow to ~2.8 MB in Base64, before the bounded receipts.
@@ -116,9 +119,9 @@ def _observations(
 ) -> tuple[AlpacaDailyObservation, ...]:
     if not capture.complete or capture.query != batch.query:
         raise ValueError("SIP history page chain does not prove coverage")
-    not_before = end_close_at or datetime(batch.query.end.year + 1, 1, 1, tzinfo=_NY)
+    last_day = batch.query.end if end_close_at is not None else date(batch.query.end.year, 12, 31)
     if any(
-        page.response.received_at < not_before
+        not is_completed_history_date(last_day, at=page.response.received_at)
         or not 0 < len(page.response.body) <= BARS_BODY_MAX_BYTES
         for page in capture.pages
     ):

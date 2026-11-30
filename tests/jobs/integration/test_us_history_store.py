@@ -297,27 +297,33 @@ def test_all_max_size_pages_fit_bounded_single_shard():
     assert 2_000_000 < saved.size <= 3_000_000
 
 
-def test_explicit_period_shard_requires_actual_short_session_clock():
+def test_explicit_period_shard_checks_actual_page_clock_against_ny_day_end():
     close = datetime(2026, 11, 27, 18, tzinfo=UTC)  # 13:00 EST; no NY regular 16:00 assumption.
     days = (date(2026, 11, 25), date(2026, 11, 27))
     batch = AlpacaSIPDailyBatch(
         DailyBarsQuery(("SOXX",), *days, "-", "split", "sip", 400),
         days,
     )
-    capture = _capture((200, _body({"SOXX": [_bar(days[-1])]})), batch=batch, stamp=close)
+    midnight = datetime(2026, 11, 28, 5, tzinfo=UTC)
+    body = _body({"SOXX": [_bar(days[-1])]})
     through = days[-1]
     key = history_shard_key(2026, 1, through=through)
     store = CheckedMemoryR2Store()
-    with pytest.raises(ValueError, match="clock or size"):
-        save_history_shard(
-            store,
-            key,
-            batch=batch,
-            plan_sha256=_DIGEST,
-            capture=capture,
-            through=through,
-            end_close_at=close + timedelta(minutes=1),
-        )
+    # The fixture advances one second for the page receipt. Both of these receive
+    # times are after regular close, but still before the NY date is complete.
+    for stamp in (close, midnight - timedelta(seconds=2)):
+        early = _capture((200, body), batch=batch, stamp=stamp)
+        with pytest.raises(ValueError, match="clock or size"):
+            save_history_shard(
+                store,
+                key,
+                batch=batch,
+                plan_sha256=_DIGEST,
+                capture=early,
+                through=through,
+                end_close_at=close,
+            )
+    capture = _capture((200, body), batch=batch, stamp=midnight - timedelta(seconds=1))
     for different in (None, close.replace(tzinfo=None), close - timedelta(days=1)):
         with pytest.raises(ValueError, match="exact year or plan"):
             read_history_shard(
@@ -344,6 +350,14 @@ def test_explicit_period_shard_requires_actual_short_session_clock():
     assert admitted == read_history_shard(
         store, key, batch=batch, plan_sha256=_DIGEST, through=through, end_close_at=close
     )
+    # Replay enforces the same rule, independent of the now-completed date of the run.
+    saved = loads(store.values[key].body)
+    saved["pages"][0][1] = (midnight - timedelta(seconds=1)).isoformat()
+    store.store_object(key, dumps(saved).encode())
+    with pytest.raises(ValueError, match="clock or size"):
+        read_history_shard(
+            store, key, batch=batch, plan_sha256=_DIGEST, through=through, end_close_at=close
+        )
 
 
 def test_annual_and_explicit_partitions_are_disjoint_and_exact():
@@ -380,9 +394,9 @@ def test_annual_and_explicit_partitions_are_disjoint_and_exact():
         history_shard_key(2025, 0, through=date(2026, 1, 2))
     assert not store.get_keys
     assert not store.put_keys
-    # An earlier completed half/part may belong to an explicitly later cutoff, but
-    # its own NY close is the actual lower bound, not the final period date.
-    capture = _capture((200, _body({})), batch=batch, stamp=close)
+    # A shard can belong to an explicitly later cutoff. Its own NY day end is the
+    # lower bound for receipts of that shard, not the final date of the period.
+    capture = _capture((200, _body({})), batch=batch, stamp=close + timedelta(days=1))
     assert (
         save_history_shard(
             store,

@@ -23,7 +23,7 @@ on:
         required: false
         type: string
       history_through:
-        description: "Optional for sip-history-full only: last closed NY session to include (YYYY-MM-DD)"
+        description: "Optional for sip-history-full only: final included trading date (YYYY-MM-DD), after its NY day ends"
         required: false
         type: string
 

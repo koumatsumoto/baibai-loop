@@ -240,11 +240,11 @@ def test_ytd_through_is_not_a_weekend_or_a_future_date():
     saturday = date(2026, 11, 28)
     with pytest.raises(ValueError, match="closed New York session"):
         _plan(year=2026, through=saturday, calendars=_calendars(2026, through=saturday))
-    with pytest.raises(ValueError, match="follows its New York cutoff"):
+    with pytest.raises(ValueError, match="completed New York date"):
         _plan(year=2026, through=date(2026, 12, 1), calendars=())
 
 
-def test_ytd_through_requires_the_actual_short_session_to_have_closed():
+def test_ytd_through_requires_the_whole_ny_day_even_for_short_sessions():
     short = date(2026, 11, 27)
     asof = datetime(2026, 11, 27, 18, tzinfo=UTC)
     receipt_at = asof - timedelta(minutes=1)
@@ -255,9 +255,11 @@ def test_ytd_through_requires_the_actual_short_session_to_have_closed():
         roster=roster,
         calendars=_calendars(2026, through=short, receipt_at=receipt_at),
     )
-    with pytest.raises(ValueError, match="fixed month"):
-        _plan(**options, cutoff=asof - timedelta(microseconds=1))
-    assert _plan(**options, cutoff=asof).sessions[-1].close_at == asof
+    midnight = datetime(2026, 11, 28, 5, tzinfo=UTC)
+    for cutoff in (asof, midnight - timedelta(microseconds=1)):
+        with pytest.raises(ValueError, match="completed New York date"):
+            _plan(**options, cutoff=cutoff)
+    assert _plan(**options, cutoff=midnight).sessions[-1].close_at == asof
 
 
 def test_ytd_through_cannot_name_another_year_or_a_datetime():

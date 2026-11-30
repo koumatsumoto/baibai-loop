@@ -19,7 +19,7 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
     AlpacaSIPDailyBatch,
     plan_alpaca_sip_daily_batches,
 )
-from baibai_jobs.integration.us_history_scope import USHistoryRoster
+from baibai_jobs.integration.us_history_scope import USHistoryRoster, is_completed_history_date
 
 US_HISTORY_PAGE_LIMIT = 400  # PAGE_LIMIT=10,000 would not respect the HTTP byte bound.
 _NY = ZoneInfo("America/New_York")
@@ -113,11 +113,8 @@ def plan_us_sip_history(
     windows = history_calendar_windows(year, through=through)
     if cutoff.utcoffset() is None:
         raise ValueError("historical SIP requires an aware New York cutoff")
-    today = cutoff.astimezone(_NY).date()
-    if through is None and year >= today.year:
-        raise ValueError("historical SIP requires a completed New York calendar year")
-    if through is not None and through > today:
-        raise ValueError("historical SIP through date follows its New York cutoff")
+    if not is_completed_history_date(through or date(year, 12, 31), at=cutoff):
+        raise ValueError("historical SIP requires a completed New York date or calendar year")
     if roster.received_at > cutoff:
         raise ValueError("historical SIP roster receipt follows its planning clock")
     sessions = _verified_sessions(windows, calendars, cutoff=cutoff)

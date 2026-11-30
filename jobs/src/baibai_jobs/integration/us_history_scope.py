@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from hashlib import sha256
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, model_validator
 
@@ -25,6 +26,12 @@ from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, 
 
 US_HISTORY_PREFIX = "l1/alpaca/sip-history/v1/"
 _ROSTER_KEY = US_HISTORY_PREFIX + "roster.json"
+_NY = ZoneInfo("America/New_York")
+
+
+def is_completed_history_date(day: date, *, at: datetime) -> bool:
+    """An Alpaca day bar spans the NY date: extended trades can still change its volume."""
+    return at.utcoffset() is not None and day < at.astimezone(_NY).date()
 
 
 class USHistoryRoster(BaseModel):

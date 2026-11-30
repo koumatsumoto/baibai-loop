@@ -286,21 +286,52 @@ def test_current_year_through_keeps_one_roster_but_a_separate_closed_period():
     )
 
 
-@pytest.mark.parametrize(
-    ("through", "started"),
-    [
-        (date(2026, 1, 3), _NOW),  # Non-session weekend.
-        (date(2026, 11, 27), datetime(2026, 11, 27, 17, 59, tzinfo=UTC)),
-    ],
-)
-def test_through_has_to_be_a_proved_ny_session_closed_at_run_start(through, started):
+def test_through_has_to_be_a_proved_exchange_session():
     store = _CreateOnly()
-    code, report, requests = _run(store, year=2026, through=through, started=started)
+    code, report, requests = _run(store, year=2026, through=date(2026, 1, 3))
     assert code == 1
     assert report["status"] == "session_not_closed"
     assert report["expected"] is None
     assert [path for path, _, _ in requests] == ["/v2/calendar"]
     assert not store.put_keys
+
+
+@pytest.mark.parametrize(
+    "started",
+    [
+        datetime(2026, 11, 27, 17, 59, tzinfo=UTC),  # Before the short session closes.
+        datetime(2026, 11, 27, 18, tzinfo=UTC),  # The 13:00 NY close still isn't end of day.
+        datetime(2026, 11, 28, 4, 59, 59, tzinfo=UTC),  # UTC advanced; NY is still Friday.
+    ],
+)
+def test_no_immutable_run_until_throughs_ny_day_has_ended(started):
+    store = _CreateOnly()
+    code, report, requests = _run(store, year=2026, through=date(2026, 11, 27), started=started)
+    assert code == 1
+    assert report["status"] == "session_not_closed"
+    assert report["reason"] == "through_ny_day_not_completed"
+    assert report["expected"] is None
+    assert not requests
+    assert not store.get_keys
+    assert not store.head_keys
+    assert not store.put_keys
+
+
+def test_full_history_can_start_at_exact_ny_midnight_after_through():
+    through = date(2026, 11, 27)
+    store = _CreateOnly()
+    code, report, requests = _run(
+        store,
+        year=2026,
+        through=through,
+        started=datetime(2026, 11, 28, 5, tzinfo=UTC),
+        bars=(_priced(date(2026, 1, 2)), _priced(through)),
+    )
+    assert code == 0
+    assert report["last_session"] == "2026-11-27"
+    assert report["priced"] == 2
+    assert report["unverified"] == 0
+    assert requests[-1][1]["end"] == ["2026-11-27"]
 
 
 def test_cold_valid_through_checks_calendar_before_choosing_universe_without_duplicate():

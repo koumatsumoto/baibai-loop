@@ -13,7 +13,6 @@ from hashlib import sha256
 from time import monotonic
 from typing import Annotated, Final, Literal
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from httpx2 import BaseTransport, HTTPTransport
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,6 +61,7 @@ from baibai_jobs.integration.us_history_plan import (
 )
 from baibai_jobs.integration.us_history_scope import (
     history_period_prefix,
+    is_completed_history_date,
     read_or_freeze_us_history_roster,
 )
 from baibai_jobs.integration.us_history_store import (
@@ -71,7 +71,6 @@ from baibai_jobs.integration.us_history_store import (
     save_history_shard,
 )
 
-_NY = ZoneInfo("America/New_York")
 # One serial request-start clock for Assets, Calendar and SIP; leave capacity for ordinary daily.
 _REQUEST_INTERVAL = 1.715  # At most 35 starts in a rolling minute.
 _RUN_BUDGET_SECONDS = 135 * 60
@@ -225,9 +224,8 @@ def run_history_full(
     prefix = history_period_prefix(year, through=through)
     if started.utcoffset() is None:
         raise ValueError("historical SIP requires a timezone-aware run clock")
-    today = started.astimezone(_NY).date()
-    if (through is None and year >= today.year) or (through is not None and through > today):
-        raise ValueError("historical SIP requires an explicit already closed NY period")
+    if through is None and not is_completed_history_date(date(year, 12, 31), at=started):
+        raise ValueError("historical SIP requires a completed New York calendar year")
 
     report: dict[str, object] = {
         "scope": "current_alpaca_roster",
@@ -236,6 +234,14 @@ def run_history_full(
         "through": through.isoformat() if through is not None else None,
         "adjustment": "split",
     }
+    if through is not None and not is_completed_history_date(through, at=started):
+        return 1, {
+            **report,
+            "status": "session_not_closed",
+            "reason": "through_ny_day_not_completed",
+            "expected": None,
+            "unverified": None,
+        }
     manifest_key = prefix + "manifest.json"
     calendar_key = prefix + "calendar.json"
     next_request = monotonic_clock()
@@ -533,7 +539,9 @@ def _now() -> datetime:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--year", type=int, required=True)
-    parser.add_argument("--through", type=_ny_date, help="an explicitly closed NY session date")
+    parser.add_argument(
+        "--through", type=_ny_date, help="a trading date whose New York day has already ended"
+    )
     args = parser.parse_args(argv)
     try:
         with (

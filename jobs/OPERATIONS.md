@@ -128,12 +128,12 @@ gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main
 
 #### 日次の全対象銘柄を取得・再開する
 
-`sip-history-full` は検証用7銘柄とは別。通常の日次と同じ適格条件のAlpaca銘柄一覧を最初の有効な実行で固定し、分割調整済みSIPを白紙からではなく未取得区画だけ進める。取引があった行・価格あり出来高ゼロ・確認済み未返却・未確認は別。今の銘柄が過去にも同じ証券だったことや、当時の利用可能性を証明せず、通常の日次・分析入力・表示は更新しない。
+`sip-history-full` は検証用7銘柄とは別。通常の日次と同じ適格条件のAlpaca銘柄一覧を最初の有効な実行で固定し、分割調整済みSIPを白紙からではなく未取得区画だけ進める。取引があった行・価格あり出来高ゼロ・確認済み未返却・未確認は別。今の銘柄が過去にも同じ証券だったことや、当時の利用可能性を証明せず、通常の日次・分析入力・表示は更新しない。Alpacaの日足は時間外の取引でも出来高が変わるため、年途中の終了日はニューヨークの暦日が終わってから指定する。
 
 ```bash
 gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
   -f feed=sip-history-full -f history_year=2025
-# 年途中は、対象年で実際に引けた立会を一つ固定する
+# 年途中は、NYで暦日が終わった対象年の立会日を一つ固定する
 gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
   -f feed=sip-history-full -f history_year=2026 -f history_through=2026-11-27
 ```
