@@ -70,8 +70,17 @@ def market_source_target_date(created_at: datetime, *, schedule: str, asof: str 
     return created_at.astimezone(_JST).date()
 
 
-def us_market_run_origin(created_at: datetime, now: datetime, *, scheduled: bool) -> datetime:
-    """Keep the original NY trade date on schedule delays and retries."""
+def us_market_run_origin(
+    created_at: datetime,
+    now: datetime,
+    *,
+    scheduled: bool,
+    allow_next_ny_day: bool = False,
+) -> datetime:
+    """Freeze the scheduled or manual run clock, not the attempt clock.
+
+    One NY rollover is allowed only for prior-close acquisition, never to refresh today's roster.
+    """
     if any(clock.utcoffset() is None for clock in (created_at, now)):
         raise ValueError("US master refresh requires timezone-aware clocks")
     created = created_at.astimezone(UTC)
@@ -83,7 +92,11 @@ def us_market_run_origin(created_at: datetime, now: datetime, *, scheduled: bool
         if pinned > created:
             pinned -= timedelta(days=1)
     new_york = ZoneInfo("America/New_York")
-    if pinned.astimezone(new_york).date() != now.astimezone(new_york).date():
+    pinned_day = pinned.astimezone(new_york).date()
+    lag = (now.astimezone(new_york).date() - pinned_day).days
+    if lag != 0 and not (
+        allow_next_ny_day and lag == 1 and created.astimezone(new_york).date() == pinned_day
+    ):
         raise ValueError("US master run is no longer for the current New York date")
     return pinned
 

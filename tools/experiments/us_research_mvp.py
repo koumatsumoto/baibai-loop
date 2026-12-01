@@ -192,6 +192,7 @@ def _fixed_alpaca_capture(
     adjustment: Literal["raw", "split"] = "split",
     feed: AlpacaBarsFeed = "iex",
     page_limit: int = PAGE_LIMIT,
+    end_at: datetime | None = None,
 ) -> BarsCapture | str:
     try:
         pages = spec["pages"]
@@ -208,6 +209,7 @@ def _fixed_alpaca_capture(
             adjustment,
             feed=feed,
             page_limit=page_limit,
+            end_at=end_at,
         )
         receipts = iter(pages)
 

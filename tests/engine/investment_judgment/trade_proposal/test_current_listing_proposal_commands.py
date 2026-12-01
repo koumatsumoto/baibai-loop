@@ -128,7 +128,9 @@ def test_each_command_pins_once_and_saved_retry_never_decodes_current_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     case = backend_case(tmp_path)
-    source = write_jp_proposal_listing(case.listing_path, market_segment="Standard")
+    source = write_jp_proposal_listing(
+        case.listing_path, received_at=PREPARED - timedelta(days=1), market_segment="Standard"
+    )
     flags = ["--db", str(case.app), "--sqlite-path", str(case.market), *case.listing_args]
     seen = []
     load = listing_master_file.read_local_listing_master
@@ -180,12 +182,20 @@ def test_each_command_pins_once_and_saved_retry_never_decodes_current_file(
     assert "proposal input facts changed" in capsys.readouterr().err
     assert main(publish, now=PUBLISHED) == 4
     assert "proposal input facts changed" in capsys.readouterr().err
-    case.listing_path.write_bytes(encode_current_listing_master({"JP": source}))
+    refreshed = write_jp_proposal_listing(case.listing_path, market_segment="Standard")
+    assert refreshed.slice.session > source.slice.session
+    assert main(check, now=PUBLISHED + timedelta(days=1)) == 3
+    assert [reason["code"] for reason in yaml.safe_load(capsys.readouterr().out)["blockers"]] == [
+        "proposal_basis_requires_refresh"
+    ]
     assert main(check, now=PUBLISHED) == 0
     assert yaml.safe_load(capsys.readouterr().out)["review_binding"] == "match"
     assert main(publish, now=PUBLISHED) == 0
     assert yaml.safe_load(capsys.readouterr().out)["proposal_id"] == PROPOSAL_ID
     before = read_saved_proposal(proposal_id=PROPOSAL_ID, db_path=case.app)
+    assert before.inputs.security_classification[0].snapshot_date == source.slice.session
+    assert before.inputs == proposal.inputs
+    assert before.review == proposal.review
     write_jp_proposal_listing(case.listing_path, market_segment="Growth")
     assert (
         main(["trade-proposal-preview", "--proposal-id", PROPOSAL_ID, *flags], now=PUBLISHED) == 0

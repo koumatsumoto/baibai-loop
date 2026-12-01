@@ -53,6 +53,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
+from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
 
 
 def _unique_fields(fields: list[tuple[str, object]]) -> dict[str, object]:
@@ -181,6 +182,7 @@ def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture,
     listing_pin = _handoff_listing_pin(
         manifest, spec=spec, body=body, price_session=draft.expected_session_et
     )
+    end_at = _transfer_time(spec["end_at"]) if "end_at" in spec else None
     capture = _fixed_alpaca_capture(
         spec,
         tuple(symbols),
@@ -188,9 +190,18 @@ def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture,
         draft.cutoff_at,
         feed="sip",
         adjustment="raw",
+        end_at=end_at,
     )
     if isinstance(capture, str):
         raise ValueError("daily close manifest is not a complete raw SIP capture")
+    if end_at is not None and (
+        capture.query.start != draft.expected_session_et
+        or capture.query.end != draft.expected_session_et
+        or not draft.session_close_at
+        <= end_at
+        <= capture.pages[0].response.received_at - SIP_DAILY_DELAY
+    ):
+        raise ValueError("timed SIP close does not match the fixed session and receipt window")
     return capture, listing_pin
 
 

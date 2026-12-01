@@ -129,18 +129,15 @@ def require_us_research_listing(
         raise ValueError(
             "US Research requires the exact current Alpaca identity at the price close"
         )
-    if current is not None and (
-        prior is not None or current.slice.session == price_session < listing_session
-    ):
-        if prior is not None and current.slice.session != prior:
-            _LOG.warning(
-                "US listing master received %s is eligible for price session %s "
-                "(master date %s; preferred %s)",
-                current.received_at.isoformat(),
-                price_session,
-                current.slice.session,
-                prior,
-            )
+    if current is not None and current.slice.session < listing_session:
+        _LOG.warning(
+            "US listing master received %s is eligible for price session %s "
+            "(master date %s; target %s)",
+            current.received_at.isoformat(),
+            price_session,
+            current.slice.session,
+            listing_session,
+        )
         return USResearchListingBasis(
             current.slice.session, instrument_id, admission_session_et=listing_session
         )

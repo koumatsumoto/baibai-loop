@@ -1022,8 +1022,98 @@ def test_aged_attempt_freezes_earlier_price_target_but_keeps_its_unfinished_scop
     assert read_alpaca_sip_day(store, session=_FRI) is None
 
 
-def test_retry_after_new_york_midnight_cannot_relabel_a_new_date(run):
-    stamp = datetime(2026, 11, 28, 5, tzinfo=UTC)
+def test_delayed_run_after_ny_midnight_uses_frozen_close_without_refreshing_listing(run):
+    # Actual queue clocks from the 2026-11-30 NY failure: the verified close is
+    # already before run creation, but start falls on the next NY date.
+    origin = datetime(2026, 12, 1, 4, 43, 50, tzinfo=UTC)
+    stamp = datetime(2026, 12, 1, 5, 1, 40, tzinfo=UTC)
+
+    def no_new_identity(*_args, **_kwargs):
+        pytest.fail("a late price run must not capture next-session SEC identity")
+
+    code, report, calls, store = run(
+        stamp,
+        origin=origin,
+        event="workflow_dispatch",
+        received_at=_WED_ORIGIN,
+        bars_session=_MON,
+        bars_end="2026-12-01T04:45:40Z",
+        capture_sec_identity=no_new_identity,
+    )
+    assert code == 0, report
+    assert calls == ["/v2/calendar", "/v2/stocks/bars"]
+    prices = report["sip_prices"]
+    assert prices["status"] == "saved"
+    assert prices["session"] == _MON.isoformat()
+    assert prices["closed_at"] == _MON_CLOSE.isoformat()
+    assert prices["listing_warning"] == "older_master"
+    assert prices["expected_listing_session"] == _FRI.isoformat()
+    assert prices["listing_session"] == _WED.isoformat()
+    assert report["listing_master"] == {
+        "status": "refresh_date_changed",
+        "session": _MON.isoformat(),
+    }
+    assert report["sec_identity"] == "capture_window_closed"
+    assert read_current_listing_master(store)["US"].slice.session == _WED
+    assert read_alpaca_sip_day(store, session=_NEXT_TUE) is None
+    saved = read_alpaca_sip_day(store, session=_MON)
+    assert saved is not None
+    assert saved.day.closed_at == _MON_CLOSE
+
+    writes = store.put_keys.copy()
+    code, retry, calls, _ = run(
+        stamp,
+        origin=origin,
+        event="workflow_dispatch",
+        received_at=None,
+        capture_sec_identity=no_new_identity,
+    )
+    assert code == 0, retry
+    assert calls == ["/v2/calendar"]
+    assert retry["sip_prices"]["status"] == "already_saved"
+    assert read_alpaca_sip_day(store, session=_MON) == saved
+    assert store.put_keys == writes
+
+
+def test_calendar_returning_across_ny_midnight_keeps_its_frozen_verified_close(run, monkeypatch):
+    origin = datetime(2026, 12, 1, 4, 43, 50, tzinfo=UTC)
+    before = datetime(2026, 12, 1, 4, 59, 58, tzinfo=UTC)
+    after = datetime(2026, 12, 1, 5, 0, 2, tzinfo=UTC)
+    clock = [before]
+    receive = us_market_daily.receive_us_daily_calendar
+
+    def cross_after_calendar(*args, **kwargs):
+        calendar, wire = receive(*args, **kwargs)
+        # The genuine request window ends on its own pre-midnight NY date.
+        assert calendar.end == _MON
+        assert calendar.is_open(_MON) is True
+        assert calendar.is_open(_NEXT_TUE) is None
+        assert calendar.received_at == before
+        # An unpinned/current-date operation still needs today's real calendar.
+        assert us_market_daily.latest_closed_us_session(calendar, cutoff=after) is None
+        clock[0] = after
+        return calendar, wire
+
+    monkeypatch.setattr(us_market_daily, "receive_us_daily_calendar", cross_after_calendar)
+    code, report, calls, store = run(
+        before,
+        clock_ref=clock,
+        origin=origin,
+        event="workflow_dispatch",
+        received_at=_FRI_ORIGIN,
+        bars_session=_MON,
+        bars_end="2026-12-01T04:44:02Z",
+    )
+    assert code == 0, report
+    assert calls == ["/v2/calendar", "/v2/stocks/bars"]
+    assert report["sip_prices"]["session"] == _MON.isoformat()
+    assert report["sip_prices"]["closed_at"] == _MON_CLOSE.isoformat()
+    assert report["listing_master"]["status"] == "refresh_date_changed"
+    assert read_alpaca_sip_day(store, session=_NEXT_TUE) is None
+
+
+def test_older_run_still_stops_before_calendar_or_provider(run):
+    stamp = datetime(2026, 11, 29, 5, tzinfo=UTC)
     result, report, calls, _ = run(stamp, origin=_FRI_ORIGIN, received_at=None)
     assert result == 1
     assert not calls
