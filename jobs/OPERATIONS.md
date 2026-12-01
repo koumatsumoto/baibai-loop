@@ -116,6 +116,14 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 価格の取得済み・財務の未評価・配信済みを一つの成否にまとめない。PやSECの証拠がない場合は、どの段階が未確認かを記録する。米国株専用実行はRunsを公開しないため、通常の共通日次での採用を別に確認する。新規の価格依存提案は次のNY引けより前に作成・保存する。以前のDは隔離で再生できるが、現在の値付けの証拠にはしない。R2の日足集計から元のHTTP証拠を作り直さず、作成に必要な原本がなければ該当銘柄の実受領を使う。
 
+### 本番の米国株調査に必要な原本だけを取得する
+
+取得元に接続できない作業環境では、[手動経路](../.github/workflows/us-iex-acceptance.yml)の `sip-close-proof` を使える。対象は現行Alpaca銘柄一覧と照合できるXNAS/XNYSの1銘柄で、次のNY立会の引け前、対象のNY暦日が終了しSIPの遅延幅を過ぎてから起動する。銘柄一覧の同日版は要求しないが、承認済みの版が取得中に変わったら保存しない。日次・銘柄一覧・提案などの正本は変更しない。
+
+承認済みの作業環境で、`nonce`（UUIDv4）、`ticker`、`venue`、`asset_id`（選抜で固定したAlpaca UUID）、`expected_date`（YYYY-MM-DD）、`listing_master_sha256`（承認済みの銘柄一覧の実バイトのSHA-256）を持つ正規JSONを作り、SHA-256で固定する。[capture](../tools/experiments/us_research_close_capture.py)の `request_key` が示す `baibai-stores` の非公開領域に一度だけ配置し、Actionsには `feed=sip-close-proof` と `research_request` のダイジェストだけ渡す。銘柄・資産ID・価格はActionsの入力、ログ、artifactへ載せない。
+
+`status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は提案の受け入れや売買を意味しない。
+
 <a id="us-sip-history"></a>
 ### 米国株の年別SIP資料を取得する
 
