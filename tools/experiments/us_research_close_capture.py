@@ -198,15 +198,29 @@ def _capture(
         )
     if not capture.complete:
         raise _Unavailable(capture.pages[0].response.status_code if capture.pages else None)
-    ((_, groups),) = read_complete_daily_bar_pages(capture)
-    bars = groups.get(request.ticker, [])
-    if not bars:
-        raise _MissingDailyBar()
-    if len(bars) != 1:
-        raise _Unavailable()
     finished = clock()
     if admit(finished) != basis:
         raise ValueError("the verified current Research scope changed during capture")
+
+    def recheck_listing() -> None:
+        # Check just the metadata, not the whole master again.
+        check_acquisition_deadline()
+        head = store.head(LISTING_MASTER_CURRENT_KEY, single_attempt=True)
+        if (
+            head is None
+            or not head.etag
+            or head.size != len(listing)
+            or head.metadata.get("sha256") != request.listing_master_sha256
+        ):
+            raise ValueError("the current listing master changed during capture")
+
+    ((_, groups),) = read_complete_daily_bar_pages(capture)
+    bars = groups.get(request.ticker, [])
+    if not bars:
+        recheck_listing()
+        raise _MissingDailyBar()
+    if len(bars) != 1:
+        raise _Unavailable()
     sip_daily_close_fields(
         capture,
         ticker=request.ticker,
@@ -239,16 +253,7 @@ def _capture(
             }
         ).encode()
 
-    # Recheck the pinned bytes by metadata, without downloading the roster again.
-    check_acquisition_deadline()
-    head = store.head(LISTING_MASTER_CURRENT_KEY, single_attempt=True)
-    if (
-        head is None
-        or not head.etag
-        or head.size != len(listing)
-        or head.metadata.get("sha256") != request.listing_master_sha256
-    ):
-        raise ValueError("the current listing master changed during capture")
+    recheck_listing()
 
     check_acquisition_deadline()
     put_private(

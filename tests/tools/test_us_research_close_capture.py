@@ -297,6 +297,8 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
         ("new_later_session", 2, 1),
         ("not_settled", 3, 1),
         ("crosses_next_close", 2, 2),
+        ("empty_after_next_close", 2, 2),
+        ("empty_changed_listing", 2, 2),
         ("bars_403", 4, 2),
         ("page_not_terminal", 5, 2),
         ("empty", 7, 2),
@@ -336,7 +338,7 @@ def test_no_private_write_without_one_valid_current_source_observation(
     elif fault == "not_settled":
         monkeypatch.setattr(job, "_now", lambda: _CLOSE + timedelta(minutes=15, seconds=59))
         fixture.transport(calendar=_CALENDAR_AT_CLOSE)
-    elif fault == "crosses_next_close":
+    elif fault in {"crosses_next_close", "empty_after_next_close"}:
         clocks = iter(
             [
                 datetime(2026, 12, 1, 20, 59, 55, tzinfo=UTC),  # Starts before the next close.
@@ -347,6 +349,11 @@ def test_no_private_write_without_one_valid_current_source_observation(
             ]
         )
         monkeypatch.setattr(job, "_now", lambda: next(clocks))
+        if fault == "empty_after_next_close":
+            fixture.transport(bars=b'{"bars":{},"next_page_token":null}')
+    elif fault == "empty_changed_listing":
+        fixture.transport(bars=b'{"bars":{},"next_page_token":null}')
+        monkeypatch.setattr(fixture.store, "head", lambda *args, **kwargs: None)
     elif fault == "bars_403":
         fixture.transport(bars_status=403)
     elif fault == "page_not_terminal":
