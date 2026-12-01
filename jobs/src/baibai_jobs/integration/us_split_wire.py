@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -47,6 +47,8 @@ class SplitWire(BaseModel):
     v: Literal[1]
     session: date
     cutoff: AwareDatetime
+    # Omit the optional bound for original V1 packets and retain their exact dates.
+    end_at: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None)
     raw_sha256: _Digest
     raw_scope_sha256: _Digest
     raw_closed_at: AwareDatetime
@@ -94,11 +96,13 @@ def _reader(pages: Iterator[_Page]) -> Callable[[str], BarsResponse]:
     return take
 
 
-def _capture(data: _Capture) -> BarsCapture:
+def _capture(data: _Capture, *, end_at: datetime | None) -> BarsCapture:
     request_id, (symbols, start, end, limit), page_limit, pages = data
     if not 1 <= page_limit <= MAX_PAGES:
         raise ValueError("wrong split capture limit")
-    query = DailyBarsQuery(symbols, start, end, "-", "split", feed="sip", page_limit=limit)
+    query = DailyBarsQuery(
+        symbols, start, end, "-", "split", feed="sip", page_limit=limit, end_at=end_at
+    )
     it = iter(pages)
     capture = capture_daily_bars(
         query, request_id=request_id, transport=_reader(it), max_pages=page_limit
@@ -115,14 +119,17 @@ def source_from_wire(wire: SplitWire) -> USSplitStarterSource:
         session=wire.session,
         cutoff_at=wire.cutoff,
         calendars=tuple(_calendar(c) for c in wire.calendars),
-        captures=tuple(_capture(c) for c in wire.captures),
+        captures=tuple(_capture(c, end_at=wire.end_at) for c in wire.captures),
+        end_at=wire.end_at,
     )
 
 
-def _store_capture(c: BarsCapture) -> _Capture:
+def _store_capture(c: BarsCapture, *, end_at: datetime | None) -> _Capture:
     q = c.query
     if not c.complete or q.adjustment != "split" or q.feed != "sip" or q.symbol_asof != "-":
         raise ValueError("cannot retain an incomplete or non-split SIP capture")
+    if q.end_at != end_at:
+        raise ValueError("cannot retain a capture with a different split SIP end")
     return (
         c.request_id,
         (q.symbols, q.start, q.end, q.page_limit),
@@ -144,6 +151,7 @@ def encode_source(source: USSplitStarterSource, *, raw: SavedAlpacaSIPDay) -> by
         v=1,
         session=source.session,
         cutoff=source.cutoff_at,
+        end_at=source.end_at,
         raw_sha256=source.raw_sha256,
         raw_scope_sha256=raw.day.scope_sha256,
         raw_closed_at=raw.day.closed_at,
@@ -162,7 +170,7 @@ def encode_source(source: USSplitStarterSource, *, raw: SavedAlpacaSIPDay) -> by
             )
             for c, w in source.calendars
         ),
-        captures=tuple(_store_capture(c) for c in source.captures),
+        captures=tuple(_store_capture(c, end_at=source.end_at) for c in source.captures),
     )
     plain = value.model_dump_json().encode()
     if not 0 < len(plain) <= EXPANDED_LIMIT:

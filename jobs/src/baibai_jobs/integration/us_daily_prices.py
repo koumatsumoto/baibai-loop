@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from hashlib import sha256
 from uuid import UUID
@@ -143,6 +143,7 @@ def collect_current_us_daily_prices(
     expected_price_session: date | None = None,
     session_cutoff: datetime | None = None,
     close_as_of: datetime | None = None,
+    request_end_at: datetime | None = None,
     closed_session_pin: bool = False,
     previous_session: date | None = None,
     previous_day: AlpacaSIPDay | None = None,
@@ -180,6 +181,14 @@ def collect_current_us_daily_prices(
     )
     if plan is None:
         return None
+    if request_end_at is not None:
+        plan = replace(
+            plan,
+            batches=tuple(
+                replace(batch, query=replace(batch.query, end_at=request_end_at))
+                for batch in plan.batches
+            ),
+        )
 
     return collect_planned_us_daily_prices(
         plan,
