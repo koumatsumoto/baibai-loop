@@ -14,10 +14,14 @@ on:
         required: false
         type: string
       feed:
-        description: "Check assets or sample prices, or acquire annual SIP history (sample/full)"
+        description: "Check assets or prices, acquire annual SIP history, or capture a private Research proof"
         type: choice
         default: iex
-        options: [iex, sip, assets, sip-history, sip-history-full]
+        options: [iex, sip, assets, sip-history, sip-history-full, sip-close-proof]
+      research_request:
+        description: "Private Research request SHA-256 (sip-close-proof only)"
+        required: false
+        type: string
       history_year:
         description: "Required: completed NY year (YYYY); only sip-history-full with history_through permits a partial year"
         required: false
@@ -207,6 +211,52 @@ jobs:
               "by_exchange": dict(sorted(Counter(row.exchange for row in rows).items())),
           }))
           PY
+
+  save-sip-close-proof:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' && inputs.feed == 'sip-close-proof' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Prepare locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Verify and keep the private Research receipt
+        env:
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_STOP_ON_REJECTION: '1'
+        run: |
+          umask 077
+          status=0
+          BAIBAI_ACQUISITION_DEADLINE="$(($(date +%s) + 75))" \
+            timeout --kill-after=5s 90s uv run --offline --no-sync python \
+              -m tools.experiments.us_research_close_capture >/dev/null 2>&1 || status=$?
+          case "$status" in
+            0) echo 'status=saved' ;;
+            2) echo 'status=input_not_verified' ;;
+            3) echo 'status=awaiting_settled_session' ;;
+            4) echo 'status=provider_forbidden http_status=403' ;;
+            5) echo 'status=provider_receipt_not_verified' ;;
+            6) echo 'status=private_storage_or_deadline_failed' ;;
+            *) echo 'status=failed' ;;
+          esac
+          exit "$status"
 
   save-sip-history:
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' && inputs.feed == 'sip-history' }}
