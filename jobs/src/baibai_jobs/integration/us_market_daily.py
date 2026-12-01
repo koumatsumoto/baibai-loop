@@ -619,12 +619,10 @@ def run_us_market_daily(
             ),
             reverse=True,
         )
-        if eligible and eligible[0][0][1].slice.session == previous_session:
-            price_listing, rolling_price_listing = eligible[0]
-            if saved is None:
-                return price_listing
+
+        def matches_saved(candidate: _ListingPin, raw: SavedAlpacaSIPDay) -> bool:
             plan = plan_current_alpaca_research_prices(
-                price_listing[1],
+                candidate[1],
                 today_open=False,
                 price_session=closed_session.trading_date,
                 price_close_at=closed_session.close_at,
@@ -633,13 +631,18 @@ def run_us_market_daily(
                 closed_session_pin=True,
                 previous_session=previous_session,
             )
-            if plan is not None:
-                try:
-                    require_native_sip_scope(saved.day, plan, closed_at=closed_session.close_at)
-                except ValueError:
-                    pass
-                else:
-                    return price_listing
+            if plan is None:
+                return False
+            try:
+                require_native_sip_scope(raw.day, plan, closed_at=closed_session.close_at)
+            except ValueError:
+                return False
+            return True
+
+        if eligible and eligible[0][0][1].slice.session == previous_session:
+            price_listing, rolling_price_listing = eligible[0]
+            if saved is None or matches_saved(price_listing, saved):
+                return price_listing
         if clock() < retry_deadline:
             try:
                 retry = read_us_split_retry_listing(
@@ -669,8 +672,13 @@ def run_us_market_daily(
                 retry_pin_status = "unavailable:" + type(error).__name__
                 if isinstance(error, ValueError):
                     return price_listing
+        if saved is not None:
+            for candidate, rolling in eligible:
+                if matches_saved(candidate, saved):
+                    price_listing, rolling_price_listing = candidate, rolling
+                    return price_listing
         if price_listing is None and eligible:
-            # A saved RAW's native scope is validated before any provider request.
+            # Keep the established scope-mismatch diagnostic when no pin fits.
             price_listing, rolling_price_listing = eligible[0]
         return price_listing
 

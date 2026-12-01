@@ -100,7 +100,7 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 日足の取得が未完了、または分割調整の入力がまだない場合は、Dに使用した版の米国区画だけを再試行用の固定キーに保持する。日足が残っていればD・引け・銘柄集合を照合し、未確認を含むバッチだけ再取得する。分割調整は未確認を解消してから行う。回復用の一覧を確保できなかった理由は `split_retry_pin` に分けて示す。再開に必要な版を保持できない場合は `retry_listing_not_retained` としてその実行の更新を止め、元の一覧を残す。元の一覧がなければ現在の一覧で通常データを置換せず、明示の手動補完と区別する。R2の明示停止時は後続書き込みも止める。
 
-米国株のSEC財務準備は同じジョブで行う。SECへの `User-Agent` にコードで定めたプロジェクトの運用連絡先を添える。Actions Secretsや環境変数への登録は不要。財務でもDの価格日とPの一覧を明示し、同じ資産ID・発行体を使う。価格比較に使う財務はDの引けまでに公表された原本に限定し、価格に依存しない判定は別の評価締切を守る。Alpacaの成功を財務準備済みとはみなさず、`sec_identity` / `sec_filings` / `sec_prepared` を別に確認する。
+米国株のSEC財務準備は同じジョブで行う。SECへの `User-Agent` にコードで定めたプロジェクトの運用連絡先を添える。Actions Secretsや環境変数への登録は不要。財務でもDの価格日と固定した一覧の実日付を明示し、同じ資産ID・発行体を使う。価格比較に使う財務はDの引けまでに公表された原本に限定し、価格に依存しない判定は別の評価締切を守る。Alpacaの成功を財務準備済みとはみなさず、`sec_identity` / `sec_filings` / `sec_prepared` を別に確認する。
 
 日本株のモデル統合は米国側の完了を待たない。評価時点までに確認できた新しい適格な米国テクニカル入力を `Runs` に採用し、なければ有効な前回分を保持する（採用・維持・なしは `published` / `retained` / `absent`）。`us-market` の成功は任意の `split_technical` の成功を要求しない。共通統合のDiscord通知では、米国株選抜の `Runs` 更新状態を別の行に示す。`[OK]` でも `retained`・`absent` の場合があり、逆に `absent` だけでは米国株の取得ジョブ失敗を意味しない。モデル統合の結果 `screening_publications` で、実際に公開された同じ `Runs` の日米それぞれの Generation・Selection・基準日・評価時刻・発行時刻を照合できる。未採用は `null`、保持時は元の米国株の時刻を示す。基準日は当日終値の確認ではない。テクニカルは `split_technical` と `Runs` の採用結果を別々に読み、提案・Web公開の証拠にはしない。日足の用途は[価格basis](../docs/reference/model-observations.md#daily-price-bases)。
 

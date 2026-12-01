@@ -654,6 +654,61 @@ def test_unbound_old_retry_does_not_displace_newer_eligible_master(run):
     assert "/v2/stocks/bars" in calls
 
 
+@pytest.mark.parametrize("partial", [False, True])
+def test_saved_scope_reuses_retained_older_master_when_newer_eligible_master_differs(run, partial):
+    from baibai_jobs.integration.us_split_current import SPLIT_RETRY_LISTING_KEY
+
+    assets = [_asset(n + 1, f"S{n:02d}") for n in range(41)] if partial else _ROWS
+
+    def initial(request, symbols):
+        body = _payload(symbols)
+        if partial and "S27" in symbols:
+            body["bars"]["S27"][0]["v"] = -1
+        return _whole(request, body)
+
+    saturday = _FRI_ORIGIN + timedelta(days=1)
+    _, first, _, store = run(saturday, received_at=_TUE_ORIGIN, assets=assets, bars_reply=initial)
+    assert first["sip_prices"]["status"] == ("partial" if partial else "saved")
+    assert SPLIT_RETRY_LISTING_KEY not in store.values  # No master advance on Saturday.
+    original = read_alpaca_sip_day(store, session=_FRI)
+    assert original is not None
+
+    def seed_newer(store):
+        _seed_outgoing(store, _FRI_ORIGIN, [*assets, _asset(200, "NEW")])
+        assert read_current_listing_master(store)["US"].slice.session == _FRI
+        retained = read_previous_us_listing(store)
+        assert retained is not None
+        assert retained[1].slice.session == _TUE
+
+    resumed = []
+
+    def resume(request, symbols):
+        resumed.append(symbols)
+        return _whole(request, _payload(symbols))
+
+    _, replay, calls, store = run(
+        received_at=None, assets_status=403, seed_sec=seed_newer, bars_reply=resume
+    )
+    assert replay["sip_prices"]["status"] == ("saved" if partial else "already_saved")
+    assert replay["sip_prices"]["session"] == _FRI.isoformat()
+    assert replay["sip_prices"]["listing_session"] == _TUE.isoformat()
+    assert replay["sip_prices"]["listing_received_at"] == _TUE_ORIGIN.isoformat()
+    assert replay["sip_prices"]["expected_listing_session"] == _WED.isoformat()
+    assert replay["sip_prices"]["listing_warning"] == "older_master"
+    assert replay["sip_prices"]["scope_sha256"] == original.day.scope_sha256
+    restored = read_alpaca_sip_day(store, session=_FRI)
+    assert restored is not None
+    if partial:
+        assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
+        assert resumed == [[f"S{n:02d}" for n in range(20, 40)]]
+        assert not restored.day.unverified
+        assert all(bar in restored.day.bars for bar in original.day.bars)
+    else:
+        assert calls == ["/v2/calendar", "/v2/assets"]
+        assert not resumed
+        assert restored == original
+
+
 def test_older_master_does_not_override_the_store_stop(run, monkeypatch):
     def stop(*_args, **_kwargs):
         raise R2OperationStopped("fixture store stop")
