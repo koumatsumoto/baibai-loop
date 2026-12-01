@@ -266,7 +266,8 @@ def split_acquisition_status(
             prior_us = decode_current_listing_master(wire.listing.encode()).get("US")
             if (
                 requested_us is not None
-                and requested_us == prior_us
+                and prior_us is not None
+                and requested_us.without_alpaca_inventory() == prior_us.without_alpaca_inventory()
                 and _is_covered_roster(wire, requested_us)
             ):
                 status = "covered"

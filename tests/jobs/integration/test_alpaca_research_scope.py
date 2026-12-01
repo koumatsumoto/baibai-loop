@@ -12,6 +12,9 @@ from tests.jobs.integration.test_listing_master_file import _mixed
 
 from baibai_engine.data_collection.providers.alpaca import MAX_SYMBOLS
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
+from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
+    us_sec_listing_sha256,
+)
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
@@ -123,6 +126,69 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
         assert batch.query.adjustment == adjustment
         assert batch.query.symbol_asof == "-"
         assert batch.session_dates == (_FRI,)
+
+
+def test_complete_native_inventory_does_not_change_eligible_roster_or_sec_binding():
+    receipt = _receipt(
+        _asset(1, "ELIGIBLE", "NYSE", tradable=False, attributes=["native_flag"]),
+        _asset(2, "OTC2", "OTC"),
+        _asset(3, "DUP"),
+        _asset(4, "DUP", "NYSE"),
+        _asset(5, "FUTURE", "FUTURE-MIC", name=None),
+    )
+    current = prepare_alpaca_research_inventory(receipt).current
+    old_scope = current.without_alpaca_inventory()
+    assert old_scope.alpaca_inventory is None
+    known_empty = prepare_alpaca_research_inventory(_receipt(_asset(6, "ONLY"))).current
+    assert known_empty.alpaca is not None
+    assert known_empty.alpaca.excluded == ()
+    assert known_empty.alpaca_inventory is not None
+    assert {row.id: row for row in current.alpaca_inventory or ()} == {
+        row.id: row for row in receipt.assets
+    }
+    assert len(current.slice.rows) == 1
+    assert current.alpaca is not None
+    details = dict(current.alpaca.eligible)["ELIGIBLE"]
+    assert not details.tradable
+    mixed = _mixed().values[LISTING_MASTER_CURRENT_KEY].body
+    jp = decode_current_listing_master(mixed)["JP"]
+    encoded = encode_current_listing_master({"JP": jp, "US": current})
+    decoded = decode_current_listing_master(encoded)
+    assert decoded == {"JP": jp, "US": current}
+    assert encode_current_listing_master({"JP": decoded["JP"]}) == encode_current_listing_master(
+        {"JP": jp}
+    )
+    assert us_sec_listing_sha256(current) == us_sec_listing_sha256(old_scope)
+    for adjustment in ("raw", "split"):
+        assert plan_current_alpaca_research_prices(
+            current,
+            cutoff=_CLOSE,
+            today_open=True,
+            price_session=_FRI,
+            price_close_at=_CLOSE,
+            adjustment=adjustment,
+        ) == plan_current_alpaca_research_prices(
+            old_scope,
+            cutoff=_CLOSE,
+            today_open=True,
+            price_session=_FRI,
+            price_close_at=_CLOSE,
+            adjustment=adjustment,
+        )
+
+
+def test_partial_or_ambiguous_native_inventory_cannot_be_read_as_complete():
+    receipt = _receipt(_asset(1, "LISTED"), _asset(2, "OTC2", "OTC"))
+    current = prepare_alpaca_research_inventory(receipt).current
+    body = json.loads(encode_current_listing_master({"US": current}))
+    without_detail = json.loads(json.dumps(body))
+    without_detail["US"]["alpaca"]["eligible"] = []
+    with pytest.raises(ValueError, match="details must match the eligible symbols"):
+        decode_current_listing_master(json.dumps(without_detail).encode())
+    duplicate = json.loads(json.dumps(body))
+    duplicate["US"]["alpaca"]["excluded"][0]["id"] = str(UUID(int=1))
+    with pytest.raises(ValueError, match="every received UUID once"):
+        decode_current_listing_master(json.dumps(duplicate).encode())
 
 
 def test_asset_uuid_survives_rename_but_not_reuse_and_old_alias_price_is_not_bound():

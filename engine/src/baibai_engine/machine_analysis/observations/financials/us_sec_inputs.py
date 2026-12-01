@@ -162,8 +162,9 @@ def _bound_reported_ticker(
 
 
 def us_sec_listing_sha256(current: CurrentListingMarket) -> str:
-    """Name the exact US section without coupling it to unrelated JP updates."""
-    return sha256(encode_current_listing_master({"US": current})).hexdigest()
+    """Bind the eligible US scope, not JP changes or non-SIP inventory metadata."""
+    scope = current.without_alpaca_inventory()
+    return sha256(encode_current_listing_master({"US": scope})).hexdigest()
 
 
 def bind_us_sec_inputs(

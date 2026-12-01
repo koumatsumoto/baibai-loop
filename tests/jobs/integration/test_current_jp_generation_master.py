@@ -33,6 +33,8 @@ from baibai_engine.machine_analysis.observations.prices.price_models import Pric
 from baibai_engine.machine_analysis.observations.stocks.contracts import MasterSnapshot
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     JapanListingAttributes,
+    ListingMasterRow,
+    ListingSlice,
     ObservedListing,
     refresh_listing_slice,
 )
@@ -125,6 +127,24 @@ def run_inputs(tmp_path):
             evaluation_time=_RECEIVED + timedelta(hours=1),
             ttm_rules=DEFAULT_TTM_RULES,
         )
+
+
+def test_jp_master_identity_retains_the_existing_slice_and_input_digests():
+    receipt = datetime(2026, 12, 1, 14, 34, tzinfo=UTC)
+    row = ListingMasterRow(
+        ("XTKS", "90001"), "国内の比較用テスト", None, "listed", instrument_id="jp:test:1"
+    )
+    market = CurrentListingMarket(
+        ListingSlice("JP", receipt.date(), (row,)), "j-quants", receipt, 1
+    )
+    identity = generation.PinnedGenerationMaster(market, "fixture:jp-current").input_identity()
+    # Same synthetic slice as before any Alpaca inventory is retained.
+    assert identity.descriptor == {
+        "session": "2026-12-01",
+        "received_at": "2026-12-01T14:34:00+00:00",
+        "slice_sha256": "b04058ba653c2b0064c575483405fd589778f98bcfac6a1d50bb7e3901cfb8ea",
+    }
+    assert identity.sha256 == "1dc416daf65ad4a66b243ffaf3475127ef534a81f0aefff8a17b8f744e8bb8af"
 
 
 @pytest.mark.parametrize("receipt", [_RECEIVED, _RECEIVED - timedelta(days=1)])
