@@ -398,14 +398,9 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     assert author(first, now=cutoff) == 0
     binding = json.loads(capsys.readouterr().out)
     notices = [message for message in caplog.messages if "US listing master" in message]
-    if roster_day not in {prior, _DAY}:
-        expected_notice = (
-            f"US listing master received {receipt_at.isoformat()} is eligible for price session {_DAY} "
-            f"(master date {roster_day}; preferred {prior})"
-        )
-        assert notices == [expected_notice]
-    else:
-        assert notices == []
+    assert len(notices) == 1
+    assert f"is eligible for price session {_DAY}" in notices[0]
+    assert f"(master date {roster_day}; target {monday})" in notices[0]
 
     def review(name, binding, at):
         return _write(
@@ -443,34 +438,52 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     initialize_database(app)
     save = ["proposal-save", str(analysis), decision, decision_review, "--db", str(app), *flags]
 
-    buy = _write(
-        tmp_path / "buy.json",
-        {
-            **json.loads(Path(decision).read_text()),
-            "action": "buy",
-            "action_basis": {
-                "kind": "price_conditional_entry",
-                "valuation_ceiling_usd_per_share": "125",
-                "position": {
-                    "source": "owner_confirmation",
-                    "instrument_id": f"us:alpaca:{UUID(int=1)}",
-                    "confirmed_at": cutoff.isoformat(),
-                    "state": "not_held",
+    active_digests = []
+    for action in ("buy", "hold", "sell"):
+        action_basis = (
+            {"kind": "price_conditional_entry", "valuation_ceiling_usd_per_share": "125"}
+            if action == "buy"
+            else {
+                "kind": "thesis_intact" if action == "hold" else "thesis_invalidated",
+                "original_thesis": "Synthetic prior thesis.",
+                "financial_evidence_number": 1,
+            }
+        )
+        active = _write(
+            tmp_path / f"{action}.json",
+            {
+                **json.loads(Path(decision).read_text()),
+                "proposal_id": f"us-proposal-screened-prior-{action}",
+                "action": action,
+                "action_basis": {
+                    **action_basis,
+                    "position": {
+                        "source": "owner_confirmation",
+                        "instrument_id": f"us:alpaca:{UUID(int=1)}",
+                        "confirmed_at": cutoff.isoformat(),
+                        "state": "not_held" if action == "buy" else "held",
+                    },
                 },
             },
-        },
-    )
-    buy_digest = ["proposal-digest", str(analysis), buy, *flags]
-    assert author(buy_digest, now=cutoff) == 2  # Even a confirmed position does not refresh P.
-    assert capsys.readouterr().err == "FAIL US proposal draft\n"
+        )
+        args = ["proposal-digest", str(analysis), active, *flags]
+        # Same reviewed NY admission and price date; only the roster is delayed.
+        assert author(args, now=cutoff) == 0
+        active_digests.append((args, json.loads(capsys.readouterr().out)))
 
-    # A newer source may confirm, not replace, the selected UUID. After a new close, stop.
+    # An eligible newer roster confirms, but never replaces, the selected UUID.
     for rows, expected in ((identity, 0), (((("XNAS", "GOOGL"), 2),), 2)):
         latest = observe_alpaca_us(rows, at=cutoff, previous=roster)
         listing.write_bytes(encode_current_listing_master({"US": latest}))
         assert author(digest, now=cutoff) == expected
-        assert author(buy_digest, now=cutoff) == expected
         capsys.readouterr()
+        for args, binding in active_digests:
+            assert author(args, now=cutoff) == expected
+            output = capsys.readouterr()
+            if expected == 0:
+                assert json.loads(output.out) == binding
+            else:
+                assert output.err == "FAIL US proposal draft\n"
     listing.write_bytes(prior_bytes)
     assert author(save, now=datetime(2026, 11, 30, 21, 1, tzinfo=UTC)) == 2
     assert capsys.readouterr().err == "FAIL US proposal save\n"
@@ -492,6 +505,34 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     assert signed["expected_session_et"] == signed["daily_close"]["session_et"] == str(_DAY)
     assert signed["screening_basis"] == raw["screening_basis"]
     assert saved["review"]["draft_sha256"] == decision_binding["draft_sha256"]
+
+    # The same eligible old roster is rechecked inside the actual App write transaction.
+    buy_command, buy_binding = active_digests[0]
+    buy_review = review("active-decision-peer", buy_binding, cutoff)
+    buy_save = [
+        "proposal-save",
+        str(analysis),
+        buy_command[2],
+        buy_review,
+        "--db",
+        str(app),
+        *flags,
+    ]
+    before = app.read_bytes()
+    assert author(buy_save, now=datetime(2026, 11, 30, 21, 1, tzinfo=UTC)) == 2
+    assert capsys.readouterr().err == "FAIL US proposal save\n"
+    assert app.read_bytes() == before
+    assert author(buy_save, now=cutoff) == 0
+    assert json.loads(capsys.readouterr().out) == buy_binding
+    assert (
+        author(["proposal-show", "--db", str(app), "--proposal-id", buy_binding["proposal_id"]])
+        == 0
+    )
+    saved_buy = json.loads(capsys.readouterr().out)
+    assert saved_buy["decision"]["action"] == "buy"
+    assert saved_buy["analysis"]["review"]["reviewer_identity"] == "analysis-peer"
+    assert saved_buy["review"]["reviewer_identity"] == "active-decision-peer"
+    assert saved_buy["review"]["draft_sha256"] == buy_binding["draft_sha256"]
 
 
 @pytest.mark.parametrize("action", ["no_action", "defer", "buy", "hold", "sell"])
