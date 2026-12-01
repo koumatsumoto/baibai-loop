@@ -75,8 +75,11 @@ def test_financial_recovery_without_price_becomes_an_exact_reviewed_defer(
     assert context["financial_candidate_count"] == context["matched_count"] == 1
     (candidate,) = context["candidates"]
     assert candidate["technical_model"] is None
-    assert candidate["financial_screening"]["growth"]["matched_paths"] == ["operating_recovery"]
+    growth = candidate["financial_screening"]["growth"]
+    assert growth["state"] == "research_candidate"
+    assert growth["matched_paths"] == ["operating_recovery"]
     evidence = candidate["financial_model"]["payload"]
+    assert evidence["source"] == "sec_edgar"
     cik, issuer = evidence["issuer_cik"], evidence["issuer_observations"]
     (operating,) = (
         row
@@ -179,6 +182,25 @@ def test_financial_recovery_without_price_becomes_an_exact_reviewed_defer(
     decision_prepared = report_reviewed + timedelta(hours=1)
     decision_reviewed = decision_prepared + timedelta(hours=1)
     publish_at = decision_reviewed + timedelta(hours=1)
+    observed_at = datetime.fromisoformat(raw["financial_evidence"][0]["observed_at"])
+    citation = {
+        "label": "合成SEC CompanyFacts 10-Q 四半期営業利益の前年同期比較",
+        "observed_at": observed_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+    }
+    perspectives = [
+        {
+            "model": "company_financials",
+            "assessment": "supportive",
+            "summary": "同じ発行体の比較可能な四半期で営業利益が10から30 USDに改善。",
+            "sources": [citation],
+        },
+        {
+            "model": "company_growth",
+            "assessment": "mixed",
+            "summary": "四半期の回復は確認したが、一時費用の反転なら持続成長とはいえない。",
+            "sources": [citation],
+        },
+    ]
     decision = _write(
         tmp_path / "decision.json",
         {
@@ -188,6 +210,7 @@ def test_financial_recovery_without_price_becomes_an_exact_reviewed_defer(
             "action": "defer",
             "reason": "比較に使える同じ立会の株価を確認できていない。",
             "revisit_when": "同一取引銘柄の適格な価格が確認できたとき。",
+            "model_perspectives": perspectives,
         },
     )
     assert main(["proposal-digest", str(reviewed), decision, *flags], now=decision_prepared) == 0
@@ -220,6 +243,8 @@ def test_financial_recovery_without_price_becomes_an_exact_reviewed_defer(
     saved = json.loads(capsys.readouterr().out)
     assert saved["analysis"] == analysis
     assert saved["decision"]["action"] == "defer"
+    assert saved["decision"]["model_perspectives"] == perspectives
+    assert "action_basis" not in saved["decision"]
     assert saved["review"]["draft_sha256"] == decision_binding["draft_sha256"]
     assert decision_binding["draft_sha256"] == _wire_sha(
         {"analysis": analysis, "decision": saved["decision"]}
@@ -243,9 +268,11 @@ def test_financial_recovery_without_price_becomes_an_exact_reviewed_defer(
         decision_binding["draft_sha256"],
     )
     assert served["action"] == "defer"
-    assert served["comparison_price"] is served["comparison"] is None
+    assert served["model_perspectives"] == perspectives
+    assert served["action_basis"] is served["comparison_price"] is served["comparison"] is None
     assert "screening_basis" not in served
     assert basis["selection_sha256"].encode() not in latest.read_bytes()
+    assert raw["financial_evidence"][0]["source_url"].encode() not in latest.read_bytes()
     assert (
         check_served(
             [
