@@ -256,6 +256,7 @@ jobs:
             6) echo 'status=private_storage_or_deadline_failed' ;;
             7) echo 'status=no_daily_bar_observed' ;;
             8) echo 'status=provider_rate_limited http_status=429' ;;
+            9) echo 'status=zero_volume_daily_bar_observed' ;;
             *) echo 'status=failed' ;;
           esac
           exit "$status"

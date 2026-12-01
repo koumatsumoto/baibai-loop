@@ -35,7 +35,10 @@ from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     check_acquisition_deadline,
 )
-from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
+from baibai_engine.investment_judgment.us_proposal import (
+    SIPDailyCloseZeroVolume,
+    sip_daily_close_fields,
+)
 from baibai_engine.investment_judgment.us_research_admission import (
     USResearchListingBasis,
     require_us_research_listing,
@@ -221,13 +224,17 @@ def _capture(
         raise _MissingDailyBar()
     if len(bars) != 1:
         raise _Unavailable()
-    sip_daily_close_fields(
-        capture,
-        ticker=request.ticker,
-        session_et=day,
-        session_close_at=close,
-        cutoff_at=finished,
-    )
+    try:
+        sip_daily_close_fields(
+            capture,
+            ticker=request.ticker,
+            session_et=day,
+            session_close_at=close,
+            cutoff_at=finished,
+        )
+    except SIPDailyCloseZeroVolume:
+        recheck_listing()
+        raise
 
     with TemporaryDirectory(prefix="baibai-sip-close-proof-") as directory:
         path = Path(directory)
@@ -313,6 +320,8 @@ def main() -> int:
         return 3
     except _MissingDailyBar:
         return 7
+    except SIPDailyCloseZeroVolume:
+        return 9
     except _Unavailable as error:
         if error.http_status == 403:
             return 4

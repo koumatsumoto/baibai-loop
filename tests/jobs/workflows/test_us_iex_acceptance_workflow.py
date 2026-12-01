@@ -326,6 +326,9 @@ def test_research_capture_is_explicit_main_only_and_accepts_only_a_private_diges
         (4, "provider_forbidden http_status=403"),
         (5, "provider_receipt_not_verified"),
         (6, "private_storage_or_deadline_failed"),
+        (7, "no_daily_bar_observed"),
+        (8, "provider_rate_limited http_status=429"),
+        (9, "zero_volume_daily_bar_observed"),
         (17, "failed"),
     ],
 )

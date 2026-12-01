@@ -302,7 +302,10 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
         ("bars_403", 4, 2),
         ("page_not_terminal", 5, 2),
         ("empty", 7, 2),
-        ("zero_volume", 2, 2),
+        ("zero_volume", 9, 2),
+        ("zero_volume_wrong_day", 2, 2),
+        ("zero_volume_invalid_ohlc", 2, 2),
+        ("zero_volume_changed_listing", 2, 2),
         ("unmapped_symbol", 5, 2),
     ],
 )
@@ -360,8 +363,15 @@ def test_no_private_write_without_one_valid_current_source_observation(
         fixture.transport(bars=_PRICE.replace(b"null", b'"opaque"'))
     elif fault == "empty":
         fixture.transport(bars=b'{"bars":{},"next_page_token":null}')
-    elif fault == "zero_volume":
-        fixture.transport(bars=_PRICE.replace(b'"v":150', b'"v":0'))
+    elif fault.startswith("zero_volume"):
+        bars = _PRICE.replace(b'"v":150', b'"v":0')
+        if fault == "zero_volume_wrong_day":
+            bars = bars.replace(b"2026-11-30", b"2026-11-27")
+        elif fault == "zero_volume_invalid_ohlc":
+            bars = bars.replace(b'"l":12', b'"l":0')
+        elif fault == "zero_volume_changed_listing":
+            monkeypatch.setattr(fixture.store, "head", lambda *args, **kwargs: None)
+        fixture.transport(bars=bars)
     elif fault == "unmapped_symbol":
         fixture.transport(bars=_PRICE.replace(b'"TEST"', b'"OTHER"'))
     assert job.main() == status

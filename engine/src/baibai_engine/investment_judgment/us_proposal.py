@@ -461,6 +461,10 @@ def sip_official_close_fields(observation: NasdaqOfficialClose) -> dict[str, obj
 type CloseProof = SipCloseProof | BarsCapture
 
 
+class SIPDailyCloseZeroVolume(ValueError):
+    """The matching post-close bar was observed, but supplied no trading volume."""
+
+
 def sip_daily_close_fields(
     capture: BarsCapture,
     *,
@@ -488,7 +492,7 @@ def sip_daily_close_fields(
             if source.received_at < session_close_at:
                 break
             if row.volume == 0:
-                raise ValueError("raw SIP close requires nonzero observed volume")
+                raise SIPDailyCloseZeroVolume("raw SIP close requires nonzero observed volume")
             return _AlpacaSipDailyClose(
                 origin="alpaca_sip_daily_close",
                 basis="vendor_daily_aggregate_unadjusted",
