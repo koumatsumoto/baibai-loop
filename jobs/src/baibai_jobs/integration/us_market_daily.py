@@ -559,18 +559,22 @@ def run_us_market_daily(
     capture_sec_identity: CaptureUSSecIdentity | None = None,
     sec_source: USSecDailySource | None = None,
 ) -> tuple[int, dict[str, object]]:
-    origin = us_market_run_origin(run_created_at, clock(), scheduled=scheduled)
+    origin = us_market_run_origin(
+        run_created_at, clock(), scheduled=scheduled, allow_next_ny_day=True
+    )
     today = origin.astimezone(_NY).date()
     calendar, wire = receive_us_daily_calendar(
         credentials=credentials, transport=transport, clock=clock
     )
     checked_at = clock()
+    checked_day = checked_at.astimezone(_NY).date() if checked_at.utcoffset() is not None else None
+    price_only = checked_day == today + timedelta(days=1)
     if (
         calendar.problem is not None
         or calendar.received_at is None
-        or checked_at.utcoffset() is None
+        or checked_day is None
         or calendar.received_at > checked_at
-        or checked_at.astimezone(_NY).date() != today
+        or (checked_day != today and not price_only)
         or calendar.is_open(today) is None
     ):
         denied = {"http_status": wire.response.status_code} if wire is not None else {}
@@ -583,19 +587,24 @@ def run_us_market_daily(
     previous_session = (
         calendar.previous_session_date(closed_session) if closed_session is not None else None
     )
-    today_session = calendar.session(today)
+    today_session = calendar.session(today) if not price_only else None
     assets_receipt = None
-    try:
-        assets_receipt, assets_status = _receive_current_assets(
-            previous,
-            today_session,
-            now_ny_day=today,
-            credentials=credentials,
-            transport=transport,
-            clock=clock,
-        )
-    except Exception as error:
-        assets_status = {"status": "failed", "reason": type(error).__name__}
+    assets_status: dict[str, object]
+    if price_only:
+        # The original close remains valid, but later identity must not be assigned to it.
+        assets_status = {"status": "refresh_date_changed", "session": today.isoformat()}
+    else:
+        try:
+            assets_receipt, assets_status = _receive_current_assets(
+                previous,
+                today_session,
+                now_ny_day=today,
+                credentials=credentials,
+                transport=transport,
+                clock=clock,
+            )
+        except Exception as error:
+            assets_status = {"status": "failed", "reason": type(error).__name__}
     price_listing: _ListingPin | None = None
     rolling_price_listing = False
     retry_pin_status = None
@@ -826,11 +835,9 @@ def run_us_market_daily(
             else {"status": "failed", "reason": "R2OperationStopped"}
         )
     master_stopped = price.stop == "store" or master.get("reason") == "R2OperationStopped"
-    complete = price.succeeded and master["status"] in (
-        "market_closed",
-        "already_current",
-        "updated",
-        "unchanged",
+    complete = price.succeeded and (
+        (price_only and price.resolution == "ready")
+        or master["status"] in {"market_closed", "already_current", "updated", "unchanged"}
     )
     try:
         split = _refresh_split_starter(
@@ -945,17 +952,18 @@ def run_us_market_daily(
                 except Exception as error:
                     report["sec_prepared"] = "unavailable:" + type(error).__name__
         try:
-            report["sec_identity"] = (
-                "unavailable:R2OperationStopped"
-                if stopped
-                else _capture_sec_identity(
+            if stopped:
+                report["sec_identity"] = "unavailable:R2OperationStopped"
+            elif price_only:
+                report["sec_identity"] = "capture_window_closed"
+            else:
+                report["sec_identity"] = _capture_sec_identity(
                     store,
                     capture_sec_identity,
                     session=today_session,
                     deadline=min(deadline, clock() + _SEC_IDENTITY_BUDGET),
                     clock=clock,
                 )
-            )
         except R2OperationStopped:
             report["sec_identity"] = "unavailable:R2OperationStopped"
             complete = False

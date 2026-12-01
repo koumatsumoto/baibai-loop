@@ -115,7 +115,7 @@ def latest_closed_us_session(
     cutoff: datetime,
     close_as_of: datetime | None = None,
 ) -> USRegularSession | None:
-    """Verify the calendar at cutoff; select the latest close at the original run clock."""
+    """Verify the selection clock's NY date, with receipt visibility checked at cutoff."""
     closed_by = close_as_of if close_as_of is not None else cutoff
     if cutoff.utcoffset() is None or closed_by.utcoffset() is None or closed_by > cutoff:
         raise ValueError("US close selection requires aware clocks and a verified receipt cutoff")
@@ -123,7 +123,7 @@ def latest_closed_us_session(
         calendar.problem is not None
         or calendar.received_at is None
         or calendar.received_at > cutoff
-        or calendar.is_open(cutoff.astimezone(_NY).date()) is None
+        or calendar.is_open(closed_by.astimezone(_NY).date()) is None
     ):
         return None
     return max(
@@ -151,9 +151,10 @@ def collect_current_us_daily_prices(
 ) -> USDailyPriceCollection | None:
     """Collect SIP raw USD observations after the latest confirmed NY regular close.
 
-    Supply a complete authorized calendar covering the current NY date and an
-    already closed session, plus one pinned listing scope. The caller owns any L1
-    handoff. None means the scope was not ready; no fallback is attempted.
+    Supply a complete authorized calendar covering the selection clock's NY date
+    and an already closed session, plus one pinned listing scope. Without an
+    explicit close clock, use the receipt cutoff. The caller owns any L1 handoff.
+    None means the scope was not ready; no fallback is attempted.
     """
     cutoff = clock()
     if session_cutoff is not None and (
