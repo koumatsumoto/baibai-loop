@@ -174,11 +174,25 @@ class SecIntakeCurrent(_Record):
         price_close_at: datetime,
         previous_session: date | None = None,
     ) -> SecPrecloseIdentity | None:
-        """Use the exact selected roster's identity by D's close, never the latest as a proxy."""
+        """Use only originals for the exact selected roster observed by D's close."""
         _check_close(listing_session, price_close_at, previous_session=previous_session)
-        return self.observed_identity(
-            listing_session=listing_session, listing_sha256=listing_sha256, as_of=price_close_at
-        )
+        for proof in self.identity_receipts():
+            if (proof.listing_session, proof.listing_sha256) != (
+                listing_session,
+                listing_sha256,
+            ) or proof.directory.received_at > price_close_at:
+                continue
+            submissions = {
+                cik: receipt
+                for cik, receipt in proof.submissions.items()
+                if receipt.received_at <= price_close_at
+            }
+            if len(submissions) == len(proof.submissions):
+                return proof
+            if submissions:
+                return proof.model_copy(update={"submissions": submissions})
+            return None
+        return None
 
     def observed_identity(
         self, *, listing_session: date, listing_sha256: str, as_of: datetime
