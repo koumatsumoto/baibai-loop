@@ -73,6 +73,7 @@ def paced_sip_bar_reader(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
+    on_receipt: Callable[[AlpacaHTTPReceipt], None] | None = None,
     wait: Callable[[float], None] = wait_for_read_retry,
     monotonic_clock: Callable[[], float] = monotonic,
 ) -> tuple[Callable[[str], BarsResponse], Callable[[BarsCapture], bool]]:
@@ -100,6 +101,8 @@ def paced_sip_bar_reader(
         except AlpacaTransportReadError:
             transient_error = True
             raise
+        if on_receipt is not None:
+            on_receipt(last_wire)
         received = last_wire.response.received_at
         if last_wire.response.status_code in _RETRYABLE_BARS_STATUS:
             until, unrepresentable = parse_retry_after_deadline(last_wire.retry_after, received)

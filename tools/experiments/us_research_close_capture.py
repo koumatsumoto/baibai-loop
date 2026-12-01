@@ -20,7 +20,6 @@ from pydantic import UUID4, BaseModel, ConfigDict
 from tools.experiments.us_research_report import calendar_proof_from_bytes
 
 from baibai_engine.data_collection.providers.alpaca import (
-    BarsResponse,
     DailyBarsQuery,
     capture_daily_bars,
     is_alpaca_symbol,
@@ -29,7 +28,6 @@ from baibai_engine.data_collection.providers.alpaca import (
 from baibai_engine.data_collection.providers.alpaca_http import (
     AlpacaCredentials,
     AlpacaHTTPReceipt,
-    receive_alpaca,
     receive_paper_calendar,
 )
 from baibai_engine.data_collection.providers.alpaca_sip_native import Digest
@@ -55,6 +53,7 @@ from baibai_jobs.integration.listing_master_current import (
 )
 from baibai_jobs.integration.us_daily_handoff import (
     alpaca_paper_credentials_from_env,
+    paced_sip_bar_reader,
     write_bars_proof,
     write_calendar_proof,
 )
@@ -179,17 +178,20 @@ def _capture(
 
     pages: dict[str, AlpacaHTTPReceipt] = {}
 
-    def read(url: str) -> BarsResponse:
-        wire = receive_alpaca(
-            url, endpoint="bars", credentials=credentials, transport=transport, clock=clock
-        )
-        pages[url] = wire
-        return wire.response
+    def record(wire: AlpacaHTTPReceipt) -> None:
+        pages[wire.url] = wire
 
-    query = DailyBarsQuery((request.ticker,), day, day, "-", "raw", feed="sip", end_at=end_at)
-    capture = capture_daily_bars(
-        query, request_id=_run_stage(run_id, attempt), transport=read, max_pages=1
+    read, wait_and_retry = paced_sip_bar_reader(
+        credentials=credentials, transport=transport, clock=clock, on_receipt=record
     )
+    query = DailyBarsQuery((request.ticker,), day, day, "-", "raw", feed="sip", end_at=end_at)
+    request_id = _run_stage(run_id, attempt)
+    capture = capture_daily_bars(query, request_id=request_id, transport=read, max_pages=1)
+    if wait_and_retry(capture):
+        # A later wire read owns a distinct receipt, even for the same fixed query.
+        capture = capture_daily_bars(
+            query, request_id=f"{request_id}-retry", transport=read, max_pages=1
+        )
     if not capture.complete:
         raise _Unavailable(capture.pages[0].response.status_code if capture.pages else None)
     ((_, groups),) = read_complete_daily_bar_pages(capture)

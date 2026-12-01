@@ -124,7 +124,17 @@ def fixture(monkeypatch, tmp_path):
         )
         return digest
 
-    def setup_transport(*, calendar=_CALENDAR, bars=_PRICE, calendar_status=200, bars_status=200):
+    def setup_transport(
+        *,
+        calendar=_CALENDAR,
+        bars=_PRICE,
+        calendar_status=200,
+        bars_status=200,
+        bar_replies: list[int] | None = None,
+        retry_after: str = "0",
+    ):
+        sequence = iter(bar_replies) if bar_replies is not None else None
+
         def reply(request):
             requests.append(str(request.url))
             assert request.method == "GET"
@@ -134,12 +144,15 @@ def fixture(monkeypatch, tmp_path):
             is_calendar = str(request.url).startswith(CALENDAR_URL + "?")
             assert is_calendar or str(request.url).startswith(BARS_URL + "?")
             body, status = (calendar, calendar_status) if is_calendar else (bars, bars_status)
+            if not is_calendar and sequence is not None:
+                status = next(sequence)
             return Response(
                 status,
                 headers={
                     "Content-Type": "application/json",
                     "Content-Length": str(len(body)),
                     "Set-Cookie": _PRIVATE_BYTES,
+                    **({"Retry-After": retry_after} if status == 429 else {}),
                 },
                 stream=ByteStream(body),
                 request=request,
@@ -409,5 +422,30 @@ def test_calendar_receipt_must_also_fit_the_canonical_research_reader(fixture):
     fixture.transport(calendar=native)
     # The provider accepts the whole body; its escaped proof must fit the existing consumer.
     assert job.main() == 5
+    assert len(fixture.requests) == 2
+    assert not fixture.store.put_keys
+
+
+@pytest.mark.parametrize(
+    ("replies", "expected"), [([429, 200], 0), ([429, 429], 5), ([503, 200], 0)]
+)
+def test_research_recovers_one_rate_limit_without_saving_unverified_price(
+    fixture, replies, expected
+):
+    fixture.transport(bar_replies=replies)
+    assert job.main() == expected
+    assert len(fixture.requests) == 3  # One calendar and at most two raw SIP requests.
+    assert fixture.requests[1] == fixture.requests[2]
+    assert bool(fixture.store.put_keys) is (expected == 0)
+
+    if expected == 0:
+        members = json.loads(fixture.store.values[_KEY].body)["members"]
+        assert json.loads(members["capture.json"])["request_id"].endswith("-retry")
+        assert members["page-01.json"].encode() == _PRICE
+
+
+def test_research_does_not_shorten_provider_retry_after(fixture):
+    fixture.transport(bar_replies=[429], retry_after="180")
+    assert job.main() == 6  # The full delay does not fit the existing acquisition budget.
     assert len(fixture.requests) == 2
     assert not fixture.store.put_keys
