@@ -60,13 +60,10 @@ def _prepare(tmp_path, capsys, *, action="no_action", unbound=False):
     raw, draft, listing, _, calendar, price = _inputs(tmp_path)
     raw.update(cutoff_at=_REPORT_CUTOFF.isoformat(), prepared_at=_REPORT_PREPARED.isoformat())
     if action == "defer":
-        raw.update(
-            official_close=None,
-            daily_close=None,
-            comparison=None,
-            unresolved=["Synthetic close not yet verified."],
-        )
-        price = []
+        raw.update(comparison=None, unresolved=["Synthetic issuer outlook not yet disclosed."])
+        if unbound:
+            raw.update(official_close=None, daily_close=None)
+            price = []
     else:
         raw["comparison"]["horizon_et"] = "2026-11-27"
     _write(tmp_path / "source.json", raw)

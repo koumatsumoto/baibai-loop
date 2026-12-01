@@ -952,6 +952,10 @@ def _decision_digest(draft: USProposalDraft, analysis: ReviewedReport) -> str:
 type USProposalCurrentInputs = tuple[CurrentListingMarket | None, AlpacaCalendarReading]
 
 
+class USProposalPriceUnverified(ValueError):
+    """A price-incomplete private report does not authorize a new formal defer."""
+
+
 def _require_current_us_proposal(
     draft: USProposalDraft,
     analysis: ReviewedReport,
@@ -981,6 +985,8 @@ def _require_current_us_proposal(
         actual, allow_retained_roster=allow_review_rollover
     ):
         raise ValueError("US decision analysis identifies a different listing or session")
+    if draft.action == "defer" and report.comparison_price is None:
+        raise USProposalPriceUnverified("recover the verified US close before saving a defer")
 
 
 def prepare_us_proposal(

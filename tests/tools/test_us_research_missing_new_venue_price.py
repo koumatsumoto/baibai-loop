@@ -1,7 +1,5 @@
 """An eligible listing and calendar can identify the case without inventing a price."""
 
-import json
-
 import pytest
 from tests.helpers.us_research_admission import run_with_synthetic_current as main
 from tests.tools.test_us_research_report import (
@@ -12,13 +10,10 @@ from tests.tools.test_us_research_report import (
 )
 
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
-from baibai_engine.storage.paths import APPLICATION_DB_PATH
-from baibai_engine.storage.sqlite.application.write import initialize_database
-from baibai_web.materialize import export_read_models
 
 
 @pytest.mark.parametrize("venue", ["XASE", "ARCX", "BATS", "TXSE"])
-def test_read_back_explicit_defer_with_no_price_in_new_venue(tmp_path, capsys, venue):
+def test_price_incomplete_new_venue_is_private_research_only(tmp_path, capsys, venue):
     draft = _draft()
     draft.update(
         venue=venue,
@@ -70,41 +65,8 @@ def test_read_back_explicit_defer_with_no_price_in_new_venue(tmp_path, capsys, v
         assert capsys.readouterr().err == "FAIL US proposal draft\n"
 
     decision_file = _write(tmp_path / "decision.json", decision)
-    assert main(["proposal-digest", saved, decision_file]) == 0
-    review = {
-        **json.loads(capsys.readouterr().out),
-        "reviewer_identity": "synthetic independent decision reviewer",
-        "reviewed_at": "2026-11-28T18:00:00Z",
-        "conclusion": "pass",
-        "notes": "固定暦、銘柄と価格の未確認を検証。",
-    }
-    app = tmp_path / APPLICATION_DB_PATH
-    initialize_database(app)
-    assert (
-        main(
-            [
-                "proposal-save",
-                saved,
-                decision_file,
-                _write(tmp_path / "decision-review.json", review),
-                "--db",
-                str(app),
-            ]
-        )
-        == 0
-    )
-    assert json.loads(capsys.readouterr().out)["draft_sha256"] == review["draft_sha256"]
-    assert main(["proposal-show", "--db", str(app), "--proposal-id", review["proposal_id"]]) == 0
-    authorship = json.loads(capsys.readouterr().out)
-    assert authorship["analysis"]["draft"]["venue"] == venue
-    assert authorship["review"]["draft_sha256"] == review["draft_sha256"]
-
-    view_root = tmp_path / "web"
-    export_read_models(tmp_path, view_root)
-    public = json.loads((view_root / "views/latest-us-proposal.json").read_bytes())["proposal"]
-    assert public["venue"] == venue
-    assert public["action"] == "defer"
-    assert public["comparison_price"] is None
-    assert public["iex_band"] is None
-    assert public["comparison"] is None
-    assert public["draft_sha256"] == review["draft_sha256"]
+    assert main(["proposal-digest", saved, decision_file]) == 2
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "FAIL US proposal price unverified\n")
+    assert main(["render", saved]) == 0
+    assert "上場取引所の無調整終値: 未確認。" in capsys.readouterr().out

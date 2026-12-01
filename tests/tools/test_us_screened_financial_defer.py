@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 
 import pytest
 from tests.helpers.us_research_admission import (
@@ -18,6 +19,7 @@ from tests.tools.test_us_research_report import _draft, _write
 from tools.diagnostics.check_served_proposal import main as check_served
 from tools.experiments.us_research_report import main
 
+from baibai_engine.investment_judgment.us_proposal import USProposal, USProposalDraft
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
@@ -45,7 +47,7 @@ def _wire_sha(value):
 
 
 @pytest.mark.parametrize("prior_roster", [False, True], ids=["current-master", "prior-master"])
-def test_financial_recovery_without_price_becomes_an_exact_reviewed_defer(
+def test_financial_research_without_price_stays_private_and_old_judgment_reads_exactly(
     tmp_path, capsys, monkeypatch, prior_roster
 ):
     class SelectionClock(datetime):
@@ -213,28 +215,52 @@ def test_financial_recovery_without_price_becomes_an_exact_reviewed_defer(
             "model_perspectives": perspectives,
         },
     )
-    assert main(["proposal-digest", str(reviewed), decision, *flags], now=decision_prepared) == 0
-    decision_binding = json.loads(capsys.readouterr().out)
-    decision_review = _write(
-        tmp_path / "decision-review.json",
-        {
-            **decision_binding,
-            "reviewer_identity": "independent synthetic decision reviewer",
-            "reviewed_at": decision_reviewed.isoformat(),
-            "conclusion": "pass",
-            "notes": "株価を補わず保留する合成判断を別担当で確認。",
-        },
+    # The exact old signing contract no longer allows new admission without a close.
+    authored = USProposalDraft.model_validate_json(Path(decision).read_bytes()).model_dump(
+        mode="json"
     )
+    decision_binding = {
+        "proposal_id": authored["proposal_id"],
+        "draft_sha256": _wire_sha({"analysis": analysis, "decision": authored}),
+    }
+    review_wire = {
+        **decision_binding,
+        "reviewer_identity": "independent synthetic decision reviewer",
+        "reviewed_at": decision_reviewed.isoformat(),
+        "conclusion": "pass",
+        "notes": "株価を補わず保留する当時の合成判断を別担当で確認。",
+    }
+    decision_review = _write(tmp_path / "decision-review.json", review_wire)
     app = tmp_path / APPLICATION_DB_PATH
     initialize_database(app)
-    assert (
-        main(
+    before = app.read_bytes()
+    for command, clock in (
+        (["proposal-digest", str(reviewed), decision, *flags], decision_prepared),
+        (
             ["proposal-save", str(reviewed), decision, decision_review, "--db", str(app), *flags],
-            now=publish_at,
-        )
-        == 0
+            publish_at,
+        ),
+    ):
+        assert main(command, now=clock) == 2
+        output = capsys.readouterr()
+        assert (output.out, output.err) == ("", "FAIL US proposal price unverified\n")
+    assert app.read_bytes() == before
+    assert main(["proposal-show", "--db", str(app)]) == 1
+    assert capsys.readouterr().out == "null\n"
+
+    # Already-saved judgments use the historical read contract, not new admission.
+    historical = USProposal(
+        decision=authored, analysis=analysis, review=review_wire, published_at=publish_at
     )
-    assert json.loads(capsys.readouterr().out) == decision_binding
+    with closing(sqlite3.connect(app, autocommit=True)) as connection:
+        connection.execute(
+            "INSERT INTO us_equity_proposal VALUES (?,?,?)",
+            (
+                decision_binding["proposal_id"],
+                publish_at.astimezone(UTC).isoformat(timespec="microseconds"),
+                historical.model_dump_json(),
+            ),
+        )
     assert sha256(runs.read_bytes()).hexdigest() == original_runs
     runs.rename(runs.with_suffix(".sealed"))
 

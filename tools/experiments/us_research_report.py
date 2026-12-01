@@ -37,6 +37,7 @@ from baibai_engine.investment_judgment.us_proposal import (
     SipCloseProof,
     USProposalCurrentInputs,
     USProposalDraft,
+    USProposalPriceUnverified,
     USProposalReview,
     admit_new_us_report,
     draft_digest,
@@ -447,6 +448,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             print(
                 canonical_json({"proposal_id": decision.proposal_id, "draft_sha256": digest_value})
             )
+    except USProposalPriceUnverified:
+        print("FAIL US proposal price unverified", file=sys.stderr)
+        return 2
     except (OSError, ValueError, TypeError, ArithmeticError, RuntimeError, sqlite3.Error):
         print(f"FAIL {stage}", file=sys.stderr)
         return 2
