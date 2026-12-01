@@ -350,9 +350,16 @@ def test_previous_trading_roster_after_its_close_keeps_its_ids_under_fridays_pri
     assert result.price_close_at == _CLOSE
     assert result.listing_sha256 == digest
     assert set(result.by_instrument) == {row.instrument_id for row in listing.slice.rows}
-    for wrong_previous in (date(2026, 11, 24), date(2026, 11, 26), _SESSION):
-        with pytest.raises(ValueError, match="fixed preclose master"):
-            _bind(master=listing, previous_session=wrong_previous)
+    # The caller verifies the preceding date against its calendar. Here
+    # the receipt's actual day need not match the preferred roster day.
+    older = received - timedelta(days=2)
+    old_listing = _master(seen=older, received=older, session=older.date())
+    fallback = _bind(master=old_listing, previous_session=previous)
+    assert fallback.price_session == _SESSION
+    assert fallback.listing_sha256 == us_sec_listing_sha256(old_listing)
+    assert set(fallback.by_instrument) == set(result.by_instrument)
+    with pytest.raises(ValueError, match="fixed preclose master"):
+        _bind(master=listing, previous_session=_SESSION)
     late = _bind(
         master=listing,
         previous_session=previous,

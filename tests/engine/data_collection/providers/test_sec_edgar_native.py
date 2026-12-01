@@ -352,12 +352,54 @@ def test_first_open_session_after_weekend_keeps_exact_prior_shortened_session():
         )
         is None
     )
-    with pytest.raises(ValueError, match="verified close"):
+    # A real older pin keeps its own identity, not Friday's, when the calendar expects Friday.
+    assert (
         reread.preclose_identity(
             listing_session=PREVIOUS_DAY,
             previous_session=DAY,
             listing_sha256="a" * 64,
             price_close_at=_close(monday),
+        )
+        == wednesday
+    )
+    assert (
+        reread.preclose_identity(
+            listing_session=PREVIOUS_DAY,
+            previous_session=DAY,
+            listing_sha256="b" * 64,
+            price_close_at=_close(monday),
+        )
+        is None
+    )
+    # Same-day capture can be useful, but must already have existed by the actual close.
+    assert (
+        reread.preclose_identity(
+            listing_session=monday,
+            previous_session=DAY,
+            listing_sha256="c" * 64,
+            price_close_at=_close(monday),
+        )
+        == monday_proof
+    )
+    late = _proof(store, monday, "f", hour=21, minute=1)
+    late_state = SecIntakeCurrent().with_observed_identity(
+        late, as_of=datetime(2026, 11, 30, 21, 2, tzinfo=UTC)
+    )
+    assert (
+        late_state.preclose_identity(
+            listing_session=monday,
+            previous_session=DAY,
+            listing_sha256="f" * 64,
+            price_close_at=_close(monday),
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="verified close"):
+        reread.preclose_identity(
+            listing_session=monday,
+            previous_session=DAY,
+            listing_sha256="c" * 64,
+            price_close_at=_close(DAY),
         )
     tuesday = date(2026, 12, 1)
     following = reread.with_observed_identity(_proof(store, tuesday, "d"), as_of=_close(tuesday))

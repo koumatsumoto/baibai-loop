@@ -13,6 +13,10 @@ from typing import Annotated, Literal, Protocol, Self
 from compression import zstd
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    matches_alpaca_preclose_listing,
+    matches_alpaca_previous_listing,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
 )
@@ -60,13 +64,22 @@ class PreparedUSFinancialPin:
         listing = decode_current_listing_master(split.listing.encode()).get("US")
         if listing is None:
             raise ValueError("prepared SEC input needs the exact US split listing")
-        previous = None if listing.slice.session == split.session else split_previous_session(split)
-        target = USSecDailyTarget(listing, split.raw_closed_at, previous_session=previous)
-        if target.price_session != split.session or listing.slice.session not in (
-            split.session,
-            previous,
-        ):
+        previous = split_previous_session(split)
+        matches = (
+            matches_alpaca_preclose_listing(
+                listing, session=split.session, close_at=split.raw_closed_at
+            )
+            if previous is None
+            else matches_alpaca_previous_listing(
+                listing,
+                session=split.session,
+                previous_session=previous,
+                close_at=split.raw_closed_at,
+            )
+        )
+        if not matches:
             raise ValueError("prepared SEC input needs the exact US split listing")
+        target = USSecDailyTarget(listing, split.raw_closed_at, previous_session=previous)
         return cls(
             sha256,
             split.raw_sha256,

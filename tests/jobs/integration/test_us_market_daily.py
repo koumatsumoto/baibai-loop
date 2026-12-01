@@ -601,8 +601,8 @@ def test_weekend_has_no_master_update_and_reuses_last_closed_friday(run):
     assert read_current_listing_master(store)["US"].slice.session == _FRI
 
 
-@pytest.mark.parametrize("prior", [None, _FRI_ORIGIN, _SHORT_CLOSE, _TUE_ORIGIN])
-def test_missing_same_day_or_stale_master_is_not_used_as_the_preceding_roster(run, prior):
+@pytest.mark.parametrize("prior", [None, _SHORT_CLOSE])
+def test_missing_or_postclose_master_does_not_attest_the_price_scope(run, prior):
     result, report, calls, store = run(received_at=prior)
     assert result == 1
     assert calls == ["/v2/calendar", "/v2/assets"]
@@ -613,6 +613,38 @@ def test_missing_same_day_or_stale_master_is_not_used_as_the_preceding_roster(ru
         "expected_listing_session": _WED.isoformat(),
     }
     assert report["listing_master"]["status"] == "updated"
+    assert read_alpaca_sip_day(store, session=_FRI) is None
+
+
+@pytest.mark.parametrize(
+    ("receipt", "warning"), [(_TUE_ORIGIN, "older_master"), (_FRI_ORIGIN, "same_day_master")]
+)
+def test_verified_fallback_master_collects_prices_with_real_date_and_warning(
+    run, caplog, receipt, warning
+):
+    code, report, calls, store = run(received_at=receipt)
+    assert code == 0, report
+    prices = report["sip_prices"]
+    assert prices["status"] == "saved"
+    assert prices["listing_session"] == receipt.date().isoformat()
+    assert prices["listing_received_at"] == receipt.isoformat()
+    assert prices["expected_listing_session"] == _WED.isoformat()
+    assert prices["listing_warning"] == warning
+    assert prices["session"] == _FRI.isoformat()
+    assert "listing master" in caplog.text
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
+    assert read_alpaca_sip_day(store, session=_FRI) is not None
+
+
+def test_older_master_does_not_override_the_store_stop(run, monkeypatch):
+    def stop(*_args, **_kwargs):
+        raise R2OperationStopped("fixture store stop")
+
+    monkeypatch.setattr(us_market_daily, "read_us_split_retry_listing", stop)
+    code, report, calls, store = run(received_at=_TUE_ORIGIN)
+    assert code == 1
+    assert report["sip_prices"] == {"status": "failed", "reason": "R2OperationStopped"}
+    assert "/v2/stocks/bars" not in calls
     assert read_alpaca_sip_day(store, session=_FRI) is None
 
 

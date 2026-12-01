@@ -181,17 +181,39 @@ def test_prior_trading_session_survives_the_holiday_and_fixed_source_replay():
         )
         == admitted
     )
-    # Identical IDs are not evidence that an older census was the preceding trading day.
+    # A different receipt cannot be grafted onto existing vendor requests.
     older = _preclose_test_roster(observed_at - timedelta(days=1))
     assert admit_us_split_starter(replace(source, listing_bytes=older), raw_day=raw) is None
-    for bad_pin in (
-        older,
-        _preclose_test_roster(observed_at + timedelta(days=1)),
-        _preclose_test_roster(_CLOSE - timedelta(minutes=1)),
-    ):
-        denied, _, denied_requests = _acquire(bad_pin, raw, previous_session=prior)
+    for stamp in (_CLOSE, _CLOSE + timedelta(days=1)):
+        denied, _, denied_requests = _acquire(
+            _preclose_test_roster(stamp), raw, previous_session=prior
+        )
         assert denied is None
         assert not denied_requests
+
+
+@pytest.mark.parametrize("same_day", [False, True])
+def test_fallback_keeps_actual_roster_session_through_split_writer_and_replay(same_day):
+    previous = _DAYS[-2]
+    observed_at = _CLOSE - timedelta(minutes=1) if same_day else _CLOSE - timedelta(days=3)
+    pin = _preclose_test_roster(observed_at)
+    raw = _raw(pin, previous_session=previous)
+    source, _, _ = _acquire(pin, raw, previous_session=previous, failure="mixed_missing")
+    assert source is not None
+    wire = decode_wire(encode_source(source, raw=raw))
+    technical = replay_us_split_starter(
+        source_from_wire(wire),
+        raw_scope_sha256=wire.raw_scope_sha256,
+        raw_closed_at=wire.raw_closed_at,
+        raw_expected=wire.raw_expected,
+        raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+    )
+    assert technical is not None
+    assert technical.listing_received_at == observed_at
+    assert technical.listing_session == observed_at.date()
+    assert technical.previous_roster_session == (None if same_day else previous)
+    assert technical.price_session == _FRI
+    assert [target.listing_key for target in technical.candidate_targets()] == [("XNAS", "AAPL")]
 
 
 def test_split_retains_the_raw_session_when_a_later_market_closes_mid_acquisition():

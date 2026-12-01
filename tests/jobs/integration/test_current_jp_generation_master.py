@@ -160,7 +160,31 @@ def test_pinned_l2_keeps_exact_session_and_never_reuses_history(
     assert check == ModelGeneration.model_validate_json(saved.model_dump_json()).inputs["master"]
 
 
-@pytest.mark.parametrize("case", ["missing", "stale_session", "late_receipt", "descriptor_only"])
+def test_l2_publishes_latest_available_classification_with_the_real_master_date(
+    tmp_path, run_inputs, caplog
+):
+    path = tmp_path / "current.json"
+    receipt = _RECEIVED - timedelta(days=1)
+    _populate_listing(path, day=_PRIOR, received_at=receipt)
+    pinned = job.pin_current_jp_generation_master(path)
+
+    stream = generation.read_and_generate_models(**run_inputs, current_master=pinned)
+    assert stream.subjects == ("1001", "1002")
+    saved = materialize_generation(stream)
+    assert saved.inputs["master"] == pinned.input_identity()
+    assert saved.inputs["master"].descriptor["session"] == _PRIOR.isoformat()
+    assert saved.inputs["master"].descriptor["received_at"] == receipt.isoformat()
+    context = saved.result("market_context", "1001").payload
+    assert context["master"]["name"] == "合成機械A"
+    points = saved.result("market_context", "market").payload["market"]["points"]
+    assert points[-1]["observation_date"] == _DAY.isoformat()
+    assert points[-1]["breadth_sample_size"] == 0
+    assert [record.message for record in caplog.records if record.levelname == "WARNING"] == [
+        f"WARNING: older JP listing master used: master_session={_PRIOR} target_session={_DAY}"
+    ]
+
+
+@pytest.mark.parametrize("case", ["missing", "future_session", "late_receipt", "descriptor_only"])
 def test_new_l2_pin_fails_without_falling_back(tmp_path, run_inputs, case):
     path = tmp_path / "current.json"
 
@@ -168,8 +192,8 @@ def test_new_l2_pin_fails_without_falling_back(tmp_path, run_inputs, case):
         with pytest.raises(FileNotFoundError):
             job.pin_current_jp_generation_master(path)
         return
-    if case == "stale_session":
-        _populate_listing(path, day=_PRIOR)
+    if case == "future_session":
+        _populate_listing(path, day=_DAY + timedelta(days=1))
     elif case == "late_receipt":
         # Receipt is visible to the nominal clock but not to the sealed input.
         seal = run_inputs["market_snapshot"]

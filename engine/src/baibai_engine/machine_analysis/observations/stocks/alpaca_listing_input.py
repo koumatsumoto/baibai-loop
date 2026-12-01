@@ -116,14 +116,15 @@ def matches_alpaca_listing_receipt(current: CurrentListingMarket, *, session: da
 def matches_alpaca_previous_listing(
     current: CurrentListingMarket, *, session: date, previous_session: date, close_at: datetime
 ) -> bool:
-    """Match the roster to the preceding session established by the caller's calendar."""
+    """Allow an authentic roster known before close; prefer the preceding session upstream."""
     return (
         type(session) is date
         and type(previous_session) is date
         and previous_session < session
         and close_at.utcoffset() is not None
         and close_at.astimezone(_NY).date() == session
-        and matches_alpaca_listing_receipt(current, session=previous_session)
+        and current.slice.session <= session
+        and matches_alpaca_listing_receipt(current, session=current.slice.session)
         and current.received_at < close_at
     )
 

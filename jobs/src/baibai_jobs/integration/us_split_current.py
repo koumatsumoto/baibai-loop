@@ -18,6 +18,7 @@ from compression import zstd
 from baibai_engine.data_collection.providers.alpaca_calendar import USRegularSession
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    matches_alpaca_listing_receipt,
     matches_alpaca_preclose_listing,
     matches_alpaca_previous_listing,
 )
@@ -172,7 +173,11 @@ def read_us_split_retry_listing(
         return None
     body, _ = saved
     listing = _retry_listing(body)
-    if listing.slice.session != (previous_session or session.trading_date):
+    if not matches_alpaca_listing_receipt(listing, session=listing.slice.session):
+        raise ValueError("US split retry pin must preserve its actual source receipt")
+    if listing.received_at >= session.close_at or (
+        previous_session is None and listing.slice.session != session.trading_date
+    ):
         return None
     _require_retry_scope(listing, session, raw, cutoff=cutoff, previous_session=previous_session)
     return body, listing
@@ -368,11 +373,9 @@ def read_current_us_technical(
             if listing is not None:
                 if listing.slice.session > wire.session:
                     return None
-                previous_session = None
-                if listing.slice.session < wire.session:
-                    previous_session = split_previous_session(wire)
-                    if listing.slice.session != previous_session:
-                        return None
+                previous_session = split_previous_session(wire)
+                if previous_session is None and listing.slice.session != wire.session:
+                    return None
                 target = USSecDailyTarget(
                     listing, wire.raw_closed_at, previous_session=previous_session
                 )

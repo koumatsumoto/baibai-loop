@@ -41,6 +41,7 @@ from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_handoff import paced_sip_bar_reader
 from baibai_jobs.integration.us_daily_plan import (
     USTechnicalScope,
+    _verified_window,
     plan_current_alpaca_research_prices,
     plan_us_technical_scope,
     starter_history_first,
@@ -308,12 +309,16 @@ def _admit_starter(
         readings.append(replay)
     pin = source.listing_bytes
     listing = decode_current_listing_master(pin).get("US")
-    # The wire retains both actual dates. An earlier listing is not trusted as
-    # the previous session until checked against the retained provider calendar.
+    # Recover the calendar's P independently of the fixed roster's actual receipt date.
+    window = _verified_window(
+        readings, cutoff=source.cutoff_at, expected_price_session=source.session
+    )
+    if window is None or (window[0].as_of, window[1][-1]) != (source.session, raw_closed_at):
+        return None
     previous_session = (
-        listing.slice.session
-        if listing is not None and listing.slice.session < source.session
-        else None
+        None
+        if listing is not None and listing.slice.session == source.session
+        else window[0].trading_dates[-2]
     )
     scope = _bound_scope(
         listing,

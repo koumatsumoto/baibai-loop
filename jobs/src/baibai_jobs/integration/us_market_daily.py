@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 from collections.abc import Callable
 from contextlib import closing
@@ -93,6 +94,7 @@ from baibai_jobs.integration.us_split_current import (
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.schedule import us_market_run_origin
 
+_LOG = logging.getLogger(__name__)
 _NY = ZoneInfo("America/New_York")
 _SEC_BUDGET = timedelta(minutes=15)
 _SEC_IDENTITY_BUDGET = timedelta(minutes=8)
@@ -164,6 +166,17 @@ def _save_previous_prices(
         "listing_session": current.slice.session.isoformat(),
         "listing_received_at": current.received_at.isoformat(),
     }
+    if current.slice.session != previous_session:
+        basis["expected_listing_session"] = previous_session.isoformat()
+        basis["listing_warning"] = (
+            "older_master" if current.slice.session < previous_session else "same_day_master"
+        )
+        _LOG.warning(
+            "US listing master %s used for price session %s (preferred %s)",
+            current.slice.session,
+            day,
+            previous_session,
+        )
     if saved is not None and not saved.day.unverified:
         plan = plan_current_alpaca_research_prices(
             current,
@@ -579,41 +592,78 @@ def run_us_market_daily(
         nonlocal retry_pin_status, price_listing, rolling_price_listing
         if closed_session is None or previous_session is None:
             return None
-        if previous is not None and matches_alpaca_previous_listing(
-            previous,
-            session=closed_session.trading_date,
-            previous_session=previous_session,
-            close_at=closed_session.close_at,
-        ):
-            price_listing = encode_current_listing_master({"US": previous}), previous
+        eligible: list[tuple[_ListingPin, bool]] = []
+
+        def consider(candidate: _ListingPin, *, rolling: bool) -> None:
+            listing = candidate[1]
+            if matches_alpaca_previous_listing(
+                listing,
+                session=closed_session.trading_date,
+                previous_session=previous_session,
+                close_at=closed_session.close_at,
+            ):
+                eligible.append((candidate, rolling))
+
+        if previous is not None:
+            consider((encode_current_listing_master({"US": previous}), previous), rolling=False)
+        if eligible and eligible[0][0][1].slice.session == previous_session and saved is None:
+            price_listing, rolling_price_listing = eligible[0]
             return price_listing
         retained = read_previous_us_listing(store)
-        if retained is not None and matches_alpaca_previous_listing(
-            retained[1],
-            session=closed_session.trading_date,
-            previous_session=previous_session,
-            close_at=closed_session.close_at,
-        ):
-            price_listing = retained
-            rolling_price_listing = True
-            return price_listing
-        if clock() >= retry_deadline:
-            return None
-        try:
-            retry = read_us_split_retry_listing(
-                store,
-                session=closed_session,
-                raw=saved,
-                cutoff=clock(),
+        if retained is not None:
+            consider(retained, rolling=True)
+        eligible.sort(
+            key=lambda item: (
+                item[0][1].slice.session == previous_session,
+                item[0][1].received_at,
+            ),
+            reverse=True,
+        )
+        if eligible and eligible[0][0][1].slice.session == previous_session:
+            price_listing, rolling_price_listing = eligible[0]
+            if saved is None:
+                return price_listing
+            plan = plan_current_alpaca_research_prices(
+                price_listing[1],
+                today_open=False,
+                price_session=closed_session.trading_date,
+                price_close_at=closed_session.close_at,
+                cutoff=session_cutoff,
+                adjustment="raw",
+                closed_session_pin=True,
                 previous_session=previous_session,
             )
-            if retry is not None and clock() < retry_deadline:
-                price_listing = retry
-                retry_pin_status = "reused"
-                return price_listing
-        except (Exception, R2OperationStopped) as error:
-            retry_pin_status = "unavailable:" + type(error).__name__
-        return None
+            if plan is not None:
+                try:
+                    require_native_sip_scope(saved.day, plan, closed_at=closed_session.close_at)
+                except ValueError:
+                    pass
+                else:
+                    return price_listing
+        if clock() < retry_deadline:
+            try:
+                retry = read_us_split_retry_listing(
+                    store,
+                    session=closed_session,
+                    raw=saved,
+                    cutoff=clock(),
+                    previous_session=previous_session,
+                )
+                if retry is not None and clock() < retry_deadline:
+                    price_listing = retry
+                    retry_pin_status = "reused"
+                    return price_listing
+            except R2OperationStopped:
+                retry_pin_status = "unavailable:R2OperationStopped"
+                raise
+            except Exception as error:
+                retry_pin_status = "unavailable:" + type(error).__name__
+                if isinstance(error, ValueError):
+                    return price_listing
+        if price_listing is None and eligible:
+            # A saved RAW's native scope is validated before any provider request.
+            price_listing, rolling_price_listing = eligible[0]
+        return price_listing
 
     def acquire_prices() -> L1PriceStage[_PriorPriceReceipt]:
         try:
@@ -717,12 +767,12 @@ def run_us_market_daily(
         assert today_session is not None
         if pending_listing_not_retained:
             assert closed_session is not None
-            assert previous_session is not None
+            assert price_listing is not None
             return {
                 "status": "retry_listing_not_retained",
                 "session": today_session.trading_date.isoformat(),
                 "pending_price_session": closed_session.trading_date.isoformat(),
-                "listing_session": previous_session.isoformat(),
+                "listing_session": price_listing[1].slice.session.isoformat(),
             }
         try:
             return _refresh_current_master(store, assets_receipt, today_session)
