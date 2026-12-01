@@ -71,16 +71,19 @@ def test_retries_restore_roster_without_relabelling_raw_day(offset_days):
     )
     legacy = read_us_split_retry_listing(store, **args)
     assert legacy == ((pinned, listing) if offset_days == 0 else None)
-    with pytest.raises(ValueError, match="scope"):
-        read_us_split_retry_listing(
-            store,
-            **{
-                **args,
-                "raw": raw.model_copy(
-                    update={"day": raw.day.model_copy(update={"scope_sha256": "0" * 64})}
-                ),
-            },
-            previous_session=prior,
+    rejected = raw.model_copy(update={"day": raw.day.model_copy(update={"scope_sha256": "0" * 64})})
+    if listing.slice.session == prior:
+        with pytest.raises(ValueError, match="scope"):
+            read_us_split_retry_listing(
+                store, session=session, raw=rejected, cutoff=_CUTOFF, previous_session=prior
+            )
+    else:
+        # A fallback cannot attest this RAW, but it must not hide a different valid pin.
+        assert (
+            read_us_split_retry_listing(
+                store, session=session, raw=rejected, cutoff=_CUTOFF, previous_session=prior
+            )
+            is None
         )
 
 
