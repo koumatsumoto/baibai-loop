@@ -88,7 +88,7 @@ def _check_close(
     if price_close_at.utcoffset() is not None:
         priced = price_close_at.astimezone(_NY).date()
         if (previous_session is None and session == priced) or (
-            previous_session is not None and session == previous_session < priced
+            previous_session is not None and previous_session < priced and session <= priced
         ):
             return
     raise ValueError("SEC identity needs the correct roster for the verified close")
@@ -174,7 +174,7 @@ class SecIntakeCurrent(_Record):
         price_close_at: datetime,
         previous_session: date | None = None,
     ) -> SecPrecloseIdentity | None:
-        """Use the exact P identity by D's close; never use the latest directory as a proxy."""
+        """Use the exact selected roster's identity by D's close, never the latest as a proxy."""
         _check_close(listing_session, price_close_at, previous_session=previous_session)
         return self.observed_identity(
             listing_session=listing_session, listing_sha256=listing_sha256, as_of=price_close_at

@@ -91,11 +91,12 @@ class USTechnicalInput:
 
     def require_publication_scope(self) -> None:
         """Keep the admitted roster and the completed SIP session as distinct dates."""
-        expected = self.previous_roster_session or self.price_session
+        previous = self.previous_roster_session
         if (
             self.listing_source != ALPACA_ASSETS_SOURCE
-            or self.listing_session != expected
-            or (self.previous_roster_session is not None and expected >= self.price_session)
+            or self.listing_session > self.price_session
+            or (previous is None and self.listing_session != self.price_session)
+            or (previous is not None and previous >= self.price_session)
             or self.listing_received_at.utcoffset() is None
             or self.listing_received_at.astimezone(_NY).date() != self.listing_session
             or self.listing_received_at >= self.closed_at

@@ -42,9 +42,10 @@ from baibai_jobs.integration.us_split_wire import (
 pytest_plugins = ("tests.jobs.integration.test_us_split_starter",)
 
 
-def test_retries_restore_previous_session_roster_without_relabelling_raw_day():
+@pytest.mark.parametrize("offset_days", [2, 3, 0])
+def test_retries_restore_roster_without_relabelling_raw_day(offset_days):
     prior = _DAYS[-2]
-    observed_at = _CLOSE - timedelta(days=(_FRI - prior).days)
+    observed_at = _CLOSE - timedelta(days=offset_days, minutes=1)
     pinned = _preclose_test_roster(observed_at)
     listing = decode_current_listing_master(pinned)["US"]
     raw = _raw(pinned, previous_session=prior)
@@ -68,17 +69,21 @@ def test_retries_restore_previous_session_roster_without_relabelling_raw_day():
         pinned,
         listing,
     )
-    assert read_us_split_retry_listing(store, **args) is None
-    with pytest.raises(ValueError, match="scope"):
-        read_us_split_retry_listing(
-            store,
-            **{
-                **args,
-                "raw": raw.model_copy(
-                    update={"day": raw.day.model_copy(update={"scope_sha256": "0" * 64})}
-                ),
-            },
-            previous_session=prior,
+    legacy = read_us_split_retry_listing(store, **args)
+    assert legacy == ((pinned, listing) if offset_days == 0 else None)
+    rejected = raw.model_copy(update={"day": raw.day.model_copy(update={"scope_sha256": "0" * 64})})
+    if listing.slice.session == prior:
+        with pytest.raises(ValueError, match="scope"):
+            read_us_split_retry_listing(
+                store, session=session, raw=rejected, cutoff=_CUTOFF, previous_session=prior
+            )
+    else:
+        # A fallback cannot attest this RAW, but it must not hide a different valid pin.
+        assert (
+            read_us_split_retry_listing(
+                store, session=session, raw=rejected, cutoff=_CUTOFF, previous_session=prior
+            )
+            is None
         )
 
 
@@ -100,12 +105,12 @@ def test_identical_previous_roster_and_native_raw_skip_split_reacquisition():
         split_acquisition_status(store, session=_FRI, raw_sha256="1" * 64, listing_bytes=pin).status
         == "acquire"
     )
-    older = _preclose_test_roster(observed_at - timedelta(days=1))
+    late = _preclose_test_roster(_CLOSE + timedelta(minutes=1))
     mismatched = decode_wire(encode_source(source, raw=raw)).model_copy(
-        update={"listing": older.decode()}
+        update={"listing": late.decode()}
     )
     store.store_object(SPLIT_CURRENT_KEY, zstd.compress(mismatched.model_dump_json().encode()))
-    assert split_acquisition_status(store, **args, listing_bytes=older).status == "acquire"
+    assert split_acquisition_status(store, **args, listing_bytes=late).status == "acquire"
 
 
 def test_one_checked_read_matches_real_acquisition_and_never_reloads_raw(capture):

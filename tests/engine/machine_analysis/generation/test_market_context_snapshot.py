@@ -698,9 +698,17 @@ def test_sector_can_keep_independent_metrics_without_one_short_return(tmp_path):
 
 @pytest.mark.parametrize(
     "basis",
-    ["omitted", "missing", "malformed", "invalid_row", "future_receipt", "wrong_session"],
+    [
+        "omitted",
+        "missing",
+        "malformed",
+        "invalid_row",
+        "future_receipt",
+        "future_session",
+        "older_session",
+    ],
 )
-def test_public_current_snapshot_keeps_prices_without_unconfirmed_taxonomy(tmp_path, capsys, basis):
+def test_public_current_snapshot_keeps_prices_and_reports_older_taxonomy(tmp_path, capsys, basis):
     market = tmp_path / "market.sqlite"
     listing = tmp_path / "private-artifact.json"
     _insert_bars(market, "1321", [100.0] * 65 + [150.0], end=_ASOF)
@@ -713,7 +721,9 @@ def test_public_current_snapshot_keeps_prices_without_unconfirmed_taxonomy(tmp_p
         _current_listing(listing, code="1234 ")
     elif basis == "future_receipt":
         _current_listing(listing, received_at=now + timedelta(microseconds=1))
-    elif basis == "wrong_session":
+    elif basis == "future_session":
+        _current_listing(listing, session=_ASOF + timedelta(days=1))
+    elif basis == "older_session":
         _current_listing(listing, session=_ASOF - timedelta(days=1))
 
     with patch("baibai_engine.cli.market_snapshot.datetime") as clock:
@@ -738,7 +748,9 @@ def test_public_current_snapshot_keeps_prices_without_unconfirmed_taxonomy(tmp_p
         )
     result = capsys.readouterr()
     payload = json.loads(result.out)
-    assert payload["master_snapshot_date"] is None
+    assert payload["master_snapshot_date"] == (
+        (_ASOF - timedelta(days=1)).isoformat() if basis == "older_session" else None
+    )
     assert payload["sectors"] == []
     assert [point["breadth_sample_size"] for point in payload["points"]] == [0, 0]
     assert all(point["breadth_pct_above_ma20"] is None for point in payload["points"])
