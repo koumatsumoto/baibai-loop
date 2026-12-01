@@ -885,7 +885,7 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
         and report.daily_close is None
         and draft.action != "defer"
     ):
-        raise ValueError("this action requires a verified raw SIP daily close for its listing venue")
+        raise ValueError("this venue's raw SIP daily close is required")
     if draft.comparison_required and report.comparison is None:
         raise ValueError(f"{draft.action} requires a comparison with observed price evidence")
     if (
