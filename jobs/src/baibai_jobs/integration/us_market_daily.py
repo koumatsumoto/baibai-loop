@@ -640,8 +640,9 @@ def run_us_market_daily(
             return True
 
         if eligible and eligible[0][0][1].slice.session == previous_session:
-            price_listing, rolling_price_listing = eligible[0]
-            if saved is None or matches_saved(price_listing, saved):
+            preferred, rolling = eligible[0]
+            if saved is None or matches_saved(preferred, saved):
+                price_listing, rolling_price_listing = preferred, rolling
                 return price_listing
         if clock() < retry_deadline:
             try:
@@ -671,6 +672,8 @@ def run_us_market_daily(
             except Exception as error:
                 retry_pin_status = "unavailable:" + type(error).__name__
                 if isinstance(error, ValueError):
+                    if eligible and eligible[0][0][1].slice.session == previous_session:
+                        price_listing, rolling_price_listing = eligible[0]
                     return price_listing
         if saved is not None:
             for candidate, rolling in eligible:
