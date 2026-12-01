@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+
 from baibai_jobs.integration.us_sip_request_window import (
     SIP_DAILY_DELAY,
     SIPDailyRequestPending,
