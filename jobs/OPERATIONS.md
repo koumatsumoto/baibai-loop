@@ -710,7 +710,7 @@ uv run python -m tools.diagnostics.check_served_proposal \
   --db "$APP_COPY" --latest-json "$AUTH_LATEST_JSON" --history-json "$AUTH_HISTORY_JSON"
 ```
 
-診断は訂正を反映した正式latestの本文、履歴の形式・発行索引・生成時刻、Caseの対象/結果/Selectionを照合する。正式latest以外は、選択した過去レポートの本文や後日の人間報告がAppと一致するかまでは確認しない。`--proposal-id`で正式latestのIDを指定できる。`--require-completed`はCase完了参照まで同じ提案であることを求める場合だけ使う（後日の訂正で異なり得る）。終了0は配備・実画面・新規提案発行や売買の証明ではない。
+診断は訂正を反映した正式latestの本文、履歴の形式・発行索引・生成時刻、Caseの対象/結果/Selectionを照合する。`--proposal-id`は正式latestのIDを照合する。履歴から一件を選んで本文・訂正・人間報告まで固定Appと比較する場合は、代わりに `--history-proposal-id "$PROPOSAL_ID"` を使う。正式latest自体の本文照合は省かない。`--require-completed`は対象の提案がCaseの完了参照になっている場合だけ成功する（後日の訂正で異なり得る）。終了0は配備・実画面・新規提案発行や売買の証明ではない。
 
 米国株は認証済み本番の `/api/us-proposal/latest` を私有ファイルに取得し、同様に同じApp取得版と表示objectの版を固定して照合する。
 

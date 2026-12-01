@@ -54,6 +54,37 @@ def fixed(tmp_path):
     return case, published, _capture(case.app, tmp_path)
 
 
+@pytest.fixture
+def two_publications(tmp_path):
+    case = backend_case(tmp_path)
+    first = TradeProposalService(
+        case.app,
+        listing_reader=case.listing_reader,
+        sqlite_path=case.market,
+        clock=lambda: PUBLISHED,
+    ).publish(reviewed_proposal(case))
+    second = TradeProposalService(
+        case.app,
+        listing_reader=case.listing_reader,
+        sqlite_path=case.market,
+        clock=lambda: PUBLISHED + timedelta(minutes=1),
+    ).publish(
+        reviewed_proposal(
+            case,
+            action="no_action",
+            proposal_id="investment-proposal-00000000-0000-4000-8000-000000000004",
+        )
+    )
+    case.operations.complete(
+        case.operation.operation_id,
+        proposal_id=first.proposal_id,
+        result="合成の調査結果",
+        next="別途依頼",
+        completed_at=second.published_at,
+    )
+    return case, first, second, _capture(case.app, tmp_path)
+
+
 def _args(db, latest, history):
     return ["--db", str(db), "--latest-json", str(latest), "--history-json", str(history)]
 
@@ -76,6 +107,59 @@ def test_one_publication_projected_from_fixed_db_and_completed_case(fixed, capsy
     assert captured.err == ""
     assert captured.out.splitlines() == ["PASS " + stage for stage in [*STAGES, "completed_case"]]
     assert before == [file.read_bytes() for file in (case.app, *paths)]
+
+
+def test_history_id_checks_exact_older_body_and_case_without_changing_latest(
+    two_publications, capsys
+):
+    case, first, second, paths = two_publications
+    args = _args(case.app, *paths)
+    history_args = [*args, "--history-proposal-id", first.proposal_id, "--require-completed"]
+    snapshot = [file.read_bytes() for file in (case.app, *paths)]
+    history = json.loads(snapshot[2])
+    older = history["proposals"][1]
+    assert older["proposal_id"] == first.proposal_id
+
+    # A valid-looking but changed older order limit leaves latest and the history index unchanged.
+    older["items"][0]["terms"]["limit_price_yen"] = "999"
+    paths[1].write_text(json.dumps(history), encoding="utf-8")
+    assert main([*args, "--proposal-id", second.proposal_id]) == 0
+    assert capsys.readouterr().out.splitlines() == ["PASS " + stage for stage in STAGES]
+    assert main(history_args) == 1
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert captured.out.splitlines()[-1] == "FAIL selected_history"
+    assert "999" not in captured.out
+
+    paths[1].write_bytes(snapshot[2])
+    assert main(history_args) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        *["PASS " + stage for stage in STAGES[:-1]],
+        "PASS selected_history",
+        "PASS fixed_case",
+        "PASS completed_case",
+    ]
+    assert [file.read_bytes() for file in (case.app, *paths)] == snapshot
+    assert main([*args, "--proposal-id", first.proposal_id]) == 1
+    assert capsys.readouterr().out == "FAIL app_publication\n"
+    assert main([*args, "--history-proposal-id", second.proposal_id, "--require-completed"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "FAIL completed_case"
+
+
+def test_history_id_does_not_accept_a_matching_older_row_as_formal_latest(two_publications, capsys):
+    case, first, _, paths = two_publications
+    args = _args(case.app, *paths)
+    assert main([*args, "--history-proposal-id", "private-missing-history-id"]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert captured.out.splitlines()[-1] == "FAIL selected_history"
+    assert "private-missing-history-id" not in captured.out
+
+    latest, history = (json.loads(path.read_bytes()) for path in paths)
+    latest["proposal"] = history["proposals"][1]
+    paths[0].write_text(json.dumps(latest), encoding="utf-8")
+    assert main([*args, "--history-proposal-id", first.proposal_id]) == 1
+    assert capsys.readouterr().out.splitlines() == ["PASS app_publication", "FAIL captured_latest"]
 
 
 @pytest.mark.parametrize(
@@ -322,9 +406,24 @@ def test_identity_alone_does_not_make_an_unrelated_history_row_readable(
     ]
 
 
-def test_usage_error_does_not_echo_private_argument_values(capsys):
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--history-json", "three", "private-value"],
+        [
+            "--history-json",
+            "three",
+            "--proposal-id",
+            "private-latest",
+            "--history-proposal-id",
+            "private-historical",
+        ],
+        ["--market", "US", "--history-proposal-id", "private-historical"],
+    ],
+)
+def test_usage_error_does_not_echo_private_argument_values(capsys, flags):
     with pytest.raises(SystemExit) as error:
-        main(["--db", "one", "--latest-json", "two", "--history-json", "three", "private-value"])
+        main(["--db", "one", "--latest-json", "two", *flags])
     assert error.value.code == 2
     captured = capsys.readouterr()
     assert captured.err == "FAIL arguments\n"
