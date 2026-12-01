@@ -1,4 +1,4 @@
-"""Capture one private, date-settled Research proof; do not write decision state."""
+"""Capture one private, post-close Research proof; do not write decision state."""
 
 from __future__ import annotations
 
@@ -158,10 +158,8 @@ def _capture(
     if session is None:
         raise ValueError("the requested session is not in the verified calendar")
     checked = clock()
-    if sip_daily_request_end(day, close_at=session.close_at, checked_at=checked) is not None:
-        # The current Research reader accepts this existing date-only proof format.
-        raise SIPDailyRequestPending("wait until the whole New York date is outside the SIP delay")
     close = session.close_at
+    end_at = sip_daily_request_end(day, close_at=close, checked_at=checked)
 
     def admit(at: datetime) -> USResearchListingBasis:
         return require_us_research_listing(
@@ -188,7 +186,7 @@ def _capture(
         pages[url] = wire
         return wire.response
 
-    query = DailyBarsQuery((request.ticker,), day, day, "-", "raw", feed="sip")
+    query = DailyBarsQuery((request.ticker,), day, day, "-", "raw", feed="sip", end_at=end_at)
     capture = capture_daily_bars(
         query, request_id=_run_stage(run_id, attempt), transport=read, max_pages=1
     )

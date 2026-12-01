@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import ByteStream, MockTransport, Response
@@ -29,12 +30,16 @@ from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURREN
 
 _DAY = date(2026, 11, 30)
 _NOW = datetime(2026, 12, 1, 5, 16, tzinfo=UTC)
+_CLOSE = datetime(2026, 11, 30, 21, tzinfo=UTC)
 _KEY = job.proof_key("123456789", "1")
 _PRIVATE_BYTES = "test-only-cookie"
 _CALENDAR = (
     b'[ {"date":"2026-11-27","open":"09:30","close":"13:00"},\r\n'
     b'  {"date":"2026-11-30","open":"09:30","close":"16:00"},\r\n'
     b'  {"date":"2026-12-01","open":"09:30","close":"16:00"} ]'
+)
+_CALENDAR_AT_CLOSE = _CALENDAR.replace(
+    b',\r\n  {"date":"2026-12-01","open":"09:30","close":"16:00"}', b""
 )
 _PRICE = (
     b'{ "bars": {"TEST":[{"t":"2026-11-30T05:00:00Z","o":12.50,"h":13,'
@@ -163,9 +168,25 @@ def fixture(monkeypatch, tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    ("observed_at", "wire_end"),
+    [
+        pytest.param(_NOW, None, id="whole-New-York-date-ready"),
+        pytest.param(_CLOSE + timedelta(minutes=16), _CLOSE, id="first-available-after-close"),
+        pytest.param(
+            _NOW - timedelta(seconds=1),
+            datetime(2026, 12, 1, 4, 59, 59, tzinfo=UTC),
+            id="NY-date-end-before-whole-day-ready",
+        ),
+    ],
+)
 def test_private_capture_preserves_exact_source_and_reads_through_the_research_contract(
-    fixture, tmp_path, capsys
+    fixture, tmp_path, capsys, monkeypatch, observed_at, wire_end
 ):
+    monkeypatch.setattr(job, "_now", lambda: observed_at)
+    ny_day = observed_at.astimezone(ZoneInfo("America/New_York")).date()
+    calendar_body = _CALENDAR_AT_CLOSE if ny_day == _DAY else _CALENDAR
+    fixture.transport(calendar=calendar_body)
     assert job.main() == 0
     assert capsys.readouterr() == ("", "")
     assert fixture.store.get_keys == [
@@ -180,11 +201,12 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
     assert len(fixture.requests) == 2
     assert parse_qs(urlsplit(fixture.requests[0]).query) == {
         "start": ["2026-11-23"],
-        "end": ["2026-12-01"],
+        "end": [ny_day.isoformat()],
         "date_type": ["TRADING"],
     }
     assert (
-        fixture.requests[1] == DailyBarsQuery(("TEST",), _DAY, _DAY, "-", "raw", feed="sip").url()
+        fixture.requests[1]
+        == DailyBarsQuery(("TEST",), _DAY, _DAY, "-", "raw", feed="sip", end_at=wire_end).url()
     )
     payload = fixture.store.values[_KEY].body
     proof = json.loads(payload)
@@ -200,18 +222,53 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
     for name, member in proof["members"].items():
         (tmp_path / name).write_bytes(member.encode())
     assert (tmp_path / "page-01.json").read_bytes() == _PRICE
-    assert json.loads((tmp_path / "calendar.json").read_bytes())["body"].encode() == _CALENDAR
+    assert json.loads((tmp_path / "calendar.json").read_bytes())["body"].encode() == calendar_body
     verified_calendar = _calendar_proof(tmp_path / "calendar.json")
     session = verified_calendar.session(_DAY)
     assert session is not None
-    assert session.close_at.astimezone(UTC) == datetime(2026, 11, 30, 21, tzinfo=UTC)
-    draft = SimpleNamespace(expected_session_et=_DAY, cutoff_at=_NOW)
-    capture, _ = _daily_close_proof(draft, tmp_path / "capture.json")
+    assert session.close_at.astimezone(UTC) == _CLOSE
+    manifest = tmp_path / "capture.json"
+    spec = json.loads(manifest.read_bytes())
+    assert spec["start"] == spec["end"] == _DAY.isoformat()
+    assert ("end_at" in spec) == (wire_end is not None)
+    if wire_end is not None:
+        assert spec["end_at"] == wire_end.isoformat()
+    draft = SimpleNamespace(
+        expected_session_et=_DAY, session_close_at=session.close_at, cutoff_at=observed_at
+    )
+    capture, _ = _daily_close_proof(draft, manifest)
+    assert capture.query.end_at == wire_end
     observed = sip_daily_close_fields(
-        capture, ticker="TEST", session_et=_DAY, session_close_at=session.close_at, cutoff_at=_NOW
+        capture,
+        ticker="TEST",
+        session_et=_DAY,
+        session_close_at=session.close_at,
+        cutoff_at=observed_at,
     )
     assert observed["price_usd"] == "12.7890"
     assert observed["native_response_sha256"] == sha256(_PRICE).hexdigest()
+
+    if wire_end is not None:
+        # Offset spelling may change; the original canonical request and source do not.
+        spec["end_at"] = wire_end.astimezone(ZoneInfo("America/New_York")).isoformat()
+        manifest.write_bytes(canonical_json(spec).encode())
+        assert _daily_close_proof(draft, manifest)[0] == capture
+
+        draft.cutoff_at = observed_at - timedelta(microseconds=1)
+        with pytest.raises(ValueError, match="not a complete raw SIP capture"):
+            _daily_close_proof(draft, manifest)
+        draft.cutoff_at = observed_at
+
+        spec["end_at"] = wire_end.replace(tzinfo=None).isoformat()
+        manifest.write_bytes(canonical_json(spec).encode())
+        with pytest.raises(ValueError, match="exact transfer time"):
+            _daily_close_proof(draft, manifest)
+
+        spec["end_at"] = wire_end.isoformat()
+        spec["pages"][0]["received_at"] = (observed_at - timedelta(seconds=1)).isoformat()
+        manifest.write_bytes(canonical_json(spec).encode())
+        with pytest.raises(ValueError, match="fixed session and receipt window"):
+            _daily_close_proof(draft, manifest)
 
 
 @pytest.mark.parametrize(
@@ -264,7 +321,8 @@ def test_no_private_write_without_one_valid_current_source_observation(
     elif fault == "new_later_session":
         fixture.stage_request(expected_date="2026-11-27")
     elif fault == "not_settled":
-        monkeypatch.setattr(job, "_now", lambda: datetime(2026, 12, 1, 5, 15, tzinfo=UTC))
+        monkeypatch.setattr(job, "_now", lambda: _CLOSE + timedelta(minutes=15, seconds=59))
+        fixture.transport(calendar=_CALENDAR_AT_CLOSE)
     elif fault == "crosses_next_close":
         clocks = iter(
             [

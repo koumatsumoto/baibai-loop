@@ -224,6 +224,7 @@ def write_bars_proof(
             "request_id": capture.request_id,
             "start": capture.query.start.isoformat(),
             "end": capture.query.end.isoformat(),
+            **({"end_at": capture.query.end_at.isoformat()} if capture.query.end_at else {}),
             "symbols": list(capture.query.symbols),
             "pages": manifest,
         }
