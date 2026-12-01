@@ -636,6 +636,24 @@ def test_verified_fallback_master_collects_prices_with_real_date_and_warning(
     assert read_alpaca_sip_day(store, session=_FRI) is not None
 
 
+def test_unbound_old_retry_does_not_displace_newer_eligible_master(run):
+    from baibai_jobs.integration.us_split_current import SPLIT_RETRY_LISTING_KEY
+
+    def seed_retry(store):
+        listing = prepare_alpaca_research_inventory(
+            AlpacaAssetsReceipt(_TUE_ORIGIN, json.dumps([_asset(9, "OLD")]).encode())
+        ).current
+        store.store_object(SPLIT_RETRY_LISTING_KEY, encode_current_listing_master({"US": listing}))
+
+    code, report, calls, _ = run(received_at=_FRI_ORIGIN, seed_sec=seed_retry)
+    assert code == 0, report
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["sip_prices"]["listing_session"] == _FRI.isoformat()
+    assert report["sip_prices"]["listing_warning"] == "same_day_master"
+    assert "split_retry_pin" not in report
+    assert "/v2/stocks/bars" in calls
+
+
 def test_older_master_does_not_override_the_store_stop(run, monkeypatch):
     def stop(*_args, **_kwargs):
         raise R2OperationStopped("fixture store stop")

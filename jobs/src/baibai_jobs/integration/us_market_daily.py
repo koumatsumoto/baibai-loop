@@ -649,7 +649,16 @@ def run_us_market_daily(
                     cutoff=clock(),
                     previous_session=previous_session,
                 )
-                if retry is not None and clock() < retry_deadline:
+                if (
+                    retry is not None
+                    and clock() < retry_deadline
+                    and (
+                        saved is not None
+                        or retry[1].slice.session == previous_session
+                        or not eligible
+                        or retry[1].received_at >= eligible[0][0][1].received_at
+                    )
+                ):
                     price_listing = retry
                     retry_pin_status = "reused"
                     return price_listing
