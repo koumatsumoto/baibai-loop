@@ -110,11 +110,13 @@ def _machine(pointer: LakeReleasePointer | None) -> MachineMembers:
 
 
 def _require_members(
-    store: ObjectStore, members: MachineMembers, roles: tuple[MachineRole, ...]
+    head: Callable[[str], RemoteObject | None],
+    members: MachineMembers,
+    roles: tuple[MachineRole, ...],
 ) -> None:
     for role in roles:
         item = members.member(role)
-        remote = store.head(item.key)
+        remote = head(item.key)
         if remote is None or remote.etag != item.etag or remote.size != item.size:
             raise MachineMemberUnavailable(f"{role} member does not match the machine head")
 
@@ -126,12 +128,12 @@ def read_machine_current(
     captured = read_pointer_snapshot(store)
     members = _machine(captured.pointer)
     try:
-        _require_members(store, members, roles)
+        _require_members(store.head, members, roles)
     except MachineMemberUnavailable:
         replacement = read_pointer_snapshot(store)
         if replacement.precondition == captured.precondition:
             raise
-        _require_members(store, _machine(replacement.pointer), roles)
+        _require_members(store.head, _machine(replacement.pointer), roles)
         return replacement
     return captured
 
@@ -335,6 +337,21 @@ def _require_staged_lake(store: ObjectStore, candidate: LakeReleasePointer) -> N
         raise LakePublishError("candidate lake manifest is not staged or has changed")
 
 
+def _head_staged_member(store: ObjectStore, key: str) -> RemoteObject | None:
+    if not isinstance(store, Boto3R2Store):
+        return store.head(key)
+    try:
+        return store.head(key, single_attempt=True)
+    except R2Error as error:
+        if not error.transport_uncertain:
+            raise
+        logging.getLogger(__name__).warning(
+            "machine staged member: retrying HEAD after %s",
+            type(error.__cause__).__name__,
+        )
+        return store.head(key, single_attempt=True)
+
+
 def activate_machine(
     store: ObjectStore,
     staged: StagedMachine,
@@ -355,7 +372,7 @@ def activate_machine(
         )
     _require_publication_release(base.pointer, candidate)
     _require_staged_lake(store, candidate)
-    _require_members(store, members, _ROLES)
+    _require_members(partial(_head_staged_member, store), members, _ROLES)
 
     payload = canonical_lake_model_bytes(candidate)
     etag = base.precondition.etag

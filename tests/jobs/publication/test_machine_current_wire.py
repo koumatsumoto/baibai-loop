@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from botocore.awsrequest import AWSResponse
-from botocore.exceptions import ReadTimeoutError
+from botocore.exceptions import IncompleteReadError, ReadTimeoutError
 from botocore.httpsession import URLLib3Session
 from tests.helpers.lake_release import lake as lake
 from tests.jobs.publication.test_machine_current import HEAD, _candidate
@@ -21,6 +21,7 @@ from baibai_engine.storage.objects.r2 import (
 )
 from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
 from baibai_jobs.publication import machine_current as machine
+from baibai_jobs.publication.lease import LeaseError
 
 pytestmark = pytest.mark.usefixtures("lake")
 
@@ -232,4 +233,117 @@ def test_machine_retries_only_transport_failure_of_the_staged_manifest(
         assert fake.values[HEAD].etag == base.precondition.etag
         assert {members.market.key, members.runs.key} <= fake.values.keys()
         assert not fake.delete_keys
+    assert calls == expected
+
+
+@pytest.mark.parametrize(
+    ("role", "replies", "failure"),
+    [
+        ("market", ("ok",), None),
+        ("market", ("timeout", "ok"), None),
+        ("runs", ("timeout", "ok"), None),
+        ("market", ("timeout", "timeout"), R2Error),
+        ("runs", ("timeout", "size"), machine.MachineMemberUnavailable),
+        ("market", ("etag",), machine.MachineMemberUnavailable),
+        ("market", (404,), machine.MachineMemberUnavailable),
+        ("market", (301,), R2Error),
+        ("market", (401,), R2Error),
+        ("runs", (403,), R2OperationStopped),
+        ("market", (429,), R2OperationStopped),
+        ("market", ("timeout", 403), R2OperationStopped),
+        ("market", (500,), R2Error),
+        ("market", ("other",), R2Error),
+        ("market", ("timeout", "ok"), LeaseError),
+    ],
+)
+def test_machine_retries_only_transport_failure_of_a_staged_member(
+    incumbent, tmp_path, monkeypatch, role, replies, failure
+):
+    fake, _, base = incumbent
+    staged = _candidate(fake, tmp_path, "retry-member")
+    members = staged.pointer.machine
+    assert members is not None
+    market_key, runs_key = members.market.key, members.runs.key
+    fault_key = market_key if role == "market" else runs_key
+    old_pointer = fake.values[HEAD]
+    old_keys = set(fake.values)
+    faults = iter(replies)
+    calls = []
+
+    def send(_session, request):
+        key = urlsplit(request.url).path.removeprefix("/test-vessel/")
+        method = request.method
+        calls.append((method, key))
+        assert b"/auto/s3/aws4_request" in request.headers["Authorization"]
+        if method == "PUT":
+            assert key == HEAD
+            assert request.headers["If-Match"] == f'"{base.precondition.etag}"'.encode()
+            fake.store_object(key, request.body.read())
+            return AWSResponse(request.url, 200, {"etag": fake.values[key].etag}, _Raw())
+
+        stored = fake.values[key]
+        size = len(stored.body)
+        etag = stored.etag
+        if method == "HEAD" and key == fault_key:
+            outcome = next(faults)
+            if outcome == "timeout":
+                raise ReadTimeoutError(endpoint_url=request.url)
+            if outcome == "other":
+                raise IncompleteReadError(actual_bytes=1, expected_bytes=2)
+            if isinstance(outcome, int):
+                # A 301 without a region could otherwise trigger HeadBucket.
+                return AWSResponse(request.url, outcome, {}, _Raw())
+            if outcome == "etag":
+                etag = '"changed"'
+            if outcome == "size":
+                size += 1
+        return AWSResponse(
+            request.url,
+            200,
+            {
+                "etag": etag,
+                "content-length": str(size),
+                "content-type": stored.content_type,
+                **{f"x-amz-meta-{k}": value for k, value in stored.metadata.items()},
+            },
+            _Raw(stored.body if method == "GET" else b""),
+        )
+
+    def verify_lease():
+        calls.append(("lease", None))
+        if failure is LeaseError:
+            raise LeaseError("fixture lease lost before switch")
+
+    monkeypatch.setattr(URLLib3Session, "send", send)
+    with closing(
+        Boto3R2Store(
+            bucket="test-vessel",
+            env={
+                "R2_ACCOUNT_ID": "a" * 32,
+                "R2_ACCESS_KEY_ID": "local-fixture",
+                "R2_SECRET_ACCESS_KEY": "local-fixture",
+                "R2_STOP_ON_REJECTION": "1",
+            },
+            verify_put_with_head=False,
+        )
+    ) as store:
+        if failure is None:
+            committed = machine.activate_machine(store, staged, before_switch=verify_lease)
+            assert committed.current.payload == canonical_lake_model_bytes(staged.pointer)
+        else:
+            with pytest.raises(failure):
+                machine.activate_machine(store, staged, before_switch=verify_lease)
+            assert fake.values[HEAD] == old_pointer
+    assert set(fake.values) == old_keys
+    assert not fake.delete_keys
+    expected = [("GET", staged.pointer.manifest_key)]
+    if role == "runs":
+        expected.append(("HEAD", market_key))
+    expected.extend([("HEAD", fault_key)] * len(replies))
+    if failure is None or failure is LeaseError:
+        if role == "market":
+            expected.append(("HEAD", runs_key))
+        expected.append(("lease", None))
+    if failure is None:
+        expected.extend([("PUT", HEAD), ("GET", HEAD)])
     assert calls == expected
