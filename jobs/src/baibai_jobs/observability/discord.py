@@ -190,10 +190,18 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
         return ["モデル統合: 未完了"]
     if notice.get("models_ready") is not True:
         return []
-    counts = [notice.get(key) for key in ("company_count", "model_count", "candidate_count")]
-    if any(type(value) is not int or value < 0 for value in counts):
-        return ["モデル生成: 完了 / 件数未確認"]
-    companies, models, candidates = counts
+    # This is the already-frozen Runs result, not the sibling acquisition job's outcome.
+    us_status = notice.get("us_technical_publication")
+    us_adoption = (
+        {
+            "published": "この世代で更新",
+            "retained": "前回分を保持（更新なし）",
+            "absent": "この世代には未採用",
+        }.get(us_status)
+        if isinstance(us_status, str)
+        else None
+    )
+    us_lines = [] if us_adoption is None else [f"米国株選抜（Runs）: {us_adoption}"]
     integrated = notice.get("selection_method") in {
         "technical-financial-discovery-v1",
         "technical-financial-discovery-v2",
@@ -226,11 +234,20 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
         "opportunity-discovery-v1",
         "opportunity-discovery-v3",
     )
+    summary = notice.get("screening_summary")
+    pool_count = (
+        (summary.get("planned_stocks") if isinstance(summary, dict) else None)
+        if discovery_index
+        else notice.get("candidate_count")
+    )
+    counts = (notice.get("company_count"), notice.get("model_count"), pool_count)
+    if any(type(value) is not int or value < 0 for value in counts):
+        return ["モデル生成: 完了 / 件数未確認", *us_lines]
+    companies, models, pool = counts
     pool_label = (
         "探索母集団" if discovery_index else "探索閲覧（予備・代替含む）" if integrated else "候補"
     )
-    lines = [f"モデル生成: {companies}社 / {models}件 / {pool_label}{candidates}社"]
-    summary = notice.get("screening_summary")
+    lines = [f"モデル生成: {companies}社 / {models}件 / {pool_label}{pool}社"]
     gate = summary.get("financial_gate") if isinstance(summary, dict) else None
     if integrated and isinstance(gate, dict):
         states = [
@@ -251,15 +268,9 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
                 else "候補抽出の価格入力"
             )
             lines.append(f"{price_label}: 適格{valid}/{universe}社")
-            if (
-                not integrated
-                and not discovery_index
-                and candidates == 0
-                and universe > 0
-                and valid == 0
-            ):
+            if not integrated and not discovery_index and pool == 0 and universe > 0 and valid == 0:
                 lines.append("候補0の要因: 適格な価格入力なし（投資機会なしの判定ではない）")
-    return lines
+    return [*lines, *us_lines]
 
 
 def render_deferred_inputs(report: Mapping[str, object]) -> list[str]:

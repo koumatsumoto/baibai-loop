@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from math import isfinite
-from typing import cast
 
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
 from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
@@ -18,6 +17,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.observation
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
     reading_observation,
+    single_observation_value,
 )
 
 
@@ -62,14 +62,14 @@ def read_flow_series(
         period_start = period_starts.pop()
         if (period_start is not None and period_start > period_end) or period_end > published:
             raise ValueError(f"invalid aggregation period for {series.series_id}")
-        values = {_balance(row.get("FrgnBal")) for row in rows}
         # Select the publication first. An absent balance does not revive an older one
         # and is not reconstructed from purchases and sales with unconfirmed semantics.
-        if None in values:
+        value = single_observation_value(
+            {_balance(row.get("FrgnBal")) for row in rows},
+            conflict=f"conflicting published balances for {series.series_id}",
+        )
+        if value is None:
             continue
-        if len(values) != 1:
-            raise ValueError(f"conflicting published balances for {series.series_id}")
-        value = cast(float, values.pop())
         observations.append(
             replace(
                 reading_observation(

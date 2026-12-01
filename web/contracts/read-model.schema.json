@@ -4255,6 +4255,18 @@
           "title": "Session Et",
           "type": "string"
         },
+        "screening_session_et": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Screening Session Et"
+        },
         "cutoff_at": {
           "format": "date-time",
           "title": "Cutoff At",
@@ -4360,6 +4372,7 @@
         "share_class",
         "currency",
         "session_et",
+        "screening_session_et",
         "cutoff_at",
         "published_at",
         "reviewed_at",

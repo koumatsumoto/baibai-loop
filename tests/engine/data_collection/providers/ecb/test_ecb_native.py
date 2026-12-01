@@ -11,8 +11,16 @@ import pytest
 from tests.helpers.provider_fixtures import _FakeResponse, _source, _StaticSession
 
 import baibai_engine.data_collection.providers.ecb.fx as ecb
+from baibai_engine.data_collection.acquisition.refresh import (
+    SourceRefreshFailure,
+    SourceRefreshSuccess,
+    refresh_sources,
+)
 from baibai_engine.data_collection.providers.ecb.fx import parse_ecb_reference_csv
 from baibai_engine.data_collection.transport.context import HttpSession, IndicatorsProviderError
+from baibai_engine.machine_analysis.observations.economic_indicators.service import (
+    IndicatorsService,
+)
 
 
 class NativeParserTests(TestCase):
@@ -70,6 +78,31 @@ def test_zip_receiver_reads_one_named_csv_without_interpreting_missing_currency(
     assert fetch_archive(payload) == {
         date(2026, 5, 8): [{"Date": "2026-05-08", "USD": "1.1", "JPY": "180", "CHF": "N/A"}]
     }
+
+
+def test_header_only_history_cannot_replace_a_valid_exchange_rate(tmp_path, monkeypatch):
+    day = date(2026, 5, 8)
+    headers = "Date,USD,JPY\n"
+    replies = iter(
+        archive_bytes([("eurofxref-hist.csv", headers + rows)])
+        for rows in ("2026-05-08,1.2,180\n", "", "2026-05-07,1.2,181\n")
+    )
+    monkeypatch.setattr(ecb, "fetch_bytes", lambda *_, **__: next(replies))
+    path = tmp_path / "economic.sqlite"
+    service = IndicatorsService(path)
+
+    def refresh():
+        (result,) = refresh_sources(["ecb-fx"], db_path=path, start=day, end=day)
+        return result
+
+    assert isinstance(refresh(), SourceRefreshSuccess)
+    assert service.get_range("usd_jpy", start=day, end=day).observations[0].value == 150
+    failure = refresh()
+    assert isinstance(failure, SourceRefreshFailure)
+    assert "no dated observations" in failure.message
+    assert service.get_range("usd_jpy", start=day, end=day).observations[0].value == 150
+    assert isinstance(refresh(), SourceRefreshSuccess)
+    assert service.get_range("usd_jpy", start=day, end=day).observations == ()
 
 
 @pytest.mark.parametrize(

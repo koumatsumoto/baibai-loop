@@ -380,9 +380,10 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
 
     from tests.jobs.integration.test_us_market_daily import (
         _FRI,
-        _FRI_ORIGIN,
         _MON,
         _MON_ORIGIN,
+        _WED,
+        _WED_ORIGIN,
         _native_split_fixture,
     )
     from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
@@ -417,16 +418,17 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     )
     from baibai_jobs.integration.us_split_wire import source_from_wire
 
-    # The actual US daily entry runs before the actual JP model entry. Its synthetic
-    # services enforce pre-close pin/readback and give one genuine, bounded match.
+    # The actual US daily entry gives the JP model entry a sealed Wednesday/Friday
+    # source. Keep the two dates and the exact candidate through read-back.
     code, report, _, store = us_daily(
         quoted=("AAPL",),
-        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        identity_seen=_WED_ORIGIN - timedelta(days=60),
         split_reply=_native_split_fixture([], expect_master=_MON),
-        pricing_before_assets=True,
     )
     assert code == 0
     assert report["split_technical"] == "updated"
+    assert report["sip_prices"]["listing_session"] == _WED.isoformat()
+    assert report["sip_prices"]["session"] == _FRI.isoformat()
     raw = read_alpaca_sip_day(store, session=_FRI)
     assert raw is not None
     kwargs, _ = integration
@@ -522,6 +524,8 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     fin_cutoff = split.cutoff + timedelta(seconds=15)
     if prepared_financial:
         pin = PreparedUSFinancialPin.from_split(split, sha256=split_sha, body=split_body)
+        assert pin.target.price_session == _FRI
+        assert pin.target.previous_session == pin.target.listing.slice.session == _WED
         finance = _saved_finance(pin.target, fin_cutoff, symbol="AAPL", venue="Nasdaq")
         packet = prepare_us_financial(pin, finance, prepared_at=fin_cutoff + timedelta(seconds=5))
         assert save_prepared_us_financial(store, packet, before_write=lambda: True) == "updated"
@@ -532,11 +536,17 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     if not prepared_financial:
         expected_us_reads.append(SPLIT_CURRENT_KEY)
     assert us_reads == expected_us_reads
-    assert json.loads(notice.read_text())["us_technical_publication"] == "published"
+    published_notice = json.loads(notice.read_text())
+    assert published_notice["us_technical_publication"] == "published"
     result = read_publication(path=kwargs["runs"], market="US")
     assert result is not None
     assert result.generation.as_of == _FRI
     assert result.selection.result.tickers == (f"us:alpaca:{UUID(int=1)}",)
+    assert result.generation.inputs["split"].descriptor["listing_session"] == _WED.isoformat()
+    assert (
+        result.generation.inputs["split"].descriptor["listing_received_at"]
+        == _WED_ORIGIN.isoformat()
+    )
     assert result.generation.inputs["split"].descriptor["max_split_history_sessions"] == 21
     assert result.generation.inputs["split"].descriptor["raw_day_sha256"] == raw.sha256
     assert (
@@ -545,6 +555,18 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     )
     jp = read_publication(path=kwargs["runs"])
     assert jp.generation.generation_id == "models-new-release"
+    expected = {
+        market: {
+            "selection_id": saved.selection_id,
+            "generation_id": saved.generation.generation_id,
+            "model_as_of": saved.generation.as_of.isoformat(),
+            "evaluation_time": saved.generation.evaluation_time.isoformat(),
+            "published_at": saved.published_at.isoformat(),
+        }
+        for market, saved in (("JP", jp), ("US", result))
+    }
+    assert published_notice["screening_publications"] == expected
+    assert expected["JP"]["model_as_of"] != expected["US"]["model_as_of"]
     from baibai_engine.cli.investment_judgment import main as research
 
     scope = [
@@ -616,10 +638,31 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     us_reads.clear()
     assert job.main(args) == 0
     assert us_reads == expected_us_reads
-    assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
+    retained_notice = json.loads(notice.read_text())
+    assert retained_notice["us_technical_publication"] == "retained"
+    assert retained_notice["screening_publications"]["US"] == expected["US"]
     assert _us_wire(kwargs["runs"]) == retained
     assert read_publication(path=kwargs["runs"], market="US") == result
     assert read_publication(path=kwargs["runs"]) == jp
+
+    if prepared_financial:
+        # The base can physically contain an unreadable optional US row without
+        # invalidating its JP authority. Do not promote that row via the report.
+        with closing(sqlite3.connect(kwargs["runs"])) as conn, conn:
+            conn.execute(
+                "UPDATE model_generation SET evaluation_time='2026-11-27T19:00:00' "
+                "WHERE generation_id=?",
+                (result.generation.generation_id,),
+            )
+        fix_base("new-release", "a" * 64)
+        us_reads.clear()
+        assert job.main(args) == 0
+        no_us_notice = json.loads(notice.read_text())
+        assert no_us_notice["models_ready"] is True
+        assert no_us_notice["us_technical_publication"] == "absent"
+        assert no_us_notice["screening_publications"] == {"JP": expected["JP"], "US": None}
+        assert read_publication(path=kwargs["runs"], market="US") is None
+        assert read_publication(path=kwargs["runs"]) == jp
 
 
 @pytest.mark.parametrize(

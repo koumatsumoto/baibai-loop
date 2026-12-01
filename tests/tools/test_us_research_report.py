@@ -330,6 +330,9 @@ def test_invalid_ticker_is_rejected_by_owner_and_cli(tmp_path, capsys, ticker):
         (("iex_band", "last_usd"), "125"),
         (("session_close_at",), "2026-11-28T16:00:00-05:00"),
         (("calendar_source_url",), "https://data.alpaca.markets/private-token"),
+        (("calendar_source_url",), "https://paper-api.alpaca.markets/v2/assets"),
+        (("calendar_source_url",), "https://paper-api.alpaca.markets/v2/calendar?date=2026-11-27"),
+        (("calendar_source_url",), "http://paper-api.alpaca.markets/v2/calendar"),
         (("prepared_at",), "2026-11-28T13:59:59Z"),
         (("comparison", "horizon_et"), "2026-11-28"),
         (("comparison", "downside", "terminal_value_usd_per_share"), "150"),
@@ -724,7 +727,7 @@ def test_hold_cannot_label_a_base_case_below_cash_as_sufficient(tmp_path, capsys
     )
     draft = USProposalDraft.model_validate(decision)
     reviewed = ReviewedReport.model_validate_json(Path(analysis).read_bytes())
-    proof, _ = _daily_close_proof(reviewed.draft, tmp_path / "opinion-sip.json", bind_current=False)
+    proof, _ = _daily_close_proof(reviewed.draft, tmp_path / "opinion-sip.json")
     with pytest.raises(ValueError, match="sufficient remaining reward must exceed cash"):
         prepare_us_proposal(draft, reviewed, sip_proof=proof)
 
@@ -915,9 +918,7 @@ def test_action_horizon_uses_recorded_et_dates_instead_of_the_read_clock(
     draft = USProposalDraft.model_validate(decision)
     proof = None
     if kind is not None:
-        proof, _ = _daily_close_proof(
-            analysis.draft, tmp_path / "opinion-sip.json", bind_current=False
-        )
+        proof, _ = _daily_close_proof(analysis.draft, tmp_path / "opinion-sip.json")
 
     def review_for(draft):
         return USProposalReview(

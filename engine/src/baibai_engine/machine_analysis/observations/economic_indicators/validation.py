@@ -17,6 +17,14 @@ class UnavailableObservationError(ValueError):
     """A selected source receipt cannot support this series; do not use older values."""
 
 
+def single_observation_value(values: set[float | None], *, conflict: str) -> float | None:
+    """Resolve values from one admitted receipt without concealing conflict or missingness."""
+    observed = values - {None}
+    if len(observed) > 1:
+        raise UnavailableObservationError(conflict)
+    return None if None in values else next(iter(observed), None)
+
+
 def reading_observation(
     series: SeriesDefinition,
     *,

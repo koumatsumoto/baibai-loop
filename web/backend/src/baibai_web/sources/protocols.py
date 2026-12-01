@@ -22,4 +22,6 @@ class LedgerSource(Protocol):
 
 
 class MarketSource(Protocol):
-    def security_names(self, *, at: datetime, tickers: tuple[str, ...]) -> Mapping[str, str]: ...
+    def security_names(self, *, at: datetime, tickers: tuple[str, ...]) -> Mapping[str, str]:
+        """Return available names only; a failed optional source leaves tickers unnamed."""
+        ...

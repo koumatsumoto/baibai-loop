@@ -171,21 +171,20 @@ def _target_hypothesis(document):
 
 
 def _retain_shared_articles(path, *, at=START, revision="original"):
-    from tests.helpers.trends import BOJ, PHARMA
+    from tests.helpers.archived_trend import POLICY, SURVEY, saved_artifact
 
     from baibai_engine.data_collection.receipts.articles.contracts import ArticleReceipt, BodyRef
     from baibai_engine.data_collection.receipts.articles.store import retain_receipt
     from baibai_engine.machine_analysis.observations.articles.projection import project_receipt
-    from baibai_engine.machine_analysis.observations.trends.extraction import extract_observations
+    from baibai_engine.machine_analysis.observations.articles.store import save_artifact
     from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
-    # Raw bodies are entirely synthetic. The same ordinary retention, native
-    # projection and semantic extraction owners consume them for the archived test fixture.
-    policy = BOJ.replace("2026年9月18日", "2026年10月14日").replace("9月24日", "10月15日")
-    survey = PHARMA
-    if revision != "original":
-        policy = policy.replace("１．７５", "１．９０")
-        survey = survey.replace("黒字が400社", "黒字が359社").replace("78.1", "70.1")
+    # The test attaches already-saved claims to synthetic raw receipts; it does
+    # not run the discontinued writer that populated the archived shared models.
+    corrected = revision != "original"
+    policy = POLICY.replace("1.75", "1.90") if corrected else POLICY
+    survey = SURVEY.replace("78.1", "70.1") if corrected else SURVEY
+    stored = []
     with closing(open_connection(path)) as connection, connection:
         for source, url, body in (
             (
@@ -217,10 +216,11 @@ def _retain_shared_articles(path, *, at=START, revision="original"):
             )
             assert run.status == "parsed"
             assert len(observations) == 1
-            extracted = extract_observations(
-                connection, (observations[0].observation_id,), generated_at=at
-            )
-            assert len(extracted) == 1
+            observation = observations[0]
+            artifact = saved_artifact(receipt, observation, corrected=corrected)
+            save_artifact(connection, artifact)
+            stored.append((receipt, observation, artifact))
+    return tuple(stored)
 
 
 def _discover_second(generation, *, runs, app, request, monkeypatch):
@@ -258,59 +258,44 @@ def _discover_second(generation, *, runs, app, request, monkeypatch):
     return publication_id, chosen["ticker"]
 
 
-def _with_historical_article_outputs(generation, snapshot, release):
+def _with_historical_article_outputs(generation, articles, release):
     """Seed archived rows for read/review tests, not the current daily writer."""
-    from baibai_engine.machine_analysis.generation.runners.trend_inputs import (
-        DEFAULT_INDUSTRIES,
-        read_trend_inputs,
-    )
-    from baibai_engine.machine_analysis.models.industry_trends.calculations import (
-        REVISION as INDUSTRY_REVISION,
-    )
-    from baibai_engine.machine_analysis.models.industry_trends.calculations import (
-        calculate_industry_trends,
-    )
-    from baibai_engine.machine_analysis.models.social_trends.calculations import (
-        REVISION as SOCIAL_REVISION,
-    )
-    from baibai_engine.machine_analysis.models.social_trends.calculations import (
-        calculate_social_trends,
-    )
+    from tests.helpers.archived_trend import INDUSTRY_SCOPE, saved_row
 
-    # The synthetic business link is independent of the security's JPX33 sector.
-    industry = DEFAULT_INDUSTRIES[0].model_copy(update={"related_tickers": ("1234",)})
     meta = generation.metadata
-    trends = read_trend_inputs(
-        snapshot,
-        release_id=release.release_id,
-        release_sha256=release.manifest_sha256,
-        cutoff=meta.evaluation_time,
-        as_of=meta.as_of,
-        industries=(industry,),
-    )
-    related = f"industry:{industry.definition.scope_id}"
+    related = f"industry:{INDUSTRY_SCOPE}"
     plan = dict(meta.subject_plan)
     plan["1234"] = plan["1234"].model_copy(
         update={
             "related_subjects": (related,),
-            "related_subject_basis": {related: industry.membership_basis},
+            "related_subject_basis": {related: "synthetic group pharmaceutical wholesale business"},
         }
     )
     plan[related] = GenerationSubject(scope="sector", model_ids=("industry_trends",))
     plan["market:global"] = GenerationSubject(scope="market", model_ids=("social_trends",))
-    archived = (
+    archived = tuple(
         GeneratedModel(
-            model_id="industry_trends",
-            subject=related,
-            calculation_revision=INDUSTRY_REVISION,
-            payload=calculate_industry_trends(trends.industries[0]),
-        ),
-        GeneratedModel(
-            model_id="social_trends",
-            subject="market:global",
-            calculation_revision=SOCIAL_REVISION,
-            payload=calculate_social_trends(trends.social, as_of=meta.as_of),
-        ),
+            model_id=model_id,
+            subject=subject,
+            calculation_revision=revision,
+            payload={
+                "observations": [
+                    saved_row(
+                        *article,
+                        release_id=release.release_id,
+                        release_sha256=release.manifest_sha256,
+                    )
+                ]
+            },
+        )
+        for (model_id, subject, revision), article in zip(
+            (
+                ("industry_trends", related, "industry-trends-v1"),
+                ("social_trends", "market:global", "social-trends-v2"),
+            ),
+            articles,
+            strict=True,
+        )
     )
     return replace(
         generation,
@@ -405,8 +390,7 @@ def _prepare_case(
     financial = financial_model_input(
         financial_store, financial_owner.fixed(), as_of=START.date(), evaluated_at=START
     )
-    if shared_trends:
-        _retain_shared_articles(market)
+    articles = _retain_shared_articles(market) if shared_trends else ()
     if monex_original:
         html = (
             (monex_html("1234") + monex_eps_section())
@@ -477,7 +461,7 @@ def _prepare_case(
             tickers=("1001", "1234") if discover else ("1234",),
         )
         if shared_trends:
-            generation = _with_historical_article_outputs(generation, snapshot.path, model_release)
+            generation = _with_historical_article_outputs(generation, articles, model_release)
         if archived_tradingview:
             generation = replace(
                 generation, models=map(_saved_model_with_individual_tradingview, generation.models)
@@ -1181,10 +1165,6 @@ def test_seven_domains_retain_shared_raw_evidence_through_review_proposal_and_re
 ):
     from baibai_engine.data_collection.receipts.articles.contracts import ArticleEvidenceRef
     from baibai_engine.data_collection.receipts.articles.store import read_body, read_receipt
-    from baibai_engine.machine_analysis.generation.runners.trend_inputs import read_trend_inputs
-    from baibai_engine.machine_analysis.models.industry_trends.calculations import (
-        calculate_industry_trends,
-    )
 
     case = _prepare_case(tmp_path, monkeypatch, shared_trends=True)
     fixed = project_research_inputs(case.selected)
@@ -1235,32 +1215,15 @@ def test_seven_domains_retain_shared_raw_evidence_through_review_proposal_and_re
     published = service.publish(proposal)
     saved_view = (case.prepared.workspace / "domain-inputs.yaml").read_bytes()
 
-    _retain_shared_articles(case.market, at=PUBLISHED + timedelta(minutes=1), revision="correction")
-    current = read_trend_inputs(
-        case.market,
-        release_id="later-release",
-        release_sha256="b" * 64,
-        cutoff=PUBLISHED + timedelta(minutes=2),
-        as_of=START.date(),
+    industry_new, social_new = _retain_shared_articles(
+        case.market, at=PUBLISHED + timedelta(minutes=1), revision="correction"
     )
-    assert current.social.manifest.selected[0].artifact_id != refs[1].artifact_id
-    corrected = calculate_industry_trends(current.industries[0])
-    revised_percent = next(
-        row
-        for row in corrected["observations"]
-        if row["claim"]["claim_id"] == percent["claim"]["claim_id"]
-    )
-    assert revised_percent["claim"]["quantity"]["value"] == "70.1"
+    assert social_new[2].artifact_id != refs[1].artifact_id
+    assert industry_new[2].artifact_id != refs[0].artifact_id
+    revised = industry_new[2].payload["claims"][0]
+    assert revised["quantity"]["value"] == "70.1"
     assert percent["claim"]["quantity"]["value"] == "78.1"
-    assert revised_percent["claim"]["scope"]["period"] == percent["claim"]["scope"]["period"]
-    # A within-survey prior year may still provide a valid period comparison.
-    # The change between these two same-period receipts is not another year.
-    for row in corrected["comparisons"]:
-        if row["kind"] == "period_change":
-            assert (
-                row["current"]["claim"]["scope"]["period"]
-                != row["baseline"]["claim"]["scope"]["period"]
-            )
+    assert revised["scope"]["period"] == percent["claim"]["scope"]["period"]
     with closing(sqlite3.connect(case.market)) as connection:
         for ref in refs:
             assert read_receipt(connection, ref.receipt_id).sha256 == ref.receipt_sha256

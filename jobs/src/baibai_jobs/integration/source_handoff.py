@@ -7,6 +7,7 @@ import json
 import os
 import sys
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from baibai_jobs.acquisition.economic_staging import (
 )
 from baibai_jobs.integration.jpx_handoff import export_handoff as export_jpx_handoff
 from baibai_jobs.integration.jpx_handoff import import_handoff as import_jpx_handoff
+from baibai_jobs.integration.market_l1_cycle import L1PriceStage, run_market_l1_cycle
 from baibai_jobs.integration.replay_result import ReplayResult
 
 FINANCIAL_HISTORY_DAYS = 2200
@@ -191,6 +193,15 @@ def _acquire_financial_l1(asof: date, directory: Path) -> bool:
     return not bool(result["failed"] or result["held"])
 
 
+@dataclass(frozen=True, slots=True)
+class _JPCurrentL1:
+    master: dict[str, object]
+    listing: dict[str, object]
+    master_ok: bool
+    listing_ok: bool
+    provider_halted: bool
+
+
 def _acquire_market_l1(asof: date, directory: Path) -> bool:
     """Acquire each market source using retained originals, not L2 copies."""
     from baibai_engine.data_collection.providers.jquants.http import JQuantsHTTP
@@ -212,12 +223,12 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
         calendar_fixed = owner.fixed()
     calendar_result = dict(result)
     calendar_ok = not bool(result["failed"] or result["held"] or result["incomplete"])
-    provider_halted = bool(result.get("halted"))
+    calendar_halted = bool(result.get("halted"))
     write_json_atomic(directory / "calendar-native-result.json", calendar_result)
-    if provider_halted:
-        price_ok = False
-        native_result = {"halted": 1, "status": "provider_halted"}
-    else:
+
+    def acquire_prices() -> L1PriceStage[dict[str, object]]:
+        if calendar_halted:
+            return L1PriceStage({"halted": 1, "status": "provider_halted"}, "retry", "provider")
         from baibai_engine.data_collection.providers.jquants.market_rules import (
             MARKET_REVISION_OVERLAP_DAYS,
         )
@@ -238,27 +249,28 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                     revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS,
                     client=price_client,
                 )
-            provider_halted = bool(result.get("halted", 0))
-            native_result = dict(result)
-            price_ok = not bool(result["failed"] or result["held"])
+            native_result: dict[str, object] = dict(result)
+            stage = L1PriceStage(
+                native_result,
+                "retry" if result["failed"] or result["held"] else "ready",
+                "provider" if result.get("halted") else None,
+            )
         except LakePublishError:
             raise
         except Exception as error:
-            price_ok = False
-            native_result = {"error": type(error).__name__}
+            stage = L1PriceStage({"error": type(error).__name__}, "retry")
         directory.mkdir(parents=True, exist_ok=True)
-        write_json_atomic(directory / "price-native-result.json", native_result)
+        write_json_atomic(directory / "price-native-result.json", stage.handoff)
+        return stage
+
     from baibai_engine.data_collection.providers.jquants.master_native import MasterL1
     from baibai_jobs.acquisition.jquants_master_native import acquire_master_native
     from baibai_jobs.integration.jp_listing_refresh import refresh_current_jp_listings
 
-    listing_result = {"status": "not_current_session"}
-    listing_ok = True
-    if provider_halted:
-        listing_result = {"status": "provider_halted"}
-        master_result = {"halted": 1, "status": "provider_halted"}
-        master_ok = False
-    else:
+    def refresh_current() -> _JPCurrentL1:
+        listing_result: dict[str, object] = {"status": "not_current_session"}
+        listing_ok = True
+        halted = False
         try:
             with (
                 closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as master_store,
@@ -271,13 +283,13 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                     end=asof,
                     client=master_client,
                 )
-                master_result = dict(acquired_master.report)
-                provider_halted = bool(master_result.get("halted", 0))
+                master_result: dict[str, object] = dict(acquired_master.report)
+                halted = bool(master_result.get("halted", 0))
                 master_ok = not bool(
                     master_result["failed"] or master_result["held"] or master_result["incomplete"]
                 )
                 evaluated_at = datetime.now(UTC)
-                if provider_halted:
+                if halted:
                     listing_result = {"status": "provider_halted"}
                 elif asof == evaluated_at.astimezone(JST).date():
                     try:
@@ -301,6 +313,26 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
             if asof == datetime.now(JST).date():
                 listing_ok = False
                 listing_result = {"status": "unavailable", "error": type(error).__name__}
+        return _JPCurrentL1(master_result, listing_result, master_ok, listing_ok, halted)
+
+    # JP's native day and request status survive a master refresh without a separate pin.
+    price, current = run_market_l1_cycle(
+        acquire_prices=acquire_prices, refresh_current=refresh_current
+    )
+    if current is None:
+        current = _JPCurrentL1(
+            {"halted": 1, "status": "provider_halted"},
+            {"status": "provider_halted"},
+            False,
+            True,
+            True,
+        )
+    master_result, listing_result = current.master, current.listing
+    master_ok, listing_ok, provider_halted = (
+        current.master_ok,
+        current.listing_ok,
+        current.provider_halted,
+    )
     directory.mkdir(parents=True, exist_ok=True)
     write_json_atomic(directory / "master-native-result.json", master_result)
     from baibai_engine.data_collection.providers.jquants.margin_alerts_native import (
@@ -424,7 +456,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
             "acquisition": {"status": "skipped_non_business_day" if skipped else "native_l1"},
             "listing_master_current": listing_result,
             "independent_l1": {
-                "daily_bars": native_result,
+                "daily_bars": price.handoff,
                 "master": master_result,
                 "market_calendar": calendar_result,
                 "margin_alerts": alerts_result,
@@ -434,7 +466,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
         },
     )
     return (
-        price_ok
+        price.succeeded
         and master_ok
         and calendar_ok
         and alerts_ok

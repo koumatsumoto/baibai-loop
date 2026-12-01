@@ -44,6 +44,7 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     project_us_listing_financials,
 )
 from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_jobs.integration import us_sec_financial_read as reader
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import (
@@ -247,6 +248,7 @@ def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(targ
         read_periods=confirmed,
     )
     assert result is not None
+    assert ":recipe:" not in result.reference  # An injected period reader has its own identity.
     assert result.sec.cutoff == cutoff
     assert result.sec.by_issuer[sec._CIK].periodic_period_end == period.report_end
     (instrument,) = result.operands_by_instrument
@@ -265,6 +267,7 @@ def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(targ
     )
     assert before_cover is not None
     assert not before_cover.operands_by_instrument
+    assert reader.incomplete_sec_replay_base(before_cover.reference) is None
 
     def no_read(*_, **__):
         pytest.fail("identical eligible originals should short-circuit")
@@ -304,8 +307,18 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     target, originals, monkeypatch
 ):
     store, period, cover, cutoff = originals
-    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    with monkeypatch.context() as old_recipe:
+        # Native fixed originals use the same underlying digest as the former V5 replay.
+        old_recipe.setattr(reader, "_NATIVE_REPLAY_SUFFIX", "")
+        previous = read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff, previous_reference=None
+        )
+    assert previous is not None
+    result = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, previous_reference=previous.reference
+    )
     assert result is not None
+    assert result.reference == previous.reference + ":recipe:native-fiscal-v6"
     issuer = result.sec.by_issuer[sec._CIK]
     assert issuer.periodic_period_end == period.report_end
     assert issuer.periodic_accession == period.filing.accession
@@ -326,6 +339,44 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
         )
         is None
     )
+
+
+def test_a_transient_cover_read_does_not_claim_the_complete_replay_reference(
+    target, originals, monkeypatch
+):
+    store, period, cover, cutoff = originals
+    read = store.get_verified_object
+    expiry = []
+
+    def flaky(key, **kwargs):
+        if key.endswith(cover.body_sha256) and not expiry:
+            expiry.append(key)
+            raise OSError("temporary original read failure")
+        return read(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", flaky)
+    partial = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert expiry
+    assert partial is not None
+    assert reader.incomplete_sec_replay_base(partial.reference) is not None
+    assert partial.sec.by_issuer[sec._CIK].periodic_accession == period.filing.accession
+    assert not partial.operands_by_instrument  # Only the cover could not be reopened.
+
+    recovered = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff, previous_reference=partial.reference
+    )
+    assert recovered is not None  # Same checkpoint, successful read of the same original.
+    assert recovered.reference != partial.reference
+    assert reader.incomplete_sec_replay_base(partial.reference) == recovered.reference
+    assert reader.incomplete_sec_replay_base(recovered.reference) is None
+    complete_bundle = recovered.reference.partition(":recipe:")[0]
+    incomplete_base = reader.incomplete_sec_replay_base(partial.reference)
+    assert reader.would_downgrade_sec_replay(incomplete_base, complete_bundle)
+    assert not reader.would_downgrade_sec_replay(incomplete_base, partial.reference)
+    operands = recovered.operands_by_instrument["us:alpaca:class-c"]
+    assert operands.common_stock is True
+    assert operands.equity.amount_usd == 80
+    assert operands.annual.amount_usd == 140
 
 
 @pytest.mark.parametrize(
@@ -392,9 +443,7 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
         directory=_save_sec_directory(store, sec._directory(rows, at=stamp)),
         submissions={**old.submissions, **refs},
     )
-    checkpoint = previous.checkpoint.with_preclose_identity(
-        proof, price_close_at=target.price_close_at
-    )
+    checkpoint = previous.checkpoint.with_observed_identity(proof, as_of=target.price_close_at)
     previous = write_sec_intake_current(store, checkpoint, previous=previous)
 
     # The preclose roster is no longer current by the time the separately pinned reader opens it.
@@ -409,7 +458,7 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
     )
     write_sec_intake_current(
         store,
-        checkpoint.with_preclose_identity(newer, price_close_at=target.price_close_at + after),
+        checkpoint.with_observed_identity(newer, as_of=target.price_close_at + after),
         previous=previous,
     )
     get_verified = store.get_verified_object
@@ -653,6 +702,57 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
     assert not projected.discovery.admits_research
 
 
+def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sales_and_equity(
+    target, originals
+):
+    store, period, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    assert saved is not None
+    cik, accession = period.filing.issuer_cik, period.filing.accession
+    ref = saved.checkpoint.issuers[cik]
+    facts = json.loads(period.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    operating = gaap["OperatingIncomeLoss"]["units"]["USD"]
+    gaap["Revenues"]["units"]["USD"] = [
+        {**column, "val": 10 * column["val"]} for column in operating if column["accn"] == accession
+    ]
+    gaap["OperatingIncomeLoss"]["units"]["USD"] = [
+        column for column in operating if column["accn"] != accession
+    ]
+    observed = capture_sec_edgar(
+        SecEdgarQuery("companyfacts", cik),
+        transport=sec._transport(facts),
+        contact_email="team@baibai.test",
+        attempt_id=UUID(int=916),
+        clock=lambda: cutoff,
+    )
+    updated = ref.model_copy(update={"companyfacts": _save_sec_json(store, observed)})
+    write_sec_intake_current(
+        store, saved.checkpoint.model_copy(update={"issuers": {cik: updated}}), previous=saved
+    )
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    by_name = {row.metric: row for row in result.sec.by_issuer[cik].periodic}
+    assert (by_name["revenue"].current.amount, by_name["revenue"].prior.amount) == (300, 200)
+    assert by_name["operating_income"].current == "no_fact_for_scope"
+    instrument = "us:alpaca:class-c"
+    assert result.operands_by_instrument[instrument].equity.amount_usd == 80
+    assert result.operands_by_instrument[instrument].annual is None
+    projection = project_us_listing_financials(
+        instrument,
+        ("XNAS", "GOOG"),
+        price_session=target.listing.slice.session,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    )
+    assert projection.model is not None
+    assert not projection.discovery.admits_research  # Selection still requires observed earnings.
+    assert (
+        projection.model.payload["issuer_observations"]["periodic"][0]["current"]["amount"] == "300"
+    )
+
+
 def _observe_annual_amendment(store, report_end, *, received_at):
     """Only the changed native Submissions receipt exists; neither new index nor cover was read."""
     saved = read_sec_intake_current(store)
@@ -786,9 +886,7 @@ def test_missing_original_of_one_issuer_does_not_hide_independent_verified_perio
         directory=directory_ref,
         submissions={**old.submissions, other: other_identity},
     )
-    checkpoint = prior.checkpoint.with_preclose_identity(
-        proof, price_close_at=target.price_close_at
-    )
+    checkpoint = prior.checkpoint.with_observed_identity(proof, as_of=target.price_close_at)
     # The second issuer has a valid pre-close identity but its periodic inputs cannot be reopened.
     existing = prior.checkpoint.issuers[sec._CIK]
     stale = existing.model_copy(update={"submissions": other_identity})
@@ -812,6 +910,9 @@ def test_missing_original_of_one_issuer_does_not_hide_independent_verified_perio
         return
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert result is not None
+    assert (reader.incomplete_sec_replay_base(result.reference) is not None) == (
+        failure == "missing_identity"
+    )
     assert result.sec.by_issuer[sec._CIK].periodic_period_end == date(2026, 9, 30)
     if failure == "unavailable_period":
         assert "us:alpaca:other" in result.sec.by_instrument

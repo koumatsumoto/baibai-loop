@@ -80,7 +80,7 @@ def _section(*, session=_FRI, received_at=_FRI_CLOSE):
     )
 
 
-def test_generation_requires_current_section_even_when_subjects_are_explicit(tmp_path):
+def test_generation_requires_current_section_even_when_subjects_are_explicit(tmp_path, caplog):
     market = _market(tmp_path / "market.sqlite")
     financial = fixed_empty_financial_input(tmp_path / "financial", _FRI)
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "mirror") as seal:
@@ -97,21 +97,34 @@ def test_generation_requires_current_section_even_when_subjects_are_explicit(tmp
         )
         with pytest.raises(TypeError, match="current_master"):
             read_and_generate_models(**arguments)
+        older = _FRI - timedelta(days=1)
+        late = _FRI_CLOSE + timedelta(microseconds=1)
         for invalid in (
-            _section(session=_FRI - timedelta(days=1)),
-            _section(received_at=_FRI_CLOSE + timedelta(microseconds=1)),
+            _section(session=_FRI + timedelta(days=1)),
+            _section(received_at=late),
+            _section(session=older, received_at=late),
         ):
             with pytest.raises(ValueError, match="does not match the generation seal and session"):
                 read_and_generate_models(
                     **arguments, current_master=PinnedGenerationMaster(invalid, "market/current#JP")
                 )
-        result = materialize_generation(
-            read_and_generate_models(
-                **arguments, current_master=PinnedGenerationMaster(_section(), "market/current#JP")
+        for section in (
+            _section(),
+            _section(session=older, received_at=_FRI_CLOSE - timedelta(days=1)),
+        ):
+            caplog.clear()
+            pinned = PinnedGenerationMaster(section, "market/current#JP")
+            result = materialize_generation(
+                read_and_generate_models(**arguments, current_master=pinned)
             )
-        )
-        assert result.inputs["master"].kind == "current_listing_master"
-        assert result.result("market_context", "1234").payload["master"]["sector_33"] == "機械"
+            assert result.inputs["master"] == pinned.input_identity()
+            assert result.as_of == _FRI
+            classification = result.result("market_context", "1234").payload["master"]
+            assert classification["sector_33"] == "機械"
+            assert classification["snapshot_date"] == section.slice.session.isoformat()
+            assert ("older JP listing master used" in caplog.text) == (
+                section.slice.session == older
+            )
 
 
 @pytest.mark.parametrize("lagging", [False, True])

@@ -22,7 +22,6 @@ from baibai_engine.storage.snapshots.hydrate import (
     dehydrate_market_store,
     hydrate_market_store,
 )
-from baibai_engine.storage.snapshots.models import LakeReleaseSourceRef, load_lake_model_json
 from baibai_engine.storage.snapshots.objects import (
     MAX_BUFFERED_OBJECT_BYTES,
     LakeCredentialError,
@@ -37,9 +36,6 @@ from baibai_engine.storage.snapshots.reader import (
     LakeReadError,
     accepted_dataset,
     recheck_current_release,
-    resolve_current_release,
-    resolve_release,
-    resolve_release_ref,
 )
 from baibai_engine.storage.snapshots.retention import LakeRetentionError, apply_gc, plan_gc
 from baibai_engine.storage.snapshots.transfer import make_market_transfer
@@ -49,11 +45,9 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     read_lake_store_origin_from_connection,
 )
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
+from baibai_jobs.publication._snapshot_target import add_release_target, resolve_release_target
 from baibai_jobs.publication.datasets import ARCHIVED_ARTICLE_DATASETS, LAKE_DATASETS
-from baibai_jobs.publication.policy import (
-    edinet_metrics_contract_is_current,
-    release_policy_for_profile,
-)
+from baibai_jobs.publication.policy import edinet_metrics_contract_is_current
 
 WRITE_COMMANDS = frozenset(
     {
@@ -84,7 +78,7 @@ def add_write_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
         hydrate = commands.add_parser(command, help=help_text)
         hydrate.add_argument("--mirror", type=Path, required=True)
         hydrate.add_argument("--store", type=Path, required=True)
-        _add_release_target(hydrate)
+        _add_write_source(hydrate)
 
     dehydrate = commands.add_parser(
         "dehydrate", help="empty a market SQLite copy of every row one release already holds"
@@ -94,7 +88,7 @@ def add_write_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     dehydrate.add_argument(
         "--source", type=Path, help="build this transfer copy from the working store"
     )
-    _add_release_target(dehydrate)
+    _add_write_source(dehydrate)
 
     gc = commands.add_parser("gc", help="plan or apply deletion of unreachable objects")
     gc.add_argument("--mirror", type=Path, required=True)
@@ -115,25 +109,15 @@ def main(argv: list[str]) -> int:
     return _gc(args)
 
 
-def _add_release_target(parser: argparse.ArgumentParser) -> None:
-    """The three ways to name one fixed release, shared by every build that reads one."""
-
+def _add_write_source(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--bucket",
         help="fetch missing objects from this R2 bucket; omit to build from the mirror alone",
     )
-    target = parser.add_mutually_exclusive_group()
-    target.add_argument(
-        "--release",
-        help="build this release instead of the one the current pointer names",
-    )
-    target.add_argument(
-        "--release-ref", type=Path, help="build a typed digest-pinned release reference"
-    )
-    parser.add_argument("--manifest-sha256", help="required digest when --release is used")
+    add_release_target(parser)
 
 
-def _resolve_release_target(
+def _resolve_write_target(
     args: argparse.Namespace, source: LakeObjectSource
 ) -> tuple[FixedRelease, Callable[[], tuple[str, str]] | None]:
     """Resolve the named release, and say whether the caller asked for "current".
@@ -144,19 +128,9 @@ def _resolve_release_target(
     said and is not re-checked.
     """
 
-    if args.release is not None:
-        if args.manifest_sha256 is None:
-            raise LakeReadError("--release requires --manifest-sha256")
-        return resolve_release(source, args.release, manifest_sha256=args.manifest_sha256), None
-    if args.manifest_sha256 is not None:
-        raise LakeReadError("--manifest-sha256 is valid only with --release")
-    if args.release_ref is not None:
-        reference = load_lake_model_json(args.release_ref.read_bytes(), LakeReleaseSourceRef)
-        return resolve_release_ref(source, reference), None
-
-    release = resolve_current_release(
-        source, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
-    )
+    release, follows_current = resolve_release_target(args, source)
+    if not follows_current:
+        return release, None
     # Production policy already requires EDINET metrics. Historical decoding does
     # not authorize using that wire in a current full Market fill or transfer.
     if (
@@ -300,7 +274,7 @@ def hydrate_release(
 def _hydrate(args: argparse.Namespace) -> int:
     try:
         with open_lake(mirror=args.mirror, bucket=args.bucket) as (session, cache):
-            release, still_current = _resolve_release_target(args, cache.source)
+            release, still_current = _resolve_write_target(args, cache.source)
             report = hydrate_release(
                 session,
                 cache,
@@ -357,7 +331,7 @@ def _dehydrate(args: argparse.Namespace) -> int:
 
     try:
         with open_lake(mirror=args.mirror, bucket=args.bucket) as (_, cache):
-            release, still_current = _resolve_release_target(args, cache.source)
+            release, still_current = _resolve_write_target(args, cache.source)
             if args.source is None:
                 _clear_independent_list_cache(
                     release, path=args.store, mirror=args.mirror, bucket=args.bucket, timed=False

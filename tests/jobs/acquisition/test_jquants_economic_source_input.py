@@ -199,7 +199,7 @@ def source(monkeypatch):
                 payload = {"data": rows[:1]}
                 if len(rows) > 1:
                     payload["pagination_key"] = "page-two"
-            return SimpleNamespace(json=lambda: payload, close=lambda: None)
+            return SimpleNamespace(json=lambda **_: payload, close=lambda: None)
 
         def _request_session(self):
             return self

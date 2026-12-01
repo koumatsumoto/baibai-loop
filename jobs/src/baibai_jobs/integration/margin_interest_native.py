@@ -21,6 +21,9 @@ from baibai_engine.data_collection.providers.jquants.calendar_native import (
     FixedCalendarL1,
     calendar_index,
 )
+from baibai_engine.data_collection.providers.jquants.full_day_native import (
+    require_visible_full_day_scopes,
+)
 from baibai_engine.data_collection.providers.jquants.margin_interest_native import (
     FixedMarginInterestL1,
     MarginInterestL1,
@@ -82,17 +85,6 @@ def _days(start: date, end: date) -> tuple[date, ...]:
     return tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
 
 
-def _validate_clock(scopes: dict[str, Any], evaluated_at: datetime) -> None:
-    if evaluated_at.utcoffset() is None:
-        raise ValueError("evaluation time requires a timezone")
-    for scope in scopes.values():
-        for field in ("confirmed_at", "last_attempt_at", "changed_at"):
-            if stamp := scope.get(field):
-                parsed = datetime.fromisoformat(stamp)
-                if parsed.utcoffset() is None or parsed > evaluated_at:
-                    raise ValueError("margin state is later than the evaluation clock")
-
-
 def _calendar_end(end: date) -> date:
     if end <= WEEKLY_SERIES_LAST_BALANCE_DATE and end.weekday() < 4:
         return min(end + timedelta(days=4 - end.weekday()), WEEKLY_SERIES_LAST_BALANCE_DATE)
@@ -127,7 +119,7 @@ def _prepare_input(
     days = _days(start, end)
     head = fixed.value()
     scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in days}
-    _validate_clock(scopes, evaluated_at)
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     # The existing Friday proof excludes a false midweek weekly balance.
     prepared_calendar = prepare_calendar_input(
         store, calendar, as_of=end, evaluated_at=evaluated_at, days=_days(start, _calendar_end(end))
@@ -280,7 +272,7 @@ def _project_selection(
     )
     selected = read_margin_interest_input(store, descriptor, days=days)
     scopes = selected["scopes"]
-    _validate_clock(scopes, evaluated_at)
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     expected = {
         day
         for day in raw_expected
@@ -527,7 +519,9 @@ def model_input(
             ("jquants_all_issues_daily_margin", "balance_date"),
         ):
             connection.execute(
-                f"DELETE FROM {table} WHERE {column} < ? OR {column} > ?",  # nosec B608
+                # Exact-day replay cannot replace noncanonical keys inside the text interval.
+                f"DELETE FROM {table} WHERE {column} < ? OR {column} > ? "  # nosec B608
+                f"OR {column} IS NOT date({column}, '+0 days')",
                 (first.isoformat(), last.isoformat()),
             )
         result = _project_selection(

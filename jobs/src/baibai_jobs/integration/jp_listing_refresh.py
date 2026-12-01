@@ -11,6 +11,9 @@ from baibai_engine.data_collection.providers.jquants.calendar_native import (
     verify_calendar_selection,
 )
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsRequest
+from baibai_engine.data_collection.providers.jquants.full_day_native import (
+    require_visible_full_day_scopes,
+)
 from baibai_engine.data_collection.providers.jquants.master_native import ExactMasterReceipt
 from baibai_engine.machine_analysis.generation.calendar_inputs import calendar_day_session
 from baibai_engine.machine_analysis.observations.stocks.jquants_listing import normalize_jp_listings
@@ -94,11 +97,7 @@ def _exact_master_request(
     adopted = scope.get("adopted")
     if not adopted or scope.get("failure") or scope.get("held"):
         raise ValueError("current JP listing master requires a resolved exact-date receipt")
-    for stamp in (scope.get(key) for key in ("confirmed_at", "last_attempt_at", "changed_at")):
-        if stamp is not None:
-            clock = datetime.fromisoformat(stamp)
-            if clock.utcoffset() is None or clock > evaluated_at:
-                raise ValueError("native JP master head is later than the evaluation clock")
+    require_visible_full_day_scopes((scope,), evaluated_at)
     receipt = exact.original
     if (
         receipt.request_id != adopted

@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from collections import Counter
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -161,6 +162,20 @@ def test_same_value_confirmation_after_evaluation_clock_is_not_used(tmp_path):
     owner.commit([attempt("equal", at=AT + timedelta(hours=2))])
     with pytest.raises(ValueError, match="confirmation state is later"):
         model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT + timedelta(hours=1))
+
+
+@pytest.mark.parametrize("field", ["confirmed_at", "last_attempt_at", "changed_at"])
+def test_an_unzoned_head_clock_is_not_admissible_as_a_retained_instant(tmp_path, field):
+    store = MemoryR2Store()
+    owner = FinancialL1(store, tmp_path / "native")
+    owner.initialize()
+    owner.commit([attempt("a")])
+    fixed = owner.fixed()
+    head = fixed.value()
+    head["scopes"][DAY.isoformat()][field] = AT.replace(tzinfo=None).isoformat()
+    unzoned = replace(fixed, payload=json.dumps(head).encode())
+    with pytest.raises(ValueError, match="timezone"):
+        model_input(store, unzoned, as_of=DAY, evaluated_at=AT)
 
 
 def test_first_native_daily_publishes_models_and_upload_copy_without_financial_dataset(

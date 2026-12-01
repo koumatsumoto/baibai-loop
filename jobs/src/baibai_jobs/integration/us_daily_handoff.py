@@ -139,11 +139,15 @@ def receive_us_daily_prices(
     clock: Callable[[], datetime],
     attempt_id: UUID,
     expected_session: date | None = None,
+    session_cutoff: datetime | None = None,
+    close_as_of: datetime | None = None,
+    request_end_at: datetime | None = None,
+    previous_session: date | None = None,
     previous_day: AlpacaSIPDay | None = None,
     wait: Callable[[float], None] = wait_for_read_retry,
     monotonic_clock: Callable[[], float] = monotonic,
 ) -> USDailyPriceCollection | None:
-    """Collect the closed session from its pinned Alpaca scope, with no storage writes."""
+    """Collect the fixed close using the supplied Alpaca roster; do not write storage."""
     read_bar_page, wait_and_retry = paced_sip_bar_reader(
         credentials=credentials,
         transport=transport,
@@ -158,7 +162,11 @@ def receive_us_daily_prices(
         clock=clock,
         transport=read_bar_page,
         expected_price_session=expected_session,
+        session_cutoff=session_cutoff,
+        close_as_of=close_as_of,
+        request_end_at=request_end_at,
         closed_session_pin=True,
+        previous_session=previous_session,
         wait_and_retry=wait_and_retry,
         previous_day=previous_day,
     )
@@ -216,6 +224,7 @@ def write_bars_proof(
             "request_id": capture.request_id,
             "start": capture.query.start.isoformat(),
             "end": capture.query.end.isoformat(),
+            **({"end_at": capture.query.end_at.isoformat()} if capture.query.end_at else {}),
             "symbols": list(capture.query.symbols),
             "pages": manifest,
         }

@@ -15,14 +15,25 @@ done
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo"
-command -v python3 >/dev/null
-command -v uv >/dev/null
+if ! command -v python3 >/dev/null; then
+  echo 'Install python3 (3.11 or newer) first. See docs/development.md.' >&2
+  exit 1
+fi
+if ! command -v uv >/dev/null; then
+  echo 'Install uv first. See docs/development.md.' >&2
+  exit 1
+fi
 
 # Bootstrap Python must provide tomllib (3.11+); project Python is installed below.
 read -r required_uv required_python < <(python3 - <<'PY'
 import re
-import tomllib
+import sys
 from pathlib import Path
+
+if sys.version_info < (3, 11):
+    raise SystemExit("Use python3 (3.11 or newer). See docs/development.md.")
+
+import tomllib
 
 config = tomllib.loads(Path("pyproject.toml").read_text())
 uv = config["tool"]["uv"]["required-version"]

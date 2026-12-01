@@ -21,7 +21,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     evaluate_us_financial_discovery,
 )
 
-US_FINANCIAL_REVISION = "sec-issuer-comparatives-v3"
+US_FINANCIAL_REVISION = "sec-issuer-comparatives-v4"
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +53,20 @@ class USFinancialPublicationInput:
     reference: str
     sec: USSecInputs
     operands_by_instrument: Mapping[str, USFinancialOperands]
+
+    def __post_init__(self) -> None:
+        # A prepared read must bind the projected amounts to the same native
+        # bundle as a freshly built handoff, independently of when they arrived.
+        if not self.reference.strip():
+            raise ValueError("US financial input requires a fixed SEC source")
+        for operand in self.operands_by_instrument.values():
+            if operand.reference != self.reference:
+                raise ValueError("US stock operands differ from the fixed SEC source")
+            if any(
+                amount is not None and amount.issuer_cik != operand.issuer_cik
+                for amount in (operand.annual, operand.equity, operand.capitalization)
+            ):
+                raise ValueError("US stock operands include an amount for a different issuer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +126,7 @@ def project_us_listing_financials(
         equity=operands.equity if operands else None,
         annual=operands.annual if operands else None,
         capitalization=operands.capitalization if operands else None,
-        price_session=price_session,
+        price_close_at=sec.price_close_at,
     )
     # Save the observed inputs as a financial model; candidate policy is saved separately.
     model = GeneratedModel(

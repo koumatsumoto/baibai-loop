@@ -82,7 +82,8 @@ def recovery_ranges(
     recovery. Individual committed native days/PDF months cover partial successes,
     so a failed range does not imply that all its originals are missing.
     """
-    if source_policy(source).mode == "current_only":
+    policy = source_policy(source)
+    if policy.mode == "current_only":
         return ()
     recent = recent_start(source, end)
     last = recent - timedelta(days=1)
@@ -92,19 +93,12 @@ def recovery_ranges(
         (source.source_id, end.isoformat()),
     ).fetchall()
     anchors: list[date] = []
-    covered: list[tuple[date, date]] = []
     for start_raw, end_raw, status in rows:
         start, finish = date.fromisoformat(start_raw), date.fromisoformat(end_raw)
-        if status == "ok":
+        if status == "ok" or (finish - start).days <= policy.lookback_days:
             anchors.append(start)
-            if source.provider != "spglobal_pmi":
-                covered.append((start, finish))
-        elif (finish - start).days <= source_policy(source).lookback_days:
-            anchors.append(start)
-    if not anchors or min(anchors) > last:
-        return ()
-    first = min(anchors)
-    return _missing_ranges(connection, source, first, last, covered)
+    first = min(anchors, default=None)
+    return () if first is None or first > last else _missing_ranges(connection, source, first, last)
 
 
 def explicit_recovery_ranges(
@@ -132,7 +126,7 @@ def explicit_recovery_ranges(
         if anchor is not None:
             last = min(last, anchor - timedelta(days=1))
         if first <= last:
-            pending.extend(_missing_ranges(connection, source, first, last, []))
+            pending.extend(_missing_ranges(connection, source, first, last))
     return tuple(sorted(set(pending)))
 
 
@@ -141,18 +135,17 @@ def _missing_ranges(
     source: SourceDefinition,
     first: date,
     last: date,
-    covered: list[tuple[date, date]],
 ) -> tuple[tuple[date, date], ...]:
-    successful_ranges = (
-        (date.fromisoformat(row[0]), date.fromisoformat(row[1]))
-        for row in connection.execute(
-            "SELECT range_start, range_end FROM economic_source_runs "
-            "WHERE source_id = ? AND status = 'ok' AND range_start <= ? AND range_end >= ?",
-            (source.source_id, last.isoformat(), first.isoformat()),
-        )
-    )
+    covered: list[tuple[date, date]] = []
     if source.provider != "spglobal_pmi":
-        covered.extend(successful_ranges)
+        covered.extend(
+            (date.fromisoformat(start), date.fromisoformat(end))
+            for start, end in connection.execute(
+                "SELECT range_start, range_end FROM economic_source_runs "
+                "WHERE source_id = ? AND status = 'ok' AND range_start <= ? AND range_end >= ?",
+                (source.source_id, last.isoformat(), first.isoformat()),
+            )
+        )
     for (observed,) in connection.execute(
         "SELECT DISTINCT observed_at FROM economic_source_records "
         "WHERE source_id = ? AND observed_at BETWEEN ? AND ?",

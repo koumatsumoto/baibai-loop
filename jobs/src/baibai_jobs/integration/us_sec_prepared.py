@@ -13,6 +13,10 @@ from typing import Annotated, Literal, Protocol, Self
 from compression import zstd
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    matches_alpaca_preclose_listing,
+    matches_alpaca_previous_listing,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
 )
@@ -28,8 +32,12 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
+from baibai_jobs.integration.us_sec_financial_read import (
+    incomplete_sec_replay_base,
+    would_downgrade_sec_replay,
+)
 from baibai_jobs.integration.us_split_wire import WIRE_LIMIT as SPLIT_WIRE_LIMIT
-from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire
+from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire, split_previous_session
 
 CURRENT_PREPARED_US_FINANCIAL_KEY = "l2/us/sec-financial/v1/current.bin"
 _FINANCIAL_WIRE_LIMIT = 12 * 1024 * 1024
@@ -54,14 +62,30 @@ class PreparedUSFinancialPin:
     @classmethod
     def from_split(cls, split: SplitWire, *, sha256: str, body: bytes) -> Self:
         listing = decode_current_listing_master(split.listing.encode()).get("US")
-        if listing is None or listing.slice.session != split.session:
+        if listing is None:
             raise ValueError("prepared SEC input needs the exact US split listing")
+        previous = split_previous_session(split)
+        matches = (
+            matches_alpaca_preclose_listing(
+                listing, session=split.session, close_at=split.raw_closed_at
+            )
+            if previous is None
+            else matches_alpaca_previous_listing(
+                listing,
+                session=split.session,
+                previous_session=previous,
+                close_at=split.raw_closed_at,
+            )
+        )
+        if not matches:
+            raise ValueError("prepared SEC input needs the exact US split listing")
+        target = USSecDailyTarget(listing, split.raw_closed_at, previous_session=previous)
         return cls(
             sha256,
             split.raw_sha256,
             split.raw_scope_sha256,
             split.cutoff,
-            USSecDailyTarget(listing, split.raw_closed_at),
+            target,
             body,
         )
 
@@ -97,7 +121,7 @@ class PreparedUSFinancial(BaseModel):
             self.split_sha256 == pin.split_sha256
             and self.raw_day_sha256 == pin.raw_day_sha256
             and self.raw_scope_sha256 == pin.raw_scope_sha256
-            and sec.price_session == pin.target.listing.slice.session
+            and sec.price_session == pin.target.price_session
             and sec.price_close_at == pin.target.price_close_at
             and sec.listing_sha256 == pin.target.listing_sha256
             and self.split_cutoff == pin.split_cutoff
@@ -209,16 +233,18 @@ def read_prepared_us_pair(
 
 def save_prepared_us_financial(
     store: _PreparedStore, pair: PreparedUSFinancialPair, *, before_write: Callable[[], bool]
-) -> Literal["updated", "unchanged", "older", "conflict", "cutoff"]:
+) -> Literal["updated", "partial", "unchanged", "older", "conflict", "cutoff"]:
     """Do not replace a newer sealed packet; a conflict never retries against a new base."""
     if not before_write():
         return "cutoff"
     packet = pair.packet
+    reference = packet.financial.reference
+    incomplete_base = incomplete_sec_replay_base(reference)
     previous = _current(store)
     if previous is not None:
         old = previous[0].packet
-        if old.split_sha256 == packet.split_sha256 and old.financial.reference == (
-            packet.financial.reference
+        if would_downgrade_sec_replay(incomplete_base, old.financial.reference) or (
+            old.split_sha256 == packet.split_sha256 and reference == old.financial.reference
         ):
             return "unchanged"
         new_sec, old_sec = packet.financial.sec, old.financial.sec
@@ -252,4 +278,4 @@ def save_prepared_us_financial(
             return "conflict"
     if not result.etag or result.size != len(data) or result.metadata.get("sha256") != digest:
         raise LakePublishError("prepared US financial receipt differs from the candidate")
-    return "updated"
+    return "partial" if incomplete_base is not None else "updated"

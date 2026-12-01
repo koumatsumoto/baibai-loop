@@ -114,8 +114,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--market", choices=("JP", "US"), default="JP")
     parser.add_argument("--latest-json", required=True, type=Path)
     parser.add_argument("--history-json", type=Path, help="required for JP; US carries its history")
-    parser.add_argument(
+    subject = parser.add_mutually_exclusive_group()
+    subject.add_argument(
         "--proposal-id", help="check the JP latest, or this exact proposal in US latest/history"
+    )
+    subject.add_argument(
+        "--history-proposal-id", help="also match this exact JP history body to the fixed App"
     )
     parser.add_argument(
         "--require-completed",
@@ -129,7 +133,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.market == "US":
-        if args.history_json is not None or args.require_completed:
+        if (
+            args.history_json is not None
+            or args.history_proposal_id is not None
+            or args.require_completed
+        ):
             parser.error("US uses the combined view, not JP history or Case completion")
         return _check_us_view(args)
     if args.history_json is None:
@@ -209,6 +217,17 @@ def main(argv: list[str] | None = None) -> int:
             ):
                 raise ValueError
             print(f"PASS {stage}")
+            if args.history_proposal_id is not None:
+                stage = "selected_history"
+                if args.history_proposal_id != fixed:
+                    proposal = load_investment_proposal(connection, args.history_proposal_id)
+                    selected_view = read_saved_proposal_view(
+                        connection, proposal.proposal_id, records
+                    )
+                    row = next(row for row in rows if row["proposal_id"] == proposal.proposal_id)
+                    if encode_json(row) != encode_json(selected_view.model_dump(mode="json")):
+                        raise ValueError
+                print(f"PASS {stage}")
             stage = "fixed_case"
             completed = _fixed_case_completed(connection, proposal)
             print(f"PASS {stage}")

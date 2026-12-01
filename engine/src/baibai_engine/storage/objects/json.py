@@ -6,6 +6,7 @@ import base64
 import hashlib
 import tempfile
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from baibai_engine.storage.objects.r2 import (
@@ -92,6 +93,7 @@ def put_private(
     *,
     previous_etag: str | None,
     max_bytes: int = MAX_PRIVATE_OBJECT_BYTES,
+    single_attempt: bool = False,
 ) -> SavedObject:
     if not 0 < len(payload) <= max_bytes:
         raise ValueError("invalid private JSON payload size")
@@ -100,7 +102,12 @@ def put_private(
         path = Path(temporary) / "payload.json"
         path.write_bytes(payload)
         path.chmod(0o600)
-        result = store.put_file(
+        put = (
+            partial(store.put_file, single_attempt=True)
+            if single_attempt and isinstance(store, Boto3R2Store)
+            else store.put_file
+        )
+        result = put(
             key,
             path,
             sha256=digest,

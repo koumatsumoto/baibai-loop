@@ -92,7 +92,7 @@ def _current(session=_FRI, received_at=_RECEIVED):
     )
 
 
-def test_exact_open_projection_filters_native_primary_code_and_listing_states(calendar):
+def test_exact_open_projection_filters_native_primary_code_and_listing_states(calendar, caplog):
     snapshot = read_current_jp_master(
         _current(), calendar=calendar, as_of=_FRI, evaluation_time=_AFTER
     )
@@ -107,6 +107,7 @@ def test_exact_open_projection_filters_native_primary_code_and_listing_states(ca
         True,
     )
     assert not snapshot.securities["9000"].is_common_stock
+    assert not caplog.records
 
 
 @pytest.mark.parametrize("tickers", [(), ("5678", "4444", "5555", "9999")])
@@ -160,22 +161,46 @@ def test_no_verified_cash_calendar_basis_means_unavailable_not_empty(calendar, d
 
 
 @pytest.mark.parametrize(
-    ("session", "as_of"),
-    [
-        (_THU, _FRI),  # Today's open session must not read stale data.
-        (_FRI, _MON),  # A weekend basis is no longer valid on the next open day.
-        (_THU, _SUN),  # Even on a closed date, only the exact previous session.
-        (_MON, _SUN),  # Later section never supplies an earlier confirmed basis.
-        (_FRI, _THU),  # No historical replay from the current file.
-    ],
+    ("session", "as_of", "target"),
+    [(_THU, _FRI, _FRI), (_FRI, _MON, _MON), (_THU, _SUN, _FRI)],
 )
-def test_wrong_session_never_projects_another_day(calendar, session, as_of):
+def test_visible_older_section_keeps_its_date_and_warns(calendar, caplog, session, as_of, target):
+    snapshot = read_current_jp_master(
+        _current(session), calendar=calendar, as_of=as_of, evaluation_time=_AFTER
+    )
+    assert snapshot is not None
+    assert snapshot.as_of == session
+    assert list(snapshot.securities) == ["12A4", "9000"]
+    assert len(caplog.records) == 1
+    notice = caplog.records[0]
+    assert notice.levelname == "WARNING"
+    assert notice.message == (
+        f"WARNING: older JP listing master used: master_session={session} target_session={target}"
+    )
+
+
+@pytest.mark.parametrize(("session", "as_of"), [(_MON, _SUN), (_FRI, _THU)])
+def test_later_section_never_supplies_an_earlier_basis(calendar, caplog, session, as_of):
     assert (
         read_current_jp_master(
             _current(session), calendar=calendar, as_of=as_of, evaluation_time=_AFTER
         )
         is None
     )
+    assert not caplog.records
+
+
+def test_older_section_received_after_evaluation_time_is_unavailable(calendar, caplog):
+    assert (
+        read_current_jp_master(
+            _current(_FRI, received_at=_AFTER + timedelta(seconds=1)),
+            calendar=calendar,
+            as_of=_MON,
+            evaluation_time=_AFTER,
+        )
+        is None
+    )
+    assert not caplog.records
 
 
 def test_missing_jp_section_is_not_an_empty_valid_market(calendar):

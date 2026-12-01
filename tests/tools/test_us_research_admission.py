@@ -123,6 +123,33 @@ def test_shortened_friday_remains_eligible_at_confirmed_weekend_and_saved_read_s
     assert "現行銘柄区分の対象立会" in rendered
 
 
+def test_new_report_cannot_be_saved_before_the_independent_review(tmp_path, capsys):
+    _, source, listing, _, calendar, price = _inputs(tmp_path)
+    flags = current_flags(listing, calendar)
+    assert main(["draft-digest", source, *price, *flags], now=_NOW) == 0
+    payload = {
+        **json.loads(capsys.readouterr().out),
+        "reviewer_identity": "independent synthetic reviewer",
+        "conclusion": "pass",
+        "notes": "Evidence fixture.",
+    }
+    review_path = tmp_path / "review.json"
+    saved = tmp_path / "reviewed.json"
+    args = ["save", source, str(review_path), "--output", str(saved), *price, *flags]
+    tokyo = ZoneInfo("Asia/Tokyo")
+    pending_stamp = (_NOW + timedelta(microseconds=1)).astimezone(tokyo)
+    _write(review_path, {**payload, "reviewed_at": pending_stamp.isoformat()})
+    assert main(args, now=_NOW) == 2
+    assert capsys.readouterr().err == "FAIL review/save\n"
+    assert not saved.exists()
+
+    completed_stamp = _NOW.astimezone(tokyo)
+    _write(review_path, {**payload, "reviewed_at": completed_stamp.isoformat()})
+    assert main(args, now=_NOW) == 0
+    value = ReviewedReport.model_validate_json(saved.read_bytes())
+    assert value.review.reviewed_at.isoformat() == completed_stamp.isoformat()
+
+
 @pytest.mark.parametrize(
     "fault",
     [

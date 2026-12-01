@@ -45,6 +45,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
 )
 from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.investment_judgment.contracts import PerspectiveAssessment, PerspectiveModel
+from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_research_admission import (
     USResearchListingBasis,
     require_us_research_listing,
@@ -253,6 +254,7 @@ class _ScreeningBasis(_Record):
     generation_id: Text
     screening_selection_id: Text
     selection_sha256: Digest
+    price_session: date | None = Field(default=None, exclude_if=lambda day: day is None)
 
 
 class ReportDraft(_Record):
@@ -297,10 +299,8 @@ class ReportDraft(_Record):
     @model_validator(mode="after")
     def _evidence(self) -> Self:
         cutoff_et = _exchange_date(self.cutoff_at)
-        calendar_cited = (
-            str(self.calendar_source_url) == CALENDAR_URL
-            if self.uses_only_alpaca_price_evidence
-            else _listing_https(self.calendar_source_url, self.venue)
+        calendar_cited = str(self.calendar_source_url) == CALENDAR_URL or _listing_https(
+            self.calendar_source_url, self.venue
         )
         if (
             self.prepared_at < self.cutoff_at
@@ -309,9 +309,18 @@ class ReportDraft(_Record):
             or not calendar_cited
             or (
                 self.listing_basis is not None
-                and not self.expected_session_et
-                <= self.listing_basis.listing_session_et
-                <= cutoff_et
+                and (
+                    not self.expected_session_et <= self.listing_basis.admitted_session <= cutoff_et
+                    or (
+                        self.listing_basis.admission_session_et is not None
+                        and (
+                            self.screening_basis is None
+                            or self.listing_basis.listing_session_et > self.expected_session_et
+                            or self.listing_basis.listing_session_et
+                            >= self.listing_basis.admitted_session
+                        )
+                    )
+                )
             )
         ):
             raise ValueError("invalid report cutoff or calendar citation")
@@ -376,7 +385,9 @@ class ReportDraft(_Record):
         return self.daily_close or self.official_close
 
 
-def _require_screening_basis(draft: ReportDraft, path: Path | None) -> None:
+def _require_screening_basis(
+    draft: ReportDraft, path: Path | None, *, checked_at: datetime
+) -> None:
     ref = draft.screening_basis
     if ref is None:
         if path is not None:
@@ -395,6 +406,8 @@ def _require_screening_basis(draft: ReportDraft, path: Path | None) -> None:
             selection_id=ref.screening_selection_id,
             selection_sha256=ref.selection_sha256,
             session=draft.expected_session_et,
+            selection_session=ref.price_session,
+            checked_at=checked_at,
             known_at=draft.cutoff_at,
             listing=(draft.venue, draft.ticker),
             instrument_id=draft.listing_basis.instrument_id,
@@ -423,11 +436,12 @@ def admit_new_us_report(
         checked_at=checked_at,
         price_session=draft.expected_session_et,
         session_close_at=draft.session_close_at,
+        allow_previous_roster=draft.screening_basis is not None,
     )
     if draft.listing_basis is not None and draft.listing_basis != basis:
         raise ValueError("US Research draft identifies a different listing instance")
     admitted = draft.model_copy(update={"listing_basis": basis})
-    _require_screening_basis(admitted, runs_path)
+    _require_screening_basis(admitted, runs_path, checked_at=checked_at)
     return admitted
 
 
@@ -589,7 +603,7 @@ def _bind_report_review(draft: ReportDraft, review: ReportReview) -> str:
         review.report_id != draft.report_id
         or review.draft_sha256 != digest
         or reviewer_name == author_name
-        or review.reviewed_at < draft.prepared_at
+        or not review_is_in_order(draft.prepared_at, review.reviewed_at)
     ):
         raise ValueError("review does not bind this exact independent draft")
     return digest
@@ -611,7 +625,25 @@ def render(draft: ReportDraft, review: ReportReview) -> bytes:
         "## 観測価格と評価",
     ]
     if draft.listing_basis is not None:
-        lines.insert(5, f"- 現行銘柄区分の対象立会（ET）: {draft.listing_basis.listing_session_et}")
+        basis = draft.listing_basis
+        if basis.admission_session_et is None:
+            lines.insert(5, f"- 現行銘柄区分の対象立会（ET）: {basis.listing_session_et}")
+        elif basis.listing_session_et == draft.expected_session_et:
+            lines.insert(
+                5,
+                f"- 使用した価格日の銘柄マスター（ET）: {basis.listing_session_et}"
+                f"、調査の判定立会（ET）: {basis.admission_session_et}",
+            )
+        else:
+            lines.insert(
+                5,
+                f"- 使用した前立会の銘柄マスター（ET）: {basis.listing_session_et}"
+                f"、調査の判定立会（ET）: {basis.admission_session_et}",
+            )
+    if draft.screening_basis is not None and draft.screening_basis.price_session is not None:
+        lines.insert(
+            5, f"- 調査候補を選んだ選抜の価格日（ET）: {draft.screening_basis.price_session}"
+        )
     band = draft.iex_band
     if band is None:
         if draft.daily_close is None:
@@ -932,6 +964,10 @@ def _require_current_us_proposal(
     report = analysis.draft
     if report.listing_basis is None:
         raise ValueError("new US decision requires a currently admitted analytical report")
+    # The fixed Selection binds the UUID even if today's roster hasn't arrived.
+    # This is separate from carrying a signed decision across NY sessions.
+    screening_backed = report.screening_basis is not None
+    allow_review_rollover = screening_backed and draft.action in {"no_action", "defer"}
     actual = require_us_research_listing(
         *current,
         key=(report.venue, report.ticker),
@@ -939,8 +975,11 @@ def _require_current_us_proposal(
         checked_at=checked_at,
         price_session=report.expected_session_et,
         session_close_at=report.session_close_at,
+        allow_previous_roster=screening_backed,
     )
-    if actual != report.listing_basis:
+    if not report.listing_basis.permits_recheck(
+        actual, allow_retained_roster=allow_review_rollover
+    ):
         raise ValueError("US decision analysis identifies a different listing or session")
 
 
@@ -953,10 +992,10 @@ def prepare_us_proposal(
     sip_proof: CloseProof | None = None,
     runs_path: Path | None = None,
 ) -> str:
-    _require_screening_basis(analysis.draft, runs_path)
     require_close_receipt(analysis.draft, sip_proof)
     _validate_decision(draft, analysis)
     _require_current_us_proposal(draft, analysis, current, checked_at=checked_at)
+    _require_screening_basis(analysis.draft, runs_path, checked_at=checked_at)
     _require_future_horizon(draft, analysis, at=checked_at)
     render_reviewed_report(analysis)
     return _decision_digest(draft, analysis)
@@ -986,7 +1025,7 @@ class USProposal(_Record):
             or _decision_digest(draft, self.analysis) != review.draft_sha256
             or _one_line(draft.author_identity).casefold()
             == _one_line(review.reviewer_identity).casefold()
-            or not draft.prepared_at <= review.reviewed_at <= self.published_at
+            or not review_is_in_order(draft.prepared_at, review.reviewed_at, by=self.published_at)
         ):
             raise ValueError("independent review does not bind the exact US decision")
         _require_future_horizon(draft, self.analysis, at=self.published_at)
@@ -1009,7 +1048,6 @@ def save_us_proposal(
     runs_path: Path | None = None,
 ) -> USProposal:
     """Check the caller's current local pin after acquiring the App write lock."""
-    _require_screening_basis(analysis.draft, runs_path)
     require_close_receipt(analysis.draft, sip_proof)
     render_reviewed_report(analysis)
     with closing(connect_existing(path)) as connection, connection:
@@ -1018,6 +1056,7 @@ def save_us_proposal(
         # A wait for the writer or file decoding can cross the NY session boundary.
         published_at = clock()
         _require_current_us_proposal(draft, analysis, current, checked_at=published_at)
+        _require_screening_basis(analysis.draft, runs_path, checked_at=published_at)
         proposal = USProposal(
             decision=draft, analysis=analysis, review=review, published_at=published_at
         )

@@ -624,6 +624,14 @@ def test_later_malformed_page_does_not_return_a_partial_day(wire):
     assert wire.waits == []
 
 
+@pytest.mark.parametrize("key", [False, []])
+def test_nontext_continuation_is_not_a_complete_option_day(wire, key):
+    wire.reply = lambda url: (200, {}, {"data": [], "pagination_key": key})
+    with pytest.raises(ProviderFetchStoppedError, match=r"invalid.*pagination_key"):
+        wire.acquire()
+    assert len(wire.calls) == 1
+
+
 def test_repeated_pagination_key_cannot_loop_or_complete_a_day(wire):
     wire.reply = lambda url: success(rows=[], next_page="same")
     with pytest.raises(ProviderFetchStoppedError, match=r"repeated.*pagination_key"):

@@ -402,7 +402,12 @@ export function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) 
   )
 }
 
-export function PendingOrdersCard({ reservations }: { reservations: ReservationView[] }) {
+export function PendingOrdersCard({ reservations, generatedAt }: {
+  reservations: ReservationView[]; generatedAt: string
+}) {
+  // The view cannot report changes after it was generated. Compare recorded instants,
+  // not the browser clock or the broker's human-readable expiry label.
+  const generatedTime = Date.parse(generatedAt)
   return <SectionCard hint={HINT.reservations} meta={<Badge variant="secondary">{reservations.length} 件</Badge>} title="未約定注文">
     <Table>
       <TableHeader className="bg-muted/60"><TableRow className="hover:bg-transparent">
@@ -422,7 +427,12 @@ export function PendingOrdersCard({ reservations }: { reservations: ReservationV
           <span className="ml-2 text-xs text-muted-foreground">× {formatUnitPriceYen(Number(reservation.price_guard_yen))}</span>
         </TableCell>
         <TableCell className="text-right">{reservation.side === 'sell' ? '—' : <YenAmount className="font-medium" value={reservation.reserved_yen} />}</TableCell>
-        <TableCell className="pr-5 text-right sm:pr-6">{reservation.expiry_label ?? '未指定'}</TableCell>
+        <TableCell className="pr-5 text-right sm:pr-6">
+          {reservation.expiry_label ?? '未指定'}
+          {reservation.expires_at !== null && Date.parse(reservation.expires_at) < generatedTime && (
+            <span className="mt-1 block whitespace-normal text-xs text-muted-foreground">期限経過・結果未確認</span>
+          )}
+        </TableCell>
       </TableRow>)}</TableBody>
     </Table>
   </SectionCard>
@@ -495,7 +505,7 @@ export function DashboardPage() {
         </Card>
       ))}
 
-      {data !== null && data.ledger_error === null && data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} />}
+      {data !== null && data.ledger_error === null && data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
 
       {outcomesError !== null
         ? <Alert><CircleAlert /><AlertTitle>運用成績を読み込めません</AlertTitle><AlertDescription>{outcomesError}</AlertDescription></Alert>

@@ -8,7 +8,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 from threading import Event
+from zoneinfo import ZoneInfo
 
 import pytest
 from tests.helpers.us_research_admission import (
@@ -175,6 +177,16 @@ def test_refreshed_same_session_identity_preserves_the_review_and_saved_read(
     # Latest receipts intentionally postdate the signed analysis's cutoff.
     assert cli.main(digest, now=_SAVE_AT) == 0
     assert json.loads(capsys.readouterr().out) == expected
+    review_path = Path(publish[3])
+    review = json.loads(review_path.read_bytes())
+    tokyo = ZoneInfo("Asia/Tokyo")
+    future = (_SAVE_AT + timedelta(microseconds=1)).astimezone(tokyo)
+    _write(review_path, {**review, "reviewed_at": future.isoformat()})
+    before = app.read_bytes()
+    assert cli.main(publish, now=_SAVE_AT) == 2
+    assert capsys.readouterr().err == "FAIL US proposal save\n"
+    assert app.read_bytes() == before
+    _write(review_path, {**review, "reviewed_at": _SAVE_AT.astimezone(tokyo).isoformat()})
     assert cli.main(publish, now=_SAVE_AT) == 0
     assert json.loads(capsys.readouterr().out) == expected
     before = app.read_bytes()

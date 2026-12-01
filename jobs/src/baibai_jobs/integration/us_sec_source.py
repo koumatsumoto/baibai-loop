@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Literal
@@ -75,7 +75,11 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
     VerifiedObjectMetadataReader,
 )
-from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, USSecIdentityStatus
+from baibai_jobs.integration.us_sec_daily import (
+    USSecDailyTarget,
+    USSecIdentityStatus,
+    USSecIdentityTarget,
+)
 from baibai_jobs.integration.us_sec_index_days import sec_index_quarters, select_sec_index_days
 from baibai_jobs.integration.us_sec_intake_plan import (
     SecPeriodicAccession,
@@ -422,11 +426,22 @@ class USSecDailySource:
 
     def capture_identity(
         self,
-        target: USSecDailyTarget,
+        target: USSecIdentityTarget,
         *,
         deadline: datetime,
     ) -> USSecIdentityStatus:
-        deadline = min(deadline, target.price_close_at)
+        # Capture the actual current roster on its NY date, including after its own
+        # market close. Eligibility for a subsequent price session is checked on replay.
+        now = self._clock()
+        day = target.listing.slice.session
+        if (
+            now.utcoffset() is None
+            or now.astimezone(_NY).date() != day
+            or target.listing.received_at > now
+            or target.listing.received_at.astimezone(_NY).date() != day
+        ):
+            return "unavailable"
+        deadline = min(deadline, datetime.combine(day + timedelta(days=1), time.min, _NY))
         store = self.store_within(deadline)
         try:
             return self._capture_identity(store, target, deadline=deadline)
@@ -436,7 +451,7 @@ class USSecDailySource:
     def _capture_identity(
         self,
         store: SecOriginalStore,
-        target: USSecDailyTarget,
+        target: USSecIdentityTarget,
         *,
         deadline: datetime,
     ) -> USSecIdentityStatus:
@@ -444,8 +459,8 @@ class USSecDailySource:
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
         session = target.listing.slice.session
         digest = target.listing_sha256
-        prior = checkpoint.preclose_identity(
-            listing_session=session, listing_sha256=digest, price_close_at=target.price_close_at
+        prior = checkpoint.observed_identity(
+            listing_session=session, listing_sha256=digest, as_of=self._clock()
         )
         if checkpoint.identity is not None and checkpoint.identity.listing_session > session:
             return "unavailable"
@@ -516,9 +531,10 @@ class USSecDailySource:
             directory=ref,
             submissions={cik: orig for cik, orig in saved.items() if cik in scope},
         )
-        advanced = checkpoint.with_preclose_identity(proof, price_close_at=target.price_close_at)
-        if self._clock() >= deadline:
+        sealed_at = self._clock()
+        if sealed_at >= deadline:
             return "unavailable"
+        advanced = checkpoint.with_observed_identity(proof, as_of=sealed_at)
         if advanced != checkpoint:
             write_sec_intake_current(store, advanced, previous=previous)
         if set(scope) - saved.keys():
@@ -615,6 +631,7 @@ class USSecDailySource:
         *,
         transport: _WindowTransport,
         deadline: datetime,
+        include_cover: bool = True,
     ) -> SecFilingReceipts:
         query = SecFilingDocumentQuery(filing.issuer_cik, filing.accession)
         index = self._archive_original(
@@ -640,6 +657,8 @@ class USSecDailySource:
         if public is None or public.report_end != filing.report_end or self._clock() >= deadline:
             return SecFilingReceipts()
         index_ref = self._save_archive(store, index, prior.index)
+        if not include_cover:
+            return prior.model_copy(update={"index": index_ref})
         cover = self._archive_original(
             store,
             SecFilingDocumentQuery(filing.issuer_cik, filing.accession, filing.primary_document),
@@ -738,22 +757,27 @@ class USSecDailySource:
         bridge = _annual_bridge(
             (native[accession] for accession in accessions if accession in native), native
         )
+        fact_targets = dict(need_facts)
         if bridge is not None and bridge[0] in need_facts:
             _, annual = bridge
-            if annual.accession not in need_facts and (cik, annual.accession) not in outcomes:
-                staged = self._filing_originals(
-                    store,
-                    annual,
-                    origins.get(annual.accession, SecFilingReceipts()),
-                    transport=transport,
-                    deadline=deadline,
-                )
-                origins[annual.accession] = staged
-                if staged.index is not None and staged.cover is not None:
-                    need_facts[annual.accession] = annual
+            if annual.accession not in need_facts:
+                staged = origins.get(annual.accession, SecFilingReceipts())
+                if (cik, annual.accession) not in outcomes:
+                    # The bridge uses the older filing's fiscal periods, not its stock classes.
+                    staged = self._filing_originals(
+                        store,
+                        annual,
+                        staged,
+                        transport=transport,
+                        deadline=deadline,
+                        include_cover=False,
+                    )
+                    origins[annual.accession] = staged
+                if staged.index is not None:
+                    fact_targets[annual.accession] = annual
 
         facts_ref = previous.companyfacts
-        if need_facts:
+        if fact_targets:
             query = SecEdgarQuery("companyfacts", cik)
             facts = (
                 read_saved_sec_json(store, facts_ref, query)
@@ -761,17 +785,17 @@ class USSecDailySource:
                 else None
             )
             available = (
-                available_sec_companyfacts_accessions(facts, need_facts, cutoff=self._clock())
+                available_sec_companyfacts_accessions(facts, fact_targets, cutoff=self._clock())
                 if facts is not None
                 else frozenset()
             )
-            if len(available) != len(need_facts):
+            if len(available) != len(fact_targets):
                 fresh = self._fresh_json(query, transport=transport, deadline=deadline)
                 if fresh is not None and self._clock() < deadline:
                     facts_ref = _save_sec_json(store, fresh)
                     available = available_sec_companyfacts_accessions(
                         fresh,
-                        need_facts,
+                        fact_targets,
                         cutoff=self._clock(),
                     )
             for accession in need_facts:
@@ -790,8 +814,7 @@ class USSecDailySource:
                         update={"acquisition": "ready"}
                     )
                     status = "ready"
-                if accession in accessions:
-                    outcomes[cik, accession] = status
+                outcomes[cik, accession] = status
         return SecIssuerReceipts(
             submissions=submissions_ref,
             companyfacts=facts_ref,
@@ -973,6 +996,7 @@ class USSecDailySource:
             listing_session=target.listing.slice.session,
             listing_sha256=target.listing_sha256,
             price_close_at=target.price_close_at,
+            previous_session=target.previous_session,
         )
         scope = None
         if proof is not None:

@@ -91,6 +91,8 @@ function renderableProposal(proposal: USProposalView | null | undefined) {
       || !hasScenarioAmounts(comparison.base) || !hasScenarioAmounts(comparison.downside)
   if (![proposal.proposal_id, proposal.draft_sha256, proposal.ticker, proposal.venue,
     proposal.share_class, proposal.reason, proposal.revisit_when, proposal.session_et].every(hasText)
+    || (proposal.screening_session_et != null && (!hasText(proposal.screening_session_et)
+      || proposal.screening_session_et > proposal.session_et))
     || ![cutoff_at, reviewed_at, published_at].every(hasZonedClock)
     || (close !== null && (!hasPositiveDecimalText(close?.price_usd) || !hasZonedClock(close.observed_at)
       || (close.origin !== 'listing_exchange' && close.origin !== 'alpaca_sip_daily_close'
@@ -200,6 +202,7 @@ export function USProposal({ state, above, historyUnavailable }: {
               <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
                 <div><dt>情報締切（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.cutoff_at} /></dd></div>
                 <div><dt>対象立会日（米東部時間）</dt><dd className="text-muted-foreground"><time dateTime={proposal.session_et}>{proposal.session_et}</time></dd></div>
+                {proposal.screening_session_et && <div><dt>調査候補を選んだ価格日（米東部時間）</dt><dd className="text-muted-foreground"><time dateTime={proposal.screening_session_et}>{proposal.screening_session_et}</time></dd></div>}
                 <div>
                   <dt>{priceLabel}</dt>
                   <dd className="break-words text-muted-foreground">{price ? `USD ${price.price_usd} / 株` : '未確認'}</dd>

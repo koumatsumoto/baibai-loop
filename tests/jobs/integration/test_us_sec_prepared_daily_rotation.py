@@ -1,6 +1,5 @@
 """Production-shaped independently scheduled daily US/JP readers, with a slow SEC replay."""
 
-from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from json import dumps
 from urllib.parse import parse_qs, urlsplit
@@ -9,17 +8,18 @@ from zoneinfo import ZoneInfo
 
 from httpx2 import MockTransport
 from tests.jobs.integration.test_listing_master_current import _Store
-from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
+from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance, _with_finance_reference
 from tests.jobs.integration.test_us_technical_handoff import _AUTH, _body, _preclose_test_roster
 from tests.jobs.integration.test_us_technical_input import _DAYS, _FRI, _MON, _calendars
 
 from baibai_engine.data_collection.providers.alpaca import BarsResponse
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
+from baibai_engine.data_collection.providers.alpaca_sip_native import save_alpaca_sip_day
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
-from baibai_jobs.integration.us_daily_native import write_alpaca_sip_day
+from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
 from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 from baibai_jobs.integration.us_sec_prepared import (
     CURRENT_PREPARED_US_FINANCIAL_KEY,
@@ -89,7 +89,7 @@ def _admit_daily_split(store, session):
         closed_session_pin=True,
     )
     assert raw_receipts is not None
-    raw = write_alpaca_sip_day(store, raw_receipts)
+    raw = save_alpaca_sip_day(store, prepare_alpaca_sip_day(raw_receipts))
     assert raw is not None
     assert not raw.day.unverified
 
@@ -137,9 +137,9 @@ def _admit_daily_split(store, session):
 
 
 def _after_freeze(store, pin, when):
-    finance = replace(
+    finance = _with_finance_reference(
         _saved_finance(pin.target, when - timedelta(seconds=1)),
-        reference=f"fx:financial:{pin.target.listing.slice.session.isoformat()}",
+        f"fx:financial:{pin.target.listing.slice.session.isoformat()}",
     )
     packet = prepare_us_financial(pin, finance, prepared_at=when)
     assert save_prepared_us_financial(store, packet, before_write=lambda: True) == "updated"

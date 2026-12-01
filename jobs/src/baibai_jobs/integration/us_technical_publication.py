@@ -40,6 +40,10 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import TECHNICAL_STARTER_SESSIONS
+from baibai_jobs.integration.us_sec_financial_read import (
+    incomplete_sec_replay_base,
+    would_downgrade_sec_replay,
+)
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 
 
@@ -77,8 +81,7 @@ def _evaluation_time(ready: ReadyUSSplit) -> datetime:
 
 def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
     technical = ready.technical
-    # No trial, partial calendar or mutable "now" roster can become a publication.
-    technical.candidate_targets()
+    technical.require_publication_scope()
     finance = ready.financial
     evaluation_time = _evaluation_time(ready)
     financial_models: list[GeneratedModel] = []
@@ -131,6 +134,8 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         "split_sha256": ready.sha256,
         "raw_day_sha256": ready.raw_sha256,
         "listing_sha256": technical.listing_sha256,
+        "listing_session": technical.listing_session.isoformat(),
+        "listing_received_at": technical.listing_received_at.isoformat(),
         "session": technical.price_session.isoformat(),
         "cutoff_at": technical.cutoff_at.isoformat(),
         "basis": "fixed_vendor_split_at_receipt",
@@ -205,6 +210,13 @@ def seed_us_publication(
         raise ValueError("US seeding requires the owner's new, empty Runs path")
     if ready is not None and not ready.technical.cutoff_at <= _evaluation_time(ready) <= cutoff:
         ready = None
+    if ready is not None and ready.financial is not None and previous is not None:
+        incomplete_base = incomplete_sec_replay_base(ready.financial.reference)
+        # Prepared can advance independently; retain the already admitted complete pair.
+        if incomplete_base is not None and would_downgrade_sec_replay(
+            incomplete_base, previous_financial_reference(previous)
+        ):
+            ready = None
     store = ScreeningSelectionStore(next_runs)
     if previous is not None and store.retain_latest_us(
         previous,

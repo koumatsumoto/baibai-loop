@@ -57,6 +57,7 @@ from baibai_engine.machine_analysis.screening.policies.discovery import (
     evaluate_discovery_rows,
     project_discovery_row,
 )
+from baibai_engine.machine_analysis.screening.selection_query import read_publication_headers
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import (
@@ -342,6 +343,11 @@ def integrate_models(
             source_key=SPLIT_CURRENT_KEY,
             cutoff=evaluation_time,
         )
+        us_industry = (
+            us_input.us_industry
+            if us_input is not None and us_status == "published" and us_input.sha256 != prior_digest
+            else None
+        )
         del us_input  # Release the full US model panel before JP model work.
         phase_started = _phase_progress("economic_input")
         economic_requests = (
@@ -369,6 +375,7 @@ def integrate_models(
                 manifest_sha256=prepared.release_sha256,
             ),
             economic_input=economic_input,
+            us_industry=us_industry,
             as_of=as_of,
             evaluation_time=evaluation_time,
             ttm_rules=DEFAULT_TTM_RULES,
@@ -413,6 +420,11 @@ def integrate_models(
                 manifest_sha256=prepared.release_sha256,
             ),
             next_runs,
+        )
+        # Keep only realized selections from the very Runs staged below. US input
+        # jobs (including a late ready packet) cannot supply a publication here.
+        headers = read_publication_headers(
+            next_runs, selection_ids={"JP": selection_id, "US": None}
         )
         _phase_progress("screening", phase_started)
         with exclusive_lock(market.parent / ".machine-pull.lock", subject="machine pull"):
@@ -459,12 +471,15 @@ def integrate_models(
         "asof": as_of.isoformat(),
         "models_ready": True,
         "us_technical_publication": us_status,
+        "screening_publications": {
+            market: header.as_dict() if header is not None else None
+            for market, header in headers.items()
+        },
         "generation_id": generation.metadata.generation_id,
         "selection_id": selection_id,
         "selection_method": selection.result.policy.method,
         "company_count": len(subjects),
         "model_count": saved.model_count,
-        "candidate_count": len(selection.result.tickers),
         "screening_price_inputs": selection.price_inputs,
         "screening_summary": selection.result.summary,
         "growth_start": None if growth_start is None else growth_start.isoformat(),

@@ -13,6 +13,7 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsPage,
     JQuantsRateLimitError,
     JQuantsSource,
+    next_page_query,
     page_envelope,
 )
 from baibai_engine.data_collection.transport.http import ReadRetry, check_acquisition_deadline
@@ -111,11 +112,7 @@ class JQuantsHTTP:
                 raise JQuantsAcquisitionError(f"J-Quants request failed: {failure_kind}")
             assert page is not None
             yield page
-            payload = page_envelope(page)
-            cursor = payload.get("pagination_key")
-            if cursor is None or cursor == "":
+            next_query = next_page_query(page_envelope(page), base_query, seen)
+            if next_query is None:
                 return
-            if not isinstance(cursor, str) or cursor in seen:
-                raise JQuantsAcquisitionError("invalid or repeated J-Quants pagination key")
-            seen.add(cursor)
-            query = {**base_query, "pagination_key": cursor}
+            query = next_query

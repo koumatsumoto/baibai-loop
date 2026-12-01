@@ -2,7 +2,7 @@
 
 米国株も、銘柄・現地の立会日・価格基準・出典を分けて読む。条件付き購入・保有継続・売却検討・見送り・判断保留のうち、査読済みの判断を[Webの「売買提案」→「米国株」](../../web/README.md#表示の意味)で読む。原本や通貨は日本株と異なり、円台帳・注文・順位は共用しない。
 
-- **通常運用**：[共通日次の米国ジョブ](../../jobs/OPERATIONS.md#米国株の日次入力)が引け済み立会の無調整SIP日足を保存し、次に使う現行US区画を更新する。同じ立会・銘柄について分割調整済みSIPの短い系列も別に用意できれば、後続のモデル統合で米国のテクニカルと探索索引を同じRunsに収める。SECの同一発行体・期・公表時点が資料と結び付く場合は、価格条件が不成立でも財務・成長から調査候補にできる。米国ジョブの成功はそれ自体では公開成功ではなく、この経路は提案を自動発行しない。
+- **通常運用**：[共通日次の米国ジョブ](../../jobs/OPERATIONS.md#米国株の日次入力)が引け済みNY立会の無調整SIP日足を、直前のNY立会の銘柄マスターを優先して保存し、次に使う現行US区画を更新する。その版がなければ、対象の引け前に実受領した別の版で続行し、期待日と実受領日を警告に残す。引け以後の版や、異なる銘柄IDに価格を引き継がない。同じ立会・銘柄について分割調整済みSIPの短い系列も別に用意できれば、後続のモデル統合で米国のテクニカルと探索索引を同じRunsに収める。SECの同一発行体・期・公表時点が資料と結び付く場合は、価格条件が不成立でも財務・成長から調査候補にできる。米国ジョブの成功はそれ自体では公開成功ではなく、この経路は提案を自動発行しない。
 - **この手順**：許可済みの原本を私有ディレクトリに固定し、USDの分析・別査読・判断を隔離Appで確かめる。取得・モデル生成・App保存・配信・認証Web読戻しは別の成功。
 - **受入記録**：全対象の日次・選抜は [#3043](https://github.com/koumatsumoto/baibai-loop/issues/3043)、実案件の新規判断と画面は [#3022](https://github.com/koumatsumoto/baibai-loop/issues/3022)、日米市場連動の調査は [#3020](https://github.com/koumatsumoto/baibai-loop/issues/3020)。一つの試行や受入で他を完了扱いにしない。
 
@@ -34,7 +34,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 NY開場日は当日の銘柄マスターで絞り、確認済み休場日は直近完了立会日のマスターを使う。`--asof` は省略可。指定する場合は暦で確認した直近完了NY立会日に一致させ、任意の過去日には戻らない。`result.json`・`calendar.json`・元の応答と `batch-*/capture.json` を同じ私有ディレクトリに残す。全体が揃わなければ終了は非0。完全に受領した対象バッチは使えるが、欠測・未確認や全件の受入とは区別する。
 
-調査原稿の `daily_close` は対象の `sip_daily_close_fields` から作り、`--daily-close-proof` にはその銘柄を含む `capture.json` を指定する。受領バッチ・`result.json`・取得に使ったマスターを崩さず、比較には一種類の価格だけを書く。別の許可済み手段で固定した原本を使う形も[取得から保存・読戻しの例](../../tests/tools/test_us_research_report_daily_close.py)にある。SIP利用権の否認や証拠不足はIEXで埋めない。
+調査原稿の `daily_close` は対象の `sip_daily_close_fields` から作り、`--daily-close-proof` にはその銘柄を含む `capture.json` を指定する。日次取得の受領バッチは、調査・提案の作成と保存のどちらでも、同じ `result.json` に載った原本を使う。取得に使ったマスターも残し、比較には一種類の価格だけを書く。別の許可済み手段で固定した原本を使う形も[取得から保存・読戻しの例](../../tests/tools/test_us_research_report_daily_close.py)にある。SIP利用権の否認や証拠不足はIEXで埋めない。
 
 ### 米国株テクニカルを隔離して計算する
 
@@ -54,11 +54,11 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 
 1. 一社の分析原稿に、ティッカー・上場市場（XNAS／XNYS／XASE／ARCX／BATS／TXSE）・株式クラス・CIK・USD・情報締切と作成時刻を記入する。Alpaca銘柄IDは現行マスターと暦で結び付け、会社・株式クラスはSEC等の原典で別に照合する。
 2. 当期の開示・対象期間・必要な反対材料を実際に読み、原典・読取時刻と結論を区別する。比較時は同じ元手・終期で基本／下振れの一株価値・取得権のある分配と無利息USD現金を比べ、前提を示す。未確認の数量・執行条件・円換算・税費用は含めない。必要な根拠がなければ `comparison: null` と未確認理由を書く。
-3. 別担当が原典、価格と権利、期間、反証、比較前提を読み、出力の `report_id` と `draft_sha256` に査読者・時差付き日時・`conclusion: "pass"`・確認内容を結び付ける。[原稿と査読JSONの例](../../tests/tools/test_us_research_report.py)。CLIは資料の真偽や査読者本人を認証しない。
+3. 別担当が原典、価格と権利、期間、反証、比較前提を読み、出力の `report_id` と `draft_sha256` に査読者・時差付き日時・`conclusion: "pass"`・確認内容を結び付ける。査読時刻は原稿作成時刻以降、保存時刻以前とする。[原稿と査読JSONの例](../../tests/tools/test_us_research_report.py)。CLIは資料の真偽や査読者本人を認証しない。
 
-同じ `selection-context --market US` で `--discovery-question universe` は保存済みの全対象、`input_gap` はテクニカルまたは成長の判定材料が足りない対象を返す。当日価格のある普通株で成長は不採用でも、四半期の営業利益と利益率が改善し、発行体全体の同日株式時価を確認できない場合も、回復経路の入力不足として区別する。どの点検結果も、それだけで調査候補や発注対象にはならない。
+同じ `selection-context --market US` で `--discovery-question universe` は保存済みの全対象、`input_gap` はテクニカルまたは成長の判定材料が足りない対象を返す。当日価格のある普通株で成長は不採用でも、その日の実際の引けまでに公表された四半期の営業利益と利益率が改善し、発行体全体の同日株式時価を確認できない場合も、回復経路の入力不足として区別する。引け後に公表された情報は、評価時刻までに確認できれば価格に依存しない成長判定には使える。どの点検結果も、それだけで調査候補や発注対象にはならない。
 
-通常選抜から選んだ銘柄は、`selection-context --market US` の `generation_id`・`screening_selection_id`・`selection_sha256` を原稿の `screening_basis` に記録し、四つの作成・保存入口へ同じ `--runs-path "$PINNED_RUNS"` を渡す。選抜された銘柄ID・市場・ティッカー・立会を照合し、保存済みのSECモデルがあればCIKも照合する。原稿の締切後に発行された候補は使わない。銘柄指定の原稿と発行済みの読戻しには不要。
+通常選抜から選んだ銘柄は、`selection-context --market US` の `generation_id`・`screening_selection_id`・`selection_sha256` を原稿の `screening_basis` に記録し、四つの作成・保存入口へ同じ `--runs-path "$PINNED_RUNS"` を渡す。選抜が評価価格より遅れているときは、同じ出力の `price_session` も `screening_basis` に写す。原稿の締切までに発行済みで、作成・保存時に渡したRunsにもその評価価格日までに新しい米国選抜がない場合だけ使う。認証Webも、調査候補を選んだ価格日と評価の対象立会日を別々に表示する。評価には別に直近完了立会の無調整SIP等を照合する。最新の完了立会と選抜の銘柄IDを照合できる適格な旧マスターは、実日付と対象日を警告して使う。購入・保有・売却も、同じNY市場日に査読済みの判断と本人が確認した同一銘柄の保有状況が揃えば、当日版マスターを待たずに保存できる。評価に使うのは実時点の直近完了立会で、次に開く市場の引けを待たない。銘柄指定の新規調査に、古いマスターとティッカーだけの日足を結び付けない。選抜された銘柄ID・市場・ティッカー・選抜の立会を照合し、保存済みのSECモデルがあればCIKも照合する。原稿の締切後に発行された候補は使わない。銘柄指定の原稿と発行済みの読戻しには不要。
 
 新規の `draft-digest` / `save` には取得時の現行マスターと固定したPaperのNY暦を渡す。`--calendar-proof` には取得の `calendar.json`、または[合成例の形式](../../tests/tools/test_us_research_report_daily_close.py)で固定した、`date_type=TRADING` の完全な実受領を使う。暦も価格も、URL・全文受領時刻・応答全文とSHAを後付けしない。
 
@@ -72,7 +72,9 @@ uv run --offline python -m tools.experiments.us_research_report save \
   --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
 ```
 
-XASE・ARCX・BATS・TXSEは、`calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。価格を使う場合は、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。価格が未確認なら、現行マスターと受領済みの暦で同じ銘柄・立会を確認し、価格・IEX・現金比較を書かず、未確認事項と再確認条件を明記して `defer` としてのみ保存できる。
+固定受領したAlpaca Paperの暦を使う場合は、上場市場を問わず `calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。XNAS・XNYSで別に確認した上場取引所の暦を引用する場合も、`--calendar-proof` は省略しない。
+
+XASE・ARCX・BATS・TXSEで価格を使う場合は、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。価格が未確認なら、現行マスターと受領済みの暦で同じ銘柄・立会を確認し、価格・IEX・現金比較を書かず、未確認事項と再確認条件を明記して `defer` としてのみ保存できる。
 
 XNAS・XNYSで日足を原稿に記録しない保留や取引所からの直接受領では `--daily-close-proof` を外す。Nasdaqの公式値をSIPから採る場合のみ[別の証拠](#nasdaqの公式終値を固定受領から読む)を指定する。保存は私有新規ファイル。原稿を変えたら再査読する。表示用の本文も必要なら、未使用の私有ファイルへ出し `check-render` で原稿と本文を照合する。両方とも原本の再取得はしない。
 
@@ -113,6 +115,8 @@ uv run --offline python -m tools.experiments.us_research_report proposal-show \
 ```
 
 分析査読と提案査読を使い回さない。提案ID・原稿SHAと元の査読済み分析を結び付け、保存時にも同じ銘柄ID・取引所・直近完了立会を確認する。休場日の再取得でも同一銘柄・同一立会なら同じ査読を使えるが、異なれば見直す。原本は保存済みの読戻しに不要。ID省略時は最新1件、該当なしは `null`（終了1）、DBや保存行の異常はエラー（終了2）。異常時に旧判断を代用しない。隔離Appの成功は本番配信・発注を意味しない。
+
+次のNY立会に移っても直近完了立会が変わっていなければ、選抜付きの見送り・保留だけは前立会の査読を新規保存に使える。購入・保有・売却、および選抜を使わない新規提案は新しい立会に合わせて分析を照合し、査読し直す。
 
 <a id="us-iex-live-acceptance"></a>
 ## Alpaca Paperの実接続を確認する

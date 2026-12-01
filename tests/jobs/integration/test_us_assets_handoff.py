@@ -127,6 +127,27 @@ def test_private_cli_uses_full_assets_original_and_same_sip_daily_transport(
     assert not (tmp_path / "not-a-public-output").exists()
 
 
+def test_private_assets_handoff_keeps_the_original_when_every_listing_is_excluded(tmp_path):
+    body = [_asset(50, "PINK", "OTC")]
+    packets = tmp_path / "assets"
+    result = us_assets_handoff.acquire_us_assets(
+        previous=None,
+        directory=packets,
+        expected_ny_date=_RECEIVED.date(),
+        transport=MockTransport(lambda request: _whole(request, body)),
+        credentials=AlpacaCredentials(*_ENV.values()),
+        clock=lambda: _RECEIVED,
+    )
+    assert result["status"] == "complete"
+    assert result["assets"] == 1
+    assert result["targets"] == 0
+    assert result["excluded"] == {"other_feed": 1}
+    payload = (packets / "assets.json").read_bytes()
+    assert payload == json.dumps(body, separators=(",", ":")).encode()
+    assert result["assets_sha256"] == sha256(payload).hexdigest()
+    assert not read_local_listing_master(packets / "listing-master.json")["US"].slice.rows
+
+
 @pytest.mark.parametrize("command", ["export", "stage", "download", "replay-copy"])
 def test_assets_cli_does_not_stage_download_or_replay_to_shared_storage(
     command, tmp_path, capsys, monkeypatch

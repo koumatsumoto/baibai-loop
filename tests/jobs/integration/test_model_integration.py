@@ -212,18 +212,30 @@ def test_models_policy_and_lake_share_the_same_fixed_inputs_without_web(integrat
     assert result["machine"]["local_runs_refreshed"] is True
     publication = read_publication(path=arguments["runs"])
     assert read_publication(path=arguments["runs"]).selection_id == result["selection_id"]
+    assert result["screening_publications"] == {
+        "JP": {
+            "selection_id": publication.selection_id,
+            "generation_id": publication.generation.generation_id,
+            "model_as_of": publication.generation.as_of.isoformat(),
+            "evaluation_time": publication.generation.evaluation_time.isoformat(),
+            "published_at": publication.published_at.isoformat(),
+        },
+        "US": None,
+    }
     assert publication.selection.result.policy.method == "opportunity-discovery-v3"
     assert result["selection_method"] == "opportunity-discovery-v3"
     assert (
         not {"screening_status", "market_updated", "delta_measured", "entered", "exited"}
         & result.keys()
     )
-    assert result["candidate_count"] == 2
+    assert "candidate_count" not in result
+    assert result["screening_summary"]["planned_stocks"] == 2
     assert result["company_count"] == 2
     assert result["model_count"] == 2
     assert render_generation(result) == [
         "モデル生成: 2社 / 2件 / 探索母集団2社",
         "同日価格観測: 適格0/2社",
+        "米国株選抜（Runs）: この世代には未採用",
     ]
     assert result["screening_price_inputs"]["valid_count"] == 0
     assert result["screening_price_inputs"]["universe_count"] == 2
@@ -254,6 +266,18 @@ def test_generation_failure_does_not_publish_or_save_a_partial_run(integration, 
     monkeypatch.setattr(job, "read_and_generate_models", fail)
     with pytest.raises(ValueError, match="invalid model input"):
         job.integrate_models(**arguments)
+    assert "publish" not in events
+    assert not arguments["runs"].exists()
+
+
+def test_missing_current_jp_selection_cannot_publish_the_next_runs(integration, monkeypatch):
+    arguments, events = integration
+    monkeypatch.setattr(ScreeningSelectionStore, "publish", lambda *_: False)
+    with pytest.raises(
+        job.LakePublishError, match="Runs lacks the selection for the selected Lake"
+    ):
+        job.integrate_models(**arguments)
+    assert "stage" not in events
     assert "publish" not in events
     assert not arguments["runs"].exists()
 

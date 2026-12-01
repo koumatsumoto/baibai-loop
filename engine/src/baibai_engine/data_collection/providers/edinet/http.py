@@ -58,10 +58,10 @@ class EDINETHTTP:
                 response = self._session.get(
                     url, timeout=timeout, allow_redirects=False, stream=True
                 )
-                # A broken refusal body must not turn a known denial into transport retries.
+                # An error body must not hide a known status or its Retry-After.
                 if response.status_code in {401, 403}:
                     raise EdinetAccessDeniedError(response.status_code)
-                body = b"" if response.status_code == 429 else bytes(response.content)
+                body = bytes(response.content) if response.status_code == 200 else b""
                 received_at = datetime.now(UTC)
             except requests.RequestException as error:
                 # Keep the original exception (which may contain the key URL) out

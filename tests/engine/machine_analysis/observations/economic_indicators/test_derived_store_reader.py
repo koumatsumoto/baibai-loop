@@ -3,14 +3,25 @@
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime
+from urllib.parse import urljoin
 
+import pytest
 from tests.helpers.indicator_store import (
     observation,
     store_h15_observations,
     store_mof_observations,
 )
 
-from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
+from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
+from baibai_engine.data_collection.receipts.native_sources.store import (
+    SCHEMA_PATH,
+    initialize_database,
+)
+from baibai_engine.machine_analysis.generation.runners.market_reading import (
+    READING_RULES_PATH,
+    read_store_snapshot,
+    store_snapshot_payload,
+)
 from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
     load_definitions,
 )
@@ -57,7 +68,6 @@ def test_option_reader_reuses_day_calculation_and_replaces_changed_native_vintag
     from tests.helpers.option_chain import ASOF, _chain_records
 
     import baibai_engine.machine_analysis.observations.economic_indicators.options as options
-    from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 
     path = tmp_path / "indicators.sqlite"
     definitions = load_definitions()
@@ -100,3 +110,83 @@ def test_option_reader_reuses_day_calculation_and_replaces_changed_native_vintag
             )
         assert read("jp.n225_iv_30d", ASOF, ASOF) == ()
         assert calls == [ASOF, ASOF]
+
+
+@pytest.mark.parametrize(
+    ("previous", "terminal", "cpi", "direct_value", "direct_day", "proxy_value", "proxy_day"),
+    [
+        ("0.5", "-", "0.5", 0.5, "2026-05-28", 1.0, "2026-04-01"),
+        ("0.5", "0", "0", 0.0, "2026-05-29", 0.0, "2026-05-01"),
+        ("0.5", "0.5", "0.5", 0.5, "2026-05-29", 0.0, "2026-05-01"),
+        ("-", "1.25", "0.5", 1.25, "2026-05-29", 0.75, "2026-05-01"),
+        ("0.5", None, None, 0.5, "2026-05-28", 1.0, "2026-04-01"),
+        ("0.5", "0.5", "-", 0.5, "2026-05-29", 1.0, "2026-04-01"),
+    ],
+    ids=[
+        "present terminal row suppresses former numeric history",
+        "observed zero is not missing",
+        "equal genuine readings give zero despite weekend",
+        "earlier missing does not suppress valid terminal row",
+        "no final row and CPI not yet received",
+        "observed CPI null does not compute a proxy",
+    ],
+)
+def test_jp_real_yield_does_not_replace_unavailable_month_end_with_earlier_rate(
+    previous, terminal, cpi, direct_value, direct_day, proxy_value, proxy_day
+):
+    definitions = load_definitions().by_id()
+    mof = definitions["jp.10y"]
+    cpi_series = definitions["jp.cpi.core_yoy"]
+    revision = datetime(2026, 6, 2, 1, tzinfo=UTC)
+    end = date(2026, 5, 29)
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        earlier = date(2026, 5, 28)
+        history = [observation(mof, date(2026, 4, 30), 1.4)]
+        if terminal is not None:
+            history.append(observation(mof, end, 1.25))
+        store_mof_observations(connection, history)
+        for day, value in ((earlier, previous), (end, terminal), (date(2026, 5, 31), None)):
+            month_record = {
+                "row": {
+                    key: value if key == "10年" else ""
+                    for key in ("2年", "5年", "10年", "20年", "30年")
+                },
+                "source_url": urljoin(mof.source_url, "../jgbcm.csv"),
+            }
+            historical_same_day = [
+                {"row": {**month_record["row"], "10年": "1.25"}, "source_url": mof.source_url}
+            ]
+            store_snapshot(
+                connection,
+                source_id=mof.source_id,
+                observed_at=day,
+                fetched_at=revision,
+                records=[]
+                if value is None
+                else [*(historical_same_day if day == end else []), month_record],
+            )
+        for month, value in ((4, "0.4"), (5, cpi)):
+            if value is not None:
+                store_snapshot(
+                    connection,
+                    source_id=cpi_series.source_id,
+                    observed_at=date(2026, month, 1),
+                    fetched_at=revision,
+                    records=[{"$": value, "@unit": "%"}],
+                )
+        connection.execute("PRAGMA query_only=ON")
+        payload = store_snapshot_payload(
+            read_store_snapshot(connection, asof=date(2026, 7, 17), rules_path=READING_RULES_PATH)
+        )
+    readings = {row["series_id"]: row for row in payload["series"]}
+    jgb = readings["jp.10y"]
+    assert (jgb["observed_at"], jgb["latest_value"], jgb["stale"]) == (
+        direct_day,
+        direct_value,
+        True,
+    )
+    proxy = readings["jp.real_10y_proxy"]
+    assert proxy["observed_at"] == proxy_day
+    assert proxy["latest_value"] == pytest.approx(proxy_value)

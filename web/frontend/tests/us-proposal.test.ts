@@ -67,6 +67,17 @@ it('renders the same saved ID and SHA, keeps USD price evidence distinct, and ha
   expect(html).not.toMatch(/<button|<form|href|JPY/)
 })
 
+it('shows the selection day separately from the latest verified valuation session', () => {
+  const proposal = { ...fixture.proposal!, screening_session_et: '2026-11-25' }
+  const html = renderToStaticMarkup(createElement(USProposal, { state: {
+    kind: 'loaded', data: { ...fixture, proposal },
+  } }))
+  expect(html).toContain('調査候補を選んだ価格日（米東部時間）')
+  expect(html).toContain('2026-11-25')
+  expect(html).toContain('対象立会日（米東部時間）')
+  expect(html).toContain('2026-11-27')
+})
+
 it.each([
   { met: true, ceiling: '100.50', text: '保存した終値では価格の条件を満たしています。' },
   { met: false, ceiling: '1E-12', text: '保存した終値は評価上限を上回り、価格の条件は未達です。' },

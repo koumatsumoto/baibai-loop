@@ -38,9 +38,12 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.json import put_private, read_private
-from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore
+from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore, R2Error
 from baibai_jobs.integration.us_daily_handoff import paced_sip_bar_reader
-from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
+from baibai_jobs.integration.us_daily_native import (
+    alpaca_sip_coverage_counts,
+    prepare_alpaca_sip_day,
+)
 from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_backfill
 from baibai_jobs.integration.us_daily_prices import (
     collect_planned_us_daily_prices,
@@ -148,11 +151,7 @@ def _result(
         "closed_at": day.closed_at.isoformat(),
         "roster_received_at": record.roster.received_at.isoformat(),
         "roster_assets": record.roster.received_count,
-        "expected": day.expected,
-        "observed": len(day.bars),
-        "zero_volume": len(day.zero_volume),
-        "missing": len(day.missing),
-        "unverified": len(day.unverified),
+        **alpaca_sip_coverage_counts(day),
     }
 
 
@@ -178,7 +177,8 @@ def run_current_roster_sip_backfill(
         or run_created_at > started
     ):
         raise ValueError("current-roster SIP backfill requires a valid real run clock")
-    prior = read_private(store, _key(session), max_bytes=_MAX_BYTES)
+    key = _key(session)
+    prior = read_private(store, key, max_bytes=_MAX_BYTES)
     existing = _decode(prior.payload, session) if prior is not None else None
     if existing is not None and not existing.prices.unverified:
         return _result(existing, status="already_saved", report=report)
@@ -243,11 +243,7 @@ def run_current_roster_sip_backfill(
         return 1, {
             **report,
             "status": "prices_unavailable",
-            "expected": prices.expected,
-            "observed": 0,
-            "zero_volume": 0,
-            "missing": 0,
-            "unverified": prices.expected,
+            **alpaca_sip_coverage_counts(prices),
         }
 
     assets_sha256 = current.alpaca_assets_sha256
@@ -267,14 +263,25 @@ def run_current_roster_sip_backfill(
         _BackfillWire(current_roster=evidence, prices=prices).model_dump(mode="json")
     )
     validated = _decode(payload, session)
-    put_private(
-        store,
-        _key(session),
-        payload,
-        previous_etag=None if prior is None else prior.etag,
-        max_bytes=_MAX_BYTES,
-    )
-    saved = read_current_roster_sip_backfill(store, session=session)
-    if saved is None or saved.sha256 != validated.sha256:
-        raise LakePublishError("current-roster SIP backfill write could not be confirmed")
-    return _result(saved, status="saved", report=report)
+    uncertain = None
+    try:
+        put_private(
+            store,
+            key,
+            payload,
+            previous_etag=None if prior is None else prior.etag,
+            max_bytes=_MAX_BYTES,
+            single_attempt=True,
+        )
+    except R2Error as error:
+        if not error.transport_uncertain:
+            raise
+        uncertain = error
+    # An uncertain write can already be current. Read that exact result once,
+    # without sending another PUT or treating another writer's bytes as our own.
+    saved = read_private(store, key, max_bytes=_MAX_BYTES)
+    if saved is not None and saved.payload == payload:
+        return _result(validated, status="saved", report=report)
+    if uncertain is not None:
+        raise uncertain
+    raise LakePublishError("current-roster SIP backfill write could not be confirmed")

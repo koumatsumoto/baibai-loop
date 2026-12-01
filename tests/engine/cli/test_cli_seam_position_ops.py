@@ -58,6 +58,12 @@ def test_apply_draft_rejects_ambiguous_or_invalid_yaml_before_cas(tmp_path, caps
     db = _ledger_db(tmp_path)
     service = LedgerStoreService(db)
     before = service.load_with_head()
+    # An event ID is opaque, even when it looks like an old migration identifier.
+    event_id = "migration-fresh-human-report"
+    ledger = ["ledger", "--db", str(db)]
+    assert position_main(ledger, now=OPERATION_NOW) == 0
+    before_cost = _emitted(capsys)["confirmed_cost_yen"]
+    assert isinstance(before_cost, int)
     good, bad = tmp_path / "cost.yaml", tmp_path / "invalid-cost.yaml"
     assert (
         engine_main(
@@ -71,7 +77,7 @@ def test_apply_draft_rejects_ambiguous_or_invalid_yaml_before_cas(tmp_path, caps
                 "--kind",
                 "commission",
                 "--event-id",
-                "synthetic-cost",
+                event_id,
                 "--amount-yen",
                 "10",
                 "--occurred-at",
@@ -103,9 +109,15 @@ def test_apply_draft_rejects_ambiguous_or_invalid_yaml_before_cas(tmp_path, caps
     assert engine_main([*args, str(good)]) == 0
     after = _emitted(capsys)
     assert after["status"] == "applied"
-    assert after["event_ids"] == ["synthetic-cost"]
-    [added] = [event for event in service.load().events if event.event_id == "synthetic-cost"]
+    assert after["event_ids"] == [event_id]
+    [added] = [event for event in service.load().events if event.event_id == event_id]
     assert added.model_dump()["amount_yen"] == 10
+    saved_bytes = db.read_bytes()
+    assert position_main(ledger, now=OPERATION_NOW) == 0
+    snapshot = _emitted(capsys)
+    assert snapshot["confirmed_cost_yen"] == before_cost + 10
+    assert "event_annotations" not in snapshot
+    assert db.read_bytes() == saved_bytes
 
 
 def test_override_draft_cli_writes_the_typed_approval_window(

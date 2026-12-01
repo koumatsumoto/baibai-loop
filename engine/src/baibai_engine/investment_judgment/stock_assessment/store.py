@@ -63,61 +63,65 @@ def latest_assessment_id(connection: sqlite3.Connection, ticker: str) -> str | N
     return max(headers)[1] if headers else None
 
 
-def load_reviewed_assessment(
-    connection: sqlite3.Connection, assessment_id: str
-) -> ReviewedAssessment:
-    """Read one exact immutable pair without current market or capital eligibility."""
-    row = connection.execute(
-        "SELECT ticker, as_of, stance, published_at, payload, core_sha256 "
-        "FROM stock_assessment WHERE assessment_id = ?",
+def _read_fixed_pair(connection: sqlite3.Connection, assessment_id: str) -> ReviewedAssessment:
+    """Read the published pair in one statement, without following its revision history."""
+    rows = connection.execute(
+        "SELECT a.ticker,a.as_of,a.stance,a.published_at,a.payload,a.core_sha256,"
+        "r.review_id,r.payload,r.reviewed_at "
+        "FROM stock_assessment a LEFT JOIN stock_assessment_review r USING (assessment_id) "
+        "WHERE a.assessment_id=?",
         (assessment_id,),
-    ).fetchone()
-    if row is None:
+    ).fetchall()
+    if not rows:
         raise ResearchValidationError(f"unknown assessment: {assessment_id}")
-    try:
-        TypeAdapter(AssessmentId).validate_python(assessment_id)
-        document = StockAssessmentDocument.model_validate_json(str(row[4]))
-        identity = require_recorded_identity(row[5], assessment_id)
-        reviews = connection.execute(
-            "SELECT review_id, payload, reviewed_at FROM stock_assessment_review "
-            "WHERE assessment_id = ?",
-            (assessment_id,),
-        ).fetchall()
-        if len(reviews) != 1:
-            raise ResearchValidationError("Reviewed Assessment requires exactly one Review")
-        review = AssessmentReview.model_validate_json(str(reviews[0][1]))
-        published_at = datetime.fromisoformat(str(row[3]))
-        if published_at.tzinfo is None or published_at.utcoffset() is None:
-            raise ResearchValidationError("stored publication time must include a timezone")
-        if (
-            (str(row[0]), str(row[1]), str(row[2]))
-            != (
-                document.input_snapshot.ticker,
-                document.input_snapshot.as_of.isoformat(),
-                document.conclusion.stance,
-            )
-            or review.review_id != str(reviews[0][0])
-            or review.reviewed_at != datetime.fromisoformat(str(reviews[0][2]))
-            or identity != assessment_core_hash(document)
-        ):
-            raise ResearchValidationError(
-                "Reviewed Assessment identity differs from stored content"
-            )
-        evaluation = evaluate_assessment(
-            document, review=review, identity=identity, now=published_at
+    row = rows[0]
+    if len(rows) != 1 or row[6] is None:
+        raise ResearchValidationError("Reviewed Assessment requires exactly one Review")
+    TypeAdapter(AssessmentId).validate_python(assessment_id)
+    document = StockAssessmentDocument.model_validate_json(str(row[4]))
+    identity = require_recorded_identity(row[5], assessment_id)
+    review = AssessmentReview.model_validate_json(str(row[7]))
+    published_at = datetime.fromisoformat(str(row[3]))
+    if published_at.utcoffset() is None:
+        raise ResearchValidationError("stored publication time must include a timezone")
+    if (
+        (str(row[0]), str(row[1]), str(row[2]))
+        != (
+            document.input_snapshot.ticker,
+            document.input_snapshot.as_of.isoformat(),
+            document.conclusion.stance,
         )
-        if evaluation.errors:
-            raise ResearchValidationError("; ".join(evaluation.errors))
-        if document.refresh is not None:
-            prior_ref = document.refresh.prior_assessment_ref
-            if prior_ref.assessment_id == assessment_id:
-                raise ResearchValidationError("Assessment cannot refresh itself")
-            _verify_prior_ref(connection, prior_ref, document)
-    except ValueError as error:
-        raise ResearchValidationError(f"要再評価: {assessment_id}: {error}") from error
+        or review.review_id != str(row[6])
+        or review.reviewed_at != datetime.fromisoformat(str(row[8]))
+        or identity != assessment_core_hash(document)
+    ):
+        raise ResearchValidationError("Reviewed Assessment identity differs from stored content")
+    evaluation = evaluate_assessment(document, review=review, identity=identity, now=published_at)
+    if evaluation.errors:
+        raise ResearchValidationError("; ".join(evaluation.errors))
     return ReviewedAssessment(
         assessment_id, document, review, identity, evaluation, published_at=published_at
     )
+
+
+def load_reviewed_assessment(
+    connection: sqlite3.Connection, assessment_id: str
+) -> ReviewedAssessment:
+    """Read one exact immutable pair and, for a refresh, its immediate evidence only."""
+    try:
+        pair = _read_fixed_pair(connection, assessment_id)
+        if (refresh := pair.document.refresh) is not None:
+            if refresh.prior_assessment_ref.assessment_id == assessment_id:
+                raise ResearchValidationError("Assessment cannot refresh itself")
+            _verify_prior_ref(connection, refresh.prior_assessment_ref, pair.document)
+    except ValueError as error:
+        raise ResearchValidationError(f"要再評価: {assessment_id}: {error}") from error
+    return pair
+
+
+def _match_assessment_ref(pair: ReviewedAssessment, reference: AssessmentRef) -> None:
+    if pair.core_sha256 != reference.core_sha256 or pair.review.review_id != reference.review_id:
+        raise ResearchValidationError("Assessment reference differs from stored pair")
 
 
 def require_assessment_ref(
@@ -125,8 +129,7 @@ def require_assessment_ref(
 ) -> ReviewedAssessment:
     """Resolve an exact immutable publication and its independent Review."""
     pair = load_reviewed_assessment(connection, reference.assessment_id)
-    if pair.core_sha256 != reference.core_sha256 or pair.review.review_id != reference.review_id:
-        raise ResearchValidationError("Assessment reference differs from stored pair")
+    _match_assessment_ref(pair, reference)
     return pair
 
 
@@ -135,45 +138,20 @@ def _verify_prior_ref(
     reference: AssessmentRef,
     document: StockAssessmentDocument,
 ) -> StockAssessmentDocument:
-    # Verify the immediate stored identity without recursively traversing all revisions.
-    row = connection.execute(
-        "SELECT a.ticker, a.as_of, a.core_sha256, r.review_id, a.payload, r.payload, "
-        "a.published_at, r.reviewed_at, a.stance "
-        "FROM stock_assessment a JOIN stock_assessment_review r USING (assessment_id) "
-        "WHERE a.assessment_id = ?",
-        (reference.assessment_id,),
-    ).fetchone()
-    if row is None or (str(row[2]), str(row[3])) != (reference.core_sha256, reference.review_id):
-        raise ResearchValidationError("refresh prior Assessment reference differs from stored pair")
-    prior_document = StockAssessmentDocument.model_validate_json(str(row[4]))
-    prior_review = AssessmentReview.model_validate_json(str(row[5]))
+    prior = _read_fixed_pair(connection, reference.assessment_id)
+    _match_assessment_ref(prior, reference)
     if (
-        str(row[0]) != document.input_snapshot.ticker
-        or str(row[0]) != prior_document.input_snapshot.ticker
-        or str(row[1]) != prior_document.input_snapshot.as_of.isoformat()
-        or str(row[1]) > document.input_snapshot.as_of.isoformat()
-        or assessment_core_hash(prior_document) != reference.core_sha256
-        or prior_review.review_id != reference.review_id
-        or prior_review.reviewed_assessment_sha256 != reference.core_sha256
-        or prior_review.reviewed_at != datetime.fromisoformat(str(row[7]))
-        or str(row[8]) != prior_document.conclusion.stance
+        prior.document.input_snapshot.ticker != document.input_snapshot.ticker
+        or prior.document.input_snapshot.as_of > document.input_snapshot.as_of
     ):
         raise ResearchValidationError("refresh prior Assessment identity mismatch")
-    prior_evaluation = evaluate_assessment(
-        prior_document,
-        review=prior_review,
-        identity=reference.core_sha256,
-        now=datetime.fromisoformat(str(row[6])),
-    )
-    if prior_evaluation.errors:
-        raise ResearchValidationError("; ".join(prior_evaluation.errors))
     refresh = document.refresh
     assert refresh is not None
-    if document.conclusion.assessed_at < prior_document.conclusion.assessed_at:
+    if document.conclusion.assessed_at < prior.document.conclusion.assessed_at:
         raise ResearchValidationError("refresh assessment time cannot precede the prior assessment")
-    if refresh.checked_at < datetime.fromisoformat(str(row[6])):
+    if refresh.checked_at < prior.published_at:
         raise ResearchValidationError("refresh check cannot precede the prior publication")
-    return prior_document
+    return prior.document
 
 
 def _verify_refresh_change_scope(

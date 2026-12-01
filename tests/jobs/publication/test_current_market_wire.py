@@ -25,6 +25,7 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 from baibai_engine.storage.sqlite.source_cache.schema import SQLITE_SCHEMA_VERSION, open_connection
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
+from baibai_jobs.publication.snapshot_cli import main as snapshot_cli
 from baibai_jobs.publication.snapshot_write_cli import main
 
 METRICS = "edinet.metrics"
@@ -229,3 +230,26 @@ def test_portfolio_current_does_not_need_archived_edinet_data(tmp_path, monkeypa
     assert report["rows"] == dict.fromkeys(PORTFOLIO, 1)
     assert report["release_manifest_sha256"] == pointer.manifest_sha256
     assert _metrics(target) == (SQLITE_SCHEMA_VERSION, [])
+
+
+@pytest.mark.parametrize("command", ["resolve", "hydrate"])
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        (["--release", "named"], "--release requires --manifest-sha256"),
+        (["--manifest-sha256", "a" * 64], "--manifest-sha256 is valid only with --release"),
+    ],
+)
+def test_incomplete_release_pin_is_not_treated_as_current(
+    tmp_path, capsys, command, options, error
+):
+    mirror = tmp_path / "mirror"
+    working = tmp_path / "market.sqlite"
+    args = [command, "--mirror", str(mirror), *options]
+    if command == "hydrate":
+        args += ["--store", str(working)]
+    assert snapshot_cli(args) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert error in output.err
+    assert not working.exists()

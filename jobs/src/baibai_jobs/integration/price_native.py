@@ -20,7 +20,10 @@ from typing import Any
 
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
-from baibai_engine.data_collection.providers.jquants.full_day_native import full_day_request_packs
+from baibai_engine.data_collection.providers.jquants.full_day_native import (
+    full_day_request_packs,
+    require_visible_full_day_scopes,
+)
 from baibai_engine.data_collection.providers.jquants.price_native import (
     FixedPriceL1,
     PriceL1,
@@ -142,18 +145,13 @@ def model_input(
     calendar_input: InputSnapshot | VerifiedCalendarInput | None = None,
 ) -> InputSnapshot:
     """Replace the disposable SQLite projection and retain its exact native identity."""
-    if evaluated_at.utcoffset() is None:
-        raise ValueError("evaluation time requires a timezone")
     head = fixed.value()
     retained = [date.fromisoformat(day) for day in head["scopes"]]
     if not retained:
         raise ValueError("native price L1 has no retained source days")
     days = _days(min(retained), max(as_of, max(retained)))
     scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in days}
-    for scope in scopes.values():
-        for field in ("confirmed_at", "last_attempt_at", "changed_at"):
-            if (stamp := scope.get(field)) and datetime.fromisoformat(stamp) > evaluated_at:
-                raise ValueError("price confirmation state is later than the evaluation clock")
+    require_visible_full_day_scopes(scopes.values(), evaluated_at)
     scopes = with_calendar_closures(store, scopes, calendar_input, evaluated_at=evaluated_at)
     closed = {
         date.fromisoformat(day) for day, scope in scopes.items() if "closed_calendar" in scope

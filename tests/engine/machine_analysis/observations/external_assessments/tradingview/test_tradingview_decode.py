@@ -106,4 +106,4 @@ def test_text_json_limits_and_syntax_fail_as_malformed_envelopes():
     for text in invalid:
         with pytest.raises(ProviderPayloadError) as caught:
             read(text)
-        assert (caught.value.reason, caught.value.field) == ("malformed_envelope", None)
+        assert caught.value.reason == "malformed_envelope"

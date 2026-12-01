@@ -11,6 +11,7 @@ from tests.helpers.r2_store import MemoryR2Store
 from tests.helpers.tradingview_market import CLOCK, capture
 
 import baibai_engine.machine_analysis.generation.economic_inputs as economic_inputs
+from baibai_engine.data_collection.providers.jquants.flows import group_publications
 from baibai_engine.data_collection.providers.tradingview.market_receipts import (
     retain_market_capture,
 )
@@ -22,10 +23,14 @@ from baibai_engine.data_collection.receipts.native_sources.documents import (
     store_document,
 )
 from baibai_engine.data_collection.receipts.native_sources.handoff import accept_rechecks
-from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
+from baibai_engine.data_collection.receipts.native_sources.records import (
+    read_snapshots,
+    store_snapshot,
+)
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.economic_inputs import (
+    EconomicInputSession,
     rebuild_economic_input,
     retain_economic_input,
 )
@@ -116,6 +121,85 @@ def test_cold_rebuild_uses_originals_not_current_adoption_runs_or_l2(tmp_path):
     assert all(b"private diagnostic" not in item.body for item in store.values.values())
     assert all(b'PAYEMS": "100' not in item.body for item in store.values.values())
     assert all(item.content_type == "application/json" for item in store.values.values())
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("balances", "expected"),
+    [((1, 2), None), ((1, None, 2), None), ((0, 0), 0), ((0, None), 25)],
+    ids=("conflict", "conflict-with-missing", "observed-zero", "confirmed-missing"),
+)
+def test_jquants_flow_adopts_one_publication_before_resolving_balances(
+    tmp_path, balances, expected, reverse
+):
+    path = tmp_path / "indicators.sqlite"
+    store = MemoryR2Store()
+    asof, latest, earlier = date(2026, 11, 29), date(2026, 11, 26), date(2026, 11, 19)
+    week, prior_week = date(2026, 11, 20), date(2026, 11, 13)
+    close = date(2026, 11, 27)
+    clock = datetime(2026, 11, 29, 10, 30, tzinfo=UTC)
+
+    def record(published, period_end, balance):
+        return {
+            "Section": "TSEPrime",
+            "PubDate": published.isoformat(),
+            "StDate": (period_end - timedelta(days=4)).isoformat(),
+            "EnDate": period_end.isoformat(),
+            "FrgnBal": balance,
+        }
+
+    def retain_records(records, received):
+        grouped = group_publications(records, start=earlier, end=asof + timedelta(days=1))
+        with closing(initialize_database(path)) as connection, connection:
+            for published, rows in grouped.items():
+                store_snapshot(
+                    connection,
+                    source_id="jquants-trades-spec",
+                    observed_at=published,
+                    fetched_at=received,
+                    records=rows,
+                )
+
+    retain_records(
+        [
+            record(earlier, prior_week, 25),
+            record(latest, week, 17),
+            record(asof + timedelta(days=1), week, 999),
+        ],
+        clock,
+    )
+    with closing(initialize_database(path)) as connection, connection:
+        store_snapshot(
+            connection,
+            source_id="jquants-indices-topix",
+            observed_at=close,
+            fetched_at=clock,
+            records=[{"Date": close.isoformat(), "C": 3000}],
+        )
+    correction = tuple(
+        record(latest, week, value) for value in (balances[::-1] if reverse else balances)
+    )
+    retain_records(correction, clock + timedelta(minutes=1))
+    session = EconomicInputSession(store)
+    identity = session.retain(path, as_of=asof, evaluation_time=clock + timedelta(minutes=2))
+    model = session.rebuild(path, identity)
+    rows = {row["series_id"]: row for row in model.context["reading"]["series"]}
+    flow = rows["jp.foreign_flows"]
+    assert flow["latest_value"] == expected
+    if expected is None:
+        assert flow["observed_at"] is None
+        assert flow["vintage_at"] is None
+        assert flow["flags"] == ["source_unreadable"]
+    else:
+        observed, published = (week, latest) if expected == 0 else (prior_week, earlier)
+        assert flow["observed_at"] == observed.isoformat()
+        assert flow["vintage_at"] == published.isoformat() + "T00:00:00+00:00"
+        assert flow["flags"] == []
+    assert rows["jp.topix"]["latest_value"] == 3000
+    assert rows["jp.topix"]["observed_at"] == close.isoformat()
+    with closing(sqlite3.connect(path)) as connection:
+        [saved] = read_snapshots(connection, latest, latest, source_id="jquants-trades-spec")
+        assert saved.records == correction
 
 
 def test_same_response_changes_only_root_not_period_metadata_or_body(tmp_path):

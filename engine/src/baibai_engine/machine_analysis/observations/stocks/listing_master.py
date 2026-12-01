@@ -6,7 +6,7 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, uuid5
@@ -31,15 +31,6 @@ class JapanListingAttributes:
     sector_33: str
     market_segment_code: str | None = None
     sector_33_code: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class AlpacaListingAttributes:
-    """Native fields not already represented by an eligible listing row."""
-
-    exchange: str
-    tradable: bool
-    attributes: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,10 +71,6 @@ class ListingMasterRow:
         datetime | None, Field(exclude_if=lambda value: value is None)
     ] = None
 
-    alpaca: Annotated[
-        AlpacaListingAttributes | None, Field(exclude_if=lambda value: value is None)
-    ] = None
-
 
 @dataclass(frozen=True, slots=True)
 class ListingSlice:
@@ -91,6 +78,28 @@ class ListingSlice:
     session: date
     rows: tuple[ListingMasterRow, ...]
     input_fingerprint: str | None = None
+
+
+def matches_frozen_listing_section(
+    listing: ListingSlice,
+    *,
+    received_at: datetime,
+    market: ListingMarket,
+    session: date,
+    available_at: datetime,
+) -> bool:
+    """Match a proven provider section to a selected market/session and visibility clock.
+
+    The provider owner proves how its receipt identifies a session. The date on
+    the receipt itself need not be the session date for every provider.
+    """
+    if received_at.utcoffset() is None or available_at.utcoffset() is None:
+        raise ValueError("frozen listing requires aware receipt and availability times")
+    return (
+        listing.market == market
+        and listing.session == session
+        and received_at.astimezone(UTC) <= available_at.astimezone(UTC)
+    )
 
 
 @dataclass(frozen=True, slots=True)

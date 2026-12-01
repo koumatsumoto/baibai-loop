@@ -28,6 +28,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarResponse,
     read_paper_us_calendar,
 )
+from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_proposal import (
     CloseProof,
     ReportDraft,
@@ -52,6 +53,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
+from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
 
 
 def _unique_fields(fields: list[tuple[str, object]]) -> dict[str, object]:
@@ -172,20 +174,15 @@ def _handoff_listing_pin(
     return pin
 
 
-def _daily_close_proof(
-    draft: ReportDraft, manifest: Path, *, bind_current: bool
-) -> tuple[BarsCapture, str | None]:
+def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture, str | None]:
     body = manifest.read_bytes()
     spec = _decode(body)
     if not isinstance(spec, dict) or not isinstance(symbols := spec.get("symbols"), list):
         raise ValueError("daily close manifest requires the fixed request symbols")
-    listing_pin = (
-        _handoff_listing_pin(
-            manifest, spec=spec, body=body, price_session=draft.expected_session_et
-        )
-        if bind_current
-        else None
+    listing_pin = _handoff_listing_pin(
+        manifest, spec=spec, body=body, price_session=draft.expected_session_et
     )
+    end_at = _transfer_time(spec["end_at"]) if "end_at" in spec else None
     capture = _fixed_alpaca_capture(
         spec,
         tuple(symbols),
@@ -193,9 +190,18 @@ def _daily_close_proof(
         draft.cutoff_at,
         feed="sip",
         adjustment="raw",
+        end_at=end_at,
     )
     if isinstance(capture, str):
         raise ValueError("daily close manifest is not a complete raw SIP capture")
+    if end_at is not None and (
+        capture.query.start != draft.expected_session_et
+        or capture.query.end != draft.expected_session_et
+        or not draft.session_close_at
+        <= end_at
+        <= capture.pages[0].response.received_at - SIP_DAILY_DELAY
+    ):
+        raise ValueError("timed SIP close does not match the fixed session and receipt window")
     return capture, listing_pin
 
 
@@ -267,15 +273,9 @@ def _current_inputs(
     )
 
 
-def _proof(
-    draft: ReportDraft, args: argparse.Namespace, *, bind_current: bool = False
-) -> tuple[CloseProof | None, str | None]:
+def _proof(draft: ReportDraft, args: argparse.Namespace) -> tuple[CloseProof | None, str | None]:
     if args.daily_close_proof is not None:
-        capture, pin = _daily_close_proof(
-            draft,
-            args.daily_close_proof,
-            bind_current=bind_current or draft.requires_daily_handoff,
-        )
+        capture, pin = _daily_close_proof(draft, args.daily_close_proof)
         if draft.requires_daily_handoff and pin is None:
             raise ValueError("this US listing venue requires a committed daily handoff")
         return capture, pin
@@ -283,8 +283,15 @@ def _proof(
 
 
 def _save(
-    path: Path, draft: ReportDraft, review: ReportReview, *, sip_proof: CloseProof | None
+    path: Path,
+    draft: ReportDraft,
+    review: ReportReview,
+    *,
+    sip_proof: CloseProof | None,
+    checked_at: datetime,
 ) -> None:
+    if not review_is_in_order(draft.prepared_at, review.reviewed_at, by=checked_at):
+        raise ValueError("US Research review is after the admission instant")
     saved = reviewed_report(draft, review, sip_proof=sip_proof)
     content = canonical_json(saved.model_dump(mode="json")).encode() + b"\n"
     # One create-only private file. Do not replace a draft, prior report or symlink.
@@ -363,11 +370,13 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     try:
         if args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
-            proof, listing_pin = _proof(draft, args, bind_current=True)
+            proof, listing_pin = _proof(draft, args)
+            current = _current_inputs(args, expected_listing_sha=listing_pin)
+            checked_at = checked_time()
             draft = admit_new_us_report(
                 draft,
-                *_current_inputs(args, expected_listing_sha=listing_pin),
-                checked_at=checked_time(),
+                *current,
+                checked_at=checked_at,
                 runs_path=args.runs_path,
             )
             if args.command == "save":
@@ -377,6 +386,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     draft,
                     ReportReview.model_validate(_read(args.review)),
                     sip_proof=proof,
+                    checked_at=checked_at,
                 )
             else:
                 require_close_receipt(draft, proof)

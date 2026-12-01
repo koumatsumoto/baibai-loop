@@ -94,10 +94,21 @@ def test_ecb_crosses_use_one_native_row_and_missing_leg_never_uses_old_output(tm
         assert read("aud_jpy", DAY, DAY) == ()
 
 
-def test_ecb_conflicting_cross_does_not_hide_independent_readings(tmp_path):
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("cells", "expected"),
+    [(("1.2", "1.25"), None), (("1.2", "1.25", "N/A"), None), (("1.2", "N/A"), 147.5)],
+    ids=("conflict", "conflict-with-missing", "missing-without-conflict"),
+)
+def test_ecb_conflicting_cross_does_not_hide_independent_readings(
+    tmp_path, cells, expected, reverse
+):
     prior_day = DAY - timedelta(days=1)
+    current_rows = "".join(
+        f"{DAY},180,{cell},1.5\n" for cell in (cells[::-1] if reverse else cells)
+    )
     rows = parse_ecb_reference_csv(
-        f"Date,JPY,USD,AUD\n{prior_day},177,1.2,1.5\n{DAY},180,1.2,1.5\n{DAY},180,1.25,1.5\n",
+        f"Date,JPY,USD,AUD\n{prior_day},177,1.2,1.5\n{current_rows}",
         start=prior_day,
         end=DAY,
     )
@@ -115,9 +126,14 @@ def test_ecb_conflicting_cross_does_not_hide_independent_readings(tmp_path):
 
     readings = {row.series_id: row for row in snapshot.series}
     usd = readings["usd_jpy"]
-    assert usd.latest_value is None
-    assert usd.observed_at is None  # Do not silently fall back to the valid prior day.
-    assert usd.flags == ("source_unreadable",)
+    assert usd.latest_value == expected
+    if expected is None:
+        # A conflicting response must not turn into dated carry just because it also has N/A.
+        assert usd.observed_at is None
+        assert usd.flags == ("source_unreadable",)
+    else:
+        assert usd.observed_at == prior_day
+        assert usd.flags == ()
     assert readings["eur_jpy"].latest_value == 180.0
     assert readings["aud_jpy"].latest_value == 120.0
     assert readings["eur_jpy"].observed_at == readings["aud_jpy"].observed_at == DAY

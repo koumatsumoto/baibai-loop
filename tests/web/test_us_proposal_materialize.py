@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from typing import get_args
 
@@ -96,6 +97,7 @@ def _save_us(
     perspectives=(),
     basis_kind=None,
     ceiling=None,
+    iex_prices=("99.50", "130.12", "118.40"),
 ):
     action = action or ("no_action" if comparable else "defer")
     official_close = {
@@ -168,9 +170,9 @@ def _save_us(
                 "first_session_et": "2026-05-20",
                 "last_session_et": "2026-06-02",
                 "observations": 10,
-                "low_usd": "99.50",
-                "high_usd": "130.12",
-                "last_usd": "118.40",
+                "low_usd": iex_prices[0],
+                "high_usd": iex_prices[1],
+                "last_usd": iex_prices[2],
             },
             "official_close": official_close if comparable and daily_close is None else None,
             "daily_close": daily_close,
@@ -365,6 +367,7 @@ def test_projection_uses_exact_formal_proof_no_hidden_body_or_legacy_change(
         "share_class": "Class A",
         "currency": "USD",
         "session_et": "2026-06-02",
+        "screening_session_et": None,
         "cutoff_at": "2026-06-03T15:00:00Z",
         "published_at": "2026-06-03T17:00:00Z",
         "reviewed_at": "2026-06-03T16:30:00Z",
@@ -483,7 +486,9 @@ def test_action_modes_keep_exact_signoff_without_exporting_private_basis(
         "corrupt",
         "corrupt_session",
         "stale",
+        "future",
         "late",
+        "late_stale",
         "unverified",
         "wrong_class",
         "invalid",
@@ -535,7 +540,7 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
     current_reader = mocker.spy(db_sources, "read_current_jp_master")
     row = ListingMasterRow(
         ("XTKS", "12340"),
-        "新しい現行表示名",
+        "固定一覧の表示名",
         "domestic_share",
         "listed",
         japan=JapanListingAttributes("011", "プライム", "卸売業"),
@@ -545,14 +550,18 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
         "wrong_class": replace(row, key=("XTKS", "12345")),
         "invalid": replace(row, security_name=""),
     }
+    listing_session = session + timedelta(
+        days=-1 if state in {"stale", "late_stale"} else int(state == "future")
+    )
+    received_at = (
+        now + timedelta(seconds=1)
+        if state in {"late", "late_stale"}
+        else now - timedelta(days=int(state == "stale"), minutes=15)
+    )
     section = CurrentListingMarket(
-        ListingSlice(
-            "JP",
-            session - timedelta(days=1) if state == "stale" else session,
-            (by_state.get(state, row),),
-        ),
+        ListingSlice("JP", listing_session, (by_state.get(state, row),)),
         source="jquants-jpx",
-        received_at=now + (timedelta(seconds=1) if state == "late" else -timedelta(minutes=15)),
+        received_at=received_at,
         received_count=1,
     )
     path = tmp_path / "SYNTHETIC_PRIVATE_MASTER.json"
@@ -579,10 +588,11 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
         read_file.assert_called_once_with(path)
     current = {view.name: view.read_bytes() for view in (output / "views").glob("*.json")}
     assert "SYNTHETIC_PRIVATE" not in caplog.text
+    assert ("older JP listing master used" in caplog.text) == (state == "stale")
 
     current_dashboard = json.loads(current.pop("portfolio-dashboard.json"))
     expected["holdings"][0]["company_name"] = (
-        row.security_name if state in {"current", "closed_jst"} else None
+        row.security_name if state in {"current", "closed_jst", "stale"} else None
     )
     assert current_dashboard == expected
     del baseline["portfolio-dashboard.json"]
@@ -703,6 +713,29 @@ def test_saved_comparison_is_not_computed_from_action_or_todays_price(tmp_path, 
         assert view["iex_band"]["last_usd"] == "118.40"
         assert view["comparison_horizon_et"] is None
         assert view["comparison"] is None
+    assert app.read_bytes() == before
+
+
+def test_saved_iex_band_uses_the_published_decimal_notation_without_rewriting(tmp_path):
+    app = tmp_path / APPLICATION_DB_PATH
+    initialize_database(app)
+    prices = ("1E-12", "1.4E+2", "118.40")
+    saved = _save_us(app, "us-proposal-iex-notation", comparable=False, iex_prices=prices)
+    before = app.read_bytes()
+    data = json.loads(_export(tmp_path, tmp_path / "serving")["latest-us-proposal.json"])
+    assert data["status"] == "ready"
+    assert data["proposal"]["draft_sha256"] == saved.review.draft_sha256
+    band = data["proposal"]["iex_band"]
+    schema = build_schema()["$defs"]["USProposalIexBandView"]["properties"]
+    for key, exact, fixed in zip(
+        ("low_usd", "high_usd", "last_usd"),
+        prices,
+        ("0.000000000001", "140", "118.40"),
+        strict=True,
+    ):
+        assert band[key] == fixed
+        assert Decimal(band[key]) == Decimal(exact)
+        assert re.fullmatch(schema[key]["pattern"], band[key])
     assert app.read_bytes() == before
 
 

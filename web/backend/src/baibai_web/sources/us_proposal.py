@@ -70,6 +70,11 @@ def _project(record: USProposal) -> USProposalView:
         share_class=analysis.share_class,
         currency=analysis.currency,
         session_et=analysis.expected_session_et,
+        screening_session_et=(
+            analysis.screening_basis.price_session or analysis.expected_session_et
+        )
+        if analysis.screening_basis is not None
+        else None,
         cutoff_at=analysis.cutoff_at,
         published_at=record.published_at,
         reviewed_at=record.review.reviewed_at,

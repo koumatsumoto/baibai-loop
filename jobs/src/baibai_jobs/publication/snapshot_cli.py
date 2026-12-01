@@ -11,23 +11,13 @@ import yaml
 from pydantic import JsonValue
 
 from baibai_engine.storage.snapshots.inventory import inventory
-from baibai_engine.storage.snapshots.models import (
-    LakeReleaseSourceRef,
-    load_lake_model_json,
-)
 from baibai_engine.storage.snapshots.objects import (
     LakeCredentialError,
     LakeObjectError,
     open_lake_source,
 )
-from baibai_engine.storage.snapshots.reader import (
-    LakeReadError,
-    resolve_current_release,
-    resolve_release,
-    resolve_release_ref,
-)
-from baibai_jobs.publication.datasets import LAKE_DATASETS
-from baibai_jobs.publication.policy import release_policy_for_profile
+from baibai_engine.storage.snapshots.reader import LakeReadError
+from baibai_jobs.publication._snapshot_target import add_release_target, resolve_release_target
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -54,16 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     resolve_parser.add_argument(
         "--bucket", help="read manifests from this R2 bucket instead of the local mirror"
     )
-    target = resolve_parser.add_mutually_exclusive_group()
-    target.add_argument(
-        "--release", help="resolve this release instead of reading the current pointer"
-    )
-    target.add_argument(
-        "--release-ref", type=Path, help="resolve a typed digest-pinned release reference"
-    )
-    resolve_parser.add_argument(
-        "--manifest-sha256", help="required digest when --release names a release"
-    )
+    add_release_target(resolve_parser)
     resolve_parser.add_argument("--format", choices=("yaml", "json"), default="yaml")
     from baibai_jobs.publication.snapshot_write_cli import add_write_commands
 
@@ -82,26 +63,7 @@ def _resolved_release(args: argparse.Namespace) -> dict[str, JsonValue]:
     """Freeze one release and describe it, without dereferencing any data object."""
 
     with open_lake_source(mirror=args.mirror, bucket=args.bucket) as source:
-        if args.release is not None:
-            if args.manifest_sha256 is None:
-                raise LakeReadError("--release requires --manifest-sha256")
-            release = resolve_release(
-                source,
-                args.release,
-                manifest_sha256=args.manifest_sha256,
-            )
-        elif args.manifest_sha256 is not None:
-            raise LakeReadError("--manifest-sha256 is valid only with --release")
-        elif args.release_ref is not None:
-            reference = load_lake_model_json(
-                args.release_ref.read_bytes(),
-                LakeReleaseSourceRef,
-            )
-            release = resolve_release_ref(source, reference)
-        else:
-            release = resolve_current_release(
-                source, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
-            )
+        release, _ = resolve_release_target(args, source)
     return {
         "schema_version": 1,
         "kind": "lake_release",

@@ -1,19 +1,22 @@
 """Retiring articles from daily delivery does not retire fixed article evidence."""
 
 import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
+import pytest
+from tests.helpers.archived_trend import SURVEY, saved_artifact
 from tests.helpers.jquants_receipts import receive
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import export_market_fixture, market_store
 from tests.helpers.master_calendar_native import seed_calendar
 from tests.helpers.price_native import seed_prices
 from tests.helpers.r2_store import MemoryR2Store
-from tests.helpers.trends import PHARMA
 
+from baibai_engine.cli.articles import main as article_cli
 from baibai_engine.data_collection.receipts.articles.contracts import (
     ArticleEvidenceRef,
     ArticleReceipt,
@@ -22,7 +25,8 @@ from baibai_engine.data_collection.receipts.articles.contracts import (
 from baibai_engine.data_collection.receipts.articles.store import retain_receipt
 from baibai_engine.machine_analysis.observations.articles.projection import project_receipt
 from baibai_engine.machine_analysis.observations.articles.reader import FixedArticleReader
-from baibai_engine.machine_analysis.observations.trends.extraction import extract_observations
+from baibai_engine.machine_analysis.observations.articles.store import save_artifact
+from baibai_engine.machine_analysis.observations.trends.validation import decode_artifact
 from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.hydrate import dehydrate_market_store
 from baibai_engine.storage.snapshots.objects import LakeObjectCache
@@ -50,7 +54,9 @@ DAY = date(2026, 11, 2)
 AT = datetime(2026, 11, 2, tzinfo=UTC)
 
 
-def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(tmp_path, monkeypatch):
+def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(
+    tmp_path, monkeypatch, capsys
+):
     catalog = {name: LAKE_DATASETS[name] for name in sorted(ARCHIVE | {ACTIVE})}
     narrow_release_policy(monkeypatch, datasets=catalog, carries_history=None)
     monkeypatch.setattr(publication, "LAKE_DATASETS", catalog)
@@ -67,7 +73,7 @@ def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(tmp_pa
     seed_prices(remote, market, tmp_path / "price-source")
     seed_calendar(remote, market, tmp_path / "calendar-source", as_of=DAY)
     request = receive(market, "margin_alerts", {}, b'{"data":[]}', AT)
-    body = f'<div class="entry"><h1>合成・医薬品調査</h1><p>{PHARMA}</p></div>'.encode()
+    body = f'<div class="entry"><h1>合成・医薬品調査</h1><p>{SURVEY}</p></div>'.encode()
     body_ref = BodyRef(receipt_id="retained-original", sha256=hashlib.sha256(body).hexdigest())
     receipt = ArticleReceipt(
         receipt_id=body_ref.receipt_id,
@@ -84,9 +90,8 @@ def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(tmp_pa
         _, (observation,) = project_receipt(
             connection, receipt.receipt_id, kind="document", generated_at=AT
         )
-        (artifact,) = extract_observations(
-            connection, [observation.observation_id], generated_at=AT
-        )
+        artifact = saved_artifact(receipt, observation)
+        save_artifact(connection, artifact)
     export = export_market_fixture(
         sqlite_path=market,
         mirror_root=mirror,
@@ -167,19 +172,66 @@ def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(tmp_pa
             session, cache, store=historical, release=archived, bucket=None, mode="full"
         )
     assert full.rows == dict.fromkeys(ARCHIVE | {ACTIVE}, 1)
-    evidence = FixedArticleReader(archived, cache).exact_evidence(
-        ArticleEvidenceRef(
-            lineage_release_id=old.release_id,
-            lineage_manifest_sha256=old.manifest_sha256,
-            receipt_id=receipt.receipt_id,
-            receipt_sha256=receipt.sha256,
-            body_ref=body_ref,
-            original_url=receipt.requested_url,
-            observation_id=observation.observation_id,
-            observation_sha256=observation.sha256,
-            artifact_id=artifact.artifact_id,
-            artifact_sha256=artifact.sha256,
-        )
+    reference = ArticleEvidenceRef(
+        lineage_release_id=old.release_id,
+        lineage_manifest_sha256=old.manifest_sha256,
+        receipt_id=receipt.receipt_id,
+        receipt_sha256=receipt.sha256,
+        body_ref=body_ref,
+        original_url=receipt.requested_url,
+        observation_id=observation.observation_id,
+        observation_sha256=observation.sha256,
+        artifact_id=artifact.artifact_id,
+        artifact_sha256=artifact.sha256,
     )
+    evidence = FixedArticleReader(archived, cache).exact_evidence(reference)
     assert evidence.body == body
     assert evidence.artifact == artifact
+    source_file = tmp_path / "reference.json"
+    source_file.write_text(reference.model_dump_json())
+    evidence_dir = tmp_path / "exact-evidence"
+    assert (
+        article_cli(
+            [
+                "exact-evidence",
+                "--release",
+                old.release_id,
+                "--manifest-sha256",
+                old.manifest_sha256,
+                "--mirror",
+                str(mirror),
+                "--cache",
+                str(tmp_path / "cli-cache"),
+                "--reference-file",
+                str(source_file),
+                "--output-dir",
+                str(evidence_dir),
+            ]
+        )
+        == 0
+    )
+    assert '"semantic_validation": "trend-claims-v1"' in capsys.readouterr().out
+    assert (evidence_dir / "body.bin").read_bytes() == body
+    assert json.loads((evidence_dir / "evidence.json").read_text())[
+        "artifact"
+    ] == artifact.model_dump(mode="json")
+
+    # A well-shaped semantic envelope still has to match the exact saved
+    # observation and its original receipt, not just its IDs and schema name.
+    decoded = decode_artifact(artifact, observation, receipt=receipt)
+    (claim,) = decoded.claims
+    (span,) = claim.spans
+    assert observation.text[span.start : span.end] == "78.1"
+    for field, value in (("source", "mof"), ("received_at", "2026-11-03T00:00:00+00:00")):
+        payload = json.loads(artifact.model_dump_json())["payload"]
+        payload["evidence"][field] = value
+        with pytest.raises(ValueError, match="semantic evidence differs"):
+            decode_artifact(
+                artifact.model_copy(update={"payload": payload}), observation, receipt=receipt
+            )
+    payload = json.loads(artifact.model_dump_json())["payload"]
+    payload["claims"][0]["spans"][0]["end"] = len(observation.text) + 1
+    with pytest.raises(ValueError, match="claim span is outside"):
+        decode_artifact(
+            artifact.model_copy(update={"payload": payload}), observation, receipt=receipt
+        )

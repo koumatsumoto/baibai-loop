@@ -413,6 +413,7 @@ def render_alert(
     repository: str,
     watchdog_run_url: str,
     workflow: str = WATCHED_WORKFLOW,
+    missing_market_slots: tuple[tuple[str, date], ...] = (),
 ) -> str:
     """Render the bounded alert message for a window with no successful run."""
     window_hours = int((verdict.window_end - verdict.window_start).total_seconds() // 3600)
@@ -422,6 +423,9 @@ def render_alert(
         f"repo: {sanitize_one_line(repository)}",
         f"window: {verdict.window_start.isoformat()} .. {verdict.window_end.isoformat()}",
     ]
+    if missing_market_slots:
+        slots = ", ".join(f"{scope} ({day.isoformat()})" for scope, day in missing_market_slots)
+        lines.insert(1, f"未確認の取得枠: {slots}")
     if verdict.state == STATE_DELAYED:
         lines.append("queuedの待機が210分を超過。実行停止や遅延原因は未確認")
         for run in verdict.delayed_runs[:RUNS_SHOWN]:
@@ -562,9 +566,10 @@ def main(
             else None,
             queued_delay_after=None if args.economic or args.market else DAILY_QUEUED_ALERT_AFTER,
         )
+        missing_market_slots: tuple[tuple[str, date], ...] = ()
         if args.market:
-            verdicts = [
-                evaluate(
+            verdicts = {
+                scope: evaluate(
                     tuple(run for run in runs if scopes.get(run.run_id) in {scope, "all"}),
                     window_end=window_end,
                     window_hours=args.window_hours,
@@ -573,13 +578,16 @@ def main(
                     ),
                 )
                 for scope, schedule in MARKET_SCOPE_SCHEDULES.items()
-            ]
+            }
+            missing_market_slots = tuple(
+                (scope, item.check_date) for scope, item in verdicts.items() if item.alerting
+            )
             verdict = replace(
                 verdict,
                 state=STATE_MISSING
-                if any(item.alerting for item in verdicts)
+                if missing_market_slots
                 else STATE_IN_FLIGHT
-                if any(item.state == STATE_IN_FLIGHT for item in verdicts)
+                if any(item.state == STATE_IN_FLIGHT for item in verdicts.values())
                 else STATE_HEALTHY,
             )
         if args.check_date and verdict.alerting:
@@ -606,6 +614,7 @@ def main(
         else "cloud-market-sources"
         if args.market
         else WATCHED_WORKFLOW,
+        missing_market_slots=missing_market_slots,
     )
     failure = deliver(
         env.get(WEBHOOK_ENV_VAR, ""), message, timeout=args.timeout, transport=transport

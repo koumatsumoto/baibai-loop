@@ -16,6 +16,7 @@ from baibai_engine.data_collection.providers.edinet.fields import (
     validated_document_operation,
 )
 from baibai_engine.data_collection.providers.edinet.receipts import EdinetListReceipt
+from baibai_engine.primitives.json import unique_json_object
 
 if TYPE_CHECKING:
     from baibai_engine.data_collection.providers.edinet.list_native import NativeListReceipt
@@ -167,6 +168,7 @@ def decode_list_response(
     """Validate a list body or its retained JSON projection without inventing a receipt."""
     payload = json.loads(
         source,
+        object_pairs_hook=unique_json_object,
         parse_constant=_reject_nonfinite_constant,
         parse_float=_parse_finite_float,
     )

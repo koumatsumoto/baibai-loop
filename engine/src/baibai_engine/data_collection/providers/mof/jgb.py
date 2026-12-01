@@ -42,7 +42,10 @@ class MofJgbSource:
         context: FetchContext | None = None,
     ) -> NativeRecords:
         records: dict[date, list[dict[str, object]]] = defaultdict(list)
-        for url in (series.source_url, _current_month_csv_url(series.source_url)):
+        for url, allow_empty in (
+            (series.source_url, False),
+            (_current_month_csv_url(series.source_url), True),
+        ):
             content = fetch_bytes(
                 session,
                 url,
@@ -56,6 +59,7 @@ class MofJgbSource:
                 content.decode("cp932"),
                 start=start,
                 end=end,
+                allow_empty=allow_empty,
             )
             for day, rows in native.items():
                 records[day].extend(dict(row) for row in rows)
@@ -63,12 +67,13 @@ class MofJgbSource:
 
 
 def parse_mof_jgb_csv(
-    series: SourceDefinition, text: str, *, start: date, end: date
+    series: SourceDefinition, text: str, *, start: date, end: date, allow_empty: bool = False
 ) -> NativeRecords:
     reader = csv.reader(io.StringIO(text), strict=True)
     header: list[str] | None = None
     preamble: list[list[str]] = []
     records: dict[date, list[dict[str, object]]] = defaultdict(list)
+    has_dated_rows = False
     for row in reader:
         if not row:
             continue
@@ -81,7 +86,10 @@ def parse_mof_jgb_csv(
             preamble.append(row)
             continue
         observed_at = _parse_era_date(row[0])
-        if observed_at is None or not start <= observed_at <= end:
+        if observed_at is None:
+            continue
+        has_dated_rows = True
+        if not start <= observed_at <= end:
             continue
         if len(row) > len(header):
             raise IndicatorsProviderError("MOF JGB CSV row has more fields than its header")
@@ -95,6 +103,10 @@ def parse_mof_jgb_csv(
         )
     if header is None:
         raise IndicatorsProviderError("MOF JGB CSV missing header row")
+    # jgbcm_all.csv has history since 1974; only the current-month file can
+    # legitimately be empty. Check before applying the selected local window.
+    if not allow_empty and not has_dated_rows:
+        raise IndicatorsProviderError("MOF JGB full history contains no dated observations")
     return dict(records)
 
 

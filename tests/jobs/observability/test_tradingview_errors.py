@@ -36,7 +36,6 @@ def test_replay_classifies_only_saved_failure_and_never_echoes_payload(error, ca
     assert "private" not in failure_line(error)
 
 
-def test_saved_payload_diagnostic_uses_canonical_field():
-    line = failure_line(ProviderPayloadError("invalid_numeric", "quote_close"))
-    assert "validation_reason=invalid_numeric" in line
-    assert "validation_field=quote_close" in line
+def test_saved_payload_diagnostic_uses_fixed_envelope_reason():
+    line = failure_line(ProviderPayloadError())
+    assert "validation_reason=malformed_envelope" in line

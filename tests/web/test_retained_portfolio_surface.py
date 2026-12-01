@@ -348,6 +348,11 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
             received_at=now - timedelta(minutes=1),
             received_count=1,
         )
+        # This adapter declares an optional name enrichment; callers need no provider exceptions.
+        assert (
+            CurrentJpMarketSource(market, listing=listing).security_names(at=now, tickers=("2331",))
+            == {}
+        )
     output = tmp_path / "export"
     paths = export_read_models(tmp_path, output, current_jp_listing=listing)
 

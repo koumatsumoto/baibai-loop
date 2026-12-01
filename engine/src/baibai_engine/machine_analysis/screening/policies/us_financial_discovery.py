@@ -1,7 +1,7 @@
 """Project accepted SEC operands into independent US financial discovery paths."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Context, Decimal, localcontext
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -85,9 +85,12 @@ def evaluate_us_financial_discovery(
     equity: USQuarterEndEquity | None,
     annual: USTTMOperatingIncome | None,
     capitalization: USIssuerCapitalization | None,
-    price_session: date,
+    price_close_at: datetime,
 ) -> USFinancialDiscovery:
     """Use point-in-time operands from the caller's fixed inputs; never fetch or rank."""
+    if price_close_at.utcoffset() is None:
+        raise ValueError("US financial discovery requires an aware closing time")
+    price_session = price_close_at.astimezone(_NY).date()
     if common_stock is False:
         return USFinancialDiscovery(GrowthDiscovery("not_selected", (), ()))
     if common_stock is None:
@@ -177,8 +180,8 @@ def evaluate_us_financial_discovery(
         or margin_change <= 0
         or sales is None
         or operating is None
-        or not _reported_by(sales.current, price_session)
-        or not _reported_by(operating.current, price_session)
+        or not _reported_by(sales.current, price_session, price_close_at)
+        or not _reported_by(operating.current, price_session, price_close_at)
     ):
         return USFinancialDiscovery(growth)
     if (
@@ -220,13 +223,15 @@ def _amount(value: object) -> Decimal | None:
     )
 
 
-def _reported_by(value: object, session: date) -> bool:
+def _reported_by(value: object, session: date, close: datetime) -> bool:
     if not isinstance(value, SecIssuerUsdObservation) or value.period_end > session:
         return False
     public_at = value.filing.published_at
     if public_at is None and value.publicly_observed_by is not None:
         public_at = value.publicly_observed_by.observed_at
-    return public_at is not None and public_at.astimezone(_NY).date() <= session
+    # Financial-only growth uses the later evaluation cutoff. Pricing the
+    # improvement against this close requires a public witness by that close.
+    return public_at is not None and public_at.utcoffset() is not None and public_at <= close
 
 
 def _available(value: Decimal | None) -> GrowthCheck:

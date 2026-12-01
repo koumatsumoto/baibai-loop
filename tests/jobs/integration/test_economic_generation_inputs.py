@@ -17,6 +17,7 @@ from tests.helpers.tradingview_market import CLOCK, capture
 
 import baibai_jobs.integration.models as job
 import baibai_jobs.publication.snapshot_publication as publication
+from baibai_engine.cli.investment_judgment import main as research_cli
 from baibai_engine.data_collection.providers.tradingview.market_receipts import (
     retain_market_capture,
 )
@@ -86,7 +87,7 @@ def integration(tmp_path, monkeypatch):
 
 
 def test_daily_cli_generates_without_articles_and_retains_economic_input(
-    integration, tmp_path, monkeypatch
+    integration, tmp_path, monkeypatch, capsys
 ):
     args = integration
     original = args["economic"].read_bytes()
@@ -149,33 +150,76 @@ def test_daily_cli_generates_without_articles_and_retains_economic_input(
     assert result["models_ready"] is True
     assert result["daily_run"] == "1-1"
     assert args["economic"].read_bytes() == original
-    saved = read_generation(result["generation_id"], path=args["runs"])
-    assert saved is not None
-    assert saved.generation_id != prior["generation_id"]
     machine = job.read_machine_current(args["store"]).pointer
     assert machine is not None
     assert machine.machine is not None
     for role, validate in (("market", require_market_origin), ("runs", require_runs_publication)):
         member = getattr(machine.machine, role)
         loaded = tmp_path / f"readback-{role}.sqlite"
-        args["store"].download_file(member.key, loaded, expect_bytes=member.size)
+        args["store"].download_file(
+            member.key, loaded, expect_bytes=member.size, expect_etag=member.etag
+        )
         validate(machine, loaded)
         assert getattr(prior_pair, role).key not in args["store"].values
-    for path in (args["runs"], tmp_path / "readback-runs.sqlite"):
+    readback_runs = tmp_path / "readback-runs.sqlite"
+    for path in (args["runs"], readback_runs):
         assert read_generation(prior["generation_id"], path=path) is None
         assert read_publication(path=path, selection_id=prior["selection_id"]) is None
+    # Use the actual transferred fixture bytes, not the producer's working Runs.
+    saved = read_generation(result["generation_id"], path=readback_runs)
+    assert saved is not None
+    assert saved.generation_id != prior["generation_id"]
     assert (saved.inputs["market"].reference, saved.inputs["market"].sha256) == (
         machine.release_id,
         machine.manifest_sha256,
     )
     assert saved.subject_plan is not None
     assert {k for k, plan in saved.subject_plan.items() if plan.scope != "stock"} == {"market"}
-    current = read_publication(path=args["runs"])
-    assert current.selection_id == result["selection_id"]
+    current = read_publication(path=readback_runs, selection_id=result["selection_id"])
+    assert current is not None
+    assert current.generation.generation_id == result["generation_id"]
+    assert read_publication(path=args["runs"]) == current
     discovery = current.selection.result
     assert isinstance(discovery, DiscoverySelection)
     row = next(row for row in discovery.rows if row["ticker"] == "1301")
     assert (row["price"], row["price_date"]) == (100, DAY.isoformat())
+    capsys.readouterr()
+    assert (
+        research_cli(
+            [
+                "selection-context",
+                "--request",
+                "公開された固定の価格根拠を調べる",
+                "--scope",
+                "discover_new",
+                "--research-asof",
+                DAY.isoformat(),
+                "--known-at",
+                current.published_at.isoformat(),
+                "--generation-id",
+                result["generation_id"],
+                "--screening-selection-id",
+                result["selection_id"],
+                "--runs-path",
+                str(readback_runs),
+                "--db",
+                str(tmp_path / "absent-app.sqlite"),
+                "--compare-ticker",
+                "1301",
+            ],
+            now=current.published_at,
+        )
+        == 0
+    )
+    context = json.loads(capsys.readouterr().out)
+    assert context["status"] == "ready"
+    assert context["generation_id"] == saved.generation_id
+    assert context["screening_selection_id"] == current.selection_id
+    assert context["discovery"]["rows"] == [row]
+    assert (
+        context["model_inputs"]["securities"]["1301"]["models"]["market_context"]["price"]["close"]
+        == 100
+    )
     identity = saved.inputs["economic"]
     assert identity.kind == "native_l1"
     assert identity.sha256 == result["economic_input_sha256"]

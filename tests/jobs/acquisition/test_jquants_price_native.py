@@ -106,6 +106,51 @@ def test_price_partial_or_no_page_failure_is_durable_and_recoverable(tmp_path, n
     assert fresh.fixed().value()["scopes"][DAY.isoformat()]["failure"] is None
 
 
+def test_ambiguous_price_wire_retains_evidence_without_replacing_confirmed_day(tmp_path):
+    store = MemoryR2Store()
+    owner = PriceL1(store, tmp_path / "normal")
+    owner.initialize()
+    assert (
+        acquire_price_native(
+            owner, start=DAY, end=DAY, revision_overlap_days=0, client=Client(), clock=lambda: AT
+        )["changed"]
+        == 1
+    )
+    previous_scope = owner.fixed().value()["scopes"][DAY.isoformat()]
+    received_at = AT + timedelta(seconds=3)
+    native_price = {"Code": "13010", "Date": DAY.isoformat(), "C": 190}
+    raw_body = body([native_price])[:-1] + b', "data": []}'
+    session = Session(raw_body)
+    suspect = PriceL1(store, tmp_path / "suspect")
+    report = acquire_price_native(
+        suspect,
+        start=DAY,
+        end=DAY,
+        revision_overlap_days=0,
+        client=JQuantsHTTP("synthetic", session=session, clock=lambda: received_at),
+        clock=lambda: AT + timedelta(seconds=1),
+    )
+    assert report["failed"] == 1
+    assert report["changed"] == 0
+    assert len(session.calls) == 1
+    fixed = suspect.fixed()
+    head = fixed.value()
+    scope = head["scopes"][DAY.isoformat()]
+    assert scope["adopted"] == previous_scope["adopted"]
+    assert scope["confirmed_at"] == previous_scope["confirmed_at"]
+    assert scope["last_attempt_at"] == received_at.isoformat()
+    pack = head["receipts"][scope["failure"]]["pack"]
+    [stored] = json.loads(gzip.decompress(store.values[PREFIX + f"packs/{pack}.json.gz"].body))
+    retained_attempt = PriceAttempt.from_value(stored)
+    assert len(retained_attempt.pages) == 1
+    assert retained_attempt.pages[0].body == raw_body
+    assert retained_attempt.pages[0].received_at == received_at
+    projected = rebuild_price_days(tuple(fixed.requests(store, days=[DAY])), days=[DAY])[DAY]
+    assert projected.request_id == previous_scope["adopted"]
+    assert projected.incomplete_requests == 1
+    assert projected.rows[0][5] == 100
+
+
 @pytest.mark.parametrize(
     ("other_code", "time_suffix"), [("13010", ""), ("13011", ""), ("13010", "T00:00:00")]
 )
@@ -238,11 +283,17 @@ def native_market_dependencies(store, tmp_path, monkeypatch):
     )
 
 
-def test_price_commits_before_an_independent_source_failure(tmp_path, monkeypatch):
+@pytest.mark.parametrize("provider_stops", [False, True])
+def test_price_commits_before_an_independent_source_failure(tmp_path, monkeypatch, provider_stops):
     import baibai_engine.data_collection.providers.jquants.http as http
     import baibai_engine.storage.snapshots.objects as objects
     import baibai_jobs.integration.source_handoff as handoff
-    from baibai_jobs.acquisition import jquants_margin_alerts_native
+    from baibai_engine.data_collection.providers.jquants.contracts import JQuantsRateLimitError
+    from baibai_jobs.acquisition import (
+        jquants_calendar_native,
+        jquants_margin_alerts_native,
+        jquants_master_native,
+    )
 
     class Store(MemoryR2Store):
         def close(self):
@@ -258,15 +309,50 @@ def test_price_commits_before_an_independent_source_failure(tmp_path, monkeypatc
         return store
 
     monkeypatch.setattr(handoff, "Boto3R2Store", native_store)
-    monkeypatch.setattr(http, "JQuantsHTTP", lambda _: Client())
+    order = []
+    calendar = jquants_calendar_native.acquire_calendar_native
+    master = jquants_master_native.acquire_master_native
+
+    class TracedClient(Client):
+        def pages(self, source, params):
+            order.append(source)
+            if provider_stops:
+                raise JQuantsRateLimitError("fixture quota exhausted")
+            yield from super().pages(source, params)
+
+    def acquire_calendar(*args, **kwargs):
+        order.append("calendar")
+        return calendar(*args, **kwargs)
+
+    def acquire_master(*args, **kwargs):
+        order.append("master")
+        fixed = PriceL1(store, tmp_path / "before-master").fixed()
+        assert next(fixed.requests(store, days=[DAY])).request.records()[0]["C"] == 100
+        return master(*args, **kwargs)
 
     def fail_source(*args, **kwargs):
+        order.append("margin_alerts")
         raise ValueError("independent source unavailable")
+
+    monkeypatch.setattr(http, "JQuantsHTTP", lambda _: TracedClient())
+    monkeypatch.setattr(jquants_calendar_native, "acquire_calendar_native", acquire_calendar)
+    monkeypatch.setattr(jquants_master_native, "acquire_master_native", acquire_master)
 
     monkeypatch.setattr(jquants_margin_alerts_native, "acquire_margin_alerts_native", fail_source)
     monkeypatch.setattr(objects, "open_lake", lambda **_: pytest.fail("legacy lake was opened"))
+    if provider_stops:
+        assert handoff._acquire_market_l1(DAY, tmp_path / "acquire") is False
+        assert order == ["calendar", "daily_bars"]
+        fixed = PriceL1(store, tmp_path / "cold-reader").fixed()
+        assert next(fixed.requests(store, days=[DAY])).error == "JQuantsRateLimitError"
+        assert json.loads((tmp_path / "acquire" / "master-native-result.json").read_bytes()) == {
+            "halted": 1,
+            "status": "provider_halted",
+        }
+        return
     with pytest.raises(ValueError, match="independent source unavailable"):
         handoff._acquire_market_l1(DAY, tmp_path / "acquire")
+    assert order == ["calendar", "daily_bars", "master", "margin_alerts"]
     fixed = PriceL1(store, tmp_path / "cold-reader").fixed()
     assert next(fixed.requests(store, days=[DAY])).request.records()[0]["C"] == 100
     assert (

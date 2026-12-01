@@ -21,8 +21,8 @@ from baibai_engine.machine_analysis.observations.economic_indicators.observation
     ObservationRecord,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
-    UnavailableObservationError,
     reading_observation,
+    single_observation_value,
 )
 
 
@@ -33,7 +33,10 @@ def read_native_series(
     start: date,
     end: date,
     vintage_cutoff: date | None = None,
+    mof_month_end: bool = False,
 ) -> tuple[ObservationRecord, ...]:
+    if mof_month_end and series.provider != "mof_jgb":
+        raise ValueError("MOF month-end selection requires a MOF JGB series")
     if series.provider in {"estat", "estat_dashboard"}:
         return read_estat_series(connection, series, start=start, end=end)
     if series.provider == "jquants_flows":
@@ -41,8 +44,14 @@ def read_native_series(
             connection, series, start=start, end=end, publication_cutoff=vintage_cutoff or end
         )
     observations = []
+    dated_tails: dict[date, date] = {}
     for snapshot in read_snapshots(connection, start, end, source_id=series.source_id):
         records = snapshot.records
+        # An explicit missing cell in a dated MOF row is not an undated print gap.
+        # Keep the closing row's date even when that maturity has no usable value.
+        if mof_month_end and records:
+            day = snapshot.observed_at
+            dated_tails[day.replace(day=1)] = day
         value = _one_value(series, records)
         if value is not None:
             observation = reading_observation(
@@ -55,6 +64,12 @@ def read_native_series(
                 flags, notes = _yahoo_bar_context(records, snapshot.fetched_at)
                 observation = replace(observation, quality_flags=flags, notes=notes)
             observations.append(observation)
+    if mof_month_end:
+        return tuple(
+            row
+            for row in observations
+            if row.observed_at == dated_tails[row.observed_at.replace(day=1)]
+        )
     return tuple(observations)
 
 
@@ -111,13 +126,10 @@ def _one_value(series: SeriesDefinition, records: Sequence[Mapping[str, object]]
         current_url = urljoin(series.source_url, "../jgbcm.csv")
         current = [row for row in records if row.get("source_url") == current_url]
         records = current or records
-    values = {_record_value(series, row) for row in records}
-    # Do not use one valid duplicate to conceal a missing source component.
-    if None in values:
-        return None
-    if len(values) != 1:
-        raise UnavailableObservationError(f"conflicting native inputs for {series.series_id}")
-    return values.pop()
+    return single_observation_value(
+        {_record_value(series, row) for row in records},
+        conflict=f"conflicting native inputs for {series.series_id}",
+    )
 
 
 def _record_value(series: SeriesDefinition, row: Mapping[str, object]) -> float | None:

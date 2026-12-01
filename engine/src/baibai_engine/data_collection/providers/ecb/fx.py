@@ -82,6 +82,7 @@ def parse_ecb_reference_csv(text: str, *, start: date, end: date) -> NativeRecor
     if len(reader.fieldnames or ()) != len(set(reader.fieldnames or ())):
         raise IndicatorsProviderError("ECB FX CSV has duplicate columns")
     by_date: dict[date, list[dict[str, object]]] = defaultdict(list)
+    has_dated_rows = False
     for row in reader:
         if None in row:
             raise IndicatorsProviderError("ECB FX row has more fields than the header")
@@ -89,6 +90,10 @@ def parse_ecb_reference_csv(text: str, *, start: date, end: date) -> NativeRecor
             observed_at = date.fromisoformat(row["Date"])
         except (TypeError, ValueError) as error:
             raise IndicatorsProviderError("ECB FX row has an invalid Date") from error
+        has_dated_rows = True
         if start <= observed_at <= end:
             by_date[observed_at].append(dict(row))
+    # A full history file is not a query scoped to this window.
+    if not has_dated_rows:
+        raise IndicatorsProviderError("ECB FX full history contains no dated observations")
     return dict(by_date)

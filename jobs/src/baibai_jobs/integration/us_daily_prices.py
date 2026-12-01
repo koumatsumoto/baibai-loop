@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from hashlib import sha256
 from uuid import UUID
@@ -113,19 +113,21 @@ def latest_closed_us_session(
     calendar: AlpacaCalendarReading,
     *,
     cutoff: datetime,
+    close_as_of: datetime | None = None,
 ) -> USRegularSession | None:
-    """Find the exact latest closed regular session in a calendar proving today's state."""
-    if cutoff.utcoffset() is None:
-        raise ValueError("US price acquisition requires a timezone-aware clock")
+    """Verify the selection clock's NY date, with receipt visibility checked at cutoff."""
+    closed_by = close_as_of if close_as_of is not None else cutoff
+    if cutoff.utcoffset() is None or closed_by.utcoffset() is None or closed_by > cutoff:
+        raise ValueError("US close selection requires aware clocks and a verified receipt cutoff")
     if (
         calendar.problem is not None
         or calendar.received_at is None
         or calendar.received_at > cutoff
-        or calendar.is_open(cutoff.astimezone(_NY).date()) is None
+        or calendar.is_open(closed_by.astimezone(_NY).date()) is None
     ):
         return None
     return max(
-        (day for day in calendar.sessions if day.close_at <= cutoff),
+        (day for day in calendar.sessions if day.close_at <= closed_by),
         key=lambda day: day.trading_date,
         default=None,
     )
@@ -139,21 +141,34 @@ def collect_current_us_daily_prices(
     clock: Callable[[], datetime],
     transport: Callable[[str], BarsResponse],
     expected_price_session: date | None = None,
+    session_cutoff: datetime | None = None,
+    close_as_of: datetime | None = None,
+    request_end_at: datetime | None = None,
     closed_session_pin: bool = False,
+    previous_session: date | None = None,
     previous_day: AlpacaSIPDay | None = None,
     wait_and_retry: Callable[[BarsCapture], bool] | None = None,
 ) -> USDailyPriceCollection | None:
     """Collect SIP raw USD observations after the latest confirmed NY regular close.
 
-    Supply a complete authorized calendar covering the current NY date and an
-    already closed session, plus one pinned listing scope. The caller owns any L1
-    handoff. None means the scope was not ready; no fallback is attempted.
+    Supply a complete authorized calendar covering the selection clock's NY date
+    and an already closed session, plus one pinned listing scope. Without an
+    explicit close clock, use the receipt cutoff. The caller owns any L1 handoff.
+    None means the scope was not ready; no fallback is attempted.
     """
     cutoff = clock()
-    session = latest_closed_us_session(calendar, cutoff=cutoff)
+    if session_cutoff is not None and (
+        cutoff.utcoffset() is None or session_cutoff.utcoffset() is None or session_cutoff > cutoff
+    ):
+        raise ValueError("US price session cutoff cannot follow receipt acquisition")
+    session = latest_closed_us_session(
+        calendar, cutoff=session_cutoff or cutoff, close_as_of=close_as_of
+    )
     if session is None or (
         expected_price_session is not None and session.trading_date != expected_price_session
     ):
+        return None
+    if previous_session is not None and calendar.previous_session_date(session) != previous_session:
         return None
     plan = plan_current_us_daily_prices(
         current,
@@ -163,9 +178,18 @@ def collect_current_us_daily_prices(
         cutoff=cutoff,
         adjustment="raw",
         closed_session_pin=closed_session_pin,
+        previous_session=previous_session,
     )
     if plan is None:
         return None
+    if request_end_at is not None:
+        plan = replace(
+            plan,
+            batches=tuple(
+                replace(batch, query=replace(batch.query, end_at=request_end_at))
+                for batch in plan.batches
+            ),
+        )
 
     return collect_planned_us_daily_prices(
         plan,

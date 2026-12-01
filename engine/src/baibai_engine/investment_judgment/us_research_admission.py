@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from logging import getLogger
+from typing import Annotated
 from zoneinfo import ZoneInfo
+
+from pydantic import Field
 
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
@@ -19,6 +23,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 
 _NY = ZoneInfo("America/New_York")
+_LOG = getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +32,29 @@ class USResearchListingBasis:
 
     listing_session_et: date
     instrument_id: str
+    # A retained roster has its own date; keep the admission session for rechecks.
+    admission_session_et: Annotated[date | None, Field(exclude_if=lambda d: d is None)] = None
+
+    @property
+    def admitted_session(self) -> date:
+        return self.admission_session_et or self.listing_session_et
+
+    def permits_recheck(
+        self, current: USResearchListingBasis, *, allow_retained_roster: bool
+    ) -> bool:
+        if self.instrument_id != current.instrument_id:
+            return False
+        if allow_retained_roster:
+            return (
+                self.listing_session_et <= current.listing_session_et
+                and self.admitted_session <= current.admitted_session
+            )
+        # A newly received roster can confirm the retained one within the signed session.
+        return self == current or (
+            self.admission_session_et is not None
+            and current.admission_session_et is None
+            and self.admitted_session == current.admitted_session
+        )
 
     def __post_init__(self) -> None:
         if not self.instrument_id.strip():
@@ -58,6 +86,7 @@ def require_us_research_listing(
     checked_at: datetime,
     price_session: date,
     session_close_at: datetime,
+    allow_previous_roster: bool,
 ) -> USResearchListingBasis:
     """Do not bind old prices to a relisted/reused/venue-transferred security."""
     if any(instant.utcoffset() is None for instant in (cutoff, checked_at, session_close_at)):
@@ -73,22 +102,43 @@ def require_us_research_listing(
     ):
         raise ValueError("US Research requires a verified calendar received by the cutoff")
     listing_session, completed = _sessions_at(calendar, cutoff)
+    checked_session, checked_close = _sessions_at(calendar, checked_at)
     if (
-        (listing_session, completed) != _sessions_at(calendar, checked_at)
+        completed != checked_close
+        or (listing_session != checked_session and not allow_previous_roster)
         or completed.trading_date != price_session
         or completed.close_at.astimezone(UTC) != session_close_at.astimezone(UTC)
     ):
         raise ValueError("US Research price session is not the latest verified completed session")
+    prior = (
+        calendar.previous_session_date(completed)
+        if allow_previous_roster and current is not None and current.slice.session < price_session
+        else None
+    )
     identities = alpaca_research_ids_for_close(
         current,
-        today_open=listing_session == cutoff.astimezone(_NY).date(),
+        require_today_roster=listing_session == cutoff.astimezone(_NY).date()
+        and not allow_previous_roster,
         price_session=price_session,
         price_close_at=completed.close_at,
         cutoff=cutoff,
+        previous_session=prior,
     )
     instrument_id = next((identity for candidate, identity in identities if candidate == key), None)
     if instrument_id is None:
         raise ValueError(
             "US Research requires the exact current Alpaca identity at the price close"
+        )
+    if current is not None and current.slice.session < listing_session:
+        _LOG.warning(
+            "US listing master received %s is eligible for price session %s "
+            "(master date %s; target %s)",
+            current.received_at.isoformat(),
+            price_session,
+            current.slice.session,
+            listing_session,
+        )
+        return USResearchListingBasis(
+            current.slice.session, instrument_id, admission_session_et=listing_session
         )
     return USResearchListingBasis(listing_session, instrument_id)

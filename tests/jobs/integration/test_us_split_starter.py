@@ -25,21 +25,27 @@ from tests.jobs.integration.test_us_technical_input import (
 
 from baibai_engine.data_collection.providers.alpaca import BarsResponse
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
+from baibai_engine.data_collection.providers.alpaca_sip_native import save_alpaca_sip_day
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
 )
-from baibai_jobs.integration.us_daily_native import write_alpaca_sip_day
+from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
 from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 from baibai_jobs.integration.us_split_starter import (
     acquire_us_split_starter,
     admit_us_split_starter,
     replay_us_split_starter,
 )
-from baibai_jobs.integration.us_split_wire import decode_wire, encode_source, source_from_wire
+from baibai_jobs.integration.us_split_wire import (
+    decode_wire,
+    encode_source,
+    source_from_wire,
+    split_previous_session,
+)
 from baibai_jobs.integration.us_technical_input import admit_us_technical_input
 
 
-def _raw(pin, *, zero_volume=None, missing=None):
+def _raw(pin, *, zero_volume=None, missing=None, previous_session=None):
     import json
 
     def read(url):
@@ -62,23 +68,26 @@ def _raw(pin, *, zero_volume=None, missing=None):
     after = _CLOSE + timedelta(minutes=10)
     capture = collect_current_us_daily_prices(
         listing,
-        _calendars(start=_FRI, end=_FRI, cutoff=after)[0],
+        _calendars(start=previous_session or _FRI, end=_FRI, cutoff=after)[0],
         attempt_id=UUID(int=1),
         clock=lambda: after,
         transport=read,
         expected_price_session=_FRI,
         closed_session_pin=True,
+        previous_session=previous_session,
     )
     assert capture is not None
-    saved = write_alpaca_sip_day(_Store(), capture)
+    saved = save_alpaca_sip_day(_Store(), prepare_alpaca_sip_day(capture))
     assert saved is not None
     return saved
 
 
-def _acquire(pin, raw, *, failure=None, clock=lambda: _CUTOFF):
+def _acquire(
+    pin, raw, *, failure=None, clock=lambda: _CUTOFF, previous_session=None, after_bar=lambda: None
+):
     requests = []
     calendar = []
-    transport = _provider(calendar, requests, [], failure=failure)
+    transport = _provider(calendar, requests, [], failure=failure, after_bar=after_bar)
     with transport:
         source = acquire_us_split_starter(
             listing_bytes=pin,
@@ -86,6 +95,7 @@ def _acquire(pin, raw, *, failure=None, clock=lambda: _CUTOFF):
             credentials=AlpacaCredentials(*_AUTH),
             transport=transport,
             clock=clock,
+            previous_session=previous_session,
         )
     return source, calendar, requests
 
@@ -105,6 +115,7 @@ def test_bounded_history_keeps_preclose_identity_and_long_windows_unavailable(ca
     assert requests == [(("AAPL", "BRK.B", "EXT"), _DAYS[-21], _FRI, True)]
     assert source.raw_sha256 == raw.sha256
     assert source.listing_bytes == pin
+    assert source.end_at is None
     admitted = admit_us_split_starter(source, raw_day=raw)
     assert admitted is not None
     assert admitted.listing_sha256 == sha256(pin).hexdigest()
@@ -133,6 +144,190 @@ def test_bounded_history_keeps_preclose_identity_and_long_windows_unavailable(ca
         )
         is None
     )
+
+
+def test_prior_trading_session_survives_the_holiday_and_fixed_source_replay():
+    prior = _DAYS[-2]  # Wednesday; Thanksgiving Thursday is not an eligible anchor.
+    observed_at = _CLOSE - timedelta(days=(_FRI - prior).days)
+    listing = _preclose_test_roster(observed_at)
+    raw = _raw(listing, previous_session=prior)
+    source, _, requests = _acquire(listing, raw, previous_session=prior, failure="mixed_missing")
+    assert source is not None
+    assert source.session == _FRI
+    assert requests == [(("AAPL", "BRK.B", "EXT"), _DAYS[-21], _FRI, True)]
+    admitted = admit_us_split_starter(source, raw_day=raw)
+    assert admitted is not None
+    assert admitted.listing_session == admitted.previous_roster_session == prior
+    assert admitted.listing_received_at == observed_at
+    assert admitted.price_session == _FRI
+    assert admitted.closed_at == _CLOSE
+    assert [item.listing_key for item in admitted.candidate_targets()] == [("XNAS", "AAPL")]
+
+    wire = decode_wire(encode_source(source, raw=raw))
+    assert split_previous_session(wire) == prior
+    assert split_previous_session(wire.model_copy(update={"captures": ()})) == prior
+    assert (
+        split_previous_session(
+            wire.model_copy(update={"raw_closed_at": wire.raw_closed_at + timedelta(minutes=1)})
+        )
+        is None
+    )
+    assert (
+        replay_us_split_starter(
+            source_from_wire(wire),
+            raw_scope_sha256=wire.raw_scope_sha256,
+            raw_closed_at=wire.raw_closed_at,
+            raw_expected=wire.raw_expected,
+            raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+        )
+        == admitted
+    )
+    # A different receipt cannot be grafted onto existing vendor requests.
+    older = _preclose_test_roster(observed_at - timedelta(days=1))
+    assert admit_us_split_starter(replace(source, listing_bytes=older), raw_day=raw) is None
+    for stamp in (_CLOSE, _CLOSE + timedelta(days=1)):
+        denied, _, denied_requests = _acquire(
+            _preclose_test_roster(stamp), raw, previous_session=prior
+        )
+        assert denied is None
+        assert not denied_requests
+
+
+@pytest.mark.parametrize("same_day", [False, True])
+def test_fallback_keeps_actual_roster_session_through_split_writer_and_replay(same_day):
+    previous = _DAYS[-2]
+    observed_at = _CLOSE - timedelta(minutes=1) if same_day else _CLOSE - timedelta(days=3)
+    pin = _preclose_test_roster(observed_at)
+    raw = _raw(pin, previous_session=previous)
+    source, _, _ = _acquire(pin, raw, previous_session=previous, failure="mixed_missing")
+    assert source is not None
+    wire = decode_wire(encode_source(source, raw=raw))
+    technical = replay_us_split_starter(
+        source_from_wire(wire),
+        raw_scope_sha256=wire.raw_scope_sha256,
+        raw_closed_at=wire.raw_closed_at,
+        raw_expected=wire.raw_expected,
+        raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+    )
+    assert technical is not None
+    assert technical.listing_received_at == observed_at
+    assert technical.listing_session == observed_at.date()
+    assert technical.previous_roster_session == (None if same_day else previous)
+    assert technical.price_session == _FRI
+    assert [target.listing_key for target in technical.candidate_targets()] == [("XNAS", "AAPL")]
+
+
+def test_split_starter_before_the_sip_delay_reads_no_provider():
+    pin = _preclose_test_roster(_CLOSE - timedelta(minutes=5))
+    raw = _raw(pin)
+
+    def unexpected(_request):
+        pytest.fail("US split traffic is not due before the historical SIP cutoff")
+
+    with MockTransport(unexpected) as transport:
+        assert (
+            acquire_us_split_starter(
+                listing_bytes=pin,
+                raw_day=raw,
+                credentials=AlpacaCredentials(*_AUTH),
+                transport=transport,
+                clock=lambda: _CLOSE + timedelta(minutes=16, microseconds=-1),
+            )
+            is None
+        )
+
+
+def test_split_starter_replays_the_timed_end_frozen_before_calendar_or_bars():
+    pin = _preclose_test_roster(_CLOSE - timedelta(minutes=5))
+    raw = _raw(pin)
+    started = _CLOSE + timedelta(minutes=35)
+    end = started - timedelta(minutes=16)
+    now = started
+    requests = []
+    calendar = _provider([], [], [])
+
+    def provider(request):
+        nonlocal now
+        parts = urlsplit(str(request.url))
+        if parts.path == "/v2/calendar":
+            now += timedelta(seconds=1)
+            return calendar.handle_request(request)
+        assert parts.path == "/v2/stocks/bars"
+        query = parse_qs(parts.query)
+        assert query["end"] == [end.isoformat().removesuffix("+00:00") + "Z"]
+        assert query["adjustment"] == ["split"]
+        assert query["feed"] == ["sip"]
+        requests.append(str(request.url))
+        now += timedelta(minutes=2)
+        row = dict(t=f"{_FRI}T05:00:00Z", o=20, h=20, l=20, c=20, v=10)
+        return _body(request, {"bars": {"AAPL": [row]}, "next_page_token": None})
+
+    with calendar, MockTransport(provider) as transport:
+        source = acquire_us_split_starter(
+            listing_bytes=pin,
+            raw_day=raw,
+            credentials=AlpacaCredentials(*_AUTH),
+            transport=transport,
+            clock=lambda: now,
+        )
+    assert source is not None
+    assert len(requests) == 1
+    assert source.end_at == end
+    assert source.cutoff_at > started
+    assert source.captures[0].query.end == _FRI
+    assert source.captures[0].query.end_at == end
+    technical = admit_us_split_starter(source, raw_day=raw)
+    assert technical is not None
+
+    reused = source_from_wire(decode_wire(encode_source(source, raw=raw)))
+    assert reused == source
+    assert (
+        replay_us_split_starter(
+            reused,
+            raw_scope_sha256=raw.day.scope_sha256,
+            raw_closed_at=raw.day.closed_at,
+            raw_expected=raw.day.expected,
+            raw_unpriced_asset_ids=raw.day.unpriced_asset_ids,
+        )
+        == technical
+    )
+
+    # An otherwise identical frozen capture cannot claim a different interval
+    # or turn a pre-delay receipt into valid historical evidence.
+    assert (
+        admit_us_split_starter(replace(source, end_at=end + timedelta(seconds=1)), raw_day=raw)
+        is None
+    )
+    capture = reused.captures[0]
+    page = capture.pages[0]
+    early = replace(
+        page, response=replace(page.response, received_at=started - timedelta(seconds=1))
+    )
+    different_capture = replace(capture, pages=(early,))
+    assert (
+        admit_us_split_starter(replace(reused, captures=(different_capture,)), raw_day=raw) is None
+    )
+
+
+def test_split_retains_the_raw_session_when_a_later_market_closes_mid_acquisition():
+    prior = _DAYS[-2]
+    observed_at = _CLOSE - timedelta(days=(_FRI - prior).days)
+    listing = _preclose_test_roster(observed_at)
+    raw = _raw(listing, previous_session=prior)
+    instant = _CUTOFF
+
+    def after_bar():
+        nonlocal instant
+        instant = _CUTOFF + timedelta(hours=8)  # Monday has now closed; Friday stays pinned.
+
+    source, _, requests = _acquire(
+        listing, raw, previous_session=prior, clock=lambda: instant, after_bar=after_bar
+    )
+    assert source is not None
+    assert source.cutoff_at == instant > _CUTOFF
+    assert requests[0][2] == source.session == _FRI
+    assert admit_us_split_starter(source, raw_day=raw) is not None
+    assert split_previous_session(decode_wire(encode_source(source, raw=raw))) == prior
 
 
 @pytest.mark.parametrize("failure", ["bars_denied", "calendar_denied", "missing_terminal"])

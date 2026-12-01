@@ -10,9 +10,11 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from baibai_engine.investment_judgment.workflow.selection import CaseScreening, PopulationGroup
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, ModelInputSlice
 from baibai_engine.machine_analysis.screening.contracts import (
     JPScreeningResult,
     USDiscoverySelection,
+    USSelectionRow,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import DiscoverySelection
 from baibai_engine.machine_analysis.screening.policies.economic_paths import EconomicPathSelection
@@ -31,7 +33,7 @@ from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 
 @dataclass(frozen=True, slots=True)
-class SavedUSTechnicalSelection:
+class SavedUSDiscoverySelection:
     selection_id: str
     generation_id: str
     price_session: str
@@ -41,14 +43,14 @@ class SavedUSTechnicalSelection:
     result: USDiscoverySelection
 
 
-def read_us_technical_selection_from_connection(
+def read_us_discovery_selection_from_connection(
     connection: sqlite3.Connection,
     *,
     selection_id: str | None,
     as_of: date,
     known_at: datetime,
     expected_generation_id: str | None,
-) -> SavedUSTechnicalSelection | None:
+) -> SavedUSDiscoverySelection | None:
     """Bind typed US screening evidence in the caller's Runs read transaction."""
     header = find_publication_header(
         connection,
@@ -69,13 +71,54 @@ def read_us_technical_selection_from_connection(
         market="US",
     )
     if saved is None:
-        raise ValueError("US technical discovery publication unavailable")
+        raise ValueError("US discovery publication unavailable")
     published, digest, selection = saved
     if not isinstance(selection.result, USDiscoverySelection):
-        raise ValueError("saved selection is not a US technical publication")
-    return SavedUSTechnicalSelection(
+        raise ValueError("saved selection is not a US discovery publication")
+    return SavedUSDiscoverySelection(
         identity, generation, price_session, evaluated_at, published, digest, selection.result
     )
+
+
+def read_latest_us_discovery_id_from_connection(
+    connection: sqlite3.Connection, *, as_of: date, known_at: datetime
+) -> str | None:
+    """Read only the latest eligible US publication's ID in the same Runs snapshot."""
+    header = find_publication_header(connection, market="US", as_of=as_of, known_at=known_at)
+    return header[0] if header is not None else None
+
+
+def validate_saved_us_candidate_models(
+    evidence: ModelInputSlice | None, row: USSelectionRow
+) -> tuple[GeneratedModel | None, GeneratedModel | None]:
+    """Verify the evidence claimed by a saved row at either L3 entrance."""
+    if evidence is None:
+        raise ValueError("selected US model generation is unavailable")
+    model = evidence.result("technical_analysis", row.instrument_id)
+    if (model is None and row.technical_state == "matched") or (
+        model is not None
+        and (
+            model.payload.get("market"),
+            model.payload.get("primary_mic"),
+            model.payload.get("ticker"),
+            model.payload.get("price_source"),
+        )
+        != ("US", row.primary_mic, row.symbol, "alpaca_sip_daily_split")
+    ):
+        raise ValueError("US candidate differs from its saved technical evidence")
+    financial = evidence.result("company_financials", row.instrument_id)
+    if (financial is None and row.financial is not None and row.financial.admits_research) or (
+        financial is not None
+        and (
+            financial.payload.get("market"),
+            financial.payload.get("primary_mic"),
+            financial.payload.get("ticker"),
+            financial.payload.get("source"),
+        )
+        != ("US", row.primary_mic, row.symbol, "sec_edgar")
+    ):
+        raise ValueError("US financial candidate differs from its saved SEC model")
+    return model, financial
 
 
 def _state(value: object) -> str | None:

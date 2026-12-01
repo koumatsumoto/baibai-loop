@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
@@ -9,6 +10,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
+from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     CurrentListingSection,
     read_current_jp_master,
@@ -31,6 +33,8 @@ from baibai_engine.storage.sqlite.source_cache.read import (
 )
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 from baibai_web.sources.protocols import PortfolioRead
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class DbLedgerSource:
@@ -100,4 +104,10 @@ class CurrentJpMarketSource:
                 return {}
             return {ticker: security.name for ticker, security in snapshot.securities.items()}
 
-        return read_store_if_written(self._path, load) or {}
+        try:
+            return read_store_if_written(self._path, load) or {}
+        except (OSError, JQuantsProviderError, SQLiteSchemaError, sqlite3.Error) as error:
+            _LOGGER.warning(
+                "保有の銘柄名を取得できないためtickerで表示します (%s)", type(error).__name__
+            )
+            return {}

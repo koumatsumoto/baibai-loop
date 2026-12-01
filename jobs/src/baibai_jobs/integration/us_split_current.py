@@ -15,15 +15,23 @@ from typing import Literal
 
 from compression import zstd
 
+from baibai_engine.data_collection.providers.alpaca_calendar import USRegularSession
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
+from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    matches_alpaca_listing_receipt,
+    matches_alpaca_preclose_listing,
+    matches_alpaca_previous_listing,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    ALPACA_ASSETS_SOURCE,
+    LISTING_MASTER_MAX_BYTES,
     CurrentListingMarket,
     decode_current_listing_master,
+    encode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
+from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
@@ -33,6 +41,8 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_jobs.integration.listing_master_current import ListingMasterStore
+from baibai_jobs.integration.us_daily_plan import plan_current_alpaca_research_prices
+from baibai_jobs.integration.us_daily_prices import require_native_sip_scope
 from baibai_jobs.integration.us_sec_daily import ReadUSSecFinancial, USSecDailyTarget
 from baibai_jobs.integration.us_sec_prepared import read_prepared_us_pair
 from baibai_jobs.integration.us_split_starter import (
@@ -46,11 +56,14 @@ from baibai_jobs.integration.us_split_wire import (
     decode_wire,
     encode_source,
     source_from_wire,
+    split_previous_session,
 )
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 
 SPLIT_CURRENT_KEY = "l1/alpaca/sip-split-window/v1/current.json.zst"
+SPLIT_RETRY_LISTING_KEY = "l1/alpaca/sip-split-window/v1/retry-listing.json"
 _LOG = logging.getLogger(__name__)
+type RetryListingDisposition = Literal["preserved", "unchanged", "newer", "budget_exhausted"]
 type SaveDisposition = Literal[
     "updated",
     "unchanged",
@@ -63,13 +76,124 @@ type SaveDisposition = Literal[
 ]
 
 
-def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] | None:
+def _checked(
+    store: CheckedObjectMetadataReader, key: str, *, max_bytes: int
+) -> tuple[bytes, RemoteObject] | None:
     # Only the object observed in a single response matters, not whether it stays current.
     if isinstance(store, Boto3R2Store):
-        return store.get_checked_object(
-            SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT, single_attempt=True
+        return store.get_checked_object(key, max_bytes=max_bytes, single_attempt=True)
+    return store.get_checked_object(key, max_bytes=max_bytes)
+
+
+def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] | None:
+    return _checked(store, SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
+
+
+def _retry_listing(body: bytes) -> CurrentListingMarket:
+    markets = decode_current_listing_master(body)
+    if markets.keys() != {"US"}:
+        raise ValueError("US split retry pin must contain only its fixed US section")
+    return markets["US"]
+
+
+def _require_retry_scope(
+    listing: CurrentListingMarket,
+    session: USRegularSession,
+    raw: SavedAlpacaSIPDay | None,
+    *,
+    cutoff: datetime,
+    previous_session: date | None,
+) -> None:
+    plan = plan_current_alpaca_research_prices(
+        listing,
+        today_open=False,
+        price_session=session.trading_date,
+        price_close_at=session.close_at,
+        cutoff=cutoff,
+        adjustment="raw",
+        closed_session_pin=True,
+        previous_session=previous_session,
+    )
+    if plan is None:
+        raise ValueError("US price retry requires the original eligible Alpaca listing")
+    if raw is not None:
+        require_native_sip_scope(raw.day, plan, closed_at=session.close_at)
+
+
+def save_us_split_retry_listing(
+    store: ListingMasterStore,
+    *,
+    listing: CurrentListingMarket,
+    session: USRegularSession,
+    raw: SavedAlpacaSIPDay | None,
+    cutoff: datetime,
+    before_write: Callable[[], bool],
+    previous_session: date | None = None,
+) -> RetryListingDisposition:
+    """Retain the exact prior scope, or report why it did not get a write."""
+    _require_retry_scope(listing, session, raw, cutoff=cutoff, previous_session=previous_session)
+    body = encode_current_listing_master({"US": listing})
+    limit = LISTING_MASTER_MAX_BYTES
+    saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=limit)
+    prior_etag = None
+    if saved is not None:
+        prior_body, metadata = saved
+        prior = _retry_listing(prior_body)
+        if prior_body == body:
+            return "unchanged"
+        if prior.slice.session > listing.slice.session:
+            return "newer"
+        if prior.slice.session == listing.slice.session:
+            raise ValueError("US split retry already pins different listing bytes for this date")
+        prior_etag = metadata.etag
+    if not before_write():
+        return "budget_exhausted"
+    put_private(
+        store,
+        SPLIT_RETRY_LISTING_KEY,
+        body,
+        previous_etag=prior_etag,
+        max_bytes=limit,
+        single_attempt=True,
+    )
+    return "preserved"
+
+
+def read_us_split_retry_listing(
+    store: CheckedObjectMetadataReader,
+    *,
+    session: USRegularSession,
+    raw: SavedAlpacaSIPDay | None,
+    cutoff: datetime,
+    previous_session: date | None = None,
+) -> tuple[bytes, CurrentListingMarket] | None:
+    """Reuse the genuine roster pin and bind it to existing native RAW when present."""
+    saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=LISTING_MASTER_MAX_BYTES)
+    if saved is None:
+        return None
+    body, _ = saved
+    listing = _retry_listing(body)
+    if not matches_alpaca_listing_receipt(listing, session=listing.slice.session):
+        raise ValueError("US split retry pin must preserve its actual source receipt")
+    if listing.received_at >= session.close_at or (
+        previous_session is None and listing.slice.session != session.trading_date
+    ):
+        return None
+    try:
+        _require_retry_scope(
+            listing, session, raw, cutoff=cutoff, previous_session=previous_session
         )
-    return store.get_checked_object(SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
+    except ValueError:
+        # The rolling retry key is shared across price dates. A genuine fallback
+        # roster that cannot attest this saved day does not disqualify other pins.
+        if (
+            raw is not None
+            and previous_session is not None
+            and listing.slice.session != previous_session
+        ):
+            return None
+        raise
+    return body, listing
 
 
 def read_current_us_split_wire(
@@ -97,25 +221,18 @@ class SplitAcquisitionCheck:
     prior_order: tuple[date, datetime] | None = None
 
 
-def _same_split_listing(left: CurrentListingMarket, right: CurrentListingMarket | None) -> bool:
-    if right is None or right.source != ALPACA_ASSETS_SOURCE:
+def _is_covered_roster(wire: SplitWire, listing: CurrentListingMarket) -> bool:
+    if wire.raw_unpriced_asset_ids is None:
+        return False  # Not sufficient price proof for the current reader.
+    if listing.slice.session == wire.session:
+        return matches_alpaca_preclose_listing(
+            listing, session=wire.session, close_at=wire.raw_closed_at
+        )
+    if listing.slice.session > wire.session:
         return False
-    # A newly enriched inventory can describe the exact same native receipt.
-    # Only original receipt, price identities and their alias clocks affect this window.
-    return (
-        (left.slice.session, left.received_at, left.received_count, left.alpaca_assets_sha256)
-        == (
-            right.slice.session,
-            right.received_at,
-            right.received_count,
-            right.alpaca_assets_sha256,
-        )
-        and len(left.slice.rows) == len(right.slice.rows)
-        and all(
-            (a.key, a.instrument_id, a.listing_state, a.identity_observed_at)
-            == (b.key, b.instrument_id, b.listing_state, b.identity_observed_at)
-            for a, b in zip(left.slice.rows, right.slice.rows, strict=True)
-        )
+    previous = split_previous_session(wire)
+    return previous is not None and matches_alpaca_previous_listing(
+        listing, session=wire.session, previous_session=previous, close_at=wire.raw_closed_at
     )
 
 
@@ -147,15 +264,15 @@ def split_acquisition_status(
         requested_us = decode_current_listing_master(listing_bytes).get("US")
         try:
             prior_us = decode_current_listing_master(wire.listing.encode()).get("US")
+            if (
+                requested_us is not None
+                and prior_us is not None
+                and requested_us.without_alpaca_inventory() == prior_us.without_alpaca_inventory()
+                and _is_covered_roster(wire, requested_us)
+            ):
+                status = "covered"
         except ValueError:
             return SplitAcquisitionCheck("corrupt_current", target)
-        if (
-            requested_us is not None
-            and requested_us.source == ALPACA_ASSETS_SOURCE
-            and requested_us.slice.session == session
-            and _same_split_listing(requested_us, prior_us)
-        ):
-            status = "covered"
     return SplitAcquisitionCheck(
         status,
         target,
@@ -268,7 +385,14 @@ def read_current_us_technical(
         if read_financial is not None:
             listing = decode_current_listing_master(wire.listing.encode()).get("US")
             if listing is not None:
-                target = USSecDailyTarget(listing, wire.raw_closed_at)
+                if listing.slice.session > wire.session:
+                    return None
+                previous_session = split_previous_session(wire)
+                if previous_session is None and listing.slice.session != wire.session:
+                    return None
+                target = USSecDailyTarget(
+                    listing, wire.raw_closed_at, previous_session=previous_session
+                )
                 # Provider traffic does not run during the fixed-input replay.
                 try:
                     candidate = read_financial(
@@ -311,4 +435,10 @@ def _replay_split(
     )
     if technical is None:
         return None
-    return ReadyUSSplit(technical, digest, wire.raw_sha256, financial)
+    return ReadyUSSplit(
+        technical,
+        digest,
+        wire.raw_sha256,
+        financial,
+        us_industry=technical.industry_observation(split_sha256=digest),
+    )
