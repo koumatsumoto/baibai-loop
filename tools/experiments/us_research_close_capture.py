@@ -79,6 +79,10 @@ class _Request(BaseModel):
     listing_master_sha256: Digest
 
 
+class _MissingDailyBar(Exception):
+    """A fully verified response contains no bar for the fixed symbol and session."""
+
+
 class _Unavailable(Exception):
     def __init__(self, http_status: int | None = None) -> None:
         self.http_status = http_status
@@ -195,7 +199,10 @@ def _capture(
     if not capture.complete:
         raise _Unavailable(capture.pages[0].response.status_code if capture.pages else None)
     ((_, groups),) = read_complete_daily_bar_pages(capture)
-    if len(groups.get(request.ticker, [])) != 1:
+    bars = groups.get(request.ticker, [])
+    if not bars:
+        raise _MissingDailyBar()
+    if len(bars) != 1:
         raise _Unavailable()
     finished = clock()
     if admit(finished) != basis:
@@ -299,8 +306,14 @@ def main() -> int:
             )
     except SIPDailyRequestPending:
         return 3
+    except _MissingDailyBar:
+        return 7
     except _Unavailable as error:
-        return 4 if error.http_status == 403 else 5
+        if error.http_status == 403:
+            return 4
+        if error.http_status == 429:
+            return 8
+        return 5
     except (LakePublishError, R2OperationStopped, AcquisitionDeadlineExceeded):
         return 6
     except (ArithmeticError, KeyError, OSError, TypeError, ValueError):

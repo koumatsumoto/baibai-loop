@@ -299,7 +299,7 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
         ("crosses_next_close", 2, 2),
         ("bars_403", 4, 2),
         ("page_not_terminal", 5, 2),
-        ("empty", 5, 2),
+        ("empty", 7, 2),
         ("zero_volume", 2, 2),
         ("unmapped_symbol", 5, 2),
     ],
@@ -427,7 +427,7 @@ def test_calendar_receipt_must_also_fit_the_canonical_research_reader(fixture):
 
 
 @pytest.mark.parametrize(
-    ("replies", "expected"), [([429, 200], 0), ([429, 429], 5), ([503, 200], 0)]
+    ("replies", "expected"), [([429, 200], 0), ([429, 429], 8), ([503, 200], 0)]
 )
 def test_research_recovers_one_rate_limit_without_saving_unverified_price(
     fixture, replies, expected
