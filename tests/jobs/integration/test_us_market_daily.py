@@ -654,6 +654,36 @@ def test_unbound_old_retry_does_not_displace_newer_eligible_master(run):
     assert "/v2/stocks/bars" in calls
 
 
+def test_older_retry_for_a_different_scope_does_not_block_the_saved_fallback(run):
+    from baibai_jobs.integration.us_split_current import SPLIT_RETRY_LISTING_KEY
+
+    def seed_retry(store):
+        listing = prepare_alpaca_research_inventory(
+            AlpacaAssetsReceipt(_TUE_ORIGIN, json.dumps([_asset(9, "OLDER")]).encode())
+        ).current
+        store.store_object(SPLIT_RETRY_LISTING_KEY, encode_current_listing_master({"US": listing}))
+
+    _, first, calls, store = run(received_at=_FRI_ORIGIN, assets_status=403, seed_sec=seed_retry)
+    assert first["sip_prices"]["status"] == "saved"
+    assert first["sip_prices"]["listing_session"] == _FRI.isoformat()
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
+    saved = read_alpaca_sip_day(store, session=_FRI)
+    assert saved is not None
+    assert not saved.day.unverified
+    prior_puts = store.put_keys.copy()
+
+    _, replay, calls, _ = run(received_at=None, assets_status=403)
+    assert replay["sip_prices"]["status"] == "already_saved"
+    assert replay["sip_prices"]["listing_session"] == _FRI.isoformat()
+    assert replay["sip_prices"]["listing_warning"] == "same_day_master"
+    assert "scope_status" not in replay["sip_prices"]
+    assert replay["split_technical"] == "source_unavailable"  # The optional source reply is 403.
+    assert "split_retry_pin" not in replay
+    assert calls == ["/v2/calendar", "/v2/assets"]
+    assert read_alpaca_sip_day(store, session=_FRI) == saved
+    assert store.put_keys == prior_puts
+
+
 @pytest.mark.parametrize("partial", [False, True])
 def test_saved_scope_reuses_retained_older_master_when_newer_eligible_master_differs(run, partial):
     from baibai_jobs.integration.us_split_current import SPLIT_RETRY_LISTING_KEY

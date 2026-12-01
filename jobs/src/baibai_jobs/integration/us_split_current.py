@@ -179,7 +179,20 @@ def read_us_split_retry_listing(
         previous_session is None and listing.slice.session != session.trading_date
     ):
         return None
-    _require_retry_scope(listing, session, raw, cutoff=cutoff, previous_session=previous_session)
+    try:
+        _require_retry_scope(
+            listing, session, raw, cutoff=cutoff, previous_session=previous_session
+        )
+    except ValueError:
+        # The rolling retry key is shared across price dates. A genuine fallback
+        # roster that cannot attest this saved day does not disqualify other pins.
+        if (
+            raw is not None
+            and previous_session is not None
+            and listing.slice.session != previous_session
+        ):
+            return None
+        raise
     return body, listing
 
 
