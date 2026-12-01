@@ -9,9 +9,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Literal
 
-from httpx2 import BaseTransport, Headers, Request, StreamError, TransportError
+from httpx2 import BaseTransport, Headers, Request, Response, StreamError, TransportError
 
-from baibai_engine.data_collection.providers.alpaca import BARS_URL, BarsResponse
+from baibai_engine.data_collection.providers.alpaca import (
+    BARS_URL,
+    AlpacaBarsProviderReason,
+    BarsResponse,
+    decode_alpaca_json,
+)
 from baibai_engine.data_collection.providers.alpaca_assets import (
     ASSETS_BODY_MAX_BYTES,
     ASSETS_URL,
@@ -26,6 +31,8 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
 from baibai_engine.data_collection.transport.http import check_acquisition_deadline
 
 BARS_BODY_MAX_BYTES = 128 * 1024
+_BARS_ERROR_MAX_BYTES = 2 * 1024
+_RECENT_SIP_DENIAL = "subscription does not permit querying recent SIP data"
 _ENDPOINTS = {
     "bars": (BARS_URL, BARS_BODY_MAX_BYTES),
     "calendar": (CALENDAR_URL, 16 * 1024),
@@ -82,6 +89,32 @@ def _require_whole_body(headers: Headers, size: int) -> None:
         raise OSError("Alpaca response is not an exact whole JSON entity")
 
 
+def _sip_403_reason(response: Response) -> AlpacaBarsProviderReason | None:
+    media = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+    if media != "application/json":
+        return None
+    try:
+        length = response.headers.get("Content-Length")
+        if length is not None and not 0 < int(length) <= _BARS_ERROR_MAX_BYTES:
+            return None
+        body = bytearray()
+        for chunk in response.iter_raw():
+            if len(body) + len(chunk) > _BARS_ERROR_MAX_BYTES:
+                return None
+            body.extend(chunk)
+        _require_whole_body(response.headers, len(body))
+        payload = decode_alpaca_json(bytes(body))
+    except (ArithmeticError, OSError, RecursionError, StreamError, TransportError, ValueError):
+        # This observation is optional; preserve the terminal HTTP status on read failure.
+        return None
+    message = payload.get("message") if isinstance(payload, dict) else None
+    return (
+        "recent_sip_data_not_permitted"
+        if isinstance(message, str) and message.strip() == _RECENT_SIP_DENIAL
+        else None
+    )
+
+
 def receive_alpaca(
     url: str,
     *,
@@ -92,8 +125,9 @@ def receive_alpaca(
 ) -> AlpacaHTTPReceipt:
     """One caller-authorized direct GET, with origin checks before sending credentials.
 
-    A non-200 response only carries the status, not a read or retained error body.
-    The caller owns provider-specific authentication, retries, and any persistence.
+    Non-200 bodies are not retained. Only SIP bars HTTP 403 may carry an
+    allowlisted diagnostic beside its status. The caller owns authentication,
+    retries, and persistence.
     """
     base, limit = _ENDPOINTS[endpoint]
     allowed = url == base if endpoint == "assets" else url.startswith(base + "?")
@@ -124,6 +158,7 @@ def receive_alpaca(
                 raise OSError("Alpaca response belongs to a different request")
             body = bytearray()
             headers: tuple[tuple[str, str], ...] = ()
+            provider_reason = None
             if response.status_code == 200:
                 for chunk in response.iter_raw():
                     if len(body) + len(chunk) > limit:
@@ -138,9 +173,15 @@ def receive_alpaca(
                 )
             else:
                 stamp = clock()
+                if (
+                    endpoint == "bars"
+                    and response.status_code == 403
+                    and request.url.params.get_list("feed") == ["sip"]
+                ):
+                    provider_reason = _sip_403_reason(response)
             return AlpacaHTTPReceipt(
                 url,
-                BarsResponse(response.status_code, stamp, bytes(body)),
+                BarsResponse(response.status_code, stamp, bytes(body), provider_reason),
                 headers,
                 response.headers.get("Retry-After"),
             )

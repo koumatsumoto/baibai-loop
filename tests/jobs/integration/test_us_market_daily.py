@@ -179,6 +179,7 @@ def run(monkeypatch, capsys):
         assets_status=200,
         bars_status=200,
         bars_session=_FRI,
+        bars_end=None,
         quoted=("AAPL", "ETF"),
         close_after_assets=None,
         assets=_ROWS,
@@ -238,7 +239,8 @@ def run(monkeypatch, capsys):
                 return _whole(request, assets, status=assets_status)
             assert path == "/v2/stocks/bars"
             query = parse_qs(urlsplit(str(request.url)).query)
-            assert query["start"] == query["end"] == [bars_session.isoformat()]
+            assert query["start"] == [bars_session.isoformat()]
+            assert query["end"] == [bars_end or bars_session.isoformat()]
             assert query["asof"] == ["-"]
             assert query["feed"] == ["sip"]
             assert query["adjustment"] == ["raw"]
@@ -275,6 +277,42 @@ def run(monkeypatch, capsys):
         return result, json.loads(output.out), calls, store
 
     return invoke
+
+
+def test_same_ny_day_uses_a_delayed_timestamp_without_changing_the_price_close(run):
+    stamp = datetime(2026, 12, 1, 0, 34, 33, tzinfo=UTC)
+    code, report, calls, store = run(
+        stamp,
+        event="workflow_dispatch",
+        received_at=_FRI_ORIGIN,
+        bars_session=_MON,
+        bars_end="2026-12-01T00:18:33Z",
+    )
+    assert code == 0
+    assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
+    prices = report["sip_prices"]
+    assert prices["status"] == "saved"
+    assert prices["closed_at"] == _MON_CLOSE.isoformat()
+    assert prices["sip_request_end_at"] == "2026-12-01T00:18:33+00:00"
+    saved = read_alpaca_sip_day(store, session=_MON)
+    assert saved is not None
+    assert saved.day.closed_at == _MON_CLOSE
+
+
+def test_price_attempt_before_delayed_close_does_not_report_missing_bars(run):
+    stamp = _MON_CLOSE + timedelta(minutes=15, seconds=59)
+    code, report, calls, store = run(
+        stamp,
+        event="workflow_dispatch",
+        received_at=_FRI_ORIGIN,
+        bars_session=_MON,
+    )
+    assert code == 1
+    assert calls == ["/v2/calendar", "/v2/assets"]
+    assert report["sip_prices"]["status"] == "pending_historical_sip"
+    assert "missing" not in report["sip_prices"]
+    assert read_alpaca_sip_day(store, session=_MON) is None
+    assert report["listing_master"]["status"] == "updated"
 
 
 def _raw_reply(quoted, *, without_usable_volume):
@@ -752,7 +790,8 @@ def test_older_master_does_not_override_the_store_stop(run, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("cause", "expected"), [("permission_denied", 41), ("nonterminal_page", 2)]
+    ("cause", "expected"),
+    [("permission_denied", 41), ("recent_sip_denied", 41), ("nonterminal_page", 2)],
 )
 def test_unverified_price_attempt_reports_known_scope_while_master_moves_forward(
     run, cause, expected
@@ -760,6 +799,16 @@ def test_unverified_price_attempt_reports_known_scope_while_master_moves_forward
     def bars_reply(request, symbols):
         if cause == "permission_denied":
             return _whole(request, {}, status=403)
+        if cause == "recent_sip_denied":
+            return _whole(
+                request,
+                {
+                    "message": "subscription does not permit querying recent SIP data",
+                    "code": "40310000",
+                    "details": _PRIVATE_HEADER,
+                },
+                status=403,
+            )
         # A positive row without a terminal cursor is not evidence of any close.
         body = _payload(symbols[:1])
         del body["next_page_token"]
@@ -780,7 +829,12 @@ def test_unverified_price_attempt_reports_known_scope_while_master_moves_forward
         "zero_volume": 0,
         "missing": 0,
         "unverified": expected,
-        **({"http_errors": [403]} if cause == "permission_denied" else {}),
+        **({"http_errors": [403]} if cause != "nonterminal_page" else {}),
+        **(
+            {"provider_reason": "recent_sip_data_not_permitted"}
+            if cause == "recent_sip_denied"
+            else {}
+        ),
     }
     assert report["listing_master"]["status"] == "updated"
     assert read_current_listing_master(store)["US"].slice.session == _MON
