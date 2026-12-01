@@ -1,4 +1,4 @@
-"""収集時刻を除き、実際に読んだ提案入力の事実を比較する。"""
+"""提案本文を変えず、発行前に読み直した提案入力の事実を比較する。"""
 
 from __future__ import annotations
 
@@ -28,8 +28,11 @@ def _fact_value(value: object) -> Any:
 
 
 def _input_facts(inputs: ProposalInputs) -> dict[str, Any]:
-    # 再読時刻だけの差で、内容Reviewのやり直しを要求しない。
-    payload = inputs.model_dump(mode="python", exclude={"checked_at"})
+    # 収集時刻と分類の原本日付は保存するが、同じ分類を再読しただけでは再Reviewしない。
+    payload = inputs.model_dump(
+        mode="python",
+        exclude={"checked_at": True, "security_classification": {"__all__": {"snapshot_date"}}},
+    )
     for name, key in (
         ("positions", "ticker"),
         ("active_reservations", "reservation_id"),
@@ -45,7 +48,7 @@ def _input_facts(inputs: ProposalInputs) -> dict[str, Any]:
 
 
 def proposal_inputs_fingerprint(inputs: ProposalInputs) -> str:
-    """checked_atだけを除き、Decimal同値/同instant/集合順に依らずhashする。"""
+    """再読の観測時刻と分類の原本日付を除いた事実の比較用hash。"""
     return sha256(canonical_json(_input_facts(inputs)).encode()).hexdigest()
 
 

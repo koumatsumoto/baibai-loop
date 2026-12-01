@@ -51,9 +51,20 @@ def _fingerprint(facts):
 
 def test_observing_the_same_facts_later_does_not_require_a_new_review(facts):
     baseline = _fingerprint(facts)
-    assert baseline == "584ace07b359290bcd44b76111faa5ae6981a8c4312396ffef52a53263c146a1"
+    assert baseline == "1cc197003ec9ebc43495a4399ab6b99a3bd755d96f1baa1b44642d35ee3f2475"
     facts["checked_at"] = "2026-10-14T16:20:00+09:00"
     assert _fingerprint(facts) == baseline
+
+
+def test_listing_refresh_without_classification_change_does_not_require_a_new_review(facts):
+    facts["security_classification"][0]["snapshot_date"] = "2026-10-13"
+    saved = ProposalInputs.model_validate(facts)
+    facts["security_classification"][0]["snapshot_date"] = "2026-10-14"
+    refreshed = ProposalInputs.model_validate(facts)
+    assert saved.security_classification[0].snapshot_date.isoformat() == "2026-10-13"
+    assert refreshed.security_classification[0].snapshot_date.isoformat() == "2026-10-14"
+    assert proposal_inputs_fingerprint(saved) == proposal_inputs_fingerprint(refreshed)
+    assert changed_input_fields(saved, refreshed) == ()
 
 
 def test_decimal_equivalence_and_utc_same_instant_do_not_conflict(facts):
@@ -119,7 +130,6 @@ def test_array_order_and_common_factor_order_are_stable(facts):
         (("quotes", 0, "source_ref"), "fixture:other-received-version"),
         (("security_classification", 0, "market_segment"), "Standard"),
         (("security_classification", 0, "is_common_stock"), False),
-        (("security_classification", 0, "snapshot_date"), "2026-10-13"),
     ],
 )
 def test_every_actual_input_change_is_in_the_fingerprint(facts, path, value):
