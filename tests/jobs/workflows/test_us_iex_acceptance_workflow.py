@@ -30,7 +30,14 @@ def test_annual_collection_is_explicit_and_cannot_start_daily(workflow, history)
     assert inputs["expected_date"]["required"] == "false"
     assert "default" not in inputs["expected_date"]
     assert inputs["feed"]["default"] == "iex"
-    assert inputs["feed"]["options"] == ["iex", "sip", "assets", "sip-history", "sip-history-full"]
+    assert inputs["feed"]["options"] == [
+        "iex",
+        "sip",
+        "assets",
+        "sip-history",
+        "sip-history-full",
+        "sip-close-proof",
+    ]
     assert inputs["history_year"]["type"] == "string"
     assert "default" not in inputs["history_year"]
     assert "format('Alpaca SIP annual history {0}', inputs.history_year)" in workflow["run-name"]
@@ -282,3 +289,64 @@ def test_public_archive_step_never_echoes_unexpected_output(
     assert run.returncode == exit_code
     assert json.loads(run.stdout) == {"status": "failed"}
     assert "synthetic" not in run.stderr
+
+
+def test_research_capture_is_explicit_main_only_and_accepts_only_a_private_digest(workflow):
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    assert inputs["research_request"] == {
+        "description": "Private Research request SHA-256 (sip-close-proof only)",
+        "required": "false",
+        "type": "string",
+    }
+    job = workflow["jobs"]["save-sip-close-proof"]
+    assert job["if"] == (
+        "${{ github.event_name == 'workflow_dispatch' && github.repository == "
+        "'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' "
+        "&& inputs.feed == 'sip-close-proof' }}"
+    )
+    assert job["timeout-minutes"] == "5"
+    assert "needs" not in job
+    assert "env" not in job
+    assert "${{ secrets." not in str(job["steps"][:-1])
+    assert "upload-artifact" not in str(job)
+    assert "GITHUB_STEP_SUMMARY" not in str(job)
+    assert "research_request" not in str(job)
+    assert "research_request" not in workflow["run-name"]
+    step = job["steps"][-1]
+    assert step["env"]["R2_STOP_ON_REJECTION"] == "1"
+    assert "${{" not in step["run"]
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [
+        (0, "saved"),
+        (2, "input_not_verified"),
+        (3, "awaiting_settled_session"),
+        (4, "provider_forbidden http_status=403"),
+        (5, "provider_receipt_not_verified"),
+        (6, "private_storage_or_deadline_failed"),
+        (17, "failed"),
+    ],
+)
+def test_research_run_logs_only_fixed_status_even_when_the_child_prints(
+    workflow, tmp_path, code, status
+):
+    mock = tmp_path / "uv"
+    mock.write_text(
+        "#!/bin/sh\nprintf 'private candidate or price\\n'\n"
+        f"printf 'private receipt or credentials\\n' >&2\nexit {code}\n"
+    )
+    mock.chmod(0o700)
+    step = workflow["jobs"]["save-sip-close-proof"]["steps"][-1]
+    out = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=ROOT,
+        env={"PATH": str(tmp_path) + os.pathsep + os.environ["PATH"]},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == code
+    assert out.stdout == f"status={status}\n"
+    assert not out.stderr
