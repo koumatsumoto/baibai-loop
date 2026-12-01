@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import tempfile
 from collections.abc import Callable
 from contextlib import suppress
@@ -305,10 +306,24 @@ def _require_staged_lake(store: ObjectStore, candidate: LakeReleasePointer) -> N
     key, digest = candidate.manifest_key, candidate.manifest_sha256
     # This is the small manifest uploaded last by stage_release, not the full graph.
     if isinstance(store, VerifiedObjectReader):
-        present = (
-            store.get_verified_bytes(key, sha256=digest, max_bytes=MAX_BUFFERED_OBJECT_BYTES)
-            is not None
+        # The S3 region redirector can reissue a request independently of normal retries.
+        read = (
+            partial(store.get_verified_object, single_attempt=True)
+            if isinstance(store, Boto3R2Store)
+            else store.get_verified_bytes
         )
+        try:
+            manifest = read(key, sha256=digest, max_bytes=MAX_BUFFERED_OBJECT_BYTES)
+        except R2Error as error:
+            if not error.transport_uncertain:
+                raise
+            # Retry only the same immutable read, before the lease check and pointer CAS.
+            logging.getLogger(__name__).warning(
+                "machine staged manifest: retrying GET after %s",
+                type(error.__cause__).__name__,
+            )
+            manifest = read(key, sha256=digest, max_bytes=MAX_BUFFERED_OBJECT_BYTES)
+        present = manifest is not None
     else:
         meta = store.head(key)
         present = (
