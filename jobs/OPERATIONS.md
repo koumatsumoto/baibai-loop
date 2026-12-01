@@ -95,8 +95,12 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 対象引け以前の適格マスターを確認できず日足を補完する場合に限り、完了済みNY立会を明示して `gh workflow run cloud-daily-batch-current.yml --ref main -f "us_current_roster_backfill=YYYY-MM-DD"` を使う。米国だけを実行し、現在のAlpaca銘柄一覧で受け取った無調整SIP日足を通常キーとは別に保存する。当時の銘柄構成を証明せず、通常の日足・現行銘柄マスター・SEC・分割調整系列・提案は更新しない。
 
 1. 日足対象のNY立会をDとし、取引暦で直前の立会Pを確定する。Pに実受領したAlpaca Assetsの銘柄一覧を優先する。なければ、Dの引けより前に実受領した適格な版を1つ固定し、Dの無調整SIP日足を保存する。Pと異なるときは実受領日時・マスター日・期待日を警告（`listing_warning`）に残す。Pは暦日の前日ではなく、Pの引け時点である必要もない。受領・確認済み欠測・未確認を分け、確定済みの立会は取り直さない。完全に検証できた応答で、日足を返さなかった銘柄（`missing`）と、価格付きで出来高0を返した銘柄（`zero_volume`）を分ける。出来高0の値は出典付きで原本層に保持するが、取引に基づく終値や前日値には読み替えない。有効な取引足が一件もなく、未確認もなければ `no_observations` であり、価格を取得できた意味ではない。固定した銘柄範囲で照会を試みたが全件未確認の場合は `prices_unavailable` と対象・未確認件数を報告し、日足objectは作らない。立会暦でPを確認できない場合は `previous_trading_session_unavailable`、照合できる一覧がない場合は `previous_listing_unavailable`、すでに保存したDの日足がその範囲と一致しない場合は `saved_scope_mismatch` として分ける。引け以後の一覧は使わず、最初に固定した銘柄範囲を確かめられるときだけ未確認分を再試行する。
+
+   NYの引け直後はAlpacaの遅延SIPの対象になるまで価格照会を始めず、`pending_historical_sip` を報告する。同じNY日付や日替わり直後は終了時刻だけを固定し、利用可能なSIP日足を受け取る。`sip_request_end_at` は照会の終了時刻で、取引暦の引けや取引所の公式終値を意味しない。時間外の出来高は後で変わることがある。
 2. NY当日が立会日で未取得なら、Alpaca Assetsを受領し、実際のNY日付を保存して次の立会の入力にする。対象銘柄が0件なら `no_eligible_assets` として前版を残す。US区画の更新前に必要な前版だけを保持し、JP区画は変えない。どちらかの通常の取得失敗は、もう片方の取得を妨げない。
 3. 未確認がなく、1銘柄以上のDの日足とその同じ固定マスターが揃えば、無調整SIPは上書きせず、テクニカル用の分割調整済み日足を最大21完了立会分、別途取得して現行入力にする。今日のマスター更新だけの失敗では、固定済みの前立会入力で進める（R2の停止条件に当たる場合は除く）。新しいI/Oを開始できるのは補助取得の開始から15分と元run作成から80分の早い方までで、実行中のI/Oをこの期限で強制中断はしない。
+
+日足の取得ジョブで `sip_prices.provider_reason=recent_sip_data_not_permitted` があれば、Alpacaは直近SIPの照会を明示的に拒否した。 `http_errors` に403だけがあっても理由は未確認とし、応答本文・認証情報は表示しない。
 
 日足の取得が未完了、または分割調整の入力がまだない場合は、Dに使用した版の米国区画だけを再試行用の固定キーに保持する。日足が残っていればD・引け・銘柄集合を照合し、未確認を含むバッチだけ再取得する。分割調整は未確認を解消してから行う。回復用の一覧を確保できなかった理由は `split_retry_pin` に分けて示す。再開に必要な版を保持できない場合は `retry_listing_not_retained` としてその実行の更新を止め、元の一覧を残す。元の一覧がなければ現在の一覧で通常データを置換せず、明示の手動補完と区別する。R2の明示停止時は後続書き込みも止める。
 
@@ -111,6 +115,14 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 - 保存済みの選抜から実候補を一つ選び、[調査・査読の手順](../docs/reference/us-research-mvp.md)と[提案の本番受入](#production-proposal-acceptance)に従う。選抜世代と発行体・価格日、提案ID、Appの判断査読、同じAppから配信した結果を照合する。検証用の提案を作るために判断を変えない。実注文は行わない。
 
 価格の取得済み・財務の未評価・配信済みを一つの成否にまとめない。PやSECの証拠がない場合は、どの段階が未確認かを記録する。米国株専用実行はRunsを公開しないため、通常の共通日次での採用を別に確認する。新規の価格依存提案は次のNY引けより前に作成・保存する。以前のDは隔離で再生できるが、現在の値付けの証拠にはしない。R2の日足集計から元のHTTP証拠を作り直さず、作成に必要な原本がなければ該当銘柄の実受領を使う。
+
+### 本番の米国株調査に必要な原本だけを取得する
+
+取得元に接続できない作業環境では、[手動経路](../.github/workflows/us-iex-acceptance.yml)の `sip-close-proof` を使える。対象は現行Alpaca銘柄一覧と照合できるXNAS/XNYSの1銘柄で、次のNY立会の引け前、対象のNY暦日が終了しSIPの遅延幅を過ぎてから起動する。銘柄一覧の同日版は要求しないが、承認済みの版が取得中に変わったら保存しない。日次・銘柄一覧・提案などの正本は変更しない。
+
+承認済みの作業環境で、`nonce`（UUIDv4）、`ticker`、`venue`、`asset_id`（選抜で固定したAlpaca UUID）、`expected_date`（YYYY-MM-DD）、`listing_master_sha256`（承認済みの銘柄一覧の実バイトのSHA-256）を持つ正規JSONを作り、SHA-256で固定する。[capture](../tools/experiments/us_research_close_capture.py)の `request_key` が示す `baibai-stores` の非公開領域に一度だけ配置し、Actionsには `feed=sip-close-proof` と `research_request` のダイジェストだけ渡す。銘柄・資産ID・価格はActionsの入力、ログ、artifactへ載せない。
+
+`status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は提案の受け入れや売買を意味しない。
 
 <a id="us-sip-history"></a>
 ### 米国株の年別SIP資料を取得する

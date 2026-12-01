@@ -83,6 +83,10 @@ from baibai_jobs.integration.us_sec_prepared import (
     save_prepared_us_financial,
 )
 from baibai_jobs.integration.us_sec_source import USSecDailySource, USSecSourceConfig
+from baibai_jobs.integration.us_sip_request_window import (
+    SIPDailyRequestPending,
+    sip_daily_request_end,
+)
 from baibai_jobs.integration.us_split_current import (
     SplitAcquisitionCheck,
     read_current_us_split_wire,
@@ -198,6 +202,12 @@ def _save_previous_prices(
                 "expected_listing_session": previous_session.isoformat(),
             }, None
         return {**_receipts("already_saved", saved.day), **basis}, saved
+    try:
+        request_end_at = sip_daily_request_end(day, close_at=session.close_at, checked_at=clock())
+    except SIPDailyRequestPending:
+        return {**basis, "status": "pending_historical_sip"}, None
+    if request_end_at is not None:
+        basis["sip_request_end_at"] = request_end_at.isoformat()
     received = receive_us_daily_prices(
         current,
         calendar=calendar,
@@ -208,18 +218,17 @@ def _save_previous_prices(
         expected_session=day,
         session_cutoff=session_cutoff,
         close_as_of=origin,
+        request_end_at=request_end_at,
         previous_session=previous_session,
         previous_day=saved.day if saved is not None else None,
     )
     if received is None:
         return {**basis, "status": "prices_unavailable"}, None
-    http_errors = sorted(
-        {
-            capture.pages[-1].response.status_code
-            for receipt in received.receipts
-            if (capture := receipt.capture) is not None and capture.failure == "http_status"
-        }
-    )
+    http_failures = [
+        capture.pages[-1].response
+        for receipt in received.receipts
+        if (capture := receipt.capture) is not None and capture.failure == "http_status"
+    ]
     attempted = prepare_alpaca_sip_day(received)
     stored = save_alpaca_sip_day(store, attempted)
     if stored is None:
@@ -231,8 +240,12 @@ def _save_previous_prices(
             )
     else:
         result = {**_receipts("partial" if stored.day.unverified else "saved", stored.day), **basis}
-    if http_errors:
-        result["http_errors"] = http_errors
+    if http_failures:
+        result["http_errors"] = sorted({failure.status_code for failure in http_failures})
+        if reason := next(
+            (failure.provider_reason for failure in http_failures if failure.provider_reason), None
+        ):
+            result["provider_reason"] = reason
     return result, stored
 
 
@@ -734,7 +747,8 @@ def run_us_market_daily(
         )
         attempt_report, raw = attempt.handoff
         retain_required = rolling_slot_will_advance and (
-            attempt_report["status"] in {"partial", "prices_unavailable", "failed"}
+            attempt_report["status"]
+            in {"partial", "prices_unavailable", "pending_historical_sip", "failed"}
             or (attempt.resolution == "ready" and raw is not None)
         )
         if clock() >= retry_deadline:

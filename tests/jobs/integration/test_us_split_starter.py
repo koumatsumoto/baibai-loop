@@ -115,6 +115,7 @@ def test_bounded_history_keeps_preclose_identity_and_long_windows_unavailable(ca
     assert requests == [(("AAPL", "BRK.B", "EXT"), _DAYS[-21], _FRI, True)]
     assert source.raw_sha256 == raw.sha256
     assert source.listing_bytes == pin
+    assert source.end_at is None
     admitted = admit_us_split_starter(source, raw_day=raw)
     assert admitted is not None
     assert admitted.listing_sha256 == sha256(pin).hexdigest()
@@ -214,6 +215,98 @@ def test_fallback_keeps_actual_roster_session_through_split_writer_and_replay(sa
     assert technical.previous_roster_session == (None if same_day else previous)
     assert technical.price_session == _FRI
     assert [target.listing_key for target in technical.candidate_targets()] == [("XNAS", "AAPL")]
+
+
+def test_split_starter_before_the_sip_delay_reads_no_provider():
+    pin = _preclose_test_roster(_CLOSE - timedelta(minutes=5))
+    raw = _raw(pin)
+
+    def unexpected(_request):
+        pytest.fail("US split traffic is not due before the historical SIP cutoff")
+
+    with MockTransport(unexpected) as transport:
+        assert (
+            acquire_us_split_starter(
+                listing_bytes=pin,
+                raw_day=raw,
+                credentials=AlpacaCredentials(*_AUTH),
+                transport=transport,
+                clock=lambda: _CLOSE + timedelta(minutes=16, microseconds=-1),
+            )
+            is None
+        )
+
+
+def test_split_starter_replays_the_timed_end_frozen_before_calendar_or_bars():
+    pin = _preclose_test_roster(_CLOSE - timedelta(minutes=5))
+    raw = _raw(pin)
+    started = _CLOSE + timedelta(minutes=35)
+    end = started - timedelta(minutes=16)
+    now = started
+    requests = []
+    calendar = _provider([], [], [])
+
+    def provider(request):
+        nonlocal now
+        parts = urlsplit(str(request.url))
+        if parts.path == "/v2/calendar":
+            now += timedelta(seconds=1)
+            return calendar.handle_request(request)
+        assert parts.path == "/v2/stocks/bars"
+        query = parse_qs(parts.query)
+        assert query["end"] == [end.isoformat().removesuffix("+00:00") + "Z"]
+        assert query["adjustment"] == ["split"]
+        assert query["feed"] == ["sip"]
+        requests.append(str(request.url))
+        now += timedelta(minutes=2)
+        row = dict(t=f"{_FRI}T05:00:00Z", o=20, h=20, l=20, c=20, v=10)
+        return _body(request, {"bars": {"AAPL": [row]}, "next_page_token": None})
+
+    with calendar, MockTransport(provider) as transport:
+        source = acquire_us_split_starter(
+            listing_bytes=pin,
+            raw_day=raw,
+            credentials=AlpacaCredentials(*_AUTH),
+            transport=transport,
+            clock=lambda: now,
+        )
+    assert source is not None
+    assert len(requests) == 1
+    assert source.end_at == end
+    assert source.cutoff_at > started
+    assert source.captures[0].query.end == _FRI
+    assert source.captures[0].query.end_at == end
+    technical = admit_us_split_starter(source, raw_day=raw)
+    assert technical is not None
+
+    reused = source_from_wire(decode_wire(encode_source(source, raw=raw)))
+    assert reused == source
+    assert (
+        replay_us_split_starter(
+            reused,
+            raw_scope_sha256=raw.day.scope_sha256,
+            raw_closed_at=raw.day.closed_at,
+            raw_expected=raw.day.expected,
+            raw_unpriced_asset_ids=raw.day.unpriced_asset_ids,
+        )
+        == technical
+    )
+
+    # An otherwise identical frozen capture cannot claim a different interval
+    # or turn a pre-delay receipt into valid historical evidence.
+    assert (
+        admit_us_split_starter(replace(source, end_at=end + timedelta(seconds=1)), raw_day=raw)
+        is None
+    )
+    capture = reused.captures[0]
+    page = capture.pages[0]
+    early = replace(
+        page, response=replace(page.response, received_at=started - timedelta(seconds=1))
+    )
+    different_capture = replace(capture, pages=(early,))
+    assert (
+        admit_us_split_starter(replace(reused, captures=(different_capture,)), raw_day=raw) is None
+    )
 
 
 def test_split_retains_the_raw_session_when_a_later_market_closes_mid_acquisition():

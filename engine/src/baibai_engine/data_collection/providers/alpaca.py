@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Literal
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from baibai_engine.primitives.json import canonical_json, unique_json_object
 
@@ -18,8 +19,10 @@ BARS_URL = "https://data.alpaca.markets/v2/stocks/bars"
 MAX_SYMBOLS = 20
 MAX_PAGES = 16
 PAGE_LIMIT = 10_000  # Per page across all symbols, not per symbol.
+_NY = ZoneInfo("America/New_York")
 
 type AlpacaBarsFeed = Literal["iex", "sip"]
+type AlpacaBarsProviderReason = Literal["recent_sip_data_not_permitted"]
 
 type BarsFailure = Literal[
     "transport_error",
@@ -56,6 +59,7 @@ class DailyBarsQuery:
     adjustment: Literal["raw", "split"]
     feed: AlpacaBarsFeed = "iex"
     page_limit: int = PAGE_LIMIT
+    end_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -67,6 +71,13 @@ class DailyBarsQuery:
             raise ValueError("daily bars require distinct US stock symbol labels")
         if type(self.start) is not date or type(self.end) is not date or self.start > self.end:
             raise ValueError("daily bars require explicit ordered interval dates")
+        end_at = self.end_at
+        if end_at is not None:
+            if type(end_at) is not datetime or end_at.utcoffset() is None:
+                raise ValueError("daily bars end instant must be timezone-aware")
+            if end_at.astimezone(_NY).date() != self.end:
+                raise ValueError("daily bars end instant must be on the New York end date")
+            object.__setattr__(self, "end_at", end_at.astimezone(UTC))
         if type(self.symbol_asof) is not date and self.symbol_asof != "-":
             raise ValueError("select a fixed symbol date or disable Alpaca symbol mapping")
         if self.adjustment not in ("raw", "split"):
@@ -82,7 +93,11 @@ class DailyBarsQuery:
             "symbols": ",".join(self.symbols),
             "timeframe": "1Day",
             "start": self.start.isoformat(),
-            "end": self.end.isoformat(),
+            "end": (
+                self.end.isoformat()
+                if self.end_at is None
+                else self.end_at.isoformat().replace("+00:00", "Z")
+            ),
             "limit": str(self.page_limit),
             "adjustment": self.adjustment,
             "asof": self.symbol_asof if self.symbol_asof == "-" else self.symbol_asof.isoformat(),
@@ -104,6 +119,7 @@ class BarsResponse:
     status_code: int
     received_at: datetime
     body: bytes = field(repr=False)
+    provider_reason: AlpacaBarsProviderReason | None = None
 
     def __post_init__(self) -> None:
         if type(self.status_code) is not int or not 100 <= self.status_code <= 599:

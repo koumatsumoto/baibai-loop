@@ -77,6 +77,52 @@ def test_request_encodes_only_the_pinned_daily_scope():
     assert split["asof"] == ["-"]
 
 
+@pytest.mark.parametrize(
+    ("market_day", "end_at", "wire_end"),
+    [
+        (
+            date(2025, 11, 28),
+            datetime(2025, 11, 28, 13, tzinfo=timezone(timedelta(hours=-5))),
+            "2025-11-28T18:00:00Z",
+        ),
+        (
+            date(2025, 7, 10),
+            datetime(2025, 7, 10, 20, 1, 7, tzinfo=timezone(timedelta(hours=-4))),
+            "2025-07-11T00:01:07Z",
+        ),
+    ],
+)
+def test_end_instant_is_normalized_to_utc_and_pinned_across_pages(market_day, end_at, wire_end):
+    date_query = replace(QUERY, start=market_day, end=market_day)
+    query = replace(date_query, end_at=end_at)
+    assert query.end_at is not None
+    assert query.end_at.tzinfo is UTC
+    assert query.url() == replace(query, end_at=end_at.astimezone(UTC)).url()
+    expected = parse_qs(urlsplit(date_query.url()).query) | {"end": [wire_end]}
+    capture, calls = _capture(_page(next_token="next+1"), _page(), query=query)
+    assert capture.complete
+    assert [parse_qs(urlsplit(url).query) for url in calls] == [
+        expected,
+        expected | {"page_token": ["next+1"]},
+    ]
+    assert [page.request_url for page, _ in read_complete_daily_bar_pages(capture)] == calls
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"end_at": date(2025, 11, 29)},
+        {"end_at": datetime(2025, 11, 29, 20, tzinfo=UTC).replace(tzinfo=None)},
+        {"end_at": datetime(2025, 11, 29, 0, 59, tzinfo=UTC)},
+        {"end_at": datetime(2025, 11, 30, 5, tzinfo=UTC)},
+        {"start": date(2025, 11, 30), "end_at": datetime(2025, 11, 29, 20, tzinfo=UTC)},
+    ],
+)
+def test_rejects_invalid_end_instant_or_reversed_interval(change):
+    with pytest.raises(ValueError, match="daily bars"):
+        replace(QUERY, **change)
+
+
 def test_historical_sip_remains_explicit_on_all_pages_and_has_distinct_receipts():
     sip_query = replace(QUERY, feed="sip")
     first = _page({"META": [{}]}, next_token="next")

@@ -451,6 +451,70 @@ def test_same_session_reappearance_never_inherits_the_prior_roster_submissions()
     )
 
 
+def test_late_issuer_stays_in_current_but_only_earlier_issuer_can_use_original_close():
+    store = _Store()
+    earlier = _proof(store, DAY, "a")
+    close = _close(DAY, hour=18)
+    late_cik = "0000789019"
+    late_body = b'{ "cik": "0000789019" }'
+    late = _receipt(f"https://data.sec.gov/submissions/CIK{late_cik}.json", late_body, sequence=240)
+    write_sec_original(store, late, late_body)
+    before = write_sec_intake_current(
+        store, SecIntakeCurrent().with_observed_identity(earlier, as_of=close), previous=None
+    )
+    merged = before.checkpoint.with_observed_identity(
+        earlier.model_copy(update={"submissions": {late_cik: late}}), as_of=late.received_at
+    )
+    saved = write_sec_intake_current(store, merged, previous=before)
+    current = read_sec_intake_current(store).checkpoint
+    complete = current.observed_identity(
+        listing_session=DAY, listing_sha256=earlier.listing_sha256, as_of=late.received_at
+    )
+    assert complete is not None
+    assert complete.directory.received_at <= close < late.received_at
+    assert complete.submissions == {**earlier.submissions, late_cik: late}
+
+    # The exact same shortened NY close still has one verified and one late issuer.
+    proof = current.preclose_identity(
+        listing_session=DAY,
+        listing_sha256=earlier.listing_sha256,
+        price_close_at=close,
+        previous_session=PREVIOUS_DAY,
+    )
+    assert proof == earlier
+    assert proof is not None
+    assert (
+        len(proof.submissions) == len(complete.submissions.keys() - proof.submissions.keys()) == 1
+    )
+    assert late_cik not in proof.submissions
+
+    # A later close can use the retained exact roster only if it is actually selected again.
+    monday = date(2026, 11, 30)
+    newer = _proof(store, monday, "b")
+    next_state = merged.with_observed_identity(newer, as_of=_close(monday))
+    write_sec_intake_current(store, next_state, previous=saved)
+    current = read_sec_intake_current(store).checkpoint
+    assert (
+        current.preclose_identity(
+            listing_session=DAY,
+            listing_sha256=earlier.listing_sha256,
+            price_close_at=_close(monday),
+            previous_session=DAY,
+        )
+        == complete
+    )
+    assert (
+        current.preclose_identity(
+            listing_session=DAY,
+            listing_sha256=newer.listing_sha256,
+            price_close_at=_close(monday),
+            previous_session=DAY,
+        )
+        is None
+    )
+    assert read_sec_original(store, body_sha256=late.body_sha256) == late_body
+
+
 def test_actual_submissions_clock_and_verified_close_are_required():
     store = _Store()
     earlier = _proof(store, DAY, "a")
@@ -466,6 +530,8 @@ def test_actual_submissions_clock_and_verified_close_are_required():
             as_of=datetime(2026, 11, 27, 18),  # noqa: DTZ001
         )
     assert _lookup(SecIntakeCurrent(identity=mixed), DAY, "a", hour=18) is None
+    only_directory_is_late = earlier.model_copy(update={"directory": after_close.directory})
+    assert _lookup(SecIntakeCurrent(identity=only_directory_is_late), DAY, "a", hour=18) is None
 
 
 def test_direct_writes_cannot_drop_previous_or_regress_same_day_identity():
