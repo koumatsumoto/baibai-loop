@@ -312,10 +312,16 @@ def test_unreadable_runs_is_a_draft_error_not_a_traceback(
 
 
 @pytest.mark.parametrize(
-    "roster_day", [date(2026, 11, 25), _DAY], ids=["previous_roster", "completed_session_roster"]
+    "roster_day",
+    [
+        pytest.param(date(2026, 11, 24), id="older_verified_roster"),
+        pytest.param(date(2026, 11, 25), id="previous_roster"),
+        pytest.param(date(2026, 11, 26), id="closed_day_receipt"),
+        pytest.param(_DAY, id="completed_session_roster"),
+    ],
 )
 def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_close(
-    tmp_path, capsys, screening, roster_day
+    tmp_path, capsys, caplog, screening, roster_day
 ):
     runs, raw = screening(with_sec=True)
     prior = date(2026, 11, 25)
@@ -336,9 +342,11 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     )
     listing = tmp_path / "listing.json"
     identity = ((("XNAS", "GOOGL"), 1),)
-    roster = observe_alpaca_us(identity, at=datetime(2026, 11, 25, 22, tzinfo=UTC))
+    saved_day = prior if roster_day == _DAY else roster_day
+    receipt_at = datetime(saved_day.year, saved_day.month, saved_day.day, 22, tzinfo=UTC)
+    roster = observe_alpaca_us(identity, at=receipt_at)
     if roster_day == _DAY:
-        # The Friday master was refreshed after its close, but this exact UUID existed before close.
+        # A later refresh can confirm a UUID already observed before the price close.
         roster = observe_alpaca_us(identity, at=friday_close + timedelta(hours=1), previous=roster)
     capture = tmp_path / "real-codec-synthetic-receipt.json"
     observations = write_sip_daily_price(
@@ -370,10 +378,14 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
         *current_flags(listing, calendar),
     ]
     first = ["draft-digest", draft, *flags]
-    for stale in (datetime(2026, 11, 24, 20, tzinfo=UTC), datetime(2026, 11, 26, 20, tzinfo=UTC)):
-        listing.write_bytes(
-            encode_current_listing_master({"US": observe_alpaca_us(identity, at=stale)})
-        )
+    # A valid old date is not proof of a reused ticker; a new UUID cannot claim Friday's close.
+    # A late receipt also cannot be treated as known by the cutoff.
+    for unavailable in (
+        observe_alpaca_us(((("XNAS", "GOOGL"), 2),), at=receipt_at),
+        observe_alpaca_us(identity, at=friday_close + timedelta(hours=1)),
+        observe_alpaca_us(identity, at=cutoff + timedelta(seconds=1), previous=roster),
+    ):
+        listing.write_bytes(encode_current_listing_master({"US": unavailable}))
         assert author(first, now=cutoff) == 2
         assert capsys.readouterr().err == "FAIL draft\n"
     prior_bytes = encode_current_listing_master({"US": roster})
@@ -382,8 +394,18 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     standalone = _write(tmp_path / "standalone.json", {**raw, "screening_basis": None})
     assert author(["draft-digest", standalone, *flags[2:]], now=cutoff) == 2
     assert capsys.readouterr().err == "FAIL draft\n"
+    caplog.clear()
     assert author(first, now=cutoff) == 0
     binding = json.loads(capsys.readouterr().out)
+    notices = [message for message in caplog.messages if "US listing master" in message]
+    if roster_day not in {prior, _DAY}:
+        expected_notice = (
+            f"US listing master received {receipt_at.isoformat()} is eligible for price session {_DAY} "
+            f"(master date {roster_day}; preferred {prior})"
+        )
+        assert notices == [expected_notice]
+    else:
+        assert notices == []
 
     def review(name, binding, at):
         return _write(

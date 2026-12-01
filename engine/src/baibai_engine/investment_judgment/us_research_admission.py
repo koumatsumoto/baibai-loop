@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from logging import getLogger
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 )
 
 _NY = ZoneInfo("America/New_York")
+_LOG = getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +132,15 @@ def require_us_research_listing(
     if current is not None and (
         prior is not None or current.slice.session == price_session < listing_session
     ):
+        if prior is not None and current.slice.session != prior:
+            _LOG.warning(
+                "US listing master received %s is eligible for price session %s "
+                "(master date %s; preferred %s)",
+                current.received_at.isoformat(),
+                price_session,
+                current.slice.session,
+                prior,
+            )
         return USResearchListingBasis(
             current.slice.session, instrument_id, admission_session_et=listing_session
         )

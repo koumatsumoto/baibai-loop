@@ -486,7 +486,9 @@ def test_action_modes_keep_exact_signoff_without_exporting_private_basis(
         "corrupt",
         "corrupt_session",
         "stale",
+        "future",
         "late",
+        "late_stale",
         "unverified",
         "wrong_class",
         "invalid",
@@ -538,7 +540,7 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
     current_reader = mocker.spy(db_sources, "read_current_jp_master")
     row = ListingMasterRow(
         ("XTKS", "12340"),
-        "新しい現行表示名",
+        "固定一覧の表示名",
         "domestic_share",
         "listed",
         japan=JapanListingAttributes("011", "プライム", "卸売業"),
@@ -548,14 +550,18 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
         "wrong_class": replace(row, key=("XTKS", "12345")),
         "invalid": replace(row, security_name=""),
     }
+    listing_session = session + timedelta(
+        days=-1 if state in {"stale", "late_stale"} else int(state == "future")
+    )
+    received_at = (
+        now + timedelta(seconds=1)
+        if state in {"late", "late_stale"}
+        else now - timedelta(days=int(state == "stale"), minutes=15)
+    )
     section = CurrentListingMarket(
-        ListingSlice(
-            "JP",
-            session - timedelta(days=1) if state == "stale" else session,
-            (by_state.get(state, row),),
-        ),
+        ListingSlice("JP", listing_session, (by_state.get(state, row),)),
         source="jquants-jpx",
-        received_at=now + (timedelta(seconds=1) if state == "late" else -timedelta(minutes=15)),
+        received_at=received_at,
         received_count=1,
     )
     path = tmp_path / "SYNTHETIC_PRIVATE_MASTER.json"
@@ -582,10 +588,11 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
         read_file.assert_called_once_with(path)
     current = {view.name: view.read_bytes() for view in (output / "views").glob("*.json")}
     assert "SYNTHETIC_PRIVATE" not in caplog.text
+    assert ("older JP listing master used" in caplog.text) == (state == "stale")
 
     current_dashboard = json.loads(current.pop("portfolio-dashboard.json"))
     expected["holdings"][0]["company_name"] = (
-        row.security_name if state in {"current", "closed_jst"} else None
+        row.security_name if state in {"current", "closed_jst", "stale"} else None
     )
     assert current_dashboard == expected
     del baseline["portfolio-dashboard.json"]

@@ -31,24 +31,47 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 
 
 @pytest.mark.parametrize(
-    "unavailable", ["omitted", "missing", "malformed", "stale", "future", "us_only", "empty"]
+    "state",
+    [
+        "omitted",
+        "missing",
+        "malformed",
+        "stale",
+        "future",
+        "late",
+        "late_stale",
+        "other_ticker",
+        "us_only",
+        "empty",
+    ],
 )
-def test_context_keeps_quote_but_never_recovers_a_legacy_classification(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], unavailable: str
+def test_context_keeps_quote_and_uses_only_visible_pinned_classification(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    state: str,
 ) -> None:
     case = backend_case(tmp_path)  # Deliberately contains the old 12340 TSE row too.
     private = "private-synthetic-listing-data"
-    if unavailable == "missing":
+    older = PREPARED - timedelta(days=1)
+    late = PREPARED + timedelta(microseconds=1)
+    if state == "missing":
         case.listing_path.unlink()
-    elif unavailable == "malformed":
+    elif state == "malformed":
         case.listing_path.write_text(f'{{"JP":"{private}"}}', encoding="utf-8")
-    elif unavailable == "stale":
-        write_jp_proposal_listing(case.listing_path, session=PREPARED.date() - timedelta(days=1))
-    elif unavailable == "future":
+    elif state == "stale":
+        write_jp_proposal_listing(case.listing_path, received_at=older, market_segment="Standard")
+    elif state == "future":
+        write_jp_proposal_listing(case.listing_path, session=PREPARED.date() + timedelta(days=1))
+    elif state in {"late", "late_stale"}:
         write_jp_proposal_listing(
-            case.listing_path, received_at=PREPARED + timedelta(microseconds=1)
+            case.listing_path,
+            session=older.date() if state == "late_stale" else PREPARED.date(),
+            received_at=late,
         )
-    elif unavailable == "us_only":
+    elif state == "other_ticker":
+        write_jp_proposal_listing(case.listing_path, tickers=("5678",), received_at=older)
+    elif state == "us_only":
         current = CurrentListingMarket(
             ListingSlice("US", PREPARED.date(), ()),
             "nasdaq-trader",
@@ -60,7 +83,7 @@ def test_context_keeps_quote_but_never_recovers_a_legacy_classification(
             ),
         )
         case.listing_path.write_bytes(encode_current_listing_master({"US": current}))
-    elif unavailable == "empty":
+    elif state == "empty":
         write_jp_proposal_listing(case.listing_path, tickers=())
     assert (
         main(
@@ -74,7 +97,7 @@ def test_context_keeps_quote_but_never_recovers_a_legacy_classification(
                 str(case.app),
                 "--sqlite-path",
                 str(case.market),
-                *(case.listing_args if unavailable != "omitted" else []),
+                *(case.listing_args if state != "omitted" else []),
             ],
             now=PREPARED,
         )
@@ -82,11 +105,23 @@ def test_context_keeps_quote_but_never_recovers_a_legacy_classification(
     )
     result = capsys.readouterr()
     inputs = json.loads(result.out)["inputs"]
-    assert inputs["security_classification"] == []
+    assert inputs["security_classification"] == (
+        [
+            {
+                "ticker": "1234",
+                "market_segment": "Standard",
+                "is_common_stock": True,
+                "snapshot_date": older.date().isoformat(),
+            }
+        ]
+        if state == "stale"
+        else []
+    )
+    assert ("older JP listing master used" in caplog.text) == (state in {"stale", "other_ticker"})
     assert Decimal(inputs["quotes"][0]["price_yen"]) == Decimal(1100)
     assert private not in result.err + result.out
     assert str(case.listing_path) not in result.err + result.out
-    assert ("classification unconfirmed" in result.err) == (unavailable in {"missing", "malformed"})
+    assert ("classification unconfirmed" in result.err) == (state in {"missing", "malformed"})
 
 
 def test_each_command_pins_once_and_saved_retry_never_decodes_current_file(
