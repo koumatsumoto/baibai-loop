@@ -91,6 +91,7 @@ from baibai_jobs.integration.us_sec_intake_plan import (
 # SEC fair access is across all machines and hosts, not per endpoint.
 _INTERVAL = 0.25
 _RESPONSE_MARGIN = timedelta(seconds=20)
+_FILING_CHECKPOINT_RESERVE = timedelta(seconds=20)
 _NY = ZoneInfo("America/New_York")
 
 
@@ -991,6 +992,9 @@ class USSecDailySource:
         expected_index_days: Sequence[date] | None,
         acquire_originals: bool,
     ) -> USSecFilingsAdvance:
+        # Stop starting EDGAR requests early enough to commit the exact receipts
+        # already saved. The store and final CAS still use the original deadline.
+        acquisition_end = deadline - _FILING_CHECKPOINT_RESERVE
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
         proof = checkpoint.preclose_identity(
             listing_session=target.listing.slice.session,
@@ -1016,7 +1020,7 @@ class USSecDailySource:
         if scope is not None:
             transport = _WindowTransport(
                 self._transport,
-                deadline=deadline,
+                deadline=acquisition_end,
                 clock=self._clock,
                 wait=self._wait,
                 monotonic_clock=self._monotonic,
@@ -1073,9 +1077,11 @@ class USSecDailySource:
                 plan=plan,
                 max_filings=max_filings,
                 cutoff=started,
-                deadline=deadline,
+                deadline=acquisition_end,
             )
             for cik, accessions in plan.by_issuer.items():
+                if self._clock() >= acquisition_end:
+                    break
                 result, progress = self._acquire_issuer(
                     store,
                     cik,
