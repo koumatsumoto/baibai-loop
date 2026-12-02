@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import sha256
@@ -24,9 +24,15 @@ from baibai_engine.machine_analysis.models.technical_analysis.calculations impor
 from baibai_engine.machine_analysis.models.technical_analysis.generation import (
     generate_technical_observations,
 )
-from baibai_engine.machine_analysis.models.technical_analysis.price_path import observe_price_path
+from baibai_engine.machine_analysis.models.technical_analysis.price_path import (
+    PRICE_PATH_REVISION,
+    observe_price_path,
+)
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
-from baibai_engine.machine_analysis.observations.prices.price_observation import PriceCalendar
+from baibai_engine.machine_analysis.observations.prices.price_observation import (
+    PriceCalendar,
+    PriceDayState,
+)
 from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
     AlpacaSIPDailyBatch,
     inspect_alpaca_sip_daily_batch,
@@ -53,6 +59,8 @@ from baibai_jobs.integration.us_daily_plan import (
     starter_history_first,
 )
 
+US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v1"
+
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
 _NY = ZoneInfo("America/New_York")
 
@@ -62,6 +70,12 @@ class USDiscoveryRow:
     target: USPriceTarget
     technical: TechnicalDiscovery
     missing_current: bool
+
+
+@dataclass(slots=True)
+class _SplitSeries:
+    bars: list[PriceBar]
+    historical_no_trade_days: set[date]
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,9 +166,9 @@ def _fixed_panel(
     trial: bool,
     closed_session_pin: bool,
     collect_industry: bool,
-) -> tuple[dict[str, list[PriceBar]], _IndustryCloses | None] | None:
+) -> tuple[dict[str, _SplitSeries], _IndustryCloses | None] | None:
     by_day = {day: index for index, day in enumerate(days)}
-    bars: dict[str, list[PriceBar]] = {symbol: [] for symbol in first}
+    series = {symbol: _SplitSeries([], set()) for symbol in first}
     seen: set[str] = set()
     industry_days = days[-2:]
     industry_prices: dict[str, dict[date, float]] = (
@@ -189,7 +203,11 @@ def _fixed_panel(
             price = float(row.close)
             if not isfinite(price) or price <= 0:
                 return None
-            bars[row.returned_symbol].append(PriceBar(row.trade_date, price, None))
+            entry = series[row.returned_symbol]
+            entry.bars.append(PriceBar(row.trade_date, price, None))
+            # Preserve the adjusted mark for indicators, not traded-return endpoints.
+            if row.trade_date < days[-1] and row.volume == 0 and row.trade_count == 0:
+                entry.historical_no_trade_days.add(row.trade_date)
             if (
                 row.returned_symbol in industry_prices
                 and row.trade_date in industry_days
@@ -205,9 +223,9 @@ def _fixed_panel(
     if seen != first.keys():
         return None
     selected = {
-        symbol: series
-        for symbol, series in bars.items()
-        if series and series[-1].traded_at == days[-1]
+        symbol: entry
+        for symbol, entry in series.items()
+        if entry.bars and entry.bars[-1].traded_at == days[-1]
     }
     if not selected:
         return None
@@ -267,19 +285,20 @@ def _admit_models(
     )
     if panel is None:
         return None
-    bars, industry = panel
+    series, industry = panel
     models = {
         target: _technical_model(
             target.listing_key,
             target.instrument_id,
-            bars[target.listing_key[1]],
+            entry.bars,
             scope.calendar,
             first[target.listing_key[1]],
             starter=starter,
             identity_first=scope.first[target.listing_key[1]],
+            historical_no_trade_days=entry.historical_no_trade_days,
         )
         for target in scope.targets
-        if target.listing_key[1] in bars
+        if (entry := series.get(target.listing_key[1])) is not None
     }
     if sample is not None:
         (model,) = models.values()
@@ -363,12 +382,18 @@ def _technical_model(
     *,
     starter: bool = False,
     identity_first: int | None = None,
+    historical_no_trade_days: Collection[date] = (),
 ) -> GeneratedModel:
-    path = observe_price_path(
-        bars, calendar=calendar, day_states={bar.traded_at: "priced" for bar in bars}
-    ).payload
-    path["row_state_basis"] = "alpaca_sip_split_daily_ohlcv"
-    path["no_trade_reason"] = None
+    day_states: dict[date, PriceDayState] = {
+        bar.traded_at: "no_trade" if bar.traded_at in historical_no_trade_days else "priced"
+        for bar in bars
+    }
+    path = observe_price_path(bars, calendar=calendar, day_states=day_states).payload
+    path["calculation_revision"] = f"{PRICE_PATH_REVISION}-us-split-trade-count-v1"
+    path["row_state_basis"] = "alpaca_sip_split_daily_ohlcv_and_historical_trade_count"
+    path["no_trade_reason"] = (
+        "provider_zero_historical_trade_count" if historical_no_trade_days else None
+    )
     # The vendor's adjustment vintage is not the target NY session.
     path["adjustment_as_of"] = None
     path["read_semantics"] = _READ_SEMANTICS
@@ -378,11 +403,12 @@ def _technical_model(
     return GeneratedModel(
         model_id="technical_analysis",
         subject=instrument_id,
-        calculation_revision=TECHNICAL_CALCULATION_REVISION,
+        calculation_revision=US_TECHNICAL_CALCULATION_REVISION,
         payload=json.loads(
             canonical_json(
                 {
                     **payload,
+                    "calculation_revision": US_TECHNICAL_CALCULATION_REVISION,
                     "market": "US",
                     "primary_mic": key[0],
                     "ticker": key[1],

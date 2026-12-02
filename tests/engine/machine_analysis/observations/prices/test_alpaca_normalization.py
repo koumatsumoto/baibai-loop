@@ -131,6 +131,33 @@ def test_split_and_raw_decimal_amounts_are_not_rounded_or_equated() -> None:
     assert raw.sources[0].receipt_id != split.sources[0].receipt_id
 
 
+@pytest.mark.parametrize(
+    ("n", "expected"), [(0, 0), (3, 3), (None, None), (False, None), (-1, None)]
+)
+def test_only_a_known_nonnegative_split_trade_count_is_evidence(n, expected) -> None:
+    page = _page({"META": [_row(v=0, n=n)]})
+    (split,) = normalize_alpaca_daily_bars(
+        _capture(page, query=replace(_QUERY, adjustment="split"))
+    )
+    (raw,) = normalize_alpaca_daily_bars(_capture(page))
+    assert split.trade_count == expected
+    assert raw.trade_count is None
+    assert raw.volume == split.volume == 0
+
+
+def test_a_conflicting_optional_trade_count_preserves_prices_but_remains_unknown() -> None:
+    query = replace(_QUERY, adjustment="split")
+    capture = _capture(
+        _page({"META": [_row(v=0, n=0)]}, cursor="page-two"),
+        _page({"META": [_row(v=0, n=1)]}, received=_LATER),
+        query=query,
+    )
+    (row,) = normalize_alpaca_daily_bars(capture)
+    assert row.trade_count is None
+    assert row.close == 101
+    assert len(row.sources) == 2
+
+
 def test_summer_ny_wall_clock_offset_normalizes_and_creates_no_other_dates() -> None:
     stamp = "2025-07-11T00:00:00.000000000-04:00"
     # Friday morning receipt is not evidence of Friday official close or of an opening calendar.
