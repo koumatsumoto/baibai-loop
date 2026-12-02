@@ -413,6 +413,37 @@ def _valuation_price_warning(model: dict[str, Any]) -> dict[str, str] | None:
     }
 
 
+def _valuation_scope_warning(model: dict[str, Any]) -> dict[str, object] | None:
+    financial = model.get("financial")
+    if not isinstance(financial, dict):
+        return None
+    balances, book = financial.get("edinet_reported_balances"), financial.get("book_equity")
+    if not isinstance(balances, dict) or not isinstance(book, dict):
+        return None
+    edinet, jquants = balances.get("consolidation_basis"), book.get("statement_basis")
+    if edinet == "non_consolidated":
+        edinet = "nonconsolidated"
+    scopes = ("consolidated", "nonconsolidated")
+    if edinet not in scopes or jquants not in scopes or edinet == jquants:
+        return None
+    ratios = [
+        name
+        for name in ("ev_ebitda", "net_cash_to_market_cap")
+        if type(value := financial.get(name)) is int or (type(value) is float and isfinite(value))
+    ]
+    if not ratios:
+        return None
+    return {
+        "edinet_balance_scope": edinet,
+        "jquants_book_scope": jquants,
+        "affected_ratios": ratios,
+        "interpretation": (
+            "EDINETの現金・負債と短信の簿価で連結範囲が異なります。"
+            "記録された倍率を同じ範囲の資産・債務評価として比較しないでください。"
+        ),
+    }
+
+
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
     from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 
@@ -454,11 +485,14 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             and model.subject in detail_targets
             and (security := model_inputs["securities"].get(model.subject)) is not None
         ):
-            # This note belongs only to selection; the fixed workspace projection
+            # These notes belong only to selection; the fixed workspace projection
             # must stay byte-identical when resumed against the same saved inputs.
             warning = _valuation_price_warning(model.payload)
             if warning is not None:
                 security["valuation_price_warning"] = warning
+            scope_warning = _valuation_scope_warning(model.payload)
+            if scope_warning is not None:
+                security["valuation_scope_warning"] = scope_warning
         projected = payload.pop("full_result_ref", None) is not None
         if model.model_id == "market_context" and model.subject in detail_targets:
             projected |= _withhold_unclassified_sector_peer(payload)
