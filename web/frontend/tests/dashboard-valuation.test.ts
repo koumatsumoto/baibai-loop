@@ -47,6 +47,16 @@ describe('Dashboard valuation display', () => {
     expect(renderToStaticMarkup(createElement(AllocationTooltip, { active: false, payload }))).toBe('')
   })
 
+  it('shows cash and reserved amounts separately in the chart tooltip', () => {
+    const payload: TooltipContentProps['payload'] = [
+      { name: 'available', value: 100_000, graphicalItemId: 'allocation' },
+      { name: 'reserved', value: 20_000, graphicalItemId: 'allocation' },
+    ]
+    const html = renderToStaticMarkup(createElement(AllocationTooltip, { active: true, payload }))
+    expect(html).toMatch(/>現金<\/span><span[^>]*>￥100,000</)
+    expect(html).toMatch(/>予約<\/span><span[^>]*>￥20,000</)
+  })
+
   it('shows actual zero in the chart tooltip without converting unavailable values to yen', () => {
     const invalid = [
       { name: 'available', value: null, graphicalItemId: 'allocation' },
@@ -60,14 +70,15 @@ describe('Dashboard valuation display', () => {
     const html = renderToStaticMarkup(createElement(AllocationTooltip, { active: true, payload }))
     expect(html).toContain('保有株式')
     expect(html).toContain('￥0')
-    expect(html).not.toMatch(/未予約現金|予約|invalid|NaN/)
+    expect(html).not.toMatch(/現金|予約|invalid|NaN/)
     expect(renderToStaticMarkup(createElement(AllocationTooltip, { active: true, payload: invalid }))).toBe('')
   })
 
   it('labels ledger cash and returns without claiming settlement or unreported costs', () => {
     const allocation = render(dashboard())
     const outcomes = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [] }))
-    expect(allocation).toContain('台帳の未予約現金')
+    expect(allocation).toMatch(/<p[^>]*>現金<\/p>/)
+    expect(allocation).not.toContain('台帳の未予約現金')
     expect(allocation).toContain('受渡未照合')
     expect(allocation).not.toContain('購入余力')
     expect(outcomes).toContain('記録済みの税・費用を反映')
