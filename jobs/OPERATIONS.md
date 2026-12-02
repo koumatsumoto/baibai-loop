@@ -152,6 +152,8 @@ gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main
   -f feed=sip-history-full -f history_year=2026 -f history_through=2026-11-27
 ```
 
+`history_max_shards` は未完了期間の**計画全体**の区画数を制限する任意指定。超過時は `shard_limit_exceeded` で終了し、日足の取得も新たな保存も行わない。完了済みの読戻しには適用しない。R2の料金や残り無料枠を保証するものではない。
+
 実行一覧で同じ期間と、別期間を含む全件取得の進行中がないことを確かめる。時間上限に達したら同じ年・終了日を指定して再開する。受領エラー・不明時は原因と既存runを先に照合する。完了は `saved`／`already_saved` と全区画照合・未確認ゼロ・取引足ありを合わせて確認する。終了マニフェストのSHA-256や個別の受領は、許可された私有R2の読戻しでのみ照合する。公開Actionsには個別銘柄、保存先キー、原本、ダイジェスト、例外の本文を出さない。完了後は再取得しない。年途中の完了は通年の完了ではない。価格や個別銘柄の資料は私有ストアの外へ出さない。
 
 <a id="fixed-release-read"></a>

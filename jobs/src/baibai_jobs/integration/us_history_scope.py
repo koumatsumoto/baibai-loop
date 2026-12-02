@@ -89,14 +89,14 @@ def make_us_history_roster(current: CurrentListingMarket) -> USHistoryRoster:
 
 
 def read_or_freeze_us_history_roster(
-    store: ObjectStore, fetch_current: Callable[[], CurrentListingMarket]
+    store: ObjectStore, fetch_roster: Callable[[], USHistoryRoster]
 ) -> USHistoryRoster:
     """Freeze once across all requested years and never update the ordinary master."""
     prior = read_write_once_private(store, _ROSTER_KEY)
     if prior is not None:
         return USHistoryRoster.model_validate_json(prior.payload)
 
-    roster = make_us_history_roster(fetch_current())
+    roster = fetch_roster()
     payload = roster.payload()
     created = True
     try:

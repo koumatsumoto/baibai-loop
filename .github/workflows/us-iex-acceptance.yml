@@ -30,6 +30,10 @@ on:
         description: "Optional for sip-history-full only: final included trading date (YYYY-MM-DD), after its NY day ends"
         required: false
         type: string
+      history_max_shards:
+        description: "Optional for sip-history-full only: maximum planned shards before starting or resuming an unfinished period"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -356,6 +360,7 @@ jobs:
         env:
           HISTORY_YEAR: ${{ inputs.history_year }}
           HISTORY_THROUGH: ${{ inputs.history_through }}
+          HISTORY_MAX_SHARDS: ${{ inputs.history_max_shards }}
           APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
           APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
@@ -368,6 +373,9 @@ jobs:
           args=(--year="$HISTORY_YEAR")
           if [[ -n "$HISTORY_THROUGH" ]]; then
             args+=(--through "$HISTORY_THROUGH")
+          fi
+          if [[ -n "${HISTORY_MAX_SHARDS:-}" ]]; then
+            args+=(--max-shards "$HISTORY_MAX_SHARDS")
           fi
           set -o pipefail
           statuses=(0 0)

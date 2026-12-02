@@ -10,7 +10,7 @@ from itertools import pairwise
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from baibai_engine.data_collection.providers.alpaca import MAX_PAGES
+from baibai_engine.data_collection.providers.alpaca import MAX_PAGES, MAX_SYMBOLS
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
     USRegularSession,
@@ -38,6 +38,16 @@ def history_calendar_windows(
         (date(year, month, 1), min(end, date(year, month, monthrange(year, month)[1])))
         for month in range(1, end.month + 1)
     )
+
+
+def _history_halves(through: date | None) -> tuple[bool, ...]:
+    return (True,) if through is not None and through.month <= 6 else (True, False)
+
+
+def history_shard_count(eligible_symbols: int, *, through: date | None) -> int:
+    """One shard per symbol group in each requested half."""
+    groups = (eligible_symbols + MAX_SYMBOLS - 1) // MAX_SYMBOLS
+    return groups * len(_history_halves(through))
 
 
 def _dense_pages(batch: AlpacaSIPDailyBatch) -> int:
@@ -122,8 +132,7 @@ def plan_us_sip_history(
         raise ValueError("historical SIP through date must be a closed New York session")
     batch_list: list[AlpacaSIPDailyBatch] = []
     # Partition time as well as tickers so recovery never has to restart a year.
-    halves = (True,) if through is not None and through.month <= 6 else (True, False)
-    for first_half in halves:
+    for first_half in _history_halves(through):
         days = tuple(
             session.trading_date
             for session in sessions
