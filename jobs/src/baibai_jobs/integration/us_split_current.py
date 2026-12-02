@@ -17,6 +17,9 @@ from compression import zstd
 
 from baibai_engine.data_collection.providers.alpaca_calendar import USRegularSession
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
+from baibai_engine.machine_analysis.models.market_context.us_industry import (
+    USIndustryMarketObservation,
+)
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     matches_alpaca_listing_receipt,
     matches_alpaca_preclose_listing,
@@ -31,6 +34,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
+from baibai_engine.primitives.time import JST
 from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
@@ -55,6 +59,7 @@ from baibai_jobs.integration.us_split_wire import (
     SplitWire,
     decode_wire,
     encode_source,
+    retained_split_industry,
     source_from_wire,
     split_previous_session,
 )
@@ -420,6 +425,29 @@ def read_current_us_technical(
     except (OSError, ValueError, LakePublishError, zstd.ZstdError):
         # Log no payload or credential; unavailable optional US evidence must not stop JP.
         _LOG.warning("current US split input could not be read or admitted")
+        return None
+
+
+def read_retained_us_industry(
+    store: CheckedObjectMetadataReader, *, as_of: date, cutoff: datetime, admitted_sha256: str
+) -> USIndustryMarketObservation | None:
+    """Reuse the already published split on its Tokyo close date, without contacting Alpaca."""
+    try:
+        found = _current(store)
+        if found is None:
+            return None
+        data, metadata = found
+        if (
+            metadata.metadata.get("sha256") != admitted_sha256
+            or sha256(data).hexdigest() != admitted_sha256
+        ):
+            return None
+        wire = decode_wire(data)
+        if wire.raw_closed_at.astimezone(JST).date() != as_of or wire.cutoff > cutoff:
+            return None
+        return retained_split_industry(wire, admitted_sha256)
+    except (OSError, ValueError, LakePublishError, zstd.ZstdError):
+        _LOG.warning("retained US industry input could not be read or admitted")
         return None
 
 
