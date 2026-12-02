@@ -24,8 +24,19 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
 )
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaHTTPReceipt
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
+from baibai_engine.machine_analysis.models.market_context.us_industry import (
+    US_INDUSTRY_BENCHMARKS,
+    USIndustryMarketObservation,
+    calculate_us_industry_market_observation,
+)
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
+    active_us_listing_ids,
+    decode_current_listing_master,
+)
 from baibai_jobs.integration.us_daily_plan import _verified_window
 from baibai_jobs.integration.us_split_starter import USSplitStarterSource
+from baibai_jobs.integration.us_technical_input import _fixed_panel
 
 WIRE_LIMIT = 24 * 1024 * 1024
 EXPANDED_LIMIT = 96 * 1024 * 1024
@@ -83,6 +94,69 @@ def split_previous_session(wire: SplitWire) -> date | None:
     if (calendar.as_of, closes[-1]) != (wire.session, wire.raw_closed_at):
         return None
     return calendar.trading_dates[-2]
+
+
+def retained_split_industry(wire: SplitWire, digest: str) -> USIndustryMarketObservation | None:
+    """Project just the benchmark batches from bytes already admitted by the retained US head."""
+    listing = decode_current_listing_master(wire.listing.encode()).get("US")
+    if (
+        listing is None
+        or listing.source != ALPACA_ASSETS_SOURCE
+        or wire.raw_unpriced_asset_ids is None
+    ):
+        return None
+    benchmarks = set(US_INDUSTRY_BENCHMARKS)
+    identifiers = {
+        symbol: instrument
+        for (_, symbol), instrument in active_us_listing_ids(listing).items()
+        if symbol in benchmarks
+    }
+    if identifiers.keys() != benchmarks or set(identifiers.values()) & {
+        f"us:alpaca:{asset}" for asset in wire.raw_unpriced_asset_ids
+    }:
+        return None
+    window = _verified_window(
+        (_calendar(row)[0] for row in wire.calendars),
+        cutoff=wire.cutoff,
+        expected_price_session=wire.session,
+    )
+    if window is None or window[1][-1] != wire.raw_closed_at:
+        return None
+    days = window[0].trading_dates
+    captures = [
+        _capture(raw, end_at=wire.end_at)
+        for raw in wire.captures
+        if benchmarks.intersection(raw[1][0])
+    ]
+    # Admission verified each request's lower bound against the original listing identity.
+    # Preserve that lower bound and the ETF pages' actual receipt, not the later JP run time.
+    by_day = {day: i for i, day in enumerate(days)}
+    if any(c.query.start not in by_day for c in captures):
+        return None
+    first = {symbol: by_day[c.query.start] for c in captures for symbol in c.query.symbols}
+    panel = _fixed_panel(
+        captures,
+        days=days,
+        first=first,
+        not_before=max(
+            window[2], listing.received_at, *(listing.rakuten.clocks if listing.rakuten else ())
+        ),
+        cutoff=wire.cutoff,
+        trial=False,
+        closed_session_pin=True,
+        collect_industry=True,
+    )
+    if panel is None or (industry := panel[1]) is None:
+        return None
+    return calculate_us_industry_market_observation(
+        previous_session=industry.previous_session,
+        latest_session=wire.session,
+        us_session_close_at=wire.raw_closed_at,
+        received_at=industry.received_at,
+        split_sha256=digest,
+        closes=industry.closes,
+        cutoff_at=wire.cutoff,
+    )
 
 
 def _reader(pages: Iterator[_Page]) -> Callable[[str], BarsResponse]:

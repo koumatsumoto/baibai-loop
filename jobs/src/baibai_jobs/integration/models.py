@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, closing, nullcontext, suppress
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol, TypedDict
 
@@ -45,6 +45,9 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.models.company_growth.models import (
     InputRelease as ModelInputRelease,
 )
+from baibai_engine.machine_analysis.models.market_context.us_industry import (
+    USIndustryMarketObservation,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     read_local_listing_master,
 )
@@ -75,7 +78,11 @@ from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.financial_native import model_input as native_financial_model_input
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
-from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY, read_current_us_technical
+from baibai_jobs.integration.us_split_current import (
+    SPLIT_CURRENT_KEY,
+    read_current_us_technical,
+    read_retained_us_industry,
+)
 from baibai_jobs.integration.us_technical_input import ReadyUSSplit
 from baibai_jobs.integration.us_technical_publication import (
     previous_financial_reference,
@@ -270,6 +277,8 @@ def integrate_models(
     edinet_input: InputSnapshot | None = None,
     current_master: PinnedGenerationMaster,
     read_us_split: Callable[[datetime, str | None], ReadyUSSplit | None] | None = None,
+    read_retained_industry: Callable[[date, datetime, str], USIndustryMarketObservation | None]
+    | None = None,
     base: PointerSnapshot | None = None,
     machine_store: MachineWriteStore | None = None,
     bucket: str | None = None,
@@ -349,6 +358,15 @@ def integrate_models(
             else None
         )
         del us_input  # Release the full US model panel before JP model work.
+        if (
+            us_status == "retained"
+            and prior_digest is not None
+            and read_retained_industry is not None
+        ):
+            head = read_publication_headers(next_runs, selection_ids={"US": None})["US"]
+            # US regular-session closes (including early closes) fall the next civil date in Tokyo.
+            if head is not None and head.model_as_of + timedelta(days=1) == as_of:
+                us_industry = read_retained_industry(as_of, evaluation_time, prior_digest)
         phase_started = _phase_progress("economic_input")
         economic_requests = (
             store.serial_requests(min_interval_seconds=0.25)
@@ -555,6 +573,9 @@ def main(argv: list[str] | None = None) -> int:
         ):
             # No scheduler edge or wait for US. Read at the owner's existing input freeze.
             result = integrate_models(
+                read_retained_industry=lambda day, cutoff, digest: read_retained_us_industry(
+                    split_store, as_of=day, cutoff=cutoff, admitted_sha256=digest
+                ),
                 read_us_split=lambda cutoff, previous: read_current_us_technical(
                     split_store,
                     cutoff=cutoff,
