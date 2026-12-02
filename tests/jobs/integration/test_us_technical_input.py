@@ -139,6 +139,7 @@ def _capture(
     clock=_CUTOFF,
     omit_terminal=False,
     request_id="synthetic-admitted-split-panel",
+    daily_fields=None,
 ):
     query = DailyBarsQuery(symbols, days[0], days[-1], asof, adjustment, feed)
     # The same owner checks a real two-page continuation with DST-correct timestamps.
@@ -159,6 +160,7 @@ def _capture(
                         "l": 119,
                         "c": _prices(day),
                         "v": 203,
+                        **(daily_fields or {}).get(day, {}),
                     }
                     for day in span
                     if day not in absent
@@ -220,7 +222,7 @@ def test_uses_market_matched_full_split_panel_and_same_calculations_as_jp():
     assert brk.payload["price_momentum"]["end_date"] == _DAYS[-22].isoformat()
     assert brk.payload["rsi_14bar"]["seed_end_date"] == _DAYS[14].isoformat()
     path = brk.payload["price_path"]
-    assert path["row_state_basis"] == "alpaca_sip_split_daily_ohlcv"
+    assert path["row_state_basis"] == "alpaca_sip_split_daily_ohlcv_and_historical_trade_count"
     assert path["no_trade_reason"] is None
     assert path["adjustment_as_of"] is None
     assert path["read_semantics"] == "fixed_vendor_split_at_receipt_not_original_vintage"
@@ -229,6 +231,70 @@ def test_uses_market_matched_full_split_panel_and_same_calculations_as_jp():
         _prices(_FRI) / _prices(_DAYS[-21]) - 1
     )
     assert path["observations"]["R1"]["comparison_start_date"] == _DAYS[-2].isoformat()
+
+
+@pytest.mark.parametrize(
+    ("prior_fields", "row_state", "technical_state"),
+    [
+        ({"v": 0, "n": 0}, "no_trade", "unavailable"),
+        ({"v": 0, "n": 1}, "priced", "matched"),
+        ({"v": 0}, "priced", "matched"),
+        ({"v": 1, "n": 0}, "priced", "matched"),
+        (None, "absent", "unavailable"),
+    ],
+    ids=["zero_trades", "rounded_shares", "count_unknown", "positive_volume", "no_row"],
+)
+def test_historical_adjusted_mark_is_not_a_traded_return_without_trades(
+    prior_fields, row_state, technical_state
+):
+    days = _DAYS[-21:]
+    prior = days[-2]
+
+    def bar(close):
+        return {"o": close, "h": close, "l": close, "c": close}
+
+    fields = {day: bar(120) for day in days}
+    fields[_FRI] = bar(100)
+    fields[prior] = {**bar(95), **(prior_fields or {})}
+    fixed = _capture(
+        days=days, absent=(prior,) if prior_fields is None else (), daily_fields=fields
+    )
+    result = _admit((fixed,), listing=_listing(identity_since=days[0]))
+    assert result is not None
+    (model,) = result.models
+    (row,) = result.rows
+    assert row.technical.state == technical_state
+    assert row.technical.price_ready
+    assert not row.missing_current
+
+    path = model.payload["price_path"]
+    assert path["current_price"] == 100
+    r1 = path["observations"]["R1"]
+    assert r1["window_start_date"] == prior.isoformat()
+    if row_state == "priced":
+        assert r1["value"] == pytest.approx(100 / 95 - 1)
+        assert r1["coverage"]["row_counts"]["priced"] == 2
+    else:
+        assert r1["value"] is None
+        assert r1["unavailable_reason"] == "missing_start_price"
+        assert r1["coverage"]["unpriced_dates"] == {row_state: [prior.isoformat()]}
+    assert path["observations"]["R20"]["value"] == pytest.approx(100 / 120 - 1)
+    assert model.payload["bar_count"] == (20 if prior_fields is None else 21)
+    if prior_fields is not None:
+        # A mark may represent a real observed value after adjustment, and stays
+        # in the indicator history. A rounded volume is not a trade count.
+        assert model.payload["moving_averages"]["sma_20bar"]["value"] == 117.75
+
+
+def test_same_session_adjusted_observation_remains_distinct_from_raw_price_gate():
+    result = _admit((_capture(daily_fields={_FRI: {"v": 0, "n": 0}}),))
+    assert result is not None
+    (row,) = result.rows
+    (model,) = result.models
+    assert not row.missing_current
+    assert model.payload["price_path"]["current_price"] == _prices(_FRI)
+    assert model.payload["price_path"]["current_row_state"] == "priced"
+    # Eligibility of the same-session raw close is checked separately by the starter.
 
 
 def test_recent_initial_listing_reports_short_history_and_does_not_adopt_older_ticker_price():

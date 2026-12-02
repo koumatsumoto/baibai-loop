@@ -51,6 +51,7 @@ class AlpacaDailyObservation:
     feed: AlpacaBarsFeed = "iex"
     price_unit: Literal["USD_per_share"] = "USD_per_share"
     price_basis: Literal["vendor_daily_aggregate"] = "vendor_daily_aggregate"
+    trade_count: int | None = None  # Optional split receipt evidence, not adjusted share volume.
 
     @property
     def alias_status(self) -> Literal["literal_requested_label", "unresolved_provider_mapping"]:
@@ -60,7 +61,7 @@ class AlpacaDailyObservation:
 
 
 def normalize_alpaca_daily_bars(capture: BarsCapture) -> tuple[AlpacaDailyObservation, ...]:
-    """Project just the observed OHLCV; no market calendar, fill, or fixed-cutoff adoption."""
+    """Project observed aggregates, without calendar, fill, or fixed-cutoff adoption."""
     query = capture.query
     rows: dict[tuple[str, date], tuple[AlpacaDailyObservation, list[AlpacaBarSource]]] = {}
     for page, groups in read_complete_daily_bar_pages(capture):
@@ -82,6 +83,7 @@ def normalize_alpaca_daily_bars(capture: BarsCapture) -> tuple[AlpacaDailyObserv
                     f"/bars/{pointer}/{index}",
                     native,
                 )
+                count = fields.get("n")
                 row = AlpacaDailyObservation(
                     symbol,
                     requested_symbol,
@@ -96,9 +98,17 @@ def normalize_alpaca_daily_bars(capture: BarsCapture) -> tuple[AlpacaDailyObserv
                     volume,
                     (),
                     feed=query.feed,
+                    trade_count=count
+                    if query.adjustment == "split" and type(count) is int and count >= 0
+                    else None,
                 )
                 key = (symbol, trade_date)
                 previous, references = rows.setdefault(key, (row, []))
+                if previous.trade_count != row.trade_count:
+                    # A missing or conflicting count cannot establish zero trades.
+                    previous = replace(previous, trade_count=None)
+                    row = replace(row, trade_count=None)
+                    rows[key] = previous, references
                 if previous != row:
                     raise ValueError(
                         "conflicting Alpaca daily observations for one symbol and date"
