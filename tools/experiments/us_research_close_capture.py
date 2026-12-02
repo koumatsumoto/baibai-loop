@@ -20,7 +20,6 @@ from pydantic import UUID4, BaseModel, ConfigDict
 from tools.experiments.us_research_report import calendar_proof_from_bytes
 
 from baibai_engine.data_collection.providers.alpaca import (
-    BarsResponse,
     DailyBarsQuery,
     capture_daily_bars,
     is_alpaca_symbol,
@@ -29,7 +28,6 @@ from baibai_engine.data_collection.providers.alpaca import (
 from baibai_engine.data_collection.providers.alpaca_http import (
     AlpacaCredentials,
     AlpacaHTTPReceipt,
-    receive_alpaca,
     receive_paper_calendar,
 )
 from baibai_engine.data_collection.providers.alpaca_sip_native import Digest
@@ -37,7 +35,10 @@ from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     check_acquisition_deadline,
 )
-from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
+from baibai_engine.investment_judgment.us_proposal import (
+    SIPDailyCloseZeroVolume,
+    sip_daily_close_fields,
+)
 from baibai_engine.investment_judgment.us_research_admission import (
     USResearchListingBasis,
     require_us_research_listing,
@@ -55,6 +56,7 @@ from baibai_jobs.integration.listing_master_current import (
 )
 from baibai_jobs.integration.us_daily_handoff import (
     alpaca_paper_credentials_from_env,
+    paced_sip_bar_reader,
     write_bars_proof,
     write_calendar_proof,
 )
@@ -78,6 +80,10 @@ class _Request(BaseModel):
     asset_id: UUID
     expected_date: date
     listing_master_sha256: Digest
+
+
+class _MissingDailyBar(Exception):
+    """A fully verified response contains no bar for the fixed symbol and session."""
 
 
 class _Unavailable(Exception):
@@ -179,32 +185,56 @@ def _capture(
 
     pages: dict[str, AlpacaHTTPReceipt] = {}
 
-    def read(url: str) -> BarsResponse:
-        wire = receive_alpaca(
-            url, endpoint="bars", credentials=credentials, transport=transport, clock=clock
-        )
-        pages[url] = wire
-        return wire.response
+    def record(wire: AlpacaHTTPReceipt) -> None:
+        pages[wire.url] = wire
 
-    query = DailyBarsQuery((request.ticker,), day, day, "-", "raw", feed="sip", end_at=end_at)
-    capture = capture_daily_bars(
-        query, request_id=_run_stage(run_id, attempt), transport=read, max_pages=1
+    read, wait_and_retry = paced_sip_bar_reader(
+        credentials=credentials, transport=transport, clock=clock, on_receipt=record
     )
+    query = DailyBarsQuery((request.ticker,), day, day, "-", "raw", feed="sip", end_at=end_at)
+    request_id = _run_stage(run_id, attempt)
+    capture = capture_daily_bars(query, request_id=request_id, transport=read, max_pages=1)
+    if wait_and_retry(capture):
+        # A later wire read owns a distinct receipt, even for the same fixed query.
+        capture = capture_daily_bars(
+            query, request_id=f"{request_id}-retry", transport=read, max_pages=1
+        )
     if not capture.complete:
         raise _Unavailable(capture.pages[0].response.status_code if capture.pages else None)
-    ((_, groups),) = read_complete_daily_bar_pages(capture)
-    if len(groups.get(request.ticker, [])) != 1:
-        raise _Unavailable()
     finished = clock()
     if admit(finished) != basis:
         raise ValueError("the verified current Research scope changed during capture")
-    sip_daily_close_fields(
-        capture,
-        ticker=request.ticker,
-        session_et=day,
-        session_close_at=close,
-        cutoff_at=finished,
-    )
+
+    def recheck_listing() -> None:
+        # Check just the metadata, not the whole master again.
+        check_acquisition_deadline()
+        head = store.head(LISTING_MASTER_CURRENT_KEY, single_attempt=True)
+        if (
+            head is None
+            or not head.etag
+            or head.size != len(listing)
+            or head.metadata.get("sha256") != request.listing_master_sha256
+        ):
+            raise ValueError("the current listing master changed during capture")
+
+    ((_, groups),) = read_complete_daily_bar_pages(capture)
+    bars = groups.get(request.ticker, [])
+    if not bars:
+        recheck_listing()
+        raise _MissingDailyBar()
+    if len(bars) != 1:
+        raise _Unavailable()
+    try:
+        sip_daily_close_fields(
+            capture,
+            ticker=request.ticker,
+            session_et=day,
+            session_close_at=close,
+            cutoff_at=finished,
+        )
+    except SIPDailyCloseZeroVolume:
+        recheck_listing()
+        raise
 
     with TemporaryDirectory(prefix="baibai-sip-close-proof-") as directory:
         path = Path(directory)
@@ -230,16 +260,7 @@ def _capture(
             }
         ).encode()
 
-    # Recheck the pinned bytes by metadata, without downloading the roster again.
-    check_acquisition_deadline()
-    head = store.head(LISTING_MASTER_CURRENT_KEY, single_attempt=True)
-    if (
-        head is None
-        or not head.etag
-        or head.size != len(listing)
-        or head.metadata.get("sha256") != request.listing_master_sha256
-    ):
-        raise ValueError("the current listing master changed during capture")
+    recheck_listing()
 
     check_acquisition_deadline()
     put_private(
@@ -297,8 +318,16 @@ def main() -> int:
             )
     except SIPDailyRequestPending:
         return 3
+    except _MissingDailyBar:
+        return 7
+    except SIPDailyCloseZeroVolume:
+        return 9
     except _Unavailable as error:
-        return 4 if error.http_status == 403 else 5
+        if error.http_status == 403:
+            return 4
+        if error.http_status == 429:
+            return 8
+        return 5
     except (LakePublishError, R2OperationStopped, AcquisitionDeadlineExceeded):
         return 6
     except (ArithmeticError, KeyError, OSError, TypeError, ValueError):

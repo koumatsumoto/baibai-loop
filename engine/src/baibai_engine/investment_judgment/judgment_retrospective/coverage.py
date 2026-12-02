@@ -128,6 +128,9 @@ def proposal_review_coverage(
             raise RetrospectiveReadError("specified proposal was not available at the cutoff")
         proposal = load_investment_proposal(connection, proposal_id)
         erroneous = is_erroneous_proposal_as_of(connection, proposal_id, cutoff)
+        original_research = {
+            outcome.ticker: outcome.status for outcome in proposal.research_scope.outcomes
+        }
         rows = []
         for item in proposal.items:
             origin = ProposalItemRef(
@@ -139,6 +142,7 @@ def proposal_review_coverage(
             rows.append(
                 {
                     **original_item_questions(item),
+                    "original_research_status": original_research[item.ticker],
                     "coverage": status,
                     "retrospectives": notes,
                 }

@@ -461,6 +461,10 @@ def sip_official_close_fields(observation: NasdaqOfficialClose) -> dict[str, obj
 type CloseProof = SipCloseProof | BarsCapture
 
 
+class SIPDailyCloseZeroVolume(ValueError):
+    """The matching post-close bar was observed, but supplied no trading volume."""
+
+
 def sip_daily_close_fields(
     capture: BarsCapture,
     *,
@@ -488,7 +492,7 @@ def sip_daily_close_fields(
             if source.received_at < session_close_at:
                 break
             if row.volume == 0:
-                raise ValueError("raw SIP close requires nonzero observed volume")
+                raise SIPDailyCloseZeroVolume("raw SIP close requires nonzero observed volume")
             return _AlpacaSipDailyClose(
                 origin="alpaca_sip_daily_close",
                 basis="vendor_daily_aggregate_unadjusted",
@@ -885,7 +889,7 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
         and report.daily_close is None
         and draft.action != "defer"
     ):
-        raise ValueError("only an explicit defer can be saved without this venue's raw SIP close")
+        raise ValueError("this venue's raw SIP daily close is required")
     if draft.comparison_required and report.comparison is None:
         raise ValueError(f"{draft.action} requires a comparison with observed price evidence")
     if (
@@ -952,6 +956,10 @@ def _decision_digest(draft: USProposalDraft, analysis: ReviewedReport) -> str:
 type USProposalCurrentInputs = tuple[CurrentListingMarket | None, AlpacaCalendarReading]
 
 
+class USProposalPriceUnverified(ValueError):
+    """A price-incomplete private report does not authorize a new formal defer."""
+
+
 def _require_current_us_proposal(
     draft: USProposalDraft,
     analysis: ReviewedReport,
@@ -981,6 +989,8 @@ def _require_current_us_proposal(
         actual, allow_retained_roster=allow_review_rollover
     ):
         raise ValueError("US decision analysis identifies a different listing or session")
+    if draft.action == "defer" and report.comparison_price is None:
+        raise USProposalPriceUnverified("recover the verified US close before saving a defer")
 
 
 def prepare_us_proposal(

@@ -124,7 +124,17 @@ def fixture(monkeypatch, tmp_path):
         )
         return digest
 
-    def setup_transport(*, calendar=_CALENDAR, bars=_PRICE, calendar_status=200, bars_status=200):
+    def setup_transport(
+        *,
+        calendar=_CALENDAR,
+        bars=_PRICE,
+        calendar_status=200,
+        bars_status=200,
+        bar_replies: list[int] | None = None,
+        retry_after: str = "0",
+    ):
+        sequence = iter(bar_replies) if bar_replies is not None else None
+
         def reply(request):
             requests.append(str(request.url))
             assert request.method == "GET"
@@ -134,12 +144,15 @@ def fixture(monkeypatch, tmp_path):
             is_calendar = str(request.url).startswith(CALENDAR_URL + "?")
             assert is_calendar or str(request.url).startswith(BARS_URL + "?")
             body, status = (calendar, calendar_status) if is_calendar else (bars, bars_status)
+            if not is_calendar and sequence is not None:
+                status = next(sequence)
             return Response(
                 status,
                 headers={
                     "Content-Type": "application/json",
                     "Content-Length": str(len(body)),
                     "Set-Cookie": _PRIVATE_BYTES,
+                    **({"Retry-After": retry_after} if status == 429 else {}),
                 },
                 stream=ByteStream(body),
                 request=request,
@@ -284,10 +297,15 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
         ("new_later_session", 2, 1),
         ("not_settled", 3, 1),
         ("crosses_next_close", 2, 2),
+        ("empty_after_next_close", 2, 2),
+        ("empty_changed_listing", 2, 2),
         ("bars_403", 4, 2),
         ("page_not_terminal", 5, 2),
-        ("empty", 5, 2),
-        ("zero_volume", 2, 2),
+        ("empty", 7, 2),
+        ("zero_volume", 9, 2),
+        ("zero_volume_wrong_day", 2, 2),
+        ("zero_volume_invalid_ohlc", 2, 2),
+        ("zero_volume_changed_listing", 2, 2),
         ("unmapped_symbol", 5, 2),
     ],
 )
@@ -323,7 +341,7 @@ def test_no_private_write_without_one_valid_current_source_observation(
     elif fault == "not_settled":
         monkeypatch.setattr(job, "_now", lambda: _CLOSE + timedelta(minutes=15, seconds=59))
         fixture.transport(calendar=_CALENDAR_AT_CLOSE)
-    elif fault == "crosses_next_close":
+    elif fault in {"crosses_next_close", "empty_after_next_close"}:
         clocks = iter(
             [
                 datetime(2026, 12, 1, 20, 59, 55, tzinfo=UTC),  # Starts before the next close.
@@ -334,14 +352,26 @@ def test_no_private_write_without_one_valid_current_source_observation(
             ]
         )
         monkeypatch.setattr(job, "_now", lambda: next(clocks))
+        if fault == "empty_after_next_close":
+            fixture.transport(bars=b'{"bars":{},"next_page_token":null}')
+    elif fault == "empty_changed_listing":
+        fixture.transport(bars=b'{"bars":{},"next_page_token":null}')
+        monkeypatch.setattr(fixture.store, "head", lambda *args, **kwargs: None)
     elif fault == "bars_403":
         fixture.transport(bars_status=403)
     elif fault == "page_not_terminal":
         fixture.transport(bars=_PRICE.replace(b"null", b'"opaque"'))
     elif fault == "empty":
         fixture.transport(bars=b'{"bars":{},"next_page_token":null}')
-    elif fault == "zero_volume":
-        fixture.transport(bars=_PRICE.replace(b'"v":150', b'"v":0'))
+    elif fault.startswith("zero_volume"):
+        bars = _PRICE.replace(b'"v":150', b'"v":0')
+        if fault == "zero_volume_wrong_day":
+            bars = bars.replace(b"2026-11-30", b"2026-11-27")
+        elif fault == "zero_volume_invalid_ohlc":
+            bars = bars.replace(b'"l":12', b'"l":0')
+        elif fault == "zero_volume_changed_listing":
+            monkeypatch.setattr(fixture.store, "head", lambda *args, **kwargs: None)
+        fixture.transport(bars=bars)
     elif fault == "unmapped_symbol":
         fixture.transport(bars=_PRICE.replace(b'"TEST"', b'"OTHER"'))
     assert job.main() == status
@@ -409,5 +439,30 @@ def test_calendar_receipt_must_also_fit_the_canonical_research_reader(fixture):
     fixture.transport(calendar=native)
     # The provider accepts the whole body; its escaped proof must fit the existing consumer.
     assert job.main() == 5
+    assert len(fixture.requests) == 2
+    assert not fixture.store.put_keys
+
+
+@pytest.mark.parametrize(
+    ("replies", "expected"), [([429, 200], 0), ([429, 429], 8), ([503, 200], 0)]
+)
+def test_research_recovers_one_rate_limit_without_saving_unverified_price(
+    fixture, replies, expected
+):
+    fixture.transport(bar_replies=replies)
+    assert job.main() == expected
+    assert len(fixture.requests) == 3  # One calendar and at most two raw SIP requests.
+    assert fixture.requests[1] == fixture.requests[2]
+    assert bool(fixture.store.put_keys) is (expected == 0)
+
+    if expected == 0:
+        members = json.loads(fixture.store.values[_KEY].body)["members"]
+        assert json.loads(members["capture.json"])["request_id"].endswith("-retry")
+        assert members["page-01.json"].encode() == _PRICE
+
+
+def test_research_does_not_shorten_provider_retry_after(fixture):
+    fixture.transport(bar_replies=[429], retry_after="180")
+    assert job.main() == 6  # The full delay does not fit the existing acquisition budget.
     assert len(fixture.requests) == 2
     assert not fixture.store.put_keys

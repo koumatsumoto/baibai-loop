@@ -77,6 +77,7 @@ def test_all_items_and_recorded_conclusions_are_not_new_evidence_or_execution(tm
     before = case.app.read_bytes()
     then = _coverage(case, proposal, NOW - STEP)
     assert [r["original_action"] for r in then["items"]] == ["no_action", "defer"]
+    assert [r["original_research_status"] for r in then["items"]] == ["reviewed", "unfinished"]
     assert all("original_session_limit" not in row for row in then["items"])
     assert then["item_counts_by_coverage"] == {"not_recorded": 2}
     assert then["items"][1]["original_review_conditions"] == list(
@@ -122,6 +123,7 @@ def test_all_items_and_recorded_conclusions_are_not_new_evidence_or_execution(tm
     ]
     assert not note[0]["superseded_at_cutoff"]
     later = cli_at(NOW + STEP)
+    assert [r["original_research_status"] for r in later["items"]] == ["reviewed", "unfinished"]
     assert later["item_counts_by_coverage"] == {"unresolved_comparisons_only": 1, "not_recorded": 1}
     prior, update = later["items"][0]["retrospectives"]
     assert prior["superseded_at_cutoff"]
@@ -173,4 +175,24 @@ def test_unreadable_is_never_counted_as_none_and_later_body_not_opened(tmp_path)
     assert [(r["ticker"], r["coverage"]) for r in at["items"]] == [
         ("1234", "not_recorded"),
         ("5678", "unreadable"),
+    ]
+
+
+def test_reviewed_and_unfinished_items_with_the_same_defer_action_stay_distinct(tmp_path):
+    case = backend_case(tmp_path, tickers=("1234", "5678"))
+    case.operations.record_unfinished(
+        case.operation.operation_id,
+        ticker="5678",
+        reason="親会社帰属を未確認",
+        references=("synthetic:missing",),
+        now=PUBLISHED - timedelta(minutes=12),
+    )
+    proposal = _publish(case, action="defer")
+    result = _coverage(case, proposal, NOW)
+    assert [
+        (row["ticker"], row["original_action"], row["original_research_status"], row["coverage"])
+        for row in result["items"]
+    ] == [
+        ("1234", "defer", "reviewed", "not_recorded"),
+        ("5678", "defer", "unfinished", "not_recorded"),
     ]

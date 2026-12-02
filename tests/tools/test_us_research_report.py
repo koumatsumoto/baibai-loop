@@ -404,14 +404,27 @@ def _price_flags(tmp_path):
 
 
 def _decision_inputs(
-    tmp_path, capsys, *, comparable, horizon=None, ticker="GOOGL", base_terminal=None, sip=False
+    tmp_path,
+    capsys,
+    *,
+    comparable,
+    horizon=None,
+    ticker="GOOGL",
+    base_terminal=None,
+    sip=False,
+    price_known=False,
 ):
     # This test wrapper gives the actual CLI a fixed clock for the synthetic session.
     report = json.loads(
         json.dumps(_draft(ticker=ticker)).replace("2026-", "2025-").replace("2027-", "2026-")
     )
     if not comparable:
-        report.update(official_close=None, comparison=None, unresolved=["取引所終値未確認。"])
+        report.update(
+            comparison=None,
+            unresolved=["会社開示の前提未確認。" if price_known else "取引所終値未確認。"],
+        )
+        if not price_known:
+            report["official_close"] = None
     else:
         report["comparison"]["horizon_et"] = horizon or "2026-11-27"
         if base_terminal is not None:
@@ -458,6 +471,8 @@ def _decision_inputs(
         "action": "no_action" if comparable else "defer",
         "reason": "現金に比べ下振れを引き受ける根拠が弱い。"
         if comparable
+        else "比較に必要な会社開示の前提を未確認。"
+        if price_known
         else "公式終値が未確認。",
         "revisit_when": "取引所の価格と判断材料を再確認。",
     }
@@ -476,7 +491,9 @@ def _review_decision(analysis, decision_path, capsys, *, proof=()):
 
 @pytest.mark.parametrize("comparable", [True, False])
 def test_isolated_us_formal_decision_save_and_exact_readback(tmp_path, capsys, comparable):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=comparable, ticker="AAPL")
+    analysis, decision = _decision_inputs(
+        tmp_path, capsys, comparable=comparable, ticker="AAPL", price_known=True
+    )
     decision_path = _write(tmp_path / "decision.json", decision)
     review = _review_decision(analysis, decision_path, capsys)
     review_path = _write(tmp_path / "decision-review.json", review)
@@ -498,7 +515,8 @@ def test_isolated_us_formal_decision_save_and_exact_readback(tmp_path, capsys, c
     assert observed["analysis"]["draft"]["currency"] == "USD"
     assert observed["analysis"]["draft"]["ticker"] == "AAPL"
     close = observed["analysis"]["draft"]["official_close"]
-    assert (close["price_usd"] if close else None) == ("120" if comparable else None)
+    assert close["price_usd"] == "120"
+    assert (observed["analysis"]["draft"]["comparison"] is not None) == comparable
     assert main(["proposal-show", "--db", db]) == 0
     assert json.loads(capsys.readouterr().out) == observed
     assert main(["proposal-show", "--db", db, "--proposal-id", "jp-proposal"]) == 1
@@ -605,6 +623,80 @@ def test_reviewed_advisory_decisions_round_trip_through_the_private_cli(
     with closing(sqlite3.connect(db)) as connection:
         for table in ("investment_proposal", "operation_session", "ledger_event"):
             assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    ("action", "reason", "revisit_when"),
+    [
+        pytest.param(
+            "buy",
+            "成長が続くという根拠への確信度は低い。"
+            "基本ケースの見返りと下振れを現金維持と比較すると、"
+            "評価上限以下なら小さく試す余地がある。",
+            "次の開示で成長が続く根拠を確認する。",
+            id="low-confidence-conditional-buy",
+        ),
+        pytest.param(
+            "no_action",
+            "下振れ評価の根拠への確信度は高い。"
+            "現金維持の機会損失を考えても下振れが大きく、"
+            "今回は新規資金を入れない。",
+            "下振れに見合う評価まで価格が下がった場合に再評価する。",
+            id="high-confidence-no-action",
+        ),
+    ],
+)
+def test_authored_confidence_is_preserved_separately_from_the_advisory_action(
+    tmp_path, capsys, action, reason, revisit_when
+):
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True, sip=True)
+    proof = _price_flags(tmp_path)
+    decision.update(action=action, reason=reason, revisit_when=revisit_when)
+    if action == "buy":
+        decision["action_basis"] = _opinion_basis(
+            analysis, "price_conditional_entry", ceiling="125"
+        )
+
+    decision_path = _write(tmp_path / "decision.json", decision)
+    review = _review_decision(analysis, decision_path, capsys, proof=proof)
+    review_path = _write(tmp_path / "proposal-review.json", review)
+    db = tmp_path / APPLICATION_DB_PATH
+    initialize_database(db)
+    save_flags = [review_path, "--db", str(db), *proof]
+
+    original_confidence, other_confidence = (
+        ("確信度は低い", "確信度は高い") if action == "buy" else ("確信度は高い", "確信度は低い")
+    )
+    revised_reason = reason.replace(original_confidence, other_confidence, 1)
+    assert revised_reason != reason
+    revised = _write(tmp_path / "revised.json", {**decision, "reason": revised_reason})
+    assert main(["proposal-save", analysis, revised, *save_flags]) == 2
+    assert capsys.readouterr().err == "FAIL US proposal save\n"
+    assert main(["proposal-save", analysis, decision_path, *save_flags]) == 0
+    capsys.readouterr()
+
+    assert main(["proposal-show", "--db", str(db), "--proposal-id", decision["proposal_id"]]) == 0
+    stored = json.loads(capsys.readouterr().out)
+    assert stored["decision"] == decision
+    assert stored["review"]["draft_sha256"] == review["draft_sha256"]
+
+    out = tmp_path / "served"
+    export_read_models(tmp_path, out)
+    served = json.loads((out / "views/latest-us-proposal.json").read_bytes())["proposal"]
+    assert served["action"] == action
+    assert served["reason"] == reason
+    assert served["revisit_when"] == revisit_when
+    assert served["draft_sha256"] == review["draft_sha256"]
+    # A valuation ceiling may be served, but the sizing prose is not an allocation or order.
+    assert served["action_basis"] == (
+        {
+            "kind": "price_conditional_entry",
+            "valuation_ceiling_usd_per_share": "125",
+            "condition_met_at_recorded_close": True,
+        }
+        if action == "buy"
+        else None
+    )
 
 
 @pytest.mark.parametrize(
@@ -772,7 +864,7 @@ def test_opinion_price_basis_and_verified_position_are_part_of_the_review(tmp_pa
 
 @pytest.mark.parametrize("comparable", [True, False])
 def test_absent_opinion_basis_keeps_preexisting_decision_digest(tmp_path, capsys, comparable):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=comparable)
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=comparable, price_known=True)
     decision_path = _write(tmp_path / "decision.json", decision)
     reviewed = json.loads(Path(analysis).read_bytes())
     old_digest = sha256(canonical_json({"decision": decision, "analysis": reviewed}).encode())
@@ -810,7 +902,7 @@ def test_formal_review_cannot_be_replaced_by_analysis_review_or_stale_decision(t
 def test_latest_us_proposal_normalizes_publication_clock_and_never_hides_invalid_latest(
     tmp_path, capsys
 ):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=False)
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True)
     evidence = ReviewedReport.model_validate_json(Path(analysis).read_bytes())
     db = tmp_path / "app.sqlite"
     initialize_database(db)
@@ -863,7 +955,7 @@ def test_latest_us_proposal_normalizes_publication_clock_and_never_hides_invalid
 def test_app_read_detects_an_invalid_nested_review_even_with_matching_outer_digest(
     tmp_path, capsys, field, value
 ):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=False)
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True)
     decision_path = _write(tmp_path / "decision.json", decision)
     review = _review_decision(analysis, decision_path, capsys)
     review_path = _write(tmp_path / "decision-review.json", review)
@@ -1138,10 +1230,10 @@ def _finance_perspective():
 def test_formal_us_perspectives_are_independently_bound_before_web_materialization(
     tmp_path, capsys
 ):
-    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=False)
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=False, price_known=True)
     decision["reason"] = (
         "設備向け受注の増加は買付に有利な材料（合成10-Q、2025年11月25日提出、Item 2）。"
-        "ただし基準価格が未確認で、同期間のUSD現金と比較できないため判断を保留する。"
+        "基準価格は確認済みだが、会社が受注の利益率を開示しておらず、判断を保留する。"
     )
     decision["model_perspectives"] = [
         _finance_perspective(),
@@ -1216,7 +1308,8 @@ def test_formal_us_perspectives_are_independently_bound_before_web_materializati
     assert served["reason"] == stored["decision"]["reason"] == decision["reason"]
     assert served["draft_sha256"] == binding["draft_sha256"]
     assert served["action"] == "defer"
-    assert served["comparison_price"] is None
+    assert served["comparison_price"]["origin"] == "listing_exchange"
+    assert served["comparison"] is None
     # No unsupplied row or direction is inferred, even though the IEX band exists.
     assert served["model_perspectives"] == expected
     assert "market_context" not in {row["model"] for row in served["model_perspectives"]}
@@ -1285,7 +1378,7 @@ def test_invalid_perspective_never_creates_a_reviewable_decision(tmp_path, capsy
 
 
 def test_programmatic_source_offset_seconds_round_trips_at_exact_cutoff(tmp_path, capsys):
-    report, decision = _decision_inputs(tmp_path, capsys, comparable=False)
+    report, decision = _decision_inputs(tmp_path, capsys, comparable=False, price_known=True)
     analysis = ReviewedReport.model_validate_json(Path(report).read_bytes())
     row = _finance_perspective()
     offset = timezone(-timedelta(seconds=30))

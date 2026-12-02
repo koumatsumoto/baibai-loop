@@ -172,14 +172,15 @@ def screening(tmp_path, monkeypatch):
     return prepare
 
 
-@pytest.mark.parametrize("venue", ["XNAS", "BATS"])
 def test_screened_report_and_proposal_are_signed_and_self_contained_after_save(
-    tmp_path,
-    capsys,
-    screening,
-    venue,
+    tmp_path, capsys, screening
 ):
-    runs, raw = screening(venue)
+    runs, raw = screening()
+    venue = raw["venue"]
+    raw.update(
+        official_close=_draft()["official_close"],
+        unresolved=["合成の事業採算資料が未開示。"],
+    )
     flags = ["--runs-path", str(runs)]
     draft = _write(tmp_path / "draft.json", raw)
     assert main(["draft-digest", draft, *flags]) == 0
@@ -207,8 +208,8 @@ def test_screened_report_and_proposal_are_signed_and_self_contained_after_save(
             "author_identity": "synthetic decision owner",
             "prepared_at": "2026-11-28T17:00:00Z",
             "action": "defer",
-            "reason": "当該立会の比較可能な価格を未確認。",
-            "revisit_when": "適格な受領を確認した時点。",
+            "reason": "当該立会の終値は確認済みだが、事業採算が未開示。",
+            "revisit_when": "事業採算の開示時。",
         },
     )
     digest = ["proposal-digest", analysis, decision]
