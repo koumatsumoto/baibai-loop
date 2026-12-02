@@ -626,6 +626,80 @@ def test_reviewed_advisory_decisions_round_trip_through_the_private_cli(
 
 
 @pytest.mark.parametrize(
+    ("action", "reason", "revisit_when"),
+    [
+        pytest.param(
+            "buy",
+            "成長が続くという根拠への確信度は低い。"
+            "基本ケースの見返りと下振れを現金維持と比較すると、"
+            "評価上限以下なら小さく試す余地がある。",
+            "次の開示で成長が続く根拠を確認する。",
+            id="low-confidence-conditional-buy",
+        ),
+        pytest.param(
+            "no_action",
+            "下振れ評価の根拠への確信度は高い。"
+            "現金維持の機会損失を考えても下振れが大きく、"
+            "今回は新規資金を入れない。",
+            "下振れに見合う評価まで価格が下がった場合に再評価する。",
+            id="high-confidence-no-action",
+        ),
+    ],
+)
+def test_authored_confidence_is_preserved_separately_from_the_advisory_action(
+    tmp_path, capsys, action, reason, revisit_when
+):
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True, sip=True)
+    proof = _price_flags(tmp_path)
+    decision.update(action=action, reason=reason, revisit_when=revisit_when)
+    if action == "buy":
+        decision["action_basis"] = _opinion_basis(
+            analysis, "price_conditional_entry", ceiling="125"
+        )
+
+    decision_path = _write(tmp_path / "decision.json", decision)
+    review = _review_decision(analysis, decision_path, capsys, proof=proof)
+    review_path = _write(tmp_path / "proposal-review.json", review)
+    db = tmp_path / APPLICATION_DB_PATH
+    initialize_database(db)
+    save_flags = [review_path, "--db", str(db), *proof]
+
+    original_confidence, other_confidence = (
+        ("確信度は低い", "確信度は高い") if action == "buy" else ("確信度は高い", "確信度は低い")
+    )
+    revised_reason = reason.replace(original_confidence, other_confidence, 1)
+    assert revised_reason != reason
+    revised = _write(tmp_path / "revised.json", {**decision, "reason": revised_reason})
+    assert main(["proposal-save", analysis, revised, *save_flags]) == 2
+    assert capsys.readouterr().err == "FAIL US proposal save\n"
+    assert main(["proposal-save", analysis, decision_path, *save_flags]) == 0
+    capsys.readouterr()
+
+    assert main(["proposal-show", "--db", str(db), "--proposal-id", decision["proposal_id"]]) == 0
+    stored = json.loads(capsys.readouterr().out)
+    assert stored["decision"] == decision
+    assert stored["review"]["draft_sha256"] == review["draft_sha256"]
+
+    out = tmp_path / "served"
+    export_read_models(tmp_path, out)
+    served = json.loads((out / "views/latest-us-proposal.json").read_bytes())["proposal"]
+    assert served["action"] == action
+    assert served["reason"] == reason
+    assert served["revisit_when"] == revisit_when
+    assert served["draft_sha256"] == review["draft_sha256"]
+    # A valuation ceiling may be served, but the sizing prose is not an allocation or order.
+    assert served["action_basis"] == (
+        {
+            "kind": "price_conditional_entry",
+            "valuation_ceiling_usd_per_share": "125",
+            "condition_met_at_recorded_close": True,
+        }
+        if action == "buy"
+        else None
+    )
+
+
+@pytest.mark.parametrize(
     ("action", "kind", "comparable", "path", "value"),
     [
         ("buy", "price_conditional_entry", True, ("position", "state"), "held"),
