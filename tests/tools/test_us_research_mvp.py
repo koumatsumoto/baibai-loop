@@ -32,7 +32,8 @@ def test_default_cli_reaches_one_real_evaluation_branch_and_a_missing_branch(cap
     assert "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax" in report
     assert "NVDA | hold_for_evidence" in report
     assert "alpaca_fewer_than_20_observed_closes, sec_companyfacts_receipt_missing" in report
-    assert report.count("売買: `no_action`") == 2
+    assert report.count("売買判断: 未実施（調査のみ）") == 2
+    assert "売買: `no_action`" not in report
     assert main([]) == 0
     assert capsys.readouterr().out == report
 
@@ -405,7 +406,7 @@ def test_explicit_sec_index_receipt_enables_observation_but_not_exact_publicatio
     assert index["request_url"] in report
     assert "`sec-index:" in report
     assert "独立公表証拠" not in report
-    assert report.count("売買: `no_action`") == 2
+    assert report.count("売買判断: 未実施（調査のみ）") == 2
 
 
 @pytest.mark.parametrize(
@@ -959,7 +960,7 @@ def test_companyfacts_capture_scope_holds_only_affected_finance_in_cli(
     assert "AAPL | hold_for_evidence" in affected
     assert "sec_companyfacts_response_scope_unverified" in affected
     assert "SEC実績売上" not in affected
-    assert "売買: `no_action`" in affected
+    assert "売買判断: 未実施（調査のみ）" in affected
     assert price_lines(affected) == price_lines(valid)
     assert other == unaffected
     assert tmp_path / record["file"] not in reads
