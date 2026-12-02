@@ -393,6 +393,26 @@ def _withhold_unclassified_sector_peer(payload: dict[str, Any]) -> bool:
     return True
 
 
+def _valuation_price_warning(model: dict[str, Any]) -> dict[str, str] | None:
+    if not isinstance(price := model.get("earnings_price"), dict):
+        return None
+    observed, expected = price.get("price_date"), model.get("expected_price_date")
+    if not isinstance(observed, str) or not isinstance(expected, str):
+        return None
+    try:
+        observed_day, expected_day = date.fromisoformat(observed), date.fromisoformat(expected)
+    except ValueError:
+        return None
+    if observed_day == expected_day:
+        return None
+    return {
+        "observed_price_date": observed_day.isoformat(),
+        "expected_price_date": expected_day.isoformat(),
+        "interpretation": "The recorded price is from the observed session, not the expected one; "
+        "do not compare any price-based valuation metrics as same-session ratios.",
+    }
+
+
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
     from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 
@@ -428,6 +448,17 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
                 else "shared_subjects"
             )
             payload = model_inputs[group][model.subject]["models"][model.model_id]
+        if (
+            model.model_id == "company_financials"
+            and models.market == "JP"
+            and model.subject in detail_targets
+            and (security := model_inputs["securities"].get(model.subject)) is not None
+        ):
+            # This note belongs only to selection; the fixed workspace projection
+            # must stay byte-identical when resumed against the same saved inputs.
+            warning = _valuation_price_warning(model.payload)
+            if warning is not None:
+                security["valuation_price_warning"] = warning
         projected = payload.pop("full_result_ref", None) is not None
         if model.model_id == "market_context" and model.subject in detail_targets:
             projected |= _withhold_unclassified_sector_peer(payload)
