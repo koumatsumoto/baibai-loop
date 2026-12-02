@@ -1,10 +1,9 @@
 """Metadata transport is bounded; selection and failure semantics are unchanged."""
 
 import json
-import time
 from contextlib import closing, contextmanager
 from datetime import date
-from threading import Event, Lock
+from threading import Event, Lock, current_thread, main_thread
 
 import pytest
 from tests.engine.machine_analysis.generation.test_economic_fixed_inputs import (
@@ -46,6 +45,10 @@ class ConcurrentStore(MemoryR2Store):
 
     @contextmanager
     def request(self):
+        # The caller's synchronous root lookup is not a block worker.
+        if current_thread() is main_thread():
+            yield
+            return
         with self.lock:
             self.active += 1
             self.peak = max(self.peak, self.active)
@@ -53,7 +56,6 @@ class ConcurrentStore(MemoryR2Store):
                 self.overlap.set()
         try:
             self.overlap.wait(timeout=2)
-            time.sleep(0.001)
             yield
         finally:
             with self.lock:
@@ -78,6 +80,7 @@ def test_block_requests_overlap_with_bounded_workers_and_exact_warm_results(tmp_
     assert 2 <= store.peak <= 8
     expected = current(path)
     store.peak = 0
+    store.overlap.clear()
     assert rebuild_economic_input(store, path, saved).context == expected
     assert 2 <= store.peak <= 8
     retained = {key: value.body for key, value in store.values.items()}
