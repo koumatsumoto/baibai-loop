@@ -78,7 +78,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v6"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v7"
 
 
 def incomplete_sec_replay_base(reference: str) -> str | None:
@@ -486,15 +486,13 @@ def _read_fixed(
                 actual_clocks.append(witness.publicly_observed_by.observed_at)
 
         for instrument_id, association in stocks[cik]:
-            mic = association.listing_key[0]
-            if mic not in US_PRIMARY_VENUES:
+            if association.listing_key[0] not in US_PRIMARY_VENUES:
                 continue
             observed = observe_sec_cover_security(
                 original_cover,
                 filing=period.filing,
                 primary_document=primary,
-                primary_mic=mic,
-                sec_symbol=association.reported_ticker.symbol,
+                association=association,
                 cutoff=cutoff,
             )
             if not isinstance(observed, SecCoverSecurity):

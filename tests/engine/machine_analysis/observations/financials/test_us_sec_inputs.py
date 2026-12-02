@@ -408,6 +408,8 @@ def test_dot_dash_spells_the_same_single_class_without_collapsing_class_a_and_b(
     assert a.reported_ticker.symbol == "BRK.A"
     assert b.directory_ticker == b.reported_ticker.symbol == "BRK-B"
     assert b.listing_key == ("XNYS", "BRK.B")
+    assert a.filing_cover_symbols == ("BRK.A",)
+    assert b.filing_cover_symbols == ("BRK-B", "BRK.B")
     assert a.directory_pointer != b.directory_pointer
 
 

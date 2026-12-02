@@ -56,6 +56,16 @@ class SecListingIssuer:
     def issuer_cik(self) -> str:
         return self.reported_ticker.issuer_cik
 
+    @property
+    def filing_cover_symbols(self) -> tuple[str, ...]:
+        """Permit only the two exact spellings witnessed by this class binding."""
+        listed = self.listing_key[1]
+        reported = self.reported_ticker.symbol
+        aliases = _class_aliases(listed)
+        if reported not in aliases or self.directory_ticker not in aliases:
+            return ()
+        return (reported,) if listed == reported else (reported, listed)
+
 
 @dataclass(frozen=True, slots=True)
 class USSecInputs:
