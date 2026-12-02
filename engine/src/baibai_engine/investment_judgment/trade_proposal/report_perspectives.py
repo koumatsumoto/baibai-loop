@@ -200,74 +200,96 @@ def _finance(
 ) -> Reading | None:
     ep, fin = _obj(f.get("earnings_price")), _obj(f.get("financial")) or legacy
     when = _day(ep.get("price_date"), limit)
-    profit, yld = _num(ep.get("profit_ttm_yen")), _num(ep.get("earnings_yield"))
+    profit = _num(ep.get("profit_ttm_yen"))
+    reason = ep.get("unavailable_reason")
+    ratio = _num(ep.get("earnings_yield")) if when is not None and reason is None else None
+    unpriced = (
+        reason == "missing_price"
+        and ep.get("accounting_standard") in ("JP", "US", "JMIS", "IFRS")
+        and all(
+            ep.get(field) is None
+            for field in ("price_date", "price_yen", "market_cap_yen", "earnings_yield")
+        )
+    )
     if (
-        when
-        and ep.get("unavailable_reason") is None
-        and profit is not None
-        and yld is not None
+        profit is not None
+        and (ratio is not None or unpriced)
         and _components_known(ep.get("profit_components"), limit, cutoff)
     ):
         components = _rows(ep.get("profit_components"))
-        ends = [_day(v.get("period_end"), limit) for v in components]
-        last = max((v for v in ends if v), default=None) if all(ends) else None
-        term = f"{last}までの12か月" if last else "直近12か月・実績期末未記録"
-        statement = ep.get("statement_basis")
-        profit_name = (
-            "親会社帰属利益"
-            if statement == "consolidated"
-            else "単体純利益"
-            if statement == "nonconsolidated"
-            else "報告純利益"
-        )
-        allocation = (
-            "、普通株への配分前" if f.get("earnings_basis") == REPORTED_PROFIT_BASIS else ""
-        )
-        values = [
-            (
-                profit,
-                (
-                    f"{profit_name}（{term}{allocation}）{profit / 1e8:+,.2f}億円、"
-                    f"{when}の時価総額比{yld:.1%}"
-                ),
-            )
-        ]
-        source = "企業財務：earnings_price.profit_ttm_yen / earnings_yield"
         # Only pair cash and reported profit when the retained accounts and periods agree.
         cf, basis = _num(fin.get("ocf_ttm")), _obj(fin.get("ocf_ttm_period"))
         start, end = _day(basis.get("start"), limit), _day(basis.get("end"), limit)
-        if (
+        cash_components = basis.get("components")
+        matched_cash = (
             cf is not None
-            and start
-            and end
+            and start is not None
+            and end is not None
             and start <= end
-            and _components_known(basis.get("components"), limit, cutoff)
+            and _components_known(cash_components, limit, cutoff)
             and ep.get("statement_basis") in ("consolidated", "nonconsolidated")
             and basis.get("statement_basis") == ep.get("statement_basis")
             and ep.get("accounting_standard")
             and basis.get("accounting_standard") == ep.get("accounting_standard")
             and _same_profit_window(ep, start=start, end=end)
-        ):
-            reported = f"同じ期末の12か月営業CF {cf / 1e8:+,.2f}億円（{end}まで）"
-            source += " / ocf_ttm"
-            if cash_limit is not None:
-                # 開示額は残すが、金融業の資金の増減を利益に賛否を示す票にはしない。
-                return _signals(
-                    values,
-                    f"実績利益の符号で、将来の手取りではありません。{reported}は参考。"
-                    f"{cash_limit.reading}",
-                    source,
-                    when,
-                )
-            values.append((cf, reported))
-        return _signals(
-            values,
-            f"実績利益の符号で、将来の手取りではありません。{cash_limit.reading}"
-            if cash_limit is not None and cash_limit.sector is not None
-            else "実績の符号であり、将来利益や設備投資・分配後の手残りではありません。",
-            source,
-            when,
         )
+        if ratio is None:
+            # No quote date can stand in for the date of either financial source.
+            when = None
+            if matched_cash and (cash_rows := _rows(cash_components)):
+                cutoff_day = cutoff.astimezone(JST).date()
+                dates = []
+                for row in components + cash_rows:
+                    day = _day(row.get("disclosed_at"), limit)
+                    if day is None or (day == cutoff_day and row.get("disclosed_time") is None):
+                        break
+                    dates.append(day)
+                else:
+                    when = max(dates)
+        if when is not None:
+            ends = [_day(v.get("period_end"), limit) for v in components]
+            last = max((v for v in ends if v), default=None) if all(ends) else None
+            term = f"{last}までの12か月" if last else "直近12か月・実績期末未記録"
+            statement = ep.get("statement_basis")
+            profit_name = (
+                "親会社帰属利益"
+                if statement == "consolidated"
+                else "単体純利益"
+                if statement == "nonconsolidated"
+                else "報告純利益"
+            )
+            allocation = (
+                "、普通株への配分前" if f.get("earnings_basis") == REPORTED_PROFIT_BASIS else ""
+            )
+            summary = f"{profit_name}（{term}{allocation}）{profit / 1e8:+,.2f}億円"
+            source = "企業財務：earnings_price.profit_ttm_yen"
+            if ratio is not None:
+                summary += f"、{when}の時価総額比{ratio:.1%}"
+                source += " / earnings_yield"
+            values = [(profit, summary)]
+            if matched_cash:
+                assert cf is not None
+                assert end is not None
+                reported = f"同じ期末の12か月営業CF {cf / 1e8:+,.2f}億円（{end}まで）"
+                source += " / ocf_ttm"
+                if cash_limit is not None:
+                    # 金融業の資金の増減を利益に賛否を示す票にはしない。
+                    return _signals(
+                        values,
+                        f"実績利益の符号で、将来の手取りではありません。{reported}は参考。"
+                        f"{cash_limit.reading}",
+                        source,
+                        when,
+                    )
+                values.append((cf, reported))
+            return _signals(
+                values,
+                f"実績利益の符号で、将来の手取りではありません。{cash_limit.reading}"
+                if cash_limit is not None and cash_limit.sector is not None
+                else "実績の符号であり、将来利益や設備投資・分配後の手残りではありません。",
+                source,
+                when,
+            )
     when = _day(
         fin.get("latest_financial_disclosure_date") or fin.get("fin_latest_disclosed_date"), limit
     )

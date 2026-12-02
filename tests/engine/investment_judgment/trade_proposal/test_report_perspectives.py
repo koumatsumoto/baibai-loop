@@ -478,6 +478,84 @@ def test_cash_opposite_to_profit_only_when_full_windows_and_accounting_basis_agr
     assert "営業CF" not in old["summary"]
 
 
+@pytest.mark.parametrize(
+    ("cash_case", "sector", "expect_cash", "direction"),
+    [
+        ("known", "機械", True, "mixed"),
+        ("known", "銀行業", True, "supportive"),
+        ("late", "機械", False, "supportive"),
+        ("period_mismatch", "機械", False, "supportive"),
+        ("disclosure_unknown", "機械", False, "supportive"),
+        ("scope_mismatch", "機械", False, "supportive"),
+        ("cash_clock_unknown_today", "機械", False, "supportive"),
+        ("profit_clock_unknown_today", "機械", False, "supportive"),
+        ("prior_day_without_clock", "機械", True, "mixed"),
+        ("unknown_standard", "機械", False, "supportive"),
+        ("unexpected_price_date", "機械", False, "supportive"),
+        ("unexpected_price_yen", "機械", False, "supportive"),
+        ("unexpected_market_cap_yen", "機械", False, "supportive"),
+        ("unexpected_earnings_yield", "機械", False, "supportive"),
+    ],
+)
+def test_missing_quote_does_not_suppress_known_cash_opposite_to_profit(
+    cash_case, sector, expect_cash, direction
+):
+    s = _sel()
+    _put(s, "market_context", {"master": {"sector_33": sector, "snapshot_date": DAY}})
+    observed = _annual_profit_and_cash()
+    observed["earnings_price"].update(
+        price_date=None,
+        price_yen=None,
+        market_cap_yen=None,
+        earnings_yield=None,
+        unavailable_reason="missing_price",
+    )
+    financial = observed["financial"]
+    financial.update(operating_profit_ttm=30e6, latest_financial_disclosure_date="2026-10-19")
+    basis = financial["ocf_ttm_period"]
+    component = basis["components"][0]
+    component["disclosed_at"] = DAY
+    if cash_case == "late":
+        component["disclosed_time"] = "14:00:01"
+    elif cash_case == "period_mismatch":
+        basis["start"] = component["period_start"] = "2025-09-30"
+    elif cash_case == "disclosure_unknown":
+        component.update(disclosed_at=None, disclosed_time=None)
+    elif cash_case == "scope_mismatch":
+        basis["statement_basis"] = "nonconsolidated"
+    elif cash_case == "cash_clock_unknown_today":
+        component["disclosed_time"] = None
+    elif cash_case == "profit_clock_unknown_today":
+        observed["earnings_price"]["profit_components"][0].update(
+            disclosed_at=DAY, disclosed_time=None
+        )
+    elif cash_case == "prior_day_without_clock":
+        component.update(disclosed_at="2026-10-19", disclosed_time=None)
+        observed["earnings_price"]["profit_components"][0]["disclosed_time"] = None
+    elif cash_case == "unknown_standard":
+        observed["earnings_price"]["accounting_standard"] = basis["accounting_standard"] = "unknown"
+    elif cash_case.startswith("unexpected_"):
+        field = cash_case.removeprefix("unexpected_")
+        observed["earnings_price"][field] = "2026-10-19" if field == "price_date" else 1.0
+    _put(s, "company_financials", observed)
+    row = _estimate(s)["company_financials"]
+    assert row["assessment"] == direction
+    assert ("営業CF -0.50億円" in row["summary"]) is expect_cash
+    assert "時価総額比" not in row["summary"]
+    assert "earnings_yield" not in row["evidence"]
+    if expect_cash:
+        assert "親会社帰属利益" in row["summary"]
+        assert row["observed_on"] == (
+            date(2026, 10, 19)
+            if cash_case == "prior_day_without_clock"
+            else date.fromisoformat(DAY)
+        )
+        assert ("は参考" in row["summary"]) == (sector == "銀行業")
+    else:
+        assert "営業利益 +0.30億円" in row["summary"]
+        assert row["observed_on"] == date(2026, 10, 19)
+
+
 def test_known_monetary_fact_not_its_future_plan_or_other_issuer_claim():
     s = _sel()
 
