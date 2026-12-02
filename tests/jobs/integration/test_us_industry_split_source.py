@@ -21,7 +21,11 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     encode_current_listing_master,
 )
-from baibai_jobs.integration.us_split_current import SPLIT_CURRENT_KEY, read_current_us_technical
+from baibai_jobs.integration.us_split_current import (
+    SPLIT_CURRENT_KEY,
+    read_current_us_technical,
+    read_retained_us_industry,
+)
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.integration.us_split_wire import encode_source
 
@@ -138,6 +142,23 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
         read_current_us_technical(store, cutoff=source.cutoff_at - timedelta(microseconds=1))
         is None
     )
+    tokyo_day = _CLOSE.astimezone(ZoneInfo("Asia/Tokyo")).date()
+
+    # The exact same four closes and their receipt qualify, including all RAW/identity
+    # negatives, whether newly admitted or already published in a prior US generation.
+    def retained(day=tokyo_day, cutoff=source.cutoff_at, pinned=digest):
+        return read_retained_us_industry(store, as_of=day, cutoff=cutoff, admitted_sha256=pinned)
+
+    assert retained() == result.us_industry
+    if case == "complete":
+        assert retained(day=tokyo_day - timedelta(days=1)) is None
+        assert retained(day=tokyo_day + timedelta(days=1)) is None
+        assert retained(cutoff=source.cutoff_at - timedelta(microseconds=1)) is None
+        assert retained(pinned="0" * 64) is None
+        store.store_object(SPLIT_CURRENT_KEY, b"broken")
+        assert retained(pinned=sha256(b"broken").hexdigest()) is None
+        assert retained() is None
+        assert not store.put_keys
     if case in {"raw_zero", "raw_missing", "unrelated_raw_missing"}:
         assert {model.payload["ticker"] for model in result.technical.models} == {
             "AAPL",
