@@ -176,6 +176,58 @@ def test_reviewed_a_and_unfinished_b_keep_complete_scope_and_distinct_actions(ca
         service.record_assessment(operation.operation_id, reference, now=PUBLISHED)
 
 
+def test_explicit_unresolved_acquisition_close_preserves_outcomes_and_releases_next_case(
+    case, capsys
+):
+    db, _ = case
+    reference = seed_assessment(db)
+    service, operation = start(case, ("1234", "5678"))
+    service.record_assessment(operation.operation_id, reference, now=NOW)
+    args = [
+        "--db",
+        str(db),
+        "--format",
+        "json",
+        "complete",
+        operation.operation_id,
+        "--result",
+        "通常取得と代替の確認に失敗",
+        "--next",
+        "元資料の再公開後に新規調査",
+    ]
+    assert operation_main([*args, "--acquisition-unresolved"], now=PUBLISHED) == 1
+    assert "requires a recorded acquisition failure" in capsys.readouterr().err
+    pending = service.record_unfinished(
+        operation.operation_id,
+        ticker="5678",
+        reason="一次資料の受領が503で中断",
+        references=("synthetic:provider-status",),
+        now=NOW,
+        acquisition_failed=True,
+    )
+    snapshot = progress_binding(pending.payload)
+    assert [outcome.status for outcome in snapshot.outcomes] == ["reviewed", "unfinished"]
+    assert operation_main(args, now=PUBLISHED) == 1
+    assert "required evidence acquisition failed" in capsys.readouterr().err
+    assert service.get(operation.operation_id) == pending
+
+    before = ledger_rows(db)
+    for _ in range(2):
+        assert operation_main([*args, "--acquisition-unresolved"], now=PUBLISHED) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "completed"
+    closed = service.get(operation.operation_id)
+    assert progress_binding(closed.payload) == snapshot
+    assert closed.payload.next == "元資料の再公開後に新規調査"
+    assert operation_main(args, now=PUBLISHED) == 1
+    assert "immutable" in capsys.readouterr().err
+    assert ledger_rows(db) == before
+    with closing(sqlite3.connect(db)) as connection, connection:
+        assert connection.execute("SELECT count(*) FROM investment_proposal").fetchone()[0] == 0
+    _, next_operation = start(case, ("9876",), now=PUBLISHED)
+    assert next_operation.status == "active"
+    assert next_operation.operation_id != closed.operation_id
+
+
 def test_all_unfinished_with_bound_proposal_keeps_the_normal_completion_path(case):
     db, _ = case
     service, operation = start(case, ("1234",))

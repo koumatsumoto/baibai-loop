@@ -21,6 +21,7 @@ from baibai_engine.investment_judgment.stock_assessment.store import (
 )
 from baibai_engine.investment_judgment.workflow.operation.progress import (
     ResearchOutcome,
+    failed_acquisition_tickers,
     progress_binding,
     require_coverage,
 )
@@ -66,6 +67,11 @@ def compute_status(
     require_coverage(targets, progress.outcomes, complete=False)
     recorded = {o.ticker: o for o in progress.outcomes}
     holding = manifest.get("holding_ticker")
+    retry_tickers = [
+        ticker
+        for ticker in failed_acquisition_tickers(progress)
+        if completed_at is None and (holding is None or ticker == holding)
+    ]
     cases = []
     instant = now or datetime.now(JST)
     with closing(connect_read_only(database_path(db_path))) as connection:
@@ -103,6 +109,7 @@ def compute_status(
         "operation_status": operation_status,
         "request_scope": selection.request.scope,
         "selection_summary": selection.selection_summary,
+        **({"acquisition_retry_required": retry_tickers} if retry_tickers else {}),
     }
 
 
@@ -117,6 +124,12 @@ def _case_status(
     completed_at: datetime | None,
 ) -> dict[str, object]:
     case = _read_case(workspace, ticker, asof)
+    acquisition_status = acquisition_next = None
+    if outcome is not None and outcome.status == "unfinished" and outcome.acquisition_failed:
+        acquisition_status = "acquisition_unresolved_closed"
+        if completed_at is None:
+            acquisition_status = "acquisition_retry_required"
+            acquisition_next = f"{ticker}: retry acquisition or verify an alternative source"
     # Local edits still need their own review. Only a clean workspace reads the bound result
     # in lieu of those files; a same-ticker latest pair is not this Operation's decision.
     if not case.has_authored_files and outcome is not None:
@@ -130,7 +143,11 @@ def _case_status(
             "next_action": None,
         }
         if outcome.status == "unfinished":
-            return {**result, "status": "recorded_unfinished"}
+            return {
+                **result,
+                "status": acquisition_status or "recorded_unfinished",
+                "next_action": acquisition_next,
+            }
         try:
             pair = require_assessment_ref(connection, outcome.assessment_ref)
             recorded_by = min(now, completed_at) if completed_at else now
@@ -200,6 +217,9 @@ def _case_status(
                     "recorded outcome; if adopting it, bind with operation record-assessment, "
                     "do not republish"
                 )
+    elif acquisition_status is not None:
+        # A local draft can be readable without resolving a known acquisition failure.
+        status, next_action = acquisition_status, acquisition_next
     elif completed_at is None:
         next_action = _next_action(status, ticker)
     return {

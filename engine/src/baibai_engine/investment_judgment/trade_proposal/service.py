@@ -55,6 +55,7 @@ from baibai_engine.investment_judgment.trade_proposal.inputs import (
 from baibai_engine.investment_judgment.trade_proposal.policy import validate_proposal_policy
 from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
 from baibai_engine.investment_judgment.trade_proposal.warnings import build_proposal_warnings
+from baibai_engine.investment_judgment.workflow.operation.progress import AcquisitionRetryRequired
 from baibai_engine.investment_judgment.workflow.operation.research_binding import (
     require_proposal_research_scope,
 )
@@ -300,6 +301,8 @@ def _check_proposal(
             request_scope=proposal.request_scope,
             published_at=now,
         )
+    except AcquisitionRetryRequired:
+        raise
     except ValueError as error:
         raise ProposalConflictError(str(error)) from error
     if proposal.prepared_at < selection.input_known_at:
