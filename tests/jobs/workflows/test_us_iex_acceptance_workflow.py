@@ -89,6 +89,10 @@ def test_full_history_is_explicit_and_serial_across_years(workflow):
     assert through["type"] == "string"
     assert through["required"] == "false"
     assert "default" not in through
+    maximum = workflow["on"]["workflow_dispatch"]["inputs"]["history_max_shards"]
+    assert maximum["type"] == "string"
+    assert maximum["required"] == "false"
+    assert "default" not in maximum
     assert job["runs-on"] == "ubuntu-24.04"
     assert int(job["timeout-minutes"]) == 150
     assert job["concurrency"] == {
@@ -119,6 +123,8 @@ def test_only_final_step_has_credentials_and_never_uploads(history_mode):
     assert "${{ secrets." not in str(history["steps"][:-1])
     assert "upload-artifact" not in str(history)
     assert "GITHUB_STEP_SUMMARY" not in str(history)
+    if mode == "save-sip-history-full":
+        inputs["HISTORY_MAX_SHARDS"] = "${{ inputs.history_max_shards }}"
     assert use["env"] == {
         **inputs,
         "APCA_API_KEY_ID": "${{ secrets.APCA_API_KEY_ID }}",
@@ -177,7 +183,7 @@ def test_full_history_rejects_malformed_through_before_credentials(
     assert "unsafe" not in result.stdout
 
 
-def _run_archive_step(history, tmp_path, child, through=""):
+def _run_archive_step(history, tmp_path, child, through="", max_shards=""):
     executable = tmp_path / "uv"
     executable.write_text("#!/bin/sh\n" + child)
     executable.chmod(0o700)
@@ -190,12 +196,34 @@ def _run_archive_step(history, tmp_path, child, through=""):
             "ARGS_FILE": str(args_file),
             "HISTORY_YEAR": "2025",
             "HISTORY_THROUGH": through,
+            "HISTORY_MAX_SHARDS": max_shards,
         },
         check=False,
         capture_output=True,
         text=True,
     )
     return result, args_file
+
+
+def test_full_history_dispatch_passes_the_optional_shard_ceiling_and_safe_stop(workflow, tmp_path):
+    history = workflow["jobs"]["save-sip-history-full"]
+    assert history["steps"][-1]["env"]["HISTORY_MAX_SHARDS"] == "${{ inputs.history_max_shards }}"
+    result, args = _run_archive_step(
+        history,
+        tmp_path,
+        'printf "%s\n" "$@" > "$ARGS_FILE"\n'
+        """printf '%s\n' '{"status":"budget_exhausted","reason":"shard_limit_exceeded","shards_planned":1326}'\n"""
+        "exit 1\n",
+        max_shards="1200",
+    )
+    assert args.read_text().splitlines()[-2:] == ["--max-shards", "1200"]
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == {
+        "status": "budget_exhausted",
+        "reason": "shard_limit_exceeded",
+        "shards_planned": 1326,
+    }
+    assert not result.stderr
 
 
 @pytest.mark.parametrize("cli_exit", [0, 1])

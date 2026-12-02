@@ -39,9 +39,6 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import A
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    CurrentListingMarket,
-)
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.json import SavedObject, put_private, read_write_once_private
 from baibai_engine.storage.objects.r2 import (
@@ -57,11 +54,14 @@ from baibai_jobs.integration.us_history_calendar import load_history_calendar
 from baibai_jobs.integration.us_history_plan import (
     USHistoryPlan,
     history_calendar_windows,
+    history_shard_count,
     plan_us_sip_history,
 )
 from baibai_jobs.integration.us_history_scope import (
+    USHistoryRoster,
     history_period_prefix,
     is_completed_history_date,
+    make_us_history_roster,
     read_or_freeze_us_history_roster,
 )
 from baibai_jobs.integration.us_history_store import (
@@ -206,6 +206,11 @@ def _verify_sealed_head(
         raise LakePublishError("historical SIP shard changed since verified readback")
 
 
+def _validate_shard_limit(limit: int | None) -> None:
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= _MAX_SHARDS):
+        raise ValueError(f"historical SIP shard ceiling must be between 1 and {_MAX_SHARDS}")
+
+
 def run_history_full(
     store: ObjectStore,
     *,
@@ -216,8 +221,10 @@ def run_history_full(
     clock: Callable[[], datetime],
     monotonic_clock: Callable[[], float] = monotonic,
     wait: Callable[[float], None] = wait_for_read_retry,
+    max_shards: int | None = None,
 ) -> tuple[int, dict[str, object]]:
     """Save/reuse terminal shards; a complete plan does not prove historic listing identity."""
+    _validate_shard_limit(max_shards)
     deadline = monotonic_clock() + _RUN_BUDGET_SECONDS
     started = clock()
     ranges = history_calendar_windows(year, through=through)
@@ -265,7 +272,15 @@ def run_history_full(
         next_request = monotonic_clock() + _REQUEST_INTERVAL
         source_requests += 1
 
-    def fetch_current() -> CurrentListingMarket:
+    def check_shard_ceiling(roster: USHistoryRoster) -> None:
+        if max_shards is None or saved is not None:
+            return  # Readback of an already sealed period cannot add archive bytes.
+        needed = history_shard_count(len(roster.targets), through=through)
+        if needed > max_shards:
+            report.update(eligible_symbols=len(roster.targets), shards_planned=needed)
+            raise _Stopped("budget_exhausted", "shard_limit_exceeded")
+
+    def fetch_roster() -> USHistoryRoster:
         if (
             saved is not None
             or first_checkpoint is not None
@@ -283,7 +298,9 @@ def run_history_full(
         if wire.response.status_code != 200:
             raise _Stopped("assets_unavailable", "http_status", wire.response.status_code)
         receipt = AlpacaAssetsReceipt(wire.response.received_at, wire.response.body)
-        return prepare_alpaca_research_inventory(receipt).current
+        roster = make_us_history_roster(prepare_alpaca_research_inventory(receipt).current)
+        check_shard_ceiling(roster)
+        return roster
 
     def fetch_calendar(
         start: date, end: date
@@ -334,7 +351,8 @@ def run_history_full(
         if saved is None:
             first_checkpoint = read_write_once_private(store, _checkpoint_key(prefix, 0))
         check_budget()
-        roster = read_or_freeze_us_history_roster(store, fetch_current)
+        roster = read_or_freeze_us_history_roster(store, fetch_roster)
+        check_shard_ceiling(roster)
         roster_sha256 = roster.digest
         check_budget()
         calendar = load_history_calendar(
@@ -544,9 +562,11 @@ def main(argv: list[str] | None = None) -> int:
         type=_ny_date,
         help="a trading date whose New York day has ended; omit for a full year",
     )
+    parser.add_argument("--max-shards", type=int, help="optional ceiling for an unfinished period")
     args = parser.parse_args(argv)
     try:
         history_period_prefix(args.year, through=args.through)
+        _validate_shard_limit(args.max_shards)
     except ValueError as error:
         parser.error(str(error))
     try:
@@ -563,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
                 store,
                 year=args.year,
                 through=args.through,
+                max_shards=args.max_shards,
                 credentials=alpaca_paper_credentials_from_env,
                 transport=transport,
                 clock=_now,

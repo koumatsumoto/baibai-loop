@@ -25,6 +25,7 @@ from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_bac
 from baibai_jobs.integration.us_history_plan import (
     US_HISTORY_PAGE_LIMIT,
     history_calendar_windows,
+    history_shard_count,
     plan_us_sip_history,
 )
 from baibai_jobs.integration.us_history_scope import USHistoryRoster, make_us_history_roster
@@ -116,7 +117,7 @@ def test_full_13249_scope_partitions_in_two_halves_without_omitting_symbols_or_d
     assert len(plan.sessions) == 250
     assert plan.expected_count == 3_312_250
     assert plan.dense_page_count == 9_274
-    assert len(plan.batches) == 1_326
+    assert len(plan.batches) == history_shard_count(len(roster.targets), through=None) == 1_326
     a, b = plan.batches[:663], plan.batches[663:]
     assert sorted(session.trading_date for session in plan.sessions if session.shortened) == sorted(
         _SHORT
@@ -230,7 +231,7 @@ def test_explicit_ytd_window_never_queries_after_its_last_closed_day(through, mo
     assert calendars[-1].end == through
     assert plan.through == through
     assert plan.sessions[-1].trading_date == through
-    assert len(plan.batches) == batch_count
+    assert len(plan.batches) == history_shard_count(1, through=through) == batch_count
     assert plan.expected_count == sum(len(b.session_dates) for b in plan.batches)
     assert plan.batches[-1].query.end == through
     assert all(o.trading_date <= through for o in plan.sessions)

@@ -6,6 +6,7 @@ from base64 import b64decode
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from urllib.parse import parse_qs
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -96,6 +97,7 @@ def _run(
     bars=(),
     calendars_closed=frozenset(),
     skip_month=None,
+    max_shards=None,
 ):
     requests = []
     clock = _RunClock(started)
@@ -154,6 +156,7 @@ def _run(
             store,
             year=year,
             through=through,
+            max_shards=max_shards,
             credentials=lambda: AlpacaCredentials("test-key", "test-secret"),
             transport=transport,
             clock=clock.wall,
@@ -284,6 +287,80 @@ def test_current_year_through_keeps_one_roster_but_a_separate_closed_period():
         "DIRECT" not in json.dumps(report) and "test-secret" not in json.dumps(report)
         for report in (previous, bounded)
     )
+
+
+@pytest.mark.parametrize(
+    ("year", "through", "expected_requests"),
+    [
+        (2025, None, ["/v2/assets"]),
+        (2026, date(2026, 11, 27), ["/v2/calendar", "/v2/assets"]),
+    ],
+)
+def test_shard_ceiling_rejects_a_new_scope_before_any_private_write(
+    year, through, expected_requests
+):
+    store = _CreateOnly()
+    code, report, requests = _run(store, year=year, through=through, max_shards=1)
+    assert code == 1
+    assert report["status"] == "budget_exhausted"
+    assert report["reason"] == "shard_limit_exceeded"
+    assert report["eligible_symbols"] == 2
+    assert report["shards_planned"] == 2
+    assert not store.put_keys
+    assert not store.values
+    assert [path for path, _, _ in requests] == expected_requests
+
+
+def test_shard_ceiling_preserves_an_unfinished_period_and_does_not_block_sealed_readback():
+    store = _CreateOnly()
+    code, first, _ = _run(store, max_shards=2, bars=(_priced(), (503, b"retry later")))
+    assert code == 1
+    assert first["shards_verified"] == 1
+    prior = {key: row.body for key, row in store.values.items()}
+    puts = list(store.put_keys)
+    code, report, requests = _run(
+        store, started=_LATER, admit_assets=False, admit_calendar=False, max_shards=1
+    )
+    assert code == 1
+    assert report["reason"] == "shard_limit_exceeded"
+    assert not requests
+    assert store.put_keys == puts
+    assert {key: row.body for key, row in store.values.items()} == prior
+    code, done, requests = _run(
+        store,
+        started=_LATER,
+        admit_assets=False,
+        admit_calendar=False,
+        max_shards=2,
+        bars=((200, _bars({})),),
+    )
+    assert code == 0
+    assert done["status"] == "saved"
+    assert len(requests) == done["shards_saved_this_run"] == 1
+    assert all(store.values[key].body == body for key, body in prior.items())
+    code, verified, requests = _run(
+        store, started=_LATER, admit_assets=False, admit_calendar=False, max_shards=1
+    )
+    assert code == 0
+    assert verified["status"] == "already_saved"
+    assert not requests
+
+
+def test_at_shard_ceiling_the_same_year_has_identical_queries_and_archive_bytes(monkeypatch):
+    monkeypatch.setattr(job, "uuid4", lambda: UUID(int=0))
+    original = _CreateOnly()
+    bounded = _CreateOnly()
+    assert _run(bounded, max_shards=2, bars=_good_year()) == _run(original, bars=_good_year())
+    assert bounded.put_keys == original.put_keys
+    assert bounded.values == original.values
+
+
+@pytest.mark.parametrize("value", ["0", "10001", "invalid"])
+def test_actual_cli_rejects_invalid_shard_ceiling_without_opening_r2(monkeypatch, value):
+    monkeypatch.setattr(job, "Boto3R2Store", lambda **_: pytest.fail("invalid ceiling opened R2"))
+    with pytest.raises(SystemExit) as invalid:
+        job.main(["--year", str(_YEAR), "--max-shards", value])
+    assert invalid.value.code == 2
 
 
 def test_through_has_to_be_a_proved_exchange_session():
