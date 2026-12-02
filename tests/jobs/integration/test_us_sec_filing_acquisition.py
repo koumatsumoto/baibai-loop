@@ -26,6 +26,7 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     read_sec_original,
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
+from baibai_jobs.integration import us_sec_source
 from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
 from baibai_jobs.integration.us_sec_source import (
     USSecDailySource,
@@ -282,6 +283,54 @@ def test_companyfacts_publication_gap_preserves_pending_and_reuses_verified_arch
     assert result.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A].cover == old_cover
     assert wire.starts.count(old_index.url) == wire.starts.count(old_cover.url) == 1
     assert result.checkpoint.checkpoint.pending == ()
+
+
+def test_slow_index_can_be_reused_on_next_run_without_crossing_the_checkpoint_deadline(
+    target, monkeypatch
+):
+    store = _Store()
+    wire = _native(store, target, rows={_ACC_A: _PRIOR_YEAR})
+    deadline = target.price_close_at
+    index = SecFilingDocumentQuery(_CIK, _ACC_A).url
+    cover = SecFilingDocumentQuery(_CIK, _ACC_A, _PRIOR_YEAR[3]).url
+    save = USSecDailySource._save_archive
+    capture = us_sec_source.capture_sec_filing_document
+
+    def save_slowly(source, store, raw, prior):
+        ref = save(source, store, raw, prior)
+        if ref.url == index:
+            wire.clock = deadline - timedelta(seconds=30)
+        return ref
+
+    def capture_slowly(query, **kwargs):
+        raw = capture(query, **kwargs)
+        if query.url == cover:
+            wire.clock = deadline
+        return raw
+
+    with monkeypatch.context() as active:
+        active.setattr(USSecDailySource, "_save_archive", save_slowly)
+        active.setattr(us_sec_source, "capture_sec_filing_document", capture_slowly)
+        first = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=1)
+    assert first.outcomes == {(_CIK, _ACC_A): "cover_unavailable"}
+    assert first.checkpoint.checkpoint.pending == ((_CIK, _ACC_A),)
+    verified = first.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A]
+    assert verified.index is not None
+    assert verified.cover is None
+    assert verified.index.received_at == wire.times[wire.starts.index(index)]
+    assert wire.starts.count(index) == 1
+    assert cover not in wire.starts
+    assert _FACTS not in wire.starts
+
+    second = wire.source.advance_periodic_filings(
+        target, deadline=deadline + timedelta(minutes=5), max_filings=1
+    )
+    assert second.outcomes == {(_CIK, _ACC_A): "ready"}
+    assert second.checkpoint.checkpoint.pending == ()
+    assert second.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A].index == verified.index
+    assert wire.starts.count(index) == 1
+    assert wire.starts.count(cover) == 1
+    assert wire.starts.count(_FACTS) == 1
 
 
 def test_native_annual_amendment_originals_do_not_claim_fiscal_inputs(target):
