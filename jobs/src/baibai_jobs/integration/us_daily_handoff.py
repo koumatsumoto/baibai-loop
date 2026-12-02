@@ -53,6 +53,43 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def receive_operational_calendar(
+    start: date,
+    end: date,
+    *,
+    credentials: AlpacaCredentials,
+    transport: BaseTransport,
+    clock: Callable[[], datetime],
+) -> tuple[AlpacaCalendarReading, AlpacaHTTPReceipt | None]:
+    """Retry one rate-limited Paper calendar GET, never changing its date window."""
+
+    def read() -> tuple[AlpacaCalendarReading, AlpacaHTTPReceipt | None]:
+        return receive_paper_calendar(
+            start, end, credentials=credentials, transport=transport, clock=clock
+        )
+
+    first = read()
+    wire = first[1]
+    if wire is None or wire.response.status_code != 429:
+        return first
+    until, unrepresentable = parse_retry_after_deadline(wire.retry_after, wire.response.received_at)
+    if until is None and unrepresentable:
+        return first
+    delay = (
+        (until - wire.response.received_at).total_seconds()
+        if until is not None
+        else _RETRY_WAIT_CAP
+    )
+    if delay > _RETRY_WAIT_CAP:
+        return first
+    try:
+        wait_for_read_retry(delay)
+        return read()
+    except AcquisitionDeadlineExceeded:
+        # A refused retry still leaves a verified 429; it does not make a calendar.
+        return first
+
+
 def receive_us_daily_calendar(
     *,
     credentials: AlpacaCredentials,
@@ -63,7 +100,7 @@ def receive_us_daily_calendar(
     if first_clock.utcoffset() is None:
         raise ValueError("US handoff clock requires a timezone")
     end = first_clock.astimezone(_NY).date()
-    return receive_paper_calendar(
+    return receive_operational_calendar(
         end - timedelta(days=7), end, credentials=credentials, transport=transport, clock=clock
     )
 

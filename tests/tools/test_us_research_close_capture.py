@@ -130,9 +130,11 @@ def fixture(monkeypatch, tmp_path):
         bars=_PRICE,
         calendar_status=200,
         bars_status=200,
+        calendar_replies: list[int] | None = None,
         bar_replies: list[int] | None = None,
         retry_after: str = "0",
     ):
+        calendar_sequence = iter(calendar_replies) if calendar_replies is not None else None
         sequence = iter(bar_replies) if bar_replies is not None else None
 
         def reply(request):
@@ -144,6 +146,8 @@ def fixture(monkeypatch, tmp_path):
             is_calendar = str(request.url).startswith(CALENDAR_URL + "?")
             assert is_calendar or str(request.url).startswith(BARS_URL + "?")
             body, status = (calendar, calendar_status) if is_calendar else (bars, bars_status)
+            if is_calendar and calendar_sequence is not None:
+                status = next(calendar_sequence)
             if not is_calendar and sequence is not None:
                 status = next(sequence)
             return Response(
@@ -466,3 +470,14 @@ def test_research_does_not_shorten_provider_retry_after(fixture):
     assert job.main() == 6  # The full delay does not fit the existing acquisition budget.
     assert len(fixture.requests) == 2
     assert not fixture.store.put_keys
+
+
+@pytest.mark.parametrize(("second_status", "expected"), [(200, 0), (429, 8), (403, 4)])
+def test_research_recovers_the_same_calendar_or_retains_the_last_denial(
+    fixture, second_status, expected
+):
+    fixture.transport(calendar_replies=[429, second_status])
+    assert job.main() == expected
+    assert fixture.requests[0] == fixture.requests[1]
+    assert len(fixture.requests) == (3 if expected == 0 else 2)
+    assert bool(fixture.store.put_keys) is (expected == 0)

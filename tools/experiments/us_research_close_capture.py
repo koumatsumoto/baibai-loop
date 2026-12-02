@@ -28,7 +28,6 @@ from baibai_engine.data_collection.providers.alpaca import (
 from baibai_engine.data_collection.providers.alpaca_http import (
     AlpacaCredentials,
     AlpacaHTTPReceipt,
-    receive_paper_calendar,
 )
 from baibai_engine.data_collection.providers.alpaca_sip_native import Digest
 from baibai_engine.data_collection.transport.http import (
@@ -57,6 +56,7 @@ from baibai_jobs.integration.listing_master_current import (
 from baibai_jobs.integration.us_daily_handoff import (
     alpaca_paper_credentials_from_env,
     paced_sip_bar_reader,
+    receive_operational_calendar,
     write_bars_proof,
     write_calendar_proof,
 )
@@ -155,7 +155,7 @@ def _capture(
         raise ValueError("the selected identity is not in the checked current roster")
 
     start = day - timedelta(days=7)
-    calendar, calendar_wire = receive_paper_calendar(
+    calendar, calendar_wire = receive_operational_calendar(
         start, today, credentials=credentials, transport=transport, clock=clock
     )
     if calendar.problem is not None or calendar_wire is None:

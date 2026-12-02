@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from email.utils import format_datetime
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -234,3 +235,79 @@ def test_fresh_post_close_snapshot_cannot_attest_prior_price_identity():
     assert collection is None
     assert len(requests) == 1
     assert not sleeps
+
+
+@pytest.mark.parametrize(
+    ("statuses", "retry_after", "expected_waits", "received_status"),
+    [
+        ([429, 200], "date", [2], 200),
+        ([429, 429], "0", [], 429),
+        ([429, 200], None, [60], 200),
+        ([429], "120", [], 429),
+        ([403], "2", [], 403),
+        ([503], "2", [], 503),
+    ],
+)
+def test_daily_calendar_retries_only_one_429_with_the_original_window(
+    monkeypatch, statuses, retry_after, expected_waits, received_status
+):
+    start = datetime(2026, 12, 1, 4, 59, 59, tzinfo=UTC)  # 23:59:59 in New York
+    now = start
+    requests, waits = [], []
+
+    def sleep(seconds):
+        nonlocal now
+        waits.append(seconds)
+        now += timedelta(seconds=seconds)
+
+    monkeypatch.setattr("time.sleep", sleep)
+    monkeypatch.delenv("BAIBAI_ACQUISITION_DEADLINE", raising=False)
+    header = (
+        format_datetime(start + timedelta(seconds=2), usegmt=True)
+        if retry_after == "date"
+        else retry_after
+    )
+
+    def reply(request):
+        status = statuses[len(requests)]
+        requests.append(str(request.url))
+        rows = [{"date": "2026-11-30", "open": "09:30", "close": "16:00"}]
+        return _response(request, rows, status=status, retry_after=header)
+
+    with MockTransport(reply) as transport:
+        calendar, wire = receive_us_daily_calendar(
+            credentials=_CREDS, transport=transport, clock=lambda: now
+        )
+
+    assert len(requests) == len(statuses)
+    assert len(set(requests)) == 1
+    assert parse_qs(urlsplit(requests[0]).query) == {
+        "start": ["2026-11-23"],
+        "end": ["2026-11-30"],
+        "date_type": ["TRADING"],
+    }
+    assert waits == expected_waits
+    assert wire is not None
+    assert wire.response.status_code == received_status
+    assert calendar.received_at == (now if received_status == 200 else None)
+    assert (calendar.problem is None) == (received_status == 200)
+
+
+def test_calendar_retains_observed_rate_limit_when_job_cannot_fit_its_retry(monkeypatch):
+    monkeypatch.setattr("time.time", lambda: 100.0)
+    monkeypatch.setenv("BAIBAI_ACQUISITION_DEADLINE", "102")
+    monkeypatch.setattr("time.sleep", lambda _: pytest.fail("must not shorten mandated wait"))
+    requests = []
+
+    def reply(request):
+        requests.append(request.url)
+        return _response(request, {}, status=429, retry_after="2")
+
+    with MockTransport(reply) as transport:
+        calendar, wire = receive_us_daily_calendar(
+            credentials=_CREDS, transport=transport, clock=lambda: _MONDAY_SLOT
+        )
+    assert len(requests) == 1
+    assert calendar.problem == "unverified_response"
+    assert wire is not None
+    assert wire.response.status_code == 429
