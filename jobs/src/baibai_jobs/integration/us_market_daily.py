@@ -96,7 +96,7 @@ from baibai_jobs.integration.us_split_current import (
     split_acquisition_status,
 )
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
-from baibai_jobs.schedule import us_market_run_origin
+from baibai_jobs.schedule import USMarketRunOriginExpired, us_market_run_origin
 
 _LOG = logging.getLogger(__name__)
 _NY = ZoneInfo("America/New_York")
@@ -1028,6 +1028,8 @@ def main(
                         else None
                     ),
                 )
+    except USMarketRunOriginExpired:
+        code, report = 1, {"status": "failed", "reason": "run_origin_expired"}
     except (Exception, R2OperationStopped) as error:
         code, report = 1, {"status": "failed", "reason": type(error).__name__}
     print(json.dumps(report, sort_keys=True))

@@ -279,6 +279,18 @@ def run(monkeypatch, capsys):
     return invoke
 
 
+def test_expired_scheduled_run_reports_its_reason_before_any_source_or_put(run):
+    origin = datetime(2026, 12, 2, 11, 59, 31, tzinfo=UTC)
+    code, report, calls, store = run(
+        origin + timedelta(seconds=22), origin=origin, event="schedule", received_at=None
+    )
+    assert code == 1
+    assert report == {"status": "failed", "reason": "run_origin_expired"}
+    assert calls == []
+    assert set(store.values) == {LISTING_MASTER_CURRENT_KEY, _UNRELATED}
+    assert store.put_keys == [LISTING_MASTER_CURRENT_KEY]
+
+
 def test_same_ny_day_uses_a_delayed_timestamp_without_changing_the_price_close(run):
     stamp = datetime(2026, 12, 1, 0, 34, 33, tzinfo=UTC)
     code, report, calls, store = run(
