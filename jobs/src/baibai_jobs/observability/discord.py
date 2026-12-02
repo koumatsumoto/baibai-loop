@@ -388,6 +388,7 @@ def render_message(
     url: str,
     integration_report: Mapping[str, object] | None = None,
     step_outcomes: Mapping[str, str] | None = None,
+    jp_daily_bars_incomplete: bool = False,
 ) -> str:
     """Separate workflow outcome, publication steps and generated-model counts."""
 
@@ -412,6 +413,8 @@ def render_message(
         if step_outcomes and step_outcomes.get("machine-publication") in {"failure", "cancelled"}:
             generation_notice = {"models_ready": False}
         details.extend(render_generation(generation_notice))
+        if jp_daily_bars_incomplete:
+            details.append("公開受入: incomplete_coverage / jquants.daily_bars")
     if (integration_report or {}).get("economic_l1_published") is True:
         details.append("経済L1: 公開・読戻し済み（後段L2の成否とは独立）")
     source_failures = render_source_failures(integration_report or {})
@@ -519,6 +522,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = _urllib_transp
         failed_steps=failed_steps,
         cancelled=args.cancelled == "true",
     )
+    acceptance = notice.get("release_acceptance")
     message = render_message(
         outcome=outcome,
         asof=sanitize_one_line(
@@ -529,6 +533,16 @@ def main(argv: list[str] | None = None, *, transport: Transport = _urllib_transp
         url=run_url(env),
         integration_report=combined_integration_report(market_report, economic_report),
         step_outcomes=step_outcomes,
+        # Pass one recognized failure independently of the suppressed notice.
+        jp_daily_bars_incomplete=(
+            args.batch_exit_code == "1"
+            and step_outcomes["machine-publication"] == "failure"
+            and notice.get("models_ready") is False
+            and notice.get("failed_stage") == "model-integration"
+            and isinstance(acceptance, dict)
+            and acceptance.get("reason") == "incomplete_coverage"
+            and acceptance.get("dataset") == "jquants.daily_bars"
+        ),
     )
     print(message, flush=True)
     failure = deliver(
