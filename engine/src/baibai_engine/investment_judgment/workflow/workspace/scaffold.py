@@ -55,6 +55,8 @@ from baibai_engine.storage.filesystem import (
 from baibai_engine.storage.sqlite.application.paths import database_path
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
+_PEER_VALUATION_REF = "docs/reference/stock-assessment.md#peer-valuation"
+
 _ASSESSMENT_DRAFT_HEADER = (
     "# 銘柄評価 draft。重要な支持・相反・不足をfindings、investment_case、"
     "conclusion.strongest_countercaseへつなぐ。\n"
@@ -66,12 +68,14 @@ _ASSESSMENT_DRAFT_HEADER = (
     "docs/reference/stock-assessment.md#scenario-arithmetic\n"
     "# 原典の期間・単位を確認し、旧保存入力へ追補しない。\n"
     "# 追加の公開企業レポート: docs/reference/model-observations.md#public-research-reports\n"
+    f"# 同業より割安とする場合の比較条件と代替銘柄: {_PEER_VALUATION_REF}\n"
 )
 
 _REVIEW_DRAFT_HEADER = (
     "# 独立検算の値を入力する。作者の値をコピーしない。\n"
     "# 観測価格以外の事実で、今回の取得者の普通株への取り分と取得権の期限を確かめる。\n"
     "# 未知を非重要へ言い換えず、引き受ける理由と見返りを記す。\n"
+    f"# 同業比較が効く場合は利益基準を替えても優位が残るか検算する: {_PEER_VALUATION_REF}\n"
     "# 原典・仮定・反証と利用限界: "
     "docs/reference/stock-assessment.md#independent-second-pass\n"
 )

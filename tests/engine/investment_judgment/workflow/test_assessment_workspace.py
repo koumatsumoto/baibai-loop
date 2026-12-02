@@ -146,6 +146,7 @@ def test_initial_scaffold_has_new_contract_and_stable_writer_identity(case):
     text = Path(first["assessment_draft"]).read_text()
     raw = yaml.safe_load(text)
     assert "docs/reference/model-observations.md#public-research-reports" in text
+    assert "docs/reference/stock-assessment.md#peer-valuation" in text
     assert "# 元Researchの調査範囲" not in text
     reference = Path(__file__).resolve().parents[4] / "docs/reference/model-observations.md"
     assert '<a id="public-research-reports"></a>' in reference.read_text()
@@ -283,7 +284,9 @@ def test_review_scaffold_has_exact_hash_new_uuid_and_independent_empty_slots(cas
     monkeypatch.setattr(scaffold_module, "load_draft", read_once)
     result = scaffold_review(workspace=workspace, ticker="1234", db_path=db)
     assert reads == [workspace / "1234/assessment-draft.yaml"]
-    raw = yaml.safe_load(Path(result["review_draft"]).read_text())
+    text = Path(result["review_draft"]).read_text()
+    assert "docs/reference/stock-assessment.md#peer-valuation" in text
+    raw = yaml.safe_load(text)
     assert Path(result["review_draft"]).name == "assessment-review.yaml"
     assert raw["review_id"].startswith("assessment-review-")
     assert raw["reviewed_assessment_sha256"] == result["reviewed_assessment_sha256"]
