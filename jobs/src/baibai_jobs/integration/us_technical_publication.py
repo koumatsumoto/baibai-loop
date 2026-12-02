@@ -21,9 +21,6 @@ from baibai_engine.machine_analysis.generation.contracts import (
     ModelGenerationStream,
 )
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
-from baibai_engine.machine_analysis.models.technical_analysis.calculations import (
-    TECHNICAL_CALCULATION_REVISION,
-)
 from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
     USDiscoverySelection,
@@ -44,7 +41,10 @@ from baibai_jobs.integration.us_sec_financial_read import (
     incomplete_sec_replay_base,
     would_downgrade_sec_replay,
 )
-from baibai_jobs.integration.us_technical_input import ReadyUSSplit
+from baibai_jobs.integration.us_technical_input import (
+    US_TECHNICAL_CALCULATION_REVISION,
+    ReadyUSSplit,
+)
 
 
 def _previous_us_input(previous: Path | None, name: str) -> InputSnapshot | None:
@@ -150,7 +150,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
     inputs = {"split": source}
     model_ids: tuple[str, ...] = ("technical_analysis",)
     policy: USTechnicalPolicy | USMultiPathPolicy = USTechnicalPolicy()
-    revision = TECHNICAL_CALCULATION_REVISION
+    revision = US_TECHNICAL_CALCULATION_REVISION
     if finance is not None:
         # The Runs owns the exact exercised projection; its native reference identifies
         # the separately retained acquisition input, not a later current SEC lookup.
