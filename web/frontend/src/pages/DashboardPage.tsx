@@ -39,7 +39,7 @@ const HINT = {
 
 const allocationLabels: Record<string, string> = {
   holdings: '保有株式',
-  available: '未予約現金',
+  available: '現金',
   reserved: '予約',
 }
 
@@ -75,7 +75,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
   const allocation = total !== null && holdingsValue !== null && available !== null && reserved !== null
     ? [
         { key: 'holdings', name: '保有株式', value: holdingsValue, fill: 'var(--chart-1)' },
-        { key: 'available', name: '未予約現金', value: available, fill: 'var(--chart-2)' },
+        { key: 'available', name: allocationLabels.available, value: available, fill: 'var(--chart-2)' },
         { key: 'reserved', name: '予約', value: reserved, fill: 'var(--chart-3)' },
       ]
     : []
@@ -151,7 +151,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
           {[
             { label: '総資産', value: data.total_capital_yen, detail: holdingDetail, color: 'bg-foreground', tone: 'plain' as const, sign: false },
             { label: '保有株式', value: data.holdings_market_value_yen, detail: data.deployed_pct === null ? '評価額' : `総資産の ${formatPct(data.deployed_pct)}`, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset', tone: 'plain' as const, sign: false },
-            { label: '台帳の未予約現金', value: data.available_cash_yen, detail: data.cash_pct === null ? '受渡済み資金とは別' : `総資産の ${formatPct(data.cash_pct)}・受渡未照合`, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset', tone: 'plain' as const, sign: false },
+            { label: allocationLabels.available, value: data.available_cash_yen, detail: data.cash_pct === null ? '受渡済み資金とは別' : `総資産の ${formatPct(data.cash_pct)}・受渡未照合`, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset', tone: 'plain' as const, sign: false },
             { label: '予約', value: data.reserved_cash_yen, detail: data.reserved_pct === null ? '確保済みの現金' : `総資産の ${formatPct(data.reserved_pct)}`, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset', tone: 'plain' as const, sign: false },
             { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : `取得原価比 ${formatPct(unrealizedPnlPct, { sign: true })}`, color: null, tone: 'pnl' as const, sign: true },
             { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const, sign: true },
