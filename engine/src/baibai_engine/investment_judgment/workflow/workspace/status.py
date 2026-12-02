@@ -200,7 +200,9 @@ def _case_status(
         else "ready_for_promotion"
     )
     next_action = None
-    if assessment_id is not None:
+    if acquisition_status == "acquisition_unresolved_closed":
+        status = acquisition_status
+    elif assessment_id is not None:
         status = "published"
         assert case.review is not None
         if (

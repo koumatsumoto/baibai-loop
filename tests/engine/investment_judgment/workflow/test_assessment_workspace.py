@@ -965,6 +965,23 @@ def test_required_acquisition_preserves_progress_for_other_tickers_and_read_only
     assert after["acquisition_retry_required"] == ["5678"]
     assert "record-assessment" in after["next_action"]
 
+    record.complete(
+        prepared.operation_id,
+        result="取得未解決",
+        next="回復後に再調査",
+        completed_at=NOW,
+        acquisition_unresolved=True,
+    )
+    closed = compute_status(workspace, db_path=db, now=NOW)
+    assert closed["operation_status"] == "completed"
+    assert "acquisition_retry_required" not in closed
+    assert [row["status"] for row in closed["cases"]] == [
+        "published",
+        "acquisition_unresolved_closed",
+    ]
+    assert closed["cases"][1]["assessment_id"] == assessment_id(2)
+    assert closed["next_action"] is None
+
 
 @pytest.mark.parametrize("failure", ["saved_pair", "app_io"])
 def test_status_keeps_independent_cases_except_on_app_read_failure(
