@@ -26,6 +26,7 @@ def _adjustment(period, *, amount="125693000000", inclusion="included", **change
         "label": "unrealized equity securities",
         "inclusion": inclusion,
         "signed_pretax_amount": amount,
+        "components": ["equity-unrealized-nonmarketable", "equity-unrealized-other"],
         **changes,
     }
 
@@ -116,3 +117,53 @@ def test_arithmetic_modes_cannot_be_combined(capsys):
     args = ["calculate", "--cash-share-cb", "cb.yaml", "--earnings-sensitivity", "pl.yaml"]
     assert investment_judgment.main(args) == 2
     assert "supply exactly one" in capsys.readouterr().err
+
+
+def test_total_and_its_unrealized_subtotal_cannot_both_be_removed(tmp_path, capsys):
+    period = _input()
+    unrealized = ["equity-unrealized-nonmarketable", "equity-unrealized-other"]
+    total = _adjustment(
+        period,
+        amount="127282000000",
+        label="total equity gains",
+        components=[*unrealized, "equity-realized"],
+    )
+    subtotal = _adjustment(period, components=unrealized)
+    status, captured = _invoke(tmp_path, capsys, period, total, subtotal)
+    assert status == 2
+    assert captured.out == ""
+    assert "overlapping adjustment components" in captured.err
+
+
+def test_disjoint_subtotals_produce_same_result_as_the_reported_total(tmp_path, capsys):
+    period = _input()
+    unrealized = ["equity-unrealized-nonmarketable", "equity-unrealized-other"]
+    total = _adjustment(
+        period,
+        amount="127282000000",
+        label="total equity gains",
+        components=[*unrealized, "equity-realized"],
+    )
+    cases = [
+        (total,),
+        (
+            _adjustment(period, components=unrealized),
+            _adjustment(
+                period,
+                amount="1589000000",
+                label="realized gain",
+                components=["equity-realized"],
+            ),
+        ),
+    ]
+    for rows in cases:
+        status, captured = _invoke(tmp_path, capsys, period, *rows)
+        assert status == 0
+        assert json.loads(captured.out)["pretax_without_specified_effects"] == "121238000000"
+
+
+def test_included_adjustment_cannot_skip_component_identification(tmp_path, capsys):
+    period = _input()
+    status, captured = _invoke(tmp_path, capsys, period, _adjustment(period, components=[]))
+    assert status == 2
+    assert "requires source components" in captured.err

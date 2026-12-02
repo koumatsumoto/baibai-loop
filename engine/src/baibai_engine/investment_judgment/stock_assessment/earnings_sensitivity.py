@@ -42,6 +42,7 @@ class _Adjustment(_Observation):
     label: _Source
     inclusion: Literal["included", "outside", "unconfirmed"]
     signed_pretax_amount: _Amount | None = None
+    components: Annotated[tuple[_Source, ...], BeforeValidator(_tuple)] = ()
 
 
 class EarningsSensitivityInput(_Observation):
@@ -52,7 +53,8 @@ class EarningsSensitivityInput(_Observation):
 
     @model_validator(mode="after")
     def _check_adjustments(self) -> Self:
-        labels = set()
+        labels: set[str] = set()
+        included_components: set[str] = set()
         for row in self.adjustments:
             if row.label in labels:
                 raise ValueError("duplicate adjustment label")
@@ -67,6 +69,12 @@ class EarningsSensitivityInput(_Observation):
                 raise ValueError("included adjustment must match reported period and currency")
             if row.signed_pretax_amount is None:
                 raise ValueError("included adjustment requires a signed pretax amount")
+            if not row.components:
+                raise ValueError("included adjustment requires source components")
+            for component in row.components:
+                if component in included_components:
+                    raise ValueError(f"overlapping adjustment components: {component}")
+                included_components.add(component)
         return self
 
 

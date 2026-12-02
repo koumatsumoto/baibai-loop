@@ -32,7 +32,7 @@
 
 日米とも、一時損益が割安判断を変えるときだけ、`baibai-engine investment-judgment calculate --earnings-sensitivity <INPUT>` を使う。原稿と独立査読で、連結税前利益の期間・通貨・原典を照合する。連結税前利益に含まれる同じ期間・通貨の項目だけを `included` とし、益は正、損は負で渡す。単体のみ・OCIのみ・報告利益に未反映の項目は `outside`。判断に必要な項目の取扱いが未確認なら `unconfirmed` とし、調整後の値は出さない。四半期と年初来を混ぜず、実際の売却代金・CF・保有資産の価値を利益の感度から消さない。
 
-入力はYAML/JSONで、`period_start`、`period_end`、`currency`（JPY/USD）、`source`、`reported_consolidated_pretax` と `adjustments`。各調整には同じ期間・通貨・出典の項目と `label`、`inclusion`、`signed_pretax_amount`（`included` のとき必須）を使う。金額は百万単位や一株額でなく円/ドルの額。出力は報告値とこの感度を並べた税前の算術で、会社の正常化EPS・予想・適正価格ではない。税効果と継続性は別に検証し、既存の所見・反証に記録する。提案を止める条件や保存スキーマは増やさない。
+入力はYAML/JSONで、`period_start`、`period_end`、`currency`（JPY/USD）、`source`、`reported_consolidated_pretax` と `adjustments`。各調整には同じ期間・通貨・出典の項目と `label`、`inclusion`、`signed_pretax_amount`（`included` のとき必須）を使う。`included` にはさらに `components` として、原典で重ならない最小の内訳を表すキーを書く。同じ経済項目は、総額・小計・別形式の原典でも同じキーを使う。別担当は原表の内訳を突き合わせ、総額を除く場合はその内訳も別行で除かない。内訳の重複はエラーにし、確認できなければ `unconfirmed` に戻す。金額は百万単位や一株額でなく円/ドルの額。出力は報告値とこの感度を並べた税前の算術で、会社の正常化EPS・予想・適正価格ではない。税効果と継続性は別に検証し、既存の所見・反証に記録する。提案を止める条件や保存スキーマは増やさない。
 
 企業文化は公式理念、制度/投資/事故等の行動、結果を対象範囲と日付付きで照合し、長い歴史や安全宣言を独占・無事故・株主利益の保証にしない。取得日を内容更新日へ置き換えない。
 
