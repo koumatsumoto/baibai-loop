@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections import Counter
 from contextlib import closing
@@ -25,6 +26,7 @@ from tests.helpers.screening_sqlite import seed_daily_bars
 
 from baibai_engine.cli import investment_judgment as judgment_cli
 from baibai_engine.cli.investment_judgment import main
+from baibai_engine.cli.operation import main as operation_main
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal import contracts as proposal_contracts
 from baibai_engine.investment_judgment.trade_proposal import service as proposal_service
@@ -230,6 +232,153 @@ def test_published_unbound_unfinished_proposal_cannot_be_skipped(case, monkeypat
         )
         assert completed.status == "completed"
         assert progress_binding(completed.payload).proposal_ref.proposal_id == proposal.proposal_id
+
+
+def test_required_acquisition_failure_is_resumable_without_issuing_an_investment_defer(
+    case, tmp_path, capsys
+):
+    service = TradeProposalService(
+        case.app,
+        listing_reader=case.listing_reader,
+        sqlite_path=case.market,
+        clock=lambda: PUBLISHED,
+    )
+    authored = reviewed_proposal(
+        case,
+        action="defer",
+        proposal_id="investment-proposal-00000000-0000-4000-8000-000000000021",
+    )
+    draft = tmp_path / "new-proposal.yaml"
+    draft.write_text(yaml.safe_dump(authored.payload()))
+    operation_id = case.operation.operation_id
+    record = [
+        "--db",
+        str(case.app),
+        "--format",
+        "json",
+        "record-unfinished",
+        operation_id,
+        "--ticker",
+        "1234",
+        "--reason",
+        "必要な開示資料の取得が失敗した。",
+        "--ref",
+        "synthetic:required-source-503",
+    ]
+    assert operation_main([*record, "--acquisition-failed"], now=PUBLISHED) == 0
+    capsys.readouterr()
+    # Rewording/replaying a generic unfinished entry is not proof of recovery.
+    assert operation_main(record, now=PUBLISHED) == 0
+    capsys.readouterr()
+    pending = case.operations.get(operation_id)
+    (outcome,) = progress_binding(pending.payload).outcomes
+    assert outcome.status == "unfinished"
+    assert outcome.acquisition_failed
+    before = _counts(case.app)
+
+    repo_inputs = ["--db", str(case.app), "--sqlite-path", str(case.market), *case.listing_args]
+    for args in (
+        [
+            "trade-proposal-context",
+            "--operation-id",
+            operation_id,
+            "--proposal-id",
+            authored.proposal_id,
+            "--out",
+            str(tmp_path / "must-not-write.yaml"),
+        ],
+        ["trade-proposal-check", str(draft)],
+        ["trade-proposal-publish", str(draft)],
+    ):
+        assert main([*args, *repo_inputs], now=PUBLISHED) == 3
+        response = capsys.readouterr()
+        assert json.loads(response.out) == {
+            "status": "acquisition_retry_required",
+            "tickers": ["1234"],
+        }
+        assert response.err == ""
+    assert not (tmp_path / "must-not-write.yaml").exists()
+    with pytest.raises(OperationCompletionError, match="required evidence acquisition failed"):
+        case.operations.complete(
+            operation_id, result="未回復", next="資料を再確認", completed_at=PUBLISHED
+        )
+    assert case.operations.get(operation_id) == pending
+    assert _counts(case.app) == before
+
+    # The original reviewed pair independently supports a price-independent business analysis.
+    # After checking that it is sufficient, bind it rather than writing another unfinished note.
+    operation_args = ["--db", str(case.app), "--format", "json"]
+    assert (
+        operation_main(
+            [
+                *operation_args,
+                "record-assessment",
+                operation_id,
+                "--assessment-id",
+                case.pair.assessment_id,
+            ],
+            now=PUBLISHED,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    resumed = case.operations.get(operation_id)
+    assert progress_binding(resumed.payload).outcomes[0].status == "reviewed"
+    published = service.publish(authored)
+    assert published.proposal_id == authored.proposal_id
+    assert published.items[0].action == "defer"
+    assert (
+        case.operations.complete(
+            operation_id,
+            proposal_id=published.proposal_id,
+            result="確認できた",
+            next="次の開示を確認する",
+            completed_at=PUBLISHED,
+        ).status
+        == "completed"
+    )
+    assert _counts(case.app)["ledger_event"] == before["ledger_event"]
+
+
+def test_existing_published_proposal_cannot_be_operationally_closed(case, capsys):
+    service = TradeProposalService(
+        case.app,
+        listing_reader=case.listing_reader,
+        sqlite_path=case.market,
+        clock=lambda: PUBLISHED,
+    )
+    historical = service.publish(reviewed_proposal(case, action="defer"))
+    operation_id = case.operation.operation_id
+    arguments = ["--db", str(case.app), "--format", "json"]
+    assert (
+        operation_main(
+            [
+                *arguments,
+                "record-unfinished",
+                operation_id,
+                "--ticker",
+                "1234",
+                "--reason",
+                "別の失敗",
+                "--ref",
+                "synthetic",
+                "--acquisition-failed",
+            ],
+            now=PUBLISHED,
+        )
+        == 1
+    )
+    assert "complete the existing Proposal" in capsys.readouterr().err
+    args = [*arguments, "complete", operation_id, "--result", "保存済み", "--next", "別の依頼"]
+    assert operation_main([*args, "--acquisition-unresolved"], now=PUBLISHED) == 1
+    assert "cannot replace an existing Proposal" in capsys.readouterr().err
+    assert case.operations.get(operation_id) == case.operation
+
+    for _ in range(2):
+        assert operation_main([*args, "--proposal-id", historical.proposal_id], now=PUBLISHED) == 0
+        capsys.readouterr()
+    assert service.publish(historical) == historical
+    assert read_saved_proposal(proposal_id=historical.proposal_id, db_path=case.app) == historical
 
 
 def test_reviewed_defer_still_requires_a_bound_published_proposal(tmp_path):

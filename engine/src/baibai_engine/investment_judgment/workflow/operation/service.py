@@ -36,8 +36,10 @@ from baibai_engine.investment_judgment.workflow.operation.progress import (
     ResearchProgress,
     ReviewedTarget,
     UnfinishedTarget,
+    failed_acquisition_tickers,
     fixed_proposal_scope,
     progress_binding,
+    require_no_failed_acquisition,
     selection_binding,
     with_progress,
 )
@@ -261,6 +263,7 @@ class OperationService:
         next: str,
         completed_at: datetime,
         proposal_id: str | None = None,
+        acquisition_unresolved: bool = False,
     ) -> OperationSession:
         if not database_path(self._db_path).is_file():
             raise OperationNotFoundError(f"unknown operation_id: {operation_id}")
@@ -272,10 +275,24 @@ class OperationService:
                     raise OperationCompletionError("completion instant must include a UTC offset")
                 progress = progress_binding(before.payload)
                 reference = progress.proposal_ref
+                if acquisition_unresolved:
+                    if (
+                        proposal_id is not None
+                        or reference is not None
+                        or has_published_proposal_for_operation(connection, operation_id)
+                    ):
+                        raise OperationCompletionError(
+                            "operational close cannot replace an existing Proposal"
+                        )
+                    if not failed_acquisition_tickers(progress):
+                        raise OperationCompletionError(
+                            "operational close requires a recorded acquisition failure"
+                        )
                 if before.status == "completed":
                     if (
                         before.payload.result == result
                         and before.payload.next == next
+                        and acquisition_unresolved == bool(failed_acquisition_tickers(progress))
                         and (None if reference is None else reference.proposal_id) == proposal_id
                         and before.completed_at is not None
                     ):
@@ -291,16 +308,19 @@ class OperationService:
                 payload.validate_metadata()
                 _validate_complete(before.session_kind, payload)
                 if proposal_id is None:
-                    # 完了は保存済みoutcomeを確認し、新規の評価束縛は行わない。
+                    if not acquisition_unresolved:
+                        require_no_failed_acquisition(progress)
+                    # An explicitly parked failure preserves the available outcomes; it does not
+                    # assert coverage or bind a different proposal.
                     validate_progress(
                         connection,
                         selection,
                         progress,
                         now=completed_at,
-                        complete=True,
+                        complete=not acquisition_unresolved,
                         previous=progress,
                     )
-                    if (
+                    if not acquisition_unresolved and (
                         reference is not None
                         or any(outcome.status == "reviewed" for outcome in progress.outcomes)
                         or has_published_proposal_for_operation(connection, operation_id)
@@ -346,7 +366,12 @@ class OperationService:
             raise OperationCompletionError(str(error)) from error
 
     def record_assessment(
-        self, operation_id: str, assessment_id: str, *, now: datetime
+        self,
+        operation_id: str,
+        assessment_id: str,
+        *,
+        now: datetime,
+        resume_acquisition: bool = False,
     ) -> OperationSession:
         def bind(
             connection: sqlite3.Connection,
@@ -356,6 +381,10 @@ class OperationService:
         ) -> OperationPayload | None:
             pair = load_reviewed_assessment(connection, assessment_id)
             target = _target(selection, pair.document.input_snapshot.ticker)
+            if not resume_acquisition and target.ticker in failed_acquisition_tickers(previous):
+                raise OperationConflictError(
+                    "confirm recovery, then use operation record-assessment to bind this pair"
+                )
             return _outcome_payload(
                 before,
                 selection,
@@ -381,6 +410,7 @@ class OperationService:
         reason: str,
         references: tuple[str, ...],
         now: datetime,
+        acquisition_failed: bool = False,
     ) -> OperationSession:
         def bind(
             _connection: sqlite3.Connection,
@@ -389,6 +419,10 @@ class OperationService:
             previous: ResearchProgress,
         ) -> OperationPayload | None:
             target = _target(selection, ticker)
+            # Rewording an unfinished record does not establish that a failed acquisition recovered.
+            retry_required = acquisition_failed or target.ticker in failed_acquisition_tickers(
+                previous
+            )
             return _outcome_payload(
                 before,
                 selection,
@@ -398,6 +432,7 @@ class OperationService:
                     purpose=target.purpose,
                     unfinished_reason=reason,
                     references=references,
+                    acquisition_failed=retry_required,
                 ),
             )
 
@@ -493,6 +528,13 @@ class OperationService:
                 complete=False,
                 previous=previous,
             )
+            if failed_acquisition_tickers(progress) and (
+                progress.proposal_ref is not None
+                or has_published_proposal_for_operation(connection, operation_id)
+            ):
+                raise OperationConflictError(
+                    "complete the existing Proposal; acquisition failure belongs to a new Operation"
+                )
             if (previous_ref := progress.proposal_ref) is not None:
                 # 旧activeの公開参照は保持する。後着outcomeの再評価は明示completeの責務。
                 proposal = load_investment_proposal(connection, previous_ref.proposal_id)

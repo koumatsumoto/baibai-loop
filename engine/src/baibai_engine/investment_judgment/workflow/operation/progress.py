@@ -31,6 +31,7 @@ class ReviewedTarget(ReviewedOutcome):
 
 class UnfinishedTarget(UnfinishedOutcome):
     status: Literal["unfinished"] = "unfinished"
+    acquisition_failed: bool = Field(default=False, exclude_if=lambda failed: not failed)
 
 
 type ResearchOutcome = Annotated[ReviewedTarget | UnfinishedTarget, Field(discriminator="status")]
@@ -81,6 +82,27 @@ def require_coverage(
         raise ValueError("selected targets must be covered by reviewed and unfinished outcomes")
 
 
+class AcquisitionRetryRequired(ValueError):
+    """Required evidence acquisition is still a task, not a proposal outcome."""
+
+    def __init__(self, tickers: tuple[str, ...]) -> None:
+        self.tickers = tickers
+        super().__init__("required evidence acquisition failed; resume the same Research Operation")
+
+
+def failed_acquisition_tickers(progress: ResearchProgress) -> tuple[str, ...]:
+    return tuple(
+        outcome.ticker
+        for outcome in progress.outcomes
+        if outcome.status == "unfinished" and outcome.acquisition_failed
+    )
+
+
+def require_no_failed_acquisition(progress: ResearchProgress) -> None:
+    if pending := failed_acquisition_tickers(progress):
+        raise AcquisitionRetryRequired(pending)
+
+
 def proposal_scope(operation_id: str, payload: OperationPayload) -> ProposalResearchScope:
     selection = selection_binding(payload)
     if selection is None:
@@ -91,6 +113,7 @@ def proposal_scope(operation_id: str, payload: OperationPayload) -> ProposalRese
 def fixed_proposal_scope(
     operation_id: str, selection: ResearchSelection, progress: ResearchProgress
 ) -> ProposalResearchScope:
+    require_no_failed_acquisition(progress)
     targets = selection_targets(selection)
     require_coverage(targets, progress.outcomes, complete=True)
     return ProposalResearchScope.model_validate(

@@ -119,7 +119,7 @@ scaffoldの`--from-research-id`は元日付/ID/hash付き素材コピー、`--fr
 
 `company-research scaffold --ticker <TICKER> --asof <ASOF> --db <APP_DB> --out <DRAFT>` はlatestまたは明示ID/hashからdraftを作る。調査範囲と追加/訂正/削除を編集し、`company-research save <DRAFT> --db <APP_DB>` の参照を `company-research get --research-id <ID> --sha256 <SHA256> --db <APP_DB>` で読み戻す。検索不発も範囲/残る問いとして保存できる。Researchの保存は査読・正式提案・注文ではない。
 
-as_ofは情報境界で全内容の再検証日でない。元source/fact時刻を保ちコピーを再確認/削除の安全認定にしない。stale priorはlatestと統合して再保存し、同ID同内容は元保存時刻を返す。文字列参照の自動検証は保証しない。中断は理由とResearch ID/digestをrecord-unfinishedへ残し、部分保存をreviewed/完了としない。
+as_ofは情報境界で全内容の再検証日でない。元source/fact時刻を保ちコピーを再確認/削除の安全認定にしない。stale priorはlatestと統合して再保存し、同ID同内容は元保存時刻を返す。文字列参照の自動検証は保証しない。中断は理由とResearch ID/digestを以下の未完記録へ残し、部分保存をreviewed/完了としない。
 
 予定開示後は[解消した問いと残る不明](../../../docs/reference/stock-assessment.md#event-resolution)を原典で更新し、旧「発表待ち」や未確認項目をそのまま今回の結論にしない。
 
@@ -137,12 +137,14 @@ as_ofは情報境界で全内容の再検証日でない。元source/fact時刻�
 
 `investment-judgment status --workspace <WORKSPACE> --db <APP_DB>`とOperationを読む。評価の保存直前に同じApp transactionで、Operationが進行中か、固定選定と対象が一致するか、保有対象なら現在も保有しているかを照合する。評価保存とOperation束縛は別transactionで、保存後の束縛失敗は`published_binding_unconfirmed`と保存した評価ID・Review ID・core hashを返す。現在のOperationと保存済み原本を確認し、進行中でそのpairを採る場合に限り、再発行せず`operation --db <APP_DB> --format json record-assessment <OPERATION_ID> --assessment-id <ID>`で結ぶ。別の作業場で再開して草案がなくても、`status`はこのOperationに結ばれた査読済み原本、または記録した未完理由を示す。原本が読めなければ参照を確認し、最新の同銘柄に差し替えない。執筆ファイルがあればその審査状態とOperationに実際に結んだ結果を区別する。ローカルのpairが別途発行済みでも、参照を明示して結ぶまではこの案件の結果にならない。完了案件の原本は書き換えない。
 
-上の通常取得を行った後に、処理事故等でまだ再開が必要な対象だけをOperationの未完として記録する。選定を勝手に補充しない。
+判断に必要な資料の取得・検証が失敗し、代替経路でも回復できない対象は、Operationに取得失敗を明記する。実在する無取引・完全受領後の未返却、開示前の事業不確実性、判断を変えない補助資料の不足は取得失敗ではない。選定を勝手に補充しない。
 
 ```bash
 uv run baibai-engine operation --db <APP_DB> --format json record-unfinished \
-  <OPERATION_ID> --ticker <TICKER> --reason '<REASON>' --ref <REF>
+  <OPERATION_ID> --ticker <TICKER> --acquisition-failed --reason '<REASON>' --ref <REF>
 ```
+
+この状態では対象を保留として新規発行しない。他の対象の調査は続け、必要な根拠を再取得するか独立に確認した別の根拠で判断できたら、別査読済みの評価を同じOperationに `record-assessment` して再開する。今の作業を続けられない場合は、既存の `operation complete` に `--acquisition-unresolved` を付け、`--result` と `--next` に未回復の理由と再着手の条件を残す。この終了に使えるのは正式提案をまだ発行していないOperationだけ。作業だけを終え、次の明示案件を開始できる。発行済みのものは通常どおりIDを指定して完了し、過去の発行物は変更しない。
 
 通常の提案はcontextから作る。context / check / publish / preview には同じApp・Marketの作業コピーと、受け取った現行銘柄マスターを明示する。対象立会・受領時刻が合わない、または現行ファイルを読めないときは商品分類未確認とし、旧Market表に戻さない。同一ID・同一内容での発行再試行は保存済み提案を返し、現行ファイルを読み直さない。
 
