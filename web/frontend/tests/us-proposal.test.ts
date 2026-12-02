@@ -62,6 +62,7 @@ it('renders the same saved ID and SHA, keeps USD price evidence distinct, and ha
   expect(html).toContain('USD 1.25')
   expect(html).toContain('USD +6.50')
   expect(html).toContain('USD -20.50')
+  expect(html).toContain('下方ケースは最大損失を示しません。')
   expect(html).toContain('us-proposal-fixture')
   expect(html).toContain('a'.repeat(64))
   expect(html).not.toMatch(/<button|<form|href|JPY/)
@@ -123,6 +124,7 @@ it.each([
   expect(html).toContain(title + '</h3>')
   expect(html).toContain(text)
   expect(html).toContain(comparable ? '無利息のUSD現金' : '比較未確定。')
+  expect(html.includes('下方ケースは最大損失を示しません。')).toBe(comparable)
   expect(html).not.toMatch(/<button|<form|JPY/)
 })
 
@@ -171,6 +173,10 @@ it('retains the two established outcomes while a saved object has no new action 
   expect(html(aapl)).toContain('判断保留</h3>')
   expect(html(aapl)).toContain('IEXの観測値では代用していません')
   expect(html(aapl)).not.toContain('価格の条件</h4>')
+
+  const deferredWithClose = html({ ...aapl, comparison_price: fixture.proposal!.comparison_price })
+  expect(deferredWithClose).toContain('比較の基準価格は確認済みです。')
+  expect(deferredWithClose).not.toContain('下方ケースは最大損失を示しません。')
 })
 
 it.each(['no_action', 'defer'] as const)('shows the SIP receipt and its own USD comparison for %s', action => {

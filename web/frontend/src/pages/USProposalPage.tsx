@@ -115,7 +115,7 @@ function CashComparison({ comparison, horizon, cash }: {
     <p className="break-words text-muted-foreground">
       比較の終期（米東部時間）：<time dateTime={horizon}>{horizon}</time>。
       上記の基準価格1株分のUSD {cash}を無利息のUSD現金で持つ場合との比較です。
-      税・費用・為替は含めません。仮定に基づく比較で、株価予測・口座残高・注文条件ではありません。
+      税・費用・為替は含めません。仮定に基づく比較で、株価予測・口座残高・注文条件ではありません。下方ケースは最大損失を示しません。
     </p>
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
       {[
