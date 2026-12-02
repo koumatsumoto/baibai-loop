@@ -78,7 +78,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v7"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v8"
 
 
 def incomplete_sec_replay_base(reference: str) -> str | None:

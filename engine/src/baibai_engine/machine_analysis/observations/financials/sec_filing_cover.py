@@ -61,7 +61,8 @@ _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
     "texas stock exchange llc": "TXSE",
 }
 _COMMON = re.compile(
-    r"^(?:(?:class [a-z0-9]+(?:-[a-z0-9]+)?|voting|non[- ]?voting)\s+)*"
+    r"^(?:series [a-z0-9]+(?:-[a-z0-9]+)?\s+)?"
+    r"(?:(?:class [a-z0-9]+(?:-[a-z0-9]+)?|voting|non[- ]?voting)\s+)*"
     r"(?:common (?:stock|shares?)|ordinary shares?)\b"
 )
 _CLASSES_IN_TITLE = re.compile(r"\bclass\s+([a-z0-9]+(?:-[a-z0-9]+)?)\b", re.IGNORECASE)

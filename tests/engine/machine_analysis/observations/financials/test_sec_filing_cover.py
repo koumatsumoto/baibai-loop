@@ -179,6 +179,55 @@ def test_conflicting_cover_class_title_disqualifies_only_the_alternate(title):
     assert exact.common_stock is True
 
 
+def test_bound_series_common_stock_keeps_each_class_in_its_own_cover_context():
+    # The legal series name does not have to be the ticker's suffix.
+    title = "Series N Non-Voting Common Stock, $0.001 par value"
+    receipt = _capture(
+        _row("Common Stock", symbol="UHAL", ref="a") + _row(title, symbol="UHAL.B", ref="b"),
+        contexts=_context("a") + _context("b"),
+    )
+    ordinary = _observe(receipt, symbol="UHAL")
+    series = _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B")
+    assert isinstance(ordinary, SecCoverSecurity)
+    assert isinstance(series, SecCoverSecurity)
+    assert (ordinary.symbol, ordinary.context_ref, ordinary.common_stock) == ("UHAL", "a", True)
+    assert (series.symbol, series.context_ref, series.common_stock) == ("UHAL.B", "b", True)
+    assert series.security_title == title
+    assert _observe(receipt, symbol="UHAL.N", reported_symbol="UHAL-N") == "no_matching_context"
+    assert (
+        _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B", venue="XNAS")
+        == "no_matching_context"
+    )
+    assert (
+        _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B", association_cik="0000999999")
+        == "no_matching_context"
+    )
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Series N Class A Non-Voting Common Stock",
+        "Series N Non-Voting Common Stock Class A",
+        "Series N Non-Voting Preferred Stock",
+        "Series N American Depositary Shares",
+        "Series N Common Stock Purchase Warrants",
+    ],
+)
+def test_series_prefix_does_not_admit_the_wrong_class_or_a_noncommon_security(title):
+    receipt = _capture(_row(title, symbol="UHAL.B"))
+    assert _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B") == "no_matching_context"
+
+
+def test_bound_series_common_stock_still_rejects_competing_cover_contexts():
+    title = "Series N Non-Voting Common Stock, $0.001 par value"
+    receipt = _capture(
+        _row(title, symbol="UHAL.B", ref="a") + _row(title, symbol="UHAL-B", ref="b"),
+        contexts=_context("a") + _context("b"),
+    )
+    assert _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B") == "ambiguous_context"
+
+
 def test_generic_common_title_is_enough_when_both_bound_symbols_identify_the_same_class():
     receipt = _capture(_row("Common Stock", symbol="BIO.B"))
     observed = _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B")
