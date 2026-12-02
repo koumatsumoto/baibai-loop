@@ -424,8 +424,10 @@ def _us_industry(closed, received):
     return result
 
 
-@pytest.mark.parametrize("admission", ["new_split", "same_split", "rejected_us_publication"])
-def test_jobs_cli_adds_only_new_shared_us_context_without_changing_discovery(
+@pytest.mark.parametrize(
+    "admission", ["new_split", "same_split", "rejected_us_publication", "retained_eligible"]
+)
+def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discovery(
     tmp_path, monkeypatch, cli_case, admission
 ):
     # Receipt is after Tokyo opens on the JP model date, and visible by generation.
@@ -466,23 +468,55 @@ def test_jobs_cli_adds_only_new_shared_us_context_without_changing_discovery(
     assert without["us_technical_publication"] == "absent"
 
     split_reads = []
-    prior_digest = observation.split_sha256 if admission == "same_split" else None
+    prior_digest = (
+        observation.split_sha256 if admission in {"same_split", "retained_eligible"} else None
+    )
+    read_prior_sha = job.previous_source_sha256
     if prior_digest is not None:
         monkeypatch.setattr(job, "previous_source_sha256", lambda *_: prior_digest)
         monkeypatch.setattr(job, "previous_financial_reference", lambda _: None)
+
+    if admission == "retained_eligible":
+        previous = tmp_path / "previous-us-only.sqlite"
+        seed_us = job.seed_us_publication
+        assert (
+            seed_us(
+                previous,
+                previous=None,
+                ready=ready,
+                source_key=job.SPLIT_CURRENT_KEY,
+                cutoff=ready.technical.cutoff_at,
+            )
+            == "published"
+        )
+        assert read_prior_sha(previous, job.SPLIT_CURRENT_KEY) == observation.split_sha256
+
+        def retain(path, **options):
+            return seed_us(path, **{**options, "previous": previous})
+
+        def read_retained(_store, *, as_of, cutoff, admitted_sha256):
+            assert as_of == _DAY
+            assert cutoff >= observation.received_at
+            assert admitted_sha256 == observation.split_sha256
+            return observation
+
+        monkeypatch.setattr(job, "seed_us_publication", retain)
+        monkeypatch.setattr(job, "read_retained_us_industry", read_retained)
 
     def read_ready(_store, *, cutoff, previous_sha256, **_):
         split_reads.append(cutoff)
         assert previous_sha256 == prior_digest
         assert observation.received_at <= cutoff
-        return ready
+        return None if admission == "retained_eligible" else ready
 
     monkeypatch.setattr(job, "read_current_us_technical", read_ready)
     _populate_listing(cli_case.listing)
     status, result = _run_cli(tmp_path, "with-us-context", listing=cli_case.listing)
     assert status == 0
     assert result["us_technical_publication"] == (
-        "absent" if admission == "rejected_us_publication" else "published"
+        {"rejected_us_publication": "absent", "retained_eligible": "retained"}.get(
+            admission, "published"
+        )
     )
 
     without_runs = tmp_path / "without-us-context.sqlite"
@@ -501,7 +535,7 @@ def test_jobs_cli_adds_only_new_shared_us_context_without_changing_discovery(
     )
     before, after = (g.result("market_context", "market") for g in (baseline, saved))
     assert after.calculation_revision == before.calculation_revision
-    if admission != "new_split":
+    if admission not in {"new_split", "retained_eligible"}:
         assert saved.inputs == baseline.inputs
         assert after.payload == before.payload
         return
