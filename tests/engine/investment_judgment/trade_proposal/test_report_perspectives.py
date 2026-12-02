@@ -399,37 +399,83 @@ def test_price_ratio_names_the_saved_profit_not_a_common_share_return(
     assert "EPS" not in row["summary"]
 
 
-def test_cash_opposite_to_profit_only_when_end_and_accounting_basis_agree():
-    s = _sel()
-    _put(s, "market_context", {"master": {"sector_33": "機械", "snapshot_date": DAY}})
-    f = {
+def _annual_profit_and_cash(
+    *,
+    profit=20e6,
+    cf=-50e6,
+    disclosed_at="2026-10-19",
+    cash_disclosed_time="14:00:00",
+):
+    component = {
+        "coefficient": 1,
+        "amount_yen": profit,
+        "period_start": "2025-10-01",
+        "period_end": "2026-09-30",
+        "disclosed_at": disclosed_at,
+        "disclosed_time": "14:00:00",
+        "disclosure_number": "financial-disclosure",
+        "document_type": "FYFinancialStatements_Consolidated_JP",
+    }
+    basis = {"accounting_standard": "JP", "statement_basis": "consolidated"}
+    return {
         "earnings_price": {
+            "as_of": DAY,
             "price_date": "2026-10-19",
-            "profit_ttm_yen": 20e6,
-            "earnings_yield": 0.01,
-            "profit_components": [{"period_end": "2026-09-30"}],
-            "accounting_standard": "JP",
-            "statement_basis": "consolidated",
+            "price_yen": 100.0,
+            "shares_ex_treasury": 2e7,
+            "market_cap_yen": 2e9,
+            "profit_ttm_yen": profit,
+            "earnings_yield": profit / 2e9,
+            "unavailable_reason": None,
+            "profit_components": [component],
+            **basis,
         },
         "financial": {
-            "ocf_ttm": -50e6,
+            "ocf_ttm": cf,
             "ocf_ttm_period": {
-                "end": "2026-09-30",
-                "accounting_standard": "JP",
-                "statement_basis": "consolidated",
+                "start": component["period_start"],
+                "end": component["period_end"],
+                "method": "reported_annual",
+                "components": [
+                    {**component, "amount_yen": cf, "disclosed_time": cash_disclosed_time},
+                ],
+                **basis,
             },
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("cash_start", "cash_end", "paired"),
+    [
+        ("2025-10-01", "2026-09-30", True),
+        ("2025-10-01", "2026-03-31", False),
+        ("2025-09-30", "2026-09-30", False),
+        (None, "2026-09-30", False),
+    ],
+)
+def test_cash_opposite_to_profit_only_when_full_windows_and_accounting_basis_agree(
+    cash_start, cash_end, paired
+):
+    s = _sel()
+    _put(s, "market_context", {"master": {"sector_33": "機械", "snapshot_date": DAY}})
+    f = _annual_profit_and_cash()
+    cash_period = f["financial"]["ocf_ttm_period"]
+    cash_period.update(start=cash_start, end=cash_end)
+    cash_period["components"][0].update(period_start=cash_start, period_end=cash_end)
     _put(s, "company_financials", f)
     row = _estimate(s)["company_financials"]
-    assert row["assessment"] == "mixed"
+    assert row["assessment"] == ("mixed" if paired else "supportive")
     assert "2026-09-30までの12か月" in row["summary"]
     assert "2026-10-19の時価総額比" in row["summary"]
-    f["financial"]["ocf_ttm_period"]["end"] = "2026-03-31"
-    assert _estimate(s)["company_financials"]["assessment"] == "supportive"
-    assert "営業CF" not in _estimate(s)["company_financials"]["summary"]
+    assert ("営業CF" in row["summary"]) is paired
+    assert ("ocf_ttm" in row["evidence"]) is paired
+
+    # Old partial observations still display the profit without inferring its period.
     del f["earnings_price"]["profit_components"]
-    assert "実績期末未記録" in _estimate(s)["company_financials"]["summary"]
+    old = _estimate(s)["company_financials"]
+    assert "実績期末未記録" in old["summary"]
+    assert "営業CF" not in old["summary"]
 
 
 def test_known_monetary_fact_not_its_future_plan_or_other_issuer_claim():
@@ -648,24 +694,9 @@ def test_cf_direction_is_not_a_financial_institution_owner_return(sector, cf):
     assert "company_financials" not in _estimate(s, recorded={"company_financials"})
     if sector == "銀行業":
         assert "CET1" in row["summary"]
-    f["earnings_price"] = {
-        "price_date": DAY,
-        "profit_ttm_yen": -100e6,
-        "earnings_yield": -0.02,
-        "profit_components": [{"period_end": "2026-09-30"}],
-        "accounting_standard": "JP",
-        "statement_basis": "consolidated",
-    }
-    f["financial"].update(
-        {
-            "ocf_ttm": cf,
-            "ocf_ttm_period": {
-                "end": "2026-09-30",
-                "accounting_standard": "JP",
-                "statement_basis": "consolidated",
-            },
-        }
-    )
+    matched = _annual_profit_and_cash(profit=-100e6, cf=cf)
+    f["earnings_price"] = matched["earnings_price"]
+    f["financial"].update(matched["financial"])
     joined = _estimate(s)["company_financials"]
     assert joined["assessment"] == ("mixed" if sector == "機械" and cf > 0 else "adverse")
     assert "営業CF" in joined["summary"]
@@ -727,26 +758,16 @@ def test_explicit_edinet_clocks_must_fit_the_financial_receipt(
 @pytest.mark.parametrize("sector", ["銀行業", "機械"])
 def test_later_cash_component_cannot_qualify_earlier_reported_profit(sector):
     s = _sel()
-    component = {"period_end": "2026-09-30", "disclosed_at": DAY, "disclosed_time": "14:00:00"}
-    cash_component = {**component, "disclosed_time": "14:00:01"}  # generation < release < research
-    basis = {"accounting_standard": "JP", "statement_basis": "consolidated"}
     _put(s, "market_context", {"master": {"sector_33": sector, "snapshot_date": DAY}})
     _put(
         s,
         "company_financials",
-        {
-            "earnings_price": {
-                "price_date": DAY,
-                "profit_ttm_yen": 100e6,
-                "earnings_yield": 0.03,
-                "profit_components": [component],
-                **basis,
-            },
-            "financial": {
-                "ocf_ttm": -100e6,
-                "ocf_ttm_period": {"end": "2026-09-30", "components": [cash_component], **basis},
-            },
-        },
+        _annual_profit_and_cash(
+            profit=100e6,
+            cf=-100e6,
+            disclosed_at=DAY,
+            cash_disclosed_time="14:00:01",  # generation < release < research
+        ),
     )
     row = _estimate(s)["company_financials"]
     assert row["assessment"] == "supportive"

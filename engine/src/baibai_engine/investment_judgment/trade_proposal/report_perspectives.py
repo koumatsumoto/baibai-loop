@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from baibai_engine.investment_judgment.cash_flow_use import CashFlowLimit, cash_flow_limit
 from baibai_engine.machine_analysis.models.company_financials import REPORTED_PROFIT_BASIS
+from baibai_engine.machine_analysis.models.company_financials.earnings import read_earnings_price
 from baibai_engine.machine_analysis.models.external_assessment.models import ExternalAssessment
 from baibai_engine.primitives.stocks import sector_33_peer_key
 from baibai_engine.primitives.time import JST
@@ -182,6 +183,14 @@ def _edinet_cash_known(fin: Row, limit: date, received_by: datetime) -> bool:
     return filed_at is None or received_at is None or filed_at <= received_at
 
 
+def _same_profit_window(earnings: Row, *, start: date, end: date) -> bool:
+    # A retained end date or a 12-month label does not establish the start date.
+    try:
+        return read_earnings_price(earnings).profit_period == (start, end)
+    except ValidationError:
+        return False
+
+
 def _finance(
     f: Row,
     legacy: Row,
@@ -226,16 +235,18 @@ def _finance(
         source = "企業財務：earnings_price.profit_ttm_yen / earnings_yield"
         # Only pair cash and reported profit when the retained accounts and periods agree.
         cf, basis = _num(fin.get("ocf_ttm")), _obj(fin.get("ocf_ttm_period"))
-        end = _day(basis.get("end"), limit)
+        start, end = _day(basis.get("start"), limit), _day(basis.get("end"), limit)
         if (
             cf is not None
+            and start
             and end
-            and end == last
+            and start <= end
             and _components_known(basis.get("components"), limit, cutoff)
             and ep.get("statement_basis") in ("consolidated", "nonconsolidated")
             and basis.get("statement_basis") == ep.get("statement_basis")
             and ep.get("accounting_standard")
             and basis.get("accounting_standard") == ep.get("accounting_standard")
+            and _same_profit_window(ep, start=start, end=end)
         ):
             reported = f"同じ期末の12か月営業CF {cf / 1e8:+,.2f}億円（{end}まで）"
             source += " / ocf_ttm"
