@@ -21,7 +21,7 @@ from tests.helpers.us_research_admission import (
     save_with_synthetic_current as save_us_proposal,
 )
 from tests.helpers.us_research_admission import write_sip_daily_price
-from tools.experiments.us_research_report import _daily_close_proof
+from tools.experiments.us_research_report import _daily_close_proof, build_parser
 
 from baibai_engine.investment_judgment.us_proposal import (
     ReportDraft,
@@ -192,6 +192,60 @@ def test_reviewed_report_round_trips_without_substitution_or_overwrite(
     assert captured.out == ""
     assert captured.err.endswith("FAIL rendered file\n")
     assert saved.read_bytes() == before
+
+
+@pytest.mark.parametrize("command", ["draft-digest", "save"])
+def test_peer_comparison_guidance_is_reachable_from_us_author_and_review_entry_points(
+    command, capsys
+):
+    with pytest.raises(SystemExit) as done:
+        build_parser().parse_args([command, "--help"])
+    assert done.value.code == 0
+    ref = "docs/reference/stock-assessment.md"
+    assert f"{ref}#peer-valuation" in capsys.readouterr().out
+    assert '<a id="peer-valuation"></a>' in Path(ref).read_text(encoding="utf-8")
+
+
+def test_review_binds_peer_rank_reversal_without_replacing_usd_cash_comparison(tmp_path, capsys):
+    payload = _draft()
+    # Synthetic 120 / 10 = 12x for the subject. Peer at 84 can rank on either side.
+    payload["financial_evidence"][0]["fact_and_scope"] = (
+        "合成の当社Q3資料。FY2026普通株の希薄化後EPS予想10ドル、売却益はゼロ。"
+    )
+    payload["financial_evidence"].extend(
+        [
+            {
+                "source_url": "https://www.sec.gov/synthetic-peer-q3",
+                "period_end": "2026-09-30",
+                "observed_at": "2026-11-26T14:00:00Z",
+                "fact_and_scope": "合成の比較先Q3資料。FY2026普通株の希薄化後EPS予想12ドル、うち税引後売却益6ドル。",
+            },
+            {
+                "source_url": "https://www.nasdaq.com/synthetic-peer-close",
+                "period_end": payload["expected_session_et"],
+                "observed_at": "2026-11-27T18:05:00Z",
+                "fact_and_scope": "合成の比較先も同じ立会日。無調整終値84ドル。",
+            },
+        ]
+    )
+    payload["thesis"] = "会社予想で当社12倍、比較先7倍。売却益を除くと比較先14倍で順位が逆転。"
+    payload["strongest_countercase"] = "比較先の継続EPSが7ドルを超えれば当社より低倍率になる。"
+    draft, review = _prepare(tmp_path, capsys, payload)
+    review_path = _write(tmp_path / "review.json", review)
+    saved = tmp_path / "reviewed.json"
+    assert main(["save", draft, review_path, "--output", str(saved)]) == 0
+    assert main(["render", str(saved)]) == 0
+    shown = capsys.readouterr().out
+    assert payload["financial_evidence"][1]["source_url"] in shown
+    assert payload["thesis"] in shown
+    assert payload["strongest_countercase"] in shown
+    assert "現金との差 USD +17" in shown
+
+    payload["financial_evidence"][1]["fact_and_scope"] += " 売却益は訂正された。"
+    changed = _write(tmp_path / "changed.json", payload)
+    replacement = tmp_path / "unreviewed.json"
+    assert main(["save", changed, review_path, "--output", str(replacement)]) == 2
+    assert not replacement.exists()
 
 
 @pytest.mark.parametrize(

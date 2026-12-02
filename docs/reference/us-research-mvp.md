@@ -54,6 +54,7 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 
 1. 一社の分析原稿に、ティッカー・上場市場（XNAS／XNYS／XASE／ARCX／BATS／TXSE）・株式クラス・CIK・USD・情報締切と作成時刻を記入する。Alpaca銘柄IDは現行マスターと暦で結び付け、会社・株式クラスはSEC等の原典で別に照合する。
 2. 当期の開示・対象期間・必要な反対材料を実際に読み、原典・読取時刻と結論を区別する。比較時は同じ元手・終期で基本／下振れの一株価値・取得権のある分配と無利息USD現金を比べ、前提を示す。未確認の数量・執行条件・円換算・税費用は含めない。必要な根拠がなければ `comparison: null` と未確認理由を書く。
+   同業との価格差が仮説なら、[同業より割安かの調べ方](stock-assessment.md#peer-valuation)に従う。比較先と原典の対象を `financial_evidence[].fact_and_scope` に明記し、`period_end` は観測済みの資料の対象期間末、将来の予想期末は本文で区別する。順位が変わる前提は `thesis` / `strongest_countercase`、比較しきれない範囲は `unresolved` へ。`comparison` は従来どおり現金との比較にだけ使う。
 3. 別担当が原典、価格と権利、期間、反証、比較前提を読み、出力の `report_id` と `draft_sha256` に査読者・時差付き日時・`conclusion: "pass"`・確認内容を結び付ける。査読時刻は原稿作成時刻以降、保存時刻以前とする。[原稿と査読JSONの例](../../tests/tools/test_us_research_report.py)。CLIは資料の真偽や査読者本人を認証しない。
 
 同じ `selection-context --market US` で `--discovery-question universe` は保存済みの全対象、`input_gap` はテクニカルまたは成長の判定材料が足りない対象を返す。当日価格のある普通株で成長は不採用でも、その日の実際の引けまでに公表された四半期の営業利益と利益率が改善し、発行体全体の同日株式時価を確認できない場合も、回復経路の入力不足として区別する。引け後に公表された情報は、評価時刻までに確認できれば価格に依存しない成長判定には使える。どの点検結果も、それだけで調査候補や発注対象にはならない。

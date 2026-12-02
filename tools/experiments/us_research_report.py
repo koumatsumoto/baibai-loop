@@ -308,9 +308,10 @@ class _Parser(argparse.ArgumentParser):
 def build_parser() -> _Parser:
     parser = _Parser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    draft_digest_command = commands.add_parser("draft-digest")
+    peer_guidance = "同業比較の手順: docs/reference/stock-assessment.md#peer-valuation"
+    draft_digest_command = commands.add_parser("draft-digest", epilog=peer_guidance)
     draft_digest_command.add_argument("draft", type=Path)
-    save = commands.add_parser("save")
+    save = commands.add_parser("save", epilog=peer_guidance)
     save.add_argument("draft", type=Path)
     save.add_argument("review", type=Path)
     save.add_argument("--output", type=Path, required=True)
