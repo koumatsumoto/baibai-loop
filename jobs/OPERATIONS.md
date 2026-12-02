@@ -92,6 +92,8 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 定期は同じ日次で日米を実行する。手動の既定は日本株だけ、`-f us_market=true` は日米両方。米国の日次入力だけを再実行するには `gh workflow run cloud-daily-batch-current.yml --ref main -f us_only=true`。この場合、日本株の統合・公開は実行せず、日本株用の `asof` 等は使わない。元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決め、NY日付をまたぐ待機や、元run時点にまだ引けていなかった立会へのずれを検出したら別日の取得に切り替えない。
 
+`run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
+
 対象引け以前の適格マスターを確認できず日足を補完する場合に限り、完了済みNY立会を明示して `gh workflow run cloud-daily-batch-current.yml --ref main -f "us_current_roster_backfill=YYYY-MM-DD"` を使う。米国だけを実行し、現在のAlpaca銘柄一覧で受け取った無調整SIP日足を通常キーとは別に保存する。当時の銘柄構成を証明せず、通常の日足・現行銘柄マスター・SEC・分割調整系列・提案は更新しない。
 
 1. 日足対象のNY立会をDとし、取引暦で直前の立会Pを確定する。Pに実受領したAlpaca Assetsの銘柄一覧を優先する。なければ、Dの引けより前に実受領した適格な版を1つ固定し、Dの無調整SIP日足を保存する。Pと異なるときは実受領日時・マスター日・期待日を警告（`listing_warning`）に残す。Pは暦日の前日ではなく、Pの引け時点である必要もない。受領・確認済み欠測・未確認を分け、確定済みの立会は取り直さない。完全に検証できた応答で、日足を返さなかった銘柄（`missing`）と、価格付きで出来高0を返した銘柄（`zero_volume`）を分ける。出来高0の値は出典付きで原本層に保持するが、取引に基づく終値や前日値には読み替えない。有効な取引足が一件もなく、未確認もなければ `no_observations` であり、価格を取得できた意味ではない。固定した銘柄範囲で照会を試みたが全件未確認の場合は `prices_unavailable` と対象・未確認件数を報告し、日足objectは作らない。立会暦でPを確認できない場合は `previous_trading_session_unavailable`、照合できる一覧がない場合は `previous_listing_unavailable`、すでに保存したDの日足がその範囲と一致しない場合は `saved_scope_mismatch` として分ける。引け以後の一覧は使わず、最初に固定した銘柄範囲を確かめられるときだけ未確認分を再試行する。

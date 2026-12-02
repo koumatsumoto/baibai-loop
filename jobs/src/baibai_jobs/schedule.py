@@ -70,6 +70,10 @@ def market_source_target_date(created_at: datetime, *, schedule: str, asof: str 
     return created_at.astimezone(_JST).date()
 
 
+class USMarketRunOriginExpired(ValueError):
+    """The pinned run cannot serve the current New York date."""
+
+
 def us_market_run_origin(
     created_at: datetime,
     now: datetime,
@@ -97,7 +101,7 @@ def us_market_run_origin(
     if lag != 0 and not (
         allow_next_ny_day and lag == 1 and created.astimezone(new_york).date() == pinned_day
     ):
-        raise ValueError("US master run is no longer for the current New York date")
+        raise USMarketRunOriginExpired("US master run is no longer for the current New York date")
     return pinned
 
 
