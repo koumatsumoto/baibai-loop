@@ -25,6 +25,7 @@ from baibai_engine.investment_judgment.workflow.discovery import (
     DISCOVERY_QUESTIONS,
     PriceCoordinateMinimum,
 )
+from baibai_engine.investment_judgment.workflow.operation.progress import AcquisitionRetryRequired
 from baibai_engine.investment_judgment.workflow.operation.service import OperationConflictError
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionDraft,
@@ -555,6 +556,11 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 out.write(json.dumps(preview.payload(), ensure_ascii=False) + "\n")
             case _:  # pragma: no cover - argparse enforces the command set
                 raise AssertionError(f"unreachable command: {args.command!r}")
+    except AcquisitionRetryRequired as error:
+        out.write(
+            json.dumps({"status": "acquisition_retry_required", "tickers": error.tickers}) + "\n"
+        )
+        return 3
     except (OperationConflictError, ProposalConflictError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 4

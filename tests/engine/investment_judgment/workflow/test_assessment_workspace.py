@@ -746,16 +746,22 @@ def test_clean_resume_reads_only_the_bound_exact_pair_not_the_same_company_head(
     assert "verify" in row["next_action"]  # Do not substitute the healthy newer pair.
 
 
+@pytest.mark.parametrize("acquisition_failed", [False, True])
 def test_clean_resume_distinguishes_unfinished_from_unresearched_without_hiding_local_edits(
-    case, tmp_path
+    case, tmp_path, acquisition_failed
 ):
     db, _, operation_id = case
     OperationService(db).record_unfinished(
         operation_id,
         ticker="1234",
-        reason="決算延期。訂正後の事業キャッシュが不明。",
-        references=("決算延期の公表資料",),
+        reason=(
+            "決算資料の取得経路が503で停止"
+            if acquisition_failed
+            else "決算延期。訂正後の事業キャッシュが不明。"
+        ),
+        references=("保存済みの照合経路",),
         now=NOW,
+        acquisition_failed=acquisition_failed,
     )
     resume = tmp_path / "second-workspace"
     resume_selected_workspace(operation_id=operation_id, workspace=resume, db_path=db, now=NOW)
@@ -763,18 +769,30 @@ def test_clean_resume_distinguishes_unfinished_from_unresearched_without_hiding_
     status = compute_status(resume, db_path=db, now=NOW)
     (row,) = status["cases"]
     assert status["workspace_status"] == "incomplete"  # Explicitly unfinished is not published.
-    assert row["status"] == "recorded_unfinished"
     assert row["assessment_id"] is None
-    assert row["recorded_outcome"]["unfinished_reason"].startswith("決算延期")
-    assert row["recorded_outcome"]["references"] == ["決算延期の公表資料"]
-    assert row["next_action"] is status["next_action"] is None
+    if acquisition_failed:
+        assert row["status"] == "acquisition_retry_required"
+        assert row["recorded_outcome"]["acquisition_failed"] is True
+        assert "retry acquisition" in status["next_action"]
+        assert status["acquisition_retry_required"] == ["1234"]
+    else:
+        assert row["status"] == "recorded_unfinished"
+        # Exact legacy JSON omits the new field.
+        assert row["recorded_outcome"] == {
+            "ticker": "1234",
+            "purpose": "new",
+            "status": "unfinished",
+            "unfinished_reason": "決算延期。訂正後の事業キャッシュが不明。",
+            "references": ["保存済みの照合経路"],
+        }
+        assert row["next_action"] is status["next_action"] is None
 
     # A started or broken local draft is not an absent draft.
     path = resume / "1234" / "assessment-draft.yaml"
     path.parent.mkdir()
     path.write_text("{}")
     (row,) = compute_status(resume, db_path=db, now=NOW)["cases"]
-    assert row["status"] == "incomplete"
+    assert row["status"] == ("acquisition_retry_required" if acquisition_failed else "incomplete")
     assert row["assessment_validation_errors"]
     assert row["next_action"]
     assert db.read_bytes() == before
@@ -895,6 +913,74 @@ def test_status_requires_exact_pair_and_no_stale_review_promotion(case):
     )
     with pytest.raises(ResearchWorkspaceConflictError, match="immutable"):
         promote(workspace=workspace, ticker="1234", db_path=db, now=NOW)
+
+
+def test_required_acquisition_preserves_progress_for_other_tickers_and_read_only_status(
+    tmp_path, capsys
+):
+    db, runs, workspace = tmp_path / "app", tmp_path / "runs", tmp_path / "workspace"
+    tickers = ("1234", "5678")
+    selected = seed_generated_selection(runs=runs, now=NOW, tickers=tickers)
+    prepared = prepare_selected_workspace(
+        draft=generated_draft_for(selected),
+        db_path=db,
+        workspace=workspace,
+        runs_path=runs,
+        now=NOW,
+    )
+    record = OperationService(db)
+    record.record_unfinished(
+        prepared.operation_id,
+        ticker="5678",
+        reason="必要な資料の受領を確認できない",
+        references=("synthetic:required-source-503",),
+        now=NOW,
+        acquisition_failed=True,
+    )
+    for number, ticker in enumerate(tickers, 1):
+        document, review = pair_payload(ticker=ticker, review_number=number)
+        root = workspace / ticker
+        root.mkdir()
+        (root / "assessment-draft.yaml").write_text(yaml.safe_dump(document))
+        (root / "assessment-review.yaml").write_text(yaml.safe_dump(review))
+        (root / "assessment-publication.yaml").write_text(
+            yaml.safe_dump({"assessment_id": assessment_id(number), "supersedes_id": None})
+        )
+    before = db.read_bytes()
+    waiting = compute_status(workspace, db_path=db, now=NOW)
+    assert [row["status"] for row in waiting["cases"]] == [
+        "ready_for_promotion",
+        "acquisition_retry_required",
+    ]
+    assert waiting["acquisition_retry_required"] == ["5678"]
+    assert db.read_bytes() == before
+
+    promote(workspace=workspace, ticker="1234", db_path=db, now=NOW)
+    assert main(_promote_command(db, workspace, "5678"), now=NOW) == 4
+    status = yaml.safe_load(capsys.readouterr().out)
+    assert status["status"] == "published_binding_unconfirmed"
+    assert status["assessment_id"] == assessment_id(2)
+    after = compute_status(workspace, db_path=db, now=NOW)
+    assert [row["status"] for row in after["cases"]] == ["published", "published_not_bound"]
+    assert after["acquisition_retry_required"] == ["5678"]
+    assert "record-assessment" in after["next_action"]
+
+    record.complete(
+        prepared.operation_id,
+        result="取得未解決",
+        next="回復後に再調査",
+        completed_at=NOW,
+        acquisition_unresolved=True,
+    )
+    closed = compute_status(workspace, db_path=db, now=NOW)
+    assert closed["operation_status"] == "completed"
+    assert "acquisition_retry_required" not in closed
+    assert [row["status"] for row in closed["cases"]] == [
+        "published",
+        "acquisition_unresolved_closed",
+    ]
+    assert closed["cases"][1]["assessment_id"] == assessment_id(2)
+    assert closed["next_action"] is None
 
 
 @pytest.mark.parametrize("failure", ["saved_pair", "app_io"])

@@ -50,7 +50,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="close an active session once its kind's completion requirements hold",
     )
     complete.add_argument("operation_id")
-    complete.add_argument("--proposal-id", help="exact published proposal for the current outcomes")
+    completion = complete.add_mutually_exclusive_group()
+    completion.add_argument(
+        "--proposal-id", help="exact published proposal for the current outcomes"
+    )
+    completion.add_argument(
+        "--acquisition-unresolved",
+        action="store_true",
+        help="explicitly stop a failed acquisition without issuing an investment proposal",
+    )
     complete.add_argument("--result", required=True, help="summary of the work and its outcome")
     complete.add_argument("--next", required=True, help="next action after this Operation")
     assessment = commands.add_parser(
@@ -65,6 +73,11 @@ def build_parser() -> argparse.ArgumentParser:
     unfinished.add_argument("--ticker", required=True)
     unfinished.add_argument("--reason", required=True)
     unfinished.add_argument("--ref", action="append", required=True)
+    unfinished.add_argument(
+        "--acquisition-failed",
+        action="store_true",
+        help="keep a required source failure pending retry, not a proposal outcome",
+    )
     return parser
 
 
@@ -106,10 +119,11 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     result=args.result,
                     next=args.next,
                     completed_at=current_time,
+                    acquisition_unresolved=args.acquisition_unresolved,
                 )
             elif args.command == "record-assessment":
                 operation = service.record_assessment(
-                    args.operation_id, args.assessment_id, now=current_time
+                    args.operation_id, args.assessment_id, now=current_time, resume_acquisition=True
                 )
             elif args.command == "record-unfinished":
                 operation = service.record_unfinished(
@@ -118,6 +132,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     reason=args.reason,
                     references=tuple(args.ref),
                     now=current_time,
+                    acquisition_failed=args.acquisition_failed,
                 )
             else:  # pragma: no cover
                 raise AssertionError(f"unreachable operation command: {args.command}")
