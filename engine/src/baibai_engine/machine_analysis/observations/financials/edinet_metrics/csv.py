@@ -12,6 +12,7 @@ import io
 import zipfile
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
+from math import isfinite
 from typing import Literal
 
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
@@ -34,8 +35,8 @@ def parse_csv_zip_metric_record(
     period_start: date | None = None,
     period_end: date | None = None,
 ) -> EdinetMetricRecord:
-    rows: Sequence[Mapping[str, str]] = _read_csv_zip_rows(content)
-    if not rows:
+    native_rows = _read_csv_zip_rows(content)
+    if not native_rows:
         return EdinetMetricRecord(
             ticker=ticker,
             source_doc_id=doc_id,
@@ -47,8 +48,8 @@ def parse_csv_zip_metric_record(
         )
 
     quality = _flow_period_quality(doc_type_code, period_start, period_end, submit_datetime)
-    consolidation_dei = _consolidation_dei_status(rows)
-    statement_rows, accounting_failure = _accounting_standard_rows(rows)
+    consolidation_dei = _consolidation_dei_status(native_rows)
+    statement_rows, accounting_standard, accounting_failure = _accounting_standard_rows(native_rows)
     rows, basis = _select_statement_rows(statement_rows, doc_type_code, consolidation_dei)
     if any(_row_element(row) in _IFRS_ELEMENTS for row in rows) and any(
         _row_element(row) not in _IFRS_ELEMENTS for row in rows
@@ -77,17 +78,19 @@ def parse_csv_zip_metric_record(
     depreciation = _depreciation_metric(rows)
     capex = _capex_metric(rows)
     capex_abs = abs(capex) if capex is not None else None
+    interim = doc_type_code in {"160", "170"}
     if doc_type_code in {"120", "130"}:
         details = _cash_flow_details(rows)
-    elif doc_type_code in {"160", "170"}:
+    elif interim:
         details = _capex_details(rows)
     else:
         details = {}
-    financing = (
-        _financing_cash_flow_details(statement_rows, doc_type_code, basis)
-        if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}
-        else {}
-    )
+    financing: dict[str, float | None] = {}
+    if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}:
+        if accounting_standard != "IFRS":
+            financing = _financing_cash_flow_details(statement_rows, doc_type_code, basis)
+        elif interim and consolidation_dei == "true" and basis == "consolidated":
+            financing = _ifrs_interim_financing_cash_flow_details(native_rows, rows)
     ebitda = (
         operating_profit + depreciation
         if operating_profit is not None and depreciation is not None
@@ -280,6 +283,12 @@ _FINANCING_CASH_TAGS = {
         "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
     ),
 }
+_IFRS_INTERIM_FINANCING_CASH_TAGS = {
+    "financing_lease_repayments_cash_effect": "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS",
+    "financing_noncontrolling_dividends_cash_effect": (
+        "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
+    ),
+}
 
 
 def _financing_cash_flow_details(
@@ -297,6 +306,29 @@ def _financing_cash_flow_details(
         for name, tag in _FINANCING_CASH_TAGS.items()
         if basis == "consolidated" or name == "financing_lease_repayments_cash_effect"
     }
+
+
+def _ifrs_interim_financing_cash_flow_details(
+    native_rows: Sequence[Mapping[str, str]], core_rows: Sequence[Mapping[str, str]]
+) -> dict[str, float | None]:
+    # Financing lines cannot establish their own scope, or borrow a
+    # point-in-time amount to stand in for an operating cash flow.
+    core_amounts = (
+        _single_metric(
+            [row for row in core_rows if _row_context(row) == context],
+            _TAGS[metric],
+        )
+        for context, metric in (("InterimDuration", "ocf"), ("InterimInstant", "total_assets"))
+    )
+    if not any(value is not None and isfinite(value) for value in core_amounts):
+        return {}
+    current = [row for row in native_rows if _row_context(row) == "InterimDuration"]
+    amounts = _metric_values(current, tuple(_IFRS_INTERIM_FINANCING_CASH_TAGS.values()))
+    result = {}
+    for name, tag in _IFRS_INTERIM_FINANCING_CASH_TAGS.items():
+        value = amounts.get(tag)
+        result[name] = value if value is not None and isfinite(value) else None
+    return result
 
 
 def _flow_period_quality(
@@ -328,6 +360,7 @@ def _flow_period_quality(
     return TTMQuality.EXACT if period_start == annual_start else TTMQuality.APPROXIMATED
 
 
+_DeclaredAccountingStandard = Literal["IFRS", "Japan GAAP"]
 _ConsolidationDEIStatus = Literal["true", "false", "missing", "conflict", "invalid"]
 _CONSOLIDATION_DEI_ELEMENT = "jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI"
 
@@ -382,7 +415,7 @@ def _select_statement_rows(
 
 def _accounting_standard_rows(
     rows: Sequence[Mapping[str, str]],
-) -> tuple[Sequence[Mapping[str, str]], str | None]:
+) -> tuple[Sequence[Mapping[str, str]], _DeclaredAccountingStandard | None, str | None]:
     """A filing may show IFRS and Japanese GAAP in the very same context.
 
     Select the filing's declared standard before choosing consolidated/individual
@@ -396,18 +429,19 @@ def _accounting_standard_rows(
         and _row_context(row) == "FilingDateInstant"
     ]
     if not facts:
-        return rows, None
+        return rows, None, None
     if any(row.get("ユニットID") != "－" or not row.get("値") for row in facts):
-        return [], "accounting_standard_dei_invalid"
+        return [], None, "accounting_standard_dei_invalid"
     standards = {row["値"] for row in facts}
     if len(standards) != 1:
-        return [], "accounting_standard_dei_conflict"
+        return [], None, "accounting_standard_dei_conflict"
     standard = next(iter(standards))
     if standard == "IFRS":
-        return [row for row in rows if _row_element(row) in _IFRS_ELEMENTS], None
+        return [row for row in rows if _row_element(row) in _IFRS_ELEMENTS], "IFRS", None
     if standard == "Japan GAAP":
-        return [row for row in rows if not _row_element(row).startswith("jpigp_cor:")], None
-    return [], "accounting_standard_dei_unsupported"
+        selected = [row for row in rows if not _row_element(row).startswith("jpigp_cor:")]
+        return selected, "Japan GAAP", None
+    return [], None, "accounting_standard_dei_unsupported"
 
 
 def _metric_values(
