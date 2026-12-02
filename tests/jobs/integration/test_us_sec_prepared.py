@@ -225,7 +225,7 @@ def test_same_original_bundle_can_recover_but_cannot_regress_to_a_partial_replay
     prepared, rotate_split, prior_version, new_recipe
 ):
     store, pin, finance, stamp = prepared
-    recipe = ":recipe:native-fiscal-v6" if new_recipe else ""
+    recipe = ":recipe:native-fiscal-v7" if new_recipe else ""
     complete = _with_finance_reference(finance, "sec:fixed:v2:" + "7" * 64 + recipe)
     partial_reference = complete.reference + ":incomplete:" + "8" * 64
     partial = replace(complete, reference=partial_reference, operands_by_instrument={})
@@ -290,7 +290,7 @@ def test_runs_keep_a_complete_basis_if_prepared_moved_to_a_partial_replay_of_it(
     assert save(intervening, stamp + timedelta(seconds=1)) == "updated"
     base = "sec:fixed:v2:" + ("7" if same_bundle else "9") * 64
     if new_recipe:
-        base += ":recipe:native-fiscal-v6"
+        base += ":recipe:native-fiscal-v7"
     partial = replace(
         complete, reference=base + ":incomplete:" + "0" * 64, operands_by_instrument={}
     )
@@ -341,6 +341,78 @@ def test_runs_keep_a_complete_basis_if_prepared_moved_to_a_partial_replay_of_it(
         == "published"
     )
     assert previous_financial_reference(first) == partial.reference
+
+
+def test_same_bundle_new_recipe_keeps_original_until_a_later_evaluation(prepared, tmp_path):
+    store, pin, finance, stamp = prepared
+    bundle = "sec:fixed:v2:" + "7" * 64
+    old_finance = _with_finance_reference(
+        replace(finance, operands_by_instrument={}), bundle + ":recipe:native-fiscal-v6"
+    )
+    fixed = _with_finance_reference(finance, bundle + ":recipe:native-fiscal-v7")
+    key = us_split_current.SPLIT_CURRENT_KEY
+
+    def save(data, at):
+        return save_prepared_us_financial(
+            store, prepare_us_financial(pin, data, prepared_at=at), before_write=lambda: True
+        )
+
+    assert save(old_finance, stamp) == "updated"
+    old = us_split_current.read_current_us_technical(
+        store, cutoff=stamp, use_prepared_financial=True
+    )
+    assert old is not None
+    prior = tmp_path / "prior.sqlite"
+    assert seed_us_publication(prior, previous=None, ready=old, source_key=key, cutoff=stamp) == (
+        "published"
+    )
+    original = read_publication(path=prior, market="US")
+    assert original is not None
+    original_bytes = sha256(prior.read_bytes()).hexdigest()
+
+    assert save(fixed, stamp) == "conflict"
+    assert read_prepared_us_pair(store, cutoff=stamp)[2] == old_finance
+    retained = tmp_path / "retained.sqlite"
+    assert (
+        seed_us_publication(
+            retained,
+            previous=prior,
+            ready=replace(old, financial=fixed),
+            source_key=key,
+            cutoff=stamp,
+        )
+        == "retained"
+    )
+    assert read_publication(path=retained, market="US") == original
+
+    later = stamp + timedelta(seconds=1)
+    fixed = replace(fixed, sec=replace(fixed.sec, cutoff=later))
+    assert save(fixed, later) == "updated"
+    candidate = us_split_current.read_current_us_technical(
+        store,
+        cutoff=later,
+        use_prepared_financial=True,
+        previous_sha256=old.sha256,
+        previous_financial_reference=old_finance.reference,
+    )
+    assert candidate is not None
+    assert candidate.sha256 == old.sha256
+    updated = tmp_path / "updated.sqlite"
+    assert (
+        seed_us_publication(updated, previous=prior, ready=candidate, source_key=key, cutoff=later)
+        == "published"
+    )
+    latest = read_publication(path=updated, market="US")
+    assert latest is not None
+    assert latest.selection_id != original.selection_id
+    assert latest.generation.generation_id != original.generation.generation_id
+    assert latest.generation.evaluation_time == later
+    assert latest.generation.inputs["financial"].reference == fixed.reference
+    generation = read_generation(latest.generation.generation_id, path=updated, market="US")
+    assert generation is not None
+    (model,) = (m for m in generation.models if m.model_id == "company_financials")
+    assert model.payload["operands"]["common_stock"] is True
+    assert sha256(prior.read_bytes()).hexdigest() == original_bytes
 
 
 def test_corrupt_multiple_or_oversize_frames_are_unavailable_but_r2_stop_escapes(

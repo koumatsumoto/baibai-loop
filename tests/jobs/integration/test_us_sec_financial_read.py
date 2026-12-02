@@ -303,13 +303,14 @@ def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, or
         )
 
 
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v6"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_caller_selector(
-    target, originals, monkeypatch
+    target, originals, monkeypatch, previous_recipe
 ):
     store, period, cover, cutoff = originals
     with monkeypatch.context() as old_recipe:
-        # Native fixed originals use the same underlying digest as the former V5 replay.
-        old_recipe.setattr(reader, "_NATIVE_REPLAY_SUFFIX", "")
+        # The current native proof still uses the original bundle wire profile.
+        old_recipe.setattr(reader, "_NATIVE_REPLAY_SUFFIX", previous_recipe)
         previous = read_fixed_us_sec_financial(
             store, target, cutoff=cutoff, previous_reference=None
         )
@@ -318,7 +319,15 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
         store, target, cutoff=cutoff, previous_reference=previous.reference
     )
     assert result is not None
-    assert result.reference == previous.reference + ":recipe:native-fiscal-v6"
+    bundle = previous.reference.partition(":recipe:")[0]
+    assert previous.reference == bundle + previous_recipe
+    assert result.reference == bundle + ":recipe:native-fiscal-v7"
+    later = read_fixed_us_sec_financial(
+        store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
+    )
+    assert later is not None
+    assert later.reference == result.reference
+    assert later.sec.cutoff > result.sec.cutoff
     issuer = result.sec.by_issuer[sec._CIK]
     assert issuer.periodic_period_end == period.report_end
     assert issuer.periodic_accession == period.filing.accession
