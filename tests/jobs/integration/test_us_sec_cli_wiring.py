@@ -213,6 +213,7 @@ def _companyfacts():
     ("injected", "expected_status", "expected_code"),
     [
         (None, "updated", 0),
+        ("busy_filings", "updated", 0),
         ("optional_read_error", "unavailable:OSError", 0),
         ("explicit_stop", "unavailable:R2OperationStopped", 1),
         ("deadline", "budget_exhausted", 0),
@@ -228,6 +229,16 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
     clock = [_MON_ORIGIN]
     archive = []
+    if injected == "busy_filings":
+        advance = USSecDailySource.advance_periodic_filings
+
+        def slow_filings(self, target, *, deadline, max_filings):
+            result = advance(self, target, deadline=deadline, max_filings=max_filings)
+            # A bounded backlog finishes and checkpoints just inside its deadline.
+            clock[0] = deadline - timedelta(seconds=1)
+            return result
+
+        monkeypatch.setattr(USSecDailySource, "advance_periodic_filings", slow_filings)
 
     def seed(store):
         listing = read_current_listing_master(store)["US"]
@@ -253,6 +264,9 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
 
         def read(key, **kwargs):
             if key == CURRENT_PREPARED_US_FINANCIAL_KEY:
+                if injected == "busy_filings":
+                    # A real packet still needs time for its checked read + conditional write.
+                    clock[0] += timedelta(seconds=2)
                 if injected == "optional_read_error":
                     raise OSError("opaque transient failure")
                 if injected == "explicit_stop":
@@ -286,7 +300,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     assert report["split_technical"] == "updated"
     assert report["sec_filings"] == {"status": "checked", "attempted": 1, "ready": 1}
     assert report["sec_prepared"] == expected_status
-    if injected is not None:
+    if expected_status != "updated":
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         if injected == "optional_read_error":
             # Reuse the prior preclose roster without another bar request or saved-input write.
@@ -315,14 +329,18 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
         CURRENT_PREPARED_US_FINANCIAL_KEY
     )
     ready = read_current_us_technical(
-        store, cutoff=_MON_ORIGIN + timedelta(seconds=1), use_prepared_financial=True
+        store, cutoff=clock[0] + timedelta(seconds=1), use_prepared_financial=True
     )
     assert ready is not None
     assert ready.technical.listing_session == _WED
     assert ready.technical.price_session == _FRI
     assert ready.financial is not None
     assert ready.financial.sec.price_session == _FRI
-    assert ready.financial.sec.cutoff == _MON_ORIGIN
+    if injected == "busy_filings":
+        assert _MON_ORIGIN < ready.financial.sec.cutoff < clock[0]
+        assert clock[0] <= _MON_ORIGIN + timedelta(minutes=15)
+    else:
+        assert ready.financial.sec.cutoff == _MON_ORIGIN
     assert ready.financial.sec.by_issuer[_CIK].periodic_period_end == date(2026, 9, 30)
     (fund,) = ready.financial.operands_by_instrument.values()
     assert fund.equity.amount_usd == 80

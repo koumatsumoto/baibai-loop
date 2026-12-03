@@ -881,7 +881,7 @@ def run_us_market_daily(
             if today_session is not None
             else timedelta()
         )
-        filing_deadline = deadline - reserve
+        financial_deadline = deadline - reserve
         filing_target = _sec_filing_target(price_listing, raw, previous_session=previous_session)
         if sec_source is not None:
             recovered = None
@@ -897,7 +897,7 @@ def run_us_market_daily(
                     pinned = _read_sec_split_pin(
                         store,
                         raw,
-                        deadline=filing_deadline,
+                        deadline=financial_deadline,
                         clock=clock,
                         previous_session=previous_session,
                     )
@@ -908,14 +908,21 @@ def run_us_market_daily(
                     complete = False
                 except Exception as error:
                     report["sec_retry_recovery"] = "unavailable:" + type(error).__name__
+            can_prepare = raw is not None and (
+                recovered is not None or split in {"updated", "unchanged", "covered"}
+            )
             if stopped:
                 report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
             elif isinstance(filing_target, str):
                 report["sec_filings"] = {"status": filing_target}
             else:
                 try:
+                    acquire_by = financial_deadline
+                    if can_prepare:
+                        # A filing backlog must leave the sealed-original replay time to finish.
+                        acquire_by -= max(timedelta(), financial_deadline - clock()) / 2
                     report["sec_filings"] = _advance_sec_filings(
-                        sec_source, target=filing_target, deadline=filing_deadline, clock=clock
+                        sec_source, target=filing_target, deadline=acquire_by, clock=clock
                     )
                 except R2OperationStopped:
                     report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
@@ -928,9 +935,7 @@ def run_us_market_daily(
                 report["sec_prepared"] = "unavailable:R2OperationStopped"
             elif isinstance(filing_target, str):
                 report["sec_prepared"] = filing_target
-            elif raw is None or (
-                recovered is None and split not in {"updated", "unchanged", "covered"}
-            ):
+            elif not can_prepare or raw is None:
                 report["sec_prepared"] = "split_unavailable"
             else:
                 try:
@@ -939,7 +944,7 @@ def run_us_market_daily(
                         sec_source,
                         target=filing_target,
                         raw=raw,
-                        deadline=filing_deadline,
+                        deadline=financial_deadline,
                         clock=clock,
                         recovered=recovered,
                     )
