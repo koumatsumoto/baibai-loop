@@ -32,32 +32,17 @@ def _steps(workflow: dict[str, object], job: str) -> list[dict[str, object]]:
     return steps
 
 
-@pytest.mark.parametrize(
-    "workflow_name",
-    ["cloud-daily-batch-current.yml"],
-)
-def test_cloud_writers_share_one_non_cancelling_fifo_queue(workflow_name: str) -> None:
-    workflow = _workflow(workflow_name)
-    assert workflow["concurrency"] == {
-        "group": (
-            "${{ (inputs.us_only || inputs.us_current_roster_backfill != '')"
-            " && 'us-market-recovery' || 'common-source-integration' }}"
-        ),
-        "queue": "max",
-        "cancel-in-progress": "false",
-    }
-    assert workflow["jobs"]["us-market"]["concurrency"] == {
-        "group": "us-market-input-writer",
-        "queue": "max",
-        "cancel-in-progress": "false",
-    }
-    concurrency = workflow["jobs"]["daily"]["concurrency"]
-
-    assert concurrency == {
-        "group": "cloud-publish",
-        "queue": "max",
-        "cancel-in-progress": "false",
-    }
+def test_independent_writers_keep_their_non_cancelling_fifo_queues() -> None:
+    daily = _workflow("cloud-daily-batch-current.yml")
+    us = _workflow("cloud-us-market-inputs.yml")
+    materialize = _workflow("cloud-materialize.yml")
+    assert "concurrency" not in us  # Standalone recovery does not enter the JP integration queue.
+    fifo = {"queue": "max", "cancel-in-progress": "false"}
+    assert daily["concurrency"] == {"group": "common-source-integration", **fifo}
+    for job in (daily["jobs"]["us-market"], us["jobs"]["acquire"]):
+        assert job["concurrency"] == {"group": "us-market-input-writer", **fifo}
+    assert daily["jobs"]["daily"]["concurrency"] == {"group": "cloud-publish", **fifo}
+    assert materialize["concurrency"] == daily["jobs"]["daily"]["concurrency"]
 
 
 @pytest.mark.parametrize(
