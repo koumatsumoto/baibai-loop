@@ -283,6 +283,7 @@ it('does not copy the IEX price into the official-close slot for a deferred deci
   expect(html).toContain('判断保留')
   expect(html).toMatch(/比較の基準価格<\/dt><dd[^>]*>未確認<\/dd>/)
   expect(html).toContain('USD 90.900〜125.03')
+  expect(html).toMatch(/<h5[^>]*>調査時点の未確認事項<\/h5>/)
   expect(html).toContain('取引所終値を確認できていない。')
   expect(html).not.toContain('見送り')
   expect(html).not.toContain('USD 100.50')
