@@ -18,7 +18,13 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     write_sec_intake_current,
     write_sec_original,
 )
-from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, R2Error
+from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
+from baibai_engine.storage.objects.r2 import (
+    LakeCASConflict,
+    LakePublishError,
+    R2Error,
+    R2OperationStopped,
+)
 
 DAY = date(2026, 11, 27)
 PREVIOUS_DAY = date(2026, 11, 25)
@@ -165,6 +171,86 @@ def test_lost_raw_put_ack_does_not_require_uploading_the_same_bytes_again():
     write_sec_original(store, ref, body)
     assert len(store.put_keys) == 1
     assert read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size) == body
+
+
+@pytest.mark.parametrize(
+    ("status", "retained", "reads", "recovered"),
+    [
+        (500, b"original", 1, True),
+        (502, b"original", 1, True),
+        (503, None, 1, False),
+        (502, b"modified", 1, False),  # Same size, even with the claimed original digest.
+        (504, b"original!", 1, False),
+        (401, b"original", 0, False),
+        (403, b"original", 0, False),
+        (429, b"original", 0, False),
+        (501, b"original", 0, False),
+        (None, b"original", 0, False),
+    ],
+)
+def test_failed_original_create_reconciles_only_verified_bytes_without_a_second_put(
+    status, retained, reads, recovered
+):
+    body = b"original"
+    ref = _receipt(SUBMISSIONS, body)
+    put_error = R2Error("failed conditional PUT", http_status=status)
+
+    class _FailedPut(_Store):
+        def put_file(self, key, path, **kwargs):
+            self.put_keys.append(key)
+            assert kwargs["if_none_match"] is True
+            assert kwargs["if_match"] is None
+            if retained is not None:
+                self.store_object(key, retained, sha256=ref.body_sha256)
+            raise put_error
+
+        def get_verified_object(self, key, *, sha256, max_bytes):
+            assert (sha256, max_bytes) == (ref.body_sha256, len(body))
+            return super().get_verified_object(key, sha256=sha256, max_bytes=max_bytes)
+
+    store = _FailedPut()
+    if recovered:
+        write_sec_original(store, ref, body)
+    else:
+        with pytest.raises(R2Error) as raised:
+            write_sec_original(store, ref, body)
+        assert raised.value is put_error
+    key = sec_edgar_native.SEC_ORIGINAL_OBJECT_PREFIX + ref.body_sha256
+    assert store.put_keys == [key]
+    assert store.get_keys == [key] * reads
+
+
+@pytest.mark.parametrize(
+    ("read_error", "stop"),
+    [
+        (KeyError("ETag"), False),
+        (R2Error("read denied", http_status=403), False),
+        (AcquisitionDeadlineExceeded("expired"), True),
+        (R2OperationStopped("stopped"), True),
+    ],
+)
+def test_inconclusive_original_read_preserves_put_failure_but_respects_operation_stops(
+    read_error, stop
+):
+    put_error = R2Error("failed conditional PUT", http_status=502)
+
+    class _FailedRead(_Store):
+        def put_file(self, key, path, **kwargs):
+            self.put_keys.append(key)
+            raise put_error
+
+        def get_verified_object(self, key, *, sha256, max_bytes):
+            self.get_keys.append(key)
+            raise read_error
+
+    store = _FailedRead()
+    expected = read_error if stop else put_error
+    body = b"original"
+    with pytest.raises(type(expected)) as raised:
+        write_sec_original(store, _receipt(SUBMISSIONS, body), body)
+    assert raised.value is expected
+    assert len(store.put_keys) == 1
+    assert store.get_keys == store.put_keys
 
 
 def test_cas_prevents_stale_writers_and_exact_replay_is_a_noop():
