@@ -14,14 +14,17 @@ from tests.helpers.r2_store import MemoryR2Store
 from tests.jobs.integration.test_model_integration import integration as integration
 from tests.jobs.publication import test_calendar_native_objects as calendar
 
+from baibai_engine.data_collection.providers.jquants import financial_native
 from baibai_engine.data_collection.providers.jquants.price_native import PriceL1
-from baibai_engine.machine_analysis.generation import inputs
+from baibai_engine.machine_analysis.generation import financial_inputs, inputs
 from baibai_engine.machine_analysis.generation.contracts import ModelGenerationStream
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
     DEFAULT_TTM_RULES,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
+from baibai_engine.storage.objects.r2 import R2Error
 from baibai_engine.storage.snapshots import writer
+from baibai_jobs.integration import financial_native as financial_job
 from baibai_jobs.integration import models
 from baibai_jobs.integration.price_native import model_input as price_model_input
 from baibai_jobs.publication import snapshot_publication as publication
@@ -334,6 +337,67 @@ def test_native_financial_failure_keeps_start_only(integration, monkeypatch, pro
     assert_started(progress, "native_financial")
     assert "phase=economic_input" not in progress.flushed
     assert CANARY not in progress.getvalue()
+
+
+@pytest.mark.parametrize("phase", ["source_head", "source_packs", "retained_descriptor"])
+def test_financial_r2_failure_reports_which_existing_read_failed(
+    integration, monkeypatch, progress, capsys, phase
+):
+    arguments, events = integration
+    store = arguments["store"]
+    start_puts = len(store.put_keys)
+    error = R2Error(CANARY, http_status=500)
+    observed = []
+
+    def record(read):
+        def get(key):
+            if key == financial_native.HEAD_KEY:
+                owner = "source_head"
+            elif key.startswith(financial_native.PREFIX + "packs/"):
+                owner = "source_packs"
+            elif key.startswith(financial_inputs.INPUT_PREFIX):
+                owner = "retained_descriptor"
+            else:
+                return read(key)
+            observed.append((owner, key))
+            if owner == phase:
+                raise error
+            return read(key)
+
+        return get
+
+    monkeypatch.setattr(store, "get_bytes", record(store.get_bytes))
+    monkeypatch.setattr(store, "get_bytes_with_metadata", record(store.get_bytes_with_metadata))
+    with pytest.raises(R2Error) as caught:
+        models.integrate_models(**arguments)
+    assert caught.value is error
+    phases = ["source_head", "source_packs", "retained_descriptor"]
+    assert [owner for owner, _ in observed] == phases[: phases.index(phase) + 1]
+    # Descriptor retention may have finished its immutable PUT already. A
+    # failed readback must not try another PUT or publish the Machine.
+    expected_puts = [observed[-1][1]] if phase == "retained_descriptor" else []
+    assert store.put_keys[start_puts:] == expected_puts
+    assert "prepare" not in events
+    assert "publish" not in events
+    assert "phase=economic_input" not in progress.flushed
+    assert_started(progress, "native_financial")
+    assert capsys.readouterr().err == f"native financial: phase={phase} state=r2_error\n"
+
+
+def test_financial_r2_error_survives_a_failed_log_flush(monkeypatch):
+    class BrokenLog(io.StringIO):
+        def flush(self):
+            raise OSError("broken log")
+
+    monkeypatch.setattr(financial_job, "sys", SimpleNamespace(stderr=BrokenLog()))
+    error = R2Error(CANARY, http_status=500)
+    with (
+        pytest.raises(R2Error) as caught,
+        financial_job.report_financial_r2_failure("source_packs"),
+    ):
+        raise error
+
+    assert caught.value is error
 
 
 @pytest.mark.parametrize("failure", [None, "edinet_comparisons", "pdf_financials", "price_series"])
