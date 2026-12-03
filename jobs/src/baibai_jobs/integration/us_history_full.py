@@ -564,6 +564,8 @@ def run_history_full(
             report["checkpoint_error_type"] = type(error).__name__
             if (stage := trace.stage_for(error)) is not None:
                 report["checkpoint_storage_stage"] = stage
+            if isinstance(error, (R2Error, R2OperationStopped)) and error.http_status is not None:
+                report["checkpoint_http_status"] = error.http_status
 
     verified = sum(shard.expected for shard in seals)
     priced = sum(shard.priced for shard in seals)

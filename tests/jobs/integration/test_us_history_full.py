@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 from base64 import b64decode
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from urllib.parse import parse_qs
@@ -10,7 +11,9 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
+from botocore.stub import Stubber
 from httpx2 import ByteStream, MockTransport, Response
+from tests.engine.storage.test_r2_verified_read import make_store
 from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.jobs.integration.test_alpaca_research_scope import _asset
 
@@ -632,8 +635,50 @@ def test_checkpoint_readback_failure_does_not_replace_the_provider_failure():
     )
     assert report["checkpoint_error_type"] == "R2Error"
     assert report["checkpoint_storage_stage"] == "checkpoint_readback"
+    assert report["checkpoint_http_status"] == 500
     assert "storage_stage" not in report
     assert report["shards_verified"] == 1
+    assert store.put_keys.count(_CHECKPOINT) == 1
+    assert _MANIFEST not in store.values
+
+
+@pytest.mark.parametrize(
+    ("checkpoint_status", "error_type"),
+    [(401, "R2Error"), (403, "R2OperationStopped"), (429, "R2OperationStopped"), (500, "R2Error")],
+)
+def test_budget_stop_keeps_checkpoint_http_status_separate(
+    monkeypatch, checkpoint_status, error_type
+):
+    adapter = make_store(R2_STOP_ON_REJECTION="1")
+
+    class CheckpointReadback(_CreateOnly):
+        def get_checked_object(self, key, *, max_bytes):
+            if key == _CHECKPOINT and key in self.values:
+                return adapter.get_checked_object(key, max_bytes=max_bytes, single_attempt=True)
+            return super().get_checked_object(key, max_bytes=max_bytes)
+
+    store = CheckpointReadback()
+    monkeypatch.setattr(job, "_RUN_BUDGET_SECONDS", 23.5)
+    with closing(adapter), Stubber(adapter._client(single_attempt=True)) as stub:
+        stub.add_client_error(
+            "get_object",
+            service_error_code=str(checkpoint_status),
+            service_message="private storage response",
+            http_status_code=checkpoint_status,
+            expected_params={"Bucket": adapter.bucket, "Key": _CHECKPOINT},
+        )
+        code, report, requests = _run(store, bars=(_priced(),))
+        stub.assert_no_pending_responses()
+
+    assert (code, report["status"]) == (1, "budget_exhausted")
+    assert report["checkpoint_error_type"] == error_type
+    assert report["checkpoint_storage_stage"] == "checkpoint_readback"
+    assert report["checkpoint_http_status"] == checkpoint_status
+    assert "http_status" not in report
+    assert "private storage response" not in json.dumps(report)
+    assert report["shards_verified"] == 1
+    assert len(requests) == 14
+    assert store.put_keys[-2:] == [_FIRST, _CHECKPOINT]
     assert store.put_keys.count(_CHECKPOINT) == 1
     assert _MANIFEST not in store.values
 

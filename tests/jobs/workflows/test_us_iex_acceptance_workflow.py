@@ -250,12 +250,14 @@ def test_public_archive_report_preserves_safe_progress_not_private_proof(
                 status="budget_exhausted",
                 checkpoint_error_type="R2Error",
                 checkpoint_storage_stage="checkpoint_create",
+                checkpoint_http_status=403,
             )
         else:
             public.update(status="capture_incomplete", reason="http_status", http_status=429)
     private = {
         **public,
         "checkpoint_storage_stage": public.get("checkpoint_storage_stage", "shard_readback"),
+        "checkpoint_http_status": public.get("checkpoint_http_status", "synthetic private status"),
         "storage_stage": "synthetic private storage stage",
         "sha256": "synthetic-private-archive-digest",
         "roster_sha256": "synthetic-private-roster-digest",

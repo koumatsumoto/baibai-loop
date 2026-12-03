@@ -135,9 +135,10 @@ def _safe_summary(result: object) -> dict[str, _PublicValue] | None:
         flag = result.get(key)
         if type(flag) is bool:
             public[key] = flag
-    http_status = result.get("http_status")
-    if type(http_status) is int and 100 <= http_status <= 599:
-        public["http_status"] = http_status
+    for key in ("http_status", "checkpoint_http_status"):
+        http_status = result.get(key)
+        if type(http_status) is int and 100 <= http_status <= 599:
+            public[key] = http_status
     coverage = result.get("coverage")
     if isinstance(coverage, dict):
         counts = []
