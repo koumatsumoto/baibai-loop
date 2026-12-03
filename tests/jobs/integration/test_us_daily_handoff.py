@@ -27,6 +27,7 @@ from tools.experiments.us_research_report import main as research_cli
 
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
 from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
+from baibai_engine.investment_judgment.us_research_admission import require_us_research_listing
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
 )
@@ -103,8 +104,7 @@ def invoke(tmp_path, monkeypatch, capsys):
                 command,
                 "--source",
                 "alpaca-us-daily",
-                "--asof",
-                expected.isoformat(),
+                *(["--asof", expected.isoformat()] if expected is not None else []),
                 "--current-listing-master",
                 str(pinned),
                 "--directory",
@@ -613,6 +613,82 @@ def test_raw_daily_uses_the_calendar_to_select_the_listing_session(
     assert calendar.is_open(_FRI + timedelta(days=1)) is False
     assert calendar.session(_FRI).shortened is True
     assert (directory / "batch-001" / "capture.json").is_file()
+
+
+@pytest.mark.parametrize("age", [0, 2, 3], ids=["D", "P-before-holiday", "older-than-P"])
+def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(invoke, caplog, age):
+    # Open Monday before its close; Friday closed early and Thursday was a holiday.
+    key = ("ARCX", "SYNTH")
+    observed = datetime(2026, 11, 27, 14, tzinfo=UTC) - timedelta(days=age)
+    current = observe_alpaca_us(((key, 1),), at=observed)
+    wed = {"date": "2026-11-25", "open": "09:30", "close": "16:00"}
+
+    def receive(request):
+        if urlsplit(str(request.url)).path == "/v2/calendar":
+            return _whole(request, [wed, *_CALENDAR_ROWS])
+        query = parse_qs(urlsplit(str(request.url)).query)
+        assert query["symbols"] == [key[1]]
+        assert query["start"] == query["end"] == [_FRI.isoformat()]
+        return _whole(request, _payload((key[1],)))
+
+    code, _, calls, directory, pinned = invoke(receive, current=current)
+    assert code == 0
+    assert len(calls) == 2
+    result = json.loads((directory / "result.json").read_bytes())
+    assert (result["asof"], result["listing_session"]) == (str(_FRI), str(observed.date()))
+    assert str(observed.date()) in caplog.text
+    assert str(_FRI) in caplog.text
+    calendar = _calendar_proof(directory / "calendar.json")
+    close = calendar.session(_FRI).close_at
+    fixed, digest = _daily_close_proof(
+        SimpleNamespace(expected_session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF),
+        directory / result["batches"][0]["proof"],
+    )
+    assert digest == sha256(pinned.read_bytes()).hexdigest()
+    assert sip_daily_close_fields(
+        fixed, ticker=key[1], session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF
+    )["session_et"] == str(_FRI)
+    listing = read_local_listing_master(pinned, expected_sha256=digest)["US"]
+    basis = require_us_research_listing(
+        listing,
+        calendar,
+        key=key,
+        cutoff=_CUTOFF,
+        checked_at=_CUTOFF,
+        price_session=_FRI,
+        session_close_at=close,
+        allow_previous_roster=True,
+    )
+    assert basis.instrument_id == current.slice.rows[0].instrument_id
+    assert basis.listing_session_et == observed.date()
+    assert basis.admitted_session == _MON
+
+
+@pytest.mark.parametrize(
+    ("expected", "received", "with_prior"),
+    [
+        (None, "2026-11-25T15:00Z", True),  # Unpinned implicit acquisition keeps its old scope.
+        (_MON, "2026-11-25T15:00Z", True),  # The requested session has not closed.
+        (_FRI, "2026-11-25T15:00Z", False),  # No verified P; never guess the date.
+        (_FRI, "2026-11-27T18:01Z", True),  # First identity observed after the short close.
+        (_FRI, "2026-11-30T14:19Z", True),  # Same ticker newly listed today.
+    ],
+)
+def test_raw_handoff_never_invents_a_closed_session_or_listing(
+    invoke, expected, received, with_prior
+):
+    current = observe_alpaca_us(((("ARCX", "SYNTH"), 1),), at=datetime.fromisoformat(received))
+
+    def only_calendar(request):
+        assert urlsplit(str(request.url)).path == "/v2/calendar"
+        wed = {"date": "2026-11-25", "open": "09:30", "close": "16:00"}
+        return _whole(request, ([wed] if with_prior else []) + list(_CALENDAR_ROWS))
+
+    code, output, calls, directory, _ = invoke(only_calendar, current=current, expected=expected)
+    assert code == 1
+    assert len(calls) == 1
+    assert not directory.exists()
+    assert json.loads(output.out)["status"] == "session_or_scope_unavailable"
 
 
 def test_explicit_nonlatest_date_fails_before_sip_call_and_no_packet(invoke):
