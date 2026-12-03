@@ -57,7 +57,7 @@ def test_private_cli_uses_full_assets_original_and_same_sip_daily_transport(
         assert query["feed"] == ["sip"]
         assert query["asof"] == ["-"]
         assert query["adjustment"] == ["raw"]
-        assert query["end"] == [_FRI.isoformat()]
+        assert query["end"] == [_CLOSE.isoformat().replace("+00:00", "Z")]
         return _whole(request, _payload(["AAPL", "ETF"]))
 
     def transport(*, trust_env, retries):
@@ -67,7 +67,7 @@ def test_private_cli_uses_full_assets_original_and_same_sip_daily_transport(
     for owner in (us_assets_handoff, us_daily_handoff):
         monkeypatch.setattr(owner, "HTTPTransport", transport)
     monkeypatch.setattr(us_assets_handoff, "_now", lambda: _RECEIVED)
-    monkeypatch.setattr(us_daily_handoff, "_now", lambda: _CLOSE + timedelta(minutes=1))
+    monkeypatch.setattr(us_daily_handoff, "_now", lambda: _CLOSE + timedelta(minutes=16))
     assert (
         source_handoff.main(
             [
