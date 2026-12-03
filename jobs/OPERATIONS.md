@@ -246,7 +246,7 @@ Machineの正本は `lake/pointers/market/current.json` が指す一件のLake r
 
 `jobs/scripts/r2_transfer.sh pull-machine` は同じポインタから両DBを検証し、Marketをhydrateしてから作業copyに反映する。既存のDBを置き換えるため他のローカル作業を閉じてから使う。`--daily-preflight` はleaseと現行契約を確認して取得までを行う。経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。銘柄マスターは別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
 
-取得結果の `generation_id` と `selection_id` は日本株のもの。日本株の `selection-context` ではそれぞれ `--generation-id` と `--screening-selection-id` に渡す。[米国株の探索](../docs/reference/us-research-mvp.md)では、取得したRunsを `--runs-path` で指定し、`selection-context --market US --scope discover_new` を `--research-asof` と時差付きの `--known-at` で絞って、出力の米国株 `generation_id` と `screening_selection_id` を使う。特定のreleaseを再現するときは、そのreleaseに対応する固定のMarket/Runsの組を使い、対象市場の両IDを `--generation-id` と `--screening-selection-id` に明示する。IDを省略すると、基準日・情報締切の範囲内でも別の発行分を読む場合がある。
+取得結果の `generation_id` と `selection_id` は日本株のもの。日本株の `selection-context` ではそれぞれ `--generation-id` と `--screening-selection-id` に渡す。[米国株の探索](../docs/reference/us-research-mvp.md)では、`selection-context --market US --scope discover_new --request '保存済みの候補を確認'` に、同じRunsの `--runs-path`、NY基準日の `--research-asof`、時差付きの `--known-at` を渡す。出力の米国株 `generation_id` と `screening_selection_id` を使う。特定のreleaseを再現するときは、そのreleaseに対応する固定のMarket/Runsの組を使い、対象市場の両IDを `--generation-id` と `--screening-selection-id` に明示する。IDを省略すると、基準日・情報締切の範囲内でも別の発行分を読む場合がある。
 
 `push-indicators` と `upload-portfolio-views` には `PUBLICATION_LEASE_HANDLE` が必要。App更新とsource固有CASのnative L1はこのleaseの対象外。途中でownerが失効・交代したら次writeを止める。leaseのverifyは延長ではない。
 
