@@ -76,6 +76,8 @@ uv run --offline python -m tools.experiments.us_research_report save \
   --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
 ```
 
+NYの日付が変わって取得時の暦が確認時刻をカバーしない場合、`draft-digest` / `save` に `--checked-calendar-proof "$CHECKED_CALENDAR_PROOF"` を追加できる。確認時点までに正規取得した別の暦で、最新の完了立会と引け時刻が変わっていないことだけを確認する。元の `--calendar-proof`、価格原本、原稿締切は置き換えない。提案の作成・保存入口は従来どおり、その時点の暦を `--calendar-proof` に渡す。
+
 固定受領したAlpaca Paperの暦を使う場合は、上場市場を問わず `calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。XNAS・XNYSで別に確認した上場取引所の暦を引用する場合も、`--calendar-proof` は省略しない。
 
 XASE・ARCX・BATS・TXSEで価格を使う場合は、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。価格が未確認でも、現行マスターと受領済みの暦で同じ銘柄・立会を確認して、価格・IEX・現金比較を入れず途中の分析を私有保存できる。

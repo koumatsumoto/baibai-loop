@@ -424,6 +424,7 @@ def admit_new_us_report(
     *,
     checked_at: datetime,
     runs_path: Path | None = None,
+    checked_calendar: AlpacaCalendarReading | None = None,
 ) -> ReportDraft:
     """Bind even a price-incomplete draft to the current listing and known session."""
     if checked_at.utcoffset() is None or draft.prepared_at > checked_at:
@@ -437,6 +438,7 @@ def admit_new_us_report(
         price_session=draft.expected_session_et,
         session_close_at=draft.session_close_at,
         allow_previous_roster=draft.screening_basis is not None,
+        checked_calendar=checked_calendar,
     )
     if draft.listing_basis is not None and draft.listing_basis != basis:
         raise ValueError("US Research draft identifies a different listing instance")
