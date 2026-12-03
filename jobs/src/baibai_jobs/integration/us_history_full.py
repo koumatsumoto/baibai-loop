@@ -65,6 +65,7 @@ from baibai_jobs.integration.us_history_scope import (
     read_or_freeze_us_history_roster,
 )
 from baibai_jobs.integration.us_history_store import (
+    HistoryStorageTrace,
     SavedUSHistoryShard,
     history_shard_key,
     read_history_shard,
@@ -153,21 +154,36 @@ def _plan_digest(plan: USHistoryPlan, *, roster_sha256: str, calendar_sha256: st
     return sha256(payload).hexdigest()
 
 
-def _save_proof(store: ObjectStore, key: str, payload: bytes) -> Literal["saved", "already_saved"]:
+def _save_proof(
+    store: ObjectStore,
+    key: str,
+    payload: bytes,
+    trace: HistoryStorageTrace,
+    kind: Literal["checkpoint", "manifest"],
+) -> Literal["saved", "already_saved"]:
     result: Literal["saved", "already_saved"] = "saved"
     try:
-        put_private(store, key, payload, previous_etag=None, single_attempt=True)
+        trace.call(
+            f"{kind}_create",
+            put_private,
+            store,
+            key,
+            payload,
+            previous_etag=None,
+            single_attempt=True,
+        )
     except LakeCASConflict:
         result = "already_saved"
     except LakePublishError as error:
         if isinstance(error, R2Error) and error.http_status in {401, 403, 429}:
             raise
         # A lost response is not authorization to re-PUT or overwrite this proof.
-        checked = read_write_once_private(store, key)
+        checked = trace.call(f"{kind}_reconcile", read_write_once_private, store, key)
         if checked is None or checked.payload != payload:
             raise
         return result
-    checked = read_write_once_private(store, key)
+    stage = "reconcile" if result == "already_saved" else "readback"
+    checked = trace.call(f"{kind}_{stage}", read_write_once_private, store, key)
     if checked is None or checked.payload != payload:
         raise LakePublishError("historical SIP proof differs from readback")
     return result
@@ -178,13 +194,18 @@ def _checkpoint_key(prefix: str, first: int) -> str:
 
 
 def _save_checkpoint(
-    store: ObjectStore, prefix: str, digest: str, first: int, seals: list[_ShardSeal]
+    store: ObjectStore,
+    prefix: str,
+    digest: str,
+    first: int,
+    seals: list[_ShardSeal],
+    trace: HistoryStorageTrace,
 ) -> None:
     proof = _Checkpoint(
         format=_CHECKPOINT_FORMAT, plan_sha256=digest, first=first, shards=tuple(seals[first:])
     )
     payload = canonical_json(proof.model_dump(mode="json")).encode()
-    _save_proof(store, _checkpoint_key(prefix, first), payload)
+    _save_proof(store, _checkpoint_key(prefix, first), payload, trace, "checkpoint")
 
 
 def _verify_sealed_head(
@@ -345,11 +366,14 @@ def run_history_full(
     checkpoint_first: int | None = None
     can_checkpoint = False
     digest = ""
+    trace = HistoryStorageTrace()
     try:
         check_budget()
-        saved = read_write_once_private(store, manifest_key)
+        saved = trace.call("manifest_probe", read_write_once_private, store, manifest_key)
         if saved is None:
-            first_checkpoint = read_write_once_private(store, _checkpoint_key(prefix, 0))
+            first_checkpoint = trace.call(
+                "checkpoint_probe", read_write_once_private, store, _checkpoint_key(prefix, 0)
+            )
         check_budget()
         roster = read_or_freeze_us_history_roster(store, fetch_roster)
         check_shard_ceiling(roster)
@@ -410,7 +434,9 @@ def run_history_full(
                 check_budget()
                 index = len(seals)
                 key = history_shard_key(year, index, through=through)
-                _verify_sealed_head(store, key, part, plan.batches[index])
+                trace.call(
+                    "shard_verify_head", _verify_sealed_head, store, key, part, plan.batches[index]
+                )
                 seals.append(part)
                 verified_by_head += 1
 
@@ -423,7 +449,12 @@ def run_history_full(
                 record = (
                     first_checkpoint
                     if first == 0
-                    else read_write_once_private(store, _checkpoint_key(prefix, first))
+                    else trace.call(
+                        "checkpoint_probe",
+                        read_write_once_private,
+                        store,
+                        _checkpoint_key(prefix, first),
+                    )
                 )
                 if record is None:
                     break
@@ -442,8 +473,15 @@ def run_history_full(
             check_budget()
             key = history_shard_key(year, index, through=through)
             end_close = closes[batch.query.end] if through is not None else None
-            found = read_history_shard(
-                store, key, batch=batch, plan_sha256=digest, through=through, end_close_at=end_close
+            found = trace.call(
+                "shard_probe",
+                read_history_shard,
+                store,
+                key,
+                batch=batch,
+                plan_sha256=digest,
+                through=through,
+                end_close_at=end_close,
             )
             if found is None:
                 capture = capture_daily_bars(
@@ -466,13 +504,14 @@ def run_history_full(
                     batch=batch,
                     plan_sha256=digest,
                     capture=capture,
+                    trace=trace,
                     through=through,
                     end_close_at=end_close,
                 )
                 new_shards += disposition == "saved"
             seals.append(_ShardSeal.from_shard(found))
             if checkpoint_first is not None and len(seals) - checkpoint_first == _CHECKPOINT_SHARDS:
-                _save_checkpoint(store, prefix, digest, checkpoint_first, seals)
+                _save_checkpoint(store, prefix, digest, checkpoint_first, seals, trace)
                 checkpoint_first = len(seals)
 
         if not any(part.priced for part in seals):
@@ -490,7 +529,7 @@ def run_history_full(
         payload = manifest.payload()
         if saved is None:
             check_budget()
-            outcome = _save_proof(store, manifest_key, payload)
+            outcome = _save_proof(store, manifest_key, payload, trace, "manifest")
         else:
             outcome = "already_saved"
         report.update(
@@ -511,6 +550,8 @@ def run_history_full(
         code = 1
     except (LakePublishError, R2OperationStopped) as error:
         report.update(status="failed", error_type=type(error).__name__)
+        if (stage := trace.stage_for(error)) is not None:
+            report["storage_stage"] = stage
         if isinstance(error, R2Error) and error.http_status is not None:
             report["http_status"] = error.http_status
         code = 1
@@ -518,9 +559,11 @@ def run_history_full(
     if can_checkpoint and checkpoint_first is not None and len(seals) > checkpoint_first:
         # A bounded seal for already-read shards may finish during the workflow's exit margin.
         try:
-            _save_checkpoint(store, prefix, digest, checkpoint_first, seals)
+            _save_checkpoint(store, prefix, digest, checkpoint_first, seals, trace)
         except (ValueError, OSError, LakePublishError, R2OperationStopped) as error:
             report["checkpoint_error_type"] = type(error).__name__
+            if (stage := trace.stage_for(error)) is not None:
+                report["storage_stage"] = stage
 
     verified = sum(shard.expected for shard in seals)
     priced = sum(shard.priced for shard in seals)

@@ -246,11 +246,16 @@ def test_public_archive_report_preserves_safe_progress_not_private_proof(
         public["pages"] = 2
     if cli_exit:
         if full:
-            public.update(status="budget_exhausted", checkpoint_error_type="R2Error")
+            public.update(
+                status="budget_exhausted",
+                checkpoint_error_type="R2Error",
+                storage_stage="checkpoint_create",
+            )
         else:
             public.update(status="capture_incomplete", reason="http_status", http_status=429)
     private = {
         **public,
+        "storage_stage": public.get("storage_stage", "synthetic private storage stage"),
         "sha256": "synthetic-private-archive-digest",
         "roster_sha256": "synthetic-private-roster-digest",
         "manifest_bytes": 1040,

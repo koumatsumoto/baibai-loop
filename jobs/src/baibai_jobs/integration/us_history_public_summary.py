@@ -57,6 +57,23 @@ _LABELS = {
             "verified_no_usable_prices",
         ]
     ),
+    "storage_stage": frozenset(
+        [
+            "shard_probe",
+            "shard_create",
+            "shard_readback",
+            "shard_reconcile",
+            "shard_verify_head",
+            "checkpoint_probe",
+            "checkpoint_create",
+            "checkpoint_readback",
+            "checkpoint_reconcile",
+            "manifest_probe",
+            "manifest_create",
+            "manifest_readback",
+            "manifest_reconcile",
+        ]
+    ),
     "error_type": _ERRORS,
     "checkpoint_error_type": _ERRORS,
     "scope": frozenset({"current_alpaca_roster"}),
