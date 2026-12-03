@@ -352,17 +352,16 @@ def integrate_models(
             source_key=SPLIT_CURRENT_KEY,
             cutoff=evaluation_time,
         )
-        us_industry = (
-            us_input.us_industry
-            if us_input is not None and us_status == "published" and us_input.sha256 != prior_digest
-            else None
-        )
+        us_industry = None
+        reuse_prior_prices = us_status == "retained"
+        if us_input is not None and us_status == "published":
+            if us_input.sha256 != prior_digest:
+                us_industry = us_input.us_industry
+            elif previous_runs is not None and us_input.financial is not None:
+                # A new SEC evaluation can republish US without refreshing its prices.
+                reuse_prior_prices = True
         del us_input  # Release the full US model panel before JP model work.
-        if (
-            us_status == "retained"
-            and prior_digest is not None
-            and read_retained_industry is not None
-        ):
+        if reuse_prior_prices and prior_digest is not None and read_retained_industry is not None:
             head = read_publication_headers(next_runs, selection_ids={"US": None})["US"]
             # US regular-session closes (including early closes) fall the next civil date in Tokyo.
             if head is not None and head.model_as_of + timedelta(days=1) == as_of:
