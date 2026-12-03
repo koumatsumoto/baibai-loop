@@ -88,7 +88,8 @@ def test_machine_head_cas_sends_only_one_signed_put(
     monkeypatch.setattr(machine, "_require_staged_lake", lambda *_: None)
     monkeypatch.setattr(machine, "_require_members", lambda *_: None)
 
-    def readback(_):
+    def readback(_, *, single_attempt):
+        assert single_attempt
         assert status not in {401, 403, 429}, "terminal rejection must stop before reconcile"
         return replace(base, pointer=staged.pointer, payload=payload) if acked else base
 
@@ -347,3 +348,106 @@ def test_machine_retries_only_transport_failure_of_a_staged_member(
     if failure is None:
         expected.extend([("PUT", HEAD), ("GET", HEAD)])
     assert calls == expected
+
+
+@pytest.mark.parametrize(
+    ("acknowledged", "replies", "failure"),
+    [
+        (True, ("timeout", "candidate"), None),
+        (False, ("timeout", "candidate"), None),
+        (False, ("timeout", "predecessor"), machine.MachineSwitchUnconfirmed),
+        (False, ("timeout", "missing"), machine.MachineSwitchUnconfirmed),
+        (True, ("timeout", "timeout"), machine.MachineSwitchUnconfirmed),
+        (False, ("predecessor",), machine.MachineSwitchUnconfirmed),
+        (True, ("corrupt",), machine.MachineSwitchUnconfirmed),
+        (True, ("redirect",), machine.MachineSwitchUnconfirmed),
+        (True, (401,), machine.MachineSwitchUnconfirmed),
+        (True, (403,), R2OperationStopped),
+        (True, (429,), R2OperationStopped),
+        (True, (503,), machine.MachineSwitchUnconfirmed),
+    ],
+)
+def test_machine_retries_only_transport_failure_of_the_post_cas_pointer_read(
+    incumbent, tmp_path, monkeypatch, acknowledged, replies, failure
+):
+    fake, predecessor, base = incumbent
+    staged = _candidate(fake, tmp_path, "retry-current")
+    payload = canonical_lake_model_bytes(staged.pointer)
+    faults = iter(replies)
+    calls = []
+
+    def send(_session, request):
+        calls.append(request.method)
+        assert request.url.endswith(f"/{HEAD}")
+        assert b"/auto/s3/aws4_request" in request.headers["Authorization"]
+        if request.method == "PUT":
+            assert request.headers["If-Match"] == f'"{base.precondition.etag}"'.encode()
+            assert request.body.read() == payload
+            if not acknowledged:
+                raise ReadTimeoutError(endpoint_url=request.url)
+            fake.store_object(HEAD, payload)
+            return AWSResponse(request.url, 200, {"etag": fake.values[HEAD].etag}, _Raw())
+
+        assert request.method == "GET"
+        fault = next(faults)
+        if fault == "timeout":
+            raise ReadTimeoutError(endpoint_url=request.url)
+        if fault == "candidate" and not acknowledged:
+            # The original request can commit after losing its response.
+            fake.store_object(HEAD, payload)
+        if fault in {"missing", "redirect"} or isinstance(fault, int):
+            if fault == "missing":
+                status, code = 404, "NoSuchKey"
+            elif fault == "redirect":
+                status, code = 301, "PermanentRedirect"
+            else:
+                status, code = fault, "InternalError"
+            return AWSResponse(
+                request.url,
+                status,
+                {"content-type": "application/xml"},
+                _Raw(f"<Error><Code>{code}</Code></Error>".encode()),
+            )
+
+        stored = fake.values[HEAD]
+        body = b"!" * len(stored.body) if fault == "corrupt" else stored.body
+        return AWSResponse(
+            request.url,
+            200,
+            {
+                "etag": stored.etag,
+                "content-length": str(len(body)),
+                "content-type": stored.content_type,
+                **{f"x-amz-meta-{key}": value for key, value in stored.metadata.items()},
+            },
+            _Raw(body),
+        )
+
+    monkeypatch.setattr(URLLib3Session, "send", send)
+    monkeypatch.setattr(machine, "_require_staged_lake", lambda *_: None)
+    monkeypatch.setattr(machine, "_require_members", lambda *_: None)
+    with closing(
+        Boto3R2Store(
+            bucket="test-vessel",
+            env={
+                "R2_ACCOUNT_ID": "a" * 32,
+                "R2_ACCESS_KEY_ID": "local-fixture",
+                "R2_SECRET_ACCESS_KEY": "local-fixture",
+                "R2_STOP_ON_REJECTION": "1",
+            },
+            verify_put_with_head=False,
+        )
+    ) as store:
+        if failure is None:
+            committed = machine.activate_machine(store, staged, before_switch=lambda: None)
+            assert committed.current.payload == payload
+            assert predecessor.machine is not None
+            assert committed.detached == (
+                predecessor.machine.market.key,
+                predecessor.machine.runs.key,
+            )
+        else:
+            with pytest.raises(failure):
+                machine.activate_machine(store, staged, before_switch=lambda: None)
+
+    assert calls == ["PUT", *(["GET"] * len(replies))]
