@@ -250,15 +250,20 @@ it('distinguishes a published citation from an authored row without one, not fro
       state: { kind: 'loaded', data: { ...fixture, proposal: { ...proposal, model_perspectives: rows as USProposalPerspectiveView[] } } },
     }))
   const observed_at = '2026-11-28T12:00:00Z'
+  const labels = ['合成10-K 損益（対象期末 2025-12-31）', '合成10-Q 損益（対象期末 2026-09-30）']
   const html = render([
-    { model: 'technical_analysis', assessment: 'insufficient', summary: '単日の観測からは傾向を判断できない。', sources: [{ label: '合成資料・日足の確認', observed_at }] },
+    { model: 'company_financials', assessment: 'insufficient', summary: '年次と四半期の損益だけでは現金への転換を判断できない。', sources: labels.map(label => ({ label, observed_at })) },
     { model: 'external_assessment', assessment: 'insufficient', summary: '第三者評価の確認は足りない。', sources: [] },
     { model: 'social_trends', assessment: 'not_applicable', summary: '今回の問いの対象外。', sources: [] },
   ])
   expect(html).toContain('情報不足')
   expect(html).toContain('対象外')
-  expect(html).toContain('合成資料・日足の確認')
-  expect(html).toContain(`dateTime="${observed_at}"`)
+  const citations = (html.match(/<li\b[^>]*>[\s\S]*?<\/li>/g) ?? [])
+    .filter(item => labels.some(label => item.includes(label)))
+  expect(citations).toHaveLength(2)
+  for (const label of labels) {
+    expect(citations.find(item => item.includes(label))).toContain(`dateTime="${observed_at}"`)
+  }
   expect(html).toContain('反証の全文は掲載していません。')
   expect(html.match(/この観点に掲載された出典はありません。/g)).toHaveLength(2)
   expect(html).not.toContain('観点別の評価が保存されていません')
