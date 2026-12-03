@@ -4,6 +4,7 @@ import base64
 import re
 import tempfile
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import md5, sha256
@@ -21,6 +22,7 @@ from baibai_engine.storage.objects.r2 import (
     LakeCASConflict,
     LakePublishError,
     ObjectStore,
+    R2Error,
     RemoteObject,
     VerifiedObjectMetadataReader,
 )
@@ -312,6 +314,13 @@ def write_sec_original(store: SecOriginalStore, receipt: SecRawReceipt, body: by
         # A competing create may satisfy the same immutable digest; never replace it.
         read_sec_original(store, body_sha256=digest, size=receipt.size)
         return
+    except R2Error as error:
+        if error.http_status in {500, 502, 503, 504}:
+            # The conditional create may have committed before its failed acknowledgement.
+            with suppress(LakePublishError, OSError, KeyError, ValueError):
+                if read_sec_original(store, body_sha256=digest, size=receipt.size) == body:
+                    return
+        raise
     _require_object(saved, digest, receipt.size)
 
 
