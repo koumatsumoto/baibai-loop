@@ -77,6 +77,7 @@ class _ExpectedArchive:
         self.preclose_recent = preclose_recent
         self.contact_email = contact_email
         self.ready_facts = True
+        self.companyfacts_status = 200
         self.facts_override = None
         self.bad_end = None
         self.fail_cover = None
@@ -153,6 +154,8 @@ class _ExpectedArchive:
                 },
             )
         if url == _FACTS:
+            if self.companyfacts_status != 200:
+                return _whole(request, {}, status=self.companyfacts_status)
             if self.facts_override is not None:
                 return _whole(request, self.facts_override)
             items = [
@@ -257,10 +260,14 @@ def test_two_accessions_share_issuer_json_and_publish_one_checkpoint(target):
     assert wire.starts[start:].count(_FACTS) == 1
 
 
-def test_companyfacts_publication_gap_preserves_pending_and_reuses_verified_archive(target):
+@pytest.mark.parametrize("first_status", [200, 503], ids=["publication-gap", "provider-error"])
+def test_companyfacts_gap_or_error_preserves_pending_and_reuses_verified_archive(
+    target, first_status
+):
     store = _Store()
     wire = _native(store, target)
     wire.ready_facts = False
+    wire.companyfacts_status = first_status
     result = wire.source.advance_periodic_filings(
         target,
         deadline=target.price_close_at,
@@ -270,9 +277,11 @@ def test_companyfacts_publication_gap_preserves_pending_and_reuses_verified_arch
     saved = result.checkpoint.checkpoint
     assert (_CIK, _ACC_A) in saved.pending
     assert saved.issuers[_CIK].filings[_ACC_A].acquisition is None
+    assert (saved.issuers[_CIK].companyfacts is None) == (first_status == 503)
     old_index = saved.issuers[_CIK].filings[_ACC_A].index
     old_cover = saved.issuers[_CIK].filings[_ACC_A].cover
     wire.ready_facts = True
+    wire.companyfacts_status = 200
     result = wire.source.advance_periodic_filings(
         target,
         deadline=target.price_close_at,
@@ -283,6 +292,11 @@ def test_companyfacts_publication_gap_preserves_pending_and_reuses_verified_arch
     assert result.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A].cover == old_cover
     assert wire.starts.count(old_index.url) == wire.starts.count(old_cover.url) == 1
     assert result.checkpoint.checkpoint.pending == ()
+    received = result.checkpoint.checkpoint.issuers[_CIK].companyfacts
+    assert received is not None
+    original = read_saved_sec_json(store, received, SecEdgarQuery("companyfacts", _CIK))
+    values = loads(original.body)["facts"]["us-gaap"]["StockholdersEquity"]["units"]["USD"]
+    assert any(row["accn"] == _ACC_A and row["end"] == "2026-09-30" for row in values)
 
 
 def test_slow_index_can_be_reused_on_next_run_without_crossing_the_checkpoint_deadline(
