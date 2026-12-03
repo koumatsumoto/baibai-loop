@@ -8,7 +8,7 @@ import json
 import os
 import sys
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -55,7 +55,8 @@ def report_financial_r2_failure(
     except R2Error:
         # The storage layer reports the operation/status and anonymized key.
         # Keep source packs separate from an immutable descriptor's write readback.
-        print(f"native financial: phase={phase} state=r2_error", file=sys.stderr, flush=True)
+        with suppress(OSError):
+            print(f"native financial: phase={phase} state=r2_error", file=sys.stderr, flush=True)
         raise
 
 

@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
 from baibai_engine.storage.objects.r2 import R2Error
 from baibai_engine.storage.snapshots import writer
+from baibai_jobs.integration import financial_native as financial_job
 from baibai_jobs.integration import models
 from baibai_jobs.integration.price_native import model_input as price_model_input
 from baibai_jobs.publication import snapshot_publication as publication
@@ -381,6 +382,22 @@ def test_financial_r2_failure_reports_which_existing_read_failed(
     assert "phase=economic_input" not in progress.flushed
     assert_started(progress, "native_financial")
     assert capsys.readouterr().err == f"native financial: phase={phase} state=r2_error\n"
+
+
+def test_financial_r2_error_survives_a_failed_log_flush(monkeypatch):
+    class BrokenLog(io.StringIO):
+        def flush(self):
+            raise OSError("broken log")
+
+    monkeypatch.setattr(financial_job, "sys", SimpleNamespace(stderr=BrokenLog()))
+    error = R2Error(CANARY, http_status=500)
+    with (
+        pytest.raises(R2Error) as caught,
+        financial_job.report_financial_r2_failure("source_packs"),
+    ):
+        raise error
+
+    assert caught.value is error
 
 
 @pytest.mark.parametrize("failure", [None, "edinet_comparisons", "pdf_financials", "price_series"])
