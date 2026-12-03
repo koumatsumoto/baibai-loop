@@ -99,6 +99,7 @@ def _inputs(issuer):
         ((100, 120), (10, 30), -90, ("operating_recovery",)),
         ((100, 120), (10, 12), -90, ()),
         ((100, 120), (-15, -5), -90, ("operating_recovery",)),
+        ((100, 120), (-15, 0), -90, ("operating_recovery",)),
     ],
 )
 def test_growth_hypotheses_match_jp_without_any_technical_or_price_data(
@@ -123,6 +124,33 @@ def test_growth_hypotheses_match_jp_without_any_technical_or_price_data(
     assert result.admits_research is bool(paths)
     assert result.operating_recovery is None
     assert result.recovery_input_gap is None
+
+
+def test_missing_operating_profit_is_not_break_even_in_either_market():
+    values = _inputs(_issuer(sales=(100, 120), income=(-15, None)))
+    values.update(annual=replace(values["annual"], amount_usd=Decimal(-90)), capitalization=None)
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+
+    data = jp.payloads()
+    jp.current(data, "annual_ttm")["metrics"]["operating_profit"]["value"] = -90
+    quarter = jp.current(data, "quarter")["metrics"]
+    quarter["sales"]["value"] = 120
+    jp.change(data, "sales").update(from_value=100, to_value=120, difference=20, rate=0.2)
+    for metric, prior in (("operating_profit", -15), ("operating_margin", -0.15)):
+        quarter[metric].update(value=None, reason="operand_unavailable")
+        jp.change(data, metric).update(
+            from_value=prior,
+            to_value=None,
+            difference=None,
+            rate=None,
+            reason="operand_unavailable",
+        )
+    assert result.growth == jp.evaluate(data)
+    assert result.growth.state == "input_unresolved"
+    assert not result.growth.matched_paths
+    assert "quarter_operating_profit_observed" in result.growth.missing
+    assert result.operating_recovery is None
+    assert not result.admits_research
 
 
 def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_issuer_cap():
