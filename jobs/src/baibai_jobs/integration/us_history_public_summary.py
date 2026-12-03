@@ -53,6 +53,7 @@ _LABELS = {
             "through_not_closed_at_run_start",
             "through_ny_day_not_completed",
             "empty_month",
+            "shard_limit_exceeded",
             "verified_no_usable_prices",
         ]
     ),
