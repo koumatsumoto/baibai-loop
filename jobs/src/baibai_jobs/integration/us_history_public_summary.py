@@ -23,7 +23,10 @@ _ERRORS = frozenset(
     ]
 )
 _CHECKPOINT_WRITES = frozenset({"checkpoint_create", "checkpoint_readback", "checkpoint_reconcile"})
+_STATUSLESS_R2_KINDS = frozenset({"transport_uncertain", "unclassified"})
 _LABELS = {
+    "storage_failure_kind": _STATUSLESS_R2_KINDS,
+    "checkpoint_failure_kind": _STATUSLESS_R2_KINDS,
     "status": frozenset(
         [
             "saved",

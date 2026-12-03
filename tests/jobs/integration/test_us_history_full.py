@@ -11,6 +11,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
+from botocore.exceptions import ClientError, NoCredentialsError, ReadTimeoutError
 from botocore.stub import Stubber
 from httpx2 import ByteStream, MockTransport, Response
 from tests.engine.storage.test_r2_verified_read import make_store
@@ -614,6 +615,7 @@ def test_archive_reports_the_failing_request_without_retry_or_private_details(
     assert report["shards_verified"] == verified
     assert report.get("http_status") == http_status
     assert ("http_status" in report) == (http_status is not None)
+    assert report.get("storage_failure_kind") == ("unclassified" if http_status is None else None)
     assert "private" not in json.dumps(report)
     assert seen == calls
 
@@ -674,12 +676,60 @@ def test_budget_stop_keeps_checkpoint_http_status_separate(
     assert report["checkpoint_error_type"] == error_type
     assert report["checkpoint_storage_stage"] == "checkpoint_readback"
     assert report["checkpoint_http_status"] == checkpoint_status
+    assert "checkpoint_failure_kind" not in report
     assert "http_status" not in report
     assert "private storage response" not in json.dumps(report)
     assert report["shards_verified"] == 1
     assert len(requests) == 14
     assert store.put_keys[-2:] == [_FIRST, _CHECKPOINT]
     assert store.put_keys.count(_CHECKPOINT) == 1
+    assert _MANIFEST not in store.values
+
+
+@pytest.mark.parametrize(
+    ("cause", "kind"),
+    [
+        (ReadTimeoutError(endpoint_url="https://private.invalid"), "transport_uncertain"),
+        (ClientError({"Error": {"Code": "PrivateCode"}}, "GetObject"), "unclassified"),
+        (NoCredentialsError(), "unclassified"),
+    ],
+)
+@pytest.mark.parametrize("tail", [False, True], ids=["periodic", "after-provider-stop"])
+def test_statusless_checkpoint_get_reports_only_known_transport_without_retry(
+    monkeypatch, cause, kind, tail
+):
+    adapter = make_store(R2_STOP_ON_REJECTION="1")
+    gets = []
+
+    def failed_get(**request):
+        gets.append(request)
+        raise cause
+
+    class CheckpointReadback(_CreateOnly):
+        def get_checked_object(self, key, *, max_bytes):
+            if key == _CHECKPOINT and key in self.values:
+                return adapter.get_checked_object(key, max_bytes=max_bytes)
+            return super().get_checked_object(key, max_bytes=max_bytes)
+
+    if not tail:
+        monkeypatch.setattr(job, "_CHECKPOINT_SHARDS", 1)
+    store = CheckpointReadback()
+    with closing(adapter):
+        monkeypatch.setattr(adapter._client(), "get_object", failed_get)
+        bars = (_priced(), (503, b"private")) if tail else (_priced(),)
+        code, report, _ = _run(store, bars=bars)
+
+    assert code == 1
+    assert report["status"] == ("capture_incomplete" if tail else "failed")
+    assert report["checkpoint_error_type" if tail else "error_type"] == "R2Error"
+    assert report["checkpoint_storage_stage" if tail else "storage_stage"] == "checkpoint_readback"
+    assert report["checkpoint_failure_kind" if tail else "storage_failure_kind"] == kind
+    assert ("storage_failure_kind" if tail else "checkpoint_failure_kind") not in report
+    assert report.get("http_status") == (503 if tail else None)
+    assert "checkpoint_http_status" not in report
+    assert "private" not in json.dumps(report).lower()
+    assert gets == [{"Bucket": adapter.bucket, "Key": _CHECKPOINT}]
+    assert store.put_keys[-2:] == [_FIRST, _CHECKPOINT]
     assert _MANIFEST not in store.values
 
 

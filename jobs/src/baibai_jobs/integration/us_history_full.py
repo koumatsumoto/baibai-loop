@@ -232,6 +232,14 @@ def _validate_shard_limit(limit: int | None) -> None:
         raise ValueError(f"historical SIP shard ceiling must be between 1 and {_MAX_SHARDS}")
 
 
+def _statusless_r2_kind(
+    error: BaseException,
+) -> Literal["transport_uncertain", "unclassified"] | None:
+    if not isinstance(error, R2Error) or error.http_status is not None:
+        return None
+    return "transport_uncertain" if error.transport_uncertain else "unclassified"
+
+
 def run_history_full(
     store: ObjectStore,
     *,
@@ -554,6 +562,8 @@ def run_history_full(
             report["storage_stage"] = stage
         if isinstance(error, R2Error) and error.http_status is not None:
             report["http_status"] = error.http_status
+        elif (kind := _statusless_r2_kind(error)) is not None:
+            report["storage_failure_kind"] = kind
         code = 1
 
     if can_checkpoint and checkpoint_first is not None and len(seals) > checkpoint_first:
@@ -566,6 +576,8 @@ def run_history_full(
                 report["checkpoint_storage_stage"] = stage
             if isinstance(error, (R2Error, R2OperationStopped)) and error.http_status is not None:
                 report["checkpoint_http_status"] = error.http_status
+            elif (kind := _statusless_r2_kind(error)) is not None:
+                report["checkpoint_failure_kind"] = kind
 
     verified = sum(shard.expected for shard in seals)
     priced = sum(shard.priced for shard in seals)
