@@ -7,11 +7,11 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Iterable, Sequence
-from contextlib import closing
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
@@ -42,8 +42,21 @@ from baibai_engine.machine_analysis.observations.financials.from_l1 import (
     rebuild_financial_days,
 )
 from baibai_engine.storage.json import write_json_atomic
-from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore
+from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore, R2Error
 from baibai_engine.storage.snapshots.duck import lake_session
+
+
+@contextmanager
+def report_financial_r2_failure(
+    phase: Literal["source_head", "source_packs", "retained_descriptor"],
+) -> Iterator[None]:
+    try:
+        yield
+    except R2Error:
+        # The storage layer reports the operation/status and anonymized key.
+        # Keep source packs separate from an immutable descriptor's write readback.
+        print(f"native financial: phase={phase} state=r2_error", file=sys.stderr, flush=True)
+        raise
 
 
 def model_input(
@@ -75,7 +88,8 @@ def model_input(
         "scopes": scopes,
         "receipts": {identity: head["receipts"][identity] for identity in sorted(identities)},
     }
-    requests = tuple(fixed.requests(store, days=days))
+    with report_financial_r2_failure("source_packs"):
+        requests = tuple(fixed.requests(store, days=days))
     if any(
         item.last_received_at is not None and item.last_received_at > evaluated_at
         for item in requests
@@ -135,7 +149,8 @@ def model_input(
         for item in results.values()
         for ticker, disclosed_at, number, payload in item.rows
     )
-    descriptor = retain_financial_input(store, selected)
+    with report_financial_r2_failure("retained_descriptor"):
+        descriptor = retain_financial_input(store, selected)
     payload = json.dumps(
         descriptor, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode()
