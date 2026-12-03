@@ -85,6 +85,10 @@ class R2PinnedObjectMismatch(R2Error):
 class R2OperationStopped(BaseException):
     """A requested fail-closed pass must not continue through source error handlers."""
 
+    def __init__(self, *args: object, http_status: int | None = None) -> None:
+        super().__init__(*args)
+        self.http_status = http_status
+
 
 def _reject_multipart_complete_retry(
     *,
@@ -370,9 +374,11 @@ class Boto3R2Store:
                         pass
                     except OSError:
                         raise R2OperationStopped(
-                            "R2 rejection stop could not be persisted"
+                            "R2 rejection stop could not be persisted", http_status=status
                         ) from None
-                raise R2OperationStopped(f"R2 operation stopped after HTTP {status}") from None
+                raise R2OperationStopped(
+                    f"R2 operation stopped after HTTP {status}", http_status=status
+                ) from None
 
     def _client(
         self, payload_bytes: int | None = None, *, single_attempt: bool = False
