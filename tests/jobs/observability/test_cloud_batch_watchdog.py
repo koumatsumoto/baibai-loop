@@ -775,11 +775,7 @@ def test_the_batch_run_name_is_the_one_the_watchdog_parses() -> None:
     )
     run_name = workflow["run-name"]
 
-    assert run_name == (
-        "${{ (inputs.us_only || inputs.us_current_roster_backfill != '') && '"
-        + US_ONLY_RUN_TITLE
-        + "' || format('daily {0}', inputs.asof || '') }}"
-    )
+    assert run_name == "${{ format('daily {0}', inputs.asof || '') }}"
 
 
 def test_financial_evening_scope_matches_the_workflow_run_name() -> None:
