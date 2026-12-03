@@ -249,13 +249,14 @@ def test_public_archive_report_preserves_safe_progress_not_private_proof(
             public.update(
                 status="budget_exhausted",
                 checkpoint_error_type="R2Error",
-                storage_stage="checkpoint_create",
+                checkpoint_storage_stage="checkpoint_create",
             )
         else:
             public.update(status="capture_incomplete", reason="http_status", http_status=429)
     private = {
         **public,
-        "storage_stage": public.get("storage_stage", "synthetic private storage stage"),
+        "checkpoint_storage_stage": public.get("checkpoint_storage_stage", "shard_readback"),
+        "storage_stage": "synthetic private storage stage",
         "sha256": "synthetic-private-archive-digest",
         "roster_sha256": "synthetic-private-roster-digest",
         "manifest_bytes": 1040,
@@ -322,6 +323,27 @@ def test_public_archive_step_never_echoes_unexpected_output(
     assert run.returncode == exit_code
     assert json.loads(run.stdout) == {"status": "failed"}
     assert "synthetic" not in run.stderr
+
+
+def test_full_history_public_step_identifies_a_statusless_storage_stop(workflow, tmp_path):
+    report = {
+        "status": "failed",
+        "error_type": "R2Error",
+        "storage_stage": "shard_probe",
+        "shards_verified": 200,
+        "exception": "private error",
+        "checkpoint_storage_stage": "shard_create",
+    }
+    child = f"printf '%s\\n' '{json.dumps(report)}'; exit 1"
+    reply, _ = _run_archive_step(workflow["jobs"]["save-sip-history-full"], tmp_path, child)
+    assert reply.returncode == 1
+    assert not reply.stderr
+    assert json.loads(reply.stdout) == {
+        "status": "failed",
+        "error_type": "R2Error",
+        "storage_stage": "shard_probe",
+        "shards_verified": 200,
+    }
 
 
 def test_research_capture_is_explicit_main_only_and_accepts_only_a_private_digest(workflow):

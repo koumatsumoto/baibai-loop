@@ -563,7 +563,7 @@ def run_history_full(
         except (ValueError, OSError, LakePublishError, R2OperationStopped) as error:
             report["checkpoint_error_type"] = type(error).__name__
             if (stage := trace.stage_for(error)) is not None:
-                report["storage_stage"] = stage
+                report["checkpoint_storage_stage"] = stage
 
     verified = sum(shard.expected for shard in seals)
     priced = sum(shard.priced for shard in seals)

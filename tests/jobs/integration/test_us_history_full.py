@@ -615,6 +615,29 @@ def test_archive_reports_the_failing_request_without_retry_or_private_details(
     assert seen == calls
 
 
+def test_checkpoint_readback_failure_does_not_replace_the_provider_failure():
+    class CheckpointFault(_CreateOnly):
+        def get_checked_object(self, key, *, max_bytes):
+            if key == _CHECKPOINT and key in self.values:
+                raise R2Error("private checkpoint response", http_status=500)
+            return super().get_checked_object(key, max_bytes=max_bytes)
+
+    store = CheckpointFault()
+    code, report, _ = _run(store, bars=(_priced(), (503, b"private bars response")))
+    assert code == 1
+    assert (report["status"], report["reason"], report["http_status"]) == (
+        "capture_incomplete",
+        "http_status",
+        503,
+    )
+    assert report["checkpoint_error_type"] == "R2Error"
+    assert report["checkpoint_storage_stage"] == "checkpoint_readback"
+    assert "storage_stage" not in report
+    assert report["shards_verified"] == 1
+    assert store.put_keys.count(_CHECKPOINT) == 1
+    assert _MANIFEST not in store.values
+
+
 def test_checkpoint_cannot_rebind_when_roster_is_missing():
     store = _CreateOnly()
     code, _, _ = _run(store, bars=(_priced(), (503, b"retry later")))
