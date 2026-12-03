@@ -182,6 +182,36 @@ def test_standard_selection_does_not_borrow_jp_cash_details(standard):
     assert getattr(rec, FIELDS[0]) is None
 
 
+@pytest.mark.parametrize(
+    ("kind", "context"),
+    [
+        ("120", "CurrentYearDuration"),
+        ("130", "CurrentYearDuration"),
+        ("160", "InterimDuration"),
+        ("170", "InterimDuration"),
+    ],
+)
+@pytest.mark.parametrize(("core", "expected"), [(IFRS_OCF, (None, None)), (OCF, (-12, -3))])
+def test_undeclared_standard_does_not_mix_financing_notes_with_another_core(
+    kind, context, core, expected
+):
+    record = parse(
+        [
+            (core, context, "JPY", "100"),
+            (LEASE, context, "JPY", "-12"),
+            (NCI, context, "JPY", "-3"),
+            (IFRS_LEASE, context, "JPY", "-61"),
+            (IFRS_NCI, context, "JPY", "-38"),
+        ],
+        kind=kind,
+        standard=None,
+        core=False,
+    )
+    assert record.consolidation_basis == "consolidated"
+    assert record.ocf_ttm == 100
+    assert tuple(getattr(record, name) for name in FIELDS) == expected
+
+
 def test_details_survive_owner_storage_and_decode(tmp_path):
     rec = parse([(LEASE, "InterimDuration", "JPY", "-12"), (NCI, "InterimDuration", "JPY", "-3")])
     p = tmp_path / "market.sqlite"

@@ -51,9 +51,8 @@ def parse_csv_zip_metric_record(
     consolidation_dei = _consolidation_dei_status(native_rows)
     statement_rows, accounting_standard, accounting_failure = _accounting_standard_rows(native_rows)
     rows, basis = _select_statement_rows(statement_rows, doc_type_code, consolidation_dei)
-    if any(_row_element(row) in _IFRS_ELEMENTS for row in rows) and any(
-        _row_element(row) not in _IFRS_ELEMENTS for row in rows
-    ):
+    has_ifrs_core = any(_row_element(row) in _IFRS_ELEMENTS for row in rows)
+    if has_ifrs_core and any(_row_element(row) not in _IFRS_ELEMENTS for row in rows):
         rows, basis = [], None
         accounting_failure = "accounting_standard_dei_missing_for_mixed_facts"
     failures: list[str] = [accounting_failure] if accounting_failure is not None else []
@@ -87,10 +86,12 @@ def parse_csv_zip_metric_record(
         details = {}
     financing: dict[str, float | None] = {}
     if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}:
-        if accounting_standard != "IFRS":
+        if accounting_standard == "IFRS":
+            if interim and consolidation_dei == "true" and basis == "consolidated":
+                financing = _ifrs_interim_financing_cash_flow_details(native_rows, rows)
+        elif not has_ifrs_core:
+            # With no declaration, domestic notes do not belong to an IFRS core statement.
             financing = _financing_cash_flow_details(statement_rows, doc_type_code, basis)
-        elif interim and consolidation_dei == "true" and basis == "consolidated":
-            financing = _ifrs_interim_financing_cash_flow_details(native_rows, rows)
     ebitda = (
         operating_profit + depreciation
         if operating_profit is not None and depreciation is not None
