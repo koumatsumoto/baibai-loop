@@ -315,6 +315,13 @@ def build_parser() -> _Parser:
     save.add_argument("draft", type=Path)
     save.add_argument("review", type=Path)
     save.add_argument("--output", type=Path, required=True)
+    for command in (draft_digest_command, save):
+        command.add_argument(
+            "--checked-calendar-proof",
+            type=Path,
+            metavar="RECEIPT",
+            help="optional: later calendar for this check, not the draft cutoff",
+        )
     commands.add_parser("render").add_argument("saved", type=Path)
     check = commands.add_parser("check-render")
     check.add_argument("saved", type=Path)
@@ -374,12 +381,18 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             draft = ReportDraft.model_validate(_read(args.draft))
             proof, listing_pin = _proof(draft, args)
             current = _current_inputs(args, expected_listing_sha=listing_pin)
+            checked_calendar = (
+                _calendar_proof(args.checked_calendar_proof)
+                if args.checked_calendar_proof is not None
+                else None
+            )
             checked_at = checked_time()
             draft = admit_new_us_report(
                 draft,
                 *current,
                 checked_at=checked_at,
                 runs_path=args.runs_path,
+                checked_calendar=checked_calendar,
             )
             if args.command == "save":
                 stage = "review/save"
