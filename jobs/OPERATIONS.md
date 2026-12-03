@@ -533,6 +533,8 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 <a id="price-native-l1"></a>
 **日足。** 正常空L1と価格0行の公開拒否は別。native暦で休場を証明できる未試行日だけを公開coverageから除き、raw不足は残す。各日を固定L1から再投影する。同じ作業SQLiteは他のwriterと共有しない。
 
+[J-Quantsの告知](https://jpx-jquants.com/ja/spec/release)により、2026-12-28に日足APIの `MktCap` キーがなくなる。欠測のまま取り込み、L2の確定価格・株数から求める時価総額は変えない。休場・無約定時の基準値や株数定義が異なるバリュエーションAPIで代用しない。切替後は最初の通常取得・日次を確認し、この確認のための再取得はしない。
+
 日足の冷再構成は `input.json` のある新出力だけを完了として扱う。中断でマーカーのない出力が残った場合は別の新規出力先を使う。保存入力に固定暦がないときは未試行日を休場扱いしない。
 
 `--saved-input` を渡さない日足CLIは、開始時に現在のL1 headを一度固定する。`--work-directory` に置いた旧 `head.json` や過去のattemptは入力にならない。元の失敗attemptに結び付く保存InputSnapshotがなければ、元attemptの再現としてはそこで止める。現行headを診断する場合は別の新しい出力先を使い、同じ日付でも過去の選択に付け替えない。
