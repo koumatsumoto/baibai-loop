@@ -559,6 +559,85 @@ def test_periodic_checkpoint_is_written_before_requesting_the_next_shard(monkeyp
     ]
 
 
+@pytest.mark.parametrize(
+    ("key", "fault", "stage", "http_status", "verified", "calls"),
+    [
+        (_CHECKPOINT, "probe", "checkpoint_probe", None, 0, ["get"]),
+        (_CHECKPOINT, "create", "checkpoint_create", None, 1, ["get", "put", "get"]),
+        (_CHECKPOINT, "readback", "checkpoint_readback", 500, 1, ["get", "put", "get"]),
+        (_CHECKPOINT, "reconcile", "checkpoint_reconcile", None, 1, ["get", "put", "get"]),
+        (_SECOND, "probe", "shard_probe", None, 1, ["get"]),
+        (_FIRST, "create", "shard_create", 500, 0, ["get", "put", "get"]),
+        (_FIRST, "readback", "shard_readback", None, 0, ["get", "put", "get"]),
+        (_FIRST, "reconcile", "shard_reconcile", 500, 0, ["get", "put", "get"]),
+        (_MANIFEST, "create", "manifest_create", None, 2, ["get", "put", "get"]),
+        (_MANIFEST, "readback", "manifest_readback", None, 2, ["get", "put", "get"]),
+        (_MANIFEST, "reconcile", "manifest_reconcile", None, 2, ["get", "put", "get"]),
+    ],
+)
+def test_archive_reports_the_failing_request_without_retry_or_private_details(
+    monkeypatch, key, fault, stage, http_status, verified, calls
+):
+    monkeypatch.setattr(job, "_CHECKPOINT_SHARDS", 1)
+    seen = []
+
+    class Fault(_CreateOnly):
+        def put_file(self, candidate, path, **kwargs):
+            if candidate == key:
+                seen.append("put")
+                if fault in {"create", "reconcile"}:
+                    # When reconciliation itself fails, its status must not inherit this one.
+                    raise R2Error(
+                        "private PUT", http_status=502 if fault == "reconcile" else http_status
+                    )
+            return super().put_file(candidate, path, **kwargs)
+
+        def get_checked_object(self, candidate, *, max_bytes):
+            if candidate == key:
+                seen.append("get")
+                if fault == "probe" or (fault in {"readback", "reconcile"} and "put" in seen):
+                    raise R2Error("private GET", http_status=http_status)
+            return super().get_checked_object(candidate, max_bytes=max_bytes)
+
+    bars = () if key == _CHECKPOINT and fault == "probe" else (_priced(),)
+    store = Fault()
+    code, report, _ = _run(store, bars=_good_year() if key == _MANIFEST else bars)
+    assert code == 1
+    assert (report["status"], report["error_type"], report["storage_stage"]) == (
+        "failed",
+        "R2Error",
+        stage,
+    )
+    assert report["shards_verified"] == verified
+    assert report.get("http_status") == http_status
+    assert ("http_status" in report) == (http_status is not None)
+    assert "private" not in json.dumps(report)
+    assert seen == calls
+
+
+def test_checkpoint_readback_failure_does_not_replace_the_provider_failure():
+    class CheckpointFault(_CreateOnly):
+        def get_checked_object(self, key, *, max_bytes):
+            if key == _CHECKPOINT and key in self.values:
+                raise R2Error("private checkpoint response", http_status=500)
+            return super().get_checked_object(key, max_bytes=max_bytes)
+
+    store = CheckpointFault()
+    code, report, _ = _run(store, bars=(_priced(), (503, b"private bars response")))
+    assert code == 1
+    assert (report["status"], report["reason"], report["http_status"]) == (
+        "capture_incomplete",
+        "http_status",
+        503,
+    )
+    assert report["checkpoint_error_type"] == "R2Error"
+    assert report["checkpoint_storage_stage"] == "checkpoint_readback"
+    assert "storage_stage" not in report
+    assert report["shards_verified"] == 1
+    assert store.put_keys.count(_CHECKPOINT) == 1
+    assert _MANIFEST not in store.values
+
+
 def test_checkpoint_cannot_rebind_when_roster_is_missing():
     store = _CreateOnly()
     code, _, _ = _run(store, bars=(_priced(), (503, b"retry later")))
@@ -608,6 +687,7 @@ def test_lost_manifest_write_response_reconciles_once():
     assert report["status"] == "saved"
     assert store.put_keys.count(_MANIFEST) == 1
     assert sha256(store.values[_MANIFEST].body).hexdigest() == report["sha256"]
+    assert "storage_stage" not in report
 
 
 def test_actual_cli_reads_completed_period_without_provider_credentials(monkeypatch, capsys):

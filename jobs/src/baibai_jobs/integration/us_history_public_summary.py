@@ -22,6 +22,7 @@ _ERRORS = frozenset(
         "R2OperationStopped",
     ]
 )
+_CHECKPOINT_WRITES = frozenset({"checkpoint_create", "checkpoint_readback", "checkpoint_reconcile"})
 _LABELS = {
     "status": frozenset(
         [
@@ -55,6 +56,22 @@ _LABELS = {
             "empty_month",
             "shard_limit_exceeded",
             "verified_no_usable_prices",
+        ]
+    ),
+    "checkpoint_storage_stage": _CHECKPOINT_WRITES,
+    "storage_stage": _CHECKPOINT_WRITES
+    | frozenset(
+        [
+            "shard_probe",
+            "shard_create",
+            "shard_readback",
+            "shard_reconcile",
+            "shard_verify_head",
+            "checkpoint_probe",
+            "manifest_probe",
+            "manifest_create",
+            "manifest_readback",
+            "manifest_reconcile",
         ]
     ),
     "error_type": _ERRORS,
