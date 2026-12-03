@@ -632,10 +632,12 @@ def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(in
         return _whole(request, _payload((key[1],)))
 
     code, _, calls, directory, pinned = invoke(receive, current=current)
-    assert code == 0 and len(calls) == 2
+    assert code == 0
+    assert len(calls) == 2
     result = json.loads((directory / "result.json").read_bytes())
     assert (result["asof"], result["listing_session"]) == (str(_FRI), str(observed.date()))
-    assert str(observed.date()) in caplog.text and str(_FRI) in caplog.text
+    assert str(observed.date()) in caplog.text
+    assert str(_FRI) in caplog.text
     calendar = _calendar_proof(directory / "calendar.json")
     close = calendar.session(_FRI).close_at
     fixed, digest = _daily_close_proof(
@@ -658,7 +660,8 @@ def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(in
         allow_previous_roster=True,
     )
     assert basis.instrument_id == current.slice.rows[0].instrument_id
-    assert basis.listing_session_et == observed.date() and basis.admitted_session == _MON
+    assert basis.listing_session_et == observed.date()
+    assert basis.admitted_session == _MON
 
 
 @pytest.mark.parametrize(
@@ -682,7 +685,9 @@ def test_raw_handoff_never_invents_a_closed_session_or_listing(
         return _whole(request, ([wed] if with_prior else []) + list(_CALENDAR_ROWS))
 
     code, output, calls, directory, _ = invoke(only_calendar, current=current, expected=expected)
-    assert code == 1 and len(calls) == 1 and not directory.exists()
+    assert code == 1
+    assert len(calls) == 1
+    assert not directory.exists()
     assert json.loads(output.out)["status"] == "session_or_scope_unavailable"
 
 
