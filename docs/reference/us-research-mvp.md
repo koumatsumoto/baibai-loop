@@ -32,7 +32,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
   --asof "$NY_PRICE_SESSION" --directory "$PRIVATE_DAILY"
 ```
 
-NY開場日は当日の銘柄マスターで絞り、確認済み休場日は直近完了立会日のマスターを使う。`--asof` は省略可。指定する場合は暦で確認した直近完了NY立会日に一致させ、任意の過去日には戻らない。`result.json`・`calendar.json`・元の応答と `batch-*/capture.json` を同じ私有ディレクトリに残す。全体が揃わなければ終了は非0。完全に受領した対象バッチは使えるが、欠測・未確認や全件の受入とは区別する。
+NY開場日は当日の銘柄マスターで絞り、確認済み休場日は直近完了立会日のマスターを使う。`--asof` は省略可。指定する場合は暦で確認した直近完了NY立会日に一致させ、任意の過去日には戻らない。Alpacaで対象立会を明示した場合は、その立会の引け前に受領した古いマスターも使える。取得するのは引けまでに同一性を確認できた銘柄のみで、価格日とマスター日は別に記録する。`result.json`・`calendar.json`・元の応答と `batch-*/capture.json` を同じ私有ディレクトリに残す。全体が揃わなければ終了は非0。完全に受領した対象バッチは使えるが、欠測・未確認や全件の受入とは区別する。
 
 調査原稿の `daily_close` は対象の `sip_daily_close_fields` から作り、`--daily-close-proof` にはその銘柄を含む `capture.json` を指定する。日次取得の受領バッチは、調査・提案の作成と保存のどちらでも、同じ `result.json` に載った原本を使う。取得に使ったマスターも残し、比較には一種類の価格だけを書く。別の許可済み手段で固定した原本を使う形も[取得から保存・読戻しの例](../../tests/tools/test_us_research_report_daily_close.py)にある。SIP利用権の否認や証拠不足はIEXで埋めない。
 
