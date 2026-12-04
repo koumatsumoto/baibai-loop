@@ -1,11 +1,15 @@
 """Read SEC financial operands from the immutable originals, not the live API."""
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from hashlib import sha256
+from threading import Lock
+from time import monotonic_ns
 from typing import Protocol
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
@@ -37,6 +41,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_filing_cover imp
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
     SecFiscalQuarterInput,
     SecFiscalYearInput,
+    SecIssuerFinancialObservations,
     observe_sec_issuer_financials,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_operands import (
@@ -68,9 +73,13 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
 from baibai_engine.storage.json import canonical_json
-from baibai_engine.storage.objects.r2 import LakePublishError
+from baibai_engine.storage.objects.r2 import LakePublishError, R2OperationStopped
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
-from baibai_jobs.integration.us_sec_source import read_saved_sec_directory, read_saved_sec_json
+from baibai_jobs.integration.us_sec_source import (
+    _WindowCheckedStore,
+    read_saved_sec_directory,
+    read_saved_sec_json,
+)
 
 _FIXED_REPLAY = "sec:fixed:v2:"
 _INCOMPLETE_REPLAY = ":incomplete:"
@@ -80,6 +89,8 @@ _REPLAY_RECIPE = ":recipe:"
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
 _NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v8"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
+_MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
+_PARALLEL_READ_WIDTH = 4
 
 
 def incomplete_sec_replay_base(reference: str) -> str | None:
@@ -117,6 +128,77 @@ class ReadUSSecIssuerPeriods(Protocol):
 
 class _ReplayBudgetExhausted(Exception):
     """The optional replay should stop before starting more work."""
+
+
+class _ReplayPeerStopped(BaseException):
+    """No new original may be requested after an in-flight peer observes rejection."""
+
+
+class _ReplayAdmission:
+    def __init__(
+        self, within_budget: Callable[[], bool] | None, parallel_window: timedelta | None
+    ) -> None:
+        self._within_budget = within_budget
+        self._end_ns = (
+            monotonic_ns() + parallel_window // timedelta(microseconds=1) * 1000
+            if parallel_window is not None
+            else None
+        )
+        self.parallel = False
+        self._stopped = False
+        self._gate = Lock()
+
+    def check_budget(self) -> None:
+        if (self._within_budget is not None and not self._within_budget()) or (
+            self.parallel and self._end_ns is not None and monotonic_ns() >= self._end_ns
+        ):
+            raise _ReplayBudgetExhausted
+
+    def before_request(self) -> None:
+        # An admitted request may finish; no later admission can pass an observed stop.
+        with self._gate:
+            if self._stopped:
+                raise _ReplayPeerStopped
+            self.check_budget()
+
+    def stop(self) -> None:
+        with self._gate:
+            self._stopped = True
+
+
+def _wave_groups[T](
+    inputs: Iterable[T], *, width: int, weight: Callable[[T], int]
+) -> Iterator[list[T]]:
+    group: list[T] = []
+    total = 0
+    for item in inputs:
+        size = weight(item)
+        if group and (len(group) >= width or total + size > _MAX_WAVE_ORIGINAL_BYTES):
+            yield group
+            group, total = [], 0
+        group.append(item)
+        total += size
+    if group:
+        yield group
+
+
+def _ordered_read_waves[T, U](
+    inputs: Iterable[T], operation: Callable[[T], U], *, width: int, weight: Callable[[T], int]
+) -> Iterator[U]:
+    if width == 1:
+        yield from map(operation, inputs)
+        return
+    with ThreadPoolExecutor(max_workers=width) as executor:
+        for group in _wave_groups(inputs, width=width, weight=weight):
+            wave = [executor.submit(operation, item) for item in group]
+            # The tasks admit verified reads independently. Join all already in-flight I/O
+            # and give an observed explicit stop precedence over a concurrent clock expiry.
+            errors = [future.exception() for future in wave]
+            for error in errors:
+                if isinstance(error, R2OperationStopped):
+                    raise error
+            for future in wave:  # Input order, not worker completion order.
+                yield future.result()
 
 
 def _body(store: SecOriginalStore, ref: SecRawReceipt) -> bytes:
@@ -270,30 +352,40 @@ def read_fixed_us_sec_financial(
     previous_reference: str | None,
     read_periods: ReadUSSecIssuerPeriods | None = None,
     within_budget: Callable[[], bool] | None = None,
+    parallel_window: timedelta | None = None,
 ) -> USFinancialPublicationInput | None:
     """Reopen exact receipts; an optional runtime budget never alters the evidence cutoff.
 
     A budget stop returns no candidate, not a smaller, differently qualified
     publication. It does not cancel a checkpoint/original read already in flight.
+    A bounded worker group is opt-in and only used with the native one-attempt R2 window.
     """
     if cutoff.utcoffset() is None:
         raise ValueError("SEC evidence cutoff requires an offset")
 
-    def check_budget() -> None:
-        if within_budget is not None and not within_budget():
-            raise _ReplayBudgetExhausted
-
+    if parallel_window is not None and parallel_window <= timedelta():
+        raise ValueError("parallel SEC replay needs a positive window")
+    admission = _ReplayAdmission(within_budget, parallel_window)
+    scope = (
+        store.fixed_get_worker_scope(admission.before_request)
+        if parallel_window is not None
+        and read_periods is None
+        and type(store) is _WindowCheckedStore
+        else nullcontext(False)
+    )
     try:
-        result = _read_fixed(
-            store,
-            target,
-            cutoff=cutoff,
-            previous_reference=previous_reference,
-            read_periods=read_periods,
-            check_budget=check_budget,
-        )
-        check_budget()
-        return result
+        with scope as parallel:
+            admission.parallel = parallel
+            result = _read_fixed(
+                store,
+                target,
+                cutoff=cutoff,
+                previous_reference=previous_reference,
+                read_periods=read_periods,
+                admission=admission,
+            )
+            admission.check_budget()
+            return result
     except _ReplayBudgetExhausted:
         return None
 
@@ -305,13 +397,20 @@ def _read_fixed(
     cutoff: datetime,
     previous_reference: str | None,
     read_periods: ReadUSSecIssuerPeriods | None,
-    check_budget: Callable[[], None],
+    admission: _ReplayAdmission,
 ) -> USFinancialPublicationInput | None:
     unavailable: set[tuple[str, str]] = set()
+    unavailable_lock = Lock()
+    width = _PARALLEL_READ_WIDTH if admission.parallel else 1
+    check_budget = admission.check_budget
 
     def checked[T](read: Callable[[], T]) -> T:
         check_budget()
-        result = read()
+        try:
+            result = read()
+        except R2OperationStopped:
+            admission.stop()
+            raise
         check_budget()
         return result
 
@@ -319,7 +418,8 @@ def _read_fixed(
         try:
             return checked(read)
         except (OSError, ValueError, LakePublishError):
-            unavailable.add((stage, ref.url))
+            with unavailable_lock:
+                unavailable.add((stage, ref.url))
             raise
 
     def read_json(ref: SecRawReceipt, query: SecEdgarQuery) -> SecEdgarReceipt:
@@ -359,17 +459,25 @@ def _read_fixed(
         reference += _NATIVE_REPLAY_SUFFIX
     if reference == previous_reference:
         return None
-    submitted = {}
-    for cik in sorted(by_cik):
+
+    def submit_read(cik: str) -> tuple[str, SecEdgarReceipt | None]:
         ref = proof.submissions[cik]
         try:
-            submitted[cik] = reopen(
+            return cik, reopen(
                 "identity",
                 ref,
                 partial(read_saved_sec_json, store, ref, SecEdgarQuery("submissions", cik)),
             )
         except (OSError, ValueError, LakePublishError):
-            continue  # A missing issuer identity does not invalidate the other originals.
+            return cik, None  # A missing issuer identity does not invalidate the other originals.
+
+    submitted = {
+        cik: receipt
+        for cik, receipt in _ordered_read_waves(
+            sorted(by_cik), submit_read, width=width, weight=lambda cik: proof.submissions[cik].size
+        )
+        if receipt is not None
+    }
     directory = checked(partial(read_saved_sec_directory, store, proof.directory))
     sec = bind_us_sec_inputs(
         target.listing,
@@ -407,30 +515,32 @@ def _read_fixed(
             remaining -= ref.size
     del submitted
 
-    validated = False
-    operands: dict[str, USFinancialOperands] = {}
-    for cik, refs in sorted(by_cik.items()):
+    type _Input = tuple[
+        str, SecIssuerReceipts, SecIssuerFinancialObservations, SecEdgarReceipt | None
+    ]
+    type _Output = tuple[SecIssuerFinancialObservations | None, dict[str, USFinancialOperands]]
+
+    def replay_one(job: _Input) -> _Output:
+        cik, refs, initial, recent = job
         check_budget()
-        if cik not in stocks or refs.submissions is None:
-            continue
-        recent = reusable.pop(cik, None)
+        assert refs.submissions is not None
         if recent is None:
             try:
                 recent = read_json(refs.submissions, SecEdgarQuery("submissions", cik))
             except (OSError, ValueError, LakePublishError):
-                continue
+                return None, {}
         if read_periods is None:
             try:
                 native = _read_native_periods(read_json, body, refs, recent, cutoff=cutoff)
             except (OSError, ValueError, LakePublishError):
-                continue
+                return None, {}
             if native is None:
-                continue
+                return None, {}
             selected, primary = native
         else:
             explicit = read_periods(cik, refs, cutoff=cutoff)
             if explicit is None:
-                continue
+                return None, {}
             selected = explicit
             primary = _confirm_period(
                 body,
@@ -453,9 +563,7 @@ def _read_fixed(
         amended_years = read_sec_observed_annual_amendment_ends(recent, cutoff=cutoff)
         if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:
             # Publish a deliberate unavailable year so a saved, now-questioned value cannot survive.
-            sec.by_issuer[cik] = replace(sec.by_issuer[cik], periodic="annual_amendment_unresolved")
-            validated = True
-            continue
+            return replace(initial, periodic="annual_amendment_unresolved"), {}
         if year is not None and year.report_end in amended_years:
             year = None  # Quarterly statements and quarter-end equity remain independently valid.
         (replayed,) = observe_sec_issuer_financials(
@@ -463,15 +571,14 @@ def _read_fixed(
             {cik: period},
             cutoff=cutoff,
         )
-        sec.by_issuer[cik] = replace(replayed, symbols=sec.by_issuer[cik].symbols)
-        validated = True
+        observed_issuer = replace(replayed, symbols=initial.symbols)
         cover = refs.filings[period.filing.accession].cover
         if cover is None:
-            continue
+            return observed_issuer, {}
         try:
             cover_bytes = body(cover)
         except (OSError, ValueError, LakePublishError):
-            continue  # Preserve the verified issuer periods without guessing a security class.
+            return observed_issuer, {}  # Periods are verified without guessing a security class.
         original_cover = SecFilingCoverCapture(
             cover.url,
             cover.url,
@@ -502,6 +609,7 @@ def _read_fixed(
             if witness is not None and witness.publicly_observed_by is not None:
                 actual_clocks.append(witness.publicly_observed_by.observed_at)
 
+        operands: dict[str, USFinancialOperands] = {}
         for instrument_id, association in stocks[cik]:
             if association.listing_key[0] not in US_PRIMARY_VENUES:
                 continue
@@ -527,6 +635,30 @@ def _read_fixed(
                 if isinstance(ttm, SecTTMOperatingIncome)
                 else None,
             )
+        return observed_issuer, operands
+
+    work = (
+        (cik, refs, sec.by_issuer[cik], reusable.pop(cik, None))
+        for cik, refs in sorted(by_cik.items())
+        if cik in stocks and refs.submissions is not None
+    )
+    validated = False
+    operands: dict[str, USFinancialOperands] = {}
+
+    def bytes_for(job: _Input) -> int:
+        _, refs, _, _ = job
+        originals = (
+            ref for filing in refs.filings.values() for ref in (filing.index, filing.cover)
+        )
+        return sum(ref.size for ref in (refs.submissions, refs.companyfacts, *originals) if ref)
+
+    for observation, issuer_operands in _ordered_read_waves(
+        work, replay_one, width=width, weight=bytes_for
+    ):
+        if observation is not None:
+            validated = True
+            sec.by_issuer[observation.issuer_cik] = observation
+        operands.update(issuer_operands)
     if not validated:
         return None
     if unavailable:

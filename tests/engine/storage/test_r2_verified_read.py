@@ -55,7 +55,7 @@ def bind(monkeypatch, store, result):
             raise result
         return result
 
-    monkeypatch.setattr(store, "_client", lambda *_: SimpleNamespace(get_object=get_object))
+    monkeypatch.setattr(store, "_client", lambda *_, **__: SimpleNamespace(get_object=get_object))
     return calls
 
 
@@ -208,3 +208,77 @@ def test_fixed_read_cannot_downgrade_none_to_an_unbound_digest(monkeypatch):
     monkeypatch.setattr(store, "_client", lambda *_: pytest.fail("client must not start"))
     with pytest.raises(TypeError):
         store.get_verified_bytes("fixed-key", sha256=None, max_bytes=100)
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(403, "PreconditionFailed"), (429, "ConditionalRequestConflict")]
+)
+def test_fixed_worker_rejection_uses_http_not_service_code_and_stays_in_its_scope(
+    monkeypatch, status, code
+):
+    store = make_store()
+    error = ClientError(
+        {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}},
+        "GetObject",
+    )
+    requests = bind(monkeypatch, store, error)
+    admitted = []
+
+    def get():
+        return store.get_verified_object(
+            "fixed-key", sha256=DIGEST, max_bytes=100, single_attempt=True
+        )
+
+    with store.fixed_get_worker_scope(lambda: admitted.append(None)) as enabled:
+        assert enabled
+        for _ in range(2):
+            with pytest.raises(r2.R2OperationStopped) as stopped:
+                get()
+            assert stopped.value.http_status == status
+        assert len(admitted) == len(requests) == 1
+
+    # This opt-in must not change older callers or mark this store globally rejected.
+    with pytest.raises(r2.LakeCASConflict):
+        get()
+    assert len(requests) == 2
+
+
+def test_fixed_worker_guard_is_after_client_resolution_and_before_network(monkeypatch):
+    store = make_store()
+    steps = []
+
+    def client(*, single_attempt):
+        assert single_attempt
+        steps.append("client")
+        return SimpleNamespace(get_object=lambda **_: pytest.fail("an unadmitted GET escaped"))
+
+    def prohibit():
+        steps.append("gate")
+        raise r2.R2OperationStopped("fixture rejection or elapsed deadline")
+
+    monkeypatch.setattr(store, "_client", client)
+    with store.fixed_get_worker_scope(prohibit) as enabled:
+        assert enabled
+        with pytest.raises(r2.R2OperationStopped):
+            store.get_verified_object(
+                "fixed-key", sha256=DIGEST, max_bytes=100, single_attempt=True
+            )
+        with pytest.raises(ValueError, match="only one-attempt checked reads"):
+            store.get_bytes("unchecked")
+    assert steps == ["client", "gate"]
+
+
+def test_fixed_worker_scope_is_denied_by_strict_or_serial_use():
+    strict = make_store(R2_STOP_ON_REJECTION="1")
+    with strict.fixed_get_worker_scope(
+        lambda: pytest.fail("strict scope never admits workers")
+    ) as allowed:
+        assert not allowed
+    paced = make_store()
+    with (
+        paced.serial_requests(min_interval_seconds=0.1),
+        paced.fixed_get_worker_scope(
+            lambda: pytest.fail("paced scope never admits workers")
+        ) as allowed,
+    ):
+        assert not allowed

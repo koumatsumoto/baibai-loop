@@ -1,9 +1,11 @@
 """Acquire and replay SEC originals through the existing private daily store."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from threading import Lock
 from time import monotonic, sleep
 from typing import Literal
 from uuid import uuid4
@@ -163,6 +165,15 @@ class _WindowStore:
         self._deadline = deadline
         self._clock = clock
         self._confirmed_originals: dict[str, RemoteObject] = {}
+        self._confirmed_lock = Lock()
+
+    @contextmanager
+    def fixed_get_worker_scope(self, before_request: Callable[[], None]) -> Iterator[bool]:
+        if type(self._store) is Boto3R2Store:
+            with self._store.fixed_get_worker_scope(before_request) as allowed:
+                yield allowed
+        else:
+            yield False
 
     def _remember_original(self, key: str, found: RemoteObject | None) -> None:
         # Reuse only positive, same-stage proof for an immutable SEC original.
@@ -174,7 +185,8 @@ class _WindowStore:
             and key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
             and found.metadata.get("sha256") == key.removeprefix(SEC_ORIGINAL_OBJECT_PREFIX)
         ):
-            self._confirmed_originals[key] = found
+            with self._confirmed_lock:
+                self._confirmed_originals[key] = found
 
     def _check(self) -> None:
         # An admitted operation may finish later. Do not retry it or start
@@ -184,8 +196,9 @@ class _WindowStore:
 
     def head(self, key: str) -> RemoteObject | None:
         self._check()
-        if (confirmed := self._confirmed_originals.get(key)) is not None:
-            return confirmed
+        with self._confirmed_lock:
+            if (confirmed := self._confirmed_originals.get(key)) is not None:
+                return confirmed
         found = (
             self._store.head(key, single_attempt=True)
             if isinstance(self._store, Boto3R2Store)
