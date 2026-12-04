@@ -416,14 +416,28 @@ def write_sec_intake_current(
             raise ValueError("SEC receipts disagree on the same original's size")
 
     digest = sha256(payload).hexdigest()
-    saved = _put(
-        store,
-        SEC_INTAKE_CURRENT_KEY,
-        payload,
-        digest=digest,
-        content_type="application/zstd",
-        previous_etag=previous.etag if previous is not None else None,
-    )
+    previous_etag = previous.etag if previous is not None else None
+    try:
+        saved = _put(
+            store,
+            SEC_INTAKE_CURRENT_KEY,
+            payload,
+            digest=digest,
+            content_type="application/zstd",
+            previous_etag=previous_etag,
+        )
+    except R2Error as error:
+        if error.transport_uncertain:
+            # The conditional write may have committed. Never send it again.
+            with suppress(LakePublishError, OSError, KeyError, ValueError):
+                current = read_private(store, SEC_INTAKE_CURRENT_KEY, max_bytes=_MAX_CURRENT_BYTES)
+                if (
+                    current is not None
+                    and current.payload == payload
+                    and current.etag != previous_etag
+                ):
+                    return SavedSecIntakeCurrent(checkpoint, current.etag)
+        raise
     if not saved.etag or saved.size != len(payload) or saved.metadata.get("sha256") != digest:
         raise LakePublishError("SEC intake checkpoint write is unconfirmed")
     return SavedSecIntakeCurrent(checkpoint, saved.etag)
