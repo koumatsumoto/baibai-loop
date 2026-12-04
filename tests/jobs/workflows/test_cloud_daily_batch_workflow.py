@@ -98,6 +98,32 @@ def test_optional_edinet_acceptance_is_before_any_model_publication(workflow, st
     assert "if" not in by_id["batch"]  # GitHub's normal success condition, never always().
 
 
+def test_blank_acceptance_checks_hydrated_published_revision_before_apply(workflow, steps, by_id):
+    assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
+        "asof",
+        "scope",
+        "edinet_metrics_acceptance",
+    }
+    predecessor = by_id["edinet-metrics-predecessor"]
+    assert predecessor["if"] == "${{ inputs.edinet_metrics_acceptance == '' }}"
+    assert set(predecessor) == {"name", "id", "if", "run"}
+    assert (
+        predecessor["run"] == "uv run python -m baibai_jobs.integration.edinet_metric_acceptance "
+        "--require-published-predecessor --market stores/market/market.sqlite"
+    )
+    ids = [step.get("id") for step in steps]
+    assert (
+        ids.index("lease-acquire")
+        < ids.index("pull")
+        < ids.index("hydrate")
+        < ids.index("edinet-metrics-predecessor")
+        < ids.index("source-integration")
+        < ids.index("edinet-metrics-acceptance")
+        < ids.index("batch")
+    )
+    assert "if" not in by_id["source-integration"]
+
+
 def test_current_daily_has_no_article_replay_entrypoint(workflow, by_id):
     assert "article_semantic_recovery" not in workflow["on"]["workflow_dispatch"]["inputs"]
     assert "article-semantic-recovery" not in by_id

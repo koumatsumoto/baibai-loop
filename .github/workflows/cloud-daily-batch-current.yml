@@ -172,6 +172,12 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: jobs/scripts/r2_transfer.sh hydrate-market-for-daily
 
+      # Check the pinned published predecessor, not rows this attempt will produce.
+      - name: Require explicit acceptance for the first EDINET metric revision
+        id: edinet-metrics-predecessor
+        if: ${{ inputs.edinet_metrics_acceptance == '' }}
+        run: uv run python -m baibai_jobs.integration.edinet_metric_acceptance --require-published-predecessor --market stores/market/market.sqlite
+
       - name: Apply fixed original receipts and common offline extraction
         id: source-integration
         env:

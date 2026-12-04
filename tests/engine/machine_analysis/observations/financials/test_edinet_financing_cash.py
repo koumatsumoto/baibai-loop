@@ -35,6 +35,14 @@ def zipped(text):
 
 LEASE = "jppfs_cor:RepaymentsOfLeaseObligationsFinCF"
 NCI = "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
+IFRS_LEASE = "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS"
+IFRS_NCI = "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
+IFRS_OCF = "jpigp_cor:NetCashProvidedByUsedInOperatingActivitiesIFRS"
+IFRS_CAPEX = "jpigp_cor:PurchaseOfPropertyPlantAndEquipmentAndIntangibleAssetsInvCFIFRS"
+IFRS_LEASE_DEBT = "jpigp_cor:LeaseLiabilitiesCLIFRS"
+IFRS_ASSETS = "jpigp_cor:AssetsIFRS"
+IFRS_AMOUNT = (IFRS_LEASE, "InterimDuration", "JPY", "-61")
+IFRS_CORE = (IFRS_OCF, "InterimDuration", "JPY", "100")
 FIELDS = (
     "financing_lease_repayments_cash_effect",
     "financing_noncontrolling_dividends_cash_effect",
@@ -51,8 +59,9 @@ def parse(
     core=True,
 ):
     data = [
-        (CONSOLIDATED, "FilingDateInstant", "－", consolidated),
-        (STANDARD, "FilingDateInstant", "－", standard),
+        (tag, "FilingDateInstant", "－", value)
+        for tag, value in ((CONSOLIDATED, consolidated), (STANDARD, standard))
+        if value is not None
     ]
     if core:
         data.extend(
@@ -173,6 +182,36 @@ def test_standard_selection_does_not_borrow_jp_cash_details(standard):
     assert getattr(rec, FIELDS[0]) is None
 
 
+@pytest.mark.parametrize(
+    ("kind", "context"),
+    [
+        ("120", "CurrentYearDuration"),
+        ("130", "CurrentYearDuration"),
+        ("160", "InterimDuration"),
+        ("170", "InterimDuration"),
+    ],
+)
+@pytest.mark.parametrize(("core", "expected"), [(IFRS_OCF, (None, None)), (OCF, (-12, -3))])
+def test_undeclared_standard_does_not_mix_financing_notes_with_another_core(
+    kind, context, core, expected
+):
+    record = parse(
+        [
+            (core, context, "JPY", "100"),
+            (LEASE, context, "JPY", "-12"),
+            (NCI, context, "JPY", "-3"),
+            (IFRS_LEASE, context, "JPY", "-61"),
+            (IFRS_NCI, context, "JPY", "-38"),
+        ],
+        kind=kind,
+        standard=None,
+        core=False,
+    )
+    assert record.consolidation_basis == "consolidated"
+    assert record.ocf_ttm == 100
+    assert tuple(getattr(record, name) for name in FIELDS) == expected
+
+
 def test_details_survive_owner_storage_and_decode(tmp_path):
     rec = parse([(LEASE, "InterimDuration", "JPY", "-12"), (NCI, "InterimDuration", "JPY", "-3")])
     p = tmp_path / "market.sqlite"
@@ -189,3 +228,132 @@ def test_details_survive_owner_storage_and_decode(tmp_path):
     saved = read_edinet_metrics(p, day)["0000"]
     assert tuple(getattr(saved, k) for k in FIELDS) == (-12, -3)
     assert saved.fcf_ttm == 80
+
+
+def parse_ifrs(rows, **scope):
+    return parse(rows, core=False, **{"standard": "IFRS", **scope})
+
+
+@pytest.mark.parametrize("kind", ["160", "170"])
+def test_ifrs_interim_financing_flows_preserve_units_sign_and_unchanged_core(kind):
+    core = [IFRS_CORE, (IFRS_CAPEX, "InterimDuration", "JPY", "-20")]
+    before = parse_ifrs(core, kind=kind)
+    actual = parse_ifrs(
+        [
+            *core,
+            IFRS_AMOUNT,
+            (IFRS_NCI, "InterimDuration", "JPY", "-38"),
+            (IFRS_LEASE, "Prior1InterimDuration", "JPY", "-999"),
+            (NCI, "InterimDuration", "JPY", "-999"),
+        ],
+        kind=kind,
+    )
+    assert tuple(getattr(actual, name) for name in FIELDS) == (-61, -38)
+    assert actual.consolidation_basis == "consolidated"
+    assert actual.fcf_ttm == 80
+    assert {k: v for k, v in asdict(actual).items() if k not in FIELDS} == {
+        k: v for k, v in asdict(before).items() if k not in FIELDS
+    }
+
+
+@pytest.mark.parametrize(
+    "core_rows",
+    [
+        [],
+        [(OCF, "InterimDuration", "JPY", "100")],
+        [(IFRS_OCF, "Prior1InterimDuration", "JPY", "100")],
+        [(IFRS_OCF, "InterimDuration_Member", "JPY", "100")],
+        [(IFRS_OCF, "InterimInstant", "JPY", "100")],
+        [(IFRS_ASSETS, "InterimDuration", "JPY", "100")],
+        [(IFRS_LEASE_DEBT, "InterimDuration", "JPY", "100")],
+        [(IFRS_OCF, "InterimDuration", "USD", "100")],
+        [(IFRS_OCF, "InterimDuration", "JPY", "－")],
+        [(IFRS_LEASE_DEBT, "InterimInstant", "JPY", "NaN")],
+        [(IFRS_LEASE_DEBT, "InterimInstant", "JPY", "1e1000")],
+        [IFRS_CORE, (IFRS_OCF, "InterimDuration", "JPY", "101")],
+    ],
+)
+def test_ifrs_financing_cash_cannot_anchor_its_own_statement(core_rows):
+    actual = parse_ifrs([*core_rows, IFRS_AMOUNT])
+    assert actual.financing_lease_repayments_cash_effect is None
+    if not core_rows:
+        assert actual.consolidation_basis is None
+
+
+@pytest.mark.parametrize(
+    ("scope", "context", "extra"),
+    [
+        ({"standard": None}, "InterimDuration", []),
+        ({}, "InterimDuration", [(STANDARD, "FilingDateInstant", "－", "Japan GAAP")]),
+        ({"consolidated": None}, "InterimDuration", []),
+        ({}, "InterimDuration", [(CONSOLIDATED, "FilingDateInstant", "－", "false")]),
+        ({"consolidated": "false"}, "InterimDuration_NonConsolidatedMember", []),
+        ({"kind": "120"}, "CurrentYearDuration", []),
+        ({"kind": "140"}, "CurrentYTDDuration", []),
+    ],
+)
+def test_ifrs_financing_does_not_expand_beyond_declared_consolidated_interim(scope, context, extra):
+    actual = parse_ifrs(
+        [(IFRS_OCF, context, "JPY", "100"), (IFRS_LEASE, context, "JPY", "-61"), *extra],
+        **scope,
+    )
+    assert actual.financing_lease_repayments_cash_effect is None
+
+
+@pytest.mark.parametrize(
+    "rejected",
+    [
+        (IFRS_LEASE, "Prior1InterimDuration", "JPY", "-1"),
+        (IFRS_LEASE, "InterimDuration_NonConsolidatedMember", "JPY", "-1"),
+        (IFRS_LEASE, "InterimDuration_Member", "JPY", "-1"),
+        (IFRS_LEASE, "InterimDuration", "USD", "-1"),
+        (IFRS_LEASE, "InterimDuration", "JPY", "Infinity"),
+        (IFRS_LEASE, "InterimDuration", "JPY", "－"),
+        (LEASE, "InterimDuration", "JPY", "-1"),
+        ("issuer:RepaymentsOfLeaseObligationsFinCFIFRS", "InterimDuration", "JPY", "-1"),
+    ],
+)
+def test_ifrs_financing_does_not_fill_an_absent_current_jpy_concept(rejected):
+    actual = parse_ifrs([IFRS_CORE, rejected, (IFRS_NCI, "InterimDuration", "JPY", "-38")])
+    assert tuple(getattr(actual, name) for name in FIELDS) == (None, -38)
+
+
+@pytest.mark.parametrize(("extra_values", "expected"), [([], 0), (["0"], 0), (["1"], None)])
+def test_explicit_ifrs_zero_core_and_financing_cash_stay_distinct_from_missing(
+    extra_values, expected
+):
+    zero_core = (IFRS_OCF, "InterimDuration", "JPY", "0")
+    actual = parse_ifrs(
+        [zero_core, *((IFRS_LEASE, "InterimDuration", "JPY", v) for v in ["0", *extra_values])]
+    )
+    assert actual.ocf_ttm == 0
+    assert tuple(getattr(actual, name) for name in FIELDS) == (expected, None)
+
+
+def test_ifrs_financing_uses_the_same_interim_balance_when_operating_cash_is_unavailable():
+    actual = parse_ifrs([(IFRS_ASSETS, "InterimInstant", "JPY", "100"), IFRS_AMOUNT])
+    assert actual.total_assets == 100
+    assert actual.ocf_ttm is None
+    assert actual.financing_lease_repayments_cash_effect == -61
+
+
+def test_ifrs_financing_negative_zero_and_missing_survive_store_and_model(tmp_path):
+    p = tmp_path / "ifrs-financing.sqlite"
+    day = date(2026, 11, 16)
+    for nci, expected in (([], None), ([(IFRS_NCI, "InterimDuration", "JPY", "0")], 0)):
+        rec = parse_ifrs([IFRS_CORE, IFRS_AMOUNT, *nci])
+        store_edinet_metrics(
+            p,
+            day,
+            [
+                _metric_record_payload(
+                    rec, extractor_revision="synthetic", source_document_revision="source"
+                )
+            ],
+        )
+        saved = read_edinet_metrics(p, day)["0000"]
+        flows = _reported_flows(saved)
+        assert flows["consolidation_basis"] == "consolidated"
+        assert flows["period_kind"] == "interim"
+        assert tuple(flows["amounts"][key] for key in FIELDS) == (-61, expected)
+        assert flows["amounts"]["free_cash_flow"] is None
