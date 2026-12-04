@@ -41,6 +41,8 @@ set +a
 
 手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認して、目的に合う入口を一つ選ぶ。通常の日次は `gh workflow run cloud-daily-batch-current.yml --ref main -f scope=daily`。`asof` は日本株モデルの基準日で、米国株の立会日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
 
+手動日次の入力は、対象日（`asof`）と米国入力を取り直すか（`scope`）が基本。調査・診断は公開後の固定版を読んで行い、公開バッチの入力に足さない。例外は、公開前の確認を同一実行で止められる必要があるEDINETの抽出切替受入だけ。
+
 米国入力を取り直さず、到着済みの入力で共通統合・公開だけをやり直す場合は、次のように `scope=saved-inputs` を明示する。これは米国入力の**取得**を省く指定で、保存済み米国入力の採用や保持を無効にはしない。米国入力だけの復旧なら、共通公開は起動せず[専用入口](#米国株の日次入力)を使う。
 
 ```bash
@@ -190,7 +192,7 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 
 [日次](#daily)は材料を作り、[表示生成](#web-serving)は既存提案を表示する。どちらの成功も新規提案の受入ではない。正規の入口は [Investment Judgment](../.agents/skills/investment-judgment/SKILL.md)。既存コマンドを本番入力が揃う認可済み作業環境で実行する。入力が揃っていればDBの再取得や別環境への転送は不要。
 
-日本株の1銘柄を対象にMachine公開後の入力を診断する場合だけ、手動日次に `-f jp_input_probe_ticker=7203`（公開テスト銘柄の例）を加える。通常は空欄。米国入力を取り直さない再公開なら `-f scope=saved-inputs` も指定する。公開に使った同じrunnerで、そのGeneration・Selectionの1銘柄と期待価格日の未調整終値を確認し、ActionsのJob summaryに結果を出す。補助診断の失敗だけで `daily` は失敗に変わらない。同じreleaseを固定して照合できない限り、別runの最新値で置き換えない。ここでは新規提案を作成・保存・公開しない。
+日本株の候補・終値だけを確認したい場合も、日次は再起動せず、以下の固定したMarket/Runsから読み取る。同一の公開版を取得できない場合は、別runの現行データを代わりに使わない。単なる入力確認では本番提案を作成・公開しない。
 
 1. 検証CLIのcommitと日次runのcommitを別々に記録し、日次の同一run/attempt、[現行ポインタ](#machine-publication)のETag・Lake release ID・manifest SHA・Machine UUIDとMarket/Runsの各SHAを固定する。同じポインタに合うMarketのorigin、RunsのGenerationとSelectionを確認する。現行が進んで元の組を取得できない場合は、元runの再現とはみなさない。Appは別正本なので、[取得元・取得版・時刻を固定した作業copy](#application-db-を反映する)を使う。保存先は隔離Appのみ。必要な入力を同じ出所で読めない場合は、別日や最新のデータで補わず、そこで止める。
 2. 隔離Appを指定して `operation --db <APP_DB> --format json show --status active` を先に確認する。同じ案件は[保存したOperation IDで再開](../.agents/skills/investment-judgment/SKILL.md#完了と再開)し、別案件なら新規の `prepare` は止める。受入のためだけに別案件を閉じず、本番Appも変更しない。

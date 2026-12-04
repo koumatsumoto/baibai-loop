@@ -54,7 +54,6 @@ jobs:
           from baibai_jobs.acquisition import article_evidence
           from baibai_jobs.integration import economic_handoff, models, source_handoff
           from baibai_web import materialize
-          from tools.diagnostics import check_daily_jp_inputs
 
           if not DEFUSEDXML:
               raise RuntimeError("external workbook readers require defusedxml")
