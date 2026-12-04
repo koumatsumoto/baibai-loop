@@ -148,14 +148,22 @@ uv run --offline python -m tools.experiments.us_research_report proposal-show \
 <a id="us-iex-live-acceptance"></a>
 ## Alpaca Paperの実接続を確認する
 
-[IEX暦](https://www.iex.io/resources/trading/trading-hours-holidays)で対象日を見てからNY翌日以降に実行する診断。鍵はGitHub ActionsのSecretsに登録し、引数には渡さない。
+手動画面を空欄のまま起動すると、既定の `assets` でAlpaca Paperの現行銘柄一覧を読み、件数だけを出す。価格は照会せず、原本・R2・App・Webを更新しない。鍵はGitHub ActionsのSecretsに登録し、引数には渡さない。
+
+```bash
+gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main --json <<<'{}'
+```
+
+価格の接続確認では、NY立会日を明示して `feed=iex` か `feed=sip` を選ぶ。日付だけを渡すと、銘柄一覧の確認に切り替わらずエラーになる。IEXは[IEX暦](https://www.iex.io/resources/trading/trading-hours-holidays)で対象日を確認し、NY翌日以降。SIPはそのNY立会日の19:15以降に実施するサンプル診断。
 
 ```bash
 gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
-  -f expected_date="$NY_PRICE_SESSION"
+  -f feed=iex -f "expected_date=${NY_PRICE_SESSION:?NY立会日をYYYY-MM-DDで指定}"
+gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+  -f feed=sip -f "expected_date=${NY_PRICE_SESSION:?NY立会日をYYYY-MM-DDで指定}"
 ```
 
-AAPL・GOOG・GOOGL・NVDAの指定日がIEXで揃うかだけを確認する。SIP権限、全体カバレッジ、保管・配信、SECや新規提案の受入ではなく、R2/App/Webを変えない。
+IEX（AAPL・GOOG・GOOGL・NVDA）とSIP（NVDA・KO）は、それぞれ指定日のサンプルだけを確認する。全銘柄の価格、保管・配信、SECや新規提案の受入を示すものではない。
 
 ## 最新のIEX観測だけを確認する
 

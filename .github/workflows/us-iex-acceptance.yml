@@ -10,13 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       expected_date:
-        description: "Required for iex and sip: New York price session (YYYY-MM-DD)"
+        description: "Leave blank for the default assets check. For iex or sip: NY session (YYYY-MM-DD)"
         required: false
         type: string
       feed:
-        description: "Check assets or prices, acquire annual SIP history, or capture a private Research proof"
+        description: "Default: assets count only. Select iex or sip for a dated price sample."
         type: choice
-        default: iex
+        default: assets
         options: [iex, sip, assets, sip-history, sip-history-full, sip-close-proof]
       research_request:
         description: "Private Research request SHA-256 (sip-close-proof only)"
@@ -156,6 +156,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Require an explicit price feed when a session is provided
+        env:
+          EXPECTED_NY_DATE: ${{ inputs.expected_date }}
+        run: |
+          if [[ -n "$EXPECTED_NY_DATE" ]]; then
+            echo "::error::Set feed=iex or feed=sip when passing expected_date; assets only counts the current listing."
+            exit 2
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
