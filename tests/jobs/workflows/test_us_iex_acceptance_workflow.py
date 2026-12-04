@@ -98,7 +98,9 @@ def test_default_dispatch_only_reads_alpaca_asset_counts(workflow):
     assert '"asset_count": len(rows)' in check["run"]
 
 
-@pytest.mark.parametrize(("expected_date", "expected_code"), [("", 0), ("2026-12-02", 2), ("bad", 2)])
+@pytest.mark.parametrize(
+    ("expected_date", "expected_code"), [("", 0), ("2026-12-02", 2), ("bad", 2)]
+)
 def test_assets_rejects_a_date_before_applying_credentials(workflow, expected_date, expected_code):
     steps = workflow["jobs"]["check-assets"]["steps"]
     preflight = steps[0]
