@@ -523,6 +523,7 @@ def _prepare_sec_financial(
     clock: Callable[[], datetime],
     elapsed_ms: dict[str, int],
     recovered: PreparedUSFinancialPin | None = None,
+    parallel_replay: bool = False,
 ) -> str:
     def within_budget() -> bool:
         return clock() < deadline
@@ -555,6 +556,7 @@ def _prepare_sec_financial(
             cutoff=cutoff,
             previous_reference=None,
             within_budget=within_budget,
+            parallel_window=deadline - cutoff if parallel_replay else None,
         )
     prepared_at = clock()
     if prepared_at >= deadline:
@@ -932,6 +934,14 @@ def run_us_market_daily(
             can_prepare = raw is not None and (
                 recovered is not None or split in {"updated", "unchanged", "covered"}
             )
+            verified_manual_resume = (
+                not scheduled
+                and not price_only
+                and price.resolution == "ready"
+                and prices["status"] == "already_saved"
+                and "scope_status" not in prices
+                and split == "covered"
+            )
             if stopped:
                 report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
             elif isinstance(filing_target, str):
@@ -944,14 +954,7 @@ def run_us_market_daily(
                         # the exact saved raw scope and split. Still make time for acquisition.
                         filing_started = clock()
                         acquire_by -= max(timedelta(), financial_deadline - filing_started) / 2
-                        if (
-                            not scheduled
-                            and not price_only
-                            and price.resolution == "ready"
-                            and prices["status"] == "already_saved"
-                            and "scope_status" not in prices
-                            and split == "covered"
-                        ):
+                        if verified_manual_resume:
                             acquire_by = min(
                                 acquire_by, filing_started + _SEC_RESUME_FILINGS_BUDGET
                             )
@@ -983,6 +986,7 @@ def run_us_market_daily(
                         clock=clock,
                         elapsed_ms=elapsed_ms,
                         recovered=recovered,
+                        parallel_replay=verified_manual_resume,
                     )
                 except AcquisitionDeadlineExceeded:
                     report["sec_prepared"] = "budget_exhausted"

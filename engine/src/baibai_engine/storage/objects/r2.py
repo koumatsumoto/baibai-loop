@@ -321,6 +321,35 @@ class Boto3R2Store:
             )
         self._rejected = False
         self._rejection_lock = Lock()
+        self._fixed_worker_admit: Callable[[], None] | None = None
+        self._fixed_worker_rejection: int | None = None
+
+    @contextmanager
+    def fixed_get_worker_scope(self, admit: Callable[[], None]) -> Iterator[bool]:
+        """Opt an exclusive owner into fixed reads and join every worker before leaving."""
+        with self._scope_lock:
+            if not self._stop_on_rejection and self._serial is None:
+                self._fixed_worker_admit = admit
+                try:
+                    yield True
+                finally:
+                    self._fixed_worker_admit = None
+                    self._fixed_worker_rejection = None
+                return
+        yield False
+
+    def _admit_fixed_worker_read(self) -> None:
+        if self._fixed_worker_admit is None:
+            return
+        # A worker waiting for client/other prep time is not yet admitted. Already
+        # admitted SDK calls can finish under the existing socket/attempt bounds.
+        with self._rejection_lock:
+            if self._fixed_worker_rejection is not None:
+                raise R2OperationStopped(
+                    "R2 fixed-read scope previously stopped",
+                    http_status=self._fixed_worker_rejection,
+                )
+            self._fixed_worker_admit()
 
     @contextmanager
     def serial_requests(self, *, min_interval_seconds: float) -> Iterator[None]:
@@ -344,19 +373,33 @@ class Boto3R2Store:
                 self._serial = None
 
     @contextmanager
-    def _request(self, operation: str) -> Iterator[None]:
+    def _request(self, operation: str, *, fixed_read: bool = False) -> Iterator[None]:
         # Serialize this strict store so queued requests cannot pass a rejection.
         # A shared file also stops subsequent stores and child processes; already
         # in-flight requests owned by other processes cannot be recalled.
         with self._rejection_lock if self._stop_on_rejection else nullcontext():
             if self._rejected or (self._stop_file is not None and self._stop_file.exists()):
                 raise R2OperationStopped("R2 operation previously stopped")
+            if self._fixed_worker_admit is not None and not fixed_read:
+                raise ValueError(
+                    "R2 fixed-read worker scope permits only one-attempt checked reads"
+                )
             state = self._serial
             try:
                 with state.request(operation) if state is not None else nullcontext():
                     yield
             except ClientError as error:
                 status = _http_status(error)
+                if self._fixed_worker_admit is not None and status in {403, 429}:
+                    # Authorization and throttling take precedence over an inconsistent
+                    # service error code. Do not change other callers' error classification.
+                    with self._rejection_lock:
+                        if self._fixed_worker_rejection is None:
+                            self._fixed_worker_rejection = status
+                        rejection = self._fixed_worker_rejection
+                    raise R2OperationStopped(
+                        f"R2 fixed-read scope stopped after HTTP {rejection}", http_status=rejection
+                    ) from None
                 if not self._stop_on_rejection or status not in {403, 429}:
                     raise
                 self._rejected = True
@@ -434,8 +477,9 @@ class Boto3R2Store:
         self, key: str, *, single_attempt: bool = False, require_http_404: bool = False
     ) -> RemoteObject | None:
         try:
-            with self._request("head-object"):
+            with self._request("head-object", fixed_read=single_attempt):
                 client = self._client(single_attempt=True) if single_attempt else self._client()
+                self._admit_fixed_worker_read()
                 value = client.head_object(Bucket=self.bucket, Key=key)
         except ClientError as exc:
             if _object_not_found(exc, require_http_404=single_attempt or require_http_404):
@@ -546,8 +590,9 @@ class Boto3R2Store:
         if type(max_bytes) is not int or max_bytes <= 0:
             raise ValueError("invalid fixed object read contract")
         try:
-            with self._request("get-object"):
+            with self._request("get-object", fixed_read=single_attempt):
                 client = self._client(single_attempt=True) if single_attempt else self._client()
+                self._admit_fixed_worker_read()
                 response = client.get_object(Bucket=self.bucket, Key=key)
                 body = response["Body"]
                 try:

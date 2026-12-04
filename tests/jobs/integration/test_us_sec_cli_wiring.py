@@ -477,6 +477,11 @@ def test_sec_cli_reserves_more_replay_time_only_for_a_verified_manual_resume(
 
     def simulate_replay(*args, **kwargs):
         attempts.append(("replay", kwargs["cutoff"]))
+        expected_deadline = retry + timedelta(seconds=90 if mode == "short_window" else 600)
+        if event == "workflow_dispatch":
+            assert kwargs["parallel_window"] == expected_deadline - kwargs["cutoff"]
+        else:
+            assert kwargs["parallel_window"] is None
         result = real_replay(*args, **kwargs)
         if mode in {"scheduled", "manual", "late_replay"}:
             # The observed elapsed time was clipped, not a measurement of a full replay.
