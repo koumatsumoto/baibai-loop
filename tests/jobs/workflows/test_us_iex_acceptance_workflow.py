@@ -29,7 +29,6 @@ def test_annual_collection_is_explicit_and_cannot_start_daily(workflow, history)
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     assert inputs["expected_date"]["required"] == "false"
     assert "default" not in inputs["expected_date"]
-    assert inputs["feed"]["default"] == "iex"
     assert inputs["feed"]["options"] == [
         "iex",
         "sip",
@@ -65,6 +64,62 @@ def test_annual_collection_is_explicit_and_cannot_start_daily(workflow, history)
         assert "HISTORY_THROUGH" not in str(existing)
         if feed != "assets":
             assert existing["steps"][-1]["env"]["EXPECTED_NY_DATE"] == "${{ inputs.expected_date }}"
+
+
+def test_default_dispatch_only_reads_alpaca_asset_counts(workflow):
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    assert {name: value["default"] for name, value in inputs.items() if "default" in value} == {
+        "feed": "assets"
+    }
+    jobs = workflow["jobs"]
+    expected_feeds = {
+        "check-iex-session": "iex",
+        "check-sip-session": "sip",
+        "check-assets": "assets",
+        "save-sip-history": "sip-history",
+        "save-sip-history-full": "sip-history-full",
+        "save-sip-close-proof": "sip-close-proof",
+    }
+    assert set(jobs) == set(expected_feeds)
+    for job, feed in expected_feeds.items():
+        assert jobs[job]["if"] == (
+            "${{ github.event_name == 'workflow_dispatch' && github.repository == "
+            "'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' "
+            f"&& inputs.feed == '{feed}' }}}}"
+        )
+
+    assets = jobs["check-assets"]
+    assert "needs" not in assets
+    assert "R2_" not in str(assets)
+    assert "upload-artifact" not in str(assets)
+    check = assets["steps"][-1]
+    assert set(check["env"]) == {"APCA_API_KEY_ID", "APCA_API_SECRET_KEY"}
+    assert "receive_paper_us_assets(" in check["run"]
+    assert '"asset_count": len(rows)' in check["run"]
+
+
+@pytest.mark.parametrize(("expected_date", "expected_code"), [("", 0), ("2026-12-02", 2), ("bad", 2)])
+def test_assets_rejects_a_date_before_applying_credentials(workflow, expected_date, expected_code):
+    steps = workflow["jobs"]["check-assets"]["steps"]
+    preflight = steps[0]
+    assert preflight["env"] == {"EXPECTED_NY_DATE": "${{ inputs.expected_date }}"}
+    assert "if" not in preflight
+    assert all("${{ secrets." not in str(step) for step in steps[:-1])
+    assert "APCA_API_KEY_ID" in steps[-1]["env"]
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", preflight["run"]],
+        env={"EXPECTED_NY_DATE": expected_date},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == expected_code
+    assert result.stderr == ""
+    if expected_code:
+        assert "Set feed=iex or feed=sip when passing expected_date" in result.stdout
+        assert expected_date not in result.stdout
+    else:
+        assert result.stdout == ""
 
 
 def test_full_history_is_explicit_and_serial_across_years(workflow):
