@@ -315,7 +315,7 @@ def write_sec_original(store: SecOriginalStore, receipt: SecRawReceipt, body: by
         read_sec_original(store, body_sha256=digest, size=receipt.size)
         return
     except R2Error as error:
-        if error.http_status in {500, 502, 503, 504}:
+        if error.transport_uncertain or error.http_status in {500, 502, 503, 504}:
             # The conditional create may have committed before its failed acknowledgement.
             with suppress(LakePublishError, OSError, KeyError, ValueError):
                 if read_sec_original(store, body_sha256=digest, size=receipt.size) == body:

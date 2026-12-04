@@ -3,6 +3,7 @@ from hashlib import sha256
 from uuid import UUID
 
 import pytest
+from botocore.exceptions import NoCredentialsError, ReadTimeoutError
 from tests.helpers.r2_store import CheckedMemoryR2Store, VerifiedMemoryR2Store
 
 from baibai_engine.data_collection.providers import sec_edgar_native
@@ -174,7 +175,7 @@ def test_lost_raw_put_ack_does_not_require_uploading_the_same_bytes_again():
 
 
 @pytest.mark.parametrize(
-    ("status", "retained", "reads", "recovered"),
+    ("failure", "retained", "reads", "recovered"),
     [
         (500, b"original", 1, True),
         (502, b"original", 1, True),
@@ -186,13 +187,19 @@ def test_lost_raw_put_ack_does_not_require_uploading_the_same_bytes_again():
         (429, b"original", 0, False),
         (501, b"original", 0, False),
         (None, b"original", 0, False),
+        (NoCredentialsError(), b"original", 0, False),
+        (ReadTimeoutError(endpoint_url="https://example.invalid"), b"original", 1, True),
+        (ReadTimeoutError(endpoint_url="https://example.invalid"), None, 1, False),
+        (ReadTimeoutError(endpoint_url="https://example.invalid"), b"modified", 1, False),
     ],
 )
 def test_failed_original_create_reconciles_only_verified_bytes_without_a_second_put(
-    status, retained, reads, recovered
+    failure, retained, reads, recovered
 ):
     body = b"original"
     ref = _receipt(SUBMISSIONS, body)
+    status = failure if isinstance(failure, int) else None
+    cause = failure if isinstance(failure, Exception) else None
     put_error = R2Error("failed conditional PUT", http_status=status)
 
     class _FailedPut(_Store):
@@ -202,7 +209,7 @@ def test_failed_original_create_reconciles_only_verified_bytes_without_a_second_
             assert kwargs["if_match"] is None
             if retained is not None:
                 self.store_object(key, retained, sha256=ref.body_sha256)
-            raise put_error
+            raise put_error from cause
 
         def get_verified_object(self, key, *, sha256, max_bytes):
             assert (sha256, max_bytes) == (ref.body_sha256, len(body))
