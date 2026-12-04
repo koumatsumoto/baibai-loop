@@ -77,6 +77,7 @@ from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.retention import exclusive_lock
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.financial_native import model_input as native_financial_model_input
+from baibai_jobs.integration.financial_native import report_financial_r2_failure
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
@@ -308,7 +309,8 @@ def integrate_models(
         raise ValueError("normal model integration requires its fixed EDINET input")
     phase_started = _phase_progress("native_financial")
     # One head read fixes both source membership and confirmation/failure state.
-    fixed = FinancialL1(store, mirror / "financial-native").fixed()
+    with report_financial_r2_failure("source_head"):
+        fixed = FinancialL1(store, mirror / "financial-native").fixed()
     evaluated_at = datetime.now(UTC)
     financial_input = native_financial_model_input(
         store, fixed, as_of=as_of, evaluated_at=evaluated_at
@@ -352,17 +354,16 @@ def integrate_models(
             source_key=SPLIT_CURRENT_KEY,
             cutoff=evaluation_time,
         )
-        us_industry = (
-            us_input.us_industry
-            if us_input is not None and us_status == "published" and us_input.sha256 != prior_digest
-            else None
-        )
+        us_industry = None
+        reuse_prior_prices = us_status == "retained"
+        if us_input is not None and us_status == "published":
+            if us_input.sha256 != prior_digest:
+                us_industry = us_input.us_industry
+            elif previous_runs is not None and us_input.financial is not None:
+                # A new SEC evaluation can republish US without refreshing its prices.
+                reuse_prior_prices = True
         del us_input  # Release the full US model panel before JP model work.
-        if (
-            us_status == "retained"
-            and prior_digest is not None
-            and read_retained_industry is not None
-        ):
+        if reuse_prior_prices and prior_digest is not None and read_retained_industry is not None:
             head = read_publication_headers(next_runs, selection_ids={"US": None})["US"]
             # US regular-session closes (including early closes) fall the next civil date in Tokyo.
             if head is not None and head.model_as_of + timedelta(days=1) == as_of:

@@ -39,9 +39,6 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import A
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    CurrentListingMarket,
-)
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.json import SavedObject, put_private, read_write_once_private
 from baibai_engine.storage.objects.r2 import (
@@ -57,14 +54,18 @@ from baibai_jobs.integration.us_history_calendar import load_history_calendar
 from baibai_jobs.integration.us_history_plan import (
     USHistoryPlan,
     history_calendar_windows,
+    history_shard_count,
     plan_us_sip_history,
 )
 from baibai_jobs.integration.us_history_scope import (
+    USHistoryRoster,
     history_period_prefix,
     is_completed_history_date,
+    make_us_history_roster,
     read_or_freeze_us_history_roster,
 )
 from baibai_jobs.integration.us_history_store import (
+    HistoryStorageTrace,
     SavedUSHistoryShard,
     history_shard_key,
     read_history_shard,
@@ -153,21 +154,36 @@ def _plan_digest(plan: USHistoryPlan, *, roster_sha256: str, calendar_sha256: st
     return sha256(payload).hexdigest()
 
 
-def _save_proof(store: ObjectStore, key: str, payload: bytes) -> Literal["saved", "already_saved"]:
+def _save_proof(
+    store: ObjectStore,
+    key: str,
+    payload: bytes,
+    trace: HistoryStorageTrace,
+    kind: Literal["checkpoint", "manifest"],
+) -> Literal["saved", "already_saved"]:
     result: Literal["saved", "already_saved"] = "saved"
     try:
-        put_private(store, key, payload, previous_etag=None, single_attempt=True)
+        trace.call(
+            f"{kind}_create",
+            put_private,
+            store,
+            key,
+            payload,
+            previous_etag=None,
+            single_attempt=True,
+        )
     except LakeCASConflict:
         result = "already_saved"
     except LakePublishError as error:
         if isinstance(error, R2Error) and error.http_status in {401, 403, 429}:
             raise
         # A lost response is not authorization to re-PUT or overwrite this proof.
-        checked = read_write_once_private(store, key)
+        checked = trace.call(f"{kind}_reconcile", read_write_once_private, store, key)
         if checked is None or checked.payload != payload:
             raise
         return result
-    checked = read_write_once_private(store, key)
+    stage = "reconcile" if result == "already_saved" else "readback"
+    checked = trace.call(f"{kind}_{stage}", read_write_once_private, store, key)
     if checked is None or checked.payload != payload:
         raise LakePublishError("historical SIP proof differs from readback")
     return result
@@ -178,13 +194,18 @@ def _checkpoint_key(prefix: str, first: int) -> str:
 
 
 def _save_checkpoint(
-    store: ObjectStore, prefix: str, digest: str, first: int, seals: list[_ShardSeal]
+    store: ObjectStore,
+    prefix: str,
+    digest: str,
+    first: int,
+    seals: list[_ShardSeal],
+    trace: HistoryStorageTrace,
 ) -> None:
     proof = _Checkpoint(
         format=_CHECKPOINT_FORMAT, plan_sha256=digest, first=first, shards=tuple(seals[first:])
     )
     payload = canonical_json(proof.model_dump(mode="json")).encode()
-    _save_proof(store, _checkpoint_key(prefix, first), payload)
+    _save_proof(store, _checkpoint_key(prefix, first), payload, trace, "checkpoint")
 
 
 def _verify_sealed_head(
@@ -206,6 +227,19 @@ def _verify_sealed_head(
         raise LakePublishError("historical SIP shard changed since verified readback")
 
 
+def _validate_shard_limit(limit: int | None) -> None:
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= _MAX_SHARDS):
+        raise ValueError(f"historical SIP shard ceiling must be between 1 and {_MAX_SHARDS}")
+
+
+def _statusless_r2_kind(
+    error: BaseException,
+) -> Literal["transport_uncertain", "unclassified"] | None:
+    if not isinstance(error, R2Error) or error.http_status is not None:
+        return None
+    return "transport_uncertain" if error.transport_uncertain else "unclassified"
+
+
 def run_history_full(
     store: ObjectStore,
     *,
@@ -216,8 +250,10 @@ def run_history_full(
     clock: Callable[[], datetime],
     monotonic_clock: Callable[[], float] = monotonic,
     wait: Callable[[float], None] = wait_for_read_retry,
+    max_shards: int | None = None,
 ) -> tuple[int, dict[str, object]]:
     """Save/reuse terminal shards; a complete plan does not prove historic listing identity."""
+    _validate_shard_limit(max_shards)
     deadline = monotonic_clock() + _RUN_BUDGET_SECONDS
     started = clock()
     ranges = history_calendar_windows(year, through=through)
@@ -265,7 +301,15 @@ def run_history_full(
         next_request = monotonic_clock() + _REQUEST_INTERVAL
         source_requests += 1
 
-    def fetch_current() -> CurrentListingMarket:
+    def check_shard_ceiling(roster: USHistoryRoster) -> None:
+        if max_shards is None or saved is not None:
+            return  # Readback of an already sealed period cannot add archive bytes.
+        needed = history_shard_count(len(roster.targets), through=through)
+        if needed > max_shards:
+            report.update(eligible_symbols=len(roster.targets), shards_planned=needed)
+            raise _Stopped("budget_exhausted", "shard_limit_exceeded")
+
+    def fetch_roster() -> USHistoryRoster:
         if (
             saved is not None
             or first_checkpoint is not None
@@ -283,7 +327,9 @@ def run_history_full(
         if wire.response.status_code != 200:
             raise _Stopped("assets_unavailable", "http_status", wire.response.status_code)
         receipt = AlpacaAssetsReceipt(wire.response.received_at, wire.response.body)
-        return prepare_alpaca_research_inventory(receipt).current
+        roster = make_us_history_roster(prepare_alpaca_research_inventory(receipt).current)
+        check_shard_ceiling(roster)
+        return roster
 
     def fetch_calendar(
         start: date, end: date
@@ -328,13 +374,17 @@ def run_history_full(
     checkpoint_first: int | None = None
     can_checkpoint = False
     digest = ""
+    trace = HistoryStorageTrace()
     try:
         check_budget()
-        saved = read_write_once_private(store, manifest_key)
+        saved = trace.call("manifest_probe", read_write_once_private, store, manifest_key)
         if saved is None:
-            first_checkpoint = read_write_once_private(store, _checkpoint_key(prefix, 0))
+            first_checkpoint = trace.call(
+                "checkpoint_probe", read_write_once_private, store, _checkpoint_key(prefix, 0)
+            )
         check_budget()
-        roster = read_or_freeze_us_history_roster(store, fetch_current)
+        roster = read_or_freeze_us_history_roster(store, fetch_roster)
+        check_shard_ceiling(roster)
         roster_sha256 = roster.digest
         check_budget()
         calendar = load_history_calendar(
@@ -392,7 +442,9 @@ def run_history_full(
                 check_budget()
                 index = len(seals)
                 key = history_shard_key(year, index, through=through)
-                _verify_sealed_head(store, key, part, plan.batches[index])
+                trace.call(
+                    "shard_verify_head", _verify_sealed_head, store, key, part, plan.batches[index]
+                )
                 seals.append(part)
                 verified_by_head += 1
 
@@ -405,7 +457,12 @@ def run_history_full(
                 record = (
                     first_checkpoint
                     if first == 0
-                    else read_write_once_private(store, _checkpoint_key(prefix, first))
+                    else trace.call(
+                        "checkpoint_probe",
+                        read_write_once_private,
+                        store,
+                        _checkpoint_key(prefix, first),
+                    )
                 )
                 if record is None:
                     break
@@ -424,8 +481,15 @@ def run_history_full(
             check_budget()
             key = history_shard_key(year, index, through=through)
             end_close = closes[batch.query.end] if through is not None else None
-            found = read_history_shard(
-                store, key, batch=batch, plan_sha256=digest, through=through, end_close_at=end_close
+            found = trace.call(
+                "shard_probe",
+                read_history_shard,
+                store,
+                key,
+                batch=batch,
+                plan_sha256=digest,
+                through=through,
+                end_close_at=end_close,
             )
             if found is None:
                 capture = capture_daily_bars(
@@ -448,13 +512,14 @@ def run_history_full(
                     batch=batch,
                     plan_sha256=digest,
                     capture=capture,
+                    trace=trace,
                     through=through,
                     end_close_at=end_close,
                 )
                 new_shards += disposition == "saved"
             seals.append(_ShardSeal.from_shard(found))
             if checkpoint_first is not None and len(seals) - checkpoint_first == _CHECKPOINT_SHARDS:
-                _save_checkpoint(store, prefix, digest, checkpoint_first, seals)
+                _save_checkpoint(store, prefix, digest, checkpoint_first, seals, trace)
                 checkpoint_first = len(seals)
 
         if not any(part.priced for part in seals):
@@ -472,7 +537,7 @@ def run_history_full(
         payload = manifest.payload()
         if saved is None:
             check_budget()
-            outcome = _save_proof(store, manifest_key, payload)
+            outcome = _save_proof(store, manifest_key, payload, trace, "manifest")
         else:
             outcome = "already_saved"
         report.update(
@@ -493,16 +558,26 @@ def run_history_full(
         code = 1
     except (LakePublishError, R2OperationStopped) as error:
         report.update(status="failed", error_type=type(error).__name__)
+        if (stage := trace.stage_for(error)) is not None:
+            report["storage_stage"] = stage
         if isinstance(error, R2Error) and error.http_status is not None:
             report["http_status"] = error.http_status
+        elif (kind := _statusless_r2_kind(error)) is not None:
+            report["storage_failure_kind"] = kind
         code = 1
 
     if can_checkpoint and checkpoint_first is not None and len(seals) > checkpoint_first:
         # A bounded seal for already-read shards may finish during the workflow's exit margin.
         try:
-            _save_checkpoint(store, prefix, digest, checkpoint_first, seals)
+            _save_checkpoint(store, prefix, digest, checkpoint_first, seals, trace)
         except (ValueError, OSError, LakePublishError, R2OperationStopped) as error:
             report["checkpoint_error_type"] = type(error).__name__
+            if (stage := trace.stage_for(error)) is not None:
+                report["checkpoint_storage_stage"] = stage
+            if isinstance(error, (R2Error, R2OperationStopped)) and error.http_status is not None:
+                report["checkpoint_http_status"] = error.http_status
+            elif (kind := _statusless_r2_kind(error)) is not None:
+                report["checkpoint_failure_kind"] = kind
 
     verified = sum(shard.expected for shard in seals)
     priced = sum(shard.priced for shard in seals)
@@ -544,9 +619,11 @@ def main(argv: list[str] | None = None) -> int:
         type=_ny_date,
         help="a trading date whose New York day has ended; omit for a full year",
     )
+    parser.add_argument("--max-shards", type=int, help="optional ceiling for an unfinished period")
     args = parser.parse_args(argv)
     try:
         history_period_prefix(args.year, through=args.through)
+        _validate_shard_limit(args.max_shards)
     except ValueError as error:
         parser.error(str(error))
     try:
@@ -563,6 +640,7 @@ def main(argv: list[str] | None = None) -> int:
                 store,
                 year=args.year,
                 through=args.through,
+                max_shards=args.max_shards,
                 credentials=alpaca_paper_credentials_from_env,
                 transport=transport,
                 clock=_now,

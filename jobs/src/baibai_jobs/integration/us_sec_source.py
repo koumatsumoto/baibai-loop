@@ -1,9 +1,11 @@
 """Acquire and replay SEC originals through the existing private daily store."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from threading import Lock
 from time import monotonic, sleep
 from typing import Literal
 from uuid import uuid4
@@ -31,6 +33,7 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     SecTickerExchangeReceipt,
     capture_sec_edgar,
     capture_sec_ticker_exchange,
+    read_sec_periodic_submission_metadata,
     read_sec_periodic_submissions,
     read_sec_ticker_exchange,
     restore_sec_edgar_receipt,
@@ -162,6 +165,15 @@ class _WindowStore:
         self._deadline = deadline
         self._clock = clock
         self._confirmed_originals: dict[str, RemoteObject] = {}
+        self._confirmed_lock = Lock()
+
+    @contextmanager
+    def fixed_get_worker_scope(self, before_request: Callable[[], None]) -> Iterator[bool]:
+        if type(self._store) is Boto3R2Store:
+            with self._store.fixed_get_worker_scope(before_request) as allowed:
+                yield allowed
+        else:
+            yield False
 
     def _remember_original(self, key: str, found: RemoteObject | None) -> None:
         # Reuse only positive, same-stage proof for an immutable SEC original.
@@ -173,7 +185,8 @@ class _WindowStore:
             and key.startswith(SEC_ORIGINAL_OBJECT_PREFIX)
             and found.metadata.get("sha256") == key.removeprefix(SEC_ORIGINAL_OBJECT_PREFIX)
         ):
-            self._confirmed_originals[key] = found
+            with self._confirmed_lock:
+                self._confirmed_originals[key] = found
 
     def _check(self) -> None:
         # An admitted operation may finish later. Do not retry it or start
@@ -183,8 +196,9 @@ class _WindowStore:
 
     def head(self, key: str) -> RemoteObject | None:
         self._check()
-        if (confirmed := self._confirmed_originals.get(key)) is not None:
-            return confirmed
+        with self._confirmed_lock:
+            if (confirmed := self._confirmed_originals.get(key)) is not None:
+                return confirmed
         found = (
             self._store.head(key, single_attempt=True)
             if isinstance(self._store, Boto3R2Store)
@@ -284,6 +298,98 @@ def read_saved_sec_json(
         receipt_id=receipt.receipt_id,
         body=body,
     )
+
+
+def _read_saved_sec_archive(
+    store: VerifiedObjectMetadataReader, ref: SecRawReceipt, query: SecFilingDocumentQuery
+) -> SecFilingDocumentReceipt:
+    if ref.url != query.url or ref.attempt_id is None:
+        raise ValueError("saved SEC archive does not identify the requested original")
+    raw = SecFilingDocumentReceipt(
+        query,
+        ref.attempt_id,
+        ref.received_at,
+        ref.status_code,
+        read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size),
+        None,
+        ref.headers,
+    )
+    if raw.receipt_id != ref.receipt_id:
+        raise ValueError("saved SEC archive receipt differs from its original identity")
+    return raw
+
+
+def _index_matches(
+    raw: SecFilingDocumentReceipt, filing: SecPeriodicSubmissionMetadata, *, cutoff: datetime
+) -> bool:
+    url = raw.query.url
+    public = read_sec_public_filing_index(
+        SecFilingIndexCapture(
+            url,
+            url,
+            raw.received_at,
+            raw.status_code,
+            True,
+            False,
+            raw.body_sha256,
+            raw.body,
+            raw.headers,
+        ),
+        filing=filing,
+        cutoff=cutoff,
+    )
+    return public is not None and public.report_end == filing.report_end
+
+
+def _primary_matches(
+    raw: SecFilingDocumentReceipt, filing: SecPeriodicSubmissionMetadata, *, cutoff: datetime
+) -> bool:
+    url = raw.query.url
+    return is_sec_filing_cover_original(
+        SecFilingCoverCapture(
+            url, url, raw.received_at, raw.status_code, True, False, raw.body_sha256, raw.body
+        ),
+        filing=filing,
+        primary_document=filing.primary_document,
+        cutoff=cutoff,
+    )
+
+
+def read_retained_sec_filing(
+    store: SecOriginalStore, *, cik: str, accession: str, period_end: date, cutoff: datetime
+) -> SecFilingDocumentReceipt:
+    """Reopen one issuer filing for Research, independent of CompanyFacts readiness."""
+    query = SecFilingDocumentQuery(cik, accession)
+    if cutoff.utcoffset() is None:
+        raise ValueError("SEC filing cutoff requires an offset")
+    saved = read_sec_intake_current(store)
+    issuer = saved.checkpoint.issuers.get(query.issuer_cik) if saved is not None else None
+    if issuer is None or issuer.submissions is None or issuer.submissions.received_at > cutoff:
+        raise ValueError("SEC Submissions not available at cutoff")
+    sub = read_saved_sec_json(
+        store, issuer.submissions, SecEdgarQuery("submissions", query.issuer_cik)
+    )
+    filing = read_sec_periodic_submission_metadata(sub, accession, cutoff=cutoff)
+    if filing is None or filing.report_end != period_end:
+        raise ValueError("SEC filing or period differs from its Submissions original")
+    refs = issuer.filings.get(accession)
+    if (
+        refs is None
+        or refs.index is None
+        or refs.cover is None
+        or max(refs.index.received_at, refs.cover.received_at) > cutoff
+    ):
+        raise ValueError("SEC filing originals not available at cutoff")
+    if not _index_matches(_read_saved_sec_archive(store, refs.index, query), filing, cutoff=cutoff):
+        raise ValueError("SEC index differs from the selected filing period")
+    primary = _read_saved_sec_archive(
+        store,
+        refs.cover,
+        SecFilingDocumentQuery(query.issuer_cik, accession, filing.primary_document),
+    )
+    if not _primary_matches(primary, filing, cutoff=cutoff):
+        raise ValueError("SEC primary document differs from the selected filing")
+    return primary
 
 
 def _save_sec_json(store: SecOriginalStore, receipt: SecEdgarReceipt) -> SecRawReceipt:
@@ -573,18 +679,7 @@ class USSecDailySource:
         deadline: datetime,
     ) -> SecFilingDocumentReceipt | None:
         if prior is not None and prior.url == query.url and prior.attempt_id is not None:
-            raw = SecFilingDocumentReceipt(
-                query,
-                prior.attempt_id,
-                prior.received_at,
-                prior.status_code,
-                read_sec_original(store, body_sha256=prior.body_sha256, size=prior.size),
-                None,
-                prior.headers,
-            )
-            if raw.receipt_id != prior.receipt_id:
-                raise ValueError("saved SEC archive receipt differs from its original identity")
-            return raw
+            return _read_saved_sec_archive(store, prior, query)
         try:
             fresh = capture_sec_filing_document(
                 query,
@@ -640,22 +735,11 @@ class USSecDailySource:
         )
         if index is None:
             return SecFilingReceipts()
-        captured = SecFilingIndexCapture(
-            index.query.url,
-            index.query.url,
-            index.received_at,
-            200,
-            True,
-            False,
-            index.body_sha256,
-            index.body,
-            index.headers,
-        )
         try:
-            public = read_sec_public_filing_index(captured, filing=filing, cutoff=self._clock())
+            matches_index = _index_matches(index, filing, cutoff=self._clock())
         except ValueError:
             return SecFilingReceipts()
-        if public is None or public.report_end != filing.report_end or self._clock() >= deadline:
+        if not matches_index or self._clock() >= deadline:
             return SecFilingReceipts()
         index_ref = self._save_archive(store, index, prior.index)
         if not include_cover:
@@ -669,21 +753,7 @@ class USSecDailySource:
         )
         if (
             cover is None
-            or not is_sec_filing_cover_original(
-                SecFilingCoverCapture(
-                    cover.query.url,
-                    cover.query.url,
-                    cover.received_at,
-                    200,
-                    True,
-                    False,
-                    cover.body_sha256,
-                    cover.body,
-                ),
-                filing=filing,
-                primary_document=filing.primary_document,
-                cutoff=self._clock(),
-            )
+            or not _primary_matches(cover, filing, cutoff=self._clock())
             or self._clock() >= deadline
         ):
             return SecFilingReceipts(index=index_ref)

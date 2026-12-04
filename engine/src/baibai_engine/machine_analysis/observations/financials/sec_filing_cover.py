@@ -6,7 +6,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from xml.etree import ElementTree as ET  # nosec B405
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES, PrimaryUSVenue
@@ -16,6 +16,11 @@ from baibai_engine.data_collection.providers.sec_edgar import (
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import SecFilingWitness
+
+if TYPE_CHECKING:
+    from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
+        SecListingIssuer,
+    )
 
 _IX = "{http://www.xbrl.org/2013/inlineXBRL}"
 _XBRL = "{http://www.xbrl.org/2003/instance}"
@@ -56,9 +61,11 @@ _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
     "texas stock exchange llc": "TXSE",
 }
 _COMMON = re.compile(
-    r"^(?:(?:class [a-z0-9]+(?:-[a-z0-9]+)?|voting|non[- ]?voting)\s+)*"
+    r"^(?:series [a-z0-9]+(?:-[a-z0-9]+)?\s+)?"
+    r"(?:(?:class [a-z0-9]+(?:-[a-z0-9]+)?|voting|non[- ]?voting)\s+)*"
     r"(?:common (?:stock|shares?)|ordinary shares?)\b"
 )
+_CLASSES_IN_TITLE = re.compile(r"\bclass\s+([a-z0-9]+(?:-[a-z0-9]+)?)\b", re.IGNORECASE)
 _NON_COMMON = re.compile(
     r"\b(?:adrs?|adss?|deposit(?:ary|ory) (?:shares?|receipts?)|"
     r"preferred (?:shares?|stock)|preference shares?)\b"
@@ -261,13 +268,18 @@ def observe_sec_cover_security(
     *,
     filing: SecFilingWitness,
     primary_document: str,
-    sec_symbol: str,
-    primary_mic: PrimaryUSVenue,
+    association: SecListingIssuer,
     cutoff: datetime,
 ) -> SecCoverSecurity | SecCoverUnavailable:
-    """Verify a single security class in one issuer context, not its current listing status."""
-    if primary_mic not in US_PRIMARY_VENUES or not sec_symbol or sec_symbol != sec_symbol.strip():
+    """Verify one bound security class, returning the symbol as written on the cover."""
+    primary_mic = association.listing_key[0]
+    reported = association.reported_ticker.symbol
+    if primary_mic not in US_PRIMARY_VENUES or not reported or reported != reported.strip():
         raise ValueError("SEC cover requires an exact primary venue and SEC symbol")
+    issuer = SecEdgarQuery("submissions", filing.issuer_cik).cik
+    candidates = association.filing_cover_symbols
+    if association.issuer_cik != issuer or not candidates:
+        return "no_matching_context"
     parsed = _read_filing_cover(
         capture,
         filing=filing,
@@ -277,32 +289,41 @@ def observe_sec_cover_security(
     if isinstance(parsed, str):
         return parsed
     root, namespaces = parsed
-    issuer = SecEdgarQuery("submissions", filing.issuer_cik).cik
     matches = []
     for context, fields in _cover_fields(root, namespaces, issuer).items():
         symbols = fields.get("TradingSymbol", set())
         exchanges = fields.get("SecurityExchangeName", set())
         titles = fields.get("Security12bTitle", set())
-        if sec_symbol not in symbols or not any(
+        if symbols.isdisjoint(candidates) or not any(
             _venue(label) == primary_mic for label in exchanges
         ):
             continue
         if any(len(values) > 1 for values in (symbols, exchanges, titles)):
             return "ambiguous_context"
         if titles:
-            matches.append((context, next(iter(exchanges)), next(iter(titles))))
+            matches.append(
+                (context, next(iter(symbols)), next(iter(exchanges)), next(iter(titles)))
+            )
     if len(matches) != 1:
         return "ambiguous_context" if matches else "no_matching_context"
-    context, exchange, title = matches[0]
+    context, symbol, exchange, title = matches[0]
+    common = _common_stock(title)
+    if symbol != reported and (
+        common is not True
+        or any(
+            share_class.upper() != symbol[-1] for share_class in _CLASSES_IN_TITLE.findall(title)
+        )
+    ):
+        return "no_matching_context"
     return SecCoverSecurity(
         issuer,
         filing.accession,
         context,
-        sec_symbol,
+        symbol,
         primary_mic,
         title,
         exchange,
-        _common_stock(title),
+        common,
         capture.received_at.astimezone(UTC),
         capture.request_url,
         capture.body_sha256,

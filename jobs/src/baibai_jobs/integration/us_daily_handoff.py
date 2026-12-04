@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from logging import getLogger
 from math import inf
 from pathlib import Path
 from time import monotonic
@@ -30,6 +31,7 @@ from baibai_engine.data_collection.transport.http import (
     wait_for_read_retry,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
     LISTING_MASTER_MAX_BYTES,
     CurrentListingMarket,
     decode_current_listing_master,
@@ -40,8 +42,14 @@ from baibai_jobs.integration.us_daily_plan import has_us_price_scope
 from baibai_jobs.integration.us_daily_prices import (
     USDailyPriceCollection,
     collect_current_us_daily_prices,
+    latest_closed_us_session,
+)
+from baibai_jobs.integration.us_sip_request_window import (
+    SIPDailyRequestPending,
+    sip_daily_request_end,
 )
 
+_LOG = getLogger(__name__)
 _SOURCE = "alpaca-us-daily"
 _NY = ZoneInfo("America/New_York")
 _BARS_INTERVAL = 0.4  # Pace request starts to at most 150 per minute.
@@ -363,7 +371,7 @@ def acquire_us_daily(
     with listing_master.open("rb") as stream:
         listing_bytes = stream.read(LISTING_MASTER_MAX_BYTES + 1)
     current = decode_current_listing_master(listing_bytes).get("US")
-    if not has_us_price_scope(current):
+    if current is None or not has_us_price_scope(current):
         return {"source": _SOURCE, "status": "scope_unavailable"}
     calendar, calendar_wire = receive_us_daily_calendar(
         credentials=credentials, transport=transport, clock=clock
@@ -377,6 +385,35 @@ def acquire_us_daily(
         if calendar_wire is not None:
             return {**report, "http_status": calendar_wire.response.status_code}
         return report
+
+    cutoff = clock()
+    session = latest_closed_us_session(calendar, cutoff=cutoff)
+    if (
+        calendar_wire is None
+        or session is None
+        or (expected_session is not None and session.trading_date != expected_session)
+    ):
+        return {"source": _SOURCE, "status": "session_or_scope_unavailable"}
+    try:
+        request_end_at = sip_daily_request_end(
+            session.trading_date, close_at=session.close_at, checked_at=cutoff
+        )
+    except SIPDailyRequestPending:
+        return {"source": _SOURCE, "status": "pending_historical_sip"}
+
+    # A fixed close may use the same pre-close Alpaca pin as ordinary daily ingestion.
+    # Don't redirect a fresh roster (including carried UUIDs) or an implicit latest request.
+    retained = (
+        expected_session is not None
+        and current.source == ALPACA_ASSETS_SOURCE
+        and current.slice.session < cutoff.astimezone(_NY).date()
+        and current.received_at < session.close_at
+    )
+    previous = (
+        calendar.previous_session_date(session)
+        if retained and current.slice.session < session.trading_date
+        else None
+    )
     pages: dict[str, AlpacaHTTPReceipt] = {}
 
     def read_bar_page(url: str) -> BarsResponse:
@@ -392,10 +429,21 @@ def acquire_us_daily(
         attempt_id=uuid4(),
         clock=clock,
         transport=read_bar_page,
-        expected_price_session=expected_session,
+        expected_price_session=session.trading_date,
+        session_cutoff=cutoff,
+        request_end_at=request_end_at,
+        closed_session_pin=retained,
+        previous_session=previous,
     )
-    if collection is None or calendar_wire is None:
+    if collection is None:
         return {"source": _SOURCE, "status": "session_or_scope_unavailable"}
+    if retained:
+        _LOG.warning(
+            "US SIP handoff uses listing master %s (received %s) for price session %s",
+            current.slice.session,
+            current.received_at.isoformat(),
+            session.trading_date,
+        )
     return _save(
         directory,
         collection,

@@ -61,6 +61,16 @@ class USResearchListingBasis:
             raise ValueError("US Research listing identity is empty")
 
 
+def _calendar_received_by(calendar: AlpacaCalendarReading, instant: datetime) -> bool:
+    received = calendar.received_at
+    return (
+        calendar.problem is None
+        and received is not None
+        and received.utcoffset() is not None
+        and received <= instant
+    )
+
+
 def _sessions_at(
     calendar: AlpacaCalendarReading, instant: datetime
 ) -> tuple[date, USRegularSession]:
@@ -87,22 +97,20 @@ def require_us_research_listing(
     price_session: date,
     session_close_at: datetime,
     allow_previous_roster: bool,
+    checked_calendar: AlpacaCalendarReading | None = None,
 ) -> USResearchListingBasis:
     """Do not bind old prices to a relisted/reused/venue-transferred security."""
     if any(instant.utcoffset() is None for instant in (cutoff, checked_at, session_close_at)):
         raise ValueError("US Research admission requires timezone-aware clocks")
     cutoff, checked_at = cutoff.astimezone(UTC), checked_at.astimezone(UTC)
-    received = calendar.received_at
-    if (
-        cutoff > checked_at
-        or calendar.problem is not None
-        or received is None
-        or received.utcoffset() is None
-        or received > cutoff
-    ):
+    if cutoff > checked_at or not _calendar_received_by(calendar, cutoff):
         raise ValueError("US Research requires a verified calendar received by the cutoff")
     listing_session, completed = _sessions_at(calendar, cutoff)
-    checked_session, checked_close = _sessions_at(calendar, checked_at)
+    # A later receipt may prove that the close still applies, not what the draft knew.
+    if checked_calendar is not None and not _calendar_received_by(checked_calendar, checked_at):
+        raise ValueError("US Research requires a verified calendar received by the check")
+    latest_calendar = calendar if checked_calendar is None else checked_calendar
+    checked_session, checked_close = _sessions_at(latest_calendar, checked_at)
     if (
         completed != checked_close
         or (listing_session != checked_session and not allow_previous_roster)

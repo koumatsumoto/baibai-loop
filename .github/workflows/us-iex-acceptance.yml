@@ -10,13 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       expected_date:
-        description: "Required for iex and sip: New York price session (YYYY-MM-DD)"
+        description: "Leave blank for the default assets check. For iex or sip: NY session (YYYY-MM-DD)"
         required: false
         type: string
       feed:
-        description: "Check assets or prices, acquire annual SIP history, or capture a private Research proof"
+        description: "Default: assets count only. Select iex or sip for a dated price sample."
         type: choice
-        default: iex
+        default: assets
         options: [iex, sip, assets, sip-history, sip-history-full, sip-close-proof]
       research_request:
         description: "Private Research request SHA-256 (sip-close-proof only)"
@@ -28,6 +28,10 @@ on:
         type: string
       history_through:
         description: "Optional for sip-history-full only: final included trading date (YYYY-MM-DD), after its NY day ends"
+        required: false
+        type: string
+      history_max_shards:
+        description: "Optional for sip-history-full only: maximum planned shards before starting or resuming an unfinished period"
         required: false
         type: string
 
@@ -152,6 +156,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Require an explicit price feed when a session is provided
+        env:
+          EXPECTED_NY_DATE: ${{ inputs.expected_date }}
+        run: |
+          if [[ -n "$EXPECTED_NY_DATE" ]]; then
+            echo "::error::Set feed=iex or feed=sip when passing expected_date; assets only counts the current listing."
+            exit 2
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -356,6 +369,7 @@ jobs:
         env:
           HISTORY_YEAR: ${{ inputs.history_year }}
           HISTORY_THROUGH: ${{ inputs.history_through }}
+          HISTORY_MAX_SHARDS: ${{ inputs.history_max_shards }}
           APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
           APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
@@ -368,6 +382,9 @@ jobs:
           args=(--year="$HISTORY_YEAR")
           if [[ -n "$HISTORY_THROUGH" ]]; then
             args+=(--through "$HISTORY_THROUGH")
+          fi
+          if [[ -n "${HISTORY_MAX_SHARDS:-}" ]]; then
+            args+=(--max-shards "$HISTORY_MAX_SHARDS")
           fi
           set -o pipefail
           statuses=(0 0)

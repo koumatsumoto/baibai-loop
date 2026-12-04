@@ -22,7 +22,11 @@ _ERRORS = frozenset(
         "R2OperationStopped",
     ]
 )
+_CHECKPOINT_WRITES = frozenset({"checkpoint_create", "checkpoint_readback", "checkpoint_reconcile"})
+_STATUSLESS_R2_KINDS = frozenset({"transport_uncertain", "unclassified"})
 _LABELS = {
+    "storage_failure_kind": _STATUSLESS_R2_KINDS,
+    "checkpoint_failure_kind": _STATUSLESS_R2_KINDS,
     "status": frozenset(
         [
             "saved",
@@ -53,7 +57,24 @@ _LABELS = {
             "through_not_closed_at_run_start",
             "through_ny_day_not_completed",
             "empty_month",
+            "shard_limit_exceeded",
             "verified_no_usable_prices",
+        ]
+    ),
+    "checkpoint_storage_stage": _CHECKPOINT_WRITES,
+    "storage_stage": _CHECKPOINT_WRITES
+    | frozenset(
+        [
+            "shard_probe",
+            "shard_create",
+            "shard_readback",
+            "shard_reconcile",
+            "shard_verify_head",
+            "checkpoint_probe",
+            "manifest_probe",
+            "manifest_create",
+            "manifest_readback",
+            "manifest_reconcile",
         ]
     ),
     "error_type": _ERRORS,
@@ -117,9 +138,10 @@ def _safe_summary(result: object) -> dict[str, _PublicValue] | None:
         flag = result.get(key)
         if type(flag) is bool:
             public[key] = flag
-    http_status = result.get("http_status")
-    if type(http_status) is int and 100 <= http_status <= 599:
-        public["http_status"] = http_status
+    for key in ("http_status", "checkpoint_http_status"):
+        http_status = result.get(key)
+        if type(http_status) is int and 100 <= http_status <= 599:
+            public[key] = http_status
     coverage = result.get("coverage")
     if isinstance(coverage, dict):
         counts = []

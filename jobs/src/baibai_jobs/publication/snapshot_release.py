@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
     CheckedObjectMetadataReader,
     LakeCASConflict,
     LakePublishError,
@@ -62,13 +63,18 @@ class PointerSnapshot:
     payload: bytes | None = field(default=None, compare=False, repr=False)
 
 
-def read_pointer_snapshot(store: ObjectStore) -> PointerSnapshot:
+def read_pointer_snapshot(store: ObjectStore, *, single_attempt: bool = False) -> PointerSnapshot:
     """Read and validate the exact mutable-pointer generation visible now."""
 
     key = lake_current_release_pointer_key()
     remote: RemoteObject | None
     if isinstance(store, CheckedObjectMetadataReader):
-        response = store.get_checked_object(key, max_bytes=_MAX_POINTER_BYTES)
+        if single_attempt and isinstance(store, Boto3R2Store):
+            response = store.get_checked_object(
+                key, max_bytes=_MAX_POINTER_BYTES, single_attempt=True
+            )
+        else:
+            response = store.get_checked_object(key, max_bytes=_MAX_POINTER_BYTES)
         if response is None:
             return PointerSnapshot(pointer=None, precondition=PointerPrecondition(etag=None))
         payload, remote = response

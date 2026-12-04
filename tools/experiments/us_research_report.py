@@ -53,7 +53,9 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     read_local_listing_master,
 )
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.storage.objects.r2 import Boto3R2Store, R2OperationStopped
 from baibai_engine.storage.sqlite.application.read import connect_read_only
+from baibai_jobs.integration.us_sec_source import read_retained_sec_filing
 from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
 
 
@@ -295,7 +297,11 @@ def _save(
         raise ValueError("US Research review is after the admission instant")
     saved = reviewed_report(draft, review, sip_proof=sip_proof)
     content = canonical_json(saved.model_dump(mode="json")).encode() + b"\n"
-    # One create-only private file. Do not replace a draft, prior report or symlink.
+    _write_private(path, content)
+
+
+def _write_private(path: Path, content: bytes) -> None:
+    # Never replace an existing private document or follow a symlink.
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
         stream.write(content)
 
@@ -308,6 +314,19 @@ class _Parser(argparse.ArgumentParser):
 def build_parser() -> _Parser:
     parser = _Parser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    filing = commands.add_parser(
+        "sec-filing", help="read one retained SEC primary filing into a private file"
+    )
+    filing.add_argument("--cik", required=True)
+    filing.add_argument("--accession", required=True)
+    filing.add_argument("--period-end", type=date.fromisoformat, required=True)
+    filing.add_argument("--cutoff", required=True)
+    filing.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="new private JSON with the original HTML and citation",
+    )
     peer_guidance = "同業比較の手順: docs/reference/stock-assessment.md#peer-valuation"
     draft_digest_command = commands.add_parser("draft-digest", epilog=peer_guidance)
     draft_digest_command.add_argument("draft", type=Path)
@@ -315,6 +334,13 @@ def build_parser() -> _Parser:
     save.add_argument("draft", type=Path)
     save.add_argument("review", type=Path)
     save.add_argument("--output", type=Path, required=True)
+    for command in (draft_digest_command, save):
+        command.add_argument(
+            "--checked-calendar-proof",
+            type=Path,
+            metavar="RECEIPT",
+            help="optional: later calendar for this check, not the draft cutoff",
+        )
     commands.add_parser("render").add_argument("saved", type=Path)
     check = commands.add_parser("check-render")
     check.add_argument("saved", type=Path)
@@ -370,16 +396,47 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         return now if now is not None else datetime.now(UTC)
 
     try:
-        if args.command in {"draft-digest", "save"}:
+        if args.command == "sec-filing":
+            stage = "retained SEC filing"
+            cutoff = _transfer_time(args.cutoff)
+            if cutoff > checked_time():
+                raise ValueError("use the actual Research cutoff")
+            with closing(Boto3R2Store(bucket="baibai-stores")) as store:
+                raw = read_retained_sec_filing(
+                    store,
+                    cik=args.cik,
+                    accession=args.accession,
+                    period_end=args.period_end,
+                    cutoff=cutoff,
+                )
+            filing_json = canonical_json(
+                {
+                    "issuer_cik": raw.query.issuer_cik,
+                    "accession": raw.query.accession,
+                    "period_end": args.period_end,
+                    "source_url": raw.query.url,
+                    "received_at": raw.received_at,
+                    "body_sha256": raw.body_sha256,
+                    "original_html": raw.body.decode("utf-8"),
+                }
+            )
+            _write_private(args.output, (filing_json + "\n").encode())
+        elif args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
             proof, listing_pin = _proof(draft, args)
             current = _current_inputs(args, expected_listing_sha=listing_pin)
+            checked_calendar = (
+                _calendar_proof(args.checked_calendar_proof)
+                if args.checked_calendar_proof is not None
+                else None
+            )
             checked_at = checked_time()
             draft = admit_new_us_report(
                 draft,
                 *current,
                 checked_at=checked_at,
                 runs_path=args.runs_path,
+                checked_calendar=checked_calendar,
             )
             if args.command == "save":
                 stage = "review/save"
@@ -449,6 +506,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             print(
                 canonical_json({"proposal_id": decision.proposal_id, "draft_sha256": digest_value})
             )
+    except R2OperationStopped:
+        print("FAIL R2 reads stopped", file=sys.stderr)
+        return 2
     except USProposalPriceUnverified:
         print("FAIL US proposal price unverified", file=sys.stderr)
         return 2

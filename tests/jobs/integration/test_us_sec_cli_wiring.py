@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -32,6 +33,7 @@ from tests.jobs.integration.test_us_sec_filing_acquisition import (
 )
 
 from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
+from baibai_engine.data_collection.providers.sec_edgar_native import read_sec_intake_current
 from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.listing_master_current import read_current_listing_master
@@ -209,18 +211,42 @@ def _companyfacts():
     }
 
 
+def _seed_preclose_archive(store):
+    listing = read_current_listing_master(store)["US"]
+    assert listing.slice.session == _WED
+    # Friday can use the frozen Wednesday mapping even if its own master never existed.
+    previous = USSecDailyTarget(listing, datetime(2026, 11, 25, 23, tzinfo=UTC))
+    wire = _native(
+        store,
+        previous,
+        rows={_ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"), _FY: _PRIOR_YEAR},
+        indexed=(_ACC_A,),
+        preclose_recent=True,
+        contact_email=_CONTACT,
+    )
+    wire.facts_override = _companyfacts()
+    return wire
+
+
 @pytest.mark.parametrize(
-    ("injected", "expected_status", "expected_code"),
+    ("injected", "expected_status", "expected_code", "last_timed_phase"),
     [
-        (None, "updated", 0),
-        ("optional_read_error", "unavailable:OSError", 0),
-        ("explicit_stop", "unavailable:R2OperationStopped", 1),
-        ("deadline", "budget_exhausted", 0),
-        ("raw_scope_changed", "split_mismatch", 0),
+        (None, "updated", 0, None),
+        ("busy_filings", "updated", 0, None),
+        ("busy_first_manual", "updated", 0, None),
+        ("optional_read_error", "unavailable:OSError", 0, None),
+        ("explicit_stop", "unavailable:R2OperationStopped", 1, "prepare_save"),
+        ("stop_with_log_oserror", "unavailable:R2OperationStopped", 1, None),
+        ("stop_with_log_valueerror", "unavailable:R2OperationStopped", 1, None),
+        ("deadline", "budget_exhausted", 0, "prepare_save"),
+        ("expired_before_pin", "budget_exhausted", 0, "split_pin"),
+        ("split_pin_deadline", "budget_exhausted", 0, "split_pin"),
+        ("original_replay_deadline", "budget_exhausted", 0, "original_replay"),
+        ("raw_scope_changed", "split_mismatch", 0, None),
     ],
 )
 def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_filings(
-    run, monkeypatch, injected, expected_status, expected_code
+    run, monkeypatch, caplog, injected, expected_status, expected_code, last_timed_phase
 ):
     # No hand-authored preparation or L2 fixture: the earlier roster, native
     # split, EDGAR archives, CompanyFacts and packet all travel their owners.
@@ -228,34 +254,68 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
     clock = [_MON_ORIGIN]
     archive = []
+    busy = injected in {"busy_filings", "busy_first_manual"}
+    log_attempts = []
+    log_error = {"stop_with_log_oserror": OSError, "stop_with_log_valueerror": ValueError}.get(
+        injected
+    )
+    if log_error is not None:
+        warn = us_market_daily._LOG.warning
+
+        def broken_log(message, *args, **kwargs):
+            if message.startswith("US SEC preparation "):
+                log_attempts.append(message)
+                raise log_error("diagnostic sink closed")
+            warn(message, *args, **kwargs)
+
+        monkeypatch.setattr(us_market_daily._LOG, "warning", broken_log)
+
+    if injected == "expired_before_pin":
+
+        def no_split_read(*_args, **_kwargs):
+            pytest.fail("the split-pin wrapper must not start a read after the deadline")
+
+        monkeypatch.setattr(us_market_daily, "read_current_us_split_wire", no_split_read)
+
+    delayed_read = {
+        "split_pin_deadline": "read_current_us_split_wire",
+        "original_replay_deadline": "read_fixed_us_sec_financial",
+    }.get(injected)
+    if delayed_read is not None:
+        read_original = getattr(us_market_daily, delayed_read)
+
+        def finish_late(*args, **kwargs):
+            result = read_original(*args, **kwargs)
+            clock[0] += timedelta(minutes=15)
+            return result
+
+        monkeypatch.setattr(us_market_daily, delayed_read, finish_late)
+
+    if busy or injected == "expired_before_pin":
+        advance = USSecDailySource.advance_periodic_filings
+
+        def slow_filings(self, target, *, deadline, max_filings):
+            result = advance(self, target, deadline=deadline, max_filings=max_filings)
+            assert deadline == _MON_ORIGIN + timedelta(minutes=5)
+            clock[0] = (
+                deadline - timedelta(seconds=1) if busy else _MON_ORIGIN + timedelta(minutes=10)
+            )
+            return result
+
+        monkeypatch.setattr(USSecDailySource, "advance_periodic_filings", slow_filings)
 
     def seed(store):
-        listing = read_current_listing_master(store)["US"]
-        assert listing.slice.session == _WED
-        # The frozen mapping genuinely existed on Wednesday; Friday can use it even
-        # though its own roster and an SEC identity captured on Friday never existed.
-        capture_by = datetime(2026, 11, 25, 23, tzinfo=UTC)
-        previous = USSecDailyTarget(listing, capture_by)
-        wire = _native(
-            store,
-            previous,
-            rows={
-                _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
-                _FY: _PRIOR_YEAR,
-            },
-            indexed=(_ACC_A,),
-            preclose_recent=True,
-            contact_email=_CONTACT,
-        )
-        wire.facts_override = _companyfacts()
-        archive.append(wire)
+        archive.append(_seed_preclose_archive(store))
         get = store.get_checked_object
 
         def read(key, **kwargs):
             if key == CURRENT_PREPARED_US_FINANCIAL_KEY:
+                if busy:
+                    # A real packet still needs time for its checked read + conditional write.
+                    clock[0] += timedelta(seconds=2)
                 if injected == "optional_read_error":
                     raise OSError("opaque transient failure")
-                if injected == "explicit_stop":
+                if injected == "explicit_stop" or log_error is not None:
                     raise R2OperationStopped("opaque explicit stop")
                 if injected == "deadline":
                     clock[0] += timedelta(minutes=15)
@@ -273,6 +333,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
         return archive[0].request(request)
 
     code, report, _, store = run(
+        event="workflow_dispatch" if injected == "busy_first_manual" else "schedule",
         assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
         bars_reply=lambda request, _: _whole(request, _payload(("GOOG",))),
         identity_seen=_FRI_ORIGIN - timedelta(days=60),
@@ -284,9 +345,26 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     assert code == expected_code
     assert report["sip_prices"]["status"] == "saved"
     assert report["split_technical"] == "updated"
-    assert report["sec_filings"] == {"status": "checked", "attempted": 1, "ready": 1}
+    filing_status = "budget_exhausted" if injected == "expired_before_pin" else "checked"
+    assert report["sec_filings"] == {"status": filing_status, "attempted": 1, "ready": 1}
     assert report["sec_prepared"] == expected_status
-    if injected is not None:
+    assert len(log_attempts) == int(log_error is not None)
+    if expected_code == 1:
+        assert report["sec_identity"] == "unavailable:R2OperationStopped"
+    diagnostics = [msg for msg in caplog.messages if msg.startswith("US SEC preparation ")]
+    if last_timed_phase is not None:
+        (msg,) = diagnostics
+        replay = "not_run" if last_timed_phase == "split_pin" else r"\d+"
+        save = r"\d+" if last_timed_phase == "prepare_save" else "not_run"
+        assert re.fullmatch(
+            rf"US SEC preparation outcome={expected_status} last_timed_phase={last_timed_phase}"
+            rf" budget_ms=600000 split_pin_ms=\d+ filing_acquisition_ms=\d+ original_replay_ms={replay}"
+            rf" prepare_save_ms={save}",
+            msg,
+        )
+    else:
+        assert diagnostics == []
+    if expected_status != "updated":
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         if injected == "optional_read_error":
             # Reuse the prior preclose roster without another bar request or saved-input write.
@@ -315,15 +393,148 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
         CURRENT_PREPARED_US_FINANCIAL_KEY
     )
     ready = read_current_us_technical(
-        store, cutoff=_MON_ORIGIN + timedelta(seconds=1), use_prepared_financial=True
+        store, cutoff=clock[0] + timedelta(seconds=1), use_prepared_financial=True
     )
     assert ready is not None
     assert ready.technical.listing_session == _WED
     assert ready.technical.price_session == _FRI
     assert ready.financial is not None
     assert ready.financial.sec.price_session == _FRI
-    assert ready.financial.sec.cutoff == _MON_ORIGIN
+    if busy:
+        assert _MON_ORIGIN < ready.financial.sec.cutoff < clock[0]
+        assert clock[0] <= _MON_ORIGIN + timedelta(minutes=15)
+    else:
+        assert ready.financial.sec.cutoff == _MON_ORIGIN
     assert ready.financial.sec.by_issuer[_CIK].periodic_period_end == date(2026, 9, 30)
     (fund,) = ready.financial.operands_by_instrument.values()
     assert fund.equity.amount_usd == 80
     assert fund.annual.amount_usd == 140
+
+
+@pytest.mark.parametrize(
+    ("mode", "event", "saved_periods", "filing_window", "expected"),
+    [
+        ("scheduled", "schedule", True, 300, "budget_exhausted"),
+        ("manual", "workflow_dispatch", True, 120, "updated"),
+        ("new_filings", "workflow_dispatch", False, 120, "updated"),
+        ("short_window", "workflow_dispatch", True, 45, "updated"),
+        ("late_replay", "workflow_dispatch", True, 120, "budget_exhausted"),
+        ("explicit_stop", "workflow_dispatch", True, 120, "unavailable:R2OperationStopped"),
+    ],
+)
+def test_sec_cli_reserves_more_replay_time_only_for_a_verified_manual_resume(
+    run, monkeypatch, mode, event, saved_periods, filing_window, expected
+):
+    archive = []
+    clock = [_MON_ORIGIN]
+
+    def seed(store):
+        archive.append(_seed_preclose_archive(store))
+        get = store.get_checked_object
+
+        def no_first_packet(key, **kwargs):
+            if key == CURRENT_PREPARED_US_FINANCIAL_KEY and clock[0] == _MON_ORIGIN:
+                raise OSError("fixture: optional packet save interrupted last run")
+            return get(key, **kwargs)
+
+        monkeypatch.setattr(store, "get_checked_object", no_first_packet)
+
+    def provider(request, _store):
+        return archive[0].request(request)
+
+    options = {} if saved_periods else {"capture_sec_identity": lambda *_, **__: "checked"}
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    code, first, _, store = run(
+        assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
+        bars_reply=lambda request, _: _whole(request, _payload(("GOOG",))),
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture([], expect_master=_MON, active_symbol="GOOG"),
+        seed_sec=seed,
+        sec_reply=provider,
+        clock_ref=clock,
+        **options,
+    )
+    assert code == 0
+    assert first["sip_prices"]["status"] == "saved"
+    assert first["split_technical"] == "updated"
+    assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
+    assert bool(read_sec_intake_current(store).checkpoint.issuers) == saved_periods
+
+    retry = _MON_ORIGIN + timedelta(minutes=16)
+    clock[0] = retry
+    attempts = []
+    provider_count = len(archive[0].starts)
+    real_acquire = USSecDailySource.advance_periodic_filings
+    real_replay = us_market_daily.read_fixed_us_sec_financial
+
+    def simulate_filings(self, target, *, deadline, max_filings):
+        attempts.append(("filings", deadline))
+        result = real_acquire(self, target, deadline=deadline, max_filings=max_filings)
+        if mode in {"scheduled", "manual", "late_replay"}:
+            # Model the observed acquisition demand, still fenced by the caller's deadline.
+            clock[0] = min(retry + timedelta(milliseconds=256_317), deadline)
+        return result
+
+    def simulate_replay(*args, **kwargs):
+        attempts.append(("replay", kwargs["cutoff"]))
+        expected_deadline = retry + timedelta(seconds=90 if mode == "short_window" else 600)
+        if event == "workflow_dispatch":
+            assert kwargs["parallel_window"] == expected_deadline - kwargs["cutoff"]
+        else:
+            assert kwargs["parallel_window"] is None
+        result = real_replay(*args, **kwargs)
+        if mode in {"scheduled", "manual", "late_replay"}:
+            # The observed elapsed time was clipped, not a measurement of a full replay.
+            delay_ms = 600_000 if mode == "late_replay" else 343_727
+            clock[0] += timedelta(milliseconds=delay_ms)
+        return result
+
+    if mode == "explicit_stop":
+        get = store.get_verified_object
+
+        def stop_original(key, **kwargs):
+            if attempts and attempts[-1][0] == "replay":
+                raise R2OperationStopped("fixture: explicit stop while reopening an exact original")
+            return get(key, **kwargs)
+
+        monkeypatch.setattr(store, "get_verified_object", stop_original)
+
+    monkeypatch.setattr(USSecDailySource, "advance_periodic_filings", simulate_filings)
+    monkeypatch.setattr(us_market_daily, "read_fixed_us_sec_financial", simulate_replay)
+    code, report, alpaca, _ = run(
+        retry,
+        origin=retry - timedelta(minutes=77) if mode == "short_window" else retry,
+        event=event,
+        received_at=None,
+        sec_reply=provider,
+        clock_ref=clock,
+    )
+    assert code == int(mode == "explicit_stop")
+    assert alpaca == ["/v2/calendar"]
+    assert report["sip_prices"]["status"] == "already_saved"
+    assert "scope_status" not in report["sip_prices"]
+    assert report["split_technical"] == "covered"
+    assert report["sec_prepared"] == expected
+    assert [phase for phase, _ in attempts] == ["filings", "replay"]
+    assert attempts[0][1] == retry + timedelta(seconds=filing_window)
+    if mode == "new_filings":
+        assert report["sec_filings"] == {"status": "checked", "attempted": 1, "ready": 1}
+        assert _FACTS in archive[0].starts[provider_count:]
+    if mode == "explicit_stop":
+        assert report["sec_identity"] == "unavailable:R2OperationStopped"
+    if expected != "updated":
+        assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
+        return
+
+    ready = read_current_us_technical(
+        store, cutoff=clock[0] + timedelta(seconds=1), use_prepared_financial=True
+    )
+    assert ready is not None
+    assert ready.technical.price_session == _FRI
+    assert ready.technical.listing_session == _WED
+    assert ready.financial is not None
+    assert ready.financial.sec.cutoff == attempts[1][1]
+    (fund,) = ready.financial.operands_by_instrument.values()
+    assert fund.equity.amount_usd == 80
+    assert fund.annual.amount_usd == 140
+    assert store.put_keys.count(CURRENT_PREPARED_US_FINANCIAL_KEY) == 1

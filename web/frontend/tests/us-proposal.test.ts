@@ -62,6 +62,7 @@ it('renders the same saved ID and SHA, keeps USD price evidence distinct, and ha
   expect(html).toContain('USD 1.25')
   expect(html).toContain('USD +6.50')
   expect(html).toContain('USD -20.50')
+  expect(html).toContain('下方ケースは最大損失を示しません。')
   expect(html).toContain('us-proposal-fixture')
   expect(html).toContain('a'.repeat(64))
   expect(html).not.toMatch(/<button|<form|href|JPY/)
@@ -123,6 +124,7 @@ it.each([
   expect(html).toContain(title + '</h3>')
   expect(html).toContain(text)
   expect(html).toContain(comparable ? '無利息のUSD現金' : '比較未確定。')
+  expect(html.includes('下方ケースは最大損失を示しません。')).toBe(comparable)
   expect(html).not.toMatch(/<button|<form|JPY/)
 })
 
@@ -171,6 +173,10 @@ it('retains the two established outcomes while a saved object has no new action 
   expect(html(aapl)).toContain('判断保留</h3>')
   expect(html(aapl)).toContain('IEXの観測値では代用していません')
   expect(html(aapl)).not.toContain('価格の条件</h4>')
+
+  const deferredWithClose = html({ ...aapl, comparison_price: fixture.proposal!.comparison_price })
+  expect(deferredWithClose).toContain('比較の基準価格は確認済みです。')
+  expect(deferredWithClose).not.toContain('下方ケースは最大損失を示しません。')
 })
 
 it.each(['no_action', 'defer'] as const)('shows the SIP receipt and its own USD comparison for %s', action => {
@@ -244,15 +250,20 @@ it('distinguishes a published citation from an authored row without one, not fro
       state: { kind: 'loaded', data: { ...fixture, proposal: { ...proposal, model_perspectives: rows as USProposalPerspectiveView[] } } },
     }))
   const observed_at = '2026-11-28T12:00:00Z'
+  const labels = ['合成10-K 損益（対象期末 2025-12-31）', '合成10-Q 損益（対象期末 2026-09-30）']
   const html = render([
-    { model: 'technical_analysis', assessment: 'insufficient', summary: '単日の観測からは傾向を判断できない。', sources: [{ label: '合成資料・日足の確認', observed_at }] },
+    { model: 'company_financials', assessment: 'insufficient', summary: '年次と四半期の損益だけでは現金への転換を判断できない。', sources: labels.map(label => ({ label, observed_at })) },
     { model: 'external_assessment', assessment: 'insufficient', summary: '第三者評価の確認は足りない。', sources: [] },
     { model: 'social_trends', assessment: 'not_applicable', summary: '今回の問いの対象外。', sources: [] },
   ])
   expect(html).toContain('情報不足')
   expect(html).toContain('対象外')
-  expect(html).toContain('合成資料・日足の確認')
-  expect(html).toContain(`dateTime="${observed_at}"`)
+  const citations = (html.match(/<li\b[^>]*>[\s\S]*?<\/li>/g) ?? [])
+    .filter(item => labels.some(label => item.includes(label)))
+  expect(citations).toHaveLength(2)
+  for (const label of labels) {
+    expect(citations.find(item => item.includes(label))).toContain(`dateTime="${observed_at}"`)
+  }
   expect(html).toContain('反証の全文は掲載していません。')
   expect(html.match(/この観点に掲載された出典はありません。/g)).toHaveLength(2)
   expect(html).not.toContain('観点別の評価が保存されていません')
@@ -277,6 +288,7 @@ it('does not copy the IEX price into the official-close slot for a deferred deci
   expect(html).toContain('判断保留')
   expect(html).toMatch(/比較の基準価格<\/dt><dd[^>]*>未確認<\/dd>/)
   expect(html).toContain('USD 90.900〜125.03')
+  expect(html).toMatch(/<h5[^>]*>調査時点の未確認事項<\/h5>/)
   expect(html).toContain('取引所終値を確認できていない。')
   expect(html).not.toContain('見送り')
   expect(html).not.toContain('USD 100.50')

@@ -604,7 +604,7 @@ def render_research(bundle: _Record, load: _Loader, *, synthetic: bool) -> str:
                 "- 次の調査: 売上が株主に帰属するキャッシュへどうつながるかを比較決算で検証する。"
             )
         lines.append(
-            "- 売買: `no_action`。この集計と売上だけでは、"
+            "- 売買判断: 未実施（調査のみ）。この集計と売上だけでは、"
             "一株価値・保有資金・執行条件を判断できない。"
         )
     return "\n".join(lines) + "\n"

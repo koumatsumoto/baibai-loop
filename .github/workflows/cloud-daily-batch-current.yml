@@ -1,8 +1,6 @@
 name: cloud-daily-batch
 # The watchdog reads the actual as-of from the terminal result.
-run-name: >-
-  ${{ (inputs.us_only || inputs.us_current_roster_backfill != '') && 'us-market-only'
-  || format('daily {0}', inputs.asof || '') }}
+run-name: ${{ format('daily {0}', inputs.asof || '') }}
 
 on:
   schedule:
@@ -15,26 +13,16 @@ on:
         description: "モデル基準日 YYYY-MM-DD。空欄は元run作成時のJST日（直近完了日ではない）。寄前・場中はJSTの前日を明示"
         required: false
         type: string
-      jp_input_probe_ticker:
-        description: "任意: 日本株L3入力を確認する公開テスト用銘柄コード1つ（非秘密）。提案の作成・保存はしない"
-        required: false
-        type: string
+      scope:
+        description: "daily: 通常の日米日次。saved-inputs: 米国の取得を起動せず、保存済み入力で統合・公開"
+        required: true
+        type: choice
+        default: daily
+        options:
+          - daily
+          - saved-inputs
       edinet_metrics_acceptance:
-        description: "事前比較したEDINET固定入力・revision・有限sample結果の受入JSON。空欄は通常統合"
-        required: false
-        type: string
-      us_market:
-        description: "米国株の日足保存・銘柄マスター更新も実行する。日本株の基準日とは別"
-        required: false
-        type: boolean
-        default: false
-      us_only:
-        description: "米国の日次入力だけを実行する（日本株の統合・公開、基準日指定は対象外）"
-        required: false
-        type: boolean
-        default: false
-      us_current_roster_backfill:
-        description: "任意: 引け済みのNY立会日（YYYY-MM-DD）を現在の銘柄一覧で補完。米国だけ実行し、当時の銘柄一覧を再現しない"
+        description: "【EDINET抽出の切替時のみ】事前比較済みの受入条件JSON。通常は空欄"
         required: false
         type: string
 
@@ -42,9 +30,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: >-
-    ${{ (inputs.us_only || inputs.us_current_roster_backfill != '') && 'us-market-recovery'
-    || 'common-source-integration' }}
+  group: common-source-integration
   queue: max
   cancel-in-progress: false
 
@@ -52,7 +38,9 @@ jobs:
   retirement:
     if: >-
       ${{ github.ref == 'refs/heads/main'
-      && !inputs.us_only && inputs.us_current_roster_backfill == '' }}
+      && (github.event_name == 'schedule'
+      || (github.event_name == 'workflow_dispatch'
+      && (inputs.scope == 'daily' || inputs.scope == 'saved-inputs'))) }}
     uses: ./.github/workflows/cloud-writer-retirement.yml
     permissions:
       contents: read
@@ -183,6 +171,12 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: jobs/scripts/r2_transfer.sh hydrate-market-for-daily
+
+      # Check the pinned published predecessor, not rows this attempt will produce.
+      - name: Require explicit acceptance for the first EDINET metric revision
+        id: edinet-metrics-predecessor
+        if: ${{ inputs.edinet_metrics_acceptance == '' }}
+        run: uv run python -m baibai_jobs.integration.edinet_metric_acceptance --require-published-predecessor --market stores/market/market.sqlite
 
       - name: Apply fixed original receipts and common offline extraction
         id: source-integration
@@ -339,24 +333,13 @@ jobs:
             --lease-release-outcome "${{ steps.lease-release.outcome }}" \
             --cancelled "${{ steps.cancellation.outputs.cancelled || 'false' }}"
 
-      - name: Check one Japan proposal input on this runner (not proposal publication)
-        id: jp-input-probe
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.jp_input_probe_ticker != '' && steps.batch.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          if ! timeout 120s uv run --offline --no-sync python -m tools.diagnostics.check_daily_jp_inputs >> "$GITHUB_STEP_SUMMARY"; then
-            echo "::error::Japan proposal input check failed; see step summary."
-            exit 1
-          fi
-
   # The JP publication still runs and reports its own outcome if the US job fails.
   us-market:
     if: >-
       ${{ github.ref == 'refs/heads/main'
       && (github.event_name == 'schedule'
-      || (github.event_name == 'workflow_dispatch'
-      && (inputs.us_market || inputs.us_only || inputs.us_current_roster_backfill != ''))) }}
-    # Standalone recovery need not wait for JP, but never start two US writers.
+      || (github.event_name == 'workflow_dispatch' && inputs.scope == 'daily')) }}
+    # Share this lock with US recovery so the input writer is never duplicated.
     concurrency:
       group: us-market-input-writer
       queue: max
@@ -391,15 +374,9 @@ jobs:
         id: us-market-inputs
         env:
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
-          US_CURRENT_ROSTER_BACKFILL: ${{ inputs.us_current_roster_backfill }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
           APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
-        run: |
-          args=(--run-created-at "$RUN_CREATED_AT" --event "$GITHUB_EVENT_NAME")
-          if [[ -n "${US_CURRENT_ROSTER_BACKFILL:-}" ]]; then
-            args+=(--current-roster-backfill "$US_CURRENT_ROSTER_BACKFILL")
-          fi
-          uv run --offline --no-sync python -m baibai_jobs.integration.us_market_daily "${args[@]}"
+        run: bash jobs/scripts/acquire-us-market-inputs.sh

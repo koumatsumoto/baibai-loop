@@ -7,6 +7,7 @@ from html import escape
 
 import pytest
 
+from baibai_engine.data_collection.providers.sec_edgar import SecReportedTicker
 from baibai_engine.machine_analysis.observations.financials import sec_filing_cover
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import SecFilingWitness
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
@@ -14,6 +15,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_filing_cover imp
     SecFilingCoverCapture,
     observe_sec_cover_security,
 )
+from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import SecListingIssuer
 
 _CIK = "0000123456"
 _ACCESSION = "0000123456-26-000010"
@@ -72,13 +74,29 @@ def _capture(rows=None, *, contexts=None, doctype="<!DOCTYPE html>", hidden="", 
     )
 
 
-def _observe(receipt, *, symbol="ABC.A", venue="XNYS", filing=_FILING, cutoff=_CUTOFF):
+def _observe(
+    receipt,
+    *,
+    symbol="ABC.A",
+    reported_symbol=None,
+    association_cik=_CIK,
+    venue="XNYS",
+    filing=_FILING,
+    cutoff=_CUTOFF,
+):
+    reported = SecReportedTicker(
+        reported_symbol or symbol,
+        association_cik,
+        "native:submissions",
+        "a" * 64,
+        _ACCEPTED,
+        "/tickers/0",
+    )
     return observe_sec_cover_security(
         receipt,
         filing=filing,
         primary_document=_PRIMARY,
-        sec_symbol=symbol,
-        primary_mic=venue,
+        association=SecListingIssuer((venue, symbol), "/data/0", reported.symbol, reported),
         cutoff=cutoff,
     )
 
@@ -132,6 +150,114 @@ def test_one_share_class_does_not_inherit_another_class_title():
     assert class_b.common_stock is False
     assert class_a.context_ref != class_b.context_ref
     assert _observe(receipt, symbol="ABC") == "no_matching_context"
+
+
+def test_exact_bound_class_spelling_can_identify_filed_common_stock():
+    receipt = _capture(
+        _row("Common Stock", symbol="BIO", ref="a")
+        + _row("Class B Common Stock, Par Value $0.0001 per share", symbol="BIO.B", ref="b"),
+        contexts=_context("a") + _context("b"),
+    )
+    class_b = _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B")
+    assert isinstance(class_b, SecCoverSecurity)
+    assert class_b.common_stock is True
+    assert (class_b.symbol, class_b.context_ref) == ("BIO.B", "b")
+    assert _observe(receipt, symbol="BIO.B", reported_symbol="BIO-A") == "no_matching_context"
+    assert _observe(receipt, symbol="BIO-B") == "no_matching_context"
+    assert (
+        _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B", association_cik="0000999999")
+        == "no_matching_context"
+    )
+
+
+@pytest.mark.parametrize("title", ["Class A Common Stock", "Common Stock Class A"])
+def test_conflicting_cover_class_title_disqualifies_only_the_alternate(title):
+    receipt = _capture(_row(title, symbol="BIO.B"))
+    assert _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B") == "no_matching_context"
+    exact = _observe(receipt, symbol="BIO.B")
+    assert isinstance(exact, SecCoverSecurity)
+    assert exact.common_stock is True
+
+
+def test_bound_series_common_stock_keeps_each_class_in_its_own_cover_context():
+    # The legal series name does not have to be the ticker's suffix.
+    title = "Series N Non-Voting Common Stock, $0.001 par value"
+    receipt = _capture(
+        _row("Common Stock", symbol="UHAL", ref="a") + _row(title, symbol="UHAL.B", ref="b"),
+        contexts=_context("a") + _context("b"),
+    )
+    ordinary = _observe(receipt, symbol="UHAL")
+    series = _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B")
+    assert isinstance(ordinary, SecCoverSecurity)
+    assert isinstance(series, SecCoverSecurity)
+    assert (ordinary.symbol, ordinary.context_ref, ordinary.common_stock) == ("UHAL", "a", True)
+    assert (series.symbol, series.context_ref, series.common_stock) == ("UHAL.B", "b", True)
+    assert series.security_title == title
+    assert _observe(receipt, symbol="UHAL.N", reported_symbol="UHAL-N") == "no_matching_context"
+    assert (
+        _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B", venue="XNAS")
+        == "no_matching_context"
+    )
+    assert (
+        _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B", association_cik="0000999999")
+        == "no_matching_context"
+    )
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Series N Class A Non-Voting Common Stock",
+        "Series N Non-Voting Common Stock Class A",
+        "Series N Non-Voting Preferred Stock",
+        "Series N American Depositary Shares",
+        "Series N Common Stock Purchase Warrants",
+    ],
+)
+def test_series_prefix_does_not_admit_the_wrong_class_or_a_noncommon_security(title):
+    receipt = _capture(_row(title, symbol="UHAL.B"))
+    assert _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B") == "no_matching_context"
+
+
+def test_bound_series_common_stock_still_rejects_competing_cover_contexts():
+    title = "Series N Non-Voting Common Stock, $0.001 par value"
+    receipt = _capture(
+        _row(title, symbol="UHAL.B", ref="a") + _row(title, symbol="UHAL-B", ref="b"),
+        contexts=_context("a") + _context("b"),
+    )
+    assert _observe(receipt, symbol="UHAL.B", reported_symbol="UHAL-B") == "ambiguous_context"
+
+
+def test_generic_common_title_is_enough_when_both_bound_symbols_identify_the_same_class():
+    receipt = _capture(_row("Common Stock", symbol="BIO.B"))
+    observed = _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B")
+    assert isinstance(observed, SecCoverSecurity)
+    assert observed.common_stock is True
+
+
+def test_dual_cover_spellings_for_one_bound_class_are_ambiguous():
+    receipt = _capture(
+        _row("Common Stock", symbol="BIO-B", ref="a")
+        + _row("Common Stock", symbol="BIO.B", ref="b"),
+        contexts=_context("a") + _context("b"),
+    )
+    assert _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B") == "ambiguous_context"
+
+
+@pytest.mark.parametrize(
+    ("cover_symbol", "title"),
+    [
+        ("BIO/B", "Common Stock"),
+        ("BIOB", "Common Stock"),
+        ("BIO.A", "Common Stock"),
+        ("BIO.B", "Preferred Stock"),
+    ],
+)
+def test_unwitnessed_spelling_or_noncommon_alternative_does_not_expand_cover_match(
+    cover_symbol, title
+):
+    receipt = _capture(_row(title, symbol=cover_symbol))
+    assert _observe(receipt, symbol="BIO.B", reported_symbol="BIO-B") == "no_matching_context"
 
 
 def test_nyse_american_common_shares_form_of_title_is_ordinary_not_main_nyse():

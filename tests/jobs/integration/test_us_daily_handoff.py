@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -21,11 +22,12 @@ from tests.jobs.integration.test_us_daily_plan import (
 from tests.jobs.integration.test_us_daily_prices import _CALENDAR_ROWS, _payload
 from tests.tools.test_us_research_report import _draft, _write
 from tools.experiments.us_research_mvp import _adjacent_loader, _fixed_alpaca_capture
-from tools.experiments.us_research_report import _calendar_proof
+from tools.experiments.us_research_report import _calendar_proof, _daily_close_proof
 from tools.experiments.us_research_report import main as research_cli
 
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
 from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
+from baibai_engine.investment_judgment.us_research_admission import require_us_research_listing
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
 )
@@ -102,8 +104,7 @@ def invoke(tmp_path, monkeypatch, capsys):
                 command,
                 "--source",
                 "alpaca-us-daily",
-                "--asof",
-                expected.isoformat(),
+                *(["--asof", expected.isoformat()] if expected is not None else []),
                 "--current-listing-master",
                 str(pinned),
                 "--directory",
@@ -210,44 +211,140 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
 
 
 @pytest.mark.parametrize("venue", ["XASE", "ARCX", "BATS", "TXSE"])
+@pytest.mark.parametrize(
+    ("acquired_at", "wire_end"),
+    [
+        (_CUTOFF, _FRI.isoformat()),
+        (datetime(2026, 11, 27, 18, 16, tzinfo=UTC), "2026-11-27T18:00:00Z"),
+    ],
+    ids=("fully-aged-date", "short-session-same-day"),
+)
 def test_additional_primary_venue_requires_its_generated_daily_handoff(
-    invoke, tmp_path, capsys, venue
+    invoke, tmp_path, capsys, monkeypatch, venue, acquired_at, wire_end
 ):
     ticker = "SYNTH"
     assets = (((venue, ticker), 1),)
-    prior = observe_alpaca_us(assets, at=_CUTOFF - timedelta(days=3))
-    current = observe_alpaca_us(assets, at=_CUTOFF - timedelta(minutes=1), previous=prior)
+    prior = observe_alpaca_us(assets, at=acquired_at - timedelta(days=3))
+    current = observe_alpaca_us(assets, at=acquired_at - timedelta(minutes=1), previous=prior)
+    monkeypatch.setattr(us_daily_handoff, "_now", lambda: acquired_at)
 
     def receive(request):
         parts = urlsplit(str(request.url))
-        if parts.path == "/v2/calendar":
-            return _calendar_only(request)
         query = parse_qs(parts.query)
+        if parts.path == "/v2/calendar":
+            return _whole(
+                request, [row for row in _CALENDAR_ROWS if row["date"] <= query["end"][0]]
+            )
         assert (query["symbols"], query["feed"], query["adjustment"], query["asof"]) == (
             [ticker],
             ["sip"],
             ["raw"],
             ["-"],
         )
-        assert query["start"] == query["end"] == [_FRI.isoformat()]
+        assert query["start"] == [_FRI.isoformat()]
+        if query["end"] == [_FRI.isoformat()] and wire_end != _FRI.isoformat():
+            return _whole(
+                request,
+                {"message": "subscription does not permit querying recent SIP data"},
+                status=403,
+            )
+        assert query["end"] == [wire_end]
         return _whole(request, _payload((ticker,)))
 
-    code, _, _, directory, pinned = invoke(receive, current=current)
+    code, _, calls, directory, pinned = invoke(receive, current=current)
     assert code == 0
+    assert len(calls) == 2
     manifest = directory / "batch-001/capture.json"
     calendar = _calendar_proof(directory / "calendar.json")
     spec = json.loads(manifest.read_bytes())
-    fixed = _fixed_alpaca_capture(
-        spec, (ticker,), _adjacent_loader(manifest), _CUTOFF, adjustment="raw", feed="sip"
+    assert spec["start"] == spec["end"] == _FRI.isoformat()
+    wire_end_at = datetime.fromisoformat(wire_end) if "T" in wire_end else None
+    assert spec.get("end_at") == (wire_end_at.isoformat() if wire_end_at is not None else None)
+    fixed, pin = _daily_close_proof(
+        SimpleNamespace(
+            expected_session_et=_FRI,
+            session_close_at=calendar.session(_FRI).close_at,
+            cutoff_at=acquired_at,
+        ),
+        manifest,
     )
-    assert not isinstance(fixed, str)
-    _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, venue=venue, ticker=ticker)
+    assert fixed.query.end_at == wire_end_at
+    assert pin == sha256(pinned.read_bytes()).hexdigest()
+    _app_roundtrip(
+        tmp_path,
+        capsys,
+        pinned,
+        manifest,
+        calendar,
+        fixed,
+        venue=venue,
+        ticker=ticker,
+        acquired_at=acquired_at,
+    )
 
 
-def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue, ticker):
+def test_direct_handoff_does_not_fetch_sip_before_the_verified_close_plus_delay(
+    invoke, monkeypatch
+):
+    # The shortened session closed at 13:00 ET, not the ordinary 16:00.
+    now = datetime(2026, 11, 27, 18, 15, 59, tzinfo=UTC)
+    monkeypatch.setattr(us_daily_handoff, "_now", lambda: now)
+    assets = ((("XNYS", "SYNTH"), 1),)
+    current = observe_alpaca_us(assets, at=now - timedelta(hours=3))
+
+    def receive(request):
+        assert urlsplit(str(request.url)).path == "/v2/calendar"
+        return _whole(request, _CALENDAR_ROWS[:1])
+
+    code, output, calls, directory, _ = invoke(receive, current=current)
+    assert code == 1
+    assert len(calls) == 1
+    assert json.loads(output.out)["status"] == "pending_historical_sip"
+    assert not directory.exists()
+
+
+def test_direct_handoff_freezes_end_after_receiving_the_calendar_and_across_pages(
+    invoke, monkeypatch
+):
+    now = datetime(2026, 11, 30, 21, 16, 28, tzinfo=UTC)
+    monkeypatch.setattr(us_daily_handoff, "_now", lambda: now)
+    assets = ((("XNAS", "GOOGL"), 1), (("XNYS", "SYNTH"), 2))
+    current = observe_alpaca_us(assets, at=now - timedelta(hours=3))
+    ends = []
+
+    def receive(request):
+        nonlocal now
+        parts = urlsplit(str(request.url))
+        if parts.path == "/v2/calendar":
+            now += timedelta(seconds=2)
+            return _calendar_only(request)
+        query = parse_qs(parts.query)
+        assert query["start"] == [_MON.isoformat()]
+        ends.extend(query["end"])
+        now += timedelta(seconds=10)
+        if "page_token" not in query:
+            return _whole(request, _payload(("GOOGL",), day=_MON, next_page="page-2"))
+        assert query["page_token"] == ["page-2"]
+        return _whole(request, _payload(("SYNTH",), day=_MON))
+
+    code, output, calls, directory, _ = invoke(receive, expected=_MON, current=current)
+    assert code == 0
+    assert len(calls) == 3
+    assert ends == ["2026-11-30T21:00:30Z"] * 2
+    assert json.loads(output.out)["asof"] == _MON.isoformat()
+    assert json.loads(output.out)["received"] == 2
+    manifest = directory / "batch-001/capture.json"
+    spec = json.loads(manifest.read_bytes())
+    assert spec["start"] == spec["end"] == _MON.isoformat()
+    assert spec["end_at"] == "2026-11-30T21:00:30+00:00"
+
+
+def _app_roundtrip(
+    tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue, ticker, acquired_at=_CUTOFF
+):
     # Use the native files at the same real CLI stages as an operator.
     def when(minutes):
-        return (_CUTOFF + timedelta(minutes=minutes)).isoformat()
+        return (acquired_at + timedelta(minutes=minutes)).isoformat()
 
     raw = _draft(ticker=ticker)
     raw.pop("iex_band")
@@ -262,7 +359,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
             ticker=ticker,
             session_et=_FRI,
             session_close_at=calendar.session(_FRI).close_at,
-            cutoff_at=_CUTOFF,
+            cutoff_at=acquired_at,
         ),
     )
     daily_only = venue not in {"XNAS", "XNYS"}
@@ -276,7 +373,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
     ]
     draft = _write(tmp_path / "research-draft.json", raw)
     initial = ["draft-digest", draft, *context]
-    at = _CUTOFF + timedelta(minutes=1)
+    at = acquired_at + timedelta(minutes=1)
     report = manifest.parent.parent / "result.json"
     original_result = report.read_bytes()
     if daily_only:
@@ -312,12 +409,14 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
     binding = json.loads(capsys.readouterr().out)
     replacement = tmp_path / "same-label-other-instrument.json"
     another = (((venue, ticker), 999),)
-    prior = observe_alpaca_us(another, at=_CUTOFF - timedelta(days=3))
-    current = observe_alpaca_us(another, at=_CUTOFF, previous=prior)
+    prior = observe_alpaca_us(another, at=acquired_at - timedelta(days=3))
+    current = observe_alpaca_us(another, at=acquired_at, previous=prior)
     replacement.write_bytes(encode_current_listing_master({"US": current}))
     wrong_context = [context[0], str(replacement), *context[2:]]
     assert (
-        research_cli(["draft-digest", draft, *wrong_context], now=_CUTOFF + timedelta(minutes=1))
+        research_cli(
+            ["draft-digest", draft, *wrong_context], now=acquired_at + timedelta(minutes=1)
+        )
         == 2
     )
     assert capsys.readouterr().err == "FAIL draft\n"
@@ -336,7 +435,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
     assert (
         research_cli(
             ["save", draft, analysis_review, "--output", analysis, *wrong_context],
-            now=_CUTOFF + timedelta(minutes=3),
+            now=acquired_at + timedelta(minutes=3),
         )
         == 2
     )
@@ -345,7 +444,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
     assert (
         research_cli(
             ["save", draft, analysis_review, "--output", analysis, *context],
-            now=_CUTOFF + timedelta(minutes=3),
+            now=acquired_at + timedelta(minutes=3),
         )
         == 0
     )
@@ -379,7 +478,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
         assert (
             research_cli(
                 ["proposal-digest", analysis, decision, *formal_context],
-                now=_CUTOFF + timedelta(minutes=4),
+                now=acquired_at + timedelta(minutes=4),
             )
             == 2
         )
@@ -388,7 +487,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
         assert (
             research_cli(
                 ["proposal-digest", analysis, decision, *wrong_context],
-                now=_CUTOFF + timedelta(minutes=4),
+                now=acquired_at + timedelta(minutes=4),
             )
             == 2
         )
@@ -399,7 +498,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
     assert (
         research_cli(
             ["proposal-digest", analysis, decision, *formal_context],
-            now=_CUTOFF + timedelta(minutes=4),
+            now=acquired_at + timedelta(minutes=4),
         )
         == 2
     )
@@ -408,7 +507,7 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
     assert (
         research_cli(
             ["proposal-digest", analysis, decision, *formal_context],
-            now=_CUTOFF + timedelta(minutes=4),
+            now=acquired_at + timedelta(minutes=4),
         )
         == 0
     )
@@ -436,11 +535,11 @@ def _app_roundtrip(tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue
     ]
     before = db.read_bytes()
     report.unlink()
-    assert research_cli(publication, now=_CUTOFF + timedelta(minutes=6)) == 2
+    assert research_cli(publication, now=acquired_at + timedelta(minutes=6)) == 2
     assert capsys.readouterr().err == "FAIL US proposal draft\n"
     assert db.read_bytes() == before
     report.write_bytes(original_result)
-    assert research_cli(publication, now=_CUTOFF + timedelta(minutes=6)) == 0
+    assert research_cli(publication, now=acquired_at + timedelta(minutes=6)) == 0
     assert json.loads(capsys.readouterr().out) == proposal_binding
     manifest.unlink()
     assert (
@@ -514,6 +613,82 @@ def test_raw_daily_uses_the_calendar_to_select_the_listing_session(
     assert calendar.is_open(_FRI + timedelta(days=1)) is False
     assert calendar.session(_FRI).shortened is True
     assert (directory / "batch-001" / "capture.json").is_file()
+
+
+@pytest.mark.parametrize("age", [0, 2, 3], ids=["D", "P-before-holiday", "older-than-P"])
+def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(invoke, caplog, age):
+    # Open Monday before its close; Friday closed early and Thursday was a holiday.
+    key = ("ARCX", "SYNTH")
+    observed = datetime(2026, 11, 27, 14, tzinfo=UTC) - timedelta(days=age)
+    current = observe_alpaca_us(((key, 1),), at=observed)
+    wed = {"date": "2026-11-25", "open": "09:30", "close": "16:00"}
+
+    def receive(request):
+        if urlsplit(str(request.url)).path == "/v2/calendar":
+            return _whole(request, [wed, *_CALENDAR_ROWS])
+        query = parse_qs(urlsplit(str(request.url)).query)
+        assert query["symbols"] == [key[1]]
+        assert query["start"] == query["end"] == [_FRI.isoformat()]
+        return _whole(request, _payload((key[1],)))
+
+    code, _, calls, directory, pinned = invoke(receive, current=current)
+    assert code == 0
+    assert len(calls) == 2
+    result = json.loads((directory / "result.json").read_bytes())
+    assert (result["asof"], result["listing_session"]) == (str(_FRI), str(observed.date()))
+    assert str(observed.date()) in caplog.text
+    assert str(_FRI) in caplog.text
+    calendar = _calendar_proof(directory / "calendar.json")
+    close = calendar.session(_FRI).close_at
+    fixed, digest = _daily_close_proof(
+        SimpleNamespace(expected_session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF),
+        directory / result["batches"][0]["proof"],
+    )
+    assert digest == sha256(pinned.read_bytes()).hexdigest()
+    assert sip_daily_close_fields(
+        fixed, ticker=key[1], session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF
+    )["session_et"] == str(_FRI)
+    listing = read_local_listing_master(pinned, expected_sha256=digest)["US"]
+    basis = require_us_research_listing(
+        listing,
+        calendar,
+        key=key,
+        cutoff=_CUTOFF,
+        checked_at=_CUTOFF,
+        price_session=_FRI,
+        session_close_at=close,
+        allow_previous_roster=True,
+    )
+    assert basis.instrument_id == current.slice.rows[0].instrument_id
+    assert basis.listing_session_et == observed.date()
+    assert basis.admitted_session == _MON
+
+
+@pytest.mark.parametrize(
+    ("expected", "received", "with_prior"),
+    [
+        (None, "2026-11-25T15:00Z", True),  # Unpinned implicit acquisition keeps its old scope.
+        (_MON, "2026-11-25T15:00Z", True),  # The requested session has not closed.
+        (_FRI, "2026-11-25T15:00Z", False),  # No verified P; never guess the date.
+        (_FRI, "2026-11-27T18:01Z", True),  # First identity observed after the short close.
+        (_FRI, "2026-11-30T14:19Z", True),  # Same ticker newly listed today.
+    ],
+)
+def test_raw_handoff_never_invents_a_closed_session_or_listing(
+    invoke, expected, received, with_prior
+):
+    current = observe_alpaca_us(((("ARCX", "SYNTH"), 1),), at=datetime.fromisoformat(received))
+
+    def only_calendar(request):
+        assert urlsplit(str(request.url)).path == "/v2/calendar"
+        wed = {"date": "2026-11-25", "open": "09:30", "close": "16:00"}
+        return _whole(request, ([wed] if with_prior else []) + list(_CALENDAR_ROWS))
+
+    code, output, calls, directory, _ = invoke(only_calendar, current=current, expected=expected)
+    assert code == 1
+    assert len(calls) == 1
+    assert not directory.exists()
+    assert json.loads(output.out)["status"] == "session_or_scope_unavailable"
 
 
 def test_explicit_nonlatest_date_fails_before_sip_call_and_no_packet(invoke):

@@ -788,3 +788,111 @@ def test_latest_screening_may_precede_the_independently_verified_valuation_close
     assert (served["screening_session_et"], served["session_et"]) == (str(_DAY), str(monday))
     assert "screening_basis" not in served
     assert served["action_basis"]["condition_met_at_recorded_close"] is False
+
+
+def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
+    tmp_path, capsys, screening
+):
+    runs, raw = screening(with_sec=True)
+    # A Sunday receipt through Sunday cannot say whether Monday has closed.
+    cutoff = datetime(2026, 11, 30, 4, 58, tzinfo=UTC)
+    check_at = cutoff + timedelta(minutes=4)
+    monday, prior = date(2026, 11, 30), date(2026, 11, 25)
+    friday_close = datetime(2026, 11, 27, 18, tzinfo=UTC)
+    original = write_calendar_capture(
+        tmp_path / "calendar-sunday.json",
+        start=prior,
+        end=date(2026, 11, 29),
+        sessions={prior: "16:00", _DAY: "13:00"},
+        received_at=cutoff,
+    )
+
+    def check_proof(name, received_at, *, friday_end="13:00"):
+        return write_calendar_capture(
+            tmp_path / name,
+            start=prior,
+            end=monday,
+            sessions={prior: "16:00", _DAY: friday_end, monday: "16:00"},
+            received_at=received_at,
+        )
+
+    checked = check_proof("calendar-monday.json", check_at)
+    future = check_proof("calendar-not-received.json", check_at + timedelta(seconds=1))
+    different_close = check_proof("calendar-different-close.json", check_at, friday_end="12:00")
+    capture = tmp_path / "sip-close.json"
+    observations = write_sip_daily_price(
+        capture,
+        ticker="GOOGL",
+        session_et=_DAY,
+        received_at=cutoff,
+        price="120",
+    )
+    master = tmp_path / "listing.json"
+    current = observe_alpaca_us(
+        ((("XNAS", "GOOGL"), 1),), at=datetime(2026, 11, 25, 15, tzinfo=UTC)
+    )
+    master.write_bytes(encode_current_listing_master({"US": current}))
+    raw.update(
+        cutoff_at=cutoff.isoformat(),
+        prepared_at=cutoff.isoformat(),
+        daily_close=sip_daily_close_fields(
+            observations,
+            ticker="GOOGL",
+            session_et=_DAY,
+            session_close_at=friday_close,
+            cutoff_at=cutoff,
+        ),
+        comparison=_draft()["comparison"],
+        unresolved=[],
+    )
+    draft = _write(tmp_path / "cutoff-draft.json", raw)
+    proof_flags = ["--runs-path", str(runs), "--daily-close-proof", str(capture)]
+    original_flags = [*proof_flags, *current_flags(master, original)]
+    assert author(["draft-digest", draft, *original_flags], now=cutoff) == 0
+    first = json.loads(capsys.readouterr().out)
+    checked_flags = [*original_flags, "--checked-calendar-proof", str(checked)]
+    assert author(["draft-digest", draft, *checked_flags], now=check_at) == 0
+    assert json.loads(capsys.readouterr().out) == first
+    review = _write(
+        tmp_path / "cutoff-review.json",
+        {
+            **first,
+            "reviewer_identity": "independent research reviewer",
+            "reviewed_at": check_at.isoformat(),
+            "conclusion": "pass",
+            "notes": "Synthetic old draft retained unchanged.",
+        },
+    )
+    output = tmp_path / "cutoff-reviewed.json"
+    save = ["save", draft, review, "--output", str(output)]
+    for flags, checked_at in (
+        (original_flags, check_at),
+        ([*proof_flags, *current_flags(master, checked)], check_at),
+        ([*original_flags, "--checked-calendar-proof", str(original)], check_at),
+        ([*original_flags, "--checked-calendar-proof", str(future)], check_at),
+        ([*original_flags, "--checked-calendar-proof", str(different_close)], check_at),
+        (checked_flags, datetime(2026, 11, 30, 21, 1, tzinfo=UTC)),
+    ):
+        assert author([*save, *flags], now=checked_at) == 2
+        assert capsys.readouterr().err == "FAIL draft\n"
+        assert not output.exists()
+    assert author([*save, *checked_flags], now=check_at) == 0
+    saved = json.loads(output.read_bytes())
+    assert saved["review"]["draft_sha256"] == first["draft_sha256"]
+    assert saved["draft"]["cutoff_at"] == cutoff.isoformat().replace("+00:00", "Z")
+    assert saved["draft"]["expected_session_et"] == str(_DAY)
+    assert saved["draft"]["listing_basis"]["listing_session_et"] == str(prior)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("proposal-digest", "report.json", "decision.json"),
+        ("proposal-save", "report.json", "decision.json", "review.json", "--db", "app.sqlite"),
+    ],
+)
+def test_a_second_calendar_is_only_used_to_check_research(command, capsys):
+    with pytest.raises(SystemExit) as error:
+        author([*command, "--checked-calendar-proof", "extra-calendar.json"])
+    assert error.value.code == 2
+    assert capsys.readouterr().err == "FAIL arguments\n"

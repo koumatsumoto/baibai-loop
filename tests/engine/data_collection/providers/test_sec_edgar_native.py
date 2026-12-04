@@ -3,6 +3,7 @@ from hashlib import sha256
 from uuid import UUID
 
 import pytest
+from botocore.exceptions import NoCredentialsError, ReadTimeoutError
 from tests.helpers.r2_store import CheckedMemoryR2Store, VerifiedMemoryR2Store
 
 from baibai_engine.data_collection.providers import sec_edgar_native
@@ -18,7 +19,13 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     write_sec_intake_current,
     write_sec_original,
 )
-from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, R2Error
+from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
+from baibai_engine.storage.objects.r2 import (
+    LakeCASConflict,
+    LakePublishError,
+    R2Error,
+    R2OperationStopped,
+)
 
 DAY = date(2026, 11, 27)
 PREVIOUS_DAY = date(2026, 11, 25)
@@ -167,6 +174,92 @@ def test_lost_raw_put_ack_does_not_require_uploading_the_same_bytes_again():
     assert read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size) == body
 
 
+@pytest.mark.parametrize(
+    ("failure", "retained", "reads", "recovered"),
+    [
+        (500, b"original", 1, True),
+        (502, b"original", 1, True),
+        (503, None, 1, False),
+        (502, b"modified", 1, False),  # Same size, even with the claimed original digest.
+        (504, b"original!", 1, False),
+        (401, b"original", 0, False),
+        (403, b"original", 0, False),
+        (429, b"original", 0, False),
+        (501, b"original", 0, False),
+        (None, b"original", 0, False),
+        (NoCredentialsError(), b"original", 0, False),
+        (ReadTimeoutError(endpoint_url="https://example.invalid"), b"original", 1, True),
+        (ReadTimeoutError(endpoint_url="https://example.invalid"), None, 1, False),
+        (ReadTimeoutError(endpoint_url="https://example.invalid"), b"modified", 1, False),
+    ],
+)
+def test_failed_original_create_reconciles_only_verified_bytes_without_a_second_put(
+    failure, retained, reads, recovered
+):
+    body = b"original"
+    ref = _receipt(SUBMISSIONS, body)
+    status = failure if isinstance(failure, int) else None
+    cause = failure if isinstance(failure, Exception) else None
+    put_error = R2Error("failed conditional PUT", http_status=status)
+
+    class _FailedPut(_Store):
+        def put_file(self, key, path, **kwargs):
+            self.put_keys.append(key)
+            assert kwargs["if_none_match"] is True
+            assert kwargs["if_match"] is None
+            if retained is not None:
+                self.store_object(key, retained, sha256=ref.body_sha256)
+            raise put_error from cause
+
+        def get_verified_object(self, key, *, sha256, max_bytes):
+            assert (sha256, max_bytes) == (ref.body_sha256, len(body))
+            return super().get_verified_object(key, sha256=sha256, max_bytes=max_bytes)
+
+    store = _FailedPut()
+    if recovered:
+        write_sec_original(store, ref, body)
+    else:
+        with pytest.raises(R2Error) as raised:
+            write_sec_original(store, ref, body)
+        assert raised.value is put_error
+    key = sec_edgar_native.SEC_ORIGINAL_OBJECT_PREFIX + ref.body_sha256
+    assert store.put_keys == [key]
+    assert store.get_keys == [key] * reads
+
+
+@pytest.mark.parametrize(
+    ("read_error", "stop"),
+    [
+        (KeyError("ETag"), False),
+        (R2Error("read denied", http_status=403), False),
+        (AcquisitionDeadlineExceeded("expired"), True),
+        (R2OperationStopped("stopped"), True),
+    ],
+)
+def test_inconclusive_original_read_preserves_put_failure_but_respects_operation_stops(
+    read_error, stop
+):
+    put_error = R2Error("failed conditional PUT", http_status=502)
+
+    class _FailedRead(_Store):
+        def put_file(self, key, path, **kwargs):
+            self.put_keys.append(key)
+            raise put_error
+
+        def get_verified_object(self, key, *, sha256, max_bytes):
+            self.get_keys.append(key)
+            raise read_error
+
+    store = _FailedRead()
+    expected = read_error if stop else put_error
+    body = b"original"
+    with pytest.raises(type(expected)) as raised:
+        write_sec_original(store, _receipt(SUBMISSIONS, body), body)
+    assert raised.value is expected
+    assert len(store.put_keys) == 1
+    assert store.get_keys == store.put_keys
+
+
 def test_cas_prevents_stale_writers_and_exact_replay_is_a_noop():
     store = _Store()
     first = write_sec_intake_current(
@@ -185,6 +278,114 @@ def test_cas_prevents_stale_writers_and_exact_replay_is_a_noop():
     before = tuple(store.put_keys)
     assert write_sec_intake_current(store, winner.checkpoint, previous=winner) == winner
     assert tuple(store.put_keys) == before
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_lost_checkpoint_ack_accepts_current_exact_payload_without_another_write(
+    monkeypatch, replace
+):
+    store = _Store()
+    previous = (
+        write_sec_intake_current(
+            store, SecIntakeCurrent(scanned_through=PREVIOUS_DAY), previous=None
+        )
+        if replace
+        else None
+    )
+    ref = _receipt(SUBMISSIONS, b"saved original")
+    write_sec_original(store, ref, b"saved original")
+    candidate = SecIntakeCurrent(
+        scanned_through=DAY, issuers={CIK: SecIssuerReceipts(submissions=ref)}
+    )
+    put = store.put_file
+
+    def lose_ack(key, path, **kwargs):
+        assert key == SEC_INTAKE_CURRENT_KEY
+        assert kwargs["if_match"] == (previous.etag if previous else None)
+        assert kwargs["if_none_match"] is (previous is None)
+        put(key, path, **kwargs)
+        raise R2Error("checkpoint acknowledgement lost") from ReadTimeoutError(
+            endpoint_url="https://example.invalid"
+        )
+
+    monkeypatch.setattr(store, "put_file", lose_ack)
+    before = len(store.put_keys)
+    saved = write_sec_intake_current(store, candidate, previous=previous)
+    assert store.put_keys[before:] == [SEC_INTAKE_CURRENT_KEY]
+    assert store.get_keys == [SEC_INTAKE_CURRENT_KEY]
+    assert saved.checkpoint == candidate
+    assert read_sec_intake_current(store) == saved
+    assert read_sec_original(store, body_sha256=ref.body_sha256, size=ref.size) == b"saved original"
+
+
+@pytest.mark.parametrize(
+    ("state", "status", "reads"),
+    [
+        ("unchanged", None, 1),
+        ("missing", None, 1),
+        ("competing", None, 1),
+        ("bad_integrity", None, 1),
+        ("empty_etag", None, 1),
+        ("old_etag", None, 1),
+        ("changed_during_readback", None, 1),
+        ("read_failed", None, 1),
+        ("read_stopped", None, 1),
+        ("definitive_error", 403, 0),
+        ("definitive_error", 429, 0),
+        ("definitive_error", 503, 0),
+    ],
+)
+def test_unconfirmed_checkpoint_preserves_error_and_does_not_retry_write(
+    monkeypatch, state, status, reads
+):
+    store = _Store()
+    previous = write_sec_intake_current(
+        store, SecIntakeCurrent(scanned_through=PREVIOUS_DAY), previous=None
+    )
+    candidate = SecIntakeCurrent(scanned_through=DAY)
+    put = store.put_file
+    get = store.get_checked_object
+    put_error = R2Error("checkpoint write failed", http_status=status)
+    stop_error = R2OperationStopped("checkpoint read stopped", http_status=429)
+
+    def lose_ack(key, path, **kwargs):
+        assert key == SEC_INTAKE_CURRENT_KEY
+        if state in {"bad_integrity", "empty_etag", "old_etag", "changed_during_readback"}:
+            put(key, path, **kwargs)
+            if state == "bad_integrity":
+                store.values[key].metadata["sha256"] = "0" * 64
+            elif state == "empty_etag":
+                store.values[key].etag = ""
+            elif state == "old_etag":
+                store.values[key].etag = previous.etag
+        else:
+            store.put_keys.append(key)
+            if state == "missing":
+                store.values.pop(key)
+            elif state == "competing":
+                store.store_object(key, b"different checkpoint wire")
+        raise put_error from ReadTimeoutError(endpoint_url="https://example.invalid")
+
+    def readback(key, *, max_bytes):
+        if state in {"read_failed", "read_stopped"}:
+            store.get_keys.append(key)
+            if state == "read_stopped":
+                raise stop_error
+            raise R2Error("checkpoint read failed")
+        response = get(key, max_bytes=max_bytes)
+        if state == "changed_during_readback":
+            store.store_object(key, b"different checkpoint wire")
+        return response
+
+    monkeypatch.setattr(store, "put_file", lose_ack)
+    monkeypatch.setattr(store, "get_checked_object", readback)
+    before = len(store.put_keys)
+    expected = stop_error if state == "read_stopped" else put_error
+    with pytest.raises(type(expected)) as caught:
+        write_sec_intake_current(store, candidate, previous=previous)
+    assert caught.value is expected
+    assert store.put_keys[before:] == [SEC_INTAKE_CURRENT_KEY]
+    assert store.get_keys == [SEC_INTAKE_CURRENT_KEY] * reads
 
 
 @pytest.mark.parametrize("same_body", [True, False])

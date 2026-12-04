@@ -227,7 +227,10 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
     write_json_atomic(directory / "calendar-native-result.json", calendar_result)
 
     def acquire_prices() -> L1PriceStage[dict[str, object]]:
+        from baibai_jobs.acquisition.jquants_full_day_native import log_target_receipt
+
         if calendar_halted:
+            log_target_receipt("daily_bars", asof, "unattempted")
             return L1PriceStage({"halted": 1, "status": "provider_halted"}, "retry", "provider")
         from baibai_engine.data_collection.providers.jquants.market_rules import (
             MARKET_REVISION_OVERLAP_DAYS,
@@ -248,6 +251,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                     end=asof,
                     revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS,
                     client=price_client,
+                    report_end_receipt=True,
                 )
             native_result: dict[str, object] = dict(result)
             stage = L1PriceStage(

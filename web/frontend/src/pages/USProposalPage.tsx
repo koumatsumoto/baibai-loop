@@ -115,7 +115,7 @@ function CashComparison({ comparison, horizon, cash }: {
     <p className="break-words text-muted-foreground">
       比較の終期（米東部時間）：<time dateTime={horizon}>{horizon}</time>。
       上記の基準価格1株分のUSD {cash}を無利息のUSD現金で持つ場合との比較です。
-      税・費用・為替は含めません。仮定に基づく比較で、株価予測・口座残高・注文条件ではありません。
+      税・費用・為替は含めません。仮定に基づく比較で、株価予測・口座残高・注文条件ではありません。下方ケースは最大損失を示しません。
     </p>
     <div className="grid min-w-0 gap-3 sm:grid-cols-2">
       {[
@@ -233,7 +233,7 @@ export function USProposal({ state, above, historyUnavailable }: {
                 <div><dt>正式判断の査読日時（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.reviewed_at} /></dd></div>
                 <div><dt>発行日時（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.published_at} /></dd></div>
               </dl>
-              {proposal.unresolved.length > 0 && <div><h5 className="font-medium">未確認事項</h5><ul className="list-disc break-words pl-5 text-muted-foreground">{proposal.unresolved.map(note => <li key={note}>{note}</li>)}</ul></div>}
+              {proposal.unresolved.length > 0 && <div><h5 className="font-medium">調査時点の未確認事項</h5><ul className="list-disc break-words pl-5 text-muted-foreground">{proposal.unresolved.map(note => <li key={note}>{note}</li>)}</ul></div>}
             </section>
             <dl className="grid min-w-0 gap-2 border-t pt-4 text-xs text-muted-foreground">
               <div><dt>判断ID</dt><dd className="break-all font-mono">{proposal.proposal_id}</dd></div>

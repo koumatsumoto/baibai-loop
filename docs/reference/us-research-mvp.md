@@ -32,7 +32,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
   --asof "$NY_PRICE_SESSION" --directory "$PRIVATE_DAILY"
 ```
 
-NY開場日は当日の銘柄マスターで絞り、確認済み休場日は直近完了立会日のマスターを使う。`--asof` は省略可。指定する場合は暦で確認した直近完了NY立会日に一致させ、任意の過去日には戻らない。`result.json`・`calendar.json`・元の応答と `batch-*/capture.json` を同じ私有ディレクトリに残す。全体が揃わなければ終了は非0。完全に受領した対象バッチは使えるが、欠測・未確認や全件の受入とは区別する。
+NY開場日は当日の銘柄マスターで絞り、確認済み休場日は直近完了立会日のマスターを使う。`--asof` は省略可。指定する場合は暦で確認した直近完了NY立会日に一致させ、任意の過去日には戻らない。Alpacaで対象立会を明示した場合は、その立会の引け前に受領した古いマスターも使える。取得するのは引けまでに同一性を確認できた銘柄のみで、価格日とマスター日は別に記録する。`result.json`・`calendar.json`・元の応答と `batch-*/capture.json` を同じ私有ディレクトリに残す。全体が揃わなければ終了は非0。完全に受領した対象バッチは使えるが、欠測・未確認や全件の受入とは区別する。
 
 調査原稿の `daily_close` は対象の `sip_daily_close_fields` から作り、`--daily-close-proof` にはその銘柄を含む `capture.json` を指定する。日次取得の受領バッチは、調査・提案の作成と保存のどちらでも、同じ `result.json` に載った原本を使う。取得に使ったマスターも残し、比較には一種類の価格だけを書く。別の許可済み手段で固定した原本を使う形も[取得から保存・読戻しの例](../../tests/tools/test_us_research_report_daily_close.py)にある。SIP利用権の否認や証拠不足はIEXで埋めない。
 
@@ -55,6 +55,18 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 1. 一社の分析原稿に、ティッカー・上場市場（XNAS／XNYS／XASE／ARCX／BATS／TXSE）・株式クラス・CIK・USD・情報締切と作成時刻を記入する。Alpaca銘柄IDは現行マスターと暦で結び付け、会社・株式クラスはSEC等の原典で別に照合する。
 2. 当期の開示・対象期間・必要な反対材料を実際に読み、原典・読取時刻と結論を区別する。比較時は同じ元手・終期で基本／下振れの一株価値・取得権のある分配と無利息USD現金を比べ、前提を示す。未確認の数量・執行条件・円換算・税費用は含めない。必要な根拠がなければ `comparison: null` と未確認理由を書く。
    同業との価格差が仮説なら、[同業より割安かの調べ方](stock-assessment.md#peer-valuation)に従う。一時損益が結論を変える場合は日米共通の[税前利益の感度](stock-assessment.md#earnings-sensitivity)を使う。比較先と原典の対象を `financial_evidence[].fact_and_scope` に明記し、`period_end` は観測済みの資料の対象期間末、将来の予想期末は本文で区別する。順位が変わる前提は `thesis` / `strongest_countercase`、比較しきれない範囲は `unresolved` へ。`comparison` は従来どおり現金との比較にだけ使う。
+   倍率の違いで結論が変わり得る場合は、[評価モデルと期間](stock-assessment.md#valuation-model-choice)に従い、各ケースの終期利益・簿価等、分配とその取得権、比較終期を変えず、倍率だけを変えたときの同額現金との差を仮定欄に示す。入口倍率を据え置くなら分母の定義、実績・予想の別、対象期間の取り方と長さを揃える。揃わなければ入口倍率据置きとは呼ばず、基本ケースの倍率など作者の仮定を固定した感応度と明記する。
+   買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を根拠欄で照合する。現金と株数を終価にどう反映したかは仮定欄に示す。株式を保有し続ける株主への分配に買戻し額を加えない。
+   集中が採否を左右する場合は、業界・製品向けと主要顧客向けの売上を区別し、重なる比率を足さない。最も影響の大きい集中要因を一つ変え、他の独立した前提と終期を揃えて、一株価値と同額現金との差を仮定欄に示す。
+   CompanyFactsが遅れていても、提出済みの10-Q／10-K等を使える場合がある。必要な1件だけ、調査締切までに日次取得済みの原文を次で私有ファイルに取り出す。SECへの再取得、R2への書込、提案の作成は行わない。
+
+   ```bash
+   uv run --offline python -m tools.experiments.us_research_report sec-filing \
+     --cik "$CIK" --accession "$ACCESSION" --period-end "$PERIOD_END" \
+     --cutoff "$CUTOFF" --output "$PRIVATE_FILING_JSON"
+   ```
+
+   提出番号・期末をSubmissionsと提出索引で、原文を発行体・受領時刻・SHAで照合する。JSONの `original_html` は資料として読む。`received_at` はシステムが原本を受領した時刻で、今回の読取時刻ではない。必要な事実が本文にあるか、株式クラスや比較期間に合うかは別に確認する。読戻し失敗は未開示や経済上の保留の根拠にしない。この補助手順は提案の必須条件ではない。
 3. 別担当が原典、価格と権利、期間、反証、比較前提を読み、出力の `report_id` と `draft_sha256` に査読者・時差付き日時・`conclusion: "pass"`・確認内容を結び付ける。査読時刻は原稿作成時刻以降、保存時刻以前とする。[原稿と査読JSONの例](../../tests/tools/test_us_research_report.py)。CLIは資料の真偽や査読者本人を認証しない。
 
 同じ `selection-context --market US` で `--discovery-question universe` は保存済みの全対象、`input_gap` はテクニカルまたは成長の判定材料が足りない対象を返す。当日価格のある普通株で成長は不採用でも、その日の実際の引けまでに公表された四半期の営業利益と利益率が改善し、発行体全体の同日株式時価を確認できない場合も、回復経路の入力不足として区別する。引け後に公表された情報は、評価時刻までに確認できれば価格に依存しない成長判定には使える。どの点検結果も、それだけで調査候補や発注対象にはならない。
@@ -73,6 +85,8 @@ uv run --offline python -m tools.experiments.us_research_report save \
   --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
 ```
 
+NYの日付が変わって取得時の暦が確認時刻をカバーしない場合、`draft-digest` / `save` に `--checked-calendar-proof "$CHECKED_CALENDAR_PROOF"` を追加できる。確認時点までに正規取得した別の暦で、最新の完了立会と引け時刻が変わっていないことだけを確認する。元の `--calendar-proof`、価格原本、原稿締切は置き換えない。提案の作成・保存入口は従来どおり、その時点の暦を `--calendar-proof` に渡す。
+
 固定受領したAlpaca Paperの暦を使う場合は、上場市場を問わず `calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。XNAS・XNYSで別に確認した上場取引所の暦を引用する場合も、`--calendar-proof` は省略しない。
 
 XASE・ARCX・BATS・TXSEで価格を使う場合は、日足取得時に固定した銘柄マスターと `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存でも同じ原本を照合し、現行マスターが再取得されていても同じ銘柄IDと立会だと確認できる場合は査読を維持する。価格が未確認でも、現行マスターと受領済みの暦で同じ銘柄・立会を確認して、価格・IEX・現金比較を入れず途中の分析を私有保存できる。
@@ -86,7 +100,7 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 
 ## 隔離Appに米国株の判断を保存する
 
-[日米共通のL3の判断手順](../../.agents/skills/investment-judgment/SKILL.md#trade-proposal)に従う。通常の証拠はL3が受領済みの日足・原典または正規取得経路を使って確かめる。取得障害を投資判断の理由にせず、運用の結果として再処理する。経済判断まで進む場合は、方向と判断の信頼度を分け、選んだ案・最も競合する案・反証を `reason` と `revisit_when` に残す。低い信頼度だけを見送りに結び付けない。今買う・小口・待つ・現金の比較に円換算や日米の配分を含める場合は、正式な一株USD比較を置き換えず別に示す。
+[日米共通のL3の判断手順](../../.agents/skills/investment-judgment/SKILL.md#trade-proposal)に従う。通常の証拠はL3が受領済みの日足・原典または正規取得経路を使って確かめる。採否を変える事実は、同じ発行体・対象期間について締切までに確認できた原本を優先し、不足分だけ再取得するか発行体IR等の一次資料で確かめる。必要な根拠が取得障害で残るなら提案査読に進まず、私有の調査に確認範囲と再開先を残す。取得できないことを未開示とみなさず、原典で未開示と確認でき、その不確実性が採否を左右する場合は、適格な価格を確認したうえで経済上の保留とする。経済判断まで進む場合は、方向と判断の信頼度を分け、選んだ案・最も競合する案・反証を `reason` と `revisit_when` に残す。低い信頼度だけを見送りに結び付けない。今買う・小口・待つ・現金の比較に円換算や日米の配分を含める場合は、正式な一株USD比較を置き換えず別に示す。
 
 - `buy` は本人確認した未保有の同一銘柄に対する条件付き購入。評価上限を保存した終値と比べ、価格が条件に達していない場合も区別する。評価上限は発注指値ではなく、数量・口座・残高は扱わない。
 - `hold` と `sell` は本人確認した同一銘柄の保有を前提とする。原仮説と査読済みの分析に含めた一次資料で維持・破綻を判断するなら、価格比較がなくても記録できる。残存の見返りを理由にする場合は、適格な価格と同期間のUSD現金比較で根拠を示す。
@@ -102,7 +116,9 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 
 配信する `reason` には最も強い確認済みの反証と、それでもその判断にする理由を書く。別担当が原典を確認した一次資料1〜2件も簡潔に添える。反証が未確認なら、見直し条件と混ぜず何が未確認かを書く。
 
-選抜に入った理由は調査の出発点であり、提案を支持する評価とは別。財務・成長など、最終判断を支える根拠や、投資仮説への重要な反証に関わる観点は、見送りも含めて `$DECISION` の `model_perspectives` に残す。分析の情報締切までに実際に確認した公開可能な資料名・該当箇所・確認日時と、その観点が判断にどう効いたかを `proposal-digest` の前に書き、判断と一緒に独立査読する。根拠が不足した観点は「情報不足」として確認範囲と不足を書く。「対象外」は適用されない理由を示せるときだけ使い、未記録とは分ける。確認していない出典は補わない。七観点すべてを埋める必要はない。[観点の意味](stock-assessment.md#analysis-domain-integration)は日米共通。URLや私有メモは貼らず、旧原稿・日本株の観測・選抜結果で空欄を埋めない。既に発行済みの判断は変更しない。[原稿・公開項目の例](../../tests/tools/test_us_research_report.py)
+営業CFを理由や見直し条件に使う場合は、[日米共通のCFの扱い](stock-assessment.md#capital-bridge)を参照し、何を差し引いた値かが配信本文だけで伝わるように書く。原表で支払利息の区分を確認し、営業CFに含まれている場合は「営業CF（支払利息控除済み）から設備投資を引いた額」などと書く。査読メモにだけ補わない。
+
+選抜に入った理由は調査の出発点であり、提案を支持する評価とは別。財務・成長など、最終判断を支える根拠や、投資仮説への重要な反証に関わる観点は、見送りも含めて `$DECISION` の `model_perspectives` に残す。分析の情報締切までに実際に確認した公開可能な資料名・該当箇所・確認日時と、その観点が判断にどう効いたかを `proposal-digest` の前に書き、判断と一緒に独立査読する。採否を左右する財務資料では、原典で確かめた対象期末も出典の `label` に添える（例：`10-Q 損益（対象期末 2026-10-02）`）。資料の確認日時 `observed_at` から期末を推測しない。根拠が不足した観点は「情報不足」として確認範囲と不足を書く。「対象外」は適用されない理由を示せるときだけ使い、未記録とは分ける。確認していない出典は補わない。七観点すべてを埋める必要はない。[観点の意味](stock-assessment.md#analysis-domain-integration)は日米共通。URLや私有メモは貼らず、旧原稿・日本株の観測・選抜結果で空欄を埋めない。既に発行済みの判断は変更しない。[原稿・公開項目の例](../../tests/tools/test_us_research_report.py)
 
 金利・信用・為替・業界などが判断を変えるときは、[共通の市場判断の使い方](../../.agents/skills/market-context-assessment/SKILL.md#売買判断への接続)を参照する。米国株の署名対象には共有判断の別IDを追加せず、締切内の一次資料と個社への影響を既存の `model_perspectives` の `model: market_context`、または判断に効いた別の観点の行に所見・出典として入れる。共有判断を読めないことだけで調査や提案を止めない。
 
@@ -127,17 +143,27 @@ uv run --offline python -m tools.experiments.us_research_report proposal-show \
 
 次のNY立会に移っても直近完了立会が変わっていなければ、選抜付きの見送り・保留だけは前立会の査読を新規保存に使える。購入・保有・売却、および選抜を使わない新規提案は新しい立会に合わせて分析を照合し、査読し直す。
 
+後発の事実や価格を根拠に判断を変える場合は、その時点の根拠で分析と提案を別々に査読し、新しい提案IDで発行する。発行時点ですでにあった誤りが後から判明した場合は、判断の変更と区別し、元の提案ID・提案査読の `draft_sha256`・誤りの根拠を私有の作業記録に残す。米国株には正式な提案訂正の登録経路がなく、発行済み本文や査読は書き換えない。別IDで発行しても元の提案はAppに残り、訂正済みにはならない。
+
 <a id="us-iex-live-acceptance"></a>
 ## Alpaca Paperの実接続を確認する
 
-[IEX暦](https://www.iex.io/resources/trading/trading-hours-holidays)で対象日を見てからNY翌日以降に実行する診断。鍵はGitHub ActionsのSecretsに登録し、引数には渡さない。
+手動画面を空欄のまま起動すると、既定の `assets` でAlpaca Paperの現行銘柄一覧を読み、件数だけを出す。価格は照会せず、原本・R2・App・Webを更新しない。鍵はGitHub ActionsのSecretsに登録し、引数には渡さない。
+
+```bash
+gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main --json <<<'{}'
+```
+
+価格の接続確認では、NY立会日を明示して `feed=iex` か `feed=sip` を選ぶ。日付だけを渡すと、銘柄一覧の確認に切り替わらずエラーになる。IEXは[IEX暦](https://www.iex.io/resources/trading/trading-hours-holidays)で対象日を確認し、NY翌日以降。SIPはそのNY立会日の19:15以降に実施するサンプル診断。
 
 ```bash
 gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
-  -f expected_date="$NY_PRICE_SESSION"
+  -f feed=iex -f "expected_date=${NY_PRICE_SESSION:?NY立会日をYYYY-MM-DDで指定}"
+gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+  -f feed=sip -f "expected_date=${NY_PRICE_SESSION:?NY立会日をYYYY-MM-DDで指定}"
 ```
 
-AAPL・GOOG・GOOGL・NVDAの指定日がIEXで揃うかだけを確認する。SIP権限、全体カバレッジ、保管・配信、SECや新規提案の受入ではなく、R2/App/Webを変えない。
+IEX（AAPL・GOOG・GOOGL・NVDA）とSIP（NVDA・KO）は、それぞれ指定日のサンプルだけを確認する。全銘柄の価格、保管・配信、SECや新規提案の受入を示すものではない。
 
 ## 最新のIEX観測だけを確認する
 
@@ -150,7 +176,7 @@ uv run --offline python -m tools.experiments.us_research_mvp --bundle "$MANIFEST
 
 ## 許可済みの実受領を束ねる
 
-IEX＋SECは固定原本の診断と調査の下調べに限る。`uv run --offline python -m tools.experiments.us_research_mvp` は合成例、`--bundle "$MANIFEST"` は私有の原本束を読み、`research_candidate` / `hold_for_evidence` を返す。表示の `売買: no_action` は売買判定をしないという意味で、査読済みの見送りではない。IEX分割調整済みの観測20日分は平均・乖離の参考で、広域SIPや売買代金ではない。
+IEX＋SECは固定原本の診断と調査の下調べに限る。`uv run --offline python -m tools.experiments.us_research_mvp` は合成例、`--bundle "$MANIFEST"` は私有の原本束を読み、`research_candidate` / `hold_for_evidence` を返す。`売買判断: 未実施（調査のみ）` は、査読済みの見送りとは別。IEX分割調整済みの観測20日分は平均・乖離の参考で、広域SIPや売買代金ではない。
 
 - [Alpaca v2の日足](https://docs.alpaca.markets/us/reference/stockbars)は `DailyBarsQuery` の固定IEX要求と対応する全ページを整形せず保存する。実要求・応答URL、実際の全文受領・日時・SHAを記録し、終端欠落、部分応答、再保存時刻で補った束を使わない。
 - [SEC Submissions / CompanyFacts](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)と提出証拠を別受領。CIK・symbolの対応、提出書表紙の市場・株式クラス、実際に使用した提出の対象列を照合する。公表時刻不明なら受付時刻で埋めず、締切までに実受領した正規提出索引で確認できた事実だけを使う。索引のcontent系ヘッダーは実応答にある値をそのまま保存し、本文や長さの後付けはしない。

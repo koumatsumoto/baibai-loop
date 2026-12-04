@@ -1,0 +1,62 @@
+name: cloud-us-market-inputs
+
+# Standalone recovery shares the ordinary US acquisition code and writer queue.
+# A date selects an isolated current-roster backfill, not ordinary daily inputs.
+on:
+  workflow_dispatch:
+    inputs:
+      ny_session:
+        description: "空欄は直近の引け済みNY立会を通常取得。日付指定（YYYY-MM-DD）は現在の銘柄一覧でその1日だけ別保存"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  acquire:
+    if: >-
+      ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main'
+      && github.event_name == 'workflow_dispatch' }}
+    # Both the daily batch and standalone recovery use this single writer queue.
+    concurrency:
+      group: us-market-input-writer
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    env:
+      UV_NO_DEV: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Pin the original US run clock
+        id: clock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
+          printf 'created_at=%s\n' "$created_at" >> "$GITHUB_OUTPUT"
+      - name: Collect US market inputs or save an isolated backfill
+        id: us-market-inputs
+        env:
+          RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
+          NY_SESSION: ${{ inputs.ny_session }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+        run: bash jobs/scripts/acquire-us-market-inputs.sh

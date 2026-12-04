@@ -1,7 +1,9 @@
 """共通統合はモデルとlake releaseを固定して公開し、Web生成に成功条件を委ねない。"""
 
 import os
+import sqlite3
 import subprocess
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 
@@ -18,6 +20,12 @@ WORKFLOW_PATH = ROOT / ".github" / "workflows" / "cloud-daily-batch-current.yml"
 @pytest.fixture(scope="module")
 def workflow():
     return yaml.load(WORKFLOW_PATH.read_text(), Loader=yaml.BaseLoader)
+
+
+@pytest.fixture(scope="module")
+def us_workflow():
+    path = WORKFLOW_PATH.with_name("cloud-us-market-inputs.yml")
+    return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
 
 
 @pytest.fixture(scope="module")
@@ -68,19 +76,6 @@ def test_core_order_and_source_receipts_survive_without_web(steps, by_id):
     assert 'integration.sources check --directory "$RUNNER_TEMP/integration"' in check["run"]
 
 
-def test_optional_local_probe_is_independent_of_daily_publication(workflow, steps, by_id):
-    option = workflow["on"]["workflow_dispatch"]["inputs"]["jp_input_probe_ticker"]
-    assert option["required"] == "false"
-    probe = by_id["jp-input-probe"]
-    assert steps.index(probe) > steps.index(by_id["notify"])
-    assert probe["if"] == (
-        "${{ !cancelled() && github.event_name == 'workflow_dispatch' "
-        "&& inputs.jp_input_probe_ticker != '' && steps.batch.outcome == 'success' }}"
-    )
-    assert probe["continue-on-error"] == "true"
-    assert "env" not in probe  # Neither private dispatch values in logs nor writer credentials.
-
-
 def test_optional_edinet_acceptance_is_before_any_model_publication(workflow, steps, by_id):
     declaration = workflow["on"]["workflow_dispatch"]["inputs"]["edinet_metrics_acceptance"]
     assert declaration["type"] == "string"
@@ -101,6 +96,32 @@ def test_optional_edinet_acceptance_is_before_any_model_publication(workflow, st
     assert "${{ inputs." not in gate["run"]
     assert '"$RUNNER_TEMP/integration/applied.json"' in gate["run"]
     assert "if" not in by_id["batch"]  # GitHub's normal success condition, never always().
+
+
+def test_blank_acceptance_checks_hydrated_published_revision_before_apply(workflow, steps, by_id):
+    assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
+        "asof",
+        "scope",
+        "edinet_metrics_acceptance",
+    }
+    predecessor = by_id["edinet-metrics-predecessor"]
+    assert predecessor["if"] == "${{ inputs.edinet_metrics_acceptance == '' }}"
+    assert set(predecessor) == {"name", "id", "if", "run"}
+    assert (
+        predecessor["run"] == "uv run python -m baibai_jobs.integration.edinet_metric_acceptance "
+        "--require-published-predecessor --market stores/market/market.sqlite"
+    )
+    ids = [step.get("id") for step in steps]
+    assert (
+        ids.index("lease-acquire")
+        < ids.index("pull")
+        < ids.index("hydrate")
+        < ids.index("edinet-metrics-predecessor")
+        < ids.index("source-integration")
+        < ids.index("edinet-metrics-acceptance")
+        < ids.index("batch")
+    )
+    assert "if" not in by_id["source-integration"]
 
 
 def test_current_daily_has_no_article_replay_entrypoint(workflow, by_id):
@@ -276,15 +297,17 @@ if phase == "pin":
     assert path.exists() == (pin_exit == 0)
 
 
-def test_dispatch_does_not_offer_runs_pruning(workflow, by_id):
-    assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
+def test_main_dispatch_only_offers_date_scope_and_edinet_cutover(workflow, by_id):
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {
         "asof",
-        "jp_input_probe_ticker",
         "edinet_metrics_acceptance",
-        "us_market",
-        "us_only",
-        "us_current_roster_backfill",
+        "scope",
     }
+    assert "jp-input-probe" not in by_id
+    scope = inputs["scope"]
+    assert (scope["type"], scope["required"], scope["default"]) == ("choice", "true", "daily")
+    assert scope["options"] == ["daily", "saved-inputs"]
     for step in ("validate-input", "batch"):
         assert "--preserve-existing-generations" not in by_id[step]["run"]
 
@@ -350,73 +373,119 @@ def test_economic_l1_follows_machine_admission_but_is_independent_of_hydration(s
     assert "--economic-l1-outcome" in by_id["notify"]["run"]
 
 
-def test_us_job_is_independent_and_manually_opt_in(workflow):
-    for key in ("us_market", "us_only"):
-        option = workflow["on"]["workflow_dispatch"]["inputs"][key]
-        assert (option["type"], option["default"], option["required"]) == (
-            "boolean",
-            "false",
-            "false",
-        )
-    job = workflow["jobs"]["us-market"]
-    assert "github.ref == 'refs/heads/main'" in job["if"]
-    assert "github.event_name == 'schedule'" in job["if"]
-    assert "github.event_name == 'workflow_dispatch'" in job["if"]
-    for field in ("inputs.us_market", "inputs.us_only", "inputs.us_current_roster_backfill"):
-        assert field in job["if"]
-    assert job["concurrency"] == {
-        "group": "us-market-input-writer",
-        "queue": "max",
-        "cancel-in-progress": "false",
-    }
-    assert "needs" not in job
+def _admits(condition, *, event, ref, scope="", repository="koumatsumoto/baibai-loop"):
+    # These routing guards only use string equality, AND, OR and parentheses.
+    # Bind context as values; a changed or unknown expression must not silently pass.
+    predicate = condition.removeprefix("${{").removesuffix("}}")
+    values = {"repository": repository, "ref": ref, "event_name": event, "scope": scope}
+    for field in ("github.repository", "github.ref", "github.event_name", "inputs.scope"):
+        name = field.split(".")[1]
+        predicate = predicate.replace(field, f"(:{name} COLLATE NOCASE)")
+    predicate = predicate.replace("&&", " AND ").replace("||", " OR ")
+    with closing(sqlite3.connect(":memory:")) as db:
+        return bool(db.execute("SELECT " + predicate, values).fetchone()[0])
+
+
+@pytest.mark.parametrize(
+    ("event", "scope", "ref", "integration", "us"),
+    [
+        ("schedule", "", "refs/heads/main", True, True),
+        ("workflow_dispatch", None, "refs/heads/main", True, True),
+        ("workflow_dispatch", "saved-inputs", "refs/heads/main", True, False),
+        ("workflow_dispatch", "unknown", "refs/heads/main", False, False),
+        ("workflow_dispatch", "daily", "refs/heads/topic", False, False),
+        ("workflow_dispatch", "saved-inputs", "refs/heads/topic", False, False),
+        ("pull_request", "daily", "refs/heads/main", False, False),
+    ],
+)
+def test_daily_routes_the_actual_trigger_without_waiting_for_us(
+    workflow, event, scope, ref, integration, us
+):
+    if scope is None:  # The operator presses Run workflow without changing the form.
+        scope = workflow["on"]["workflow_dispatch"]["inputs"]["scope"]["default"]
+    jobs = workflow["jobs"]
+    assert _admits(jobs["retirement"]["if"], event=event, ref=ref, scope=scope) is integration
+    assert _admits(jobs["us-market"]["if"], event=event, ref=ref, scope=scope) is us
+    assert jobs["daily"]["needs"] == "retirement"
+    assert "needs" not in jobs["retirement"]
+    assert "needs" not in jobs["us-market"]
+
+
+def test_only_standalone_us_acquisition_can_request_a_ny_session(workflow, us_workflow):
+    assert set(us_workflow["on"]) == {"workflow_dispatch"}
+    inputs = us_workflow["on"]["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"ny_session"}
+    assert (inputs["ny_session"]["type"], inputs["ny_session"]["required"]) == ("string", "false")
+    assert not inputs["ny_session"].get("default")
+    assert set(us_workflow["jobs"]) == {"acquire"}
+    guard = us_workflow["jobs"]["acquire"]["if"]
+    assert _admits(guard, event="workflow_dispatch", ref="refs/heads/main")
+    assert not _admits(guard, event="workflow_dispatch", ref="refs/heads/topic")
+    assert not _admits(
+        guard, event="workflow_dispatch", ref="refs/heads/main", repository="fork/example"
+    )
+    assert "ny_session" not in str(workflow["jobs"]["us-market"])
+
+
+@pytest.mark.parametrize("entry", ["daily", "standalone"])
+def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_workflow, entry):
+    containing, job = (
+        (workflow, workflow["jobs"]["us-market"])
+        if entry == "daily"
+        else (us_workflow, us_workflow["jobs"]["acquire"])
+    )
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
     assert "continue-on-error" not in job
+    assert all("continue-on-error" not in step for step in job["steps"])
     assert "APCA_" not in str(workflow["jobs"]["daily"])
-    assert "SEC_CONTACT_EMAIL" not in str(workflow)
-    assert "US_MARKET" not in str(workflow["jobs"]["daily"])
-    assert "secrets." not in str(job["env"])
-    assert not any("continue-on-error" in step for step in job["steps"])
-    outside = [step for step in job["steps"] if step.get("id") != "us-market-inputs"]
-    assert all(
-        all(key not in str(step) for key in ("APCA_", "R2_SECRET_ACCESS_KEY", "SEC_CONTACT_EMAIL"))
-        for step in outside
-    )
-
-
-def test_explicit_us_current_roster_backfill_is_us_only(workflow):
-    option = workflow["on"]["workflow_dispatch"]["inputs"]["us_current_roster_backfill"]
-    assert (option["type"], option["required"]) == ("string", "false")
-    us_only = "(inputs.us_only || inputs.us_current_roster_backfill != '')"
-    assert f"{us_only} && 'us-market-only'" in workflow["run-name"]
-    assert f"{us_only} && 'us-market-recovery'" in workflow["concurrency"]["group"]
-    assert (
-        "&& !inputs.us_only && inputs.us_current_roster_backfill == ''"
-        in workflow["jobs"]["retirement"]["if"]
-    )
-    assert workflow["jobs"]["daily"]["needs"] == "retirement"
-    assert "needs.retirement.result == 'success'" in workflow["jobs"]["daily"]["if"]
+    assert "SEC_CONTACT_EMAIL" not in str(containing)
+    assert "secrets." not in str([containing.get("env", {}), job.get("env", {})])
+    expected = {
+        "APCA_API_KEY_ID",
+        "APCA_API_SECRET_KEY",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+    }
+    for step in job["steps"]:
+        if step.get("id") == "us-market-inputs":
+            env = step["env"]
+            assert {key: value for key, value in env.items() if "secrets." in value} == {
+                key: "${{ secrets." + key + " }}" for key in expected
+            }
+            assert env["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
+        else:
+            assert "secrets." not in str(step)
 
 
 @pytest.mark.parametrize("exit_code", [0, 1])
 @pytest.mark.parametrize(
-    ("event", "backfill"),
+    ("entry", "event", "backfill"),
     [
-        ("schedule", ""),
-        ("workflow_dispatch", "2026-11-27"),
-        ("workflow_dispatch", "not an ISO date"),
+        ("daily", "schedule", ""),
+        ("daily", "workflow_dispatch", ""),
+        ("standalone", "workflow_dispatch", ""),
+        ("standalone", "workflow_dispatch", "2026-11-27"),
+        ("standalone", "workflow_dispatch", "not an ISO date"),
     ],
 )
 def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
-    tmp_path, workflow, exit_code, event, backfill
+    tmp_path, workflow, us_workflow, entry, exit_code, event, backfill
 ):
-    steps = {step["id"]: step for step in workflow["jobs"]["us-market"]["steps"] if "id" in step}
+    job = workflow["jobs"]["us-market"] if entry == "daily" else us_workflow["jobs"]["acquire"]
+    steps = {step["id"]: step for step in job["steps"] if "id" in step}
     assert steps["clock"]["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert ".created_at" in steps["clock"]["run"]
     step = steps["us-market-inputs"]
     assert step["env"]["RUN_CREATED_AT"] == "${{ steps.clock.outputs.created_at }}"
-    assert step["env"]["US_CURRENT_ROSTER_BACKFILL"] == "${{ inputs.us_current_roster_backfill }}"
-    assert "inputs." not in step["run"]
+    if entry == "standalone":
+        assert step["env"]["NY_SESSION"] == "${{ inputs.ny_session }}"
+    else:
+        assert "NY_SESSION" not in step["env"]
     assert "ASOF" not in str(step)
+    script = Path("jobs/scripts/acquire-us-market-inputs.sh")
+    assert step["run"].strip() == f"bash {script}"
+    (tmp_path / script).parent.mkdir(parents=True)
+    (tmp_path / script).write_bytes((ROOT / script).read_bytes())
     uv = tmp_path / "uv"
     uv.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/calls"\nexit {exit_code}\n')
     uv.chmod(0o755)
@@ -425,12 +494,11 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
         ["bash", "-euo", "pipefail", "-c", step["run"]],
         cwd=tmp_path,
         env={
-            **os.environ,
             "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
             "RUNNER_TEMP": str(tmp_path),
             "RUN_CREATED_AT": origin,
             "GITHUB_EVENT_NAME": event,
-            "US_CURRENT_ROSTER_BACKFILL": backfill,
+            **({"NY_SESSION": backfill} if entry == "standalone" else {}),
             "INTEGRATION_ASOF": "2026-11-27",
         },
         capture_output=True,

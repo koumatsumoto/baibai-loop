@@ -29,7 +29,6 @@ def test_annual_collection_is_explicit_and_cannot_start_daily(workflow, history)
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     assert inputs["expected_date"]["required"] == "false"
     assert "default" not in inputs["expected_date"]
-    assert inputs["feed"]["default"] == "iex"
     assert inputs["feed"]["options"] == [
         "iex",
         "sip",
@@ -67,6 +66,64 @@ def test_annual_collection_is_explicit_and_cannot_start_daily(workflow, history)
             assert existing["steps"][-1]["env"]["EXPECTED_NY_DATE"] == "${{ inputs.expected_date }}"
 
 
+def test_default_dispatch_only_reads_alpaca_asset_counts(workflow):
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    assert {name: value["default"] for name, value in inputs.items() if "default" in value} == {
+        "feed": "assets"
+    }
+    jobs = workflow["jobs"]
+    expected_feeds = {
+        "check-iex-session": "iex",
+        "check-sip-session": "sip",
+        "check-assets": "assets",
+        "save-sip-history": "sip-history",
+        "save-sip-history-full": "sip-history-full",
+        "save-sip-close-proof": "sip-close-proof",
+    }
+    assert set(jobs) == set(expected_feeds)
+    for job, feed in expected_feeds.items():
+        assert jobs[job]["if"] == (
+            "${{ github.event_name == 'workflow_dispatch' && github.repository == "
+            "'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' "
+            f"&& inputs.feed == '{feed}' }}}}"
+        )
+
+    assets = jobs["check-assets"]
+    assert "needs" not in assets
+    assert "R2_" not in str(assets)
+    assert "upload-artifact" not in str(assets)
+    check = assets["steps"][-1]
+    assert set(check["env"]) == {"APCA_API_KEY_ID", "APCA_API_SECRET_KEY"}
+    assert "receive_paper_us_assets(" in check["run"]
+    assert '"asset_count": len(rows)' in check["run"]
+
+
+@pytest.mark.parametrize(
+    ("expected_date", "expected_code"), [("", 0), ("2026-12-02", 2), ("bad", 2)]
+)
+def test_assets_rejects_a_date_before_applying_credentials(workflow, expected_date, expected_code):
+    steps = workflow["jobs"]["check-assets"]["steps"]
+    preflight = steps[0]
+    assert preflight["env"] == {"EXPECTED_NY_DATE": "${{ inputs.expected_date }}"}
+    assert "if" not in preflight
+    assert all("${{ secrets." not in str(step) for step in steps[:-1])
+    assert "APCA_API_KEY_ID" in steps[-1]["env"]
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", preflight["run"]],
+        env={"EXPECTED_NY_DATE": expected_date},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == expected_code
+    assert result.stderr == ""
+    if expected_code:
+        assert "Set feed=iex or feed=sip when passing expected_date" in result.stdout
+        assert expected_date not in result.stdout
+    else:
+        assert result.stdout == ""
+
+
 def test_full_history_is_explicit_and_serial_across_years(workflow):
     job = workflow["jobs"]["save-sip-history-full"]
     assert job["if"] == (
@@ -89,6 +146,10 @@ def test_full_history_is_explicit_and_serial_across_years(workflow):
     assert through["type"] == "string"
     assert through["required"] == "false"
     assert "default" not in through
+    maximum = workflow["on"]["workflow_dispatch"]["inputs"]["history_max_shards"]
+    assert maximum["type"] == "string"
+    assert maximum["required"] == "false"
+    assert "default" not in maximum
     assert job["runs-on"] == "ubuntu-24.04"
     assert int(job["timeout-minutes"]) == 150
     assert job["concurrency"] == {
@@ -119,6 +180,8 @@ def test_only_final_step_has_credentials_and_never_uploads(history_mode):
     assert "${{ secrets." not in str(history["steps"][:-1])
     assert "upload-artifact" not in str(history)
     assert "GITHUB_STEP_SUMMARY" not in str(history)
+    if mode == "save-sip-history-full":
+        inputs["HISTORY_MAX_SHARDS"] = "${{ inputs.history_max_shards }}"
     assert use["env"] == {
         **inputs,
         "APCA_API_KEY_ID": "${{ secrets.APCA_API_KEY_ID }}",
@@ -177,7 +240,7 @@ def test_full_history_rejects_malformed_through_before_credentials(
     assert "unsafe" not in result.stdout
 
 
-def _run_archive_step(history, tmp_path, child, through=""):
+def _run_archive_step(history, tmp_path, child, through="", max_shards=""):
     executable = tmp_path / "uv"
     executable.write_text("#!/bin/sh\n" + child)
     executable.chmod(0o700)
@@ -190,12 +253,34 @@ def _run_archive_step(history, tmp_path, child, through=""):
             "ARGS_FILE": str(args_file),
             "HISTORY_YEAR": "2025",
             "HISTORY_THROUGH": through,
+            "HISTORY_MAX_SHARDS": max_shards,
         },
         check=False,
         capture_output=True,
         text=True,
     )
     return result, args_file
+
+
+def test_full_history_dispatch_passes_the_optional_shard_ceiling_and_safe_stop(workflow, tmp_path):
+    history = workflow["jobs"]["save-sip-history-full"]
+    assert history["steps"][-1]["env"]["HISTORY_MAX_SHARDS"] == "${{ inputs.history_max_shards }}"
+    result, args = _run_archive_step(
+        history,
+        tmp_path,
+        'printf "%s\n" "$@" > "$ARGS_FILE"\n'
+        """printf '%s\n' '{"status":"budget_exhausted","reason":"shard_limit_exceeded","shards_planned":1326}'\n"""
+        "exit 1\n",
+        max_shards="1200",
+    )
+    assert args.read_text().splitlines()[-2:] == ["--max-shards", "1200"]
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == {
+        "status": "budget_exhausted",
+        "reason": "shard_limit_exceeded",
+        "shards_planned": 1326,
+    }
+    assert not result.stderr
 
 
 @pytest.mark.parametrize("cli_exit", [0, 1])
@@ -218,11 +303,21 @@ def test_public_archive_report_preserves_safe_progress_not_private_proof(
         public["pages"] = 2
     if cli_exit:
         if full:
-            public.update(status="budget_exhausted", checkpoint_error_type="R2Error")
+            public.update(
+                status="budget_exhausted",
+                checkpoint_error_type="R2Error",
+                checkpoint_storage_stage="checkpoint_create",
+                checkpoint_http_status=403,
+            )
         else:
             public.update(status="capture_incomplete", reason="http_status", http_status=429)
     private = {
         **public,
+        "checkpoint_storage_stage": public.get("checkpoint_storage_stage", "shard_readback"),
+        "checkpoint_http_status": public.get("checkpoint_http_status", "synthetic private status"),
+        "storage_stage": "synthetic private storage stage",
+        "storage_failure_kind": "private exception text",
+        "checkpoint_failure_kind": {"private": "error fields"},
         "sha256": "synthetic-private-archive-digest",
         "roster_sha256": "synthetic-private-roster-digest",
         "manifest_bytes": 1040,
@@ -289,6 +384,40 @@ def test_public_archive_step_never_echoes_unexpected_output(
     assert run.returncode == exit_code
     assert json.loads(run.stdout) == {"status": "failed"}
     assert "synthetic" not in run.stderr
+
+
+@pytest.mark.parametrize("kind", ["transport_uncertain", "unclassified"])
+@pytest.mark.parametrize("tail", [False, True], ids=["primary", "checkpoint"])
+def test_full_history_public_step_identifies_a_statusless_storage_stop(
+    workflow, tmp_path, kind, tail
+):
+    public = {"shards_verified": 200}
+    if tail:
+        public.update(
+            status="capture_incomplete",
+            reason="http_status",
+            http_status=503,
+            checkpoint_error_type="R2Error",
+            checkpoint_storage_stage="checkpoint_readback",
+            checkpoint_failure_kind=kind,
+        )
+    else:
+        public.update(
+            status="failed",
+            error_type="R2Error",
+            storage_stage="checkpoint_readback",
+            storage_failure_kind=kind,
+        )
+    report = {
+        **public,
+        "exception": "private error",
+        "storage_failure_kind" if tail else "checkpoint_failure_kind": "private exception type",
+    }
+    child = f"printf '%s\\n' '{json.dumps(report)}'; exit 1"
+    reply, _ = _run_archive_step(workflow["jobs"]["save-sip-history-full"], tmp_path, child)
+    assert reply.returncode == 1
+    assert not reply.stderr
+    assert json.loads(reply.stdout) == public
 
 
 def test_research_capture_is_explicit_main_only_and_accepts_only_a_private_digest(workflow):

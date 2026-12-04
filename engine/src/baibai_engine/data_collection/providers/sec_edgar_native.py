@@ -4,6 +4,7 @@ import base64
 import re
 import tempfile
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import md5, sha256
@@ -21,6 +22,7 @@ from baibai_engine.storage.objects.r2 import (
     LakeCASConflict,
     LakePublishError,
     ObjectStore,
+    R2Error,
     RemoteObject,
     VerifiedObjectMetadataReader,
 )
@@ -312,6 +314,13 @@ def write_sec_original(store: SecOriginalStore, receipt: SecRawReceipt, body: by
         # A competing create may satisfy the same immutable digest; never replace it.
         read_sec_original(store, body_sha256=digest, size=receipt.size)
         return
+    except R2Error as error:
+        if error.transport_uncertain or error.http_status in {500, 502, 503, 504}:
+            # The conditional create may have committed before its failed acknowledgement.
+            with suppress(LakePublishError, OSError, KeyError, ValueError):
+                if read_sec_original(store, body_sha256=digest, size=receipt.size) == body:
+                    return
+        raise
     _require_object(saved, digest, receipt.size)
 
 
@@ -407,14 +416,28 @@ def write_sec_intake_current(
             raise ValueError("SEC receipts disagree on the same original's size")
 
     digest = sha256(payload).hexdigest()
-    saved = _put(
-        store,
-        SEC_INTAKE_CURRENT_KEY,
-        payload,
-        digest=digest,
-        content_type="application/zstd",
-        previous_etag=previous.etag if previous is not None else None,
-    )
+    previous_etag = previous.etag if previous is not None else None
+    try:
+        saved = _put(
+            store,
+            SEC_INTAKE_CURRENT_KEY,
+            payload,
+            digest=digest,
+            content_type="application/zstd",
+            previous_etag=previous_etag,
+        )
+    except R2Error as error:
+        if error.transport_uncertain:
+            # The conditional write may have committed. Never send it again.
+            with suppress(LakePublishError, OSError, KeyError, ValueError):
+                current = read_private(store, SEC_INTAKE_CURRENT_KEY, max_bytes=_MAX_CURRENT_BYTES)
+                if (
+                    current is not None
+                    and current.payload == payload
+                    and current.etag != previous_etag
+                ):
+                    return SavedSecIntakeCurrent(checkpoint, current.etag)
+        raise
     if not saved.etag or saved.size != len(payload) or saved.metadata.get("sha256") != digest:
         raise LakePublishError("SEC intake checkpoint write is unconfirmed")
     return SavedSecIntakeCurrent(checkpoint, saved.etag)

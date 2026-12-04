@@ -17,6 +17,7 @@ from typing import Any
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsPage,
     JQuantsRateLimitError,
+    page_records,
 )
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FullDayAttempt,
@@ -25,6 +26,20 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
 from baibai_engine.data_collection.providers.jquants.http import JQuantsHTTP
 from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
 from baibai_engine.storage.json import write_json_atomic
+
+
+def log_target_receipt(
+    source: str, day: date, status: str, received_raw_rows: int | None = None
+) -> None:
+    """Report acquisition evidence, not the projected price or publication count."""
+    summary: dict[str, str | int] = {
+        "asof": day.isoformat(),
+        "source": source,
+        "target_receipt": status,
+    }
+    if received_raw_rows is not None:
+        summary["received_raw_rows"] = received_raw_rows
+    print(json.dumps(summary, sort_keys=True), flush=True)
 
 
 def acquire_full_day_native(
@@ -37,6 +52,7 @@ def acquire_full_day_native(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
     planned_days: Sequence[date] | None = None,
+    report_end_receipt: bool = False,
 ) -> dict[str, int]:
     """Commit bounded groups; preserve a partial response and stop on provider failure."""
     fixed = owner.resume()
@@ -50,11 +66,26 @@ def acquire_full_day_native(
     totals = dict.fromkeys(("changed", "equal", "failed", "held", "retried"), 0)
     totals["halted"] = 0
     attempts: list[FullDayAttempt] = []
+    receipt_status = "unattempted"
+    receipt_rows: int | None = None
 
     def commit() -> None:
+        nonlocal receipt_status, receipt_rows
         report = owner.commit(attempts)
         for key, values in report.items():
             totals[key] += len(values)
+        if report_end_receipt:
+            target = next((item for item in attempts if item.day == end), None)
+            if target is not None:
+                receipt_status = next(
+                    key for key, identities in report.items() if target.request_id in identities
+                )
+                # Count only the committed target in memory, without a source or store read.
+                receipt_rows = (
+                    sum(len(page_records(page)) for page in target.pages)
+                    if receipt_status in {"changed", "equal"}
+                    else None
+                )
         attempts.clear()
 
     for index, day in enumerate(days):
@@ -88,6 +119,8 @@ def acquire_full_day_native(
             break
     if attempts:
         commit()
+    if report_end_receipt:
+        log_target_receipt(owner.contract.source, end, receipt_status, receipt_rows)
     return totals
 
 

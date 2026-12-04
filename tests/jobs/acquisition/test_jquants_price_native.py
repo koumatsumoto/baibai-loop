@@ -284,7 +284,9 @@ def native_market_dependencies(store, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("provider_stops", [False, True])
-def test_price_commits_before_an_independent_source_failure(tmp_path, monkeypatch, provider_stops):
+def test_price_commits_before_an_independent_source_failure(
+    tmp_path, monkeypatch, capsys, provider_stops
+):
     import baibai_engine.data_collection.providers.jquants.http as http
     import baibai_engine.storage.snapshots.objects as objects
     import baibai_jobs.integration.source_handoff as handoff
@@ -353,11 +355,138 @@ def test_price_commits_before_an_independent_source_failure(tmp_path, monkeypatc
     with pytest.raises(ValueError, match="independent source unavailable"):
         handoff._acquire_market_l1(DAY, tmp_path / "acquire")
     assert order == ["calendar", "daily_bars", "master", "margin_alerts"]
+    assert json.loads(capsys.readouterr().out)["received_raw_rows"] == 1
     fixed = PriceL1(store, tmp_path / "cold-reader").fixed()
     assert next(fixed.requests(store, days=[DAY])).request.records()[0]["C"] == 100
     assert (
         json.loads((tmp_path / "acquire" / "price-native-result.json").read_bytes())["changed"] == 1
     )
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "rows", "code"),
+    [
+        ("new", "changed", 2, 0),
+        ("equal", "equal", 2, 0),
+        ("empty", "changed", 0, 0),
+        ("wrong_day", "failed", None, 1),
+        ("partial", "failed", None, 1),
+        ("held", "held", None, 1),
+        ("earlier_failure", "unattempted", None, 1),
+        ("calendar_halted", "unattempted", None, 1),
+    ],
+)
+def test_market_handoff_reports_only_target_price_receipt(
+    tmp_path, monkeypatch, capsys, case, status, rows, code
+):
+    from baibai_engine.data_collection.providers.jquants import http
+    from baibai_jobs.acquisition import (
+        jquants_calendar_native,
+        jquants_margin_alerts_native,
+        jquants_margin_interest_native,
+        jquants_short_sale_reports_native,
+    )
+    from baibai_jobs.integration import source_handoff
+
+    store = MemoryR2Store()
+    owner = PriceL1(store, tmp_path / "seed")
+    owner.initialize()
+    native_market_dependencies(store, tmp_path, monkeypatch)
+    monkeypatch.setattr(source_handoff, "Boto3R2Store", lambda **_: store)
+    monkeypatch.setattr(source_handoff, "FINANCIAL_HISTORY_DAYS", 2)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    if case == "calendar_halted":
+        monkeypatch.setattr(
+            jquants_calendar_native,
+            "acquire_calendar_native",
+            lambda *_, **__: {"failed": 1, "held": 0, "incomplete": 0, "halted": 1},
+        )
+    ready = {
+        "failed": 0,
+        "held": 0,
+        "incomplete": 0,
+        "remaining": {"unknown_calendar_days": [], "unknown_incomplete_requests": []},
+    }
+    monkeypatch.setattr(
+        jquants_margin_alerts_native, "acquire_margin_alerts_native", lambda *_, **__: ready
+    )
+    monkeypatch.setattr(
+        jquants_short_sale_reports_native,
+        "acquire_short_sale_reports_native",
+        lambda *_, **__: ready,
+    )
+    monkeypatch.setattr(
+        jquants_margin_interest_native, "acquire_margin_interest_native", lambda *_, **__: ready
+    )
+    prior = DAY - timedelta(days=1)
+    accepted_rows = [
+        {"Code": "13010", "Date": DAY.isoformat(), "C": 100},
+        {"Code": "13011", "Date": DAY.isoformat()},
+    ]
+    if case in {"equal", "held", "partial", "wrong_day"}:
+        page = JQuantsPage("daily_bars", {"date": DAY.isoformat()}, AT, body(accepted_rows))
+        owner.commit([PriceAttempt("previous-accepted", DAY, AT, (page,))])
+    requested = []
+
+    class MarketClient:
+        def close(self):
+            pass
+
+        def pages(self, source, params):
+            assert source == "daily_bars"
+            day = date.fromisoformat(params["date"])
+            requested.append(day)
+            if day == prior and case == "earlier_failure":
+                raise JQuantsAcquisitionError("private source detail")
+            if day != DAY:
+                data = [{"Code": "13010", "Date": day.isoformat(), "C": 50}]
+            elif case == "empty":
+                data = []
+            elif case == "wrong_day":
+                data = [{"Code": "13010", "Date": prior.isoformat(), "C": 50}]
+            else:
+                data = accepted_rows
+            at = AT + timedelta(hours=-1 if case == "held" else 1)
+            if day == DAY and case not in {"empty", "wrong_day"}:
+                yield JQuantsPage(source, params, at, body(data[:1], cursor="next"))
+                if case == "partial":
+                    raise JQuantsAcquisitionError("private source detail")
+                params = {**params, "pagination_key": "next"}
+                data = data[1:]
+            yield JQuantsPage(source, params, at, body(data))
+
+    monkeypatch.setattr(http, "JQuantsHTTP", lambda *_: MarketClient())
+    assert (
+        source_handoff.main(
+            [
+                "acquire",
+                "--source",
+                "jquants-market",
+                "--asof",
+                DAY.isoformat(),
+                "--directory",
+                str(tmp_path / "handoff"),
+            ]
+        )
+        == code
+    )
+    captured = capsys.readouterr()
+    expected = {"source": "daily_bars", "asof": DAY.isoformat(), "target_receipt": status}
+    if rows is not None:
+        expected["received_raw_rows"] = rows
+    assert json.loads(captured.out) == expected
+    assert "private source detail" not in captured.err
+    before = [DAY - timedelta(days=2), prior]
+    if case == "calendar_halted":
+        assert not requested
+    elif case == "earlier_failure":
+        assert requested == before
+    else:
+        assert requested == [*before, DAY]
+    # The native writer already reads back each pack it writes. Logging reads no more.
+    assert [key for key in store.get_keys if key.startswith(PREFIX + "packs/")] == [
+        key for key in store.put_keys if key.startswith(PREFIX + "packs/")
+    ]
 
 
 def test_final_rate_limit_halts_shared_quota_after_preserving_price_failure(tmp_path):

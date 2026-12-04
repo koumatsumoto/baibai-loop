@@ -3,13 +3,18 @@ from __future__ import annotations
 import itertools
 import json
 from base64 import b64decode
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from urllib.parse import parse_qs
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
+from botocore.exceptions import ClientError, NoCredentialsError, ReadTimeoutError
+from botocore.stub import Stubber
 from httpx2 import ByteStream, MockTransport, Response
+from tests.engine.storage.test_r2_verified_read import make_store
 from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.jobs.integration.test_alpaca_research_scope import _asset
 
@@ -96,6 +101,7 @@ def _run(
     bars=(),
     calendars_closed=frozenset(),
     skip_month=None,
+    max_shards=None,
 ):
     requests = []
     clock = _RunClock(started)
@@ -154,6 +160,7 @@ def _run(
             store,
             year=year,
             through=through,
+            max_shards=max_shards,
             credentials=lambda: AlpacaCredentials("test-key", "test-secret"),
             transport=transport,
             clock=clock.wall,
@@ -284,6 +291,80 @@ def test_current_year_through_keeps_one_roster_but_a_separate_closed_period():
         "DIRECT" not in json.dumps(report) and "test-secret" not in json.dumps(report)
         for report in (previous, bounded)
     )
+
+
+@pytest.mark.parametrize(
+    ("year", "through", "expected_requests"),
+    [
+        (2025, None, ["/v2/assets"]),
+        (2026, date(2026, 11, 27), ["/v2/calendar", "/v2/assets"]),
+    ],
+)
+def test_shard_ceiling_rejects_a_new_scope_before_any_private_write(
+    year, through, expected_requests
+):
+    store = _CreateOnly()
+    code, report, requests = _run(store, year=year, through=through, max_shards=1)
+    assert code == 1
+    assert report["status"] == "budget_exhausted"
+    assert report["reason"] == "shard_limit_exceeded"
+    assert report["eligible_symbols"] == 2
+    assert report["shards_planned"] == 2
+    assert not store.put_keys
+    assert not store.values
+    assert [path for path, _, _ in requests] == expected_requests
+
+
+def test_shard_ceiling_preserves_an_unfinished_period_and_does_not_block_sealed_readback():
+    store = _CreateOnly()
+    code, first, _ = _run(store, max_shards=2, bars=(_priced(), (503, b"retry later")))
+    assert code == 1
+    assert first["shards_verified"] == 1
+    prior = {key: row.body for key, row in store.values.items()}
+    puts = list(store.put_keys)
+    code, report, requests = _run(
+        store, started=_LATER, admit_assets=False, admit_calendar=False, max_shards=1
+    )
+    assert code == 1
+    assert report["reason"] == "shard_limit_exceeded"
+    assert not requests
+    assert store.put_keys == puts
+    assert {key: row.body for key, row in store.values.items()} == prior
+    code, done, requests = _run(
+        store,
+        started=_LATER,
+        admit_assets=False,
+        admit_calendar=False,
+        max_shards=2,
+        bars=((200, _bars({})),),
+    )
+    assert code == 0
+    assert done["status"] == "saved"
+    assert len(requests) == done["shards_saved_this_run"] == 1
+    assert all(store.values[key].body == body for key, body in prior.items())
+    code, verified, requests = _run(
+        store, started=_LATER, admit_assets=False, admit_calendar=False, max_shards=1
+    )
+    assert code == 0
+    assert verified["status"] == "already_saved"
+    assert not requests
+
+
+def test_at_shard_ceiling_the_same_year_has_identical_queries_and_archive_bytes(monkeypatch):
+    monkeypatch.setattr(job, "uuid4", lambda: UUID(int=0))
+    original = _CreateOnly()
+    bounded = _CreateOnly()
+    assert _run(bounded, max_shards=2, bars=_good_year()) == _run(original, bars=_good_year())
+    assert bounded.put_keys == original.put_keys
+    assert bounded.values == original.values
+
+
+@pytest.mark.parametrize("value", ["0", "10001", "invalid"])
+def test_actual_cli_rejects_invalid_shard_ceiling_without_opening_r2(monkeypatch, value):
+    monkeypatch.setattr(job, "Boto3R2Store", lambda **_: pytest.fail("invalid ceiling opened R2"))
+    with pytest.raises(SystemExit) as invalid:
+        job.main(["--year", str(_YEAR), "--max-shards", value])
+    assert invalid.value.code == 2
 
 
 def test_through_has_to_be_a_proved_exchange_session():
@@ -482,6 +563,176 @@ def test_periodic_checkpoint_is_written_before_requesting_the_next_shard(monkeyp
     ]
 
 
+@pytest.mark.parametrize(
+    ("key", "fault", "stage", "http_status", "verified", "calls"),
+    [
+        (_CHECKPOINT, "probe", "checkpoint_probe", None, 0, ["get"]),
+        (_CHECKPOINT, "create", "checkpoint_create", None, 1, ["get", "put", "get"]),
+        (_CHECKPOINT, "readback", "checkpoint_readback", 500, 1, ["get", "put", "get"]),
+        (_CHECKPOINT, "reconcile", "checkpoint_reconcile", None, 1, ["get", "put", "get"]),
+        (_SECOND, "probe", "shard_probe", None, 1, ["get"]),
+        (_FIRST, "create", "shard_create", 500, 0, ["get", "put", "get"]),
+        (_FIRST, "readback", "shard_readback", None, 0, ["get", "put", "get"]),
+        (_FIRST, "reconcile", "shard_reconcile", 500, 0, ["get", "put", "get"]),
+        (_MANIFEST, "create", "manifest_create", None, 2, ["get", "put", "get"]),
+        (_MANIFEST, "readback", "manifest_readback", None, 2, ["get", "put", "get"]),
+        (_MANIFEST, "reconcile", "manifest_reconcile", None, 2, ["get", "put", "get"]),
+    ],
+)
+def test_archive_reports_the_failing_request_without_retry_or_private_details(
+    monkeypatch, key, fault, stage, http_status, verified, calls
+):
+    monkeypatch.setattr(job, "_CHECKPOINT_SHARDS", 1)
+    seen = []
+
+    class Fault(_CreateOnly):
+        def put_file(self, candidate, path, **kwargs):
+            if candidate == key:
+                seen.append("put")
+                if fault in {"create", "reconcile"}:
+                    # When reconciliation itself fails, its status must not inherit this one.
+                    raise R2Error(
+                        "private PUT", http_status=502 if fault == "reconcile" else http_status
+                    )
+            return super().put_file(candidate, path, **kwargs)
+
+        def get_checked_object(self, candidate, *, max_bytes):
+            if candidate == key:
+                seen.append("get")
+                if fault == "probe" or (fault in {"readback", "reconcile"} and "put" in seen):
+                    raise R2Error("private GET", http_status=http_status)
+            return super().get_checked_object(candidate, max_bytes=max_bytes)
+
+    bars = () if key == _CHECKPOINT and fault == "probe" else (_priced(),)
+    store = Fault()
+    code, report, _ = _run(store, bars=_good_year() if key == _MANIFEST else bars)
+    assert code == 1
+    assert (report["status"], report["error_type"], report["storage_stage"]) == (
+        "failed",
+        "R2Error",
+        stage,
+    )
+    assert report["shards_verified"] == verified
+    assert report.get("http_status") == http_status
+    assert ("http_status" in report) == (http_status is not None)
+    assert report.get("storage_failure_kind") == ("unclassified" if http_status is None else None)
+    assert "private" not in json.dumps(report)
+    assert seen == calls
+
+
+def test_checkpoint_readback_failure_does_not_replace_the_provider_failure():
+    class CheckpointFault(_CreateOnly):
+        def get_checked_object(self, key, *, max_bytes):
+            if key == _CHECKPOINT and key in self.values:
+                raise R2Error("private checkpoint response", http_status=500)
+            return super().get_checked_object(key, max_bytes=max_bytes)
+
+    store = CheckpointFault()
+    code, report, _ = _run(store, bars=(_priced(), (503, b"private bars response")))
+    assert code == 1
+    assert (report["status"], report["reason"], report["http_status"]) == (
+        "capture_incomplete",
+        "http_status",
+        503,
+    )
+    assert report["checkpoint_error_type"] == "R2Error"
+    assert report["checkpoint_storage_stage"] == "checkpoint_readback"
+    assert report["checkpoint_http_status"] == 500
+    assert "storage_stage" not in report
+    assert report["shards_verified"] == 1
+    assert store.put_keys.count(_CHECKPOINT) == 1
+    assert _MANIFEST not in store.values
+
+
+@pytest.mark.parametrize(
+    ("checkpoint_status", "error_type"),
+    [(401, "R2Error"), (403, "R2OperationStopped"), (429, "R2OperationStopped"), (500, "R2Error")],
+)
+def test_budget_stop_keeps_checkpoint_http_status_separate(
+    monkeypatch, checkpoint_status, error_type
+):
+    adapter = make_store(R2_STOP_ON_REJECTION="1")
+
+    class CheckpointReadback(_CreateOnly):
+        def get_checked_object(self, key, *, max_bytes):
+            if key == _CHECKPOINT and key in self.values:
+                return adapter.get_checked_object(key, max_bytes=max_bytes, single_attempt=True)
+            return super().get_checked_object(key, max_bytes=max_bytes)
+
+    store = CheckpointReadback()
+    monkeypatch.setattr(job, "_RUN_BUDGET_SECONDS", 23.5)
+    with closing(adapter), Stubber(adapter._client(single_attempt=True)) as stub:
+        stub.add_client_error(
+            "get_object",
+            service_error_code=str(checkpoint_status),
+            service_message="private storage response",
+            http_status_code=checkpoint_status,
+            expected_params={"Bucket": adapter.bucket, "Key": _CHECKPOINT},
+        )
+        code, report, requests = _run(store, bars=(_priced(),))
+        stub.assert_no_pending_responses()
+
+    assert (code, report["status"]) == (1, "budget_exhausted")
+    assert report["checkpoint_error_type"] == error_type
+    assert report["checkpoint_storage_stage"] == "checkpoint_readback"
+    assert report["checkpoint_http_status"] == checkpoint_status
+    assert "checkpoint_failure_kind" not in report
+    assert "http_status" not in report
+    assert "private storage response" not in json.dumps(report)
+    assert report["shards_verified"] == 1
+    assert len(requests) == 14
+    assert store.put_keys[-2:] == [_FIRST, _CHECKPOINT]
+    assert store.put_keys.count(_CHECKPOINT) == 1
+    assert _MANIFEST not in store.values
+
+
+@pytest.mark.parametrize(
+    ("cause", "kind"),
+    [
+        (ReadTimeoutError(endpoint_url="https://private.invalid"), "transport_uncertain"),
+        (ClientError({"Error": {"Code": "PrivateCode"}}, "GetObject"), "unclassified"),
+        (NoCredentialsError(), "unclassified"),
+    ],
+)
+@pytest.mark.parametrize("tail", [False, True], ids=["periodic", "after-provider-stop"])
+def test_statusless_checkpoint_get_reports_only_known_transport_without_retry(
+    monkeypatch, cause, kind, tail
+):
+    adapter = make_store(R2_STOP_ON_REJECTION="1")
+    gets = []
+
+    def failed_get(**request):
+        gets.append(request)
+        raise cause
+
+    class CheckpointReadback(_CreateOnly):
+        def get_checked_object(self, key, *, max_bytes):
+            if key == _CHECKPOINT and key in self.values:
+                return adapter.get_checked_object(key, max_bytes=max_bytes)
+            return super().get_checked_object(key, max_bytes=max_bytes)
+
+    if not tail:
+        monkeypatch.setattr(job, "_CHECKPOINT_SHARDS", 1)
+    store = CheckpointReadback()
+    with closing(adapter):
+        monkeypatch.setattr(adapter._client(), "get_object", failed_get)
+        bars = (_priced(), (503, b"private")) if tail else (_priced(),)
+        code, report, _ = _run(store, bars=bars)
+
+    assert code == 1
+    assert report["status"] == ("capture_incomplete" if tail else "failed")
+    assert report["checkpoint_error_type" if tail else "error_type"] == "R2Error"
+    assert report["checkpoint_storage_stage" if tail else "storage_stage"] == "checkpoint_readback"
+    assert report["checkpoint_failure_kind" if tail else "storage_failure_kind"] == kind
+    assert ("storage_failure_kind" if tail else "checkpoint_failure_kind") not in report
+    assert report.get("http_status") == (503 if tail else None)
+    assert "checkpoint_http_status" not in report
+    assert "private" not in json.dumps(report).lower()
+    assert gets == [{"Bucket": adapter.bucket, "Key": _CHECKPOINT}]
+    assert store.put_keys[-2:] == [_FIRST, _CHECKPOINT]
+    assert _MANIFEST not in store.values
+
+
 def test_checkpoint_cannot_rebind_when_roster_is_missing():
     store = _CreateOnly()
     code, _, _ = _run(store, bars=(_priced(), (503, b"retry later")))
@@ -531,6 +782,7 @@ def test_lost_manifest_write_response_reconciles_once():
     assert report["status"] == "saved"
     assert store.put_keys.count(_MANIFEST) == 1
     assert sha256(store.values[_MANIFEST].body).hexdigest() == report["sha256"]
+    assert "storage_stage" not in report
 
 
 def test_actual_cli_reads_completed_period_without_provider_credentials(monkeypatch, capsys):

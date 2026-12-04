@@ -352,6 +352,20 @@ def _head_staged_member(store: ObjectStore, key: str) -> RemoteObject | None:
         return store.head(key, single_attempt=True)
 
 
+def _read_switch_result(store: ObjectStore) -> PointerSnapshot:
+    try:
+        return read_pointer_snapshot(store, single_attempt=True)
+    except R2Error as error:
+        if not error.transport_uncertain:
+            raise
+        # Resolve an unread response, never resend the conditional pointer PUT.
+        logging.getLogger(__name__).warning(
+            "machine switch readback: retrying GET after %s",
+            type(error.__cause__).__name__,
+        )
+        return read_pointer_snapshot(store, single_attempt=True)
+
+
 def activate_machine(
     store: ObjectStore,
     staged: StagedMachine,
@@ -406,7 +420,7 @@ def activate_machine(
             error = cause
 
     try:
-        current = read_pointer_snapshot(store)
+        current = _read_switch_result(store)
     except LakePublishError as cause:
         raise MachineSwitchUnconfirmed("machine current switch is not confirmed") from cause
     if current.payload == payload:

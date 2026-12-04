@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import re
 from base64 import b64decode, b64encode
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import sha256
 from typing import Annotated, Literal
+from weakref import ReferenceType, ref
 from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -36,6 +38,7 @@ from baibai_engine.storage.objects.r2 import (
     LakePublishError,
     ObjectStore,
     R2Error,
+    R2OperationStopped,
 )
 from baibai_jobs.integration.us_history_scope import (
     history_period_prefix,
@@ -48,6 +51,27 @@ _MAX_SHARD_BYTES = 3_000_000
 type _EncodedBody = Annotated[str, Field(max_length=4 * ((BARS_BODY_MAX_BYTES + 2) // 3))]
 # Only successful pages can reach a shard. Preserve exact bytes, URL and real receipt clock.
 type _Page = tuple[str, AwareDatetime, Digest, _EncodedBody]
+
+
+class HistoryStorageTrace:
+    """Keep the actual failed request, not merely the last request a reconciliation attempted."""
+
+    def __init__(self) -> None:
+        self._failure: tuple[ReferenceType[BaseException], str] | None = None
+
+    def call[**P, T](
+        self, stage: str, operation: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+    ) -> T:
+        try:
+            return operation(*args, **kwargs)
+        except (LakePublishError, R2OperationStopped) as error:
+            self._failure = ref(error), stage
+            raise
+
+    def stage_for(self, error: BaseException) -> str | None:
+        if self._failure is not None and self._failure[0]() is error:
+            return self._failure[1]
+        return None
 
 
 class _Wire(BaseModel):
@@ -226,6 +250,7 @@ def save_history_shard(
     capture: BarsCapture,
     through: date | None = None,
     end_close_at: datetime | None = None,
+    trace: HistoryStorageTrace | None = None,
 ) -> tuple[Literal["saved", "already_saved"], SavedUSHistoryShard]:
     """Create once; verify the result without replacing or re-fetching its provider pages."""
     _require_binding(key, batch, plan_sha256, through=through, end_close_at=end_close_at)
@@ -248,8 +273,12 @@ def save_history_shard(
     ).encode()
     digest = sha256(payload).hexdigest()
 
-    def readback() -> SavedUSHistoryShard | None:
-        return read_history_shard(
+    storage = trace if trace is not None else HistoryStorageTrace()
+
+    def readback(stage: str) -> SavedUSHistoryShard | None:
+        return storage.call(
+            stage,
+            read_history_shard,
             store,
             key,
             batch=batch,
@@ -259,7 +288,9 @@ def save_history_shard(
         )
 
     try:
-        put_private(
+        storage.call(
+            "shard_create",
+            put_private,
             store,
             key,
             payload,
@@ -268,7 +299,7 @@ def save_history_shard(
             single_attempt=True,
         )
     except LakeCASConflict:
-        winner = readback()
+        winner = readback("shard_reconcile")
         if winner is None:
             raise
         return "already_saved", winner
@@ -276,11 +307,11 @@ def save_history_shard(
         if isinstance(error, R2Error) and error.http_status in {401, 403, 429}:
             raise
         # A lost response does not entitle us to retry against this or another object.
-        checked = readback()
+        checked = readback("shard_reconcile")
         if checked is None or checked.sha256 != digest:
             raise
     else:
-        checked = readback()
+        checked = readback("shard_readback")
         if checked is None or checked.sha256 != digest:
             raise LakePublishError("SIP history shard readback does not match its write")
     return "saved", checked

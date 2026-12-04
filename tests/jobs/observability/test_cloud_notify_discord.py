@@ -632,6 +632,44 @@ def test_unrecognized_nonzero_batch_exit_is_failure_not_legacy_degraded(tmp_path
     assert "モデル統合: 未完了" in _sent(transport)
 
 
+@pytest.mark.parametrize(
+    ("exit_code", "machine_outcome", "models_ready", "reason", "dataset", "expected"),
+    [
+        ("1", "failure", False, "incomplete_coverage", "jquants.daily_bars", True),
+        ("1", "failure", True, "incomplete_coverage", "jquants.daily_bars", False),
+        ("1", "failure", False, "private-reason", "jquants.daily_bars", False),
+        ("1", "failure", False, "incomplete_coverage", "private-dataset", False),
+        ("", "failure", False, "incomplete_coverage", "jquants.daily_bars", False),
+        ("1", "skipped", False, "incomplete_coverage", "jquants.daily_bars", False),
+        ("1", "cancelled", False, "incomplete_coverage", "jquants.daily_bars", False),
+    ],
+)
+def test_machine_failure_notice_adds_only_the_known_coverage_diagnostic(
+    tmp_path, monkeypatch, exit_code, machine_outcome, models_ready, reason, dataset, expected
+):
+    control = _notice(
+        tmp_path / "suppressed.json", failed_stage="model-integration", models_ready=False
+    )
+    mixed = _notice(
+        tmp_path / "mixed.json",
+        failed_stage="model-integration",
+        models_ready=models_ready,
+        error_type="ReleasePolicyError",
+        error="private-message",
+        screening_summary={"planned_stocks": 490},
+        machine={"superseded_members_removed": False},
+        us_technical_publication="published",
+        release_acceptance={"reason": reason, "dataset": dataset, "source": "private-source"},
+    )
+    args = ("--batch-exit-code", exit_code, "--machine-publication-outcome", machine_outcome)
+    _, actual = _run_main(tmp_path, monkeypatch, *args, notice=mixed)
+    _, reference = _run_main(tmp_path, monkeypatch, *args, notice=control)
+    message = _sent(actual)
+    diagnostic = "- 公開受入: incomplete_coverage / jquants.daily_bars\n"
+    assert message.count(diagnostic) == int(expected)
+    assert message.replace(diagnostic, "") == _sent(reference)
+
+
 @pytest.mark.parametrize("exit_code", ["", "1", "2", "3"])
 def test_failed_or_unstarted_batch_does_not_replay_a_successful_notice(
     tmp_path, monkeypatch, exit_code

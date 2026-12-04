@@ -10,7 +10,7 @@ repository rootのBashで、依頼された対象だけを操作する。[archit
 | 公開済みの内容を読む | [固定release](#fixed-release-read)。release IDとmanifest SHAを固定する。 |
 | 反映が一部だけ成功した | [machine公開の結果不明](#machine公開の結果不明)／[seal・次input](#machine公開後の失敗再開)／[経済単独の再開](#経済単独公開と失敗再開)。日次を丸ごと再送しない。 |
 | 日本株の新規提案を本番データで検証する | [本番データで新規の売買提案を受け入れる](#production-proposal-acceptance)。日次成功・保存済み提案の表示とは別。 |
-| 米国株の日足・銘柄マスターの進み具合を見る | [米国株の日次入力](#米国株の日次入力)。Alpacaの接続だけを確認する場合は[手動診断](../.github/workflows/us-iex-acceptance.yml)（IEX/SIP価格サンプル・Assets）は保存しない。年別の日足取得は[別の手動経路](#us-sip-history)。 |
+| 米国株の日足・銘柄マスターの進み具合を見る | [米国株の日次入力](#米国株の日次入力)。Alpacaの接続だけを確認する場合は[手動診断](../docs/reference/us-research-mvp.md#us-iex-live-acceptance)の既定は一覧件数のみ。IEX/SIP価格サンプルにはモードとNY立会日を明示する。いずれも保存しない。年別の日足取得は[別の手動経路](#us-sip-history)。 |
 | 提案・台帳を保存する | [application DBの更新](#application-db-を反映する)。[ローカルcheckpointの確認](#inspect-local-application-db)とは異なる。 |
 | Webだけを更新する | [表示の生成・原本との照合・配備](#web-serving)。表示失敗でcoreを巻き戻さない。 |
 
@@ -37,17 +37,21 @@ set +a
 <a id="日次実行と結果確認"></a>
 ## 日次と到達点
 
-[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期起動枠は毎日22:43 JST（13:43 UTC）。GitHubが実際に実行を作成する時刻とは別。各[取得枠](#sources)を待たず、遅着は次回に回す。同じrunで日本株の `daily` と米国株の `us-market` は独立して動く。日本株は旧writer確認と共有公開leaseを通って[Machineを公開](#machine-publication)し、米国株は下記の入力を準備する。
+[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期起動枠は毎日22:43 JST（13:43 UTC）。手動の既定も同じく日米を動かす。日本株の `daily` は旧writer確認と共有公開leaseを通って[Machineを公開](#machine-publication)し、米国株の `us-market` は[日次入力](#米国株の日次入力)を準備する。両者は互いの完了や各[取得枠](#sources)を待たず、遅着は次の統合に回す。GitHubが実際にrunを作成する時刻は定刻と別。
 
-手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認してから1回起動する。`asof` は日本株モデルの基準日で、価格日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
+手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認して、目的に合う入口を一つ選ぶ。通常の日次は `gh workflow run cloud-daily-batch-current.yml --ref main -f scope=daily`。`asof` は日本株モデルの基準日で、米国株の立会日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
+
+手動日次の入力は、対象日（`asof`）と米国入力を取り直すか（`scope`）が基本。調査・診断は公開後の固定版を読んで行い、公開バッチの入力に足さない。例外は、公開前の確認を同一実行で止められる必要があるEDINETの抽出切替受入だけ。
+
+米国入力を取り直さず、到着済みの入力で共通統合・公開だけをやり直す場合は、次のように `scope=saved-inputs` を明示する。これは米国入力の**取得**を省く指定で、保存済み米国入力の採用や保持を無効にはしない。米国入力だけの復旧なら、共通公開は起動せず[専用入口](#米国株の日次入力)を使う。
 
 ```bash
-gh workflow run cloud-daily-batch-current.yml --ref main -f "asof=${ASOF:?基準日をYYYY-MM-DDで指定}"
+gh workflow run cloud-daily-batch-current.yml --ref main -f scope=saved-inputs -f "asof=${ASOF:?日本株のモデル基準日をYYYY-MM-DDで指定}"
 gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5
 gh run watch "${RUN_ID:?対象の日次run IDを指定}" --exit-status --interval 60
 ```
 
-watchの終了statusは日米を合わせたrun全体の結果。対象runのattempt番号を確認し、同じattemptの `daily` と `us-market` を別々に確認する。
+watchの終了statusはrun全体の結果。下記のJobs APIで対象runの同じattemptを読み、共通日次の `daily` と `us-market` を別々に確認する。米国入力workflowだけを起動した場合は `acquire` を確認する。`scope=saved-inputs` で米国取得がスキップされるのは正常。
 
 ```bash
 gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象の日次run IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
@@ -71,7 +75,7 @@ gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対�
 
 定期・手動とも、日本株については、公開後のRunsに今回分のGenerationとSelectionだけを残す。米国株は[独立して採用・保持を判定](#米国株の日次入力)する。過去の提案・保存済みOperationはAppから読む。未保存の旧機械結果は、該当世代を含む隔離copyが手元にある場合だけ[保持copyからの復元](#保持copyから欠落generationを戻す)で照合できる。旧IDを現行値で補わない。
 
-EDINET revisionを明示受入する場合だけ、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を`edinet_metrics_acceptance`へ渡す。同じ明示asofを指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを生成前に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
+EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。通常は空欄。同じ明示 `asof` を指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
@@ -90,11 +94,11 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 ### 米国株の日次入力
 
-定期は同じ日次で日米を実行する。手動の既定は日本株だけ、`-f us_market=true` は日米両方。米国の日次入力だけを再実行するには `gh workflow run cloud-daily-batch-current.yml --ref main -f us_only=true`。この場合、日本株の統合・公開は実行せず、日本株用の `asof` 等は使わない。元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決め、NY日付をまたぐ待機や、元run時点にまだ引けていなかった立会へのずれを検出したら別日の取得に切り替えない。
+米国の日次入力だけを復旧する場合は[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を `gh workflow run cloud-us-market-inputs.yml --ref main -f ny_session=` で起動する。`ny_session` は空欄が通常の取得。共通日次と同じく、元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決める。待機中にNY日付をまたいだり、元run時点にまだ引けていなかった立会へのずれを検出したりしても、別日の取得に切り替えない。この入口では日本株の `asof` を渡さず、Machine・Web・提案を公開しない。
 
 `run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
-対象引け以前の適格マスターを確認できず日足を補完する場合に限り、完了済みNY立会を明示して `gh workflow run cloud-daily-batch-current.yml --ref main -f "us_current_roster_backfill=YYYY-MM-DD"` を使う。米国だけを実行し、現在のAlpaca銘柄一覧で受け取った無調整SIP日足を通常キーとは別に保存する。当時の銘柄構成を証明せず、通常の日足・現行銘柄マスター・SEC・分割調整系列・提案は更新しない。
+対象引け以前の適格マスターを確認できず日足を補完する場合に限り、`gh workflow run cloud-us-market-inputs.yml --ref main -f "ny_session=${NY_SESSION:?完了済みNY立会日をYYYY-MM-DDで指定}"` を使う。日付指定は通常取得の日付変更ではない。現在のAlpaca銘柄一覧で受け取った無調整SIP日足を通常キーとは別に保存する。当時の銘柄構成を証明せず、通常の日足・現行銘柄マスター・SEC・分割調整系列・提案は更新しない。
 
 1. 日足対象のNY立会をDとし、取引暦で直前の立会Pを確定する。Pに実受領したAlpaca Assetsの銘柄一覧を優先する。なければ、Dの引けより前に実受領した適格な版を1つ固定し、Dの無調整SIP日足を保存する。Pと異なるときは実受領日時・マスター日・期待日を警告（`listing_warning`）に残す。Pは暦日の前日ではなく、Pの引け時点である必要もない。受領・確認済み欠測・未確認を分け、確定済みの立会は取り直さない。完全に検証できた応答で、日足を返さなかった銘柄（`missing`）と、価格付きで出来高0を返した銘柄（`zero_volume`）を分ける。出来高0の値は出典付きで原本層に保持するが、取引に基づく終値や前日値には読み替えない。有効な取引足が一件もなく、未確認もなければ `no_observations` であり、価格を取得できた意味ではない。固定した銘柄範囲で照会を試みたが全件未確認の場合は `prices_unavailable` と対象・未確認件数を報告し、日足objectは作らない。立会暦でPを確認できない場合は `previous_trading_session_unavailable`、照合できる一覧がない場合は `previous_listing_unavailable`、すでに保存したDの日足がその範囲と一致しない場合は `saved_scope_mismatch` として分ける。引け以後の一覧は使わず、最初に固定した銘柄範囲を確かめられるときだけ未確認分を再試行する。
 
@@ -112,7 +116,7 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 前営業日マスター経路の本番受入は、最新日であることを条件にしない。受入に使う一組の D/P を固定し、次の順序で実際の同一性を照合する。
 
-- 米国株のジョブの実行IDとattempt、暦のD/P、マスターの実受領、日足のDと範囲、各件数を記録する。手動起動は既存の米国株専用入口で、同じ実行が動いていないときだけ行う。時刻やscopeを作り直さない。
+- 米国株のジョブの実行IDとattempt、暦のD/P、マスターの実受領、日足のDと範囲、各件数を記録する。手動で米国入力を取り直す必要がある場合は、同じ取得が動いていないときだけ米国入力workflowを `ny_session` 空欄で起動する。日付指定の隔離補完はこの経路の受入に使わない。
 - 同じ日足・一覧から分割調整とSEC財務が準備され、共通統合が同じ世代・選抜を実際に公開したことを確認する。米国株が未採用、保持、部分成立のいずれかなら新規採用の合格にしない。
 - 保存済みの選抜から実候補を一つ選び、[調査・査読の手順](../docs/reference/us-research-mvp.md)と[提案の本番受入](#production-proposal-acceptance)に従う。選抜世代と発行体・価格日、提案ID、Appの判断査読、同じAppから配信した結果を照合する。検証用の提案を作るために判断を変えない。実注文は行わない。
 
@@ -152,6 +156,8 @@ gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main
   -f feed=sip-history-full -f history_year=2026 -f history_through=2026-11-27
 ```
 
+`history_max_shards` は未完了期間の**計画全体**の区画数を制限する任意指定。超過時は `shard_limit_exceeded` で終了し、日足の取得も新たな保存も行わない。完了済みの読戻しには適用しない。R2の料金や残り無料枠を保証するものではない。
+
 実行一覧で同じ期間と、別期間を含む全件取得の進行中がないことを確かめる。時間上限に達したら同じ年・終了日を指定して再開する。受領エラー・不明時は原因と既存runを先に照合する。完了は `saved`／`already_saved` と全区画照合・未確認ゼロ・取引足ありを合わせて確認する。終了マニフェストのSHA-256や個別の受領は、許可された私有R2の読戻しでのみ照合する。公開Actionsには個別銘柄、保存先キー、原本、ダイジェスト、例外の本文を出さない。完了後は再取得しない。年途中の完了は通年の完了ではない。価格や個別銘柄の資料は私有ストアの外へ出さない。
 
 <a id="fixed-release-read"></a>
@@ -186,7 +192,7 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 
 [日次](#daily)は材料を作り、[表示生成](#web-serving)は既存提案を表示する。どちらの成功も新規提案の受入ではない。正規の入口は [Investment Judgment](../.agents/skills/investment-judgment/SKILL.md)。既存コマンドを本番入力が揃う認可済み作業環境で実行する。入力が揃っていればDBの再取得や別環境への転送は不要。
 
-手動日次に `-f jp_input_probe_ticker=7203`（例）を加えると、Machine公開後に同じrunnerでそのGeneration・Selectionの1銘柄と期待価格日の未調整終値を診断する。公開テスト銘柄だけを指定し、結果はActionsのJob summaryで確認する。補助診断の失敗だけで `daily` は失敗に変わらない。ここでは新規提案を作成・保存・公開しない。
+日本株の候補・終値だけを確認したい場合も、日次は再起動せず、以下の固定したMarket/Runsから読み取る。同一の公開版を取得できない場合は、別runの現行データを代わりに使わない。単なる入力確認では本番提案を作成・公開しない。
 
 1. 検証CLIのcommitと日次runのcommitを別々に記録し、日次の同一run/attempt、[現行ポインタ](#machine-publication)のETag・Lake release ID・manifest SHA・Machine UUIDとMarket/Runsの各SHAを固定する。同じポインタに合うMarketのorigin、RunsのGenerationとSelectionを確認する。現行が進んで元の組を取得できない場合は、元runの再現とはみなさない。Appは別正本なので、[取得元・取得版・時刻を固定した作業copy](#application-db-を反映する)を使う。保存先は隔離Appのみ。必要な入力を同じ出所で読めない場合は、別日や最新のデータで補わず、そこで止める。
 2. 隔離Appを指定して `operation --db <APP_DB> --format json show --status active` を先に確認する。同じ案件は[保存したOperation IDで再開](../.agents/skills/investment-judgment/SKILL.md#完了と再開)し、別案件なら新規の `prepare` は止める。受入のためだけに別案件を閉じず、本番Appも変更しない。
@@ -242,7 +248,9 @@ Machineの正本は `lake/pointers/market/current.json` が指す一件のLake r
 
 新しいRunsの日本株には、そのreleaseのGenerationとSelectionだけを入れる。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。準備済みOperation、提案・報告・実績はAppに残る。古い世代を指したままAppに未保存の `selection.json` は、現行へ切り替わったら現行の入力で選び直す。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
 
-`jobs/scripts/r2_transfer.sh pull-machine` は同じポインタから両DBを検証し、Marketをhydrateしてから作業copyに反映する。既存のDBを置き換えるため他のローカル作業を閉じてから使う。`--daily-preflight` はleaseと現行契約を確認して取得までを行う。経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。銘柄マスターは別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。現行の探索には取得結果の `generation_id` と `selection_id` を既存CLIの `--generation-id`・`--screening-selection-id` へ渡す。ID省略時も、指定した基準日・情報締切の範囲外の結果は選ばない。
+`jobs/scripts/r2_transfer.sh pull-machine` は同じポインタから両DBを検証し、Marketをhydrateしてから作業copyに反映する。既存のDBを置き換えるため他のローカル作業を閉じてから使う。`--daily-preflight` はleaseと現行契約を確認して取得までを行う。経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。銘柄マスターは別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
+
+取得結果の `generation_id` と `selection_id` は日本株のもの。日本株の `selection-context` ではそれぞれ `--generation-id` と `--screening-selection-id` に渡す。[米国株の探索](../docs/reference/us-research-mvp.md)では、`selection-context --market US --scope discover_new --request '保存済みの候補を確認'` に、同じRunsの `--runs-path`、NY基準日の `--research-asof`、時差付きの `--known-at` を渡す。出力の米国株 `generation_id` と `screening_selection_id` を使う。特定のreleaseを再現するときは、そのreleaseに対応する固定のMarket/Runsの組を使い、対象市場の両IDを `--generation-id` と `--screening-selection-id` に明示する。IDを省略すると、基準日・情報締切の範囲内でも別の発行分を読む場合がある。
 
 `push-indicators` と `upload-portfolio-views` には `PUBLICATION_LEASE_HANDLE` が必要。App更新とsource固有CASのnative L1はこのleaseの対象外。途中でownerが失効・交代したら次writeを止める。leaseのverifyは延長ではない。
 
@@ -528,6 +536,8 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 
 <a id="price-native-l1"></a>
 **日足。** 正常空L1と価格0行の公開拒否は別。native暦で休場を証明できる未試行日だけを公開coverageから除き、raw不足は残す。各日を固定L1から再投影する。同じ作業SQLiteは他のwriterと共有しない。
+
+[J-Quantsの告知](https://jpx-jquants.com/ja/spec/release)により、2026-12-28に日足APIの `MktCap` キーがなくなる。欠測のまま取り込み、L2の確定価格・株数から求める時価総額は変えない。約定のない日に基準値を使い、算出株数の定義も異なるバリュエーションAPIで代用しない。切替後は最初の通常取得・日次を確認し、この確認のための再取得はしない。
 
 日足の冷再構成は `input.json` のある新出力だけを完了として扱う。中断でマーカーのない出力が残った場合は別の新規出力先を使う。保存入力に固定暦がないときは未試行日を休場扱いしない。
 

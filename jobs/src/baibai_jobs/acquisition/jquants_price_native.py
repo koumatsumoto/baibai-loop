@@ -31,6 +31,7 @@ def acquire_price_native(
     client: JQuantsHTTP,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
+    report_end_receipt: bool = False,
 ) -> dict[str, int]:
     return acquire_full_day_native(
         owner,
@@ -40,6 +41,7 @@ def acquire_price_native(
         client=client,
         clock=clock,
         sleep=sleep,
+        report_end_receipt=report_end_receipt,
     )
 
 

@@ -1,24 +1,47 @@
 """Production-shaped independently scheduled daily US/JP readers, with a slow SEC replay."""
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
 from json import dumps
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import pytest
 from httpx2 import MockTransport
+from tests.helpers.model_generation import publish_machine_generation
+from tests.helpers.r2_store import seed_machine_current
+from tests.jobs.integration import test_current_jp_generation_master as jp
+from tests.jobs.integration.test_alpaca_research_scope import _asset, _receipt
+from tests.jobs.integration.test_current_jp_generation_master import cli_case as cli_case
+from tests.jobs.integration.test_current_jp_generation_master import run_inputs as run_inputs
 from tests.jobs.integration.test_listing_master_current import _Store
 from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance, _with_finance_reference
+from tests.jobs.integration.test_us_sec_prepared import _advance_split
 from tests.jobs.integration.test_us_technical_handoff import _AUTH, _body, _preclose_test_roster
 from tests.jobs.integration.test_us_technical_input import _DAYS, _FRI, _MON, _calendars
 
 from baibai_engine.data_collection.providers.alpaca import BarsResponse
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
 from baibai_engine.data_collection.providers.alpaca_sip_native import save_alpaca_sip_day
+from baibai_engine.machine_analysis.generation.query import read_generation
+from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    prepare_alpaca_research_inventory,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
+    encode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
+from baibai_engine.storage.snapshots import writer
+from baibai_engine.storage.snapshots.keys import release_manifest_key
+from baibai_engine.storage.snapshots.release import LakeReleasePointer
+from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+    LakeStoreOrigin,
+    write_lake_store_origin,
+)
+from baibai_jobs.integration import models as integration
 from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
 from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
 from baibai_jobs.integration.us_sec_prepared import (
@@ -36,6 +59,7 @@ from baibai_jobs.integration.us_split_current import (
 )
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.integration.us_technical_publication import seed_us_publication
+from baibai_jobs.publication.machine_current import read_machine_current
 
 _NY = ZoneInfo("America/New_York")
 _TUE = _MON + timedelta(days=1)
@@ -43,12 +67,13 @@ _WED = _TUE + timedelta(days=1)
 _OPEN = {*_DAYS, _MON, _TUE, _WED}
 
 
-def _admit_daily_split(store, session):
+def _admit_daily_split(store, session, *, listing_bytes=None):
     close = datetime.combine(session, time(13 if session == _FRI else 16), tzinfo=_NY)
     cutoff = datetime.combine(session + timedelta(days=1), time(8, 43), tzinfo=_NY)
     if session == _FRI:
         cutoff += timedelta(days=2)  # Monday morning admission, actual previous Friday close.
-    listing_bytes = _preclose_test_roster(close - timedelta(minutes=5))
+    if listing_bytes is None:
+        listing_bytes = _preclose_test_roster(close - timedelta(minutes=5))
     listing = decode_current_listing_master(listing_bytes)["US"]
     assert listing.slice.session == session
 
@@ -218,3 +243,115 @@ def test_late_prior_daily_bundle_is_still_eligible_after_latest_split_rotates(tm
     saved = read_publication(path=result, market="US")
     assert saved.generation.as_of == _MON
     assert saved.generation.inputs["financial"].reference == second_finance.reference
+
+
+@pytest.fixture
+def dec3_jp_case(request, monkeypatch):
+    # Freeze the SQLite seal as well as the joint job: no wall clock can admit future evidence.
+    day = _WED + timedelta(days=1)
+    received = datetime.combine(day, time(7), tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return datetime.combine(day, time(14, 30), tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(writer, "datetime", Clock)
+    monkeypatch.setattr(jp, "_DAY", day)
+    monkeypatch.setattr(jp, "_PRIOR", day - timedelta(days=7))
+    monkeypatch.setattr(jp, "_RECEIVED", received)
+    case = request.getfixturevalue("cli_case")
+    jp._populate_listing(case.listing, day=day, received_at=received)
+    return case
+
+
+def _us_benchmark_roster(session):
+    assets = (_asset(1, "BRK.B", "NYSE"), _asset(2, "SPY", "ARCA"), _asset(3, "SOXX"))
+    preclose = datetime.combine(session, time(15, 55), tzinfo=_NY)
+    previous = prepare_alpaca_research_inventory(
+        _receipt(*assets, received_at=preclose - timedelta(days=10))
+    ).current
+    current = prepare_alpaca_research_inventory(
+        _receipt(*assets, received_at=preclose), previous=previous
+    ).current
+    return encode_current_listing_master({"US": current})
+
+
+def _save_sec_recipe(store, pin, version, cutoff):
+    reference = f"sec:fixed:v2:{'7' * 64}:recipe:native-fiscal-v{version}"
+    evaluated = _with_finance_reference(_saved_finance(pin.target, cutoff), reference)
+    packet = prepare_us_financial(pin, evaluated, prepared_at=cutoff)
+    assert save_prepared_us_financial(store, packet, before_write=lambda: True) == "updated"
+    return reference
+
+
+@pytest.mark.parametrize(
+    "rotated", [False, True], ids=["same-native-prices", "rolling-prices-changed"]
+)
+def test_sec_only_republication_carries_only_reconfirmed_prices_into_jp(
+    tmp_path, monkeypatch, dec3_jp_case, rotated
+):
+    store = dec3_jp_case.store
+    pin = _admit_daily_split(store, _WED, listing_bytes=_us_benchmark_roster(_WED))
+    first = pin.split_cutoff + timedelta(seconds=10)
+    _save_sec_recipe(store, pin, 7, first)
+    previous = read_current_us_technical(store, cutoff=first, use_prepared_financial=True)
+    assert previous is not None
+    assert previous.us_industry is not None
+    observed = previous.us_industry
+    assert (observed.previous_session, observed.latest_session) == (_TUE, _WED)
+    name = "sec-finance-only"
+    runs = tmp_path / f"{name}.sqlite"
+    assert (
+        seed_us_publication(
+            runs, previous=None, ready=previous, source_key=SPLIT_CURRENT_KEY, cutoff=first
+        )
+        == "published"
+    )
+    before_id = read_publication(path=runs, market="US").generation.generation_id
+
+    # A genuine prior pair, including a native US selection; not a mocked SHA.
+    previous_release = LakeReleasePointer(
+        release_id="previous-jp",
+        manifest_key=release_manifest_key(release_id="previous-jp"),
+        manifest_sha256="a" * 64,
+    )
+    publish_machine_generation(
+        runs,
+        release_id=previous_release.release_id,
+        release_sha256=previous_release.manifest_sha256,
+    )
+    market = tmp_path / "market.sqlite"
+    with closing(sqlite3.connect(market)) as db, db:
+        write_lake_store_origin(
+            db, LakeStoreOrigin(previous_release.release_id, previous_release.manifest_sha256)
+        )
+    seed_machine_current(
+        store, previous_release, market=market.read_bytes(), runs=runs.read_bytes()
+    )
+    monkeypatch.setattr(integration, "read_machine_current", read_machine_current)
+
+    second = first + timedelta(minutes=1)
+    updated = _save_sec_recipe(store, pin, 8, second)
+    if rotated:
+        # The prepared SEC pair still embeds the original split, independently of rolling prices.
+        store.store_object(SPLIT_CURRENT_KEY, _advance_split(pin).body)
+    status, notice = jp._run_cli(tmp_path, name, listing=dec3_jp_case.listing)
+    assert status == 0
+    assert notice["us_technical_publication"] == "published"
+    us = read_publication(path=runs, market="US").generation
+    assert us.generation_id != before_id
+    assert us.inputs["split"].descriptor["split_sha256"] == pin.split_sha256
+    assert us.inputs["financial"].reference == updated
+    generation = read_generation(notice["generation_id"], path=runs)
+    assert generation.as_of == _WED + timedelta(days=1)
+    payload = generation.result("market_context", "market").payload
+    if rotated:
+        assert "us_industry" not in payload
+        assert "us_industry" not in generation.inputs
+    else:
+        assert payload["us_industry"] == observed.to_dict()
+        descriptor = generation.inputs["us_industry"].descriptor
+        assert descriptor["split_sha256"] == pin.split_sha256
+        assert descriptor["received_at"] == observed.received_at.isoformat()
+        assert observed.received_at < first < second <= generation.evaluation_time
