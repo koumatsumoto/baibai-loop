@@ -6,6 +6,8 @@ from base64 import b64decode
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from io import BytesIO
+from types import SimpleNamespace
 from urllib.parse import parse_qs
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -695,7 +697,7 @@ def test_budget_stop_keeps_checkpoint_http_status_separate(
     ],
 )
 @pytest.mark.parametrize("tail", [False, True], ids=["periodic", "after-provider-stop"])
-def test_statusless_checkpoint_get_reports_only_known_transport_without_retry(
+def test_statusless_checkpoint_get_retries_only_transport_once_and_preserves_failure(
     monkeypatch, cause, kind, tail
 ):
     adapter = make_store(R2_STOP_ON_REJECTION="1")
@@ -728,9 +730,127 @@ def test_statusless_checkpoint_get_reports_only_known_transport_without_retry(
     assert report.get("http_status") == (503 if tail else None)
     assert "checkpoint_http_status" not in report
     assert "private" not in json.dumps(report).lower()
-    assert gets == [{"Bucket": adapter.bucket, "Key": _CHECKPOINT}]
+    assert gets == [{"Bucket": adapter.bucket, "Key": _CHECKPOINT}] * (
+        2 if kind == "transport_uncertain" else 1
+    )
     assert store.put_keys[-2:] == [_FIRST, _CHECKPOINT]
     assert _MANIFEST not in store.values
+
+
+@pytest.mark.parametrize(
+    "recovery", ["match", "missing", "different", "bad_digest", "missing_etag", "rejected"]
+)
+def test_post_create_checkpoint_transport_recovery_is_one_checked_get(monkeypatch, recovery):
+    monkeypatch.setattr(job, "_CHECKPOINT_SHARDS", 1)
+    memory = _CreateOnly()
+    adapter = make_store(R2_STOP_ON_REJECTION="1")
+    checked_get = adapter.get_checked_object
+    reads = []
+
+    def client(*, single_attempt=False):
+        def get_object(**request):
+            reads.append((single_attempt, request))
+            if not single_attempt:
+                raise ReadTimeoutError(endpoint_url="https://private.invalid")
+            if recovery in {"missing", "rejected"}:
+                code, status = (
+                    ("NoSuchKey", 404) if recovery == "missing" else ("AccessDenied", 403)
+                )
+                raise ClientError(
+                    {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}},
+                    "GetObject",
+                )
+            stored = memory.values[_CHECKPOINT]
+            body = b'{"other_checkpoint":true}' if recovery == "different" else stored.body
+            response = {
+                "Body": BytesIO(body),
+                "ContentLength": len(body),
+                "Metadata": {
+                    "sha256": "0" * 64 if recovery == "bad_digest" else sha256(body).hexdigest(),
+                },
+                "ETag": f'"{stored.etag}"',
+            }
+            if recovery == "missing_etag":
+                del response["ETag"]
+            return response
+
+        return SimpleNamespace(get_object=get_object)
+
+    def put_file(key, path, *, single_attempt=False, **kwargs):
+        if key == _CHECKPOINT:
+            assert single_attempt
+        return memory.put_file(key, path, **kwargs)
+
+    def get_checked_object(key, *, max_bytes, single_attempt=False):
+        if key == _CHECKPOINT and key in memory.values:
+            return checked_get(key, max_bytes=max_bytes, single_attempt=single_attempt)
+        return memory.get_checked_object(key, max_bytes=max_bytes)
+
+    with closing(adapter):
+        monkeypatch.setattr(adapter, "_client", client)
+        monkeypatch.setattr(adapter, "put_file", put_file)
+        monkeypatch.setattr(adapter, "get_checked_object", get_checked_object)
+        monkeypatch.setattr(adapter, "head", memory.head)
+        bars = _good_year() if recovery == "match" else (_priced(),)
+        code, report, _ = _run(adapter, bars=bars)
+
+    request = {"Bucket": adapter.bucket, "Key": _CHECKPOINT}
+    assert reads == [(False, request), (True, request)]
+    assert memory.put_keys.count(_CHECKPOINT) == 1
+    if recovery == "match":
+        assert code == 0
+        assert report["status"] == "saved"
+        assert report["shards_verified"] == 2
+        assert _MANIFEST in memory.values
+    else:
+        assert code == 1
+        assert report["status"] == "failed"
+        assert report["shards_verified"] == 1
+        assert _SECOND not in memory.values
+        assert _MANIFEST not in memory.values
+        if recovery == "rejected":
+            assert report["error_type"] == "R2OperationStopped"
+            assert report["storage_stage"] == "checkpoint_readback"
+
+
+@pytest.mark.parametrize(
+    ("key", "fault", "stage"),
+    [
+        (_CHECKPOINT, "probe", "checkpoint_probe"),
+        (_CHECKPOINT, "reconcile", "checkpoint_reconcile"),
+        (_MANIFEST, "readback", "manifest_readback"),
+    ],
+)
+def test_transport_uncertainty_does_not_add_a_read_at_other_stages(monkeypatch, key, fault, stage):
+    monkeypatch.setattr(job, "_CHECKPOINT_SHARDS", 1)
+    operations = []
+
+    class Fault(_CreateOnly):
+        def put_file(self, candidate, path, **kwargs):
+            if candidate == key:
+                operations.append("put")
+                if fault == "reconcile":
+                    raise R2Error("uncertain put") from ReadTimeoutError(
+                        endpoint_url="https://r2.invalid"
+                    )
+            return super().put_file(candidate, path, **kwargs)
+
+        def get_checked_object(self, candidate, *, max_bytes):
+            if candidate == key:
+                operations.append("get")
+                if fault == "probe" or "put" in operations:
+                    raise R2Error("uncertain get") from ReadTimeoutError(
+                        endpoint_url="https://r2.invalid"
+                    )
+            return super().get_checked_object(candidate, max_bytes=max_bytes)
+
+    bars = () if fault == "probe" else _good_year() if key == _MANIFEST else (_priced(),)
+    code, report, _ = _run(Fault(), bars=bars)
+    assert code == 1
+    assert report["status"] == "failed"
+    assert report["storage_stage"] == stage
+    assert report["storage_failure_kind"] == "transport_uncertain"
+    assert operations == (["get"] if fault == "probe" else ["get", "put", "get"])
 
 
 def test_checkpoint_cannot_rebind_when_roster_is_missing():
