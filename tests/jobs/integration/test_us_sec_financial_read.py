@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID
 
@@ -350,6 +350,75 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
         )
         is None
     )
+
+
+@pytest.mark.parametrize("financial_source", ["same", "new_receipt", "rewritten_offset"])
+def test_first_financial_replay_reuses_only_the_exact_submissions_receipt(
+    target, originals, monkeypatch, financial_source
+):
+    store, _, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    proof, issuers = saved.checkpoint.identity, saved.checkpoint.issuers
+    cik = sec._CIK
+    query = SecEdgarQuery("submissions", cik)
+    financial = issuers[cik].submissions
+    raw = read_saved_sec_json(store, financial, query)
+    preclose = _save_sec_json(
+        store,
+        capture_sec_edgar(
+            query,
+            transport=sec._transport(json.loads(raw.body)),
+            contact_email="team@baibai.test",
+            attempt_id=UUID(int=190),
+            clock=lambda: target.price_close_at - timedelta(seconds=1),
+        ),
+    )
+    assert preclose.body_sha256 == financial.body_sha256
+    assert preclose.receipt_id != financial.receipt_id
+    proof = proof.model_copy(update={"submissions": {**proof.submissions, cik: preclose}})
+    if financial_source != "new_receipt":
+        financial = preclose
+        if financial_source == "rewritten_offset":
+            # The signed receipt ID still names UTC. An equal instant does not repair it.
+            financial = preclose.model_copy(
+                update={
+                    "received_at": preclose.received_at.astimezone(timezone(timedelta(hours=9)))
+                }
+            )
+            assert financial == preclose
+        issuers = {**issuers, cik: issuers[cik].model_copy(update={"submissions": financial})}
+    write_sec_intake_current(
+        store,
+        saved.checkpoint.model_copy(update={"identity": proof, "issuers": issuers}),
+        previous=saved,
+    )
+    read = store.get_verified_object
+    fetched = []
+
+    def counted(key, **kwargs):
+        if key.endswith(preclose.body_sha256):
+            fetched.append(key)
+        return read(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", counted)
+    with monkeypatch.context() as uncached:
+        uncached.setattr(reader, "_MAX_REUSED_SUBMISSIONS_BYTES", preclose.size - 1)
+        baseline = read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff, previous_reference=None
+        )
+    assert len(fetched) == 2
+    fetched.clear()
+    monkeypatch.setattr(reader, "_MAX_REUSED_SUBMISSIONS_BYTES", preclose.size)
+    first = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert len(fetched) == (1 if financial_source == "same" else 2)
+    assert first == baseline
+    if financial_source == "rewritten_offset":
+        assert first is None
+        return
+    assert first is not None
+    stock = first.operands_by_instrument["us:alpaca:class-c"]
+    assert stock.equity.amount_usd == 80
+    assert stock.annual.amount_usd == 140
 
 
 def test_a_transient_cover_read_does_not_claim_the_complete_replay_reference(

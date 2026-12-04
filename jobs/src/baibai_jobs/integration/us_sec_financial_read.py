@@ -79,6 +79,7 @@ _REPLAY_RECIPE = ":recipe:"
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
 _NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v8"
+_MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 
 
 def incomplete_sec_replay_base(reference: str) -> str | None:
@@ -387,10 +388,24 @@ def _read_fixed(
         )
         for cik, receipt in submitted.items()
     }
-    del submitted  # Release the preclose originals before reading the issuer statements.
     stocks: dict[str, list[tuple[str, SecListingIssuer]]] = defaultdict(list)
     for instrument_id, binding in sec.by_instrument.items():
         stocks[binding.issuer_cik].append((instrument_id, binding))
+
+    # The preclose and financial checkpoints may name the very same immutable receipt.
+    # Keep the smallest matches to avoid the most GETs without retaining all issuer bodies.
+    reusable = {}
+    remaining = _MAX_REUSED_SUBMISSIONS_BYTES
+    for cik in sorted(stocks, key=lambda key: proof.submissions[key].size):
+        ref = proof.submissions[cik]
+        if ref.size > remaining:
+            break
+        financial = by_cik[cik].submissions
+        # Receipt IDs sign the clock's ISO representation; equal instants can sign differently.
+        if financial is not None and ref.model_dump_json() == financial.model_dump_json():
+            reusable[cik] = submitted[cik]
+            remaining -= ref.size
+    del submitted
 
     validated = False
     operands: dict[str, USFinancialOperands] = {}
@@ -398,10 +413,12 @@ def _read_fixed(
         check_budget()
         if cik not in stocks or refs.submissions is None:
             continue
-        try:
-            recent = read_json(refs.submissions, SecEdgarQuery("submissions", cik))
-        except (OSError, ValueError, LakePublishError):
-            continue
+        recent = reusable.pop(cik, None)
+        if recent is None:
+            try:
+                recent = read_json(refs.submissions, SecEdgarQuery("submissions", cik))
+            except (OSError, ValueError, LakePublishError):
+                continue
         if read_periods is None:
             try:
                 native = _read_native_periods(read_json, body, refs, recent, cutoff=cutoff)
