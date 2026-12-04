@@ -67,6 +67,7 @@ def _pair(
     value_gap=None,
     countercase=None,
     realization=None,
+    source_ref=None,
 ):
     raw, review_raw = pair_payload(
         review_number=number + 1,
@@ -75,6 +76,9 @@ def _pair(
         else "supported_at_quote",
     )
     raw["model_perspectives"] = list(perspectives)
+    if source_ref is not None:
+        source = next(s for s in raw["input_snapshot"]["sources"] if s["source_id"] == "annual")
+        source["ref"] = source_ref
     if risks is not None:
         raw["permanent_loss_risks"] = risks
     raw["findings"]["unresolved_questions"] = list(questions)
@@ -229,6 +233,46 @@ def test_model_perspectives_project_exact_judgments_sources_and_missingness(payl
     assert [s.model_dump(mode="json") for s in assessment.model_perspective_sources] == expected
     assert pair.document.model_dump_json() == before
     assert len(assessment.model_perspectives) == 2  # Other five are absent, not neutral/zero.
+
+
+@pytest.mark.parametrize(
+    ("ref", "visible"),
+    [
+        ("https://example.invalid/report?documentId=456&lang=ja#section-3", True),
+        ("https://example.invalid/report?sig=published-reference", True),
+        ("https://dummy:fixture@example.invalid/report", False),
+        ("https://example.invalid/report?X-Amz-Signature=dummy", False),
+        ("https://example.invalid/report?X-Goog-Signature=dummy", False),
+        ("https://example.invalid/report?sv=2026-01-01&sig=dummy", False),
+        ("https://example.invalid/report#Access_Token=dummy", False),
+        ("https://example.invalid/report?%61ccess_token=dummy", False),
+    ],
+)
+def test_jp_citation_projection_preserves_public_ref_and_hides_known_credential(
+    ref, visible, payload
+):
+    pair = _pair(
+        source_ref=ref,
+        perspectives=(
+            {
+                "model": "company_financials",
+                "assessment": "mixed",
+                "summary": "合成: 財務の支持と反証を比較。",
+                "source_ids": ["annual"],
+            },
+        ),
+    )
+    before = pair.document.model_dump_json()
+    _current(payload, pair)
+    proposal = TradeProposal.model_validate(payload)
+    view = project_saved_proposal(proposal, {pair.assessment_id: pair})
+    assessment = view.items[0].assessment
+    assert assessment is not None
+    source = assessment.model_perspective_sources[0]
+    assert source.source_id == "annual"
+    assert source.ref == (ref if visible else None)
+    assert (ref in view.model_dump_json()) is visible
+    assert pair.document.model_dump_json() == before
 
 
 def test_single_projection_keeps_fixed_context_on_current_assessment_only(payload, mocker):

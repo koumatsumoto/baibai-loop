@@ -78,6 +78,19 @@ describe('独立Reviewの保存確認資料', () => {
     expect(section).not.toContain('https://example.com/')
   })
 
+  it('表示できない外部資料を保存データと取り違えない', () => {
+    const pair = assessment()
+    const source = pair.review.checked_sources?.find(item => item.source_tier === 'secondary')
+    if (source === undefined) throw new Error('test fixture requires an external citation')
+    source.ref = null
+    const section = reviewSection(render(pair))
+    expect(section).toContain('current-review-only · 二次資料')
+    expect(section).toContain('参照先の表示情報なし')
+    expect(section).toContain('保存データ：synthetic / price')
+    expect(section).not.toContain('https://example.com/current-review.html')
+    expect(section).not.toContain('保存データ： / ')
+  })
+
   it('空配列を未記録や一次資料verifiedへ変換しない', () => {
     const pair = assessment()
     pair.review.checked_source_ids = []

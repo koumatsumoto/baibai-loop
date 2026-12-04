@@ -17,12 +17,14 @@ from baibai_engine.investment_judgment.trade_proposal.query import (
 )
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.readmodel.builders.proposal import project_saved_proposal
+from baibai_web.readmodel.builders.proposal import (
+    project_saved_market_context,
+    project_saved_proposal,
+)
 from baibai_web.readmodel.proposal_models import (
     EstimatedModelChartView,
     LatestProposalView,
     ProposalHistoryView,
-    SavedMarketContextView,
     SavedProposalView,
 )
 from baibai_web.readmodel.us_proposal_models import LatestUSProposalView
@@ -159,7 +161,7 @@ def read_saved_proposal_view(
     view = project_saved_proposal(proposal, pairs)
     view.corrections, view.human_reports = records.read(proposal)
     context = saved_proposal_report_context(connection, proposal, pairs)
-    view.saved_market_context = SavedMarketContextView.model_validate(context.market)
+    view.saved_market_context = project_saved_market_context(context.market)
     for item in view.items:
         if item.ticker in context.issuer_names:
             item.company_name, item.sector = context.issuer_names[item.ticker]
