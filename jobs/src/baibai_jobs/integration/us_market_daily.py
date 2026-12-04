@@ -102,6 +102,7 @@ from baibai_jobs.schedule import USMarketRunOriginExpired, us_market_run_origin
 _LOG = logging.getLogger(__name__)
 _NY = ZoneInfo("America/New_York")
 _SEC_BUDGET = timedelta(minutes=15)
+_SEC_RESUME_FILINGS_BUDGET = timedelta(minutes=2)
 _SEC_IDENTITY_BUDGET = timedelta(minutes=8)
 _SEC_IDENTITY_RESERVE = timedelta(minutes=5)
 _SEC_FILINGS_LIMIT = 64
@@ -939,8 +940,21 @@ def run_us_market_daily(
                 try:
                     acquire_by = financial_deadline
                     if can_prepare:
-                        # A filing backlog must leave the sealed-original replay time to finish.
-                        acquire_by -= max(timedelta(), financial_deadline - clock()) / 2
+                        # Keep the established share unless a regular manual resume already has
+                        # the exact saved raw scope and split. Still make time for acquisition.
+                        filing_started = clock()
+                        acquire_by -= max(timedelta(), financial_deadline - filing_started) / 2
+                        if (
+                            not scheduled
+                            and not price_only
+                            and price.resolution == "ready"
+                            and prices["status"] == "already_saved"
+                            and "scope_status" not in prices
+                            and split == "covered"
+                        ):
+                            acquire_by = min(
+                                acquire_by, filing_started + _SEC_RESUME_FILINGS_BUDGET
+                            )
                     with _time_sec_phase(elapsed_ms, "filing_acquisition"):
                         report["sec_filings"] = _advance_sec_filings(
                             sec_source, target=filing_target, deadline=acquire_by, clock=clock
