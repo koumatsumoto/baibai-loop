@@ -40,7 +40,12 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
     prepare_alpaca_research_inventory,
 )
 from baibai_engine.primitives.json import canonical_json
-from baibai_engine.storage.objects.json import SavedObject, put_private, read_write_once_private
+from baibai_engine.storage.objects.json import (
+    MAX_PRIVATE_OBJECT_BYTES,
+    SavedObject,
+    put_private,
+    read_write_once_private,
+)
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     LakeCASConflict,
@@ -154,6 +159,15 @@ def _plan_digest(plan: USHistoryPlan, *, roster_sha256: str, calendar_sha256: st
     return sha256(payload).hexdigest()
 
 
+def _read_checkpoint_once(store: ObjectStore, key: str) -> SavedObject | None:
+    if not isinstance(store, Boto3R2Store):
+        return read_write_once_private(store, key)
+    response = store.get_checked_object(
+        key, max_bytes=MAX_PRIVATE_OBJECT_BYTES, single_attempt=True
+    )
+    return None if response is None else SavedObject(response[0], response[1].etag)
+
+
 def _save_proof(
     store: ObjectStore,
     key: str,
@@ -183,7 +197,17 @@ def _save_proof(
             raise
         return result
     stage = "reconcile" if result == "already_saved" else "readback"
-    checked = trace.call(f"{kind}_{stage}", read_write_once_private, store, key)
+    try:
+        checked = trace.call(f"{kind}_{stage}", read_write_once_private, store, key)
+    except R2Error as error:
+        if (
+            kind != "checkpoint"
+            or stage != "readback"
+            or _statusless_r2_kind(error) != "transport_uncertain"
+        ):
+            raise
+        # The create succeeded; verify exactly once more without sending a second PUT.
+        checked = trace.call("checkpoint_readback", _read_checkpoint_once, store, key)
     if checked is None or checked.payload != payload:
         raise LakePublishError("historical SIP proof differs from readback")
     return result
