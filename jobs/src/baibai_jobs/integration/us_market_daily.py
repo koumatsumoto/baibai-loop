@@ -6,9 +6,10 @@ import argparse
 import json
 import logging
 import os
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, date, datetime, time, timedelta
+from time import monotonic_ns
 from typing import Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -502,6 +503,15 @@ def _read_sec_split_pin(
     return pin
 
 
+@contextmanager
+def _time_sec_phase(elapsed_ms: dict[str, int], phase: str) -> Iterator[None]:
+    started = monotonic_ns()
+    try:
+        yield
+    finally:
+        elapsed_ms[phase] = (monotonic_ns() - started) // 1_000_000
+
+
 def _prepare_sec_financial(
     store: ListingMasterStore,
     source: USSecDailySource,
@@ -510,6 +520,7 @@ def _prepare_sec_financial(
     raw: SavedAlpacaSIPDay,
     deadline: datetime,
     clock: Callable[[], datetime],
+    elapsed_ms: dict[str, int],
     recovered: PreparedUSFinancialPin | None = None,
 ) -> str:
     def within_budget() -> bool:
@@ -518,9 +529,14 @@ def _prepare_sec_financial(
     previous_session = target.previous_session
     if previous_session is None:
         return "previous_listing_unavailable"
-    pin = recovered or _read_sec_split_pin(
-        store, raw, deadline=deadline, clock=clock, previous_session=previous_session
-    )
+    pin: PreparedUSFinancialPin | str
+    if recovered is None:
+        with _time_sec_phase(elapsed_ms, "split_pin"):
+            pin = _read_sec_split_pin(
+                store, raw, deadline=deadline, clock=clock, previous_session=previous_session
+            )
+    else:
+        pin = recovered
     if isinstance(pin, str):
         return pin
     if pin.target.listing_sha256 != target.listing_sha256:
@@ -531,20 +547,22 @@ def _prepare_sec_financial(
         return "budget_exhausted"
     # This job owns the optional SEC R2 traffic. Do not refetch prices, reach a
     # provider, or move the fixed evidence clock while reading the originals.
-    data = read_fixed_us_sec_financial(
-        source.store_within(deadline),
-        pin.target,
-        cutoff=cutoff,
-        previous_reference=None,
-        within_budget=within_budget,
-    )
+    with _time_sec_phase(elapsed_ms, "original_replay"):
+        data = read_fixed_us_sec_financial(
+            source.store_within(deadline),
+            pin.target,
+            cutoff=cutoff,
+            previous_reference=None,
+            within_budget=within_budget,
+        )
     prepared_at = clock()
     if prepared_at >= deadline:
         return "budget_exhausted"
     if data is None:
         return "source_unavailable"
-    packet = prepare_us_financial(pin, data, prepared_at=prepared_at)
-    status = save_prepared_us_financial(store, packet, before_write=within_budget)
+    with _time_sec_phase(elapsed_ms, "prepare_save"):
+        packet = prepare_us_financial(pin, data, prepared_at=prepared_at)
+        status = save_prepared_us_financial(store, packet, before_write=within_budget)
     return "budget_exhausted" if status == "cutoff" else status
 
 
@@ -882,6 +900,7 @@ def run_us_market_daily(
             else timedelta()
         )
         financial_deadline = deadline - reserve
+        elapsed_ms: dict[str, int] = {}
         filing_target = _sec_filing_target(price_listing, raw, previous_session=previous_session)
         if sec_source is not None:
             recovered = None
@@ -894,13 +913,14 @@ def run_us_market_daily(
                 # A same-session retry may follow a successful master rotation. Only the
                 # earlier admitted split can supply its original prior-day roster.
                 try:
-                    pinned = _read_sec_split_pin(
-                        store,
-                        raw,
-                        deadline=financial_deadline,
-                        clock=clock,
-                        previous_session=previous_session,
-                    )
+                    with _time_sec_phase(elapsed_ms, "split_pin"):
+                        pinned = _read_sec_split_pin(
+                            store,
+                            raw,
+                            deadline=financial_deadline,
+                            clock=clock,
+                            previous_session=previous_session,
+                        )
                     if isinstance(pinned, PreparedUSFinancialPin):
                         recovered, filing_target = pinned, pinned.target
                 except R2OperationStopped:
@@ -921,9 +941,10 @@ def run_us_market_daily(
                     if can_prepare:
                         # A filing backlog must leave the sealed-original replay time to finish.
                         acquire_by -= max(timedelta(), financial_deadline - clock()) / 2
-                    report["sec_filings"] = _advance_sec_filings(
-                        sec_source, target=filing_target, deadline=acquire_by, clock=clock
-                    )
+                    with _time_sec_phase(elapsed_ms, "filing_acquisition"):
+                        report["sec_filings"] = _advance_sec_filings(
+                            sec_source, target=filing_target, deadline=acquire_by, clock=clock
+                        )
                 except R2OperationStopped:
                     report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
                     complete = False
@@ -946,6 +967,7 @@ def run_us_market_daily(
                         raw=raw,
                         deadline=financial_deadline,
                         clock=clock,
+                        elapsed_ms=elapsed_ms,
                         recovered=recovered,
                     )
                 except AcquisitionDeadlineExceeded:
@@ -974,6 +996,22 @@ def run_us_market_daily(
             complete = False
         except Exception as error:
             report["sec_identity"] = "unavailable:" + type(error).__name__
+        outcome = report.get("sec_prepared")
+        if outcome in ("budget_exhausted", "unavailable:R2OperationStopped"):
+            # Entry can stop at the deadline before I/O; timings do not establish cause.
+            with suppress(Exception):  # A broken diagnostic sink must not mask the result.
+                _LOG.warning(
+                    "US SEC preparation outcome=%s last_timed_phase=%s budget_ms=%s"
+                    " split_pin_ms=%s filing_acquisition_ms=%s original_replay_ms=%s"
+                    " prepare_save_ms=%s",
+                    outcome,
+                    next(reversed(elapsed_ms), "not_run"),
+                    max(0, (financial_deadline - started) // timedelta(milliseconds=1)),
+                    elapsed_ms.get("split_pin", "not_run"),
+                    elapsed_ms.get("filing_acquisition", "not_run"),
+                    elapsed_ms.get("original_replay", "not_run"),
+                    elapsed_ms.get("prepare_save", "not_run"),
+                )
     return int(not complete), report
 
 
