@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -210,18 +211,23 @@ def _companyfacts():
 
 
 @pytest.mark.parametrize(
-    ("injected", "expected_status", "expected_code"),
+    ("injected", "expected_status", "expected_code", "last_timed_phase"),
     [
-        (None, "updated", 0),
-        ("busy_filings", "updated", 0),
-        ("optional_read_error", "unavailable:OSError", 0),
-        ("explicit_stop", "unavailable:R2OperationStopped", 1),
-        ("deadline", "budget_exhausted", 0),
-        ("raw_scope_changed", "split_mismatch", 0),
+        (None, "updated", 0, None),
+        ("busy_filings", "updated", 0, None),
+        ("optional_read_error", "unavailable:OSError", 0, None),
+        ("explicit_stop", "unavailable:R2OperationStopped", 1, "prepare_save"),
+        ("stop_with_log_oserror", "unavailable:R2OperationStopped", 1, None),
+        ("stop_with_log_valueerror", "unavailable:R2OperationStopped", 1, None),
+        ("deadline", "budget_exhausted", 0, "prepare_save"),
+        ("expired_before_pin", "budget_exhausted", 0, "split_pin"),
+        ("split_pin_deadline", "budget_exhausted", 0, "split_pin"),
+        ("original_replay_deadline", "budget_exhausted", 0, "original_replay"),
+        ("raw_scope_changed", "split_mismatch", 0, None),
     ],
 )
 def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_filings(
-    run, monkeypatch, injected, expected_status, expected_code
+    run, monkeypatch, caplog, injected, expected_status, expected_code, last_timed_phase
 ):
     # No hand-authored preparation or L2 fixture: the earlier roster, native
     # split, EDGAR archives, CompanyFacts and packet all travel their owners.
@@ -229,13 +235,52 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
     clock = [_MON_ORIGIN]
     archive = []
-    if injected == "busy_filings":
+    log_attempts = []
+    log_error = {"stop_with_log_oserror": OSError, "stop_with_log_valueerror": ValueError}.get(
+        injected
+    )
+    if log_error is not None:
+        warn = us_market_daily._LOG.warning
+
+        def broken_log(message, *args, **kwargs):
+            if message.startswith("US SEC preparation "):
+                log_attempts.append(message)
+                raise log_error("diagnostic sink closed")
+            warn(message, *args, **kwargs)
+
+        monkeypatch.setattr(us_market_daily._LOG, "warning", broken_log)
+
+    if injected == "expired_before_pin":
+
+        def no_split_read(*_args, **_kwargs):
+            pytest.fail("the split-pin wrapper must not start a read after the deadline")
+
+        monkeypatch.setattr(us_market_daily, "read_current_us_split_wire", no_split_read)
+
+    delayed_read = {
+        "split_pin_deadline": "read_current_us_split_wire",
+        "original_replay_deadline": "read_fixed_us_sec_financial",
+    }.get(injected)
+    if delayed_read is not None:
+        read_original = getattr(us_market_daily, delayed_read)
+
+        def finish_late(*args, **kwargs):
+            result = read_original(*args, **kwargs)
+            clock[0] += timedelta(minutes=15)
+            return result
+
+        monkeypatch.setattr(us_market_daily, delayed_read, finish_late)
+
+    if injected in {"busy_filings", "expired_before_pin"}:
         advance = USSecDailySource.advance_periodic_filings
 
         def slow_filings(self, target, *, deadline, max_filings):
             result = advance(self, target, deadline=deadline, max_filings=max_filings)
-            # A bounded backlog finishes and checkpoints just inside its deadline.
-            clock[0] = deadline - timedelta(seconds=1)
+            clock[0] = (
+                deadline - timedelta(seconds=1)
+                if injected == "busy_filings"
+                else _MON_ORIGIN + timedelta(minutes=10)
+            )
             return result
 
         monkeypatch.setattr(USSecDailySource, "advance_periodic_filings", slow_filings)
@@ -269,7 +314,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
                     clock[0] += timedelta(seconds=2)
                 if injected == "optional_read_error":
                     raise OSError("opaque transient failure")
-                if injected == "explicit_stop":
+                if injected == "explicit_stop" or log_error is not None:
                     raise R2OperationStopped("opaque explicit stop")
                 if injected == "deadline":
                     clock[0] += timedelta(minutes=15)
@@ -298,8 +343,25 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     assert code == expected_code
     assert report["sip_prices"]["status"] == "saved"
     assert report["split_technical"] == "updated"
-    assert report["sec_filings"] == {"status": "checked", "attempted": 1, "ready": 1}
+    filing_status = "budget_exhausted" if injected == "expired_before_pin" else "checked"
+    assert report["sec_filings"] == {"status": filing_status, "attempted": 1, "ready": 1}
     assert report["sec_prepared"] == expected_status
+    assert len(log_attempts) == int(log_error is not None)
+    if expected_code == 1:
+        assert report["sec_identity"] == "unavailable:R2OperationStopped"
+    diagnostics = [msg for msg in caplog.messages if msg.startswith("US SEC preparation ")]
+    if last_timed_phase is not None:
+        (msg,) = diagnostics
+        replay = "not_run" if last_timed_phase == "split_pin" else r"\d+"
+        save = r"\d+" if last_timed_phase == "prepare_save" else "not_run"
+        assert re.fullmatch(
+            rf"US SEC preparation outcome={expected_status} last_timed_phase={last_timed_phase}"
+            rf" budget_ms=600000 split_pin_ms=\d+ filing_acquisition_ms=\d+ original_replay_ms={replay}"
+            rf" prepare_save_ms={save}",
+            msg,
+        )
+    else:
+        assert diagnostics == []
     if expected_status != "updated":
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         if injected == "optional_read_error":
