@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from decimal import Decimal
 from functools import cache
+from urllib.parse import parse_qsl, urlsplit
 
 from baibai_engine.investment_judgment.stock_assessment.scenario import (
     FIXED_VALUE_DELAY_MONTHS,
@@ -46,6 +47,7 @@ from baibai_web.readmodel.proposal_models import (
     SavedHypothesisCheckView,
     SavedLimitTermsView,
     SavedLiquidityView,
+    SavedMarketContextView,
     SavedModelPerspectiveView,
     SavedNoActionItemView,
     SavedPermanentLossRiskView,
@@ -69,6 +71,45 @@ from baibai_web.readmodel.proposal_models import (
 )
 
 _SourceViews = Callable[[Iterable[str]], list[SavedAssessmentSourceView]]
+
+
+def _serving_source_ref(ref: str | None) -> str | None:
+    """Omit recognized credential locators without rewriting public citation URLs."""
+    if ref is None:
+        return None
+    try:
+        url = urlsplit(ref)
+        if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None:
+            return None
+        keys = {key.casefold() for part in (url.query, url.fragment) for key, _ in parse_qsl(part)}
+    except ValueError:
+        return None
+    if keys & {"access_token", "x-amz-signature", "x-goog-signature"} or {"sig", "sv"} <= keys:
+        return None
+    return ref
+
+
+def project_saved_market_context(data: Mapping[str, object]) -> SavedMarketContextView:
+    view = SavedMarketContextView.model_validate(data)
+    assessment = view.assessment
+    if assessment is None or not isinstance(sources := assessment.get("sources"), list):
+        return view
+    # Current inputs use reference; older projections used url. Local dataset
+    # labels and the rest of the saved assessment are not citation URLs.
+    projected = [
+        {
+            key: _serving_source_ref(value)
+            if key in {"reference", "url"}
+            and isinstance(value, str)
+            and value.strip().lower().startswith(("http://", "https://"))
+            else value
+            for key, value in source.items()
+        }
+        if isinstance(source, dict)
+        else source
+        for source in sources
+    ]
+    return view.model_copy(update={"assessment": {**assessment, "sources": projected}})
 
 
 def _holding_origin(
@@ -244,9 +285,11 @@ def _assessment(pair: ReviewedAssessment) -> SavedAssessmentView:
 
     @cache
     def source_view(index: int) -> SavedAssessmentSourceView:
-        return SavedAssessmentSourceView.model_validate(
+        view = SavedAssessmentSourceView.model_validate(
             original_sources[index], from_attributes=True
         )
+        ref = _serving_source_ref(view.ref)
+        return view if ref == view.ref else view.model_copy(update={"ref": ref})
 
     def sources(source_ids: Iterable[str]) -> list[SavedAssessmentSourceView]:
         indexes = sorted(positions[s] for s in positions.keys() & set(source_ids))

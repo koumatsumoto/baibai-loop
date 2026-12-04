@@ -1,6 +1,7 @@
 """保存時の市場反証は現在の市場評価でも個社価値の採択でもない。"""
 
 from contextlib import closing
+from copy import deepcopy
 from datetime import timedelta
 
 import pytest
@@ -18,6 +19,7 @@ from baibai_engine.investment_judgment.workflow.operation.progress import select
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import saved_market_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
+from baibai_web.readmodel.builders.proposal import project_saved_market_context
 from baibai_web.sources.proposal import read_proposal_views
 
 
@@ -61,6 +63,65 @@ def test_saved_final_comparison_retains_market_countercase_and_original_clocks(t
     with closing(connect_read_only(case.app)) as connection:
         assert load_investment_proposal(connection, proposal.proposal_id) == proposal
     assert case.app.read_bytes() == before
+
+
+def test_fixed_market_projection_hides_only_credential_refs_in_saved_app(tmp_path, monkeypatch):
+    from tests.engine.investment_judgment.judgment_retrospective import (
+        test_retrospective_market_context as case_fixtures,
+    )
+
+    original = _market_document()
+    data = original.model_dump(mode="python")
+    original_href = "https://example.invalid/rates?X-Amz-Signature=dummy"
+    data["inputs"][0]["reference"] = original_href
+    monkeypatch.setattr(
+        case_fixtures, "_market_document", lambda: type(original).model_validate(data)
+    )
+    case, proposal, _runs, _original = _case(tmp_path)
+    expected = saved_market_assessment(selection_binding(case.operation.payload))
+    before = case.app.read_bytes()
+    views = read_proposal_views(case.app)
+    view = views.latest.proposal
+    assert view is not None
+    assert view.saved_market_context is not None
+    assert view.saved_market_context.assessment == {
+        **expected,
+        "sources": [{**expected["sources"][0], "reference": None}],
+    }
+    assert view == views.history.proposals[0]
+    assert original_href not in view.model_dump_json()
+    assert expected["sources"][0]["reference"] == original_href
+    with closing(connect_read_only(case.app)) as connection:
+        assert load_investment_proposal(connection, proposal.proposal_id) == proposal
+    assert case.app.read_bytes() == before
+
+
+@pytest.mark.parametrize("key", ["reference", "url"])
+def test_fixed_market_citations_keep_exact_public_and_local_coordinates(key):
+    public = "https://example.invalid/rates?seriesId=456&lang=ja#chart"
+    private = "https://example.invalid/archive?X-Goog-Signature=dummy"
+    original = {
+        "source": "proposal_fixed_selection",
+        "selection_sha256": "f" * 64,
+        "status": "retained",
+        "assessment": {
+            "sources": [
+                {"input_id": "public", key: public},
+                {"input_id": "local", key: "synthetic:rate-series"},
+                {"input_id": "private", key: private},
+            ]
+        },
+    }
+    before = deepcopy(original)
+    projected = project_saved_market_context(original)
+    assert projected.assessment == {
+        "sources": [
+            {"input_id": "public", key: public},
+            {"input_id": "local", key: "synthetic:rate-series"},
+            {"input_id": "private", key: None},
+        ]
+    }
+    assert original == before
 
 
 def test_not_recorded_at_selection_is_not_replaced_by_later_market_head(tmp_path):
