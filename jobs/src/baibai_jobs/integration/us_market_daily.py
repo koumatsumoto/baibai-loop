@@ -101,7 +101,8 @@ from baibai_jobs.schedule import USMarketRunOriginExpired, us_market_run_origin
 
 _LOG = logging.getLogger(__name__)
 _NY = ZoneInfo("America/New_York")
-_SEC_BUDGET = timedelta(minutes=15)
+_SEC_ACQUISITION_BUDGET = timedelta(minutes=15)
+_SEC_REPLAY_EXTENSION = timedelta(minutes=10)
 _SEC_RESUME_FILINGS_BUDGET = timedelta(minutes=2)
 _SEC_IDENTITY_BUDGET = timedelta(minutes=8)
 _SEC_IDENTITY_RESERVE = timedelta(minutes=5)
@@ -896,7 +897,8 @@ def run_us_market_daily(
         # Finish D/P's work before storing today's identity, which rotates the checkpoint.
         # Reserve a share of the remaining budget for that independent capture.
         started = clock()
-        deadline = min(started + _SEC_BUDGET, run_created_at + timedelta(minutes=80))
+        job_deadline = run_created_at + timedelta(minutes=80)
+        deadline = min(started + _SEC_ACQUISITION_BUDGET, job_deadline)
         reserve = (
             min(_SEC_IDENTITY_RESERVE, max(timedelta(), (deadline - started) / 2))
             if today_session is not None
@@ -976,6 +978,10 @@ def run_us_market_daily(
             elif not can_prepare or raw is None:
                 report["sec_prepared"] = "split_unavailable"
             else:
+                # Replaying saved originals can outlast the acquisition share. Extend only
+                # this stage, without increasing the EDGAR request window or job cutoff.
+                deadline = min(deadline + _SEC_REPLAY_EXTENSION, job_deadline)
+                financial_deadline = deadline - reserve
                 try:
                     report["sec_prepared"] = _prepare_sec_financial(
                         store,
