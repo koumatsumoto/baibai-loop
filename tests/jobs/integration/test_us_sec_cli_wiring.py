@@ -286,7 +286,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
 
         def finish_late(*args, **kwargs):
             result = read_original(*args, **kwargs)
-            clock[0] += timedelta(minutes=15)
+            clock[0] += timedelta(minutes=25)
             return result
 
         monkeypatch.setattr(us_market_daily, delayed_read, finish_late)
@@ -298,7 +298,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
             result = advance(self, target, deadline=deadline, max_filings=max_filings)
             assert deadline == _MON_ORIGIN + timedelta(minutes=5)
             clock[0] = (
-                deadline - timedelta(seconds=1) if busy else _MON_ORIGIN + timedelta(minutes=10)
+                deadline - timedelta(seconds=1) if busy else _MON_ORIGIN + timedelta(minutes=20)
             )
             return result
 
@@ -318,7 +318,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
                 if injected == "explicit_stop" or log_error is not None:
                     raise R2OperationStopped("opaque explicit stop")
                 if injected == "deadline":
-                    clock[0] += timedelta(minutes=15)
+                    clock[0] += timedelta(minutes=25)
             return get(key, **kwargs)
 
         monkeypatch.setattr(store, "get_checked_object", read)
@@ -358,7 +358,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
         save = r"\d+" if last_timed_phase == "prepare_save" else "not_run"
         assert re.fullmatch(
             rf"US SEC preparation outcome={expected_status} last_timed_phase={last_timed_phase}"
-            rf" budget_ms=600000 split_pin_ms=\d+ filing_acquisition_ms=\d+ original_replay_ms={replay}"
+            rf" budget_ms=1200000 split_pin_ms=\d+ filing_acquisition_ms=\d+ original_replay_ms={replay}"
             rf" prepare_save_ms={save}",
             msg,
         )
@@ -414,19 +414,22 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
 @pytest.mark.parametrize(
     ("mode", "event", "saved_periods", "filing_window", "expected"),
     [
-        ("scheduled", "schedule", True, 300, "budget_exhausted"),
+        ("scheduled", "schedule", True, 300, "updated"),
         ("manual", "workflow_dispatch", True, 120, "updated"),
         ("new_filings", "workflow_dispatch", False, 120, "updated"),
+        ("long_replay", "schedule", True, 300, "updated"),
         ("short_window", "workflow_dispatch", True, 45, "updated"),
+        ("short_window_late", "workflow_dispatch", True, 45, "budget_exhausted"),
         ("late_replay", "workflow_dispatch", True, 120, "budget_exhausted"),
         ("explicit_stop", "workflow_dispatch", True, 120, "unavailable:R2OperationStopped"),
     ],
 )
-def test_sec_cli_reserves_more_replay_time_only_for_a_verified_manual_resume(
+def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     run, monkeypatch, mode, event, saved_periods, filing_window, expected
 ):
     archive = []
     clock = [_MON_ORIGIN]
+    short_window = mode in {"short_window", "short_window_late"}
 
     def seed(store):
         archive.append(_seed_preclose_archive(store))
@@ -477,7 +480,7 @@ def test_sec_cli_reserves_more_replay_time_only_for_a_verified_manual_resume(
 
     def simulate_replay(*args, **kwargs):
         attempts.append(("replay", kwargs["cutoff"]))
-        expected_deadline = retry + timedelta(seconds=90 if mode == "short_window" else 600)
+        expected_deadline = retry + timedelta(seconds=90 if short_window else 1200)
         if event == "workflow_dispatch":
             assert kwargs["parallel_window"] == expected_deadline - kwargs["cutoff"]
         else:
@@ -485,8 +488,12 @@ def test_sec_cli_reserves_more_replay_time_only_for_a_verified_manual_resume(
         result = real_replay(*args, **kwargs)
         if mode in {"scheduled", "manual", "late_replay"}:
             # The observed elapsed time was clipped, not a measurement of a full replay.
-            delay_ms = 600_000 if mode == "late_replay" else 343_727
+            delay_ms = 1_200_000 if mode == "late_replay" else 343_727
             clock[0] += timedelta(milliseconds=delay_ms)
+        elif mode == "long_replay":
+            clock[0] = retry + timedelta(minutes=16)
+        elif mode == "short_window_late":
+            clock[0] = expected_deadline
         return result
 
     if mode == "explicit_stop":
@@ -499,11 +506,18 @@ def test_sec_cli_reserves_more_replay_time_only_for_a_verified_manual_resume(
 
         monkeypatch.setattr(store, "get_verified_object", stop_original)
 
+    identity = []
+
+    def capture_identity(_store, _capture, *, session, deadline, clock):
+        identity.append((clock(), deadline))
+        return "partial"
+
+    monkeypatch.setattr(us_market_daily, "_capture_sec_identity", capture_identity)
     monkeypatch.setattr(USSecDailySource, "advance_periodic_filings", simulate_filings)
     monkeypatch.setattr(us_market_daily, "read_fixed_us_sec_financial", simulate_replay)
     code, report, alpaca, _ = run(
         retry,
-        origin=retry - timedelta(minutes=77) if mode == "short_window" else retry,
+        origin=retry - timedelta(minutes=77) if short_window else retry,
         event=event,
         received_at=None,
         sec_reply=provider,
@@ -522,6 +536,13 @@ def test_sec_cli_reserves_more_replay_time_only_for_a_verified_manual_resume(
         assert _FACTS in archive[0].starts[provider_count:]
     if mode == "explicit_stop":
         assert report["sec_identity"] == "unavailable:R2OperationStopped"
+        assert not identity
+    elif short_window:
+        assert identity == [(clock[0], retry + timedelta(minutes=3))]
+    elif mode == "long_replay":
+        assert identity == [(retry + timedelta(minutes=16), retry + timedelta(minutes=21))]
+    elif mode == "manual":
+        assert identity == [(clock[0], retry + timedelta(minutes=15))]
     if expected != "updated":
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         return
