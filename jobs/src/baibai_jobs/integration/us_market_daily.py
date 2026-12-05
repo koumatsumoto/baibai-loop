@@ -980,8 +980,8 @@ def run_us_market_daily(
             else:
                 # Replaying saved originals can outlast the acquisition share. Extend only
                 # this stage, without increasing the EDGAR request window or job cutoff.
-                deadline = min(deadline + _SEC_REPLAY_EXTENSION, job_deadline)
-                financial_deadline = deadline - reserve
+                replay_deadline = min(deadline + _SEC_REPLAY_EXTENSION, job_deadline)
+                financial_deadline = replay_deadline - reserve
                 try:
                     report["sec_prepared"] = _prepare_sec_financial(
                         store,
@@ -1008,11 +1008,16 @@ def run_us_market_daily(
             elif price_only:
                 report["sec_identity"] = "capture_window_closed"
             else:
+                identity_started = clock()
+                identity_deadline = deadline
+                if "original_replay" in elapsed_ms:
+                    # Shift only the existing reserve if replay used part of it.
+                    identity_deadline = min(job_deadline, max(deadline, identity_started + reserve))
                 report["sec_identity"] = _capture_sec_identity(
                     store,
                     capture_sec_identity,
                     session=today_session,
-                    deadline=min(deadline, clock() + _SEC_IDENTITY_BUDGET),
+                    deadline=min(identity_deadline, identity_started + _SEC_IDENTITY_BUDGET),
                     clock=clock,
                 )
         except R2OperationStopped:

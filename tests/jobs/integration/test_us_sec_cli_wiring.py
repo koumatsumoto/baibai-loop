@@ -417,6 +417,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
         ("scheduled", "schedule", True, 300, "updated"),
         ("manual", "workflow_dispatch", True, 120, "updated"),
         ("new_filings", "workflow_dispatch", False, 120, "updated"),
+        ("long_replay", "schedule", True, 300, "updated"),
         ("short_window", "workflow_dispatch", True, 45, "updated"),
         ("short_window_late", "workflow_dispatch", True, 45, "budget_exhausted"),
         ("late_replay", "workflow_dispatch", True, 120, "budget_exhausted"),
@@ -489,6 +490,8 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
             # The observed elapsed time was clipped, not a measurement of a full replay.
             delay_ms = 1_200_000 if mode == "late_replay" else 343_727
             clock[0] += timedelta(milliseconds=delay_ms)
+        elif mode == "long_replay":
+            clock[0] = retry + timedelta(minutes=16)
         elif mode == "short_window_late":
             clock[0] = expected_deadline
         return result
@@ -503,6 +506,13 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
 
         monkeypatch.setattr(store, "get_verified_object", stop_original)
 
+    identity = []
+
+    def capture_identity(_store, _capture, *, session, deadline, clock):
+        identity.append((clock(), deadline))
+        return "partial"
+
+    monkeypatch.setattr(us_market_daily, "_capture_sec_identity", capture_identity)
     monkeypatch.setattr(USSecDailySource, "advance_periodic_filings", simulate_filings)
     monkeypatch.setattr(us_market_daily, "read_fixed_us_sec_financial", simulate_replay)
     code, report, alpaca, _ = run(
@@ -526,6 +536,13 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
         assert _FACTS in archive[0].starts[provider_count:]
     if mode == "explicit_stop":
         assert report["sec_identity"] == "unavailable:R2OperationStopped"
+        assert not identity
+    elif short_window:
+        assert identity == [(clock[0], retry + timedelta(minutes=3))]
+    elif mode == "long_replay":
+        assert identity == [(retry + timedelta(minutes=16), retry + timedelta(minutes=21))]
+    elif mode == "manual":
+        assert identity == [(clock[0], retry + timedelta(minutes=15))]
     if expected != "updated":
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         return
