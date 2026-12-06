@@ -186,3 +186,25 @@ it('does not re-read latest when this exact JP report is disputed by the history
   hooks.effects[2]()
   expect(fetchJson).not.toHaveBeenCalled()
 })
+
+it.each(['empty', 'ready', 'partial'] as const)('opens the exact latest JP report when a %s history object is older', async status => {
+  const stale: ProposalHistoryView = {
+    ...proposalViewFixture(), status,
+    proposals: status === 'empty' ? [] : [{ ...newProposalFixture, proposal_id: 'older' }],
+    error: status === 'partial' ? 'older missing' : null,
+    unavailable_proposal_ids: status === 'partial' ? ['another-older'] : [],
+  }
+  hooks.params = new URLSearchParams({ proposal: exactId, ticker: exactTicker })
+  hooks.values.set(0, stale)
+  vi.mocked(fetchJson).mockResolvedValueOnce(independentlyReady)
+  ProposalPage()
+  const cleanup = hooks.effects[2]()
+  await Promise.resolve()
+  expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/api/proposal/latest', { signal: expect.any(AbortSignal) })
+  expect(hooks.setters[2]).toHaveBeenCalledExactlyOnceWith({ proposalId: exactId, ticker: exactTicker, view: independentlyReady })
+  cleanup()
+  hooks.values.set(2, { proposalId: exactId, ticker: exactTicker, view: independentlyReady })
+  const html = renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))
+  expect(html).toContain(exactId)
+  expect(html).toContain('指定された最新の保存レポートを表示しています。')
+})

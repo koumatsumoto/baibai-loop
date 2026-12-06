@@ -63,9 +63,13 @@ def _check_us_view(args: argparse.Namespace) -> int:
         with closing(connect_read_only(args.db)) as connection:
             connection.execute("BEGIN")
             expected = read_us_proposal_in_snapshot(connection, generated_at=generation)
-            available = list(expected.history.proposals)
-            if expected.proposal is not None:
-                available.append(expected.proposal)
+            latest = expected.proposal
+            checking_latest = args.proposal_id is None or (
+                latest is not None and latest.proposal_id == args.proposal_id
+            )
+            available = [] if checking_latest else list(expected.history.proposals)
+            if latest is not None:
+                available.append(latest)
             elif args.proposal_id is None:
                 raise ValueError
             if any(row.published_at > generation for row in available):
@@ -83,7 +87,11 @@ def _check_us_view(args: argparse.Namespace) -> int:
         stage = "captured_us_proposal"
         # Compare the actual wire fields so omitted nulls, times, prices and the
         # independent decision digest cannot be filled by revalidating the capture.
-        if encode_json(captured) != encode_json(expected.model_dump(mode="json")):
+        # Daily acceptance checks the current decision, not archived display rows.
+        if checking_latest:
+            captured.pop("history", None)
+        excluded = {"history"} if checking_latest else set()
+        if encode_json(captured) != encode_json(expected.model_dump(mode="json", exclude=excluded)):
             raise ValueError
         print(f"PASS {stage}")
     except Exception:

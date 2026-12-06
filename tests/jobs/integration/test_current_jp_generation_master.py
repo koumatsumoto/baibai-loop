@@ -74,7 +74,7 @@ _COLS = (
 )
 
 
-def _populate_listing(path, *, day=_DAY, received_at=_RECEIVED, rename=None):
+def _populate_listing(path, *, day=_DAY, received_at=_RECEIVED, rename=None, companies=_COLS):
     observations = tuple(
         ObservedListing(
             ("XTKS", f"{ticker}0"),
@@ -82,7 +82,7 @@ def _populate_listing(path, *, day=_DAY, received_at=_RECEIVED, rename=None):
             "common_stock" if category == "011" else "etf",
             JapanListingAttributes(category, market, sector),
         )
-        for ticker, name, market, sector, category in _COLS
+        for ticker, name, market, sector, category in companies
     )
     listing = refresh_listing_slice(
         None, market="JP", session=day, observations=observations, complete=True
@@ -210,7 +210,9 @@ def test_l2_publishes_latest_available_classification_with_the_real_master_date(
     ]
 
 
-@pytest.mark.parametrize("case", ["missing", "invalid_labels", "future_session", "late_receipt"])
+@pytest.mark.parametrize(
+    "case", ["missing", "invalid_labels", "future_session", "late_receipt", "missing_ticker"]
+)
 def test_fixed_price_and_corporate_receipts_supply_only_supported_subjects(
     tmp_path, run_inputs, case
 ):
@@ -253,6 +255,8 @@ def test_fixed_price_and_corporate_receipts_supply_only_supported_subjects(
         if case == "late_receipt":
             late = run_inputs["evaluation_time"] + timedelta(seconds=1)
             args["received_at"] = late
+        if case == "missing_ticker":
+            args.update(day=_PRIOR, companies=_COLS[1:])
         _populate_listing(path, **args)
         pinned = job.pin_current_jp_generation_master(path)
         if case == "invalid_labels":
@@ -262,14 +266,18 @@ def test_fixed_price_and_corporate_receipts_supply_only_supported_subjects(
                 replace(section, slice=replace(section.slice, rows=(row,))), "fixture:bad-labels"
             )
     stream = generation.read_and_generate_models(**run_inputs, current_master=pinned)
-    assert stream.subjects == ("1001",)
+    assert stream.subjects == (("1001", "1002") if case == "missing_ticker" else ("1001",))
     saved = materialize_generation(stream)
-    assert "master" not in saved.inputs
+    if case == "missing_ticker":
+        assert saved.result("market_context", "1002").payload["master"]["name"] == "合成機械B"
+    else:
+        assert "master" not in saved.inputs
     assert saved.result("market_context", "1001").payload["master"] is None
     price = saved.result("market_context", "1001").payload["price"]
     assert price["close"] == 118.0
     assert price["resolved_date"] == _DAY.isoformat()
-    assert saved.result("market_context", "market").payload["market"]["sectors"] == []
+    if case != "missing_ticker":
+        assert saved.result("market_context", "market").payload["market"]["sectors"] == []
 
 
 def test_bare_snapshot_has_prices_without_classification(run_inputs):

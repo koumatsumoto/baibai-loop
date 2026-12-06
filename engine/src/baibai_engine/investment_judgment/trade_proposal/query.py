@@ -34,6 +34,7 @@ from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionV5,
     selection_payload_and_sha256,
 )
+from baibai_engine.primitives.time import JST
 
 
 def has_published_proposal_for_operation(connection: sqlite3.Connection, operation_id: str) -> bool:
@@ -379,14 +380,22 @@ class ProposalRecordReader:
         rows = self._connection.execute(
             "SELECT proposal_id,published_at,as_of FROM investment_proposal"
         )
-        try:
-            dated = [
-                (date.fromisoformat(as_of), published_at, proposal_id)
-                for proposal_id, published_at, as_of in rows
-            ]
-        except ValueError as error:
-            # An unrankable day cannot be treated as older than a readable proposal.
-            raise ProposalConflictError("invalid stored proposal publication date") from error
+        dated = []
+        invalid_days = set()
+        for proposal_id, published_at, as_of in rows:
+            try:
+                day = date.fromisoformat(as_of)
+            except ValueError:
+                # The writer publishes only on the proposal's JST business day.
+                # Use its receipt solely to bound rank, never to repair or serve the row.
+                try:
+                    day = _stored_instant(published_at).astimezone(JST).date()
+                except ValueError as error:
+                    raise ProposalConflictError(
+                        "invalid stored proposal publication date"
+                    ) from error
+                invalid_days.add(proposal_id)
+            dated.append((day, published_at, proposal_id))
 
         # Validate only an outgoing correction that could remove a candidate. Older
         # unrelated bodies, including retired formats, cannot affect current ranking.
@@ -404,6 +413,8 @@ class ProposalRecordReader:
                 raise ProposalConflictError("invalid stored proposal publication header") from error
             for _, proposal_id in headers:
                 if self.erroneous_correction(proposal_id) is None:
+                    if proposal_id in invalid_days:
+                        raise ProposalConflictError("invalid stored proposal publication date")
                     return cast(str, proposal_id)
         return None
 

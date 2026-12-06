@@ -50,6 +50,24 @@ def test_reads_exact_latest_and_older_displayed_proposal_without_writing(capture
     assert before == (app.read_bytes(), capture.read_bytes())
 
 
+@pytest.mark.parametrize("use_latest_id", [False, True])
+def test_current_acceptance_ignores_unrelated_history_but_compares_current_fields(
+    captured_us, capsys, use_latest_id
+):
+    app, capture, latest, _ = captured_us
+    command = args(app, capture, latest.decision.proposal_id if use_latest_id else None)
+    body = json.loads(capture.read_bytes())
+    body["history"]["proposals"][0]["reason"] = "irrelevant earlier report"
+    capture.write_text(json.dumps(body))
+    assert main(command) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "PASS captured_us_proposal"
+
+    body["proposal"]["currency"] = "JPY"
+    capture.write_text(json.dumps(body))
+    assert main(command) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "FAIL captured_us_proposal"
+
+
 @pytest.mark.parametrize(
     ("field", "replacement", "stage"),
     [

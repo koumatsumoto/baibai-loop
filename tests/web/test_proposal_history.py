@@ -223,3 +223,19 @@ def test_unrankable_proposal_date_is_not_replaced_by_an_older_decision(tmp_path)
     assert history.status == "partial"
     assert [row.proposal_id for row in history.proposals] == [first.proposal_id]
     assert history.unavailable_proposal_ids == [second.proposal_id]
+
+
+def test_older_invalid_basis_date_does_not_hide_a_later_publication(tmp_path):
+    case, old, current = _two_publications(tmp_path)
+    with closing(sqlite3.connect(case.app)) as connection, connection:
+        connection.execute("DROP TRIGGER investment_proposal_immutable")
+        connection.execute(
+            "UPDATE investment_proposal SET as_of='' WHERE proposal_id=?", (old.proposal_id,)
+        )
+
+    latest, history = read_proposal_views(case.app)
+    assert latest.status == "ready"
+    assert latest.proposal is not None
+    assert latest.proposal.proposal_id == current.proposal_id
+    assert history.status == "partial"
+    assert history.unavailable_proposal_ids == [old.proposal_id]
