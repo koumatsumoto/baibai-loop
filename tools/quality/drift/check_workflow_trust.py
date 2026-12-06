@@ -16,9 +16,9 @@ _ACTION = re.compile(
 _KNOWN_ACTIONS = {
     "actions/cache": ("55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "v6.1.0"),
     "actions/checkout": ("3d3c42e5aac5ba805825da76410c181273ba90b1", "v7.0.1"),
-    "actions/setup-node": ("949feb2413d6458794dcd2491c4babbbce0c15c1", "v7.1.0"),
+    "actions/setup-node": ("8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce", "v7.2.0"),
     "actions/setup-python": ("6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "v7.1.0"),
-    "astral-sh/setup-uv": ("1db35dd8eee11c5894872e0b383ae6c406cf738d", "v10.4.0"),
+    "astral-sh/setup-uv": ("36300bab3f61b84e19f32b6bd26b7897f3c7e951", "v10.4.2"),
 }
 _INPUT = re.compile(r"\$\{\{[^}]*\binputs\b[^}]*\}\}")
 _CREDENTIAL = re.compile(r"\$\{\{[^}]*(?:\bsecrets\b|\bvars\.R2_ACCOUNT_ID\b)[^}]*\}\}")
