@@ -22,11 +22,14 @@ from baibai_engine.data_collection.providers.sec_edgar import (
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_INTAKE_CURRENT_KEY,
+    SEC_ORIGINAL_OBJECT_PREFIX,
     read_sec_intake_current,
     read_sec_original,
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
-from baibai_jobs.integration import us_sec_source
+from baibai_engine.storage.objects.r2 import LakeCASConflict, R2Error
+from baibai_jobs.integration import us_market_daily, us_sec_source
+from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
 from baibai_jobs.integration.us_sec_source import (
     USSecDailySource,
@@ -327,6 +330,223 @@ def test_failed_refresh_does_not_diagnose_a_new_gap_from_a_cached_original(targe
     assert not retry.companyfacts_no_matching_row
     assert retry.checkpoint.checkpoint.issuers[_CIK].companyfacts == prior
     assert retry.checkpoint.checkpoint.pending == ((_CIK, _ACC_A),)
+
+
+@pytest.mark.parametrize("storage_unavailable", [False, True], ids=["missing-original", "r2-error"])
+def test_retained_original_read_failure_is_isolated_without_swallowing_r2_error(
+    target, monkeypatch, storage_unavailable
+):
+    broken_cik = sec._OTHER
+    broken_accession = f"{broken_cik}-26-000007"
+    broken_url = SecEdgarQuery("submissions", broken_cik).url
+    roster = sec._master(listings=(*sec._STANDARD_LISTINGS, ("XNAS", "OTHER", "us:alpaca:other")))
+    target = USSecDailyTarget(roster, target.price_close_at)
+    store = _Store()
+    request_default = _ExpectedArchive.request
+
+    def request(wire, outgoing):
+        url = str(outgoing.url)
+        if url == SEC_TICKER_EXCHANGE_URL:
+            return _whole(
+                outgoing,
+                {
+                    "fields": ["cik", "name", "ticker", "exchange"],
+                    "data": [*sec._ALPHABET, [int(broken_cik), "Other", "OTHER", "Nasdaq"]],
+                },
+            )
+        if url == broken_url:
+            return _whole(
+                outgoing,
+                {
+                    "cik": int(broken_cik),
+                    "tickers": ["OTHER"],
+                    "exchanges": ["Nasdaq"],
+                    "filings": {
+                        "files": [],
+                        "recent": {
+                            "accessionNumber": [],
+                            "form": [],
+                            "acceptanceDateTime": [],
+                        },
+                    },
+                },
+            )
+        response = request_default(wire, outgoing)
+        if url == sec_daily_index_url(_FILING_DAY):
+            row = (
+                f"{int(broken_cik)}|Other|10-K|{_FILING_DAY}|"
+                f"edgar/data/{int(broken_cik)}/{broken_accession}.txt\n"
+            )
+            return _text(outgoing, response.read() + row.encode(), media="text/plain")
+        return response
+
+    monkeypatch.setattr(_ExpectedArchive, "request", request)
+    wire = _native(store, target, rows={_ACC_A: _PRIOR_YEAR}, preclose_recent=True)
+    initial = read_sec_intake_current(store)
+    prior = initial.checkpoint.identity.submissions[broken_cik]
+    key = SEC_ORIGINAL_OBJECT_PREFIX + prior.body_sha256
+    saved = store.get_verified_object
+
+    def read(object_key, **kwargs):
+        if object_key == key:
+            if storage_unavailable:
+                raise R2Error("fixture opaque S3 timeout")
+            return None
+        return saved(object_key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", read)
+
+    def invoke():
+        return us_market_daily._advance_sec_filings(
+            wire.source, target=target, deadline=target.price_close_at, clock=lambda: wire.clock
+        )
+
+    if storage_unavailable:
+        with pytest.raises(R2Error, match="opaque S3 timeout"):
+            invoke()
+        assert read_sec_intake_current(store) == initial
+        return
+
+    report = invoke()
+    assert report == {
+        "status": "checked",
+        "attempted": 2,
+        "ready": 1,
+        "retained_original_not_verified": 1,
+    }
+    after = read_sec_intake_current(store).checkpoint
+    assert after.pending == ((broken_cik, broken_accession),)
+    assert after.identity.submissions[broken_cik] == prior
+    assert after.issuers[_CIK].filings[_ACC_A].acquisition == "ready"
+
+
+def test_companyfacts_read_failure_preserves_amendment_acquired_in_same_issuer(target, monkeypatch):
+    store = _Store()
+    wire = _native(
+        store,
+        target,
+        rows={
+            _ACC_A: _PRIOR_YEAR,
+            _ACC_B: ("10-K/A", _ACCEPTED, "2025-12-31", "amend.htm"),
+        },
+    )
+    wire.ready_facts = False
+    first = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    assert first.outcomes == {(_CIK, _ACC_A): "companyfacts_unavailable"}
+    original = first.checkpoint.checkpoint.issuers[_CIK].companyfacts
+    assert original is not None
+    key = SEC_ORIGINAL_OBJECT_PREFIX + original.body_sha256
+    saved = store.get_verified_object
+
+    def read(object_key, **kwargs):
+        return None if object_key == key else saved(object_key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", read)
+    advance = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=2
+    )
+    assert advance.outcomes == {
+        (_CIK, _ACC_B): "amendment_originals",
+        (_CIK, _ACC_A): "retained_original_not_verified",
+    }
+    checkpoint = advance.checkpoint.checkpoint
+    assert checkpoint.pending == ((_CIK, _ACC_A),)
+    issuer = checkpoint.issuers[_CIK]
+    assert issuer.companyfacts == original
+    assert issuer.filings[_ACC_B].acquisition == "amendment_originals"
+    assert issuer.filings[_ACC_B].cover is not None
+    assert issuer.filings[_ACC_A] == first.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A]
+
+
+@pytest.mark.parametrize("lost", ["cover", "index"])
+def test_quarterly_bridge_requires_verified_annual_index_not_cover(target, monkeypatch, lost):
+    request_default = _ExpectedArchive.request
+    annual_cover_url = SecFilingDocumentQuery(_CIK, _ACC_A, _PRIOR_YEAR[3]).url
+
+    def request(wire, outgoing):
+        response = request_default(wire, outgoing)
+        if str(outgoing.url) != annual_cover_url:
+            return response
+        # The suspect retained object belongs only to the annual filing.
+        return _text(outgoing, response.read().replace(b"</body>", b"<p>Annual filing</p></body>"))
+
+    monkeypatch.setattr(_ExpectedArchive, "request", request)
+    store = _Store()
+    wire = _native(
+        store,
+        target,
+        rows={
+            _ACC_A: _PRIOR_YEAR,
+            _ACC_B: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
+        },
+    )
+    wire.ready_facts = False
+    first = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    assert first.outcomes == {(_CIK, _ACC_A): "companyfacts_unavailable"}
+    annual = first.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A]
+    assert annual.index is not None
+    assert annual.cover is not None
+    affected = annual.cover if lost == "cover" else annual.index
+    key = SEC_ORIGINAL_OBJECT_PREFIX + affected.body_sha256
+    saved = store.get_verified_object
+
+    def read(object_key, **kwargs):
+        return None if object_key == key else saved(object_key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", read)
+    wire.ready_facts = True
+    retry = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=2
+    )
+    assert retry.outcomes == {
+        (_CIK, _ACC_A): "retained_original_not_verified",
+        (_CIK, _ACC_B): "ready" if lost == "cover" else "preceding_10k_unavailable",
+    }
+    checkpoint = retry.checkpoint.checkpoint
+    assert checkpoint.issuers[_CIK].filings[_ACC_A] == annual
+    if lost == "index":
+        assert set(checkpoint.pending) == {(_CIK, _ACC_A), (_CIK, _ACC_B)}
+        return
+
+    assert checkpoint.pending == ((_CIK, _ACC_A),)
+    # A repeated ordinary retry does not rescan a completed quarter or hide the missing cover.
+    report = us_market_daily._advance_sec_filings(
+        wire.source, target=target, deadline=target.price_close_at, clock=lambda: wire.clock
+    )
+    assert report == {
+        "status": "checked",
+        "attempted": 1,
+        "ready": 0,
+        "retained_original_not_verified": 1,
+    }
+    assert read_sec_intake_current(store).checkpoint == checkpoint
+    assert wire.starts.count(annual.index.url) == wire.starts.count(annual.cover.url) == 1
+
+
+@pytest.mark.parametrize("error", [R2Error, LakeCASConflict])
+def test_optional_bootstrap_preserves_r2_errors_and_checkpoint_conflicts(
+    target, monkeypatch, error
+):
+    store = _Store()
+    wire = _native(store, target, rows={_ACC_A: _PRIOR_YEAR}, preclose_recent=True, indexed=())
+    initial = read_sec_intake_current(store)
+    submission = initial.checkpoint.identity.submissions[_CIK]
+    key = SEC_ORIGINAL_OBJECT_PREFIX + submission.body_sha256
+    saved = store.get_verified_object
+
+    def read(object_key, **kwargs):
+        if object_key == key:
+            raise error("fixture bootstrap storage error")
+        return saved(object_key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", read)
+    with pytest.raises(error, match="bootstrap storage error"):
+        wire.source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=1)
+    assert read_sec_intake_current(store) == initial
 
 
 def test_slow_index_can_be_reused_on_next_run_without_crossing_the_checkpoint_deadline(

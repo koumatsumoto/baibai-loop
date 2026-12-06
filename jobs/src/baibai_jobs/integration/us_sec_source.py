@@ -74,7 +74,9 @@ from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
+    LakeCASConflict,
     LakePublishError,
+    R2Error,
     RemoteObject,
     VerifiedObjectMetadataReader,
 )
@@ -319,6 +321,22 @@ def _read_saved_sec_archive(
     return raw
 
 
+class _RetainedSecOriginalNotVerified(Exception):
+    """One issuer's retained original cannot be verified, not a storage outage."""
+
+
+def _read_retained_for_acquisition[T, **P](
+    read: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+) -> T:
+    # Classify only reads of a known immutable original, never a checkpoint or write.
+    try:
+        return read(*args, **kwargs)
+    except (R2Error, LakeCASConflict):
+        raise
+    except (KeyError, ValueError, LakePublishError) as error:
+        raise _RetainedSecOriginalNotVerified from error
+
+
 def _index_matches(
     raw: SecFilingDocumentReceipt, filing: SecPeriodicSubmissionMetadata, *, cutoff: datetime
 ) -> bool:
@@ -459,6 +477,7 @@ type USSecOriginalStatus = Literal[
     "cover_unavailable",
     "companyfacts_unavailable",
     "preceding_10k_unavailable",
+    "retained_original_not_verified",
 ]
 
 type USSecIndexDiscoveryStatus = Literal[
@@ -697,7 +716,7 @@ class USSecDailySource:
         deadline: datetime,
     ) -> SecFilingDocumentReceipt | None:
         if prior is not None and prior.url == query.url and prior.attempt_id is not None:
-            return _read_saved_sec_archive(store, prior, query)
+            return _read_retained_for_acquisition(_read_saved_sec_archive, store, prior, query)
         try:
             fresh = capture_sec_filing_document(
                 query,
@@ -797,11 +816,17 @@ class USSecDailySource:
             key=lambda ref: ref.received_at,
             default=None,
         )
-        submissions = (
-            read_saved_sec_json(store, submissions_ref, query)
-            if submissions_ref is not None and submissions_ref.received_at <= self._clock()
-            else None
-        )
+        try:
+            submissions = (
+                _read_retained_for_acquisition(read_saved_sec_json, store, submissions_ref, query)
+                if submissions_ref is not None and submissions_ref.received_at <= self._clock()
+                else None
+            )
+        except _RetainedSecOriginalNotVerified:
+            # Submissions is shared by every accession of this issuer.
+            return previous, {
+                (cik, accession): "retained_original_not_verified" for accession in accessions
+            }
 
         native = (
             read_sec_periodic_submissions(submissions, cutoff=self._clock())
@@ -824,13 +849,17 @@ class USSecDailySource:
             if filing is None:
                 outcomes[key] = "accession_unverified" if submissions else "submissions_unavailable"
                 continue
-            staged = self._filing_originals(
-                store,
-                filing,
-                origins.get(accession, SecFilingReceipts()),
-                transport=transport,
-                deadline=deadline,
-            )
+            try:
+                staged = self._filing_originals(
+                    store,
+                    filing,
+                    origins.get(accession, SecFilingReceipts()),
+                    transport=transport,
+                    deadline=deadline,
+                )
+            except _RetainedSecOriginalNotVerified:
+                outcomes[key] = "retained_original_not_verified"
+                continue
             origins[accession] = staged
             if staged.index is None:
                 outcomes[key] = "index_unavailable"
@@ -852,28 +881,44 @@ class USSecDailySource:
             _, annual = bridge
             if annual.accession not in need_facts:
                 staged = origins.get(annual.accession, SecFilingReceipts())
-                if (cik, annual.accession) not in outcomes:
-                    # The bridge uses the older filing's fiscal periods, not its stock classes.
-                    staged = self._filing_originals(
-                        store,
-                        annual,
-                        staged,
-                        transport=transport,
-                        deadline=deadline,
-                        include_cover=False,
-                    )
-                    origins[annual.accession] = staged
+                annual_status = outcomes.get((cik, annual.accession))
+                if annual_status in {None, "retained_original_not_verified"}:
+                    # The independent bridge needs a verified index, even if the cover failed.
+                    try:
+                        staged = self._filing_originals(
+                            store,
+                            annual,
+                            staged,
+                            transport=transport,
+                            deadline=deadline,
+                            include_cover=False,
+                        )
+                    except _RetainedSecOriginalNotVerified:
+                        # Keep its old reference, without admitting it as a bridge.
+                        staged = SecFilingReceipts()
+                    else:
+                        if annual_status is None or staged.index is not None:
+                            origins[annual.accession] = staged
                 if staged.index is not None:
                     fact_targets[annual.accession] = annual
 
         facts_ref = previous.companyfacts
         if fact_targets:
             query = SecEdgarQuery("companyfacts", cik)
-            facts = (
-                read_saved_sec_json(store, facts_ref, query)
-                if facts_ref is not None and facts_ref.received_at <= self._clock()
-                else None
-            )
+            try:
+                facts = (
+                    _read_retained_for_acquisition(read_saved_sec_json, store, facts_ref, query)
+                    if facts_ref is not None and facts_ref.received_at <= self._clock()
+                    else None
+                )
+            except _RetainedSecOriginalNotVerified:
+                # CompanyFacts is not required for completed amendment originals.
+                outcomes.update(
+                    {(cik, accession): "retained_original_not_verified" for accession in need_facts}
+                )
+                return SecIssuerReceipts(
+                    submissions=submissions_ref, companyfacts=facts_ref, filings=origins
+                ), outcomes
             available = (
                 available_sec_companyfacts_accessions(facts, fact_targets, cutoff=self._clock())
                 if facts is not None
@@ -1065,8 +1110,10 @@ class USSecDailySource:
                 continue
             remaining -= 1  # Count inspections, including issuers without a supported filing.
             try:
-                original = read_saved_sec_json(store, ref, SecEdgarQuery("submissions", cik))
-            except (OSError, ValueError, LakePublishError):
+                original = _read_retained_for_acquisition(
+                    read_saved_sec_json, store, ref, SecEdgarQuery("submissions", cik)
+                )
+            except (OSError, _RetainedSecOriginalNotVerified):
                 continue
             accession = _bootstrap_accession(
                 read_sec_periodic_submissions(original, cutoff=cutoff).values()
@@ -1191,17 +1238,19 @@ class USSecDailySource:
             for cik, accessions in plan.by_issuer.items():
                 if self._clock() >= acquisition_end:
                     break
+                before = issuers.get(cik, SecIssuerReceipts())
                 result, progress = self._acquire_issuer(
                     store,
                     cik,
                     accessions,
-                    issuers.get(cik, SecIssuerReceipts()),
+                    before,
                     identity_submissions=proof.submissions.get(cik),
                     companyfacts_no_matching_row=companyfacts_no_matching_row,
                     transport=transport,
                     deadline=deadline,
                 )
-                issuers[cik] = result
+                if result != before:
+                    issuers[cik] = result
                 outcomes.update(progress)
         done = frozenset(
             key for key, outcome in outcomes.items() if outcome in {"ready", "amendment_originals"}
