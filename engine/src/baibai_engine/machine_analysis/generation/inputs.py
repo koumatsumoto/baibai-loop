@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.generation.edinet_inputs import EdinetModelI
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     PreparedMarketContext,
     build_market_snapshot,
+    market_context_price_start,
     prepare_market_context_from_bars,
 )
 from baibai_engine.machine_analysis.generation.runners.security_context import (
@@ -224,11 +225,14 @@ def _read_market_price_inputs(
             events[event.ticker].append(event)
     phase_started = _phase_progress("price_series")
     benchmarks: dict[str, list[PriceBar]] = {}
+    # Use actual calendar endpoints for relative prices and turnover, even if a
+    # calendar window begins before the ordinary market context.
+    shared_start = min(state_start, market_context_price_start(as_of))
 
     def market_bars() -> Iterator[tuple[str, list[PriceBar]]]:
-        # Every ticker's complete history is decoded before a model can be
-        # published, including excluded securities and their adjustment evidence.
-        for _, batch in iter_price_bar_batches(path, start=date.min, end=as_of):
+        # Price adjustments only use factors after the quote through as_of.
+        # Full issuer bars and corporate-action evidence are read separately.
+        for _, batch in iter_price_bar_batches(path, start=shared_start, end=as_of):
             for ticker, bars in batch.items():
                 if ticker in ETF_PRICE_BENCHMARKS:
                     benchmarks[ticker] = bars
@@ -242,9 +246,8 @@ def _read_market_price_inputs(
         subjects=subjects,
     )
     _phase_progress("price_series", phase_started)
-    # Shared ETF observations keep the same full-history basis. Long-path
-    # endpoints require independently priced Nikkei rows; market-conditioned
-    # returns use accepted closes and never substitute one ETF for the other.
+    # Long-path endpoints require independently priced Nikkei rows.
+    # Market-conditioned returns never substitute one ETF for the other.
     benchmark_prices = {
         bar.traded_at: bar.price
         for bar in benchmarks.get(prepared.benchmark_ticker, [])
