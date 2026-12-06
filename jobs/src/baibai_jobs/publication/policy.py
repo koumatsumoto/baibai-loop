@@ -82,6 +82,8 @@ PRODUCTION_RELEASE_POLICY = ReleasePolicy(
             dataset="jquants.daily_bars",
             required=True,
             require_complete_coverage=True,
+            # Keep verified observations available without claiming missing sessions.
+            allow_partial_native_l1=True,
         ),
         ReleaseDatasetPolicy(
             dataset="jquants.short_sale_reports",
