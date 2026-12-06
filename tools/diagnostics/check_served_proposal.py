@@ -139,10 +139,8 @@ def main(argv: list[str] | None = None) -> int:
                 and latest["error"] is None
                 and generated_at.utcoffset() is not None
                 and expected.published_at <= generated_at
-                and all(
-                    row.recorded_at <= generated_at
-                    for row in (*expected.corrections, *expected.human_reports)
-                )
+                and all(row.recorded_at <= generated_at for row in expected.corrections)
+                and all(row.recorded_at <= generated_at for row in expected.human_reports)
                 and encode_json(latest["proposal"]) == encode_json(expected.model_dump(mode="json"))
             ):
                 raise ValueError
