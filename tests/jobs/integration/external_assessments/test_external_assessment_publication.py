@@ -190,7 +190,8 @@ def test_workflow_is_daily_serial_private_and_keeps_publication_inside_existing_
     )
     daily = common["jobs"]["daily"]
     assert daily["concurrency"]["group"] == "cloud-publish"
-    assert daily["needs"] == "retirement"
+    assert "needs" not in daily
+    assert "retirement" not in common["jobs"]
     assert timedelta(minutes=int(daily["timeout-minutes"])) < DAILY_LEASE_TTL
     assert "refs/heads/main" in workflow["jobs"]["plan"]["if"]
     assert not any(
