@@ -80,15 +80,17 @@ it('shows the selection day separately from the latest verified valuation sessio
 })
 
 it.each([
-  { met: true, ceiling: '100.50', text: '保存した終値では価格の条件を満たしています。' },
-  { met: false, ceiling: '1E-12', text: '保存した終値は評価上限を上回り、価格の条件は未達です。' },
-])('renders a saved conditional-entry valuation without an order, met=$met', ({ met, ceiling, text }) => {
+  { action: 'buy', kind: 'price_conditional_entry', title: '条件付き購入', met: true, ceiling: '100.50' },
+  { action: 'buy', kind: 'price_conditional_entry', title: '条件付き購入', met: false, ceiling: '1E-12' },
+  { action: 'price_watch', kind: 'price_conditional_value', title: '価格条件付きの評価', met: true, ceiling: '100.50' },
+  { action: 'price_watch', kind: 'price_conditional_value', title: '価格条件付きの評価', met: false, ceiling: '99' },
+] as const)('renders $action without an order, met=$met', ({ action, kind, title, met, ceiling }) => {
   const proposal: USProposalView = {
     ...fixture.proposal!,
-    action: 'buy',
+    action,
     comparison_price: { ...fixture.proposal!.comparison_price!, origin: 'alpaca_sip_daily_close' },
     action_basis: {
-      kind: 'price_conditional_entry',
+      kind,
       valuation_ceiling_usd_per_share: ceiling,
       condition_met_at_recorded_close: met,
     },
@@ -96,10 +98,13 @@ it.each([
   }
   const data: LatestUSProposalView = { ...fixture, proposal }
   const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
-  expect(html).toContain('条件付き購入</h3>')
+  expect(html).toContain(title + '</h3>')
+  expect(html.includes('保有を前提としない一株の評価です。')).toBe(action === 'price_watch')
   expect(html).toContain('合成の査読済み判断。')
   expect(html).toContain(`評価上限：USD ${ceiling} / 株。発注指値ではありません。`)
-  expect(html).toContain(text)
+  expect(html).toContain(met
+    ? '保存した終値では価格の条件を満たしています。'
+    : '保存した終値は評価上限を上回り、価格の条件は未達です。')
   expect(html).toContain('上記の基準価格1株分のUSD 100.50')
   expect(html).toContain(proposal.draft_sha256)
   expect(html).not.toMatch(/<button|<form|JPY/)
@@ -130,6 +135,10 @@ it.each([
 
 it.each([
   { action: 'buy', action_basis: null },
+  { action: 'price_watch', action_basis: null },
+  { action: 'buy', action_basis: { kind: 'price_conditional_value', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: false } },
+  { action: 'price_watch', action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: false } },
+  { action: 'price_watch', action_basis: { kind: 'price_conditional_value', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: false } },
   { action: 'buy', action_basis: { kind: 'price_conditional_entry', valuation_ceiling_usd_per_share: '100', condition_met_at_recorded_close: false } },
   { action: 'hold', action_basis: { kind: 'sufficient_remaining_reward' } },
   { action: 'sell', action_basis: { kind: 'insufficient_remaining_reward' } },
@@ -144,7 +153,7 @@ it.each([
   const data = { ...fixture, proposal: { ...fixture.proposal!, ...changes } } as LatestUSProposalView
   const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
   expect(html).toContain('米国株の判断を読み取れません')
-  expect(html).not.toMatch(/条件付き購入|保有継続|売却を検討|判断保留|見送り/)
+  expect(html).not.toMatch(/条件付き購入|保有継続|売却を検討|判断保留|見送り|価格条件付きの評価/)
 })
 
 it('retains the two established outcomes while a saved object has no new action basis', () => {

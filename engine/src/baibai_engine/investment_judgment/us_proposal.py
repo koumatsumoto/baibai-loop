@@ -754,7 +754,7 @@ class _USProposalPerspective(_Record):
         return self
 
 
-type USProposalAction = Literal["buy", "hold", "sell", "no_action", "defer"]
+type USProposalAction = Literal["buy", "hold", "sell", "no_action", "defer", "price_watch"]
 
 
 class _USPositionFact(_Record):
@@ -774,6 +774,11 @@ class _USConditionalEntry(_Record):
     valuation_ceiling_usd_per_share: Price
 
 
+class _USPriceConditionalValue(_Record):
+    kind: Literal["price_conditional_value"]
+    valuation_ceiling_usd_per_share: Price
+
+
 class _USHoldingJudgment(_Record):
     kind: Literal[
         "thesis_intact",
@@ -788,7 +793,7 @@ class _USHoldingJudgment(_Record):
 
 
 type _USActionBasis = Annotated[
-    _USConditionalEntry | _USHoldingJudgment, Field(discriminator="kind")
+    _USConditionalEntry | _USPriceConditionalValue | _USHoldingJudgment, Field(discriminator="kind")
 ]
 
 
@@ -809,7 +814,7 @@ class USProposalDraft(_Record):
 
     @property
     def comparison_required(self) -> bool:
-        return self.action in {"no_action", "buy"} or (
+        return self.action in {"no_action", "buy", "price_watch"} or (
             isinstance(self.action_basis, _USHoldingJudgment)
             and self.action_basis.kind
             in {"sufficient_remaining_reward", "insufficient_remaining_reward"}
@@ -851,7 +856,7 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
     if draft.comparison_required and report.comparison is None:
         raise ValueError(f"{draft.action} requires a comparison with observed price evidence")
     if (
-        draft.action in {"buy", "hold", "sell"}
+        draft.action in {"buy", "hold", "sell", "price_watch"}
         and draft.comparison_required
         and report.daily_close is None
     ):
@@ -861,6 +866,17 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
         if basis is not None:
             raise ValueError("US inaction does not have an active action basis")
         return
+    if isinstance(basis, _USConditionalEntry | _USPriceConditionalValue):
+        expected = "buy" if isinstance(basis, _USConditionalEntry) else "price_watch"
+        if draft.action != expected:
+            raise ValueError("US conditional value basis must match the decision action")
+        assert report.comparison is not None
+        if report.comparison.base.difference_from_cash(basis.valuation_ceiling_usd_per_share) <= 0:
+            raise ValueError("US entry valuation ceiling must be below the base case value")
+        if isinstance(basis, _USPriceConditionalValue):
+            return
+    if draft.action == "price_watch":
+        raise ValueError("US price watch requires a non-personal valuation basis")
     if basis is None:
         raise ValueError("US buy, hold and sell require an action basis")
     position = basis.position
@@ -873,11 +889,8 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
     if not report.session_close_at <= position.confirmed_at <= draft.prepared_at:
         raise ValueError("US position confirmation must be between session close and decision")
     if isinstance(basis, _USConditionalEntry):
-        if draft.action != "buy" or position.state != "not_held":
+        if position.state != "not_held":
             raise ValueError("US conditional entry requires a confirmed unheld listing")
-        assert report.comparison is not None
-        if report.comparison.base.difference_from_cash(basis.valuation_ceiling_usd_per_share) <= 0:
-            raise ValueError("US entry valuation ceiling must be below the base case value")
         return
     expected = "hold" if basis.kind in {"thesis_intact", "sufficient_remaining_reward"} else "sell"
     if draft.action != expected or position.state != "held":
@@ -971,7 +984,7 @@ class USProposal(_Record):
     def price_condition_met_at_recorded_close(self) -> bool | None:
         """Compare only the saved close and opinion ceiling, never an execution quote."""
         basis, close = self.decision.action_basis, self.analysis.draft.comparison_price
-        if not isinstance(basis, _USConditionalEntry) or close is None:
+        if not isinstance(basis, _USConditionalEntry | _USPriceConditionalValue) or close is None:
             return None
         return close.price_usd <= basis.valuation_ceiling_usd_per_share
 
