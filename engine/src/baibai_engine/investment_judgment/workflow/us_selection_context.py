@@ -1,5 +1,6 @@
 """Read and verify explicitly selected US discovery candidates from a pinned Runs."""
 
+from collections import Counter
 from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
@@ -32,6 +33,42 @@ from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 _PAGE_SIZE = 24
 _NY = ZoneInfo("America/New_York")
 _ISSUER = TypeAdapter(SecIssuerFinancialObservations)
+
+
+def _financial_coverage(connection: Connection, saved: SavedUSDiscoverySelection) -> dict[str, Any]:
+    # This uses model identity only, not the validity or completeness of its payload.
+    subjects = {
+        subject
+        for (subject,) in connection.execute(
+            "SELECT subject FROM generated_model WHERE generation_id=? AND model_id=?",
+            (saved.generation_id, "company_financials"),
+        )
+    }
+    states: Counter[str] = Counter()
+    with_model: Counter[str] = Counter()
+    without_model: Counter[str] = Counter()
+    recovery: Counter[str] = Counter()
+    model_count = 0
+    for row in saved.result.rows:
+        financial = row.financial
+        assert financial is not None  # The multi-path selection contract checks every row.
+        has_model = row.instrument_id in subjects
+        model_count += has_model
+        growth = financial.growth
+        states[growth.state] += 1
+        if growth.state == "input_unresolved":
+            reasons = with_model if has_model else without_model
+            reasons.update(dict.fromkeys(growth.missing, 1))
+        if financial.recovery_input_gap is not None:
+            recovery[financial.recovery_input_gap] += 1
+    return {
+        "models_saved": model_count,
+        "models_missing": len(saved.result.rows) - model_count,
+        "growth_states": dict(states),
+        "reasons_with_model": dict(with_model),
+        "reasons_without_model": dict(without_model),
+        "recovery_input_gaps": dict(recovery),
+    }
 
 
 def read_us_discovery_context(
@@ -144,6 +181,7 @@ def _read_page(
             "purpose": "screening_input_inspection",
             "discovery_question": question,
             "financial_screening_included": multi,
+            **({"financial_coverage": _financial_coverage(connection, saved)} if multi else {}),
             "subject_count": len(matched),
             "subjects": [
                 {**row.model_dump(mode="json"), "admits_research": row.admits_research}
