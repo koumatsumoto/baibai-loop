@@ -22,6 +22,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
     SecParentEquity,
     SecTTMOperatingIncome,
     observe_sec_financial_operands,
+    observe_sec_quarter_inputs,
 )
 
 _CIK = "0001652044"
@@ -120,6 +121,84 @@ def _edit(q, y, revise):
     payload = dumps(body).encode()
     capture = replace(q.capture, body=payload, body_sha256=sha256(payload).hexdigest())
     return replace(q, capture=capture), replace(y, capture=capture)
+
+
+@pytest.mark.parametrize(
+    ("revenue", "cost"),
+    [
+        ("Revenues", "CostOfRevenue"),
+        ("Revenues", "CostOfGoodsAndServicesSold"),
+        ("RevenueFromContractWithCustomerExcludingAssessedTax", "CostOfGoodsAndServicesSold"),
+    ],
+)
+def test_paired_reported_gross_profit_proves_margin_without_an_industry_code(revenue, cost):
+    q, annual, cutoff = _packet()
+    periods = (q.current_quarter, q.prior_quarter)
+
+    def add(gaap):
+        for tag, values in ((revenue, (120, 100)), (cost, (70, 65)), ("GrossProfit", (50, 35))):
+            gaap[tag] = {
+                "units": {
+                    "USD": [
+                        _amount(value, filing=q.filing, period=period)
+                        for value, period in zip(values, periods, strict=True)
+                    ]
+                }
+            }
+
+    q, annual = _edit(q, annual, add)
+    for known, expected in ((None, True), (True, True), (False, False)):
+        amounts, applicable = observe_sec_quarter_inputs(
+            q, annual, expected_cik=_CIK, cutoff=cutoff, operating_margin_applicable=known
+        )
+        assert applicable is expected
+        assert amounts == observe_sec_financial_operands(
+            q, annual, expected_cik=_CIK, cutoff=cutoff
+        )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["ambiguous_sales", "mixed_cost", "conflicting_cost", "other_period", "does_not_reconcile"],
+)
+def test_unknown_margin_is_not_inferred_from_unmatched_accounting_presentation(case):
+    q, annual, cutoff = _packet()
+    periods = (q.current_quarter, q.prior_quarter)
+
+    def add(gaap):
+        for tag, values in (
+            ("Revenues", (120, 100)),
+            ("CostOfRevenue", (70, 65)),
+            ("GrossProfit", (50, 35)),
+        ):
+            gaap[tag] = {
+                "units": {
+                    "USD": [
+                        _amount(value, filing=q.filing, period=period)
+                        for value, period in zip(values, periods, strict=True)
+                    ]
+                }
+            }
+        if case == "ambiguous_sales":
+            gaap["RevenueFromContractWithCustomerExcludingAssessedTax"] = gaap["Revenues"]
+        if case == "mixed_cost":
+            prior = gaap["CostOfRevenue"]["units"]["USD"].pop()
+            gaap["CostOfGoodsAndServicesSold"] = {"units": {"USD": [prior]}}
+        if case == "conflicting_cost":
+            gaap["CostOfGoodsAndServicesSold"] = {
+                "units": {"USD": [_amount(80, filing=q.filing, period=periods[0])]}
+            }
+        if case == "other_period":
+            gaap["GrossProfit"]["units"]["USD"][1]["end"] = "2024-06-01"
+        if case == "does_not_reconcile":
+            gaap["GrossProfit"]["units"]["USD"][1]["val"] = 36
+
+    q, annual = _edit(q, annual, add)
+    amounts, applicable = observe_sec_quarter_inputs(
+        q, annual, expected_cik=_CIK, cutoff=cutoff, operating_margin_applicable=None
+    )
+    assert applicable is None
+    assert isinstance(amounts.equity, SecParentEquity)
 
 
 @pytest.mark.parametrize(("cadence", "trailing_days"), [("52", 364), ("53", 371), ("civil", 366)])

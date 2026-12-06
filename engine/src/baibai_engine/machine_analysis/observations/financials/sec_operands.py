@@ -7,6 +7,7 @@ from decimal import Context, Decimal, Inexact, localcontext
 from typing import Literal
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    _REVENUE_CONCEPTS,
     SecFilingWitness,
     SecIssuerUsdObservation,
     SecPublicFilingObservation,
@@ -92,7 +93,25 @@ def observe_sec_financial_operands(
     expected_cik: str,
     cutoff: datetime,
 ) -> SecFinancialOperands:
-    """Use the tested receipt boundary, with no network reads or substitution for missing data."""
+    """Read the saved amount inputs, without evaluating the margin basis."""
+    return observe_sec_quarter_inputs(
+        quarter,
+        prior_fiscal_year,
+        expected_cik=expected_cik,
+        cutoff=cutoff,
+        operating_margin_applicable=False,
+    )[0]
+
+
+def observe_sec_quarter_inputs(
+    quarter: SecFiscalQuarterInput,
+    prior_fiscal_year: SecFiscalYearInput | None,
+    *,
+    expected_cik: str,
+    cutoff: datetime,
+    operating_margin_applicable: bool | None,
+) -> tuple[SecFinancialOperands, bool | None]:
+    """Read one quarterly receipt with the existing sector result or a proved margin basis."""
     cik = _cik(expected_cik)
     if quarter.filing.form not in ("10-Q", "10-Q/A"):
         raise ValueError("SEC quarterly operands require a pinned 10-Q or 10-Q/A")
@@ -105,18 +124,69 @@ def observe_sec_financial_operands(
         current_period_end=quarter.report_end,
     )
     if isinstance(quarterly, str):
-        return SecFinancialOperands(quarterly, quarterly)
+        return SecFinancialOperands(quarterly, quarterly), operating_margin_applicable
     if not quarterly.known_public:
-        return SecFinancialOperands("publication_unverified", "publication_unverified")
+        return (
+            SecFinancialOperands("publication_unverified", "publication_unverified"),
+            operating_margin_applicable,
+        )
     index = quarterly.publicly_observed_by
     if index is None:
         # A pinned accession can contain prior quarters' comparative balance sheets.
-        return SecFinancialOperands("filing_period_unverified", "filing_period_unverified")
+        return (
+            SecFinancialOperands("filing_period_unverified", "filing_period_unverified"),
+            operating_margin_applicable,
+        )
 
-    return SecFinancialOperands(
+    if operating_margin_applicable is None and _has_reported_gross_profit_basis(quarterly, quarter):
+        operating_margin_applicable = True
+    amounts = SecFinancialOperands(
         _parent_equity(quarterly, index, quarter.report_end),
         _ttm_operating_income(quarterly, quarter, prior_fiscal_year, cutoff=cutoff),
     )
+    return amounts, operating_margin_applicable
+
+
+def _has_reported_gross_profit_basis(
+    source: _PinnedCompanyFacts, quarter: SecFiscalQuarterInput
+) -> bool:
+    """Test the same consolidated revenue-and-cost presentation in both filed quarters."""
+    periods = (quarter.current_quarter, quarter.prior_quarter)
+    try:
+        current, prior = (_observe(source, period, _REVENUE_CONCEPTS) for period in periods)
+        if (
+            not isinstance(current, SecIssuerUsdObservation)
+            or not isinstance(prior, SecIssuerUsdObservation)
+            or current.concept != prior.concept
+        ):
+            return False
+        # A cost concept must cover both columns, and a second concept cannot
+        # contradict it. Never mix concepts or find an arbitrary matching subtotal.
+        cost_pairs = set()
+        for concept in ("us-gaap:CostOfRevenue", "us-gaap:CostOfGoodsAndServicesSold"):
+            cost, prior_cost = (_read_amount(source, period, concept) for period in periods)
+            if isinstance(cost, str) and isinstance(prior_cost, str):
+                continue
+            if isinstance(cost, str) or isinstance(prior_cost, str):
+                return False
+            cost_pairs.add((cost[0], prior_cost[0]))
+        if len(cost_pairs) != 1:
+            return False
+        with localcontext(_TTM_CONTEXT) as context:
+            for sale, period, cost in zip((current, prior), periods, cost_pairs.pop(), strict=True):
+                gross = _read_amount(source, period, "us-gaap:GrossProfit")
+                operating = _read_amount(source, period, "us-gaap:OperatingIncomeLoss")
+                if (
+                    sale.amount <= 0
+                    or cost < 0
+                    or isinstance(gross, str)
+                    or isinstance(operating, str)
+                    or context.subtract(sale.amount, cost) != gross[0]
+                ):
+                    return False
+    except (ValueError, ArithmeticError):
+        return False
+    return True
 
 
 def _parent_equity(
