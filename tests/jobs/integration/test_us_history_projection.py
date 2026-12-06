@@ -225,9 +225,10 @@ def test_completed_split_roll_updates_only_requested_settled_range(rolling_proje
     assert output.read_bytes() == on_disk
 
 
-def test_rolling_overlap_cannot_mask_old_split_scale(rolling_projection):
+def test_revised_split_close_reseeds_derivative_and_next_close_keeps_advancing(rolling_projection):
+    from baibai_jobs.integration.us_history_projection import advance_current_history
+
     output = rolling_projection
-    previous = _marks(output, "REVISED")
     capture = _rolling_capture(
         ("DIRECT", "REVISED"),
         {
@@ -236,8 +237,55 @@ def test_rolling_overlap_cannot_mask_old_split_scale(rolling_projection):
         },
     )
     assert _refresh(output, capture)
-    assert _marks(output, "REVISED") == previous
-    assert _marks(output, "DIRECT")[-1].session == _ADD
+    positive = ArchiveActivity.POSITIVE_VOLUME
+    assert _marks(output, "REVISED") == (
+        ArchiveMark(_FROM, Decimal("101"), positive),
+        ArchiveMark(_ADD, Decimal("101"), positive),
+    )
+    assert _marks(output, "DIRECT")[0].session == _PREFIX
+    assert _marks(output, "OUT") == (ArchiveMark(_PRIOR, Decimal("103"), positive),)
+
+    monday = date(2026, 12, 7)
+    cutoff = _AFTER_CLOSE + timedelta(days=3)
+    next_calendar = price_calendar(dict.fromkeys((*_DAYS, monday), True), as_of=monday)
+    next_capture = capture_daily_bars(
+        DailyBarsQuery(
+            ("REVISED",),
+            _PRIOR,
+            monday,
+            "-",
+            "split",
+            feed="sip",
+            end_at=cutoff - timedelta(minutes=16),
+        ),
+        request_id="following-session-sip-split",
+        transport=lambda _: BarsResponse(
+            200, cutoff, _bars({"REVISED": [_bar(_ADD, volume=1), _bar(_LATEST, volume=1)]})
+        ),
+    )
+    assert advance_current_history(
+        output, captures=(next_capture,), calendar=next_calendar, cutoff_at=cutoff
+    )
+    assert _marks(output, "REVISED") == (
+        ArchiveMark(_FROM, Decimal("101"), positive),
+        ArchiveMark(_ADD, Decimal("101"), positive),
+        ArchiveMark(_LATEST, Decimal("101"), positive),
+    )
+    with closing(connect_read_only(output)) as db:
+        assert [tuple(row) for row in db.execute("SELECT * FROM archive_period")] == [
+            (2026, "f" * 64)
+        ]
+    assert not advance_current_history(
+        output, captures=(next_capture,), calendar=next_calendar, cutoff_at=cutoff
+    )
+
+
+def test_absent_overlap_does_not_discard_an_older_seed(rolling_projection):
+    output = rolling_projection
+    before = output.read_bytes()
+    capture = _rolling_capture(("REVISED",), {"REVISED": [_bar(_ADD, volume=1)]})
+    assert not _refresh(output, capture)
+    assert output.read_bytes() == before
 
 
 @pytest.mark.parametrize(("second_status", "delay"), [(503, 0), (200, 60)])

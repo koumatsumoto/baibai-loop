@@ -46,9 +46,13 @@ def _wire_sha(value):
     return sha256(encoded.encode()).hexdigest()
 
 
-@pytest.mark.parametrize("prior_roster", [False, True], ids=["current-master", "prior-master"])
+@pytest.mark.parametrize(
+    "target_received_at",
+    [datetime(2026, 11, 25, 22, tzinfo=UTC), _PUBLISHED + timedelta(minutes=30)],
+    ids=["earlier-list-receipt", "list-updated-after-screening"],
+)
 def test_financial_research_without_price_stays_private_and_old_judgment_reads_exactly(
-    tmp_path, capsys, monkeypatch, prior_roster
+    tmp_path, capsys, monkeypatch, target_received_at
 ):
     class SelectionClock(datetime):
         @classmethod
@@ -97,26 +101,22 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
         ).fetchone()
     assert basis["selection_sha256"] == sha256(gzip.decompress(compressed)).hexdigest()
 
-    roster_at = ready.technical.listing_received_at - (
-        timedelta(days=2) if prior_roster else timedelta()
-    )
-    roster_day = roster_at.date()  # This synthetic Alpaca receipt is during NY business hours.
-    listing = tmp_path / "pinned-listing.json"
+    listing = tmp_path / "current-targets.json"
     listing.write_bytes(
         encode_current_listing_master(
             {
                 "US": observe_alpaca_us(
                     ((("XNAS", "GOOG"), 1), (("XNAS", "GOOGL"), 2)),
-                    at=roster_at,
+                    at=target_received_at,
                 )
             }
         )
     )
     calendar = write_calendar_capture(
         tmp_path / "pinned-calendar.json",
-        start=roster_day,
+        start=session,
         end=session + timedelta(days=1),
-        sessions={roster_day: "16:00", session: "13:00"},
+        sessions={session: "13:00"},
         received_at=_PUBLISHED,
     )
     flags = ["--runs-path", str(runs), *current_flags(listing, calendar)]
@@ -125,8 +125,7 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
         report_id="us-report-financial-only-synthetic",
         screening_basis=basis,
         listing_basis={
-            "listing_session_et": str(roster_day),
-            **({"admission_session_et": str(session)} if prior_roster else {}),
+            "listing_session_et": str(session),
             "instrument_id": candidate["instrument_id"],
         },
         financial_evidence=[
@@ -190,7 +189,10 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
     analysis = json.loads(reviewed.read_bytes())
     assert analysis["draft"]["screening_basis"] == basis
     assert analysis["draft"]["cik"] == cik
-    assert analysis["draft"]["listing_basis"]["listing_session_et"] == str(roster_day)
+    assert analysis["draft"]["listing_basis"] == {
+        "listing_session_et": str(session),
+        "instrument_id": candidate["instrument_id"],
+    }
     assert report_binding["draft_sha256"] == _wire_sha(analysis["draft"])
     assert main(["render", str(reviewed)]) == 0
     private_report = capsys.readouterr().out.encode()

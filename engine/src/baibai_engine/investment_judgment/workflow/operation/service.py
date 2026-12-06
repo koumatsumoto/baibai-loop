@@ -118,9 +118,7 @@ class OperationService:
                 "start with `investment-judgment prepare`; one research_selection is required"
             )
         if not isinstance(selection, GeneratedResearchSelectionV5):
-            raise OperationConflictError(
-                "new Research requires Selection V5; legacy selections are resume-only"
-            )
+            raise OperationConflictError("new Research requires Selection V5")
         if selection.capacity != research_capacity(selection.request.scope, len(selection.targets)):
             raise OperationConflictError("new Research requires the current capacity policy")
         if selection.input_known_at > started_at or selection.research_as_of != as_of:

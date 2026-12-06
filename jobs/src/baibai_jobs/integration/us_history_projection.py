@@ -162,11 +162,17 @@ def _replace_settled(
         for day, (close, activity) in observed.items()
         if activity is traded and day in saved and saved[day][1] is traded
     ]
-    if (not common or not all(common)) and db.execute(
-        "SELECT 1 FROM split_close WHERE symbol = ? AND session < ? LIMIT 1", (symbol, start)
-    ).fetchone():
-        # Replacing mismatched anchors would make incompatible older split prices
-        # appear aligned to the next reader. Leave this ticker's archive untouched.
+    if common and not all(common):
+        # A verified revised close cannot witness the old scale. Keep the new
+        # settled window, but do not let its anchors certify the older derivative.
+        db.execute("DELETE FROM split_close WHERE symbol = ? AND session < ?", (symbol, start))
+    elif (
+        not common
+        and db.execute(
+            "SELECT 1 FROM split_close WHERE symbol = ? AND session < ? LIMIT 1", (symbol, start)
+        ).fetchone()
+    ):
+        # Absence of a traded witness is not evidence that the old marks changed.
         return
     db.executemany(
         "DELETE FROM split_close WHERE symbol = ? AND session = ?",

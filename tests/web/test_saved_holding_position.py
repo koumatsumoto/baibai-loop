@@ -51,18 +51,20 @@ def test_normal_saved_holding_position_preserves_quantity_basis_cost_and_input_c
     assert case.app.read_bytes() == before
 
 
-def test_broken_sell_keeps_unconfirmed_recorded_quantity_without_inventing_terms(tmp_path):
+@pytest.mark.parametrize("has_listing", [True, False])
+def test_broken_sell_keeps_unconfirmed_recorded_quantity_without_inventing_terms(
+    tmp_path, has_listing
+):
     case = backend_case(tmp_path, holding=True, broken=True)
     case.market.rename(tmp_path / "unavailable-market.sqlite")
+    if not has_listing:
+        case.listing_path.unlink()
+    unavailable = ["quote_missing_or_stale", "quantity_basis_unconfirmed", "order_session_unknown"]
+    if not has_listing:
+        unavailable.append("security_classification_unavailable")
     raw = reviewed_proposal(case, action="sell").payload()
     raw["items"][0]["terms_unavailable_reasons"] = [
-        {"code": code, "message": "合成の具体条件不足。"}
-        for code in (
-            "quote_missing_or_stale",
-            "quantity_basis_unconfirmed",
-            "security_classification_unavailable",
-            "order_session_unknown",
-        )
+        {"code": code, "message": "合成の具体条件不足。"} for code in unavailable
     ]
     draft = bind_review(raw, {case.pair.assessment_id: case.pair.document})
     service = TradeProposalService(
@@ -84,6 +86,8 @@ def test_broken_sell_keeps_unconfirmed_recorded_quantity_without_inventing_terms
     assert item.saved_quote is None
     assert item.saved_sell_limit_comparison is None
     assert item.action == saved.items[0].action == "sell"
+    assert {reason.code for reason in item.terms_unavailable_reasons} == set(unavailable)
+    assert bool(saved.inputs.security_classification) is has_listing
     assert case.app.read_bytes() == before
 
 

@@ -6,12 +6,12 @@ from datetime import timedelta
 
 import pytest
 import yaml
-from tests.helpers.db_seed import seed_historical_operation
+from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
-from tests.helpers.research_selection import historical_operation, selection
 
 from baibai_engine.cli import investment_judgment, judgment_retrospective
 from baibai_engine.investment_judgment.judgment_retrospective.query import scaffold_retrospective
+from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import selection_sha256
@@ -81,9 +81,19 @@ def test_dependent_publication_does_not_create_the_missing_origin_store(
 
 def test_checkpoint_uses_one_existing_writer_and_preserves_fixed_selection(tmp_path, monkeypatch):
     path = tmp_path / "app.sqlite"
-    operation = historical_operation(selection(now=PUBLISHED, tickers=("1234",)))
-    seed_historical_operation(path, operation)
-    service = OperationService(path)
+    runs = tmp_path / "runs.sqlite"
+    selected = seed_generated_selection(runs=runs, now=PUBLISHED, tickers=("1234",))
+    service = OperationService(path, runs_path=runs)
+    operation = service.start(
+        session_kind="capital-allocation",
+        as_of=selected.research_as_of,
+        started_at=PUBLISHED,
+        payload=OperationPayload(
+            checkpoint="一次資料の確認を開始",
+            artifacts=(selected.model_dump(mode="json"),),
+        ),
+    )
+    runs.unlink()
     updated = operation.payload.model_copy(update={"checkpoint": "一次資料の確認を再開"})
     connect = sqlite3.connect
     opened = []
@@ -97,6 +107,7 @@ def test_checkpoint_uses_one_existing_writer_and_preserves_fixed_selection(tmp_p
         patch.setattr(sqlite3, "connect", track)
         result = service.checkpoint(operation.operation_id, note=updated.checkpoint, now=PUBLISHED)
 
+    assert not runs.exists()
     assert len(opened) == 2
     assert "mode=ro" in opened[0][0]
     assert "mode=rw" in opened[1][0]
