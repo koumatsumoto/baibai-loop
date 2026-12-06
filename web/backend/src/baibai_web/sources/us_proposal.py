@@ -170,12 +170,16 @@ def _read_history(
     )
 
 
+def read_latest_us_proposal_view(connection: sqlite3.Connection) -> USProposalView | None:
+    saved = load_latest_us_proposal(connection)
+    return None if saved is None else _project(saved)
+
+
 def read_us_proposal_in_snapshot(
     connection: sqlite3.Connection, *, generated_at: datetime
 ) -> LatestUSProposalView:
     try:
-        saved = load_latest_us_proposal(connection)
-        view = None if saved is None else _project(saved)
+        view = read_latest_us_proposal_view(connection)
         error = None
     except _READ_ERRORS:
         # Stored content, App paths and provider metadata do not belong in a serving error.

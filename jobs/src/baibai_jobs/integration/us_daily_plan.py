@@ -166,22 +166,6 @@ def plan_alpaca_current_roster_prices(
     return _alpaca_plan(current, price_session, adjustment)
 
 
-def plan_alpaca_current_roster_backfill(
-    current: CurrentListingMarket, *, price_session: date, closed_at: datetime
-) -> USDailyPricePlan | None:
-    """Request exact past SIP symbols from an Alpaca snapshot observed after that close."""
-    if (
-        current.source != ALPACA_ASSETS_SOURCE
-        or closed_at.utcoffset() is None
-        or closed_at.astimezone(_NY).date() != price_session
-        or current.received_at <= closed_at
-        or current.slice.session != current.received_at.astimezone(_NY).date()
-        or any(row.identity_observed_at != current.received_at for row in current.slice.rows)
-    ):
-        return None
-    return _alpaca_plan(current, price_session, "raw")
-
-
 def _alpaca_plan(
     current: CurrentListingMarket, price_session: date, adjustment: Literal["raw", "split"]
 ) -> USDailyPricePlan | None:

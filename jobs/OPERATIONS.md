@@ -94,11 +94,11 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 ### 米国株の日次入力
 
-米国の日次入力だけを復旧する場合は[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を `gh workflow run cloud-us-market-inputs.yml --ref main -f ny_session=` で起動する。`ny_session` は空欄が通常の取得。共通日次と同じく、元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決める。待機中にNY日付をまたいだり、元run時点にまだ引けていなかった立会へのずれを検出したりしても、別日の取得に切り替えない。この入口では日本株の `asof` を渡さず、Machine・Web・提案を公開しない。
+米国の日次入力だけを復旧する場合は[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を `gh workflow run cloud-us-market-inputs.yml --ref main` で起動する。共通日次と同じく、元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決める。待機中にNY日付をまたいだり、元run時点にまだ引けていなかった立会へのずれを検出したりしても、別日の取得に切り替えない。この入口では日本株の `asof` を渡さず、Machine・Web・提案を公開しない。
 
 `run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
-日足の取得方針は[米国株の価格入力](../docs/reference/model-observations.md#us-current-price-policy)。以下は切替方針で、変更を採用したrunの受領・読み戻しが済むまでは本番反映済みとしない。切替前の `ny_session` 明示経路は隔離補完で、通常キーや提案を更新しない。
+日足の取得方針は[米国株の価格入力](../docs/reference/model-observations.md#us-current-price-policy)。以下は切替方針で、変更を採用したrunの受領・読み戻しが済むまでは本番反映済みとしない。
 
 1. **対象・取得**：NYの完了立会と実引けを暦で確定し、現行Alpaca Assetsを照会する記号の一覧として使う。各価格日に対応する一覧の受領日時、過去UUID、前立会の取扱銘柄一覧は価格の取得・読み戻し条件にしない。元runの対象立会やSIPの許諾・遅延幅は守る。 `pending_historical_sip` は照会できる時刻を待つ状態で、別日やIEXで代用しない。 `sip_request_end_at` は照会の終了時刻であって取引所の公式終値ではない。
 2. **保存・再開**：無調整SIPは価格比較、分割調整済みSIPはテクニカル用に別々に残す。正式な受領と要求した範囲を照合し、確認済み未返却（`missing`）、価格あり出来高ゼロ（`zero_volume`）、照会未完了を区別する。既保存分は再取得せず、必要な未確認の記号・区間だけ再開する。 `no_observations` は有効な取引足を得た意味ではない。全件未確認の `prices_unavailable` も区別する。銘柄一覧の更新失敗だけで読み戻せた価格は失効しない。JPの区画・古い受領・提案は更新しない。
@@ -128,7 +128,7 @@ SEC財務準備は別の入力契約を使う。コードで定めた運用連�
 <a id="us-sip-history"></a>
 ### 米国株の年別SIP資料を取得する
 
-通常の日次・日足の1日補完とは別の手動作業。Alpacaの分割調整済みSIP日足を、固定の7銘柄（SPY・RSP・SOXX・XLF・XLI・NVDA・KO）について、完了したNY暦年を一つ指定して取得する。過去の上場銘柄集合を再現するものではなく、日次正本・L2選抜・提案・Webは更新しない。
+通常の日次入力とは別の手動作業。Alpacaの分割調整済みSIP日足を、固定の7銘柄（SPY・RSP・SOXX・XLF・XLI・NVDA・KO）について、完了したNY暦年を一つ指定して取得する。過去の上場銘柄集合を再現するものではなく、日次正本・L2選抜・提案・Webは更新しない。
 
 ```bash
 gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
@@ -715,11 +715,13 @@ uv run python -m tools.diagnostics.check_served_proposal --market US \
   --db "$APP_COPY" --latest-json "$AUTH_US_JSON" --proposal-id "$PROPOSAL_ID"
 ```
 
-指定IDの判断が公開範囲内（最新または直近履歴）にあり、保存済み査読SHA・判断・USD・立会日を含む表示JSON全体が固定Appの投影と一致する場合だけ成功。隔離生成にも使えるため、成功だけでは本番の認証応答・配信元のApp版や新規発行を証明しない。
+指定するのは、固定Appで最新の米国株提案ID。配信された最新の判断・査読SHA・USD価格・立会日がそのAppの投影と一致する場合だけ成功する。古いIDが履歴に表示されていても、今回の配信の成立とはみなさない。隔離生成でも使えるため、本番受入では認証済みの実応答と公開したApp版で確かめる。
 
 通常選抜からの受入では、同じ固定Appを `uv run --offline python -m tools.experiments.us_research_report proposal-show --db "$APP_COPY" --proposal-id "$PROPOSAL_ID"` で私有の場所に読み戻す。`analysis.draft.screening_basis` の世代ID・選抜ID・SHAが調査時の固定 `selection-context --market US` 出力と一致し、`analysis.draft` の市場・ティッカーと選抜の立会がその出力で選んだ銘柄と一致することを確認する。根拠がない判断は銘柄指定の独立調査として読めるが、上記の配信照合が成功しても選抜由来の受入には数えない。私有の選抜参照や原稿を公開用JSONやログに出さない。
 
-[Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。配備を待たせたり旧形式の互換実装を残したりしない。
+[Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。これを理由に旧形式の互換実装を残さない。
+
+ただし、読める最新提案を「読めない」で上書きしない。保存形式を変えるときは、公開中のAppの作業コピーで日米それぞれの最新提案を新版で投影し、実際のIDと本文を確認する。現行の判断が読めなくなる市場だけ、最新の実価格・原典に基づく新しい判断を独立査読して用意する。古い判断の再現・履歴全件の変換・査読の付け替えはしない。旧コードの発行処理が残っていないことを確かめ、Appを条件付きで更新し、同じ版から配信された最新提案を読み戻す。
 
 ```bash
 gh run list --workflow web.yml --branch main --event push --commit <TARGET_SHA> --limit 5

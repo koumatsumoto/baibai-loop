@@ -51,7 +51,6 @@ from baibai_jobs.integration.listing_master_current import (
     read_current_listing_master_bytes,
 )
 from baibai_jobs.integration.market_l1_cycle import L1PriceStage, run_market_l1_cycle
-from baibai_jobs.integration.us_current_roster_backfill import run_current_roster_sip_backfill
 from baibai_jobs.integration.us_daily_handoff import (
     alpaca_paper_credentials_from_env,
     paced_sip_bar_reader,
@@ -797,26 +796,13 @@ def run_us_market_daily(
     return int(not complete), report
 
 
-def _session_arg(value: str) -> date:
-    try:
-        session = date.fromisoformat(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("use YYYY-MM-DD for the US backfill session") from None
-    if value != session.isoformat():
-        raise argparse.ArgumentTypeError("use YYYY-MM-DD for the US backfill session")
-    return session
-
-
 def main(
     argv: list[str] | None = None, *, capture_sec_identity: CaptureUSSecIdentity | None = None
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-created-at", required=True, type=datetime.fromisoformat)
     parser.add_argument("--event", required=True, choices=("schedule", "workflow_dispatch"))
-    parser.add_argument("--current-roster-backfill", type=_session_arg, metavar="YYYY-MM-DD")
     args = parser.parse_args(argv)
-    if args.current_roster_backfill is not None and args.event != "workflow_dispatch":
-        parser.error("--current-roster-backfill requires workflow_dispatch")
     try:
         credentials = alpaca_paper_credentials_from_env()
         bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
@@ -824,35 +810,25 @@ def main(
             closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as store,
             HTTPTransport(trust_env=False, retries=0) as transport,
         ):
-            if args.current_roster_backfill is not None:
-                code, report = run_current_roster_sip_backfill(
-                    store,
-                    session=args.current_roster_backfill,
-                    run_created_at=args.run_created_at,
-                    credentials=credentials,
-                    transport=transport,
-                    clock=_now,
-                )
-            else:
-                code, report = run_us_market_daily(
-                    store,
-                    run_created_at=args.run_created_at,
-                    scheduled=args.event == "schedule",
-                    credentials=credentials,
-                    transport=transport,
-                    clock=_now,
-                    capture_sec_identity=capture_sec_identity,
-                    sec_source=(
-                        USSecDailySource(
-                            store,
-                            USSecSourceConfig(contact_email=_SEC_CONTACT_EMAIL),
-                            transport,
-                            clock=_now,
-                        )
-                        if capture_sec_identity is None
-                        else None
-                    ),
-                )
+            code, report = run_us_market_daily(
+                store,
+                run_created_at=args.run_created_at,
+                scheduled=args.event == "schedule",
+                credentials=credentials,
+                transport=transport,
+                clock=_now,
+                capture_sec_identity=capture_sec_identity,
+                sec_source=(
+                    USSecDailySource(
+                        store,
+                        USSecSourceConfig(contact_email=_SEC_CONTACT_EMAIL),
+                        transport,
+                        clock=_now,
+                    )
+                    if capture_sec_identity is None
+                    else None
+                ),
+            )
     except USMarketRunOriginExpired:
         code, report = 1, {"status": "failed", "reason": "run_origin_expired"}
     except (Exception, R2OperationStopped) as error:

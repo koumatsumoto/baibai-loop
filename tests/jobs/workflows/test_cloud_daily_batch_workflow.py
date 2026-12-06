@@ -431,12 +431,8 @@ def test_daily_routes_the_actual_trigger_without_waiting_for_us(
     assert "needs" not in jobs["us-market"]
 
 
-def test_only_standalone_us_acquisition_can_request_a_ny_session(workflow, us_workflow):
-    assert set(us_workflow["on"]) == {"workflow_dispatch"}
-    inputs = us_workflow["on"]["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"ny_session"}
-    assert (inputs["ny_session"]["type"], inputs["ny_session"]["required"]) == ("string", "false")
-    assert not inputs["ny_session"].get("default")
+def test_standalone_us_recovery_runs_the_ordinary_job_without_custom_inputs(us_workflow):
+    assert us_workflow["on"] == {"workflow_dispatch": ""}
     assert set(us_workflow["jobs"]) == {"acquire"}
     guard = us_workflow["jobs"]["acquire"]["if"]
     assert _admits(guard, event="workflow_dispatch", ref="refs/heads/main")
@@ -444,7 +440,6 @@ def test_only_standalone_us_acquisition_can_request_a_ny_session(workflow, us_wo
     assert not _admits(
         guard, event="workflow_dispatch", ref="refs/heads/main", repository="fork/example"
     )
-    assert "ny_session" not in str(workflow["jobs"]["us-market"])
 
 
 @pytest.mark.parametrize("entry", ["daily", "standalone"])
@@ -479,17 +474,11 @@ def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_wor
 
 @pytest.mark.parametrize("exit_code", [0, 1])
 @pytest.mark.parametrize(
-    ("entry", "event", "backfill"),
-    [
-        ("daily", "schedule", ""),
-        ("daily", "workflow_dispatch", ""),
-        ("standalone", "workflow_dispatch", ""),
-        ("standalone", "workflow_dispatch", "2026-11-27"),
-        ("standalone", "workflow_dispatch", "not an ISO date"),
-    ],
+    ("entry", "event"),
+    [("daily", "schedule"), ("daily", "workflow_dispatch"), ("standalone", "workflow_dispatch")],
 )
 def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
-    tmp_path, workflow, us_workflow, entry, exit_code, event, backfill
+    tmp_path, workflow, us_workflow, entry, exit_code, event
 ):
     job = workflow["jobs"]["us-market"] if entry == "daily" else us_workflow["jobs"]["acquire"]
     steps = {step["id"]: step for step in job["steps"] if "id" in step}
@@ -497,10 +486,6 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
     assert ".created_at" in steps["clock"]["run"]
     step = steps["us-market-inputs"]
     assert step["env"]["RUN_CREATED_AT"] == "${{ steps.clock.outputs.created_at }}"
-    if entry == "standalone":
-        assert step["env"]["NY_SESSION"] == "${{ inputs.ny_session }}"
-    else:
-        assert "NY_SESSION" not in step["env"]
     assert "ASOF" not in str(step)
     script = Path("jobs/scripts/acquire-us-market-inputs.sh")
     assert step["run"].strip() == f"bash {script}"
@@ -518,7 +503,6 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
             "RUNNER_TEMP": str(tmp_path),
             "RUN_CREATED_AT": origin,
             "GITHUB_EVENT_NAME": event,
-            **({"NY_SESSION": backfill} if entry == "standalone" else {}),
             "INTEGRATION_ASOF": "2026-11-27",
         },
         capture_output=True,
@@ -536,5 +520,4 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
         origin,
         "--event",
         event,
-        *(["--current-roster-backfill", backfill] if backfill else []),
     ]
