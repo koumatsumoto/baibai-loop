@@ -81,12 +81,11 @@ def _limit_for_partial_buy(item: BuyItem) -> Decimal:
 
 
 def _newer_assessment_withdraws_support(
-    connection: sqlite3.Connection, pair: ReviewedAssessment
+    connection: sqlite3.Connection, pair: ReviewedAssessment, head_id: str | None
 ) -> bool:
     """現在評価の否定・未算出を、旧支持のままの見送りで回避しない。"""
     if pair.document.conclusion.stance != "supported":
         return False
-    head_id = latest_assessment_id(connection, pair.document.input_snapshot.ticker)
     if head_id is None or head_id == pair.assessment_id:
         return False
     head = load_reviewed_assessment(connection, head_id).document
@@ -428,7 +427,8 @@ def _check_proposal(
                 )
             )
         if item.action == "no_action":
-            if _newer_assessment_withdraws_support(connection, pair):
+            head_id = latest_assessment_id(connection, item.ticker)
+            if _newer_assessment_withdraws_support(connection, pair, head_id):
                 blockers.append(
                     GateReason(
                         code="latest_assessment_required",
@@ -441,6 +441,7 @@ def _check_proposal(
                 continue
             reason = no_action_blocker(
                 pair,
+                is_latest=head_id == pair.assessment_id,
                 inputs=proposal.inputs,
                 sqlite_path=sqlite_path,
                 now=now,

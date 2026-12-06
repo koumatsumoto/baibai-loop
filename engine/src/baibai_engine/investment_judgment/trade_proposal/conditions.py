@@ -81,6 +81,7 @@ def assessment_quote_basis(
 def no_action_blocker(
     pair: ReviewedAssessment,
     *,
+    is_latest: bool,
     inputs: ProposalInputs,
     sqlite_path: Path,
     now: datetime,
@@ -135,7 +136,7 @@ def no_action_blocker(
             and _quote_is_current(quote, now)
             and observed is not None
             and not isinstance(observed.value, bool | str)
-            and assessment.input_snapshot.as_of == now.astimezone(JST).date()
+            and (is_latest or assessment.input_snapshot.as_of == now.astimezone(JST).date())
             and observed.as_of == quote.price_as_of
             and observed.price_basis == quote.price_basis
             and finite_decimal(observed.value) == quote.price_yen

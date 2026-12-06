@@ -1239,6 +1239,8 @@ def test_concluded_no_action_does_not_require_all_buy_inputs(
     [
         ("uncompared", "undetermined", "no_action_comparison_incomplete"),
         ("quoted_rejection", "not_supported_at_quote", None),
+        ("unchanged_close_next_morning", "not_supported_at_quote", None),
+        ("superseded_next_morning", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
         ("different_price", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
         ("different_session", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
         ("intraday_price", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
@@ -1320,11 +1322,39 @@ def test_new_no_action_matches_the_authored_economic_finding(
     raw["items"][0]["rationale"] = rationale
     draft = bind_review(raw, {case.pair.assessment_id: case.pair.document})
     assert draft.research_scope.selection_sha256 == selection_sha256(case.selected)
+    next_morning = scenario in {"unchanged_close_next_morning", "superseded_next_morning"}
+    publish_at = (
+        (PUBLISHED + timedelta(days=1)).replace(hour=8, minute=0) if next_morning else PUBLISHED
+    )
+    if next_morning:
+        # The proposal and its independent review are new; only the assessed closing bar is unchanged.
+        at = publish_at - timedelta(minutes=3)
+        context = build_proposal_context(
+            operation_id=case.operation.operation_id,
+            proposal_id=PROPOSAL_ID,
+            db_path=case.app,
+            sqlite_path=case.market,
+            listing_reader=case.listing_reader,
+            now=at,
+        )
+        fresh = scaffold_proposal(context)
+        for key in ("headline", "items", "comparison", "forgone"):
+            fresh[key] = raw[key]
+        draft = bind_review(
+            fresh,
+            {case.pair.assessment_id: case.pair.document},
+            reviewed_at=at + timedelta(minutes=1),
+        )
+    if scenario == "superseded_next_morning":
+        newer, verified = pair_payload(review_number=84, price_case="supported_at_quote")
+        AssessmentStoreService(case.app, clock=lambda: PUBLISHED).publish_reviewed_assessment(
+            assessment_id(84), newer, verified, supersedes_id=case.pair.assessment_id
+        )
     service = TradeProposalService(
         case.app,
         listing_reader=case.listing_reader,
         sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
+        clock=lambda: publish_at,
     )
     ledger = _ledger_snapshot(case.app)
     before = case.app.read_bytes()
@@ -1356,10 +1386,10 @@ def test_new_no_action_matches_the_authored_economic_finding(
         assert item.assessment_ref.review_id == case.pair.review.review_id
         assert read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app) == saved
         assert _counts(case.app)["position_decision_reference"] == 0
-        viewed = read_latest_proposal(case.app, generated_at=PUBLISHED).proposal
+        viewed = read_latest_proposal(case.app, generated_at=publish_at).proposal
         assert (viewed.items[0].action, viewed.items[0].rationale) == ("no_action", rationale)
         assert viewed.items[0].assessment.price_value_case.status == price_finding
-        if scenario == "quoted_rejection":
+        if scenario in {"quoted_rejection", "unchanged_close_next_morning"}:
             assessment = viewed.items[0].assessment
             assert assessment.investment_case_status == "uncertain"
             observed = assessment.price_value_case.observed_quote
@@ -1560,6 +1590,7 @@ def test_exact_price_comparison_cannot_reuse_a_right_at_its_final_close(
             assert inputs.quotes[0].price_as_of.isoformat() == "2026-10-13"
             failure = no_action_blocker(
                 pair,
+                is_latest=True,
                 inputs=inputs,
                 now=now,
                 sqlite_path=case.market,
