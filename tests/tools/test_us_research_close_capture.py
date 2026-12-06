@@ -201,6 +201,7 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
     )
     payload = fixture.store.values[_KEY].body
     proof = json.loads(payload)
+    assert proof["format"] == "alpaca-sip-close-proof-v2"
     assert proof["request_sha256"] == fixture.digest
     assert proof["expected_date"] == _DAY.isoformat()
     assert {"asset_id", "listing_master_sha256", "instrument_id"}.isdisjoint(proof)

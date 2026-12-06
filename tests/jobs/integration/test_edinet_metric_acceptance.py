@@ -1,4 +1,4 @@
-"""The first EDINET revision requires a compared result; later reads keep the same gate."""
+"""Explicit EDINET comparisons verify the current integration, independently of daily startup."""
 
 import hashlib
 import json
@@ -276,85 +276,10 @@ def test_new_selection_clock_is_not_a_different_original_pair(compared):
     assert verify(compared)["status"] == "accepted"
 
 
-def test_blank_conditions_need_the_published_revision_before_this_attempt(tmp_path, capsys):
-    market = tmp_path / "market.sqlite"
-    argv = ["--require-published-predecessor", "--market", str(market)]
-    assert main(argv) == 1  # Empty or missing does not prove an existing cutover.
-    assert not market.exists()
-    assert "edinet_metrics_acceptance" in capsys.readouterr().err
-
-    row = {"ticker": "7203", "source_doc_id": "S100CASE", "cash": 123.0}
-    v18 = {**row, "extractor_revision": "edinet-metrics-v18-declared-statement-scope"}
-    current = {**row, "extractor_revision": EDINET_METRIC_REVISION}
-    earlier = DAY - timedelta(days=1)
-    store_edinet_metrics(market, earlier, [current])
-    store_edinet_metrics(market, DAY, [v18])
-    before = market.read_bytes()
-    assert main(argv) == 1  # An older matching row cannot hide a newer old revision.
-    assert market.read_bytes() == before
-
-    store_edinet_metrics(market, earlier, [v18])
-    store_edinet_metrics(market, DAY, [current])
-    before = market.read_bytes()
-    assert main(argv) == 0  # Historical V18 rows do not keep asking after cutover.
-    assert market.read_bytes() == before
-
-
-@pytest.mark.parametrize("defect", ["mixed", "unknown", "count"])
-def test_unproven_published_revision_cannot_skip_comparison(tmp_path, defect):
-    market = tmp_path / "market.sqlite"
-    row = {
-        "ticker": "7203",
-        "source_doc_id": "S100CASE",
-        "extractor_revision": EDINET_METRIC_REVISION,
-    }
-    store_edinet_metrics(market, DAY, [row, {**row, "ticker": "8306"}])
-    with sqlite3.connect(market) as conn:
-        if defect == "mixed":
-            conn.execute("UPDATE edinet_metrics SET extractor_revision='v18' WHERE ticker='8306'")
-        elif defect == "unknown":
-            conn.execute("UPDATE edinet_metrics SET extractor_revision=NULL WHERE ticker='8306'")
-        else:
-            conn.execute("UPDATE source_coverage SET record_count=4")
-    before = market.read_bytes()
-    assert main(["--require-published-predecessor", "--market", str(market)]) == 1
-    assert market.read_bytes() == before
-
-
-def test_published_partial_successor_keeps_current_revision(tmp_path):
-    market = tmp_path / "market.sqlite"
-    row = {
-        "ticker": "7203",
-        "source_doc_id": "S100CASE",
-        "extractor_revision": EDINET_METRIC_REVISION,
-    }
-    store_edinet_metrics(market, DAY - timedelta(days=1), [row])
-    store_edinet_metrics(
-        market,
-        DAY,
-        [
-            row,
-            {
-                **row,
-                "ticker": "8306",
-                "source_doc_id": "S100LATE",
-                "failure_reasons": [DEFERRED_CSV_REASON],
-            },
-        ],
-        status="partial",
-        error=json.dumps({"reason": PARTIAL_CSV_COVERAGE, "doc_ids": ["S100LATE"]}),
-    )
-    assert main(["--require-published-predecessor", "--market", str(market)]) == 0
-
-
-def test_predecessor_and_compared_result_are_separate_modes(tmp_path):
-    argv = ["--market", str(tmp_path / "market.sqlite")]
-    with pytest.raises(SystemExit) as missing_conditions:
-        main(argv)
-    assert missing_conditions.value.code == 2
-    with pytest.raises(SystemExit) as ambiguous:
-        main([*argv, "--require-published-predecessor", "--conditions", "ignored.json"])
-    assert ambiguous.value.code == 2
+def test_explicit_comparison_needs_its_inputs(tmp_path):
+    with pytest.raises(SystemExit) as missing:
+        main(["--market", str(tmp_path / "market.sqlite")])
+    assert missing.value.code == 2
 
 
 def test_acceptance_validates_with_only_the_system_standard_library(compared):

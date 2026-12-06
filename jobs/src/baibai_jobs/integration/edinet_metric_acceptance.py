@@ -1,4 +1,4 @@
-"""Verify the predecessor revision or an explicitly compared EDINET result."""
+"""Verify an explicitly requested EDINET comparison against this integration."""
 
 from __future__ import annotations
 
@@ -148,51 +148,12 @@ def verify_acceptance(
     }
 
 
-def require_published_predecessor(database: Path) -> None:
-    """Read the already hydrated Machine Market before this run changes it."""
-    from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
-        EDINET_METRIC_REVISION,
-    )
-    from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store import (
-        read_edinet_metric_baseline,
-    )
-
-    # This is a one-time revision transition, not a selection for the requested as-of.
-    baseline = read_edinet_metric_baseline(database, date.max)
-    if (
-        baseline is None
-        or not baseline.rows
-        or any(row.extractor_revision != EDINET_METRIC_REVISION for row in baseline.rows.values())
-    ):
-        raise ValueError(
-            "Published EDINET metrics do not establish the current revision; "
-            "dispatch with independently compared edinet_metrics_acceptance."
-        )
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--conditions", type=Path)
-    parser.add_argument("--integration-report", type=Path)
+    parser.add_argument("--conditions", type=Path, required=True)
+    parser.add_argument("--integration-report", type=Path, required=True)
     parser.add_argument("--market", type=Path, required=True)
-    parser.add_argument("--require-published-predecessor", action="store_true")
     args = parser.parse_args(argv)
-    if args.require_published_predecessor:
-        if args.conditions is not None or args.integration_report is not None:
-            parser.error("--require-published-predecessor is an independent pre-apply check")
-        try:
-            require_published_predecessor(args.market)
-        except Exception as error:
-            print(
-                "Could not establish the EDINET predecessor revision "
-                f"({type(error).__name__}); verify the published Market or dispatch with "
-                "independently compared edinet_metrics_acceptance.",
-                file=sys.stderr,
-            )
-            return 1
-        return 0
-    if args.conditions is None or args.integration_report is None:
-        parser.error("acceptance requires --conditions and --integration-report")
 
     from baibai_engine.storage.objects.r2 import Boto3R2Store
 

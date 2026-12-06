@@ -195,7 +195,7 @@ def _capture(
         write_bars_proof(path, capture, pages, bind_native_receipts=True)
         payload = canonical_json(
             {
-                "format": "alpaca-sip-close-proof-v1",
+                "format": "alpaca-sip-close-proof-v2",
                 "request_sha256": request_digest,
                 "ticker": request.ticker,
                 "venue": request.venue,

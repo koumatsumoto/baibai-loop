@@ -41,7 +41,7 @@ set +a
 
 手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認して、目的に合う入口を一つ選ぶ。通常の日次は `gh workflow run cloud-daily-batch-current.yml --ref main -f scope=daily`。`asof` は日本株モデルの基準日で、米国株の立会日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
 
-手動日次の入力は、対象日（`asof`）と米国入力を取り直すか（`scope`）が基本。調査・診断は公開後の固定版を読んで行い、公開バッチの入力に足さない。例外は、公開前の確認を同一実行で止められる必要があるEDINETの抽出切替受入だけ。
+手動日次の入力は、対象日（`asof`）と米国入力を取り直すか（`scope`）が基本。調査・診断は公開後の固定版を読んで行い、公開バッチの入力に足さない。例外は、公開前の確認を同一実行で止められる必要があるEDINETの抽出切替受入だけ。通常実行は過去に同じ抽出版を公開したか照合せず、今回の取得・抽出結果を使う。
 
 米国入力を取り直さず、到着済みの入力で共通統合・公開だけをやり直す場合は、次のように `scope=saved-inputs` を明示する。これは米国入力の**取得**を省く指定で、保存済み米国入力の採用や保持を無効にはしない。米国入力だけの復旧なら、共通公開は起動せず[専用入口](#米国株の日次入力)を使う。
 
@@ -123,7 +123,7 @@ SEC財務準備は別の入力契約を使う。コードで定めた運用連�
 
 承認済みの作業環境で、`nonce`（UUIDv4）、`ticker`、`venue`、`expected_date`（YYYY-MM-DD）を持つ正規JSONを作り、SHA-256で固定する。[capture](../tools/experiments/us_research_close_capture.py)の `request_key` が示す `baibai-stores` の非公開領域に一度だけ配置し、Actionsには `feed=sip-close-proof` と `research_request` のダイジェストだけ渡す。銘柄・価格はActionsの入力、ログ、artifactへ載せない。
 
-`status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は提案の受け入れや売買を意味しない。
+`status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` にある現行形式（`alpaca-sip-close-proof-v2`）の `members` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は提案の受け入れや売買を意味しない。
 
 <a id="us-sip-history"></a>
 ### 米国株の年別SIP資料を取得する

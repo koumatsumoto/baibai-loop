@@ -542,7 +542,7 @@ def run_history_full(
                 )
                 new_shards += disposition == "saved"
             seals.append(_ShardSeal.from_shard(found))
-            if checkpoint_first is not None and len(seals) - checkpoint_first == _CHECKPOINT_SHARDS:
+            if len(seals) - checkpoint_first == _CHECKPOINT_SHARDS:
                 _save_checkpoint(store, prefix, digest, checkpoint_first, seals, trace)
                 checkpoint_first = len(seals)
 
