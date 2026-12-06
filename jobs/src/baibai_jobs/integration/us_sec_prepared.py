@@ -197,8 +197,6 @@ def read_prepared_us_pair(
     store: CheckedObjectMetadataReader,
     *,
     cutoff: datetime,
-    previous_sha256: str | None = None,
-    previous_financial_reference: str | None = None,
 ) -> tuple[SplitWire, str, USFinancialPublicationInput] | None:
     """Read one complete pair, independent of the next rolling split or SEC raw reads."""
     if cutoff.utcoffset() is None:
@@ -209,10 +207,7 @@ def read_prepared_us_pair(
             return None
         pair, _ = found
         packet = pair.packet
-        if packet.prepared_at > cutoff or (
-            packet.split_sha256 == previous_sha256
-            and packet.financial.reference == previous_financial_reference
-        ):
+        if packet.prepared_at > cutoff:
             return None
         wire = decode_wire(pair.split_body)
         pin = PreparedUSFinancialPin.from_split(
