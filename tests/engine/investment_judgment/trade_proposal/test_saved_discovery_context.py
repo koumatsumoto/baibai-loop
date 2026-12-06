@@ -6,10 +6,9 @@ from datetime import timedelta
 import pytest
 from pydantic import TypeAdapter
 from tests.helpers import proposal as helper
-from tests.helpers.db_seed import seed_historical_operation
 from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.proposal import PROPOSAL_ID
-from tests.helpers.research_selection import historical_operation, selected_target, selection
+from tests.helpers.research_selection import selected_target
 
 from baibai_engine.investment_judgment.trade_proposal.inputs import build_proposal_context
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
@@ -18,7 +17,6 @@ from baibai_engine.investment_judgment.workflow.operation.service import Operati
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionDraft,
     ResearchRequest,
-    parse_selection,
     selection_sha256,
 )
 from baibai_engine.investment_judgment.workflow.workspace import prepare_selected_workspace
@@ -231,43 +229,6 @@ def test_other_saved_candidate_policy_is_not_reinterpreted(tmp_path):
         selection_binding(OperationService(app).get(operation_id).payload).model_dump_json()
         == before
     )
-
-
-@pytest.mark.parametrize("version", [2, 3])
-def test_old_selection_remains_readable_without_new_source_or_hash(tmp_path, version):
-    app = tmp_path / "legacy.sqlite"
-    helper.seed_context_ledger(app, START)
-    if version == 2:
-        selected = selection(now=START, tickers=("1234",))
-    else:
-        selected = seed_generated_selection(
-            runs=tmp_path / "runs",
-            now=START,
-            tickers=("1234", "2345", "3456"),
-            screening_result=_result(1),
-        )
-        from tests.helpers.generated_selection import legacy_selection_payload
-
-        raw = legacy_selection_payload(selected, tmp_path / "runs", version=3)
-        selected = parse_selection(raw)
-    operation = historical_operation(selected)
-    seed_historical_operation(app, operation)
-    operations = OperationService(app)
-    for target in selected.targets:
-        operations.record_unfinished(
-            operation.operation_id,
-            ticker=target.ticker,
-            reason="旧保存未完",
-            references=("legacy",),
-            now=helper.PREPARED,
-        )
-    before = app.read_bytes()
-    view = _read(app, operation.operation_id, tmp_path).payload()["saved_discovery_context"]
-    assert (view is None) is (version == 2)
-    if view is not None:
-        assert view["rows"][0] == CODEC.dump_python(_result(1).rows[0], mode="json")
-    assert app.read_bytes() == before
-    assert selection_binding(operations.get(operation.operation_id).payload) == selected
 
 
 @pytest.mark.parametrize("holding", [False, True])

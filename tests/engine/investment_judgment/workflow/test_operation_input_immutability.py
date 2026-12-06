@@ -5,13 +5,13 @@ from datetime import datetime
 import pytest
 from tests.helpers.db_seed import seed_historical_operation
 from tests.helpers.generated_selection import seed_generated_selection
-from tests.helpers.research_selection import historical_operation, selection
+from tests.helpers.research_selection import historical_operation
 
 from baibai_engine.cli.operation import main
 from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import parse_selection, selection_sha256
+from baibai_engine.investment_judgment.workflow.selection import selection_sha256
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.primitives.json import encode_json
 
@@ -64,21 +64,9 @@ def test_start_preserves_exact_generated_payload_type(tmp_path, value):
     assert runs.read_bytes() == source_before
 
 
-@pytest.mark.parametrize("version", [2, 3, 4, 5])
-def test_checkpoint_preserves_saved_selection_progress_and_extra_opaque_bytes(tmp_path, version):
-    if version == 2:
-        raw = selection(now=NOW, tickers=("1234",)).model_dump(mode="json")
-        raw["inputs"]["market_context"]["sample"] = 0
-    else:
-        from tests.helpers.generated_selection import legacy_selection_payload
-
-        selected = _generated(tmp_path)
-        raw = (
-            selected.model_dump(mode="json")
-            if version == 5
-            else legacy_selection_payload(selected, tmp_path / "runs", version=version)
-        )
-    selected = parse_selection(raw)
+def test_checkpoint_preserves_saved_selection_progress_and_extra_opaque_bytes(tmp_path):
+    selected = _generated(tmp_path)
+    raw = selected.model_dump(mode="json")
     original = historical_operation(selected)
     original = original.model_copy(
         update={

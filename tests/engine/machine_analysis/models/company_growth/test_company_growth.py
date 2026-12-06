@@ -9,7 +9,8 @@ from unittest.mock import patch
 import pytest
 import yaml
 from tests.helpers.db_seed import seed_historical_operation
-from tests.helpers.research_selection import historical_operation, selection
+from tests.helpers.generated_selection import seed_generated_selection
+from tests.helpers.research_selection import historical_operation
 
 from baibai_engine.investment_judgment.workflow.company_growth_projection import (
     project_company_growth,
@@ -18,11 +19,11 @@ from baibai_engine.investment_judgment.workflow.inputs import project_research_i
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelection,
     parse_selection,
     selection_sha256,
 )
 from baibai_engine.investment_judgment.workflow.workspace import resume_selected_workspace
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.models.company_growth import calculations
 from baibai_engine.machine_analysis.models.company_growth.calculations import (
     build_changes,
@@ -413,22 +414,42 @@ def test_generation_excludes_invalid_documents_and_rejects_invalid_display_perio
         company_growth(records, ticker="1234", as_of=NOW.date(), start=date(2027, 1, 1))
 
 
-def test_fixed_growth_result_reaches_l3_and_does_not_change_valuation_gaps(monkeypatch):
+def _selection_with_growth(runs, growth, *, other_models=()):
+    return seed_generated_selection(
+        runs=runs,
+        now=NOW,
+        tickers=("1234",),
+        models=(
+            *other_models,
+            GeneratedModel(
+                model_id="company_growth",
+                subject="1234",
+                calculation_revision="synthetic-growth",
+                payload=growth.model_dump(mode="json"),
+            ),
+        ),
+    )
+
+
+def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_path, monkeypatch):
+    runs = tmp_path / "runs"
     records = [document(2023, 1, 100, 20, 10), document(2024, 1, 200, 30, 25)]
-    selected = selection(now=NOW, tickers=("1234",))
+    financial = GeneratedModel(
+        model_id="company_financials",
+        subject="1234",
+        calculation_revision="synthetic-financial",
+        payload={"earnings_price": {"earnings_yield": None}, "financial": None},
+    )
+    baseline = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), models=(financial,))
     monkeypatch.setattr(socket, "socket", lambda *_a, **_kw: pytest.fail("network used"))
     growth = company_growth(
         records, ticker="1234", as_of=NOW.date(), start=date(2024, 4, 1), end=date(2024, 6, 30)
     )
-    context = dict(selected.inputs.securities_context["1234"])
-    context["company_growth"] = growth.model_dump(mode="json")
-    inputs = selected.inputs.model_copy(update={"securities_context": {"1234": context}})
-    saved = ResearchSelection.model_validate_json(
-        selected.model_copy(update={"inputs": inputs}).model_dump_json()
-    )
-    expected = deepcopy(inputs.securities_context["1234"]["company_growth"])
-    assert inputs.analysis == selected.inputs.analysis
-    assert inputs.input_gaps == selected.inputs.input_gaps
+    selected = _selection_with_growth(runs, growth, other_models=(financial,))
+    saved = parse_selection(selected.model_dump(mode="json"))
+    expected = growth.model_dump(mode="json")
+    assert saved.inputs.screening_selection.result == baseline.inputs.screening_selection.result
+    assert saved.inputs.saved_company_context == baseline.inputs.saved_company_context
     assert expected["changes"][0]["from_value"] == 100
     assert expected["changes"][0]["to_value"] == 200
     assert expected["periods"][0]["period_end"] == "2024-06-30"
@@ -445,37 +466,32 @@ def test_fixed_growth_result_reaches_l3_and_does_not_change_valuation_gaps(monke
     )
     assert projected["reported"]["rows"][0]["values"][:3] == [200, 30, 25]
     assert projected["reported_yoy"]["rows"][0][5:8] == [100, 100, 1]
-    assert saved.inputs.securities_context["1234"]["company_growth"] == expected
-    assert selection_sha256(saved) != selection_sha256(selected)
-    legacy = saved.model_dump(mode="json")
-    del legacy["inputs"]["securities_context"]["1234"]["company_growth"]
+    assert saved.inputs.generation.result("company_growth", "1234").payload == expected
+    assert selection_sha256(saved) == selection_sha256(selected)
+    assert selection_sha256(saved) != selection_sha256(baseline)
+    unrelated = project_research_inputs(baseline)["securities"]["1234"]
     assert (
-        "company_growth"
-        not in project_research_inputs(parse_selection(legacy))["securities"]["1234"]
+        project_research_inputs(saved)["securities"]["1234"]["company_financials"]
+        == (unrelated["company_financials"])
     )
-    legacy["inputs"]["securities_context"]["1234"]["growth_score"] = 100
-    with pytest.raises(ValueError, match="security context"):
-        parse_selection(legacy)
+    assert "company_growth" not in unrelated
+    assert "company_growth" in unrelated["not_generated"]
 
 
-def test_workspace_resume_restores_saved_growth_without_store_or_current_method(
+def test_v5_workspace_resume_reuses_saved_growth_without_runs_or_current_method(
     tmp_path, monkeypatch
 ):
     records = [document(2023, 1, 100), document(2024, 1, 200)]
-    selected = selection(now=NOW, tickers=("1234",))
-    context = dict(selected.inputs.securities_context["1234"])
-    context["company_growth"] = company_growth(
+    runs = tmp_path / "runs.sqlite"
+    growth = company_growth(
         records, ticker="1234", as_of=NOW.date(), start=date(2024, 4, 1), end=date(2024, 6, 30)
-    ).model_dump(mode="json")
-    selected = selected.model_copy(
-        update={
-            "inputs": selected.inputs.model_copy(update={"securities_context": {"1234": context}})
-        }
     )
+    selected = _selection_with_growth(runs, growth)
     db, workspace = tmp_path / "application.sqlite", tmp_path / "workspace"
     operation = historical_operation(selected)
     seed_historical_operation(db, operation)
     arguments = dict(db_path=db, workspace=workspace, now=NOW)
+    runs.unlink()
     prepared = resume_selected_workspace(operation_id=operation.operation_id, **arguments)
     saved = selection_binding(OperationService(db).get(prepared.operation_id).payload)
     expected = project_research_inputs(saved)
@@ -519,15 +535,16 @@ def test_same_current_state_keeps_distinct_paths_for_l3():
     assert "forecast" not in up.model_dump()
 
 
-def test_legacy_selection_hash_keeps_its_original_serialized_inputs():
+def test_current_selection_without_growth_keeps_its_serialized_inputs(tmp_path):
     from baibai_engine.primitives.json import canonical_json
 
-    old = selection(now=NOW, tickers=("1234",)).model_dump(mode="json")
-    expected = sha256(canonical_json(old).encode()).hexdigest()
-    restored = parse_selection(old)
-    assert restored.model_dump(mode="json") == old
+    selection = seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",))
+    raw = selection.model_dump(mode="json")
+    expected = sha256(canonical_json(raw).encode()).hexdigest()
+    restored = parse_selection(raw)
+    assert restored.model_dump(mode="json") == raw
     assert selection_sha256(restored) == expected
-    assert "company_growth" not in restored.inputs.securities_context["1234"]
+    assert restored.inputs.generation.result("company_growth", "1234") is None
     assert "company_growth" not in project_research_inputs(restored)["securities"]["1234"]
 
 
@@ -543,27 +560,23 @@ def test_growth_display_window_leaves_fixed_inputs_and_requested_range_unchanged
         for year in range(2020, 2025)
         for quarter in range(1, 5)
     ]
-    selected = selection(now=NOW, tickers=("1234",))
-    context = dict(selected.inputs.securities_context["1234"])
-    context["company_growth"] = company_growth(
+    runs = tmp_path / "runs.sqlite"
+    growth = company_growth(
         records, ticker="1234", as_of=NOW.date(), start=start, end=date(2025, 3, 31)
-    ).model_dump(mode="json")
-    selected = selected.model_copy(
-        update={
-            "inputs": selected.inputs.model_copy(update={"securities_context": {"1234": context}})
-        }
     )
+    selected = _selection_with_growth(runs, growth)
     operation = historical_operation(selected)
     arguments = dict(
         db_path=tmp_path / "application.sqlite", workspace=tmp_path / "workspace", now=NOW
     )
     seed_historical_operation(arguments["db_path"], operation)
+    runs.unlink()
     prepared = resume_selected_workspace(operation_id=operation.operation_id, **arguments)
     service = OperationService(arguments["db_path"])
     saved = selection_binding(service.get(prepared.operation_id).payload)
     original = saved.model_dump(mode="json")
     digest = selection_sha256(saved)
-    growth = saved.inputs.securities_context["1234"]["company_growth"]
+    growth = saved.inputs.generation.result("company_growth", "1234").payload
     assert len(growth["periods"]) == (20 if start is None else 16)
     output = arguments["workspace"] / "domain-inputs.yaml"
 
@@ -585,7 +598,7 @@ def test_growth_display_window_leaves_fixed_inputs_and_requested_range_unchanged
     assert first["from_value"] == 100
     assert first["rate"] == 0
     assert "periods" not in compact
-    assert compact["full_result_ref"] == "/inputs/securities_context/1234/company_growth"
+    assert compact["full_result_ref"] == "/inputs/generation/models/0/payload"
 
     monkeypatch.setattr(
         "baibai_engine.machine_analysis.generation.financial_models.generate_company_growth",

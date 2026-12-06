@@ -77,18 +77,14 @@ def test_operation_kinds_are_limited_to_multi_step_workflows() -> None:
     assert get_args(SessionKind) == ("capital-allocation", "position-review")
 
 
-@pytest.mark.parametrize("generated", [False, True], ids=["legacy", "generated"])
 def test_complete_cli_only_adds_notes_and_preserves_saved_selection_and_artifacts(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-    generated: bool,
 ) -> None:
     db = tmp_path / "app.sqlite"
-    selected = (
-        seed_generated_selection(runs=tmp_path / "runs.sqlite", now=NOW, tickers=("1234", "5678"))
-        if generated
-        else selection(now=NOW, tickers=("1234", "5678"))
+    selected = seed_generated_selection(
+        runs=tmp_path / "runs.sqlite", now=NOW, tickers=("1234", "5678")
     )
     operation = historical_operation(selected)
     payload = operation.payload.model_copy(
@@ -158,7 +154,9 @@ def test_operation_json_format_emits_one_machine_object(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     db = tmp_path / "app.sqlite"
-    operation = historical_operation(selection(now=NOW))
+    operation = historical_operation(
+        seed_generated_selection(runs=tmp_path / "runs.sqlite", now=NOW)
+    )
     seed_historical_operation(db, operation)
     assert (
         operation_main(
@@ -608,11 +606,12 @@ def test_operation_cli_reports_unreadable_stores_without_changing_them(
     assert db.read_bytes() == before
 
 
-def test_operation_cli_show_preserves_a_retained_legacy_operation(
+def test_operation_cli_show_preserves_a_current_operation(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     db = tmp_path / "app.sqlite"
-    operation = historical_operation(selection(now=NOW, tickers=("1234",)))
+    selected = seed_generated_selection(runs=tmp_path / "runs.sqlite", now=NOW, tickers=("1234",))
+    operation = historical_operation(selected)
     seed_historical_operation(db, operation)
     before = db.read_bytes()
 

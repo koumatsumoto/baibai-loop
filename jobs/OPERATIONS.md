@@ -210,7 +210,7 @@ uv run baibai-jobs snapshots hydrate-portfolio \
 
 `WORK_ROOT` で実行する。取得済みのmirrorを使うならその場所を指定し、認可済みR2から不足分を読む場合に限り `--bucket baibai-stores` を追加する。
 
-取扱銘柄一覧をまだ固定していなければ、同じ隔離checkoutで次を実行する。既に固定したファイルがある場合はその絶対パスを `CURRENT_LISTING_MASTER` に指定し、取り直さない。下記は切替前のCLI。現行の一覧必須分岐は切替対象で、切替後は新規提案の受入を一覧取得の成否や版で停止しない。提案の根拠原本と取引しない検証範囲は変えない。
+表示名などの補助に最新の取扱銘柄一覧を使う場合だけ、同じ隔離checkoutで固定する。未取得ならこの手順を省ける。既に固定したファイルは `CURRENT_LISTING_MASTER` に絶対パスを指定し、旧一覧を探して補わない。提案の根拠原本と取引しない検証範囲は変えない。
 
 ```bash
 cd "${WORK_ROOT:?検証用の隔離checkoutを指定}"
@@ -227,11 +227,13 @@ uv run python -m baibai_jobs.integration.listing_master_current --output "$CURRE
   umask 077
   cd "${WORK_ROOT:?検証用の隔離checkoutを指定}"
   PRIVATE_OUTPUT=".cache/proposal-acceptance/${PROPOSAL_ID:?照合する提案IDを指定}"
-  uv run python -m baibai_web.materialize --root . --output-dir "$PRIVATE_OUTPUT" \
-    --current-listing-master "${CURRENT_LISTING_MASTER:?現在の取扱銘柄一覧を指定}"
+  listing_args=()
+  if [[ -n "${CURRENT_LISTING_MASTER:-}" ]]; then
+    listing_args=(--current-listing-master "$CURRENT_LISTING_MASTER")
+  fi
+  uv run python -m baibai_web.materialize --root . --output-dir "$PRIVATE_OUTPUT" "${listing_args[@]}"
   uv run python -m tools.diagnostics.check_served_proposal \
     --db stores/application/baibai.sqlite --latest-json "$PRIVATE_OUTPUT/views/latest-proposal.json" \
-    --history-json "$PRIVATE_OUTPUT/views/proposal-history.json" \
     --proposal-id "$PROPOSAL_ID" --require-completed
 )
 ```
@@ -692,20 +694,19 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 新しいrunはその時点の正本Appを取り直すため、途中でAppの版が進んでいれば、前の版を再配信したとはみなさない。新しいrunが読んだAppの版を固定し、対象の提案IDと査読SHA、および下記の認証済み配信を照合する。配信が成功しても、照合前は対象提案の表示確認済みとはしない。
 
 ```bash
-uv run python -m baibai_web.materialize --output-dir /tmp/baibai-serving \
-  --current-listing-master "${CURRENT_LISTING_MASTER:?現在の取扱銘柄一覧を指定}"
+uv run python -m baibai_web.materialize --output-dir /tmp/baibai-serving
 ```
 
-これは[現在の取扱銘柄一覧](#production-proposal-acceptance)を使ったlocal生成だけ。公開はworkflow内の`jobs/scripts/r2_transfer.sh upload-portfolio-views /tmp/baibai-serving`を使い、全viewの全bytes読戻しを同lease内で確認する。
+これはlocal生成だけ。[現在の取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。公開はworkflow内の`jobs/scripts/r2_transfer.sh upload-portfolio-views /tmp/baibai-serving`を使い、生成済みviewの全bytes読戻しを同lease内で確認する。
 
-**実配信と正本の照合:** 私有の空の領域へ`pull-app`し、固定Appと取得ETagを組で保つ。認証済み本番の`/api/proposal/latest`と`/api/proposal/history`の成功JSONを私有ファイルに取得する。Appと2表示objectの各ETagが採取前後で同じで、App取得世代・Workerのbucket/routeが対象と対応することを確かめる。Workerは応答にETagを含めない。元App世代からの生成まで受け入れるには、同じ取得ETagのmaterializer runが当該objectを公開・読戻した証拠も必要。なければ「本文一致、生成元世代は未確認」とする。下記は表示生成に使った版で実行し、稼働CLI・Worker/UIの版とは別に記録する。本文・銘柄・ETag・閲覧秘密を公開logに出さない。
+**実配信と正本の照合:** 私有の空の領域へ`pull-app`し、固定Appと取得ETagを組で保つ。認証済み本番の`/api/proposal/latest`の成功JSONを私有ファイルに取得する。Appと対象表示objectのETagが採取前後で同じで、Workerのbucket/routeが対象と対応することを確かめる。Workerは応答にETagを含めない。同じApp取得版からの生成まで確認する場合は、対応するmaterializer runの公開・読戻しを別に照合する。なければ「本文一致、生成元世代は未確認」とする。下記は表示生成に使った版で実行し、本文・銘柄・ETag・閲覧秘密を公開logに出さない。
 
 ```bash
 uv run python -m tools.diagnostics.check_served_proposal \
-  --db "$APP_COPY" --latest-json "$AUTH_LATEST_JSON" --history-json "$AUTH_HISTORY_JSON"
+  --db "$APP_COPY" --latest-json "$AUTH_LATEST_JSON" --proposal-id "$PROPOSAL_ID" --require-completed
 ```
 
-診断は訂正を反映した正式latestの本文、履歴の形式・発行索引・生成時刻、Caseの対象/結果/Selectionを照合する。`--proposal-id`は正式latestのIDを照合する。履歴から一件を選んで本文・訂正・人間報告まで固定Appと比較する場合は、代わりに `--history-proposal-id "$PROPOSAL_ID"` を使う。正式latest自体の本文照合は省かない。`--require-completed`は対象の提案がCaseの完了参照になっている場合だけ成功する（後日の訂正で異なり得る）。終了0は配備・実画面・新規提案発行や売買の証明ではない。
+診断は訂正を反映した現在の正式提案IDと保存済み本文を照合する。旧履歴の取得・全件読取や表示生成時刻は成功条件にしない。`--require-completed` は、新規提案の受入で現在方式のSelection (V5)、Caseの対象・結果・同じ査読済み提案への完了参照を照合する。本文表示だけの確認ではその引数を省ける。終了0は配備・実画面・新規発行・売買の証明ではない。
 
 米国株は認証済み本番の `/api/us-proposal/latest` を私有ファイルに取得し、同様に同じApp取得版と表示objectの版を固定して照合する。
 

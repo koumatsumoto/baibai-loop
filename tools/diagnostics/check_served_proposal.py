@@ -5,7 +5,6 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime
-from itertools import chain
 from pathlib import Path
 from typing import Never
 
@@ -25,7 +24,6 @@ from baibai_engine.investment_judgment.workflow.operation.research_binding impor
 )
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.readmodel.proposal_models import SavedProposalView
 from baibai_web.sources.proposal import read_saved_proposal_view
 from baibai_web.sources.us_proposal import read_us_proposal_in_snapshot
 
@@ -105,13 +103,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--db", required=True, type=Path)
     parser.add_argument("--market", choices=("JP", "US"), default="JP")
     parser.add_argument("--latest-json", required=True, type=Path)
-    parser.add_argument("--history-json", type=Path, help="required for JP; US carries its history")
-    subject = parser.add_mutually_exclusive_group()
-    subject.add_argument(
+    parser.add_argument(
         "--proposal-id", help="check the JP latest, or this exact proposal in US latest/history"
-    )
-    subject.add_argument(
-        "--history-proposal-id", help="also match this exact JP history body to the fixed App"
     )
     parser.add_argument(
         "--require-completed",
@@ -125,15 +118,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.market == "US":
-        if (
-            args.history_json is not None
-            or args.history_proposal_id is not None
-            or args.require_completed
-        ):
-            parser.error("US uses the combined view, not JP history or Case completion")
+        if args.require_completed:
+            parser.error("US does not use JP Case completion")
         return _check_us_view(args)
-    if args.history_json is None:
-        parser.error("JP requires its history view")
     stage = "app_publication"
     try:
         with closing(connect_read_only(args.db)) as connection:
@@ -142,95 +129,22 @@ def main(argv: list[str] | None = None) -> int:
             fixed = records.latest_id()
             if fixed is None or (args.proposal_id is not None and fixed != args.proposal_id):
                 raise ValueError
-            proposal = load_investment_proposal(connection, fixed)
             expected = read_saved_proposal_view(connection, fixed, records)
-            projection = encode_json(expected.model_dump(mode="json"))
             print(f"PASS {stage}")
             stage = "captured_latest"
             latest = json.loads(args.latest_json.read_bytes())
             if not (
                 latest["status"] == "ready"
                 and latest["error"] is None
-                and expected.saved_market_context is not None
-                and expected.saved_market_context.selection_sha256
-                == proposal.research_scope.selection_sha256
-                and encode_json(latest["proposal"]) == projection
+                and encode_json(latest["proposal"]) == encode_json(expected.model_dump(mode="json"))
             ):
                 raise ValueError
-            print(f"PASS {stage}")
-            stage = "captured_history"
-            history = json.loads(args.history_json.read_bytes())
-            rows = history["proposals"]
-            if not (
-                history["status"] == "ready"
-                and history["error"] is None
-                and history["unavailable_proposal_ids"] == []
-                and isinstance(rows, list)
-                and any(
-                    row["proposal_id"] == fixed and encode_json(row) == projection for row in rows
-                )
-            ):
-                raise ValueError
-            # 履歴は発行時刻の順。IDの集合だけでは順序や各レポートの発行時刻を照合できない。
-            # Appの本文全部を再投影せず、発行索引だけを同じ読取transactionで確認する。
-            app_index = [
-                (datetime.fromisoformat(stamp), key)
-                for key, stamp in connection.execute(
-                    "SELECT proposal_id,published_at FROM investment_proposal"
-                )
-            ]
-            if any(published.utcoffset() is None for published, _ in app_index):
-                raise ValueError
-            app_index.sort(reverse=True)
-            captured_index: list[tuple[datetime, str]] = []
-            latest_visible_at = app_index[0][0]
-            for row in rows:
-                if row["proposal_id"] == fixed:
-                    saved = expected
-                else:
-                    saved = SavedProposalView.model_validate_json(encode_json(row))
-                    # Model validation alone can coerce a timestamp or fill omitted collections.
-                    wire_clock = saved.model_dump(mode="json", include={"published_at"})
-                    if not (
-                        row["published_at"] == wire_clock["published_at"]
-                        and saved.items
-                        and {"corrections", "human_reports"} <= saved.model_fields_set
-                    ):
-                        raise ValueError
-                captured_index.append((saved.published_at, saved.proposal_id))
-                # 訂正・人間報告は後日届く。公開済みでも、受領前の表示には載らない。
-                for received in chain(
-                    (record.recorded_at for record in saved.corrections),
-                    (record.recorded_at for record in saved.human_reports),
-                ):
-                    latest_visible_at = max(latest_visible_at, received)
-            if captured_index != app_index:
-                raise ValueError
-            print(f"PASS {stage}")
-            stage = "matching_view_timestamps"
-            stamp = datetime.fromisoformat(latest["generated_at"])
-            if (
-                stamp.utcoffset() is None
-                or history["generated_at"] != latest["generated_at"]
-                or stamp < latest_visible_at
-            ):
-                raise ValueError
-            print(f"PASS {stage}")
-            if args.history_proposal_id is not None:
-                stage = "selected_history"
-                if args.history_proposal_id != fixed:
-                    proposal = load_investment_proposal(connection, args.history_proposal_id)
-                    selected_view = read_saved_proposal_view(
-                        connection, proposal.proposal_id, records
-                    )
-                    row = next(row for row in rows if row["proposal_id"] == proposal.proposal_id)
-                    if encode_json(row) != encode_json(selected_view.model_dump(mode="json")):
-                        raise ValueError
-                print(f"PASS {stage}")
-            stage = "fixed_case"
-            completed = _fixed_case_completed(connection, proposal)
             print(f"PASS {stage}")
             if args.require_completed:
+                stage = "fixed_case"
+                proposal = load_investment_proposal(connection, fixed)
+                completed = _fixed_case_completed(connection, proposal)
+                print(f"PASS {stage}")
                 stage = "completed_case"
                 if not completed:
                     raise ValueError

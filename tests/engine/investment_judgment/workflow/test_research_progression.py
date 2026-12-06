@@ -4,7 +4,6 @@ import json
 import socket
 import sqlite3
 from contextlib import closing
-from copy import deepcopy
 from datetime import UTC, timedelta
 from pathlib import Path
 
@@ -15,7 +14,6 @@ from tests.helpers.db_seed import seed_ledger
 from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.ledger import load_portfolio_ledger
 from tests.helpers.operation_proposal import PUBLISHED, proposal_for, seed_proposal
-from tests.helpers.research_selection import selection as make_selection
 from tests.helpers.screening_sqlite import insert_daily_bars_from_closes
 
 from baibai_engine.cli.operation import main as operation_main
@@ -45,6 +43,7 @@ from baibai_engine.investment_judgment.workflow.operation.service import (
     OperationConflictError,
     OperationService,
 )
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.application.write import connect_rw, initialize_database
 
@@ -759,19 +758,27 @@ def test_domain_inputs_preserve_gaps_and_null_and_do_not_write_or_use_network(
         pytest.fail("research inputs attempted network I/O")
 
     monkeypatch.setattr(socket, "socket", no_network)
-    selected = make_selection(now=NOW, tickers=("1234",))
-    inputs = selected.inputs
-    projected = project_research_inputs(selected.model_copy(update={"inputs": inputs}))
+    selected = seed_generated_selection(
+        runs=tmp_path / "runs",
+        now=NOW,
+        tickers=("1234",),
+        models=(
+            GeneratedModel(
+                model_id="market_context",
+                subject="market",
+                calculation_revision="synthetic-v1",
+                payload={"reading": None},
+            ),
+        ),
+    )
+    projected = project_research_inputs(selected)
     assert set(projected["securities"]) == {"1234"}
     assert projected["known_at"] == selected.input_known_at.isoformat()
     assert "received_cutoff" not in projected
-    assert projected["market_context"]["saved_market_context_assessment"] is None
+    assert projected["saved_market_context_assessment"] is None
     assert projected["market_context"]["reading"] is None
-    assert (
-        projected["securities"]["1234"]["machine_analysis_unavailable_reason"]
-        == selected.inputs.input_gaps[0].reason
-    )
-    assert projected["securities"]["1234"]["machine_valuation"] is None
+    assert "company_financials" in projected["securities"]["1234"]["not_generated"]
+    assert "machine_valuation" not in projected["securities"]["1234"]
     assert db.read_bytes() == before
     assert not market.exists()
     assert not (tmp_path / "absent-indicators.sqlite").exists()
@@ -780,18 +787,26 @@ def test_domain_inputs_preserve_gaps_and_null_and_do_not_write_or_use_network(
 def test_bollinger_context_is_frozen_in_research_inputs(case, tmp_path, monkeypatch):
     _db, market = case
     insert_daily_bars_from_closes(market, "1234", [100] * 19 + [120], end_date=NOW.date())
-    selected = make_selection(now=NOW, tickers=("1234",))
+    from baibai_engine.investment_judgment.workflow.selection import parse_selection
     from baibai_engine.machine_analysis.generation.runners.technical_analysis import (
         technical_analysis,
     )
 
-    context = dict(selected.inputs.securities_context["1234"])
-    context["technical_analysis"] = technical_analysis(market, ticker="1234", as_of=NOW.date())
-    inputs = selected.inputs.model_copy(update={"securities_context": {"1234": context}})
-    saved = type(selected).model_validate_json(
-        selected.model_copy(update={"inputs": inputs}).model_dump_json()
+    expected = technical_analysis(market, ticker="1234", as_of=NOW.date())
+    selected = seed_generated_selection(
+        runs=tmp_path / "runs",
+        now=NOW,
+        tickers=("1234",),
+        models=(
+            GeneratedModel(
+                model_id="technical_analysis",
+                subject="1234",
+                calculation_revision="synthetic-v1",
+                payload=expected,
+            ),
+        ),
     )
-    expected = deepcopy(inputs.securities_context["1234"]["technical_analysis"])
+    saved = parse_selection(selected.model_dump(mode="json"))
     assert expected["bollinger_20bar"]["position"] == "above_upper"
     assert expected["bollinger_20bar"]["z_score"] == pytest.approx(19**0.5)
     assert expected["rsi_14bar"]["value"] == 100
@@ -808,28 +823,6 @@ def test_bollinger_context_is_frozen_in_research_inputs(case, tmp_path, monkeypa
     )
     projected = project_research_inputs(saved)
     assert projected["securities"]["1234"]["technical_analysis"] == expected
-    historical = saved.model_dump(mode="json")
-    del historical["inputs"]["securities_context"]["1234"]["technical_analysis"]
-    legacy_bb = {
-        key: expected["bollinger_20bar"][key]
-        for key in (
-            "status",
-            "window_bars",
-            "window_start_date",
-            "window_end_date",
-            "z_score",
-            "position",
-        )
-    }
-    historical["inputs"]["securities_context"]["1234"]["market_context"] = {
-        "price": {"bollinger_20bar": legacy_bb}
-    }
-    old_projection = project_research_inputs(type(selected).model_validate(historical))
-    assert "technical_analysis" not in old_projection["securities"]["1234"]
-    assert (
-        old_projection["securities"]["1234"]["market_context"]["price"]["bollinger_20bar"]
-        == legacy_bb
-    )
 
 
 def test_equivalent_publication_instants_use_aware_time_comparison(case):
@@ -957,24 +950,12 @@ def test_naive_progress_instant_is_rejected_without_recording_an_assessment(case
     assert service.get(operation.operation_id) == operation
 
 
-@pytest.mark.parametrize("version", ["legacy", "3", "4", "5"])
 @pytest.mark.parametrize("scope", ["specified_stocks", "review_positions"])
-def test_research_projection_keeps_common_request_and_target_roles(tmp_path, version, scope):
-    from baibai_engine.investment_judgment.workflow.selection import parse_selection
-
+def test_research_projection_keeps_common_request_and_target_roles(tmp_path, scope):
     tickers = ("5678", "1234")
-    if version == "legacy":
-        selected = make_selection(now=NOW, tickers=tickers, scope=scope)
-    else:
-        selected = seed_generated_selection(
-            runs=tmp_path / "runs.sqlite", now=NOW, tickers=tickers, scope=scope
-        )
-        if version in {"3", "4"}:
-            from tests.helpers.generated_selection import legacy_selection_payload
-
-            selected = parse_selection(
-                legacy_selection_payload(selected, tmp_path / "runs.sqlite", version=int(version))
-            )
+    selected = seed_generated_selection(
+        runs=tmp_path / "runs.sqlite", now=NOW, tickers=tickers, scope=scope
+    )
     before = selected.model_dump_json()
     projected = project_research_inputs(selected)
     purpose = "holding" if scope == "review_positions" else "new"
@@ -993,17 +974,8 @@ def test_research_projection_keeps_common_request_and_target_roles(tmp_path, ver
     assert selected.model_dump_json() == before
 
 
-@pytest.mark.parametrize("version", ["3", "4"])
-def test_screening_result_projection_serializes_only_the_result(tmp_path, monkeypatch, version):
-    from baibai_engine.investment_judgment.workflow.selection import parse_selection
-
+def test_screening_result_projection_serializes_only_the_result(tmp_path, monkeypatch):
     selected = seed_generated_selection(runs=tmp_path / "runs.sqlite", now=NOW, tickers=("1234",))
-    if version in {"3", "4"}:
-        from tests.helpers.generated_selection import legacy_selection_payload
-
-        selected = parse_selection(
-            legacy_selection_payload(selected, tmp_path / "runs.sqlite", version=int(version))
-        )
     before = selected.model_dump_json()
     inputs_type = type(selected.inputs)
     dump = inputs_type.model_dump
@@ -1023,5 +995,5 @@ def test_screening_result_projection_serializes_only_the_result(tmp_path, monkey
     assert projected["result"] == expected
     assert observed == [{"result": expected}]
     assert projected["universe_count"] == 1
-    projected["result"]["candidate_count"] = 999
+    projected["result"]["policy"]["candidate_limit"] = 999
     assert selected.model_dump_json() == before

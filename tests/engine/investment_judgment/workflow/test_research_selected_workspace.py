@@ -2,20 +2,16 @@
 
 import json
 import socket
-import sqlite3
 from contextlib import closing
-from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
 from tests.helpers.assessment_v1 import assessment_id, pair_payload
-from tests.helpers.db_seed import seed_historical_operation
 from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
 from tests.helpers.proposal import fixture_review
-from tests.helpers.research_selection import historical_operation, selected_target, selection
-from tests.helpers.retained_model_generation import seed_generation
+from tests.helpers.research_selection import selected_target
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
@@ -28,11 +24,7 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
 )
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
-    ResearchRequest,
-    selection_sha256,
-)
+from baibai_engine.investment_judgment.workflow.selection import selection_sha256
 from baibai_engine.investment_judgment.workflow.workspace import (
     ResearchWorkspaceConflictError,
     compute_status,
@@ -43,6 +35,7 @@ from baibai_engine.investment_judgment.workflow.workspace import (
     scaffold_review,
     selected_prepare,
 )
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 NOW = datetime.fromisoformat("2026-09-07T18:00:00+09:00")
@@ -56,17 +49,6 @@ def prepare(tmp_path, *, value=None, workspace=None, db=None, market=None, now=N
         workspace=workspace or tmp_path / "workspace",
         runs_path=tmp_path / "runs",
         now=now,
-    )
-
-
-def resume_historical(tmp_path, value):
-    operation = historical_operation(value)
-    seed_historical_operation(tmp_path / "app", operation)
-    return resume_selected_workspace(
-        operation_id=operation.operation_id,
-        db_path=tmp_path / "app",
-        workspace=tmp_path / "workspace",
-        now=NOW,
     )
 
 
@@ -98,164 +80,6 @@ def test_discover_new_preserves_selected_noncandidate_from_fixed_generation(tmp_
     assert saved.inputs.generation == value.inputs.generation
     assert saved.inputs.screening_selection == value.inputs.screening_selection
     assert runs.read_bytes() == original
-
-
-@pytest.mark.parametrize(
-    "unrecorded",
-    [{}, {"earnings_forecast_source": None, "dividend_forecast_source": None}],
-)
-def test_forecast_sources_prepare_and_resume_from_fixed_analysis(tmp_path, monkeypatch, unrecorded):
-    from tests.helpers.screening_run import screening_run_payload, seed_saved_run, stock_analysis
-
-    from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-    from baibai_engine.machine_analysis.historical_evaluation.saved_analysis import (
-        machine_valuation_from_analysis,
-    )
-
-    monkeypatch.setattr(socket, "socket", lambda *_a, **_kw: pytest.fail("Research used network"))
-    # Saved JSON is the input; expectations below are independent of the projection helper.
-    earnings = """{
-        "status": "partially_unresolved", "disclosure_number": "income-unknown",
-        "disclosed_at": "2026-09-06", "disclosed_time": null,
-        "document_type": "EarnForecastRevision", "period_start": "2026-04-01",
-        "period_end": "2027-03-31", "basis": "consolidated", "target_basis": "consolidated",
-        "candidate_disclosure_numbers": "income-known,income-unknown",
-        "forecast_eps_source_records": "income-known,income-unknown",
-        "forecast_profit_source_records": null,
-        "forecast_ordinary_profit_source_records": "income-known"
-    }"""
-    dividend = """{
-        "status": "confirmed", "disclosure_number": "dividend",
-        "disclosed_at": "2026-09-07", "disclosed_time": "15:00:00",
-        "document_type": "DividendForecastRevision", "period_start": "2027-04-01",
-        "period_end": "2028-03-31", "basis": "issuer_dividend", "target_basis": "issuer_dividend",
-        "dps_forecast_annual_source_records": "dividend"
-    }"""
-    numbers = {
-        "per_forward_sector_gap": -0.2,
-        "market_price_yen": 1000.0,
-        "er_annual": 0.05,
-        "er_reversion_annual": 0.01,
-        "er_carry_annual": 0.04,
-        "dividend_yield": 0.04,
-        "dps_actual_annual": 40.0,
-        "dps_forecast_annual": 170.0,
-        "dividend_basis": "actual_reported",
-    }
-    row = stock_analysis(
-        "1234",
-        per_forward=10.0,
-        metrics={
-            **numbers,
-            "earnings_forecast_source": earnings,
-            "dividend_forecast_source": dividend,
-        },
-    )
-    runs = tmp_path / "runs"
-    value = selection(
-        now=NOW,
-        tickers=("1234", "5678"),
-        runs=runs,
-        rows=[row, stock_analysis("5678", metrics=unrecorded)],
-    )
-    machine = machine_valuation_from_analysis(row)
-    assert machine is not None
-    original_run = runs.read_bytes()
-    prepared = resume_historical(tmp_path, value)
-    assert runs.read_bytes() == original_run
-    saved = selection_binding(OperationService(tmp_path / "app").get(prepared.operation_id).payload)
-    assert saved is not None
-    fixed_snapshot = saved.model_dump_json()
-    inputs_path = prepared.workspace / "domain-inputs.yaml"
-    first = inputs_path.read_bytes()
-    inputs = yaml.safe_load(first)
-    security = inputs["securities"]["1234"]
-    assert security["forecast_sources"] == {
-        "earnings_forecast_source": {
-            "status": "partially_unresolved",
-            "disclosure_number": "income-unknown",
-            "disclosed_at": "2026-09-06",
-            "disclosed_time": None,
-            "document_type": "EarnForecastRevision",
-            "period_start": "2026-04-01",
-            "period_end": "2027-03-31",
-            "basis": "consolidated",
-            "target_basis": "consolidated",
-            "candidate_disclosure_numbers": "income-known,income-unknown",
-            "forecast_eps_source_records": "income-known,income-unknown",
-            "forecast_profit_source_records": None,
-            "forecast_ordinary_profit_source_records": "income-known",
-        },
-        "dividend_forecast_source": {
-            "status": "confirmed",
-            "disclosure_number": "dividend",
-            "disclosed_at": "2026-09-07",
-            "disclosed_time": "15:00:00",
-            "document_type": "DividendForecastRevision",
-            "period_start": "2027-04-01",
-            "period_end": "2028-03-31",
-            "basis": "issuer_dividend",
-            "target_basis": "issuer_dividend",
-            "dps_forecast_annual_source_records": "dividend",
-        },
-    }
-    assert security["machine_valuation"]["run_revision_id"] == "run-synthetic"
-    estimate = security["machine_valuation"]["estimate"]
-    assert estimate == asdict(machine)
-    estimate_keys = {
-        "er_reversion_annual": "reversion_annual",
-        "er_carry_annual": "carry_annual",
-    }
-    for key, expected in numbers.items():
-        if key != "per_forward_sector_gap":
-            assert estimate[estimate_keys.get(key, key)] == expected
-    assert inputs["securities"]["5678"]["forecast_sources"] == {
-        "earnings_forecast_source": None,
-        "dividend_forecast_source": None,
-    }
-    assert saved.inputs.analysis.analyses["5678"]["metrics"] == unrecorded
-    assert saved.inputs.analysis.analyses["1234"]["metrics"]["earnings_forecast_source"] == earnings
-    assert saved.inputs.analysis.analyses["1234"]["metrics"]["dividend_forecast_source"] == dividend
-
-    def forbidden(*_a, **_kw):
-        pytest.fail("fixed forecast source projection reread a store")
-
-    with monkeypatch.context() as projection_only:
-        projection_only.setattr(sqlite3, "connect", forbidden)
-        assert project_research_inputs(saved) == inputs
-    monkeypatch.setattr(selected_prepare, "read_research_model_inputs_from_connection", forbidden)
-    seed_saved_run(
-        runs,
-        screening_run_payload(
-            as_of="2026-09-08",
-            stock_analyses=[
-                stock_analysis(
-                    "1234",
-                    metrics={"er_annual": 0.99, "earnings_forecast_source": '{"status":"changed"}'},
-                )
-            ],
-        ),
-        run_revision_id="replacement",
-    )
-    for remove_run in (False, True):
-        if remove_run:
-            runs.unlink()
-        inputs_path.unlink()
-        resumed = resume_selected_workspace(
-            operation_id=prepared.operation_id,
-            db_path=tmp_path / "app",
-            workspace=prepared.workspace,
-            now=NOW + timedelta(days=2),
-            force=True,
-        )
-        assert resumed.selection_sha256 == prepared.selection_sha256
-        assert inputs_path.read_bytes() == first
-        reread = selection_binding(
-            OperationService(tmp_path / "app").get(prepared.operation_id).payload
-        )
-        assert reread is not None
-        assert reread.model_dump_json() == fixed_snapshot
-    assert saved.model_dump_json() == fixed_snapshot
 
 
 def test_commit_file_failure_recovers_same_operation_without_reading_source(tmp_path, monkeypatch):
@@ -501,9 +325,8 @@ def test_unfinished_completion_retains_partial_research_and_allows_a_new_prepare
 
 
 @pytest.mark.parametrize("scope", ["discover_new", "specified_stocks"])
-@pytest.mark.parametrize("generated", [False, True], ids=["legacy", "five_models"])
 def test_selected_promote_proposal_and_completion_use_current_scope(
-    tmp_path, scope, generated, monkeypatch, capsys
+    tmp_path, scope, monkeypatch, capsys
 ):
     from tests.helpers.db_seed import seed_ledger
 
@@ -529,37 +352,28 @@ def test_selected_promote_proposal_and_completion_use_current_scope(
             }
         ),
     )
-    if generated:
-        generation = seed_generation(tmp_path / "runs", now=NOW, as_of=NOW.date())
-        prepared = prepare_selected_workspace(
-            draft=GeneratedResearchSelectionDraft(
-                schema_version=2,
-                request=ResearchRequest(
-                    text="合成例：投資提案して",
-                    scope=scope,
-                    requested_tickers=("1234",) if scope == "specified_stocks" else (),
-                ),
-                research_as_of=NOW.date(),
-                input_known_at=NOW,
-                generation_id=generation.generation_id,
-                screening_selection_id="policy-1",
-                selection_summary="合成五モデルから判断経路を検証する",
-                targets=(selected_target(),),
+    runs = tmp_path / "runs"
+    selected = seed_generated_selection(
+        runs=runs,
+        now=NOW,
+        tickers=("1234",),
+        scope=scope,
+        models=(
+            GeneratedModel(
+                model_id="market_context",
+                subject="1234",
+                calculation_revision="synthetic-v1",
+                payload={"price": {"avg_turnover_20d_oku": 1.25}},
             ),
-            db_path=tmp_path / "app",
-            workspace=tmp_path / "workspace",
-            runs_path=tmp_path / "runs",
-            now=NOW,
-        )
-        # The entire judgment path must work after the rebuildable cache disappears.
-        (tmp_path / "runs").unlink()
-    else:
-        value = selection(now=NOW, tickers=("1234",), scope=scope, runs=tmp_path / "runs")
-        prepared = resume_historical(tmp_path, value)
+        ),
+    )
+    prepared = prepare(tmp_path, value=selected)
+    # The entire judgment path must work after the rebuildable cache disappears.
+    runs.unlink()
     saved_selection = selection_binding(
         OperationService(tmp_path / "app").get(prepared.operation_id).payload
     )
-    assert saved_selection.schema_version == (5 if generated else 2)
+    assert saved_selection.schema_version == 5
     fixed_hash = selection_sha256(saved_selection)
     workspace = prepared.workspace
     assert not (workspace / "research-workspace.yaml").exists()
@@ -681,9 +495,8 @@ def test_selected_promote_proposal_and_completion_use_current_scope(
     assert preview["items"][0]["saved_terms"] is None
     assert before == (workspace / "domain-inputs.yaml").read_bytes()
     assert selection_sha256(selection_binding(complete.payload)) == fixed_hash
-    if generated:
-        assert proposal.liquidity_context[0].generation_id == "fixed-synthetic"
-        assert proposal.liquidity_context[0].adv_yen == 125000000
+    assert proposal.liquidity_context[0].generation_id == selected.inputs.generation.generation_id
+    assert proposal.liquidity_context[0].adv_yen == 125000000
 
 
 def test_cli_requires_saved_inputs_for_selection_and_prepare(tmp_path, capsys):
@@ -730,56 +543,20 @@ def test_malformed_yaml_is_a_cli_data_error_without_writes(tmp_path, capsys, com
     assert not db.exists()
 
 
-def test_previous_analysis_day_current_research_and_formal_assessment_are_separate(tmp_path):
-    from tests.helpers.screening_run import (
-        read_seeded_analysis,
-        screening_run_payload,
-        seed_saved_run,
-        stock_analysis,
-    )
-
+def test_latest_retained_generation_and_current_assessment_use_separate_dates(tmp_path):
     from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-    from baibai_engine.investment_judgment.workflow.selection import AnalysisInputSnapshot
 
-    runs = tmp_path / "runs"
-    row = stock_analysis("1234", name="合成会社", metrics={"er_annual": 0.13})
-    payload = screening_run_payload(
-        as_of="2026-09-06", run_at="2026-09-06T18:00:00+09:00", stock_analyses=[row]
-    )
-    payload.pop("er_model_version")
-    revision = "run-revision-" + "a" * 32
-    seed_saved_run(runs, payload, run_revision_id=revision)
-    header, stored_rows = read_seeded_analysis(runs, revision)
-    analysis = AnalysisInputSnapshot(
-        run_revision_id=revision,
-        analysis_as_of=datetime.fromisoformat(header["asof_date"]).date(),
-        run_at=datetime.fromisoformat(header["run_at"]),
-        screening_rules_hash=header.get("screening_rules_hash"),
-        er_model_version=header.get("er_model_version"),
-        analyses={row["ticker"]: row for row in stored_rows},
-    )
-    value = selection(now=NOW, tickers=("1234",))
-    value = value.model_copy(
-        update={"inputs": value.inputs.model_copy(update={"analysis": analysis, "input_gaps": ()})}
-    )
-    prepared = resume_historical(tmp_path, value)
+    previous = NOW - timedelta(days=1)
+    selected = seed_generated_selection(runs=tmp_path / "runs", now=previous, tickers=("1234",))
+    # Use the latest available generation without re-dating its source for today's research.
+    value = selected.model_copy(update={"research_as_of": NOW.date(), "input_known_at": NOW})
+    prepared = prepare(tmp_path, value=value)
     saved = selection_binding(OperationService(tmp_path / "app").get(prepared.operation_id).payload)
-    assert saved.research_as_of.isoformat() == "2026-09-07"
-    assert saved.inputs.analysis.analysis_as_of.isoformat() == "2026-09-06"
-    assert saved.inputs.analysis.er_model_version is None
-    canonical_row = dict(saved.inputs.analysis.analyses["1234"])
-    candidate = canonical_row.pop("candidate")
-    assert candidate["reasons"] == []
-    assert canonical_row == row
+    assert saved.research_as_of == NOW.date()
     projected = project_research_inputs(saved)
-    assert projected["securities"]["1234"]["machine_valuation"]["as_of"] == "2026-09-06"
-    assert projected["analysis_source"] == {
-        "run_revision_id": "run-revision-" + "a" * 32,
-        "analysis_as_of": "2026-09-06",
-        "run_at": "2026-09-06T18:00:00+09:00",
-        "screening_rules_hash": analysis.screening_rules_hash,
-        "er_model_version": None,
-    }
+    assert projected["research_as_of"] == NOW.date().isoformat()
+    assert projected["analysis_source"]["as_of"] == previous.date().isoformat()
+    assert saved.inputs.generation == selected.inputs.generation
     directory = prepared.workspace / "1234"
     directory.mkdir()
     assessment, review = pair_payload(ticker="1234", as_of="2026-09-07")
@@ -853,6 +630,7 @@ def test_saved_capacity_controls_resume_after_current_policy_changes(tmp_path, m
     resumed = prepare(tmp_path, value=value)
     assert resumed.operation_id == prepared.operation_id
     assert resumed.selected_count == 3
+    assert resumed.selection_sha256 == prepared.selection_sha256
 
 
 def test_tampered_projection_and_manifest_are_rejected_and_force_keeps_authored_files(tmp_path):
@@ -926,18 +704,21 @@ def holding_case(tmp_path):
 
 def test_legacy_draft_cli_cannot_start_new_operation(tmp_path, capsys):
     source = tmp_path / "legacy-draft.json"
-    historical = selection(now=NOW, tickers=("1234",))
     source.write_text(
         json.dumps(
             {
                 "schema_version": 1,
-                "request": historical.request.model_dump(mode="json"),
-                "research_as_of": historical.research_as_of.isoformat(),
-                "input_known_at": historical.input_known_at.isoformat(),
+                "request": {
+                    "text": "合成の旧依頼",
+                    "scope": "discover_new",
+                    "requested_tickers": [],
+                },
+                "research_as_of": NOW.date().isoformat(),
+                "input_known_at": NOW.isoformat(),
                 "run_revision_id": None,
-                "selection_summary": historical.selection_summary,
-                "targets": [target.model_dump(mode="json") for target in historical.targets],
-                "input_gaps": [gap.model_dump(mode="json") for gap in historical.inputs.input_gaps],
+                "selection_summary": "合成の旧記録",
+                "targets": [selected_target().model_dump(mode="json")],
+                "input_gaps": [],
             }
         )
     )
@@ -962,30 +743,6 @@ def test_legacy_draft_cli_cannot_start_new_operation(tmp_path, capsys):
     assert not (tmp_path / "app").exists()
     assert not (tmp_path / "workspace").exists()
     assert not (tmp_path / "absent-runs").exists()
-
-
-def test_historical_capacity_and_hash_survive_current_policy_change(tmp_path, monkeypatch):
-    from baibai_engine.investment_judgment.workflow import selection_policy
-    from baibai_engine.investment_judgment.workflow.selection_policy import ResearchCapacity
-
-    saved = selection(now=NOW, tickers=("1000", "1001", "1002"))
-    operation = historical_operation(saved)
-    seed_historical_operation(tmp_path / "app", operation)
-    monkeypatch.setattr(
-        selection_policy, "CURRENT_RESEARCH_CAPACITY", ResearchCapacity(max_deep_research_targets=1)
-    )
-    resumed = resume_selected_workspace(
-        operation_id=operation.operation_id,
-        db_path=tmp_path / "app",
-        workspace=tmp_path / "workspace",
-        now=NOW,
-    )
-    assert resumed.selected_count == 3
-    assert resumed.selection_sha256 == selection_sha256(saved)
-    assert (
-        selection_binding(OperationService(tmp_path / "app").get(operation.operation_id).payload)
-        == saved
-    )
 
 
 def test_prepare_retry_releases_manifest_selection_before_resume(tmp_path, monkeypatch):
