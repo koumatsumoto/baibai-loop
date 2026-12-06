@@ -1,8 +1,8 @@
-"""Economic direction can be saved before an order session, never as order terms."""
+"""Economic direction can be saved without authoring order terms."""
 
 import sqlite3
 from contextlib import closing
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 import yaml
@@ -13,14 +13,24 @@ from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.contracts import proposal_draft_sha256
 from baibai_engine.investment_judgment.trade_proposal.preview import preview_current_terms
+from baibai_engine.portfolio.holdings.market_observations import read_order_session_bounds
 from baibai_web.sources.proposal import read_latest_proposal
 
 
-def _author(tmp_path, *, gap="session", ceiling="1000"):
+def _author(tmp_path, *, gap="session", ceiling="1000", report_session_gap=True, price_only=False):
     case = backend_case(tmp_path)
-    if gap == "rights":
-        document, review = pair_payload(review_number=91)
-        final_day = "2026-10-16"
+    if gap in {"rights", "rights_expired"} or price_only:
+        document, review = pair_payload(
+            review_number=91,
+            price_case="not_supported_at_quote" if price_only else "supported_at_quote",
+        )
+        if price_only:
+            document["price_value_case"]["price_only_condition"] = {
+                "ceiling_yen": "1000",
+                "explanation": "同じ事業・一株の権利を買う場合に限り1000円まで比較できる。",
+            }
+    if gap in {"rights", "rights_expired"}:
+        final_day = "2026-10-14" if gap == "rights_expired" else "2026-10-16"
         document["input_snapshot"]["facts"].append(
             {
                 "fact_id": "eligible-trade-date",
@@ -36,6 +46,7 @@ def _author(tmp_path, *, gap="session", ceiling="1000"):
             "value_fact_id": "eligible-trade-date",
             "last_eligible_trade_date": final_day,
         }
+    if gap in {"rights", "rights_expired"} or price_only:
         update_review_hash(document, review)
         case.pair = AssessmentStoreService(
             case.app, clock=lambda: PREPARED
@@ -48,12 +59,12 @@ def _author(tmp_path, *, gap="session", ceiling="1000"):
     concrete = reviewed_proposal(case)
     raw = concrete.payload()
     with closing(sqlite3.connect(case.market)) as db, db:
-        if gap != "none":
+        if gap in {"session", "quote", "rights", "classification"}:
             db.execute("DELETE FROM jquants_market_calendar WHERE day > '2026-10-14'")
-        if gap == "quote":
+        if gap in {"quote", "quote_only"}:
             db.execute("DELETE FROM jquants_daily_bars WHERE ticker='1234'")
             raw["inputs"]["quotes"] = []
-    if gap == "classification":
+    if gap in {"classification", "classification_only"}:
         case.listing_path.unlink()
         raw["inputs"]["security_classification"] = []
     raw["items"][0].update(
@@ -61,7 +72,9 @@ def _author(tmp_path, *, gap="session", ceiling="1000"):
         proposed_limit_yen=ceiling,
         terms_unavailable_reasons=[
             {"code": "order_session_unknown", "message": "次の立会はまだ確認できない。"}
-        ],
+        ]
+        if report_session_gap
+        else [],
         economic_decision="price_conditional_allocation",
         rationale="成長仮定の確信度は低いが、1株価値に見合う条件でだけ買いを検討する。注文はしない。",
     )
@@ -88,18 +101,35 @@ def _ledger_bytes(db):
         return connection.execute("SELECT * FROM ledger_event ORDER BY rowid").fetchall()
 
 
-def test_reviewed_economic_advice_can_publish_without_generating_an_order(tmp_path, capsys):
-    case, draft, path = _author(tmp_path)
+@pytest.mark.parametrize("session_confirmed", [True, False])
+def test_reviewed_economic_advice_can_publish_without_generating_an_order(
+    tmp_path, capsys, session_confirmed
+):
+    case, draft, path = _author(
+        tmp_path,
+        gap="none" if session_confirmed else "session",
+        report_session_gap=not session_confirmed,
+        price_only=session_confirmed,
+    )
+    bounds = read_order_session_bounds(sqlite_path=case.market, now=PUBLISHED)
+    assert bounds.confirmed_session == (date(2026, 10, 15) if session_confirmed else None)
     stored_ledger = _ledger_bytes(case.app)
     assert main(_args("trade-proposal-check", path, case), now=PUBLISHED) == 0
     checked = yaml.safe_load(capsys.readouterr().out)
     assert checked["review_binding"] == "match"
-    assert checked["calculations"]["1234"]["quantity"] == 0
-    assert checked["calculations"]["1234"]["maximum_quantity"] is None
+    calculation = checked["calculations"]["1234"]
+    assert calculation["quantity"] == 0
+    assert calculation["maximum_quantity"] is None
+    assert calculation["capital_comparison"] is None
+    assert calculation["maximum_price_yen"] is not None
+    if session_confirmed:
+        assert not calculation["hard_blockers"]
+        assert calculation["current_price_above_maximum"] is True
     assert main(_args("trade-proposal-publish", path, case), now=PUBLISHED) == 0
     saved = yaml.safe_load(capsys.readouterr().out)
     assert saved["items"][0]["action"] == "buy"
     assert saved["items"][0]["terms"] is None
+    assert saved["items"][0]["timing"] == "wait_limit"
     assert saved["review"]["draft_sha256"] == proposal_draft_sha256(draft)
     with closing(sqlite3.connect(case.app)) as db:
         assert not db.execute(
@@ -108,7 +138,7 @@ def test_reviewed_economic_advice_can_publish_without_generating_an_order(tmp_pa
     operation = case.operations.complete(
         case.operation.operation_id,
         proposal_id=draft.proposal_id,
-        result="経済比較は完了。次立会未確認で注文なし。",
+        result="経済比較は完了。注文条件の作成なし。",
         next="注文条件が必要なら現状を再確認し、別の提案と独立査読を用意する。",
         completed_at=PUBLISHED + timedelta(seconds=1),
     )
@@ -116,13 +146,15 @@ def test_reviewed_economic_advice_can_publish_without_generating_an_order(tmp_pa
     view = read_latest_proposal(case.app, generated_at=PUBLISHED)
     assert view.status == "ready"
     [item] = view.proposal.items
-    assert [reason.code for reason in item.terms_unavailable_reasons] == ["order_session_unknown"]
+    expected_reasons = [] if session_confirmed else ["order_session_unknown"]
+    assert [reason.code for reason in item.terms_unavailable_reasons] == expected_reasons
     assert item.saved_buy_comparison is None
     assert item.economic_decision == "price_conditional_allocation"
     assert item.terms is None
     # A subsequently available session does not turn the saved advice into permission.
-    with closing(sqlite3.connect(case.market)) as db, db:
-        db.execute("INSERT INTO jquants_market_calendar VALUES ('2026-10-15',1)")
+    if not session_confirmed:
+        with closing(sqlite3.connect(case.market)) as db, db:
+            db.execute("INSERT INTO jquants_market_calendar VALUES ('2026-10-15',1)")
     preview = preview_current_terms(
         db_path=case.app,
         listing_reader=case.listing_reader,
@@ -133,23 +165,36 @@ def test_reviewed_economic_advice_can_publish_without_generating_an_order(tmp_pa
     [row] = preview.items
     assert preview.status == "blocked"
     assert row["saved_terms"] is None
-    assert row["saved_ceiling_calculation"]["quantity"] == 0
+    for preview_calculation in ("saved_ceiling_calculation", "current_quote_calculation"):
+        assert row[preview_calculation]["quantity"] == 0
+        assert row[preview_calculation]["maximum_quantity"] is None
+        assert row[preview_calculation]["capital_comparison"] is None
+    assert row["saved_limit_revalidation"] is None
     assert {b["code"] for b in row["blockers"]} == {"order_terms_unconfirmed"}
     assert _ledger_bytes(case.app) == stored_ledger
 
 
 @pytest.mark.parametrize(
-    ("gap", "ceiling", "code"),
+    ("gap", "ceiling", "report_session_gap", "code"),
     [
-        ("session", "1099", "limit_above_pmax"),
-        ("quote", "1000", "quote_missing_or_stale"),
-        ("rights", "1000", "right_acquisition_unconfirmed"),
-        ("classification", "1000", "terms_unavailable_reasons_differ"),
-        ("none", "1000", "terms_unavailable_reasons_differ"),
+        ("session", "1099", True, "limit_above_pmax"),
+        ("quote", "1000", True, "quote_missing_or_stale"),
+        ("rights", "1000", True, "right_acquisition_unconfirmed"),
+        ("classification", "1000", True, "terms_unavailable_reasons_differ"),
+        ("none", "1000", True, "terms_unavailable_reasons_differ"),
+        ("none", "1099", False, "limit_above_pmax"),
+        ("quote_only", "1000", False, "quote_missing_or_stale"),
+        ("rights_expired", "1000", False, "right_acquisition_expired"),
+        ("classification_only", "1000", False, "terms_unavailable_reasons_differ"),
+        ("session", "1000", False, "terms_unavailable_reasons_differ"),
     ],
 )
-def test_advice_cannot_skip_other_price_or_order_evidence(tmp_path, capsys, gap, ceiling, code):
-    case, _, path = _author(tmp_path, gap=gap, ceiling=ceiling)
+def test_advice_cannot_skip_other_price_or_order_evidence(
+    tmp_path, capsys, gap, ceiling, report_session_gap, code
+):
+    case, _, path = _author(
+        tmp_path, gap=gap, ceiling=ceiling, report_session_gap=report_session_gap
+    )
     before = case.app.read_bytes()
     assert main(_args("trade-proposal-check", path, case), now=PUBLISHED) == 3
     check = yaml.safe_load(capsys.readouterr().out)

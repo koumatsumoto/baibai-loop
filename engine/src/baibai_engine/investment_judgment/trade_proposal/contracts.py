@@ -300,7 +300,8 @@ class BuyItem(_ProposalItem):
 
     @model_validator(mode="after")
     def _terms(self) -> Self:
-        _validate_terms_availability(self.terms, self.terms_unavailable_reasons)
+        if self.economic_decision is None:
+            _validate_terms_availability(self.terms, self.terms_unavailable_reasons)
         if self.terms is not None and self.terms.side != "buy":
             raise ValueError("buy item requires buy terms")
         if self.terms is None and self.proposed_limit_yen is None:
@@ -312,9 +313,9 @@ class BuyItem(_ProposalItem):
             raise ValueError("proposed limit ceiling must match any confirmed buy terms")
         reasons = tuple(reason.code for reason in self.terms_unavailable_reasons)
         if self.economic_decision is not None:
-            if self.terms is not None or reasons != ("order_session_unknown",):
+            if self.terms is not None or reasons not in ((), ("order_session_unknown",)):
                 raise ValueError(
-                    "price-conditional allocation requires only an unconfirmed session"
+                    "price-conditional allocation cannot carry terms or additional gaps"
                 )
         elif any(
             code not in {"price_grid_rule_unavailable", "security_classification_unavailable"}

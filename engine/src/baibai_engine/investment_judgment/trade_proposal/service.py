@@ -134,7 +134,9 @@ def _validate_action(
             _limit_for_partial_buy(item), None if item.terms is None else item.terms.quantity
         )
         blockers.extend(result.hard_blockers)
-        calculation = buy_evaluation_payload(result, order_blockers=unavailable)
+        calculation = buy_evaluation_payload(
+            result, order_blockers=unavailable, show_order_amounts=item.terms is not None
+        )
         if item.terms is not None and (
             (
                 result.maximum_price_yen is not None
