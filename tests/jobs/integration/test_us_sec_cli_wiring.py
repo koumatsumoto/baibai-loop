@@ -114,6 +114,32 @@ def test_sec_cli_gives_current_identity_and_prior_sip_filings_separate_budgets(r
     assert all(x not in json.dumps(report) for x in (_CONTACT, "fixture-private"))
 
 
+def test_sec_cli_counts_companyfacts_gaps_without_identifiers(run, configured, monkeypatch):
+    _, original_source = configured
+
+    class Source(original_source):
+        def advance_periodic_filings(self, *args, **kwargs):
+            advanced = super().advance_periodic_filings(*args, **kwargs)
+            missing_row = ("fixture-private-issuer", "fixture-private-unindexed")
+            unverified = ("fixture-private-issuer", "fixture-private-unverified")
+            advanced.outcomes.update(
+                {missing_row: "companyfacts_unavailable", unverified: "companyfacts_unavailable"}
+            )
+            advanced.companyfacts_no_matching_row = frozenset({missing_row})
+            return advanced
+
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", Source)
+    code, report, _, _ = run(quoted=("AAPL",))
+    assert code == 0
+    assert report["sec_filings"] == {
+        "status": "checked",
+        "attempted": 3,
+        "ready": 1,
+        "companyfacts": {"no_matching_row": 1, "not_verified": 1},
+    }
+    assert "fixture-private" not in json.dumps(report)
+
+
 def test_sec_cli_shares_the_remaining_three_minutes_between_filings_and_next_identity(
     run, configured
 ):
