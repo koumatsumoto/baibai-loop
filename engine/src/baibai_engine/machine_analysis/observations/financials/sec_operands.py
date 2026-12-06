@@ -173,7 +173,9 @@ def _has_reported_gross_profit_basis(
         if len(cost_pairs) != 1:
             return False
         with localcontext(_TTM_CONTEXT) as context:
-            for sale, period, cost_amount in zip((current, prior), periods, cost_pairs.pop(), strict=True):
+            for sale, period, cost_amount in zip(
+                (current, prior), periods, cost_pairs.pop(), strict=True
+            ):
                 gross = _read_amount(source, period, "us-gaap:GrossProfit")
                 operating = _read_amount(source, period, "us-gaap:OperatingIncomeLoss")
                 if (
