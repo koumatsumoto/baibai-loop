@@ -363,12 +363,23 @@ def read_retained_sec_filing(
     if cutoff.utcoffset() is None:
         raise ValueError("SEC filing cutoff requires an offset")
     saved = read_sec_intake_current(store)
-    issuer = saved.checkpoint.issuers.get(query.issuer_cik) if saved is not None else None
-    if issuer is None or issuer.submissions is None or issuer.submissions.received_at > cutoff:
+    issuer = None if saved is None else saved.checkpoint.issuers.get(query.issuer_cik)
+    if saved is None or issuer is None:
         raise ValueError("SEC Submissions not available at cutoff")
-    sub = read_saved_sec_json(
-        store, issuer.submissions, SecEdgarQuery("submissions", query.issuer_cik)
-    )
+    submissions = issuer.submissions
+    if submissions is None or submissions.received_at > cutoff:
+        # A later daily refresh does not invalidate originals already known at the
+        # Research cutoff. Never override a contradictory in-cutoff issuer receipt.
+        eligible = (
+            ref
+            for proof in saved.checkpoint.identity_receipts()
+            if (ref := proof.submissions.get(query.issuer_cik)) is not None
+            and ref.received_at <= cutoff
+        )
+        submissions = max(eligible, key=lambda ref: ref.received_at, default=None)
+    if submissions is None:
+        raise ValueError("SEC Submissions not available at cutoff")
+    sub = read_saved_sec_json(store, submissions, SecEdgarQuery("submissions", query.issuer_cik))
     filing = read_sec_periodic_submission_metadata(sub, accession, cutoff=cutoff)
     if filing is None or filing.report_end != period_end:
         raise ValueError("SEC filing or period differs from its Submissions original")
@@ -450,6 +461,10 @@ type USSecOriginalStatus = Literal[
     "preceding_10k_unavailable",
 ]
 
+type USSecIndexDiscoveryStatus = Literal[
+    "directory_not_verified", "index_not_verified", "provider_paused", "request_window_closed"
+]
+
 
 @dataclass(frozen=True, slots=True)
 class USSecFilingsAdvance:
@@ -458,6 +473,7 @@ class USSecFilingsAdvance:
     outcomes: dict[SecPeriodicAccession, USSecOriginalStatus]
     # Current attempt only: a validated issuer envelope lacked a matching accession/form/end.
     companyfacts_no_matching_row: frozenset[SecPeriodicAccession] = frozenset()
+    discovery_status: USSecIndexDiscoveryStatus | None = None
 
 
 def _annual_bridge(
@@ -898,6 +914,9 @@ class USSecDailySource:
             filings=origins,
         ), outcomes
 
+    def _discovery_failure(self, reason: USSecIndexDiscoveryStatus) -> USSecIndexDiscoveryStatus:
+        return "provider_paused" if self._access.paused else reason
+
     def _discover_index_days(
         self,
         transport: _WindowTransport,
@@ -905,13 +924,14 @@ class USSecDailySource:
         started: datetime,
         deadline: datetime,
         scanned_through: date | None,
-    ) -> Iterator[date]:
+    ) -> Iterator[date | USSecIndexDiscoveryStatus]:
         ny_day = started.astimezone(_NY).date()
         directories: dict[SecIndexQuarter, SecDailyDirectory] = {}
         emitted = 0
         for quarter in sec_index_quarters(cutoff=started, scanned_through=scanned_through):
             if self._clock().astimezone(_NY).date() != ny_day:
-                return  # This run's calendar window must not silently move at midnight.
+                yield "request_window_closed"  # Do not move the calendar window at midnight.
+                return
             try:
                 receipt = capture_sec_daily_directory(
                     quarter,
@@ -921,16 +941,18 @@ class USSecDailySource:
                     clock=self._clock,
                 )
             except AcquisitionDeadlineExceeded:
+                yield self._discovery_failure("request_window_closed")
                 return
             observed_at = self._clock()
-            if (
-                isinstance(receipt, str)
-                or observed_at >= deadline
-                or observed_at.astimezone(_NY).date() != ny_day
-            ):
+            if observed_at >= deadline or observed_at.astimezone(_NY).date() != ny_day:
+                yield "request_window_closed"
+                return
+            if isinstance(receipt, str):
+                yield self._discovery_failure("directory_not_verified")
                 return
             observed = read_sec_daily_directory(receipt, cutoff=observed_at)
             if isinstance(observed, str):
+                yield self._discovery_failure("directory_not_verified")
                 return  # A missing quarter is not empty and cannot be skipped.
             directories[quarter] = observed
             days = select_sec_index_days(
@@ -1093,6 +1115,7 @@ class USSecDailySource:
         last_ref = checkpoint.last_daily_index
         days: dict[date, tuple[SecPeriodicAccession, ...] | None] = {}
         transport = None
+        discovery_status: USSecIndexDiscoveryStatus | None = None
         if scope is not None:
             transport = _WindowTransport(
                 self._transport,
@@ -1102,7 +1125,7 @@ class USSecDailySource:
                 monotonic_clock=self._monotonic,
                 access=self._access,
             )
-            index_days = (
+            index_days: Iterable[date | USSecIndexDiscoveryStatus] = (
                 self._discover_index_days(
                     transport,
                     started=started,
@@ -1113,6 +1136,9 @@ class USSecDailySource:
                 else iter(sorted(set(expected_index_days)))
             )
             for day in index_days:
+                if isinstance(day, str):
+                    discovery_status = day
+                    break
                 if checkpoint.scanned_through is not None and day <= checkpoint.scanned_through:
                     continue
                 try:
@@ -1124,11 +1150,17 @@ class USSecDailySource:
                         clock=self._clock,
                     )
                 except AcquisitionDeadlineExceeded:
+                    discovery_status = self._discovery_failure("request_window_closed")
                     break
-                if isinstance(receipt, str) or receipt.received_at >= deadline:
+                if isinstance(receipt, str):
+                    discovery_status = self._discovery_failure("index_not_verified")
+                    break
+                if receipt.received_at >= deadline:
+                    discovery_status = "request_window_closed"
                     break
                 approved = read_sec_daily_index(receipt, cutoff=self._clock())
                 if isinstance(approved, str):
+                    discovery_status = self._discovery_failure("index_not_verified")
                     break
                 last_ref = _save_sec_daily_index(store, receipt)
                 days[day] = approved.keys
@@ -1192,4 +1224,6 @@ class USSecDailySource:
             if advanced == checkpoint
             else write_sec_intake_current(store, advanced, previous=previous)
         )
-        return USSecFilingsAdvance(saved, plan, outcomes, frozenset(companyfacts_no_matching_row))
+        return USSecFilingsAdvance(
+            saved, plan, outcomes, frozenset(companyfacts_no_matching_row), discovery_status
+        )
