@@ -23,6 +23,7 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     read_sec_intake_current,
     write_sec_intake_current,
 )
+from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
 from baibai_jobs.integration.us_sec_source import _save_sec_json
 
@@ -99,6 +100,7 @@ def test_reads_the_complete_primary_filing_while_companyfacts_is_still_pending(
         "body_sha256": sha256(original).hexdigest(),
         "original_html": original.decode(),
     }
+    assert out.read_bytes() == (canonical_json(saved) + "\n").encode()
     assert "Reported operating income: 0 USD" in saved["original_html"]
     out.write_text("prior private work")
     assert cli.main(_args(out, target), now=target.price_close_at) == 2
@@ -126,6 +128,56 @@ def test_storage_setup_failure_does_not_attempt_a_filing_lookup(
     assert not captured.out
     assert captured.err == "FAIL retained SEC storage setup\n"
     assert not out.exists()
+
+
+@pytest.mark.parametrize("binding", ["pending_only", "index_without_cover"])
+def test_retained_original_bytes_require_the_matching_checkpoint_binding(
+    binding, monkeypatch, target, tmp_path, capsys
+):
+    store, wire, issuer, original = _pending(monkeypatch, target, 503)
+    ref = issuer.filings[sec._ACC_A]
+    boundary = target.price_close_at
+    positive = tmp_path / "verified.json"
+    assert cli.main(_args(positive, target), now=boundary) == 0
+    verified_bytes = positive.read_bytes()
+    assert json.loads(verified_bytes)["body_sha256"] == ref.cover.body_sha256
+    assert tuple(capsys.readouterr()) == ("", "")
+
+    # The immutable successful body is still there but is no longer a fixed
+    # provenance witness for this filing in the authoritative intake snapshot.
+    saved = read_sec_intake_current(store)
+    checkpoint = saved.checkpoint
+    assert (sec._CIK, sec._ACC_A) in checkpoint.pending
+    filings = issuer.filings.copy()
+    if binding == "pending_only":
+        del filings[sec._ACC_A]
+    else:
+        filings[sec._ACC_A] = ref.model_copy(update={"cover": None})
+    updated = checkpoint.model_copy(
+        update={
+            "issuers": {
+                **checkpoint.issuers,
+                sec._CIK: issuer.model_copy(update={"filings": filings}),
+            }
+        }
+    )
+    write_sec_intake_current(store, updated, previous=saved)
+    cover_key = SEC_ORIGINAL_OBJECT_PREFIX + ref.cover.body_sha256
+    assert store.values[cover_key].body == original
+    reads = len(store.get_keys)
+    requests, writes = wire.starts[:], store.put_keys[:]
+    unverified = tmp_path / "unverified.json"
+    assert cli.main(_args(unverified, target), now=boundary) == 2
+    assert tuple(capsys.readouterr()) == ("", "FAIL retained SEC filing\n")
+    assert store.get_keys[reads:] == [
+        SEC_INTAKE_CURRENT_KEY,
+        SEC_ORIGINAL_OBJECT_PREFIX + issuer.submissions.body_sha256,
+    ]
+    assert not unverified.exists()
+    assert positive.read_bytes() == verified_bytes
+    assert wire.starts == requests
+    assert store.put_keys == writes
+    assert not store.delete_keys
 
 
 @pytest.mark.parametrize(
