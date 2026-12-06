@@ -13,10 +13,9 @@ from hashlib import sha256
 from pathlib import Path
 from types import EllipsisType
 
-from pydantic import JsonValue, TypeAdapter
-
 from baibai_engine.investment_judgment.stock_assessment.document import AssessmentRef
 from baibai_engine.investment_judgment.stock_assessment.store import (
+    ResearchValidationError,
     ReviewedAssessment,
     latest_assessment_id,
     require_assessment_ref,
@@ -25,6 +24,7 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
     GeneratedLiquidityContext,
     LiquidityContext,
     PositionInput,
+    ProposalConflictError,
     ProposalError,
     ProposalId,
     ProposalInputs,
@@ -38,11 +38,6 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
 )
 from baibai_engine.investment_judgment.trade_proposal.discovery_context import (
     saved_discovery_context,
-)
-from baibai_engine.investment_judgment.trade_proposal.query import (
-    load_investment_proposal,
-    previous_buy_proposals,
-    proposal_records,
 )
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.operation.models import OperationSession
@@ -98,6 +93,13 @@ from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.read import (
     connect_read_only as connect_market_read_only,
 )
+from pydantic import JsonValue, TypeAdapter, ValidationError
+
+from baibai_engine.investment_judgment.trade_proposal.query import (
+    load_investment_proposal,
+    previous_buy_proposals,
+    proposal_records,
+)
 
 DEFAULT_BUDGET_MIN_YEN = 200_000
 DEFAULT_BUDGET_MAX_YEN = 300_000
@@ -138,7 +140,22 @@ def _original_assessment(
         if row is not None and row[0] != ticker:
             raise ProposalError("recorded initial buy binding ticker differs from holding")
         if row is not None and row[1] == "proposal" and row[2] is not None:
-            proposal = load_investment_proposal(connection, str(row[2]))
+            try:
+                proposal = load_investment_proposal(connection, str(row[2]))
+            except (
+                FileNotFoundError,
+                ProposalConflictError,
+                ResearchValidationError,
+                ValidationError,
+            ):
+                return (
+                    None,
+                    (
+                        f"判断参照 {reference} の保存された元提案を読み取れません。"
+                        "現在評価では補完しない。"
+                    ),
+                    None,
+                )
             item = next(
                 (item for item in proposal.items if item.ticker == ticker and item.action == "buy"),
                 None,

@@ -10,13 +10,6 @@ from pathlib import Path
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     ProposalConflictError,
 )
-from baibai_engine.investment_judgment.trade_proposal.query import (
-    ProposalRecordReader,
-    _require_ref,
-    load_investment_proposal,
-    load_latest_investment_proposal,
-    proposal_records,
-)
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     HumanProposalReport,
     HumanProposalReportDraft,
@@ -29,6 +22,14 @@ from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.application.write import connect_existing
+
+from baibai_engine.investment_judgment.trade_proposal.query import (
+    ProposalRecordReader,
+    _require_ref,
+    load_investment_proposal,
+    load_latest_investment_proposal,
+    proposal_records,
+)
 
 
 class ProposalRecordService:
@@ -50,8 +51,11 @@ class ProposalRecordService:
                     (draft.correction_id,),
                 ).fetchone()
                 if existing is not None:
-                    saved = ProposalRecordReader(connection).by_erroneous_id[existing[0]]
-                    if saved.model_dump(exclude={"recorded_at"}) != draft.model_dump():
+                    saved = ProposalRecordReader(connection).erroneous_correction(existing[0])
+                    if (
+                        saved is None
+                        or saved.model_dump(exclude={"recorded_at"}) != draft.model_dump()
+                    ):
                         raise ProposalConflictError("immutable proposal correction differs")
                     connection.rollback()
                     return saved
@@ -75,7 +79,15 @@ class ProposalRecordService:
                         canonical_json(record.model_dump(mode="json")),
                     ),
                 )
-                ProposalRecordReader(connection)
+                if (
+                    ProposalRecordReader(connection).erroneous_correction(
+                        record.erroneous_ref.proposal_id
+                    )
+                    != record
+                ):
+                    raise ProposalConflictError(
+                        "stored proposal correction differs from new record"
+                    )
                 connection.commit()
                 return record
             except BaseException:

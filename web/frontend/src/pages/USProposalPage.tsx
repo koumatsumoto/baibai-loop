@@ -323,9 +323,13 @@ export function USProposalHistory({ state, search }: {
       const ids = state.data?.history?.unavailable_proposal_ids
       if ((Array.isArray(ids) && ids.includes(proposalId))
         || (disputed && proposalId === state.data?.proposal?.proposal_id)) return <UnavailableSelection />
-    } else if (state.data?.status === 'ready' && !disputed) {
-      // A failed list is independent unless the list itself disputes the current ID.
-      return <USProposal state={state} historyUnavailable />
+    }
+    const current = state.data?.status === 'ready' && !disputed ? state.data.proposal : null
+    // A failed list does not invalidate the separately published current decision.
+    // On a detail link, only the same saved ID and ticker may use that decision.
+    if (current && (proposalId === null
+      || (proposalId === current.proposal_id && (ticker === null || ticker === current.ticker)))) {
+      return <USProposal state={state} above={above} historyUnavailable />
     }
     return <USProposal state={{ kind: 'unavailable' }} above={above} />
   }

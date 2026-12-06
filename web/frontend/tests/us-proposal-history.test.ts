@@ -303,7 +303,7 @@ it.each<[string, Partial<LatestUSProposalView>]>([
   }
 })
 
-it('retains a separately readable latest only on the unselected landing page when history cannot be read', () => {
+it('retains a separately readable latest on its exact link when history cannot be read', () => {
   for (const data of [
     { ...snapshot, history: { ...fixture.history, status: 'unavailable', has_more: null } } as LatestUSProposalView,
     { ...snapshot, history: { ...fixture.history, status: 'unavailable', has_more: null, unavailable_proposal_ids: [previous.proposal_id] } } as LatestUSProposalView,
@@ -315,7 +315,18 @@ it('retains a separately readable latest only on the unselected landing page whe
     expect(landing).toContain(current.reason)
     expect(landing).toContain(current.draft_sha256)
     expect(landing).not.toMatch(/件のレポート|保存済みの米国株の判断はありません/)
-    for (const query of [previousQuery, 'proposal=' + current.proposal_id]) {
+    for (const query of [
+      'proposal=' + current.proposal_id,
+      new URLSearchParams({ proposal: current.proposal_id, ticker: current.ticker }).toString(),
+    ]) {
+      const exact = combined(data, query)
+      expect(exact).toContain(current.reason)
+      expect(exact).toContain(current.draft_sha256)
+      expect(exact).toContain('履歴を読み取れません。以下は最新の保存判断です。')
+      expect(exact).toContain('米国株のレポート一覧')
+      expect(exact).not.toContain(previous.reason)
+    }
+    for (const query of [previousQuery, 'proposal=' + current.proposal_id + '&ticker=WRONG']) {
       const selected = combined(data, query)
       const explicitlyUnreadable = query === previousQuery
         && data.history?.unavailable_proposal_ids.includes(previous.proposal_id)

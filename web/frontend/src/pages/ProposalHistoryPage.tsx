@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowUpRight, Clock3 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 
 import { ApiError, fetchJson } from '../api/client'
-import type { ProposalHistoryView, SavedProposalView } from '../api/types'
+import type { LatestProposalView, ProposalHistoryView, SavedProposalView } from '../api/types'
 import { LoadingPage } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
@@ -134,9 +134,17 @@ export function ProposalHistory({ data, proposalId = null, ticker = null }: {
 export function ProposalPage() {
   const [data, setData] = useState<unknown>(undefined)
   const [error, setError] = useState<Error | null>(null)
+  const [latest, setLatest] = useState<{
+    proposalId: string; ticker: string; view: LatestProposalView | null
+  } | null>(null)
   const [params] = useSearchParams()
   const proposalId = params.get('proposal')
   const ticker = params.get('ticker')
+  const checkLatest = Boolean(proposalId && ticker
+    && params.getAll('proposal').length === 1 && params.getAll('ticker').length === 1
+    && ((error instanceof ApiError && error.status === 404)
+      || (isHistoryEnvelope(data) && data.status === 'unavailable'
+        && !data.unavailable_proposal_ids.includes(proposalId))))
   useEffect(() => {
     const controller = new AbortController()
     fetchJson<unknown>('/api/proposal/history', { signal: controller.signal })
@@ -150,6 +158,37 @@ export function ProposalPage() {
   }, [])
   // A report chosen near the bottom of a long list must open at its summary.
   useEffect(() => { window.scrollTo(0, 0) }, [proposalId, ticker])
+  useEffect(() => {
+    if (!checkLatest || proposalId === null || ticker === null) return
+    const controller = new AbortController()
+    const settle = (view: LatestProposalView | null) => {
+      if (!controller.signal.aborted) setLatest({ proposalId, ticker, view })
+    }
+    fetchJson<LatestProposalView>('/api/proposal/latest', { signal: controller.signal })
+      .then(settle, () => settle(null))
+    return () => controller.abort()
+  }, [checkLatest, proposalId, ticker])
+
+  if (checkLatest) {
+    if (!latest || latest.proposalId !== proposalId || latest.ticker !== ticker) {
+      return <LoadingPage label="日本株の保存レポートを確認しています" />
+    }
+    const { view } = latest
+    const proposal = view?.status === 'ready' && view.error === null ? view.proposal : null
+    // Never substitute another publication, or override a dispute about this ID.
+    if (view && hasDisplayFields(proposal) && proposal.proposal_id === proposalId
+      && hasProposalRecordCollections(proposal) && typeof view.generated_at === 'string'
+      && Number.isFinite(Date.parse(view.generated_at))) {
+      const item = proposal.items.find(item => item.ticker === ticker)
+      if (item) return <ProposalReport
+        key={`${proposalId}:${ticker}`}
+        proposal={proposal}
+        item={item}
+        generatedAt={view.generated_at}
+        above={<><BackToReports /><p role="status">履歴を読み取れません。指定された最新の保存レポートを表示しています。</p></>}
+      />
+    }
+  }
   if (error instanceof ApiError && error.status === 404) {
     return <PageShell title="日本株の売買提案" width="reading">
       <SectionCard padded title="日本株の提案履歴は配信準備中です">

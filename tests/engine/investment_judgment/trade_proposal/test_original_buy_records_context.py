@@ -6,29 +6,31 @@ from datetime import UTC, timedelta
 from types import SimpleNamespace
 
 import pytest
-from tests.helpers.generated_selection import seed_generated_selection
-from tests.helpers.proposal import (
-    PROPOSAL_ID,
-    PUBLISHED,
-    backend_case,
-    read_saved_proposal,
-    reviewed_proposal,
-)
-from tests.helpers.proposal_records import not_purchased_report
-
-from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
 from baibai_engine.investment_judgment.trade_proposal.contracts import proposal_draft_sha256
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     HumanProposalReportDraft,
     ProposalCorrectionDraft,
     ProposalReference,
 )
-from baibai_engine.investment_judgment.trade_proposal.records import ProposalRecordService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.portfolio.ledger.events import ExecutionEvent, ReservationEvent
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
+from tests.helpers.generated_selection import seed_generated_selection
+from tests.helpers.proposal import (
+    PROPOSAL_ID,
+    PUBLISHED,
+    authored_defer_fixture,
+    backend_case,
+    bind_review,
+    read_saved_proposal,
+    reviewed_proposal,
+)
+from tests.helpers.proposal_records import not_purchased_report
+
+from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
+from baibai_engine.investment_judgment.trade_proposal.records import ProposalRecordService
 
 START = PUBLISHED + timedelta(minutes=20)
 RECEIPT = PUBLISHED + timedelta(hours=1)
@@ -303,3 +305,46 @@ def test_unreadable_optional_records_are_not_no_correction_or_new_action_gate(
     assert "synthetic record conflict" in row["unavailable_reason"]
     assert context.inputs == before.inputs
     assert context.calculations == before.calculations
+
+
+@pytest.mark.parametrize("scope", ["specified_stocks", "review_positions"])
+def test_no_legacy_buy_report_is_needed_for_current_proposal(tmp_path, scope):
+    f = _setup(tmp_path, scope=scope)
+    prior = _context(f)
+    ledger = f.store.load_with_head()
+    with closing(sqlite3.connect(f.case.app)) as connection, connection:
+        connection.execute("DROP TRIGGER investment_proposal_immutable")
+        connection.execute(
+            "UPDATE investment_proposal SET payload=json_set(payload,'$.schema_version',2)"
+            " WHERE proposal_id=?",
+            (f.b.proposal_id,),
+        )
+    before = f.case.app.read_bytes()
+    args = {
+        "proposal_id": "investment-proposal-00000000-0000-4000-8000-000000000006",
+        "operation_id": f.operation.operation_id,
+        "db_path": f.case.app,
+        "listing_reader": f.case.listing_reader,
+        "sqlite_path": f.case.market,
+        "now": NOW,
+    }
+    context = input_reader.build_proposal_context(**args)
+    [position] = context.inputs.positions
+    assert position.quantity == prior.inputs.positions[0].quantity == 100
+    assert position.cost_yen == prior.inputs.positions[0].cost_yen
+    assert position.original_assessment_ref is None
+    assert "保存された元提案を読み取れません" in position.original_reason_unavailable_reason
+    assert context.reported_buy_proposal_records["holdings"] == []
+    assert context.inputs.quotes == prior.inputs.quotes
+    assert f.case.app.read_bytes() == before
+    raw = authored_defer_fixture(**args)
+    review = bind_review(raw, {f.case.pair.assessment_id: f.case.pair.document}, reviewed_at=NOW)
+    published = TradeProposalService(
+        f.case.app,
+        listing_reader=f.case.listing_reader,
+        sqlite_path=f.case.market,
+        clock=lambda: NOW,
+    ).publish(review)
+    assert published.items[0].ticker == context.research_scope.targets[0].ticker
+    assert f.store.load_with_head() == ledger
+    assert read_saved_proposal(proposal_id=published.proposal_id, db_path=f.case.app) == published

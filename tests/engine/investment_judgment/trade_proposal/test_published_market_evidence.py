@@ -1,4 +1,4 @@
-"""ID移行の原公開canonicalから市場断片だけを読み、運用値へ付け替えない。"""
+"""旧選定の原文と署名済み本文を残し、現行提案の装飾には使わない。"""
 
 import json
 from contextlib import closing
@@ -6,6 +6,11 @@ from copy import deepcopy
 from datetime import timedelta
 
 import pytest
+from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
+from baibai_engine.investment_judgment.market_assessment.query import assessment_by_id
+from baibai_engine.investment_judgment.workflow.selection_evidence import read_selection_evidence
+from baibai_engine.storage.sqlite.application.read import connect_read_only
+from baibai_web.sources.proposal import read_proposal_views
 from tests.engine.investment_judgment.judgment_retrospective.test_retrospective_market_context import (
     _scaffold,
 )
@@ -16,12 +21,7 @@ from tests.engine.investment_judgment.workflow import test_selection_evidence as
 from tests.helpers.assessment_history import publish_at_declared_time
 from tests.helpers.proposal import PUBLISHED, read_saved_proposal
 
-from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
-from baibai_engine.investment_judgment.market_assessment.query import assessment_by_id
 from baibai_engine.investment_judgment.trade_proposal.query import saved_proposal_market_context
-from baibai_engine.investment_judgment.workflow.selection_evidence import read_selection_evidence
-from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.sources.proposal import read_proposal_views
 
 
 def _case(tmp_path, monkeypatch, *, market=True, legacy_clock=False, **kwargs):
@@ -62,11 +62,10 @@ def _case(tmp_path, monkeypatch, *, market=True, legacy_clock=False, **kwargs):
 
 @pytest.mark.parametrize("generation_version", [1, 2])
 @pytest.mark.parametrize("selection_version", [3, 4])
-def test_published_market_fragment_is_retained_without_reinterpreting_old_models(
+def test_legacy_selection_does_not_decorate_but_preserves_saved_proposal_and_evidence(
     tmp_path, monkeypatch, generation_version, selection_version
 ):
-    # An exact operational receipt may contain different presentation values. The
-    # publication's original fragment, not the operational one, is the evidence.
+    # A changed operational copy must not be substituted for the as-published version.
     parse = evidence_fixture.parse_selection
 
     def operational(raw):
@@ -99,15 +98,18 @@ def test_published_market_fragment_is_retained_without_reinterpreting_old_models
     assert context == {
         "source": "proposal_fixed_selection",
         "selection_sha256": proposal.research_scope.selection_sha256,
-        "status": "retained",
-        "assessment": expected,
+        "status": "unavailable",
+        "assessment": None,
+        "reason": "selection_unsupported",
     }
     view = next(
         row
         for row in read_proposal_views(case.app).history.proposals
         if row.proposal_id == proposal.proposal_id
     )
-    assert view.saved_market_context.assessment == expected
+    assert view.saved_market_context.assessment is None
+    assert view.saved_market_context.reason == "selection_unsupported"
+    assert view.items[0].assessment.estimated_model_chart is None
     assert view.comparison == proposal.comparison
     assert view.items[0].action == proposal.items[0].action
     assert _scaffold(case.app, proposal)["context"]["origin"]["market_context"] == context
@@ -119,18 +121,11 @@ def test_published_market_fragment_is_retained_without_reinterpreting_old_models
         db_path=case.app,
     )
     assert evidence["canonical_json"] == canonical
-    context["assessment"]["counter_evidence"].clear()
-    with closing(connect_read_only(case.app)) as connection:
-        assert saved_proposal_market_context(connection, proposal)["assessment"] == expected
     assert case.app.read_bytes() == before
 
 
-@pytest.mark.parametrize(
-    "damage", ["active", "operational_hash", "canonical", "duplicate_selection", "no_receipt"]
-)
-def test_damaged_receipt_never_substitutes_operational_or_current_market(
-    tmp_path, monkeypatch, damage
-):
+@pytest.mark.parametrize("damage", ["duplicate_selection", "no_receipt"])
+def test_legacy_receipt_is_not_required_to_read_a_saved_decision(tmp_path, monkeypatch, damage):
     case, proposal, _, _ = _case(tmp_path, monkeypatch, damage=damage)
     before = case.app.read_bytes()
     with closing(connect_read_only(case.app)) as connection:
@@ -138,7 +133,7 @@ def test_damaged_receipt_never_substitutes_operational_or_current_market(
     assert result["status"] == "unavailable"
     assert result["assessment"] is None
     assert result["reason"] == (
-        "selection_unreadable" if damage == "duplicate_selection" else "selection_hash_mismatch"
+        "selection_unreadable" if damage == "duplicate_selection" else "selection_unsupported"
     )
     assert read_saved_proposal(proposal_id=proposal.proposal_id, db_path=case.app) == proposal
     assert case.app.read_bytes() == before
@@ -150,7 +145,8 @@ def test_absent_original_market_is_not_filled_from_later_head(tmp_path, monkeypa
     before = case.app.read_bytes()
     with closing(connect_read_only(case.app)) as connection:
         result = saved_proposal_market_context(connection, proposal)
-    assert result["status"] == "not_recorded"
+    assert result["status"] == "unavailable"
+    assert result["reason"] == "selection_unsupported"
     assert result["assessment"] is None
     assert case.app.read_bytes() == before
 

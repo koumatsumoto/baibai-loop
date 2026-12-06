@@ -8,6 +8,7 @@ from collections.abc import Iterator, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import groupby
 from typing import Literal
 
 from baibai_engine.investment_judgment.stock_assessment.store import (
@@ -25,16 +26,14 @@ from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     ProposalRecords,
     ProposalReference,
 )
+from baibai_engine.investment_judgment.workflow.selection import (
+    GeneratedResearchSelectionV5,
+    selection_payload_and_sha256,
+)
+
 from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
     estimate_missing,
     saved_master_identity,
-)
-from baibai_engine.investment_judgment.workflow.selection import (
-    selection_from_artifacts,
-    selection_payload_and_sha256,
-)
-from baibai_engine.investment_judgment.workflow.selection_evidence import (
-    read_selection_evidence_from_connection,
 )
 
 
@@ -175,21 +174,43 @@ def _verified_correction(connection: sqlite3.Connection, row: Sequence[str]) -> 
         raise ProposalConflictError("stored proposal correction header differs")
     erroneous = _require_ref(connection, record.erroneous_ref)
     replacement = _require_ref(connection, record.replacement_ref)
-    if _rank(replacement) >= _rank(erroneous) or record.recorded_at < erroneous.published_at:
+    if _rank(replacement) >= _rank(erroneous) or record.recorded_at < max(
+        erroneous.published_at, replacement.published_at
+    ):
         raise ProposalConflictError("correction must reference an earlier saved proposal")
     return record
 
 
 def _read_corrections(
-    connection: sqlite3.Connection, *, recorded_through: datetime | None
+    connection: sqlite3.Connection,
+    proposal_id: str,
+    *,
+    recorded_through: datetime | None,
+    outgoing_only: bool = False,
 ) -> Iterator[ProposalCorrection]:
-    rows = connection.execute(
+    sql = (
         "SELECT correction_id,erroneous_proposal_id,replacement_proposal_id,recorded_at,payload "
-        "FROM proposal_correction ORDER BY correction_id"
+        "FROM proposal_correction WHERE erroneous_proposal_id=?"
     )
+    if outgoing_only:
+        rows = connection.execute(sql, (proposal_id,))
+    else:
+        rows = connection.execute(
+            sql + " OR replacement_proposal_id=? ORDER BY correction_id",
+            (proposal_id, proposal_id),
+        )
     for row in rows:
         if recorded_through is not None and _stored_instant(row[3]) > recorded_through:
             continue
+        if any(
+            recorded_through is None or _stored_instant(related[0]) <= recorded_through
+            for related in connection.execute(
+                "SELECT recorded_at FROM proposal_correction "
+                "WHERE erroneous_proposal_id=? OR replacement_proposal_id=?",
+                (row[2], row[1]),
+            )
+        ):
+            raise ProposalConflictError("duplicate or chained proposal correction")
         yield _verified_correction(connection, row)
 
 
@@ -228,37 +249,15 @@ def _known_reports(
 def is_erroneous_proposal_as_of(
     connection: sqlite3.Connection, proposal_id: str, known_at: datetime
 ) -> bool:
-    row = connection.execute(
-        "SELECT correction_id,replacement_proposal_id,recorded_at FROM proposal_correction "
-        "WHERE erroneous_proposal_id=?",
-        (proposal_id,),
-    ).fetchone()
-    if row is None:
-        return False
-    correction_id, replacement_id, stamp = row
-    receipt = _stored_instant(stamp)
-    if receipt > known_at:
-        return False
-    # Only an already published exact replacement can justify ignoring a prior decision.
-    published = connection.execute(
-        "SELECT published_at FROM investment_proposal WHERE proposal_id=?", (replacement_id,)
-    ).fetchone()
-    if published is None or _stored_instant(published[0]) > receipt:
-        raise ProposalConflictError("correction replacement was not published by its receipt")
-    if any(
-        _stored_instant(related[0]) <= known_at
-        for related in connection.execute(
-            "SELECT recorded_at FROM proposal_correction "
-            "WHERE erroneous_proposal_id=? OR replacement_proposal_id=?",
-            (replacement_id, proposal_id),
+    return (
+        next(
+            _read_corrections(
+                connection, proposal_id, recorded_through=known_at, outgoing_only=True
+            ),
+            None,
         )
-    ):
-        raise ProposalConflictError("duplicate or chained proposal correction")
-    (raw,) = connection.execute(
-        "SELECT payload FROM proposal_correction WHERE correction_id=?", (correction_id,)
-    ).fetchone()
-    _verified_correction(connection, (correction_id, proposal_id, replacement_id, stamp, raw))
-    return True
+        is not None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -354,7 +353,7 @@ def previous_buy_proposals(
 
 
 class ProposalRecordReader:
-    """同じ読取transaction内で、締切以内の検証済み訂正を再利用する。"""
+    """署名済み本文と、その対象に適用する訂正だけを同じsnapshotから読む。"""
 
     def __init__(
         self, connection: sqlite3.Connection, *, recorded_through: datetime | None = None
@@ -363,49 +362,51 @@ class ProposalRecordReader:
             raise ValueError("proposal record cutoff requires a timezone")
         self._connection = connection
         self._recorded_through = recorded_through
-        self.by_erroneous_id: dict[str, ProposalCorrection] = {}
-        self._by_replacement: dict[str, list[ProposalCorrection]] = {}
-        for record in _read_corrections(connection, recorded_through=recorded_through):
-            erroneous = record.erroneous_ref.proposal_id
-            if erroneous in self.by_erroneous_id:
-                raise ProposalConflictError("duplicate or chained proposal correction")
-            self.by_erroneous_id[erroneous] = record
-            self._by_replacement.setdefault(record.replacement_ref.proposal_id, []).append(record)
-        if not self.by_erroneous_id.keys().isdisjoint(self._by_replacement):
-            raise ProposalConflictError("duplicate or chained proposal correction")
+
+    def erroneous_correction(self, proposal_id: str) -> ProposalCorrection | None:
+        return next(
+            _read_corrections(
+                self._connection,
+                proposal_id,
+                recorded_through=self._recorded_through,
+                outgoing_only=True,
+            ),
+            None,
+        )
 
     def latest_id(self) -> str | None:
-        """全scopeから最大の(as_of, aware published_at, ID)を選ぶ。本文破損で旧版へ戻さない。"""
+        """最大の有効な発行を選ぶ。候補の不読で旧版へ戻さない。"""
 
-        # Remove only erroneous records from chronological selection. A correction does
-        # not pin its replacement over a later, unrelated valid proposal.
         rows = self._connection.execute(
             "SELECT proposal_id,published_at,as_of FROM investment_proposal"
-        ).fetchall()
+        )
         try:
             dated = [
                 (date.fromisoformat(as_of), published_at, proposal_id)
                 for proposal_id, published_at, as_of in rows
-                if proposal_id not in self.by_erroneous_id
             ]
         except ValueError as error:
             # An unrankable day cannot be treated as older than a readable proposal.
             raise ProposalConflictError("invalid stored proposal publication date") from error
-        latest_day = max((day for day, _, _ in dated), default=None)
-        headers: list[tuple[datetime, str]] = []
-        for day, published_at, proposal_id in dated:
-            if day != latest_day:
-                continue
+
+        # Validate only an outgoing correction that could remove a candidate. Older
+        # unrelated bodies, including retired formats, cannot affect current ranking.
+        def day_of(row: tuple[date, str, str]) -> date:
+            return row[0]
+
+        for _, group in groupby(sorted(dated, key=day_of, reverse=True), key=day_of):
+            # Python uses aware microsecond instants; SQLite string/date functions don't.
             try:
-                instant = datetime.fromisoformat(str(published_at))
-                if instant.utcoffset() is None:
-                    raise ValueError("stored publication time must include a timezone")
+                headers = sorted(
+                    ((_stored_instant(stamp), proposal_id) for _, stamp, proposal_id in group),
+                    reverse=True,
+                )
             except ValueError as error:
                 raise ProposalConflictError("invalid stored proposal publication header") from error
-            headers.append((instant, str(proposal_id)))
-        # Compare aware instants in Python: textual offsets and SQLite julianday
-        # respectively lose instant ordering and sub-millisecond precision.
-        return max(headers)[1] if headers else None
+            for _, proposal_id in headers:
+                if self.erroneous_correction(proposal_id) is None:
+                    return proposal_id
+        return None
 
     def read(
         self, proposal: TradeProposal
@@ -424,9 +425,10 @@ class ProposalRecordReader:
                 continue
             reports.append(_verified_report(proposal, row))
         reports.sort(key=lambda report: (report.recorded_at, report.report_id))
-        correction = self.by_erroneous_id.get(proposal_id)
-        return (
-            [correction] if correction is not None else self._by_replacement.get(proposal_id, [])
+        return list(
+            _read_corrections(
+                self._connection, proposal_id, recorded_through=self._recorded_through
+            )
         ), reports
 
 
@@ -463,33 +465,25 @@ def _saved_proposal_selection(
         artifacts = payload.get("artifacts", [])
         if not isinstance(artifacts, list) or not all(isinstance(item, dict) for item in artifacts):
             raise ValueError("unreadable saved artifacts")
-        selection = selection_from_artifacts(artifacts)
+        selections = [
+            artifact for artifact in artifacts if artifact.get("kind") == "research_selection"
+        ]
+        if not selections:
+            return None, "selection_not_recorded"
+        if len(selections) != 1:
+            raise ValueError("one fixed research selection is required")
+        raw = selections[0]
+        if raw.get("schema_version") != 5:
+            return None, "selection_unsupported"
+        selection = GeneratedResearchSelectionV5.model_validate(raw)
     except (ValueError, TypeError):
         return None, "selection_unreadable"
-    if selection is None:
-        return None, "selection_not_recorded"
     normalized, digest = selection_payload_and_sha256(selection)
-    if digest == scope.selection_sha256:
-        return normalized, None
-    try:
-        evidence = read_selection_evidence_from_connection(
-            connection,
-            operation_id=scope.operation_id,
-            sha256=scope.selection_sha256,
-            proposal_id=proposal.proposal_id,
-        )
-        # Use the original evidence, not the migrated selection.
-        original = json.loads(evidence["canonical_json"])
-        if (
-            evidence["role"] != "as_published"
-            or not isinstance(original, dict)
-            or original.get("schema_version") not in (3, 4)
-            or not isinstance(original.get("inputs"), dict)
-        ):
-            raise ValueError("unreadable published selection")
-        return original, None
-    except (ValueError, TypeError, KeyError):
-        return None, "selection_hash_mismatch"
+    return (
+        (normalized, None)
+        if digest == scope.selection_sha256
+        else (None, "selection_hash_mismatch")
+    )
 
 
 def _market_context_from_selection(
@@ -505,10 +499,7 @@ def _market_context_from_selection(
         return {**result, "reason": reason}
     inputs = selection["inputs"]
     assert isinstance(inputs, dict)
-    container = inputs.get("market_context") if selection.get("schema_version") == 2 else inputs
-    assessment = (
-        container.get("saved_market_context_assessment") if isinstance(container, dict) else None
-    )
+    assessment = inputs.get("saved_market_context_assessment")
     if assessment is None and proposal.market_context_assessment_id is None:
         return {**result, "status": "not_recorded"}
     if (
