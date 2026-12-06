@@ -87,7 +87,7 @@ def test_retries_restore_roster_without_relabelling_raw_day(offset_days):
         )
 
 
-def test_identical_previous_roster_and_native_raw_skip_split_reacquisition():
+def test_complete_saved_window_and_native_raw_skip_split_even_with_new_listing():
     prior = _DAYS[-2]
     observed_at = _CLOSE - timedelta(days=(_FRI - prior).days)
     pin = _preclose_test_roster(observed_at)
@@ -106,11 +106,35 @@ def test_identical_previous_roster_and_native_raw_skip_split_reacquisition():
         == "acquire"
     )
     late = _preclose_test_roster(_CLOSE + timedelta(minutes=1))
-    mismatched = decode_wire(encode_source(source, raw=raw)).model_copy(
-        update={"listing": late.decode()}
+    # Refreshing the current inventory does not change a valid acquired range.
+    assert split_acquisition_status(store, **args, listing_bytes=late).status == "covered"
+
+
+def test_same_day_split_reopens_an_older_short_query(capture, monkeypatch):
+    from baibai_jobs.integration import us_split_starter
+
+    pin, raw, _, _, _ = capture
+    # Simulate a valid old acquisition that intentionally requested only five sessions.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            us_split_starter,
+            "starter_history_first",
+            lambda scope: {symbol: len(scope.calendar.trading_dates) - 5 for symbol in scope.first},
+        )
+        source, _, queries = _acquire(pin, raw, failure="mixed_missing")
+    assert source is not None
+    assert queries == [(("AAPL", "BRK.B", "EXT"), _DAYS[-5], _FRI, True)]
+    store = _Store()
+    store.store_object(SPLIT_CURRENT_KEY, encode_source(source, raw=raw))
+    store.get_keys.clear()
+    before = store.values[SPLIT_CURRENT_KEY]
+    checked = split_acquisition_status(
+        store, session=source.session, raw_sha256=raw.sha256, listing_bytes=pin
     )
-    store.store_object(SPLIT_CURRENT_KEY, zstd.compress(mismatched.model_dump_json().encode()))
-    assert split_acquisition_status(store, **args, listing_bytes=late).status == "acquire"
+    assert checked.status == "acquire"
+    assert checked.prior_etag == before.etag
+    assert store.get_keys == [SPLIT_CURRENT_KEY]
+    assert store.values[SPLIT_CURRENT_KEY] == before
 
 
 def test_one_checked_read_matches_real_acquisition_and_never_reloads_raw(capture):
@@ -507,7 +531,7 @@ def test_jp_only_master_replacement_keeps_original_us_object_without_vendor_retr
         raw_sha256=raw.sha256,
         listing_bytes=encode_current_listing_master(version_b),
     )
-    assert changed_us.status == "acquire"
+    assert changed_us.status == "covered"
     assert result.put_keys == [SPLIT_CURRENT_KEY]
 
 

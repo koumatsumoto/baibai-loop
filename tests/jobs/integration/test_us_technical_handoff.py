@@ -301,16 +301,21 @@ def test_current_alpaca_pin_reaches_existing_split_and_offline_l2(run, capsys, a
     assert exit_code == 0
     assert json.loads(output.out)["status"] == "complete"
     expected_start = _DAYS[1] if after_next_close else _DAYS[0]
-    expected_queries = [(("AAPL",), expected_start, price_session, True)]
-    if after_next_close:
-        expected_queries.append((("REUSE",), _MON, _MON, True))
+    expected_queries = (
+        [
+            (("AAPL", "REUSE"), expected_start, price_session, True),
+            (("AAPL", "REUSE"), expected_start, price_session, False),
+        ]
+        if after_next_close
+        else [(("AAPL",), expected_start, price_session, True)]
+    )
     assert bars == expected_queries
     assert check(["--packet", str(packet), "--current-listing-master", str(listing)]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "listing_session": _MON.isoformat(),
         "models": 2 if after_next_close else 1,
         "technical_discovery": (
-            {"matched": 0, "not_matched": 1, "unavailable": 1}
+            {"matched": 0, "not_matched": 2, "unavailable": 0}
             if after_next_close
             else {"matched": 1, "not_matched": 0, "unavailable": 0}
         ),
@@ -333,16 +338,18 @@ def test_current_alpaca_pin_reaches_existing_split_and_offline_l2(run, capsys, a
         assert new.subject == f"us:alpaca:{UUID(int=3)}"
         assert new.payload["ticker"] == "REUSE"
         assert new.payload["primary_mic"] == "XNYS"
-        assert new.payload["bar_count"] == 1
-        assert new.payload["history_scope_start"] == _MON.isoformat()
-        assert new.payload["moving_averages"]["sma_20bar"]["status"] == "insufficient_history"
+        # SIP series is by literal ticker, not evidence that earlier bars belong
+        # to the current issuer or to the current asset UUID.
+        assert new.payload["bar_count"] == len(_DAYS)
+        assert new.payload["history_scope_start"] == expected_start.isoformat()
+        assert new.payload["moving_averages"]["sma_20bar"]["status"] == "available"
 
 
 @pytest.mark.parametrize(
     ("mic", "number", "session", "from_day", "class_counts"),
     [
         ("XNAS", 1, _FRI, _DAYS[0], {"matched": 1, "not_matched": 0, "unavailable": 0}),
-        ("XNYS", 3, _MON, _MON, {"matched": 0, "not_matched": 0, "unavailable": 1}),
+        ("XNYS", 3, _MON, _DAYS[1], {"matched": 0, "not_matched": 1, "unavailable": 0}),
     ],
 )
 def test_actual_trial_preserves_full_pin_and_never_admits_as_full(

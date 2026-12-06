@@ -22,8 +22,6 @@ from baibai_engine.machine_analysis.models.market_context.us_industry import (
 )
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     matches_alpaca_listing_receipt,
-    matches_alpaca_preclose_listing,
-    matches_alpaca_previous_listing,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
@@ -45,7 +43,11 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_jobs.integration.listing_master_current import ListingMasterStore
-from baibai_jobs.integration.us_daily_plan import plan_current_alpaca_research_prices
+from baibai_jobs.integration.us_daily_plan import (
+    TECHNICAL_STARTER_SESSIONS,
+    _verified_window,
+    plan_current_alpaca_research_prices,
+)
 from baibai_jobs.integration.us_daily_prices import require_native_sip_scope
 from baibai_jobs.integration.us_sec_daily import ReadUSSecFinancial, USSecDailyTarget
 from baibai_jobs.integration.us_sec_prepared import read_prepared_us_pair
@@ -57,6 +59,7 @@ from baibai_jobs.integration.us_split_starter import (
 from baibai_jobs.integration.us_split_wire import (
     WIRE_LIMIT,
     SplitWire,
+    _calendar,
     decode_wire,
     encode_source,
     retained_split_industry,
@@ -226,19 +229,23 @@ class SplitAcquisitionCheck:
     prior_order: tuple[date, datetime] | None = None
 
 
-def _is_covered_roster(wire: SplitWire, listing: CurrentListingMarket) -> bool:
+def _covers_split_window(wire: SplitWire) -> bool:
     if wire.raw_unpriced_asset_ids is None:
         return False  # Not sufficient price proof for the current reader.
-    if listing.slice.session == wire.session:
-        return matches_alpaca_preclose_listing(
-            listing, session=wire.session, close_at=wire.raw_closed_at
-        )
-    if listing.slice.session > wire.session:
-        return False
-    previous = split_previous_session(wire)
-    return previous is not None and matches_alpaca_previous_listing(
-        listing, session=wire.session, previous_session=previous, close_at=wire.raw_closed_at
+    window = _verified_window(
+        (_calendar(row)[0] for row in wire.calendars),
+        cutoff=wire.cutoff,
+        expected_price_session=wire.session,
     )
+    if window is None:
+        return False
+    calendar, closes, _, _ = window
+    if calendar.as_of != wire.session or closes[-1] != wire.raw_closed_at:
+        return False
+    start = calendar.trading_dates[-TECHNICAL_STARTER_SESSIONS]
+    # A valid receipt can return fewer bars (new listings/holidays).  The
+    # requested sessions, not a mutable roster or bar count, prove this bound.
+    return all(query[1:3] == (start, wire.session) for _, query, _, _ in wire.captures)
 
 
 def split_acquisition_status(
@@ -249,7 +256,7 @@ def split_acquisition_status(
     listing_bytes: bytes,
 ) -> SplitAcquisitionCheck:
     """One conditional-write snapshot also avoids fetching 21 days again on duplicate sessions."""
-    # Keep the entire new pin identity for the conditional write, not for duplicate detection.
+    # The active pin identifies this write attempt, not the valid retained price coverage.
     target = (session, raw_sha256, sha256(listing_bytes).hexdigest())
     try:
         current = _current(store)
@@ -265,16 +272,8 @@ def split_acquisition_status(
     if wire.session > session:
         status = "newer"
     elif wire.session == session and wire.raw_sha256 == raw_sha256:
-        # A JP-only refresh changes the whole file but does not change which US input was seen.
-        requested_us = decode_current_listing_master(listing_bytes).get("US")
         try:
-            prior_us = decode_current_listing_master(wire.listing.encode()).get("US")
-            if (
-                requested_us is not None
-                and prior_us is not None
-                and requested_us.without_alpaca_inventory() == prior_us.without_alpaca_inventory()
-                and _is_covered_roster(wire, requested_us)
-            ):
+            if _covers_split_window(wire):
                 status = "covered"
         except ValueError:
             return SplitAcquisitionCheck("corrupt_current", target)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -1015,3 +1015,30 @@ def test_arriving_market_waits_for_the_next_proposal_phase(tmp_path, monkeypatch
         assert read()["status"] == "unchanged"
     else:
         assert service.check(draft).valid
+
+
+@pytest.mark.parametrize("next_known", [True, False])
+def test_missing_today_calendar_does_not_hide_pinned_listing_classification(tmp_path, next_known):
+    case = backend_case(tmp_path)
+    with closing(sqlite3.connect(case.market)) as connection, connection:
+        connection.execute("DELETE FROM jquants_market_calendar WHERE day = '2026-10-14'")
+        if not next_known:
+            connection.execute("DELETE FROM jquants_market_calendar WHERE day = '2026-10-15'")
+    context = build_proposal_context(
+        proposal_id=PROPOSAL_ID,
+        operation_id=case.operation.operation_id,
+        db_path=case.app,
+        listing_reader=case.listing_reader,
+        sqlite_path=case.market,
+        now=PREPARED,
+    )
+    assert context.inputs.security_classification[0].snapshot_date == date(2026, 10, 14)
+    assert context.calculations["1234"]["current_quote_projection"]["price_yen"] == 1100
+    if next_known:
+        assert context.next_order_session == date(2026, 10, 15)
+        assert context.calculations["1234"]["maximum_common_grid_price_yen"] == "1000"
+    else:
+        assert context.next_order_session is None
+        _assert_buy_context_keeps_price_math_without_terms(
+            context.calculations["1234"], "order_session_unknown"
+        )

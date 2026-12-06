@@ -299,7 +299,7 @@ class USTechnicalScope:
 
 
 def starter_history_first(scope: USTechnicalScope) -> dict[str, int]:
-    """Bound vendor price acquisition without replacing an asset's actual identity date."""
+    """Limit ordinary live SIP split acquisition; longer archived bars are separate."""
     floor = max(0, len(scope.calendar.trading_dates) - TECHNICAL_STARTER_SESSIONS)
     return {symbol: max(index, floor) for symbol, index in scope.first.items()}
 
@@ -351,23 +351,20 @@ def plan_us_technical_scope(
         )
         if len(targets) != 1:
             return None
-    native = {row.key: row for row in current.slice.rows}
-    first: dict[str, int] = {}
-    for target in targets:
-        row = native[target.listing_key]
-        # The earliest usable bar belongs to the exact current key, not just
-        # this ticker. A first observation after a short close starts later.
-        if current.source == ALPACA_ASSETS_SOURCE:
-            observed_at = row.identity_observed_at
-            assert observed_at is not None  # The price plan already qualified the row.
-            start = bisect_left(closes, observed_at)
-        else:
+    # Alpaca split SIP supplies literal-symbol bars. A master observation is
+    # useful to choose today's symbols, not proof of when their price history began.
+    if current.source == ALPACA_ASSETS_SOURCE:
+        first = {target.listing_key[1]: 0 for target in targets}
+    else:
+        native = {row.key: row for row in current.slice.rows}
+        first = {}
+        for target in targets:
+            row = native[target.listing_key]
             floor = row.identity_since
-            assert floor is not None
+            assert floor is not None  # Bound broker scope already qualified the listing.
             if row.effective_session is not None:
                 floor = max(floor, row.effective_session)
-            start = bisect_left(calendar.trading_dates, floor)
-        first[target.listing_key[1]] = start
+            first[target.listing_key[1]] = bisect_left(calendar.trading_dates, floor)
     broker_clocks = current.rakuten.clocks if current.rakuten is not None else ()
     return USTechnicalScope(
         plan.listing_session,

@@ -140,7 +140,7 @@ def test_fully_confirmed_cash_closure_uses_same_pinned_previous_open_session(cal
 
 
 @pytest.mark.parametrize("damage", ["closure_gap", "unknown_closure", "unknown_open", "no_basis"])
-def test_no_verified_cash_calendar_basis_means_unavailable_not_empty(calendar, damage):
+def test_no_verified_cash_calendar_basis_keeps_the_original_classification_date(calendar, damage):
     day = _SUN
     if damage == "closure_gap":
         calendar.execute("DELETE FROM jquants_market_calendar WHERE day=?", (_SAT.isoformat(),))
@@ -154,10 +154,12 @@ def test_no_verified_cash_calendar_basis_means_unavailable_not_empty(calendar, d
         calendar.execute("DELETE FROM jquants_market_calendar WHERE day=?", (_FRI.isoformat(),))
     else:
         calendar.execute("DELETE FROM jquants_market_calendar WHERE day<=?", (_FRI.isoformat(),))
-    assert (
-        read_current_jp_master(_current(), calendar=calendar, as_of=day, evaluation_time=_AFTER)
-        is None
+    snapshot = read_current_jp_master(
+        _current(), calendar=calendar, as_of=day, evaluation_time=_AFTER
     )
+    assert snapshot is not None
+    assert snapshot.as_of == _FRI
+    assert set(snapshot.securities) == {"12A4", "9000"}
 
 
 @pytest.mark.parametrize(

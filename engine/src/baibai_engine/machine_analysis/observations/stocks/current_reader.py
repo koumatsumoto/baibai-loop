@@ -1,4 +1,4 @@
-"""Read only the pinned current JP listing section for a proven calendar basis."""
+"""Read the pinned JP listing section without converting its date into a price date."""
 
 from __future__ import annotations
 
@@ -47,8 +47,9 @@ def read_current_jp_master(
     """Project a pinned file section and the caller's sealed cash-equity calendar.
 
     Select the target session before narrowing to tickers. A visible older
-    section may be used with its own date and a warning. No calendar basis,
-    future session or later receipt is unavailable; a valid empty selection is not.
+    section may be used with its own date and a warning. An unavailable cash
+    calendar does not hide observable classification. No price or order
+    session is inferred from the listing section.
     """
     if evaluation_time.utcoffset() is None:
         raise ValueError("current JP master requires an aware evaluation time")
@@ -56,11 +57,11 @@ def read_current_jp_master(
         return None
     if as_of > evaluation_time.astimezone(JST).date():
         return None
+    master_session = current.slice.session
     try:
         session, _ = observation_calendar_context(calendar, as_of)
     except ValueError:
-        return None
-    master_session = current.slice.session
+        session = as_of  # Only a civil upper bound, never a confirmed trading day.
     if master_session > session or not matches_frozen_listing_section(
         current.slice,
         received_at=current.received_at,
