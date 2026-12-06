@@ -540,19 +540,52 @@ def test_main_statement_role_must_match_dei_scope_and_exact_standard_role(doc, b
     assert not result.pairs
 
 
-@pytest.mark.parametrize("same_role", [False, True])
-def test_consolidated_role_does_not_pool_a_second_presentation_link(same_role):
+_ANNUAL_PL = b"rol_ConsolidatedStatementOfProfitOrLossIFRS"
+_ANNUAL_PL_OCI = b"rol_ConsolidatedStatementOfComprehensiveIncomeSingleStatementIFRS"
+
+
+@pytest.mark.parametrize("document_type", ["120", "130"])
+def test_consolidated_annual_combined_statement_keeps_three_pairs_in_same_document(document_type):
+    # Standard EDINET role 520010 is a combined P/L + OCI statement, not the OCI-only 522010.
+    row = metadata("S100YG7Z")
+    result = extract_comparisons(
+        content=archive("S100YG7Z", replace={_ANNUAL_PL: _ANNUAL_PL_OCI}),
+        ticker=row["secCode"][:-1],
+        doc_id=row["docID"],
+        submitted=row["submitDateTime"],
+        document_type=document_type,
+    )
+    assert result.reason is None
+    assert result.statement_basis == "consolidated"
+    assert {p.metric: (p.comparative.amount, p.current.amount) for p in result.pairs} == {
+        "sales": ("15668000000", "15943000000"),
+        "operating_profit": ("340000000", "676000000"),
+        "parent_profit": ("81000000", "578000000"),
+    }
+    for pair in result.pairs:
+        assert pair.reason is None
+        assert pair.comparative.context_id == "Prior1YearDuration"
+        assert pair.current.context_id == "CurrentYearDuration"
+        assert pair.current.presentation_role.endswith("/" + _ANNUAL_PL_OCI.decode("ascii"))
+        assert pair.comparative.presentation_role == pair.current.presentation_role
+        assert pair.comparative.locators
+        assert pair.current.locators
+
+
+@pytest.mark.parametrize(
+    ("second_role", "ambiguous"),
+    [(b"rol_StatementOfProfitOrLossIFRS", False), (_ANNUAL_PL, True), (_ANNUAL_PL_OCI, True)],
+)
+def test_consolidated_role_does_not_pool_a_second_presentation_link(second_role, ambiguous):
     original = (FIXTURES / "S100YG7Z_pre.xml").read_bytes()
     start = original.index(b"<link:presentationLink ")
     end = original.index(b"</link:presentationLink>") + len(b"</link:presentationLink>")
-    second = original[start:end]
-    if not same_role:
-        second = second.replace(
-            b"rol_ConsolidatedStatementOfProfitOrLossIFRS", b"rol_StatementOfProfitOrLossIFRS"
-        )
+    second = original[start:end].replace(_ANNUAL_PL, second_role)
     result = extract("S100YG7Z", replace={b"</link:linkbase>": second + b"</link:linkbase>"})
-    assert result.reason == ("comparison_main_statement_unknown" if same_role else None)
-    if not same_role:
+    assert result.reason == ("comparison_main_statement_unknown" if ambiguous else None)
+    if ambiguous:
+        assert not result.pairs
+    else:
         assert result.pairs[1].current.amount == "676000000"
 
 

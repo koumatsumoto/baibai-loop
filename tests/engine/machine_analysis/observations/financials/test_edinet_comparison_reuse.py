@@ -374,7 +374,7 @@ def test_unknown_or_empty_accounting_standard_is_retried(read, standard):
         {"unknown": "untrusted"},
     ],
 )
-def test_non_ifrs_seed_must_be_exact_current_revision_and_determinate(read, damage):
+def test_non_ifrs_seed_must_match_a_supported_revision_and_be_determinate(read, damage):
     bodies = [("S100YRSR", archive(replace={b">IFRS<": b">Japan GAAP<"}))]
     cold, _, _ = read([metadata()], bodies)
     seed = {**cold["436A"][0].model_dump(mode="json"), **damage}
@@ -382,6 +382,36 @@ def test_non_ifrs_seed_must_be_exact_current_revision_and_determinate(read, dama
     assert counts == {"extract": 1, "xml": 1}
     assert len(gets) == 1
     assert serialized(result) == serialized(cold)
+
+
+@pytest.mark.parametrize("standard", ["IFRS", "Japan GAAP"])
+def test_previous_revision_only_reuses_determinate_non_ifrs_without_reading_zip(read, standard):
+    doc = "S100YG7Z"
+    body = archive(doc, replace={b">IFRS<": f">{standard}<".encode()})
+    documents = [
+        {
+            **metadata(doc),
+            "legalStatus": "1",
+            "disclosureStatus": "0",
+            "withdrawalStatus": "0",
+            "docInfoEditStatus": "0",
+        }
+    ]
+    bodies = [(doc, body)]
+    cold, counts, gets = read(documents, bodies)
+    assert counts == {"extract": 1, "xml": 1}
+    assert len(gets) == 1
+    (item,) = next(iter(cold.values()))
+    assert item.reason == (None if standard == "IFRS" else extraction.CONFIRMED_NON_IFRS)
+    seed = {
+        **item.model_dump(mode="json"),
+        "extractor_revision": "edinet-ifrs-statement-comparisons-v5-column-evidence",
+    }
+    warm, counts, gets = read(documents, bodies, seeds=[seed])
+    expected_reads = int(standard == "IFRS")
+    assert counts == {"extract": expected_reads, "xml": expected_reads}
+    assert len(gets) == expected_reads
+    assert serialized(warm) == serialized(cold)
 
 
 def test_new_correction_and_changed_fixed_body_are_reparsed_without_mutating_old_seed(read):

@@ -36,9 +36,13 @@ from baibai_engine.machine_analysis.observations.financials.financial_periods im
 )
 
 _ROLES = {
-    ("annual", False): "rol_StatementOfProfitOrLossIFRS",
-    ("annual", True): "rol_ConsolidatedStatementOfProfitOrLossIFRS",
-    ("interim", True): "rol_CondensedSemiAnnualConsolidatedStatementOfProfitOrLossIFRS",
+    ("annual", False): ("rol_StatementOfProfitOrLossIFRS",),
+    ("annual", True): (
+        "rol_ConsolidatedStatementOfProfitOrLossIFRS",
+        # EDINET 520010 includes P/L; 522010 is the separate OCI statement.
+        "rol_ConsolidatedStatementOfComprehensiveIncomeSingleStatementIFRS",
+    ),
+    ("interim", True): ("rol_CondensedSemiAnnualConsolidatedStatementOfProfitOrLossIFRS",),
 }
 _CONCEPTS: dict[ComparativeMetric, tuple[str, ...]] = {
     "sales": ("RevenueIFRS", "NetSalesIFRS"),
@@ -46,6 +50,7 @@ _CONCEPTS: dict[ComparativeMetric, tuple[str, ...]] = {
     "parent_profit": ("ProfitLossAttributableToOwnersOfParentIFRS",),
 }
 CONFIRMED_NON_IFRS = "comparison_accounting_standard_non_ifrs"
+_PREVIOUS_REVISION = "edinet-ifrs-statement-comparisons-v5-column-evidence"
 
 
 def _parse_finite_amount(value: str) -> Decimal | None:
@@ -70,10 +75,13 @@ def _prior_period_matches(
 
 
 def reusable_comparison_seed(value: dict[str, JsonValue]) -> FilingComparisons | None:
-    """成功または既知の非IFRSだけ。旧/不完全形式や未確定の失敗を補わない。"""
-    if value.get("extractor_revision") != REVISION or value.get("reason") not in (
-        None,
-        CONFIRMED_NON_IFRS,
+    """成功または既知の非IFRSだけ。不完全形式や未確定の失敗を補わない。"""
+    revision = value.get("extractor_revision")
+    reason = value.get("reason")
+    # v5の非IFRS確定は変更した表示リンク判定より前。金額付きの旧結果は読み直す。
+    unchanged_exclusion = revision == _PREVIOUS_REVISION and reason == CONFIRMED_NON_IFRS
+    if reason not in (None, CONFIRMED_NON_IFRS) or (
+        revision != REVISION and not unchanged_exclusion
     ):
         return None
     try:
@@ -83,14 +91,18 @@ def reusable_comparison_seed(value: dict[str, JsonValue]) -> FilingComparisons |
     if seed.model_dump(mode="json") != value or seed.source_sha256 is None:
         return None
     if seed.reason == CONFIRMED_NON_IFRS:
+        if (
+            seed.accounting_standard is not None
+            or seed.statement_basis is not None
+            or seed.current_period_start is not None
+            or seed.current_period_end is not None
+            or seed.pairs
+        ):
+            return None
         return (
-            seed
-            if seed.accounting_standard is None
-            and seed.statement_basis is None
-            and seed.current_period_start is None
-            and seed.current_period_end is None
-            and not seed.pairs
-            else None
+            seed.model_copy(update={"extractor_revision": REVISION})
+            if unchanged_exclusion
+            else seed
         )
     if (
         seed.accounting_standard != "IFRS"
@@ -158,9 +170,10 @@ def _dei(instance: Instance, name: str) -> str:
 
 
 def _presentation(content: bytes, kind: str, *, consolidated: bool) -> tuple[str, str, set[str]]:
-    expected = _ROLES.get((kind, consolidated))
-    if expected is None:
+    roles = _ROLES.get((kind, consolidated))
+    if roles is None:
         raise SourceFormatError("comparison_main_statement_unknown")
+    expected = {"http://disclosure.edinet-fsa.go.jp/role/jpigp/" + role for role in roles}
     links: list[tuple[str, str, set[str]]] = []
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         files = [
@@ -174,7 +187,7 @@ def _presentation(content: bytes, kind: str, *, consolidated: bool) -> tuple[str
             root, _ = xml_root(archive.read(file))
             for link in root:
                 role = link.get(f"{{{XLINK}}}role", "")
-                if role != "http://disclosure.edinet-fsa.go.jp/role/jpigp/" + expected:
+                if role not in expected:
                     continue
                 concepts = {
                     loc.get(f"{{{XLINK}}}href", "").partition("#")[2]
