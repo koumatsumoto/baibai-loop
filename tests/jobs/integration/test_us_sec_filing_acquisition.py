@@ -274,6 +274,9 @@ def test_companyfacts_gap_or_error_preserves_pending_and_reuses_verified_archive
         max_filings=1,
     )
     assert result.outcomes == {(_CIK, _ACC_A): "companyfacts_unavailable"}
+    assert result.companyfacts_no_matching_row == (
+        {(_CIK, _ACC_A)} if first_status == 200 else set()
+    )
     saved = result.checkpoint.checkpoint
     assert (_CIK, _ACC_A) in saved.pending
     assert saved.issuers[_CIK].filings[_ACC_A].acquisition is None
@@ -288,6 +291,7 @@ def test_companyfacts_gap_or_error_preserves_pending_and_reuses_verified_archive
         max_filings=2,
     )
     assert result.outcomes[(_CIK, _ACC_A)] == "ready"
+    assert not result.companyfacts_no_matching_row
     assert result.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A].index == old_index
     assert result.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A].cover == old_cover
     assert wire.starts.count(old_index.url) == wire.starts.count(old_cover.url) == 1
@@ -297,6 +301,32 @@ def test_companyfacts_gap_or_error_preserves_pending_and_reuses_verified_archive
     original = read_saved_sec_json(store, received, SecEdgarQuery("companyfacts", _CIK))
     values = loads(original.body)["facts"]["us-gaap"]["StockholdersEquity"]["units"]["USD"]
     assert any(row["accn"] == _ACC_A and row["end"] == "2026-09-30" for row in values)
+
+
+@pytest.mark.parametrize(
+    ("status", "payload"),
+    [(503, None), (200, {"cik": int(_CIK), "facts": []}), (200, {"cik": 42, "facts": {}})],
+    ids=["provider-error", "invalid-envelope", "wrong-issuer"],
+)
+def test_failed_refresh_does_not_diagnose_a_new_gap_from_a_cached_original(target, status, payload):
+    wire = _native(_Store(), target, rows={_ACC_A: _PRIOR_YEAR})
+    wire.ready_facts = False
+    first = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    assert first.companyfacts_no_matching_row == {(_CIK, _ACC_A)}
+    prior = first.checkpoint.checkpoint.issuers[_CIK].companyfacts
+    assert prior is not None
+    wire.companyfacts_status = status
+    wire.facts_override = payload
+    retry = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    assert wire.starts.count(_FACTS) == 2
+    assert retry.outcomes == {(_CIK, _ACC_A): "companyfacts_unavailable"}
+    assert not retry.companyfacts_no_matching_row
+    assert retry.checkpoint.checkpoint.issuers[_CIK].companyfacts == prior
+    assert retry.checkpoint.checkpoint.pending == ((_CIK, _ACC_A),)
 
 
 def test_slow_index_can_be_reused_on_next_run_without_crossing_the_checkpoint_deadline(

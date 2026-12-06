@@ -466,11 +466,22 @@ def _advance_sec_filings(
         status = "preclose_sec_identity_unavailable"
     else:
         status = "checked"
-    return {
+    report: dict[str, object] = {
         "status": status,
         "attempted": len(result.outcomes),
         "ready": sum(outcome == "ready" for outcome in result.outcomes.values()),
     }
+    missing_facts = sum(
+        outcome == "companyfacts_unavailable" for outcome in result.outcomes.values()
+    )
+    if missing_facts:
+        # Report only counts; issuer IDs, receipt payloads and URLs stay private.
+        no_matching_row = len(result.companyfacts_no_matching_row)
+        report["companyfacts"] = {
+            "no_matching_row": no_matching_row,
+            "not_verified": missing_facts - no_matching_row,
+        }
+    return report
 
 
 def _read_sec_split_pin(
