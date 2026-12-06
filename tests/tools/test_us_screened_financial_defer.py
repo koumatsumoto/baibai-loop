@@ -8,32 +8,25 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 
-import pytest
 from tests.helpers.us_research_admission import (
-    current_flags,
-    observe_alpaca_us,
+    calendar_flags,
     write_calendar_capture,
 )
 from tests.jobs.integration import test_us_financial_publication as financial
 from tests.tools.test_us_research_report import _draft, _write
-from tools.diagnostics.check_served_proposal import main as check_served
 from tools.experiments.us_research_report import main
 
-from baibai_engine.investment_judgment.us_proposal import USProposal, USProposalDraft
+from baibai_engine.investment_judgment.us_proposal import USProposalDraft
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     sec_filing_index_url,
 )
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    encode_current_listing_master,
-)
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.storage.paths import APPLICATION_DB_PATH
 from baibai_engine.storage.sqlite.application.write import initialize_database
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
-from baibai_web.materialize import export_read_models
 
 _PUBLISHED = datetime(2026, 11, 28, 13, tzinfo=UTC)
 _BASIS_FIELDS = ("generation_id", "screening_selection_id", "selection_sha256")
@@ -46,14 +39,7 @@ def _wire_sha(value):
     return sha256(encoded.encode()).hexdigest()
 
 
-@pytest.mark.parametrize(
-    "target_received_at",
-    [datetime(2026, 11, 25, 22, tzinfo=UTC), _PUBLISHED + timedelta(minutes=30)],
-    ids=["earlier-list-receipt", "list-updated-after-screening"],
-)
-def test_financial_research_without_price_stays_private_and_old_judgment_reads_exactly(
-    tmp_path, capsys, monkeypatch, target_received_at
-):
+def test_financial_research_without_price_stays_private(tmp_path, capsys, monkeypatch):
     class SelectionClock(datetime):
         @classmethod
         def now(cls, tz=None):
@@ -101,17 +87,6 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
         ).fetchone()
     assert basis["selection_sha256"] == sha256(gzip.decompress(compressed)).hexdigest()
 
-    listing = tmp_path / "current-targets.json"
-    listing.write_bytes(
-        encode_current_listing_master(
-            {
-                "US": observe_alpaca_us(
-                    ((("XNAS", "GOOG"), 1), (("XNAS", "GOOGL"), 2)),
-                    at=target_received_at,
-                )
-            }
-        )
-    )
     calendar = write_calendar_capture(
         tmp_path / "pinned-calendar.json",
         start=session,
@@ -119,15 +94,11 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
         sessions={session: "13:00"},
         received_at=_PUBLISHED,
     )
-    flags = ["--runs-path", str(runs), *current_flags(listing, calendar)]
+    flags = ["--runs-path", str(runs), *calendar_flags(calendar)]
     raw = _draft(ticker=candidate["symbol"])
     raw.update(
         report_id="us-report-financial-only-synthetic",
         screening_basis=basis,
-        listing_basis={
-            "listing_session_et": str(session),
-            "instrument_id": candidate["instrument_id"],
-        },
         financial_evidence=[
             {
                 "source_url": sec_filing_index_url(cik, issuer["periodic_accession"]),
@@ -189,10 +160,6 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
     analysis = json.loads(reviewed.read_bytes())
     assert analysis["draft"]["screening_basis"] == basis
     assert analysis["draft"]["cik"] == cik
-    assert analysis["draft"]["listing_basis"] == {
-        "listing_session_et": str(session),
-        "instrument_id": candidate["instrument_id"],
-    }
     assert report_binding["draft_sha256"] == _wire_sha(analysis["draft"])
     assert main(["render", str(reviewed)]) == 0
     private_report = capsys.readouterr().out.encode()
@@ -232,7 +199,7 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
             "model_perspectives": perspectives,
         },
     )
-    # The exact old signing contract no longer allows new admission without a close.
+    # Independent review does not replace verified price evidence.
     authored = USProposalDraft.model_validate_json(Path(decision).read_bytes()).model_dump(
         mode="json"
     )
@@ -265,74 +232,4 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
     assert main(["proposal-show", "--db", str(app)]) == 1
     assert capsys.readouterr().out == "null\n"
 
-    # Already-saved judgments use the historical read contract, not new admission.
-    historical = USProposal(
-        decision=authored, analysis=analysis, review=review_wire, published_at=publish_at
-    )
-    with closing(sqlite3.connect(app, autocommit=True)) as connection:
-        connection.execute(
-            "INSERT INTO us_equity_proposal VALUES (?,?,?)",
-            (
-                decision_binding["proposal_id"],
-                publish_at.astimezone(UTC).isoformat(timespec="microseconds"),
-                historical.model_dump_json(),
-            ),
-        )
     assert sha256(runs.read_bytes()).hexdigest() == original_runs
-    runs.rename(runs.with_suffix(".sealed"))
-
-    proposal_id = decision_binding["proposal_id"]
-    assert main(["proposal-show", "--db", str(app), "--proposal-id", proposal_id]) == 0
-    saved = json.loads(capsys.readouterr().out)
-    assert saved["analysis"] == analysis
-    assert saved["decision"]["action"] == "defer"
-    assert saved["decision"]["model_perspectives"] == perspectives
-    assert "action_basis" not in saved["decision"]
-    assert saved["review"]["draft_sha256"] == decision_binding["draft_sha256"]
-    assert decision_binding["draft_sha256"] == _wire_sha(
-        {"analysis": analysis, "decision": saved["decision"]}
-    )
-    before_web = sha256(app.read_bytes()).hexdigest()
-    with closing(sqlite3.connect(app)) as connection:
-        assert connection.execute("SELECT proposal_id FROM us_equity_proposal").fetchall() == [
-            (proposal_id,)
-        ]
-        for table in ("investment_proposal", "ledger_event"):
-            assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
-
-    out = tmp_path / "serving"
-    export_read_models(tmp_path, out)
-    latest = out / "views/latest-us-proposal.json"
-    view = json.loads(latest.read_bytes())
-    assert view["status"] == "ready"
-    served = view["proposal"]
-    assert (served["proposal_id"], served["draft_sha256"]) == (
-        proposal_id,
-        decision_binding["draft_sha256"],
-    )
-    assert served["action"] == "defer"
-    assert served["model_perspectives"] == perspectives
-    assert served["action_basis"] is served["comparison_price"] is served["comparison"] is None
-    assert "screening_basis" not in served
-    assert basis["selection_sha256"].encode() not in latest.read_bytes()
-    assert raw["financial_evidence"][0]["source_url"].encode() not in latest.read_bytes()
-    assert (
-        check_served(
-            [
-                "--market",
-                "US",
-                "--db",
-                str(app),
-                "--latest-json",
-                str(latest),
-                "--proposal-id",
-                proposal_id,
-            ]
-        )
-        == 0
-    )
-    assert capsys.readouterr().out.splitlines() == [
-        "PASS app_us_publication",
-        "PASS captured_us_proposal",
-    ]
-    assert sha256(app.read_bytes()).hexdigest() == before_web

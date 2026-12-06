@@ -156,12 +156,6 @@ def _save_us(
             "expected_session_et": "2026-06-02",
             "session_close_at": "2026-06-02T16:00:00-04:00",
             "calendar_source_url": "https://www.nasdaq.com/synthetic-calendar",
-            "listing_basis": None
-            if basis_kind is None
-            else {
-                "instrument_id": "us:alpaca:00000000-0000-0000-0000-000000000001",
-                "listing_session_et": "2026-06-02",
-            },
             "iex_band": {
                 "feed": "alpaca_iex",
                 "basis": "split_adjusted_closes",
@@ -214,13 +208,14 @@ def _save_us(
     analysis = reviewed_report(draft, report_review, sip_proof=daily_proof or sip_proof)
     action_basis = None
     if basis_kind is not None:
-        assert draft.listing_basis is not None
         entry = basis_kind == "price_conditional_entry"
         action_basis = {
             "kind": basis_kind,
             "position": {
                 "source": "owner_confirmation",
-                "instrument_id": draft.listing_basis.instrument_id,
+                "ticker": draft.ticker,
+                "venue": draft.venue,
+                "share_class": draft.share_class,
                 "confirmed_at": "2026-06-03T16:15:00Z",
                 "state": "not_held" if entry else "held",
             },

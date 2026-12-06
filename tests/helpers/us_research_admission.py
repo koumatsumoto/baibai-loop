@@ -1,4 +1,4 @@
-"""Synthetic verified-calendar and current-master pins for the real US Research CLI."""
+"""Synthetic provider fixtures and verified calendar receipts for the real US Research CLI."""
 
 from __future__ import annotations
 
@@ -46,7 +46,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     RakutenBrokerRow,
     RakutenBrokerState,
     active_us_listing_sha256,
-    encode_current_listing_master,
 )
 
 _NY = ZoneInfo("America/New_York")
@@ -207,37 +206,17 @@ def observe_alpaca_us(
     ).current
 
 
-def current_flags(listing: Path, calendar: Path) -> list[str]:
-    return ["--current-listing-master", str(listing), "--calendar-proof", str(calendar)]
+def calendar_flags(calendar: Path) -> list[str]:
+    return ["--calendar-proof", str(calendar)]
 
 
-def _synthetic_inputs(draft: ReportDraft, checked_at: datetime):
+def _synthetic_calendar(draft: ReportDraft, checked_at: datetime) -> AlpacaCalendarReading:
     day = draft.expected_session_et
-    basis = draft.listing_basis
-    number = 1 if basis is None else UUID(basis.instrument_id.removeprefix("us:alpaca:")).int
-    rows = (((draft.venue, draft.ticker), number),)
-    listing = observe_alpaca_us(rows, at=datetime.combine(day, time.min, tzinfo=_NY))
-    if basis is not None and basis.listing_session_et != day:
-        listing = observe_alpaca_us(
-            rows,
-            at=datetime.combine(basis.listing_session_et, time.min, tzinfo=_NY),
-            previous=listing,
-        )
-    open_at = datetime.combine(day, time(9, 30), tzinfo=_NY)
-    sessions = [USRegularSession(day, open_at, draft.session_close_at)]
-    listing_day = listing.slice.session
-    if listing_day != day:
-        sessions.append(
-            USRegularSession(
-                listing_day,
-                datetime.combine(listing_day, time(9, 30), tzinfo=_NY),
-                datetime.combine(listing_day, time(16), tzinfo=_NY),
-            )
-        )
-    return listing, AlpacaCalendarReading(
+    opened = datetime.combine(day, time(9, 30), tzinfo=_NY)
+    return AlpacaCalendarReading(
         day,
         checked_at.astimezone(_NY).date(),
-        tuple(sessions),
+        (USRegularSession(day, opened, draft.session_close_at),),
         draft.cutoff_at,
     )
 
@@ -247,7 +226,7 @@ def prepare_with_synthetic_current(decision, analysis, *, sip_proof=None):
     return prepare_us_proposal(
         decision,
         analysis,
-        current=_synthetic_inputs(analysis.draft, now),
+        current=_synthetic_calendar(analysis.draft, now),
         checked_at=now,
         sip_proof=sip_proof,
     )
@@ -259,14 +238,14 @@ def save_with_synthetic_current(path, decision, analysis, review, *, published_a
         decision,
         analysis,
         review,
-        read_current=lambda: _synthetic_inputs(analysis.draft, published_at),
+        read_current=lambda: _synthetic_calendar(analysis.draft, published_at),
         clock=lambda: published_at,
         sip_proof=sip_proof,
     )
 
 
 def run_with_synthetic_current(args: list[str]) -> int:
-    """Migrate older fixture clocks and inputs without relaxing the real CLI."""
+    """Exercise the real authoring CLI with the fixture calendar and clock."""
     research = args[0] in {"draft-digest", "save"}
     if not research and args[0] not in {"proposal-digest", "proposal-save"}:
         return run_cli(args)
@@ -283,9 +262,7 @@ def run_with_synthetic_current(args: list[str]) -> int:
             now = decision.prepared_at + timedelta(hours=2)
     except (ValueError, OSError):
         return run_cli(args)
-    current, reading = _synthetic_inputs(draft, now)
-    listing = path.with_suffix(".listing-fixture.json")
-    listing.write_bytes(encode_current_listing_master({"US": current}))
+    reading = _synthetic_calendar(draft, now)
     calendar = write_calendar_capture(
         path.with_suffix(".calendar-fixture.json"),
         start=reading.start,
@@ -296,4 +273,4 @@ def run_with_synthetic_current(args: list[str]) -> int:
         },
         received_at=draft.cutoff_at,
     )
-    return run_cli([*args, *current_flags(listing, calendar)], now=now)
+    return run_cli([*args, *calendar_flags(calendar)], now=now)

@@ -717,7 +717,7 @@ uv run python -m tools.diagnostics.check_served_proposal --market US \
 
 指定IDの判断が公開範囲内（最新または直近履歴）にあり、保存済み査読SHA・判断・USD・立会日を含む表示JSON全体が固定Appの投影と一致する場合だけ成功。隔離生成にも使えるため、成功だけでは本番の認証応答・配信元のApp版や新規発行を証明しない。
 
-通常選抜からの受入では、同じ固定Appを `uv run --offline python -m tools.experiments.us_research_report proposal-show --db "$APP_COPY" --proposal-id "$PROPOSAL_ID"` で私有の場所に読み戻す。`analysis.draft.screening_basis` の世代ID・選抜ID・SHAが調査時の固定 `selection-context --market US` 出力と一致し、`analysis.draft.listing_basis.instrument_id`・市場・ティッカー・立会がその出力で選んだ銘柄と一致することを確認する。根拠がない判断は銘柄指定の独立調査として読めるが、上記の配信照合が成功しても選抜由来の受入には数えない。私有の選抜参照や原稿を公開用JSONやログに出さない。
+通常選抜からの受入では、同じ固定Appを `uv run --offline python -m tools.experiments.us_research_report proposal-show --db "$APP_COPY" --proposal-id "$PROPOSAL_ID"` で私有の場所に読み戻す。`analysis.draft.screening_basis` の世代ID・選抜ID・SHAが調査時の固定 `selection-context --market US` 出力と一致し、`analysis.draft` の市場・ティッカーと選抜の立会がその出力で選んだ銘柄と一致することを確認する。根拠がない判断は銘柄指定の独立調査として読めるが、上記の配信照合が成功しても選抜由来の受入には数えない。私有の選抜参照や原稿を公開用JSONやログに出さない。
 
 [Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。配備を待たせたり旧形式の互換実装を残したりしない。
 

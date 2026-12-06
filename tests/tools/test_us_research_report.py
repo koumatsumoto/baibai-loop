@@ -115,17 +115,6 @@ def _draft(*, ticker="GOOGL"):
     return draft
 
 
-@pytest.mark.parametrize(
-    ("ticker", "sha"),
-    [
-        ("GOOGL", "810488df44fd8b21511c230d36c97141df6d7a0d31cc075ffe3afd956f14eb37"),
-        ("BRK.B", "7f747ccc547d5368e69471852064c2f8a1cf0a3b06428b7233f5bcf9b9fc40d2"),
-    ],
-)
-def test_historical_listing_exchange_report_digest_remains_exact(ticker, sha):
-    assert draft_digest(ReportDraft.model_validate(_draft(ticker=ticker))) == sha
-
-
 def _write(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return str(path)
@@ -616,7 +605,7 @@ def _opinion_basis(analysis, kind, *, ceiling="125"):
     return {
         "kind": kind,
         "position": {
-            "instrument_id": source["listing_basis"]["instrument_id"],
+            **{key: source[key] for key in ("venue", "ticker", "share_class")},
             "source": "owner_confirmation",
             "confirmed_at": "2025-11-28T16:15:00Z",
             "state": "not_held" if entry else "held",
@@ -760,13 +749,13 @@ def test_authored_confidence_is_preserved_separately_from_the_advisory_action(
         ("hold", "thesis_intact", False, ("position", "state"), "not_held"),
         ("sell", "thesis_invalidated", False, ("position", "state"), "unknown"),
         ("sell", "thesis_invalidated", False, ("position", "source"), "alpaca_paper"),
-        ("buy", "price_conditional_entry", True, ("position", "instrument_id"), "1605"),
+        ("buy", "price_conditional_entry", True, ("position", "ticker"), "GOOG"),
         (
             "sell",
             "thesis_invalidated",
             False,
-            ("position", "instrument_id"),
-            "us:alpaca:00000000-0000-0000-0000-000000000002",
+            ("position", "share_class"),
+            "Class C",
         ),
         (
             "buy",
@@ -917,13 +906,13 @@ def test_opinion_price_basis_and_verified_position_are_part_of_the_review(tmp_pa
 
 
 @pytest.mark.parametrize("comparable", [True, False])
-def test_absent_opinion_basis_keeps_preexisting_decision_digest(tmp_path, capsys, comparable):
+def test_formal_review_covers_exact_decision_and_research(tmp_path, capsys, comparable):
     analysis, decision = _decision_inputs(tmp_path, capsys, comparable=comparable, price_known=True)
     decision_path = _write(tmp_path / "decision.json", decision)
     reviewed = json.loads(Path(analysis).read_bytes())
-    old_digest = sha256(canonical_json({"decision": decision, "analysis": reviewed}).encode())
+    expected_digest = sha256(canonical_json({"decision": decision, "analysis": reviewed}).encode())
     review = _review_decision(analysis, decision_path, capsys)
-    assert review["draft_sha256"] == old_digest.hexdigest()
+    assert review["draft_sha256"] == expected_digest.hexdigest()
 
 
 def test_formal_review_cannot_be_replaced_by_analysis_review_or_stale_decision(tmp_path, capsys):

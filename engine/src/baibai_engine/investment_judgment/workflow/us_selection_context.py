@@ -292,7 +292,6 @@ def require_saved_us_candidate(
     checked_at: datetime | None = None,
     known_at: datetime,
     listing: ListingKey,
-    instrument_id: str,
     issuer_cik: str,
     financial_citations: tuple[tuple[str, datetime], ...] = (),
 ) -> None:
@@ -321,13 +320,14 @@ def require_saved_us_candidate(
             )
             if latest_id != selection_id:
                 raise ValueError("a newer US screening publication supersedes the delayed basis")
-        row = next(
-            (item for item in saved.result.rows if item.instrument_id == instrument_id), None
-        )
-        if row is None or (row.primary_mic, row.symbol) != listing or not row.admits_research:
+        # The selected row owns the model key. The current target list is not an
+        # authority over the issuer, class or price observations already collected.
+        matches = [item for item in saved.result.rows if (item.primary_mic, item.symbol) == listing]
+        if len(matches) != 1 or not matches[0].admits_research:
             raise ValueError("report does not describe the selected US screening candidate")
+        row = matches[0]
         models = read_research_model_inputs_from_connection(
-            connection, generation_id, targets=(instrument_id,), market="US"
+            connection, generation_id, targets=(row.instrument_id,), market="US"
         )
         _, financial = validate_saved_us_candidate_models(models, row)
         if financial is not None:
