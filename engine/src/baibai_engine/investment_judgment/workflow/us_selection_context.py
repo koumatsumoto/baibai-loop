@@ -7,6 +7,8 @@ from sqlite3 import Connection
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from pydantic import JsonValue, TypeAdapter
+
 from baibai_engine.investment_judgment.workflow.case_screening import (
     SavedUSDiscoverySelection,
     read_latest_us_discovery_id_from_connection,
@@ -16,11 +18,20 @@ from baibai_engine.investment_judgment.workflow.case_screening import (
 from baibai_engine.machine_analysis.generation.query import (
     read_research_model_inputs_from_connection,
 )
+from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
+    SecIssuerUsdObservation,
+    SecRevenueAmbiguity,
+    sec_filing_index_url,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+    SecIssuerFinancialObservations,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 _PAGE_SIZE = 24
 _NY = ZoneInfo("America/New_York")
+_ISSUER = TypeAdapter(SecIssuerFinancialObservations)
 
 
 def read_us_discovery_context(
@@ -202,6 +213,36 @@ def _read_page(
     }
 
 
+def _check_selected_filing_clock(
+    issuer_cik: str,
+    raw: JsonValue,
+    citations: tuple[tuple[str, datetime], ...],
+) -> None:
+    # Only this exact SEC archive document has a known lower time bound.
+    if not isinstance(raw, dict) or raw.get("issuer_cik") != issuer_cik:
+        return
+    accession = raw.get("periodic_accession")
+    if not isinstance(accession, str):
+        return
+    url = sec_filing_index_url(issuer_cik, accession)
+    observed = min((at for source, at in citations if source == url), default=None)
+    if observed is None:
+        return
+    periodic = _ISSUER.validate_python(raw).periodic
+    if not isinstance(periodic, tuple):
+        return
+    columns = (column for pair in periodic for column in (pair.current, pair.prior))
+    for column in columns:
+        for fact in column.candidates if isinstance(column, SecRevenueAmbiguity) else (column,):
+            if not isinstance(fact, SecIssuerUsdObservation):
+                continue
+            filing = fact.filing
+            if (filing.issuer_cik, filing.accession) == (issuer_cik, accession):
+                if observed < filing.accepted_at:
+                    raise ValueError("SEC filing citation precedes EDGAR acceptance")
+                return
+
+
 def require_saved_us_candidate(
     path: Path,
     *,
@@ -215,6 +256,7 @@ def require_saved_us_candidate(
     listing: ListingKey,
     instrument_id: str,
     issuer_cik: str,
+    financial_citations: tuple[tuple[str, datetime], ...] = (),
 ) -> None:
     """Verify the signed selection. Only the latest known selection may bridge a price-day lag."""
     with closing(connect_read_only(path)) as connection:
@@ -250,5 +292,10 @@ def require_saved_us_candidate(
             connection, generation_id, targets=(instrument_id,), market="US"
         )
         _, financial = validate_saved_us_candidate_models(models, row)
-        if financial is not None and financial.payload.get("issuer_cik") != issuer_cik:
-            raise ValueError("report issuer differs from its selected SEC evidence")
+        if financial is not None:
+            if financial.payload.get("issuer_cik") != issuer_cik:
+                raise ValueError("report issuer differs from its selected SEC evidence")
+            if financial_citations:
+                _check_selected_filing_clock(
+                    issuer_cik, financial.payload.get("issuer_observations"), financial_citations
+                )

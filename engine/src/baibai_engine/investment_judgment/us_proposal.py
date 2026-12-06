@@ -412,6 +412,9 @@ def _require_screening_basis(
             listing=(draft.venue, draft.ticker),
             instrument_id=draft.listing_basis.instrument_id,
             issuer_cik=draft.cik,
+            financial_citations=tuple(
+                (str(f.source_url), f.observed_at) for f in draft.financial_evidence
+            ),
         )
     except (EOFError, zlib.error) as error:
         raise ValueError("the pinned US screening result is unreadable") from error
