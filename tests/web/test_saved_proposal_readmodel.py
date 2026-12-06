@@ -297,7 +297,6 @@ def test_single_projection_keeps_fixed_context_on_current_assessment_only(payloa
                 "rows": [],
             }
         },
-        issuer_names={},
     )
     mocker.patch.object(
         proposal_source,

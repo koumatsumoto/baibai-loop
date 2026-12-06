@@ -21,7 +21,7 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
-from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_backfill
+from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_prices
 from baibai_jobs.integration.us_history_plan import (
     US_HISTORY_PAGE_LIMIT,
     history_calendar_windows,
@@ -161,8 +161,12 @@ def test_historical_scope_matches_daily_eligibility_but_does_not_backdate_roster
     roster = make_us_history_roster(inventory)
     year = _plan(roster=roster, adjustment=adjustment)
     last = year.sessions[-1]
-    daily = plan_alpaca_current_roster_backfill(
-        inventory, price_session=last.trading_date, closed_at=last.close_at
+    daily = plan_alpaca_current_roster_prices(
+        inventory,
+        price_session=last.trading_date,
+        closed_at=last.close_at,
+        cutoff=_ROSTER_AT,
+        adjustment=adjustment,
     )
     assert daily is not None
     assert roster.listing_keys == tuple(target.listing_key for target in daily.targets)

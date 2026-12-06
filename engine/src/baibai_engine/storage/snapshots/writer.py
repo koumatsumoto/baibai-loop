@@ -448,7 +448,7 @@ def export_market_snapshot(
             )
         # Empty source tables produce no partition. Omit them here without claiming
         # why they are empty; release policy decides whether an omitted dataset is
-        # allowed, including required inputs and previously published history.
+        # allowed for this generation.
         populated = tuple(name for name in sorted(catalog) if _has_rows(probe, catalog[name]))
     if not populated and not allow_empty:
         raise LakeBuildError("no lake dataset holds a row in this SQLite generation")

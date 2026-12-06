@@ -26,14 +26,12 @@ from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     ProposalRecords,
     ProposalReference,
 )
-from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
-    estimate_missing,
-    saved_master_identity,
-)
+from baibai_engine.investment_judgment.trade_proposal.report_perspectives import estimate_missing
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionV5,
     selection_payload_and_sha256,
 )
+from baibai_engine.primitives.time import JST
 
 
 def has_published_proposal_for_operation(connection: sqlite3.Connection, operation_id: str) -> bool:
@@ -379,14 +377,22 @@ class ProposalRecordReader:
         rows = self._connection.execute(
             "SELECT proposal_id,published_at,as_of FROM investment_proposal"
         )
-        try:
-            dated = [
-                (date.fromisoformat(as_of), published_at, proposal_id)
-                for proposal_id, published_at, as_of in rows
-            ]
-        except ValueError as error:
-            # An unrankable day cannot be treated as older than a readable proposal.
-            raise ProposalConflictError("invalid stored proposal publication date") from error
+        dated = []
+        invalid_days = set()
+        for proposal_id, published_at, as_of in rows:
+            try:
+                day = date.fromisoformat(as_of)
+            except ValueError:
+                # The writer publishes only on the proposal's JST business day.
+                # Use its receipt solely to bound rank, never to repair or serve the row.
+                try:
+                    day = _stored_instant(published_at).astimezone(JST).date()
+                except ValueError as error:
+                    raise ProposalConflictError(
+                        "invalid stored proposal publication date"
+                    ) from error
+                invalid_days.add(proposal_id)
+            dated.append((day, published_at, proposal_id))
 
         # Validate only an outgoing correction that could remove a candidate. Older
         # unrelated bodies, including retired formats, cannot affect current ranking.
@@ -404,6 +410,8 @@ class ProposalRecordReader:
                 raise ProposalConflictError("invalid stored proposal publication header") from error
             for _, proposal_id in headers:
                 if self.erroneous_correction(proposal_id) is None:
+                    if proposal_id in invalid_days:
+                        raise ProposalConflictError("invalid stored proposal publication date")
                     return cast(str, proposal_id)
         return None
 
@@ -521,7 +529,6 @@ def saved_proposal_market_context(
 class SavedProposalReportContext:
     market: dict[str, object]
     charts: dict[str, dict[str, object]]
-    issuer_names: dict[str, tuple[str, str | None]]
 
 
 def saved_proposal_report_context(
@@ -531,18 +538,9 @@ def saved_proposal_report_context(
     selection, reason = _saved_proposal_selection(connection, proposal)
     market = _market_context_from_selection(proposal, selection, reason)
     charts: dict[str, dict[str, object]] = {}
-    issuers: dict[str, tuple[str, str | None]] = {}
     if selection is not None:
         for item in proposal.items:
             if item.assessment_ref is None:
-                identity = saved_master_identity(
-                    selection,
-                    ticker=item.ticker,
-                    proposal_as_of=proposal.as_of,
-                    prepared_at=proposal.prepared_at,
-                )
-                if identity is not None:
-                    issuers[item.ticker] = identity
                 continue
             pair = pairs[item.assessment_ref.assessment_id]
             chart = estimate_missing(
@@ -553,4 +551,4 @@ def saved_proposal_report_context(
             )
             if chart is not None:
                 charts[pair.assessment_id] = chart
-    return SavedProposalReportContext(market, charts, issuers)
+    return SavedProposalReportContext(market, charts)

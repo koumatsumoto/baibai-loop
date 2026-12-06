@@ -69,18 +69,24 @@ class Client:
         return EdinetResponse(self.now + timedelta(seconds=len(self.calls)), body)
 
 
-def test_source_only_plan_retains_out_of_window_rechecks_and_real_today_order(tmp_path):
+def test_source_only_plan_prioritizes_requested_days_and_real_today(tmp_path):
     old = DAY - timedelta(days=1000)
     old_receipt = receipt(old, at=AT - timedelta(days=1000))
     _, owner = owner_at(tmp_path, [old_receipt])
     today = DAY + timedelta(days=1)
-    client = Client(AT + timedelta(days=1))
-    report = acquire_lists(owner, client, start=DAY - timedelta(days=1), end=DAY, today=today)
-    assert client.calls == [today, DAY, old, DAY - timedelta(days=1)]
+    target = DAY - timedelta(days=1)
+    row = {"seqNumber": 1, "docID": "S100VALUE"}
+    responses = {old: EdinetRateLimitError("quota"), target: payload(target, rows=[row])}
+    client = Client(AT + timedelta(days=1), responses=responses)
+    report = acquire_lists(owner, client, start=target, end=DAY, today=today)
+    assert client.calls == [today, DAY, target]
     assert report["failed"] == []
-    assert report["received_count"] == 4
+    assert report["received_count"] == 3
+    assert report["documents"] == 1
     assert not (tmp_path / "market.sqlite").exists()
-    assert len(tuple(owner.freeze().iter_receipts())) == 5
+    originals = tuple(owner.freeze().iter_receipts())
+    assert sum(r.doc_date == old for r in originals) == 1
+    assert any(r.doc_date == target and b"S100VALUE" in r.decoded().body for r in originals)
     # The same L1 contains the real current-before-history proof. No L2 success needed.
     client = Client(AT + timedelta(days=1, hours=1))
     acquire_lists(owner, client, start=DAY - timedelta(days=1), end=DAY, today=today)

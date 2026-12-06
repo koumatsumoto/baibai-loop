@@ -34,7 +34,7 @@ DATASETS = ("jquants.daily_bars", *verification._DATASETS)
 
 @pytest.fixture
 def publication(tmp_path, monkeypatch):
-    narrow_release_policy(monkeypatch, datasets=DATASETS, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=DATASETS)
     store = MemoryR2Store()
     database = market_store(tmp_path / "market.sqlite")
     old = earnings(database, STAMP - timedelta(hours=1), "2026-10-18", "7203")

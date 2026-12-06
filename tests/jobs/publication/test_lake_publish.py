@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from tests.helpers.lake_policy import narrow_release_policy
@@ -563,13 +564,12 @@ def test_first_publication_needs_no_store_origin(
     )
 
 
-def test_publication_rejects_history_shorter_than_the_serving_release(
+def test_publication_uses_current_nonempty_optional_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     narrow_release_policy(
         monkeypatch,
         datasets=("jquants.daily_bars", "jquants.short_sale_reports", "jquants.source_pages"),
-        carries_history=None,
     )
     sqlite_path = market_store(tmp_path / "market.sqlite")
     with sqlite3.connect(sqlite_path) as connection:
@@ -595,27 +595,24 @@ def test_publication_rejects_history_shorter_than_the_serving_release(
         store=store,
         release_id="two-month-history",
     )
-    pointer = store.values["lake/pointers/market/current.json"]
-    origin = read_lake_store_origin(sqlite_path)
-    assert origin is not None
-
-    # Native prices are reconstructed independently; this unmigrated original
-    # dataset must still preserve the old serving history floor.
     with closing(sqlite3.connect(sqlite_path)) as connection, connection:
         connection.execute(
             "DELETE FROM jquants_source_pages WHERE source='financial_summaries' AND received_on < '2026-02-01'"
         )
 
-    with pytest.raises(ValueError, match="the serving release already covers"):
-        market_publish_module.publish_market_lake(
-            sqlite_path=sqlite_path,
-            mirror_root=mirror,
-            store=store,
-            release_id="shortened-history",
-        )
-
-    assert store.values["lake/pointers/market/current.json"] == pointer
-    assert read_lake_store_origin(sqlite_path) == origin
+    report = market_publish_module.publish_market_lake(
+        sqlite_path=sqlite_path,
+        mirror_root=mirror,
+        store=store,
+        release_id="current-optional-scope",
+    )
+    fixed = resolve_current_release(
+        SimpleNamespace(read_bytes=store.get_bytes),
+        catalog=LAKE_DATASETS,
+        policy=release_policy_for_profile("production"),
+    )
+    assert report.release_id == fixed.release_id == "current-optional-scope"
+    assert fixed.dataset_manifest("jquants.source_pages").coverage_start == date(2026, 2, 2)
 
 
 def test_origin_is_checked_from_the_same_sealed_snapshot_that_is_exported(

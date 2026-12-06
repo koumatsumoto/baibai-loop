@@ -9,8 +9,7 @@ from uuid import UUID
 
 import pytest
 from tests.helpers.us_research_admission import (
-    current_flags,
-    observe_alpaca_us,
+    calendar_flags,
     write_calendar_capture,
     write_sip_daily_price,
 )
@@ -31,9 +30,6 @@ from baibai_engine.machine_analysis.generation.contracts import (
     ModelGenerationStream,
 )
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    encode_current_listing_master,
-)
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
@@ -277,10 +273,6 @@ def test_unselected_share_class_is_not_a_candidate_but_can_be_an_explicit_report
 ):
     runs, raw = screening()
     raw.update(ticker="GOOG", share_class="Class C")
-    raw["listing_basis"] = {
-        "listing_session_et": str(_DAY),
-        "instrument_id": f"us:alpaca:{UUID(int=2)}",
-    }
     draft = _write(tmp_path / "draft.json", raw)
     assert main(["draft-digest", draft, "--runs-path", str(runs)]) == 2
     assert capsys.readouterr().err == "FAIL draft\n"
@@ -312,17 +304,8 @@ def test_unreadable_runs_is_a_draft_error_not_a_traceback(
     assert capsys.readouterr().err == "FAIL draft\n"
 
 
-@pytest.mark.parametrize(
-    "roster_day",
-    [
-        pytest.param(date(2026, 11, 24), id="older_verified_roster"),
-        pytest.param(date(2026, 11, 25), id="previous_roster"),
-        pytest.param(date(2026, 11, 26), id="closed_day_receipt"),
-        pytest.param(_DAY, id="completed_session_roster"),
-    ],
-)
 def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_close(
-    tmp_path, capsys, screening, roster_day
+    tmp_path, capsys, screening
 ):
     runs, raw = screening(with_sec=True)
     prior = date(2026, 11, 25)
@@ -341,14 +324,6 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
         },
         received_at=cutoff,
     )
-    listing = tmp_path / "listing.json"
-    identity = ((("XNAS", "GOOGL"), 1),)
-    saved_day = prior if roster_day == _DAY else roster_day
-    receipt_at = datetime(saved_day.year, saved_day.month, saved_day.day, 22, tzinfo=UTC)
-    roster = observe_alpaca_us(identity, at=receipt_at)
-    if roster_day == _DAY:
-        # A later refresh can confirm a UUID already observed before the price close.
-        roster = observe_alpaca_us(identity, at=friday_close + timedelta(hours=1), previous=roster)
     capture = tmp_path / "real-codec-synthetic-receipt.json"
     observations = write_sip_daily_price(
         capture,
@@ -376,19 +351,9 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
         str(runs),
         "--daily-close-proof",
         str(capture),
-        *current_flags(listing, calendar),
+        *calendar_flags(calendar),
     ]
     first = ["draft-digest", draft, *flags]
-    # A different UUID cannot claim the selected candidate. The current roster cannot be future-dated.
-    for unavailable in (
-        observe_alpaca_us(((("XNAS", "GOOGL"), 2),), at=receipt_at),
-        observe_alpaca_us(identity, at=cutoff + timedelta(seconds=1), previous=roster),
-    ):
-        listing.write_bytes(encode_current_listing_master({"US": unavailable}))
-        assert author(first, now=cutoff) == 2
-        assert capsys.readouterr().err == "FAIL draft\n"
-    prior_bytes = encode_current_listing_master({"US": roster})
-    listing.write_bytes(prior_bytes)
     # Explicitly citing a selection still requires its exact report target.
     # A standalone report may independently prove the same literal SIP price.
     standalone = _write(tmp_path / "standalone.json", {**raw, "screening_basis": None})
@@ -454,7 +419,7 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
                     **action_basis,
                     "position": {
                         "source": "owner_confirmation",
-                        "instrument_id": f"us:alpaca:{UUID(int=1)}",
+                        **{key: raw[key] for key in ("venue", "ticker", "share_class")},
                         "confirmed_at": cutoff.isoformat(),
                         "state": "not_held" if action == "buy" else "held",
                     },
@@ -462,24 +427,10 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
             },
         )
         args = ["proposal-digest", str(analysis), active, *flags]
-        # Same reviewed NY admission and price date; only the roster is delayed.
+        # Same verified NY close and current position.
         assert author(args, now=cutoff) == 0
         active_digests.append((args, json.loads(capsys.readouterr().out)))
 
-    # An eligible newer roster confirms, but never replaces, the selected UUID.
-    for rows, expected in ((identity, 0), (((("XNAS", "GOOGL"), 2),), 2)):
-        latest = observe_alpaca_us(rows, at=cutoff, previous=roster)
-        listing.write_bytes(encode_current_listing_master({"US": latest}))
-        assert author(digest, now=cutoff) == expected
-        capsys.readouterr()
-        for args, binding in active_digests:
-            assert author(args, now=cutoff) == expected
-            output = capsys.readouterr()
-            if expected == 0:
-                assert json.loads(output.out) == binding
-            else:
-                assert output.err == "FAIL US proposal draft\n"
-    listing.write_bytes(prior_bytes)
     assert author(save, now=datetime(2026, 11, 30, 21, 1, tzinfo=UTC)) == 2
     assert capsys.readouterr().err == "FAIL US proposal save\n"
     assert author(save, now=cutoff) == 0
@@ -492,15 +443,11 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     )
     saved = json.loads(capsys.readouterr().out)
     signed = saved["analysis"]["draft"]
-    assert signed["listing_basis"] == {
-        "listing_session_et": str(monday),
-        "instrument_id": f"us:alpaca:{UUID(int=1)}",
-    }
     assert signed["expected_session_et"] == signed["daily_close"]["session_et"] == str(_DAY)
     assert signed["screening_basis"] == raw["screening_basis"]
     assert saved["review"]["draft_sha256"] == decision_binding["draft_sha256"]
 
-    # The same eligible old roster is rechecked inside the actual App write transaction.
+    # A newer actual close invalidates the reviewed price inside the App transaction.
     buy_command, buy_binding = active_digests[0]
     buy_review = review("active-decision-peer", buy_binding, cutoff)
     buy_save = [
@@ -537,10 +484,6 @@ def test_same_completed_price_and_target_preserve_a_review_across_the_next_open(
     cutoff = close + timedelta(hours=1)
     next_open = datetime(2026, 11, 30, 15, tzinfo=UTC)
     runs, raw = screening(with_sec=True, published=close + timedelta(minutes=30))
-    identity = ((("XNAS", "GOOGL"), 1),)
-    roster = observe_alpaca_us(identity, at=close - timedelta(hours=1))
-    master = tmp_path / "master.json"
-    master.write_bytes(encode_current_listing_master({"US": roster}))
     calendar = write_calendar_capture(
         tmp_path / "calendar.json",
         start=_DAY,
@@ -562,7 +505,7 @@ def test_same_completed_price_and_target_preserve_a_review_across_the_next_open(
         unresolved=[],
     )
     draft = _write(tmp_path / "draft.json", raw)
-    current = ["--daily-close-proof", str(capture), *current_flags(master, calendar)]
+    current = ["--daily-close-proof", str(capture), *calendar_flags(calendar)]
     flags = [*current, "--runs-path", str(runs)]
 
     def review(name):
@@ -595,7 +538,7 @@ def test_same_completed_price_and_target_preserve_a_review_across_the_next_open(
     if not advisory:
         position = {
             "source": "owner_confirmation",
-            "instrument_id": f"us:alpaca:{UUID(int=1)}",
+            **{key: raw[key] for key in ("venue", "ticker", "share_class")},
             "confirmed_at": cutoff.isoformat(),
             "state": "not_held" if action == "buy" else "held",
         }
@@ -617,9 +560,6 @@ def test_same_completed_price_and_target_preserve_a_review_across_the_next_open(
     initialize_database(app)
     save = ["proposal-save", str(analysis), decision, decision_review, "--db", str(app)]
 
-    # Current master still identifies the reviewed instrument; no newer price has closed.
-    fresh = observe_alpaca_us(identity, at=next_open, previous=roster)
-    master.write_bytes(encode_current_listing_master({"US": fresh}))
     assert author([*digest, *current], now=next_open) == 2  # Missing pinned Selection.
     assert capsys.readouterr().err == "FAIL US proposal draft\n"
     assert author([*digest, *flags], now=next_open) == 0
@@ -652,9 +592,6 @@ def test_latest_screening_may_precede_the_independently_verified_valuation_close
         sessions={_DAY: "13:00", monday: "16:00"},
         received_at=cutoff,
     )
-    master = tmp_path / "master.json"
-    current = observe_alpaca_us(((("XNAS", "GOOGL"), 1),), at=close - timedelta(hours=2))
-    master.write_bytes(encode_current_listing_master({"US": current}))
     raw.update(
         expected_session_et=str(monday),
         session_close_at=close.isoformat(),
@@ -673,7 +610,7 @@ def test_latest_screening_may_precede_the_independently_verified_valuation_close
         str(runs),
         "--daily-close-proof",
         str(capture),
-        *current_flags(master, calendar),
+        *calendar_flags(calendar),
     ]
 
     def digest():
@@ -733,7 +670,7 @@ def test_latest_screening_may_precede_the_independently_verified_valuation_close
                 "valuation_ceiling_usd_per_share": "130",
                 "position": {
                     "source": "owner_confirmation",
-                    "instrument_id": f"us:alpaca:{UUID(int=1)}",
+                    **{key: raw[key] for key in ("venue", "ticker", "share_class")},
                     "confirmed_at": cutoff.isoformat(),
                     "state": "not_held",
                 },
@@ -815,11 +752,6 @@ def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
         received_at=cutoff,
         price="120",
     )
-    master = tmp_path / "listing.json"
-    current = observe_alpaca_us(
-        ((("XNAS", "GOOGL"), 1),), at=datetime(2026, 11, 25, 15, tzinfo=UTC)
-    )
-    master.write_bytes(encode_current_listing_master({"US": current}))
     raw.update(
         cutoff_at=cutoff.isoformat(),
         prepared_at=cutoff.isoformat(),
@@ -835,7 +767,7 @@ def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
     )
     draft = _write(tmp_path / "cutoff-draft.json", raw)
     proof_flags = ["--runs-path", str(runs), "--daily-close-proof", str(capture)]
-    original_flags = [*proof_flags, *current_flags(master, original)]
+    original_flags = [*proof_flags, *calendar_flags(original)]
     assert author(["draft-digest", draft, *original_flags], now=cutoff) == 0
     first = json.loads(capsys.readouterr().out)
     checked_flags = [*original_flags, "--checked-calendar-proof", str(checked)]
@@ -855,7 +787,7 @@ def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
     save = ["save", draft, review, "--output", str(output)]
     for flags, checked_at in (
         (original_flags, check_at),
-        ([*proof_flags, *current_flags(master, checked)], check_at),
+        ([*proof_flags, *calendar_flags(checked)], check_at),
         ([*original_flags, "--checked-calendar-proof", str(original)], check_at),
         ([*original_flags, "--checked-calendar-proof", str(future)], check_at),
         ([*original_flags, "--checked-calendar-proof", str(different_close)], check_at),
@@ -869,7 +801,6 @@ def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
     assert saved["review"]["draft_sha256"] == first["draft_sha256"]
     assert saved["draft"]["cutoff_at"] == cutoff.isoformat().replace("+00:00", "Z")
     assert saved["draft"]["expected_session_et"] == str(_DAY)
-    assert saved["draft"]["listing_basis"]["listing_session_et"] == str(_DAY)
 
 
 @pytest.mark.parametrize(

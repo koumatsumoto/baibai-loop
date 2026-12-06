@@ -216,7 +216,7 @@ def test_current_market_schema_exports_and_hydrates_complete_and_incomplete_raw_
     tmp_path, monkeypatch
 ):
     names = ("jquants.daily_bars", "jquants.source_pages")
-    narrow_release_policy(monkeypatch, datasets=names, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=names)
     source_path = market_store(tmp_path / "market.sqlite")
     connection = open_connection(source_path)
     assert connection.execute("PRAGMA user_version").fetchone()[0] == SQLITE_SCHEMA_VERSION

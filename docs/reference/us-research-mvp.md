@@ -73,18 +73,18 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 
 財務選抜を含む発行分では、同じ点検結果の `financial_coverage` に全対象の集計を出す。財務モデルの保存有無、成長判定の状態、判定材料の不足理由をモデルの有無別に確認できる。回復経路の不足は別集計とし、理由は一銘柄に複数付くことがある。モデルが保存済みでも、原本や比較期間が揃っているとは限らない。
 
-通常選抜から選んだ銘柄は、`selection-context --market US` の `generation_id`・`screening_selection_id`・`selection_sha256` を原稿の `screening_basis` に記録し、四つの作成・保存入口へ同じ `--runs-path "$PINNED_RUNS"` を渡す。選抜が評価価格より遅れているときは、同じ出力の `price_session` も `screening_basis` に写す。原稿の締切までに発行済みで、作成・保存時に渡したRunsにもその評価価格日までに新しい米国選抜がない場合だけ使う。認証Webも、調査候補を選んだ価格日と評価の対象立会日を別々に表示する。評価には別に直近完了立会の無調整SIP等を照合する。最新の完了立会と選抜の銘柄IDを照合できる適格な過去の取扱銘柄一覧は、実日付と対象日を警告して使う。購入・保有・売却も、同じNY市場日に査読済みの判断と本人が確認した同一銘柄の保有状況が揃えば、当日版マスターを待たずに保存できる。評価に使うのは実時点の直近完了立会で、次に開く市場の引けを待たない。銘柄指定の新規調査に、古いマスターとティッカーだけの日足を結び付けない。選抜された銘柄ID・市場・ティッカー・選抜の立会を照合し、保存済みのSECモデルがあればCIKも照合する。原稿の締切後に発行された候補は使わない。銘柄指定の原稿と発行済みの読戻しには不要。
+通常選抜から選んだ銘柄は、`selection-context --market US` の `generation_id`・`screening_selection_id`・`selection_sha256` を原稿の `screening_basis` に記録し、四つの作成・保存入口へ同じ `--runs-path "$PINNED_RUNS"` を渡す。選抜が評価価格より遅れているときは、同じ出力の `price_session` も `screening_basis` に写す。原稿の締切までに発行済みで、作成・保存時に渡したRunsにもその評価価格日までに新しい米国選抜がない場合だけ使う。認証Webも、調査候補を選んだ価格日と評価の対象立会日を別々に表示する。評価には別に直近完了立会の無調整SIP等を照合する。選抜元の市場・ティッカーと候補の行を照合し、その行に保存済みのSECモデルがある場合は原典のCIKを確認する。作成時・保存時とも銘柄一覧を再取得・照合しない。銘柄指定で独立に調査する場合、選抜の参照やRunsは不要。
 
-新規の `draft-digest` / `save` には取得時の現行マスターと固定したPaperのNY暦を渡す。`--calendar-proof` には取得の `calendar.json`、または[合成例の形式](../../tests/tools/test_us_research_report_daily_close.py)で固定した、`date_type=TRADING` の完全な実受領を使う。暦も価格も、URL・全文受領時刻・応答全文とSHAを後付けしない。
+新規の `draft-digest` / `save` には固定したPaperのNY暦を渡す。`--calendar-proof` には取得の `calendar.json`、または[合成例の形式](../../tests/tools/test_us_research_report_daily_close.py)で固定した、`date_type=TRADING` の完全な実受領を使う。暦も価格も、URL・全文受領時刻・応答全文とSHAを後付けしない。
 
 ```bash
 uv run --offline python -m tools.experiments.us_research_report draft-digest \
   "$DRAFT" --daily-close-proof "$PRICE_PROOF" \
-  --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
+  --calendar-proof "$CALENDAR_PROOF"
 # 別担当が出力を照合して "$ANALYSIS_REVIEW" を作成した後に保存する。
 uv run --offline python -m tools.experiments.us_research_report save \
   "$DRAFT" "$ANALYSIS_REVIEW" --output "$REVIEWED" --daily-close-proof "$PRICE_PROOF" \
-  --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
+  --calendar-proof "$CALENDAR_PROOF"
 ```
 
 NYの日付が変わって取得時の暦が確認時刻をカバーしない場合、`draft-digest` / `save` に `--checked-calendar-proof "$CHECKED_CALENDAR_PROOF"` を追加できる。確認時点までに正規取得した別の暦で、最新の完了立会と引け時刻が変わっていないことだけを確認する。元の `--calendar-proof`、価格原本、原稿締切は置き換えない。提案の作成・保存入口は従来どおり、その時点の暦を `--calendar-proof` に渡す。
@@ -114,7 +114,7 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 
 新規の価格に依存する `buy`・`hold`・`sell` には、直近完了立会に結び付いたAlpacaの無調整SIP日足と固定受領（`--daily-close-proof`）が必要。取引所ページのURLを書いただけの終値、IEX、前立会値は代用しない。XNAS・XNYSで価格に依存しない保有仮説の判断は、本人確認・一次資料と別査読で扱い、値付けや執行条件を示さない。それ以外の対象市場ではこの判断にも検証済みSIP日足が必要。既存の見送り・保留の署名は変えない。
 
-買い・保有・売却では、本人が確認した保有状態・同一Alpaca銘柄ID・確認時刻と判断の種類を `action_basis` に記して別査読する。確認内容・内部ID・原仮説や資料の私有参照を公開用の `reason`・`revisit_when` に転載しない。
+買い・保有・売却では、本人が確認した市場・ティッカー・株式クラス・保有状態・確認時刻と判断の種類を `action_basis` に記して別査読する。確認内容・内部ID・原仮説や資料の私有参照を公開用の `reason`・`revisit_when` に転載しない。
 
 配信する `reason` には最も強い確認済みの反証と、それでもその判断にする理由を書く。別担当が原典を確認した一次資料1〜2件も簡潔に添える。反証が未確認なら、見直し条件と混ぜず何が未確認かを書く。
 
@@ -131,19 +131,19 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 ```bash
 uv run --offline python -m tools.experiments.us_research_report proposal-digest \
   "$REVIEWED" "$DECISION" --daily-close-proof "$PRICE_PROOF" \
-  --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
-# 提案本文を別に査読し、最新の一覧・暦を用意して再照合する。
+  --calendar-proof "$CALENDAR_PROOF"
+# 提案本文を別に査読し、その時点の暦と同じ終値の原本を用意する。
 uv run --offline python -m tools.experiments.us_research_report proposal-save \
   "$REVIEWED" "$DECISION" "$DECISION_REVIEW" --db "$APP_COPY" \
   --daily-close-proof "$PRICE_PROOF" \
-  --current-listing-master "$CURRENT_LISTING_MASTER" --calendar-proof "$CALENDAR_PROOF"
+  --calendar-proof "$CALENDAR_PROOF"
 uv run --offline python -m tools.experiments.us_research_report proposal-show \
   --db "$APP_COPY" --proposal-id "$PROPOSAL_ID"
 ```
 
-分析査読と提案査読を使い回さない。提案ID・原稿SHAと元の査読済み分析を結び付け、保存時にも同じ銘柄ID・取引所・直近完了立会を確認する。休場日の再取得でも同一銘柄・同一立会なら同じ査読を使えるが、異なれば見直す。原本は保存済みの読戻しに不要。ID省略時は最新1件、該当なしは `null`（終了1）、DBや保存行の異常はエラー（終了2）。異常時に旧判断を代用しない。隔離Appの成功は本番配信・発注を意味しない。
+分析査読と提案査読を使い回さない。提案ID・原稿SHAと元の査読済み分析を結び付け、保存時にも対象銘柄の価格と直近完了立会を確認する。休場日の再取得でも同一銘柄・同一立会なら同じ査読を使えるが、異なれば見直す。原本は保存済みの読戻しに不要。ID省略時は最新1件、該当なしは `null`（終了1）、DBや保存行の異常はエラー（終了2）。異常時に旧判断を代用しない。隔離Appの成功は本番配信・発注を意味しない。
 
-次のNY立会に移っても直近完了立会が変わっていなければ、選抜付きの見送り・保留だけは前立会の査読を新規保存に使える。購入・保有・売却、および選抜を使わない新規提案は新しい立会に合わせて分析を照合し、査読し直す。
+次のNY立会が始まっても、直近の完了立会が同じなら、同じ価格と根拠の査読を使う。新しい引けを確認した後は、その価格で分析し直す。
 
 後発の事実や価格を根拠に判断を変える場合は、その時点の根拠で分析と提案を別々に査読し、新しい提案IDで発行する。発行時点ですでにあった誤りが後から判明した場合は、判断の変更と区別し、元の提案ID・提案査読の `draft_sha256`・誤りの根拠を私有の作業記録に残す。米国株には正式な提案訂正の登録経路がなく、発行済み本文や査読は書き換えない。別IDで発行しても元の提案はAppに残り、訂正済みにはならない。
 

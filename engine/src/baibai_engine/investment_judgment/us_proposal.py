@@ -46,15 +46,9 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
 from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.investment_judgment.contracts import PerspectiveAssessment, PerspectiveModel
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
-from baibai_engine.investment_judgment.us_research_admission import (
-    USResearchListingBasis,
-    require_us_research_listing,
-)
+from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
-)
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    CurrentListingMarket,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.numbers import finite_decimal
@@ -271,9 +265,6 @@ class ReportDraft(_Record):
     expected_session_et: date
     session_close_at: _ReportClock
     calendar_source_url: HttpUrl
-    listing_basis: USResearchListingBasis | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
     screening_basis: _ScreeningBasis | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -298,7 +289,6 @@ class ReportDraft(_Record):
 
     @model_validator(mode="after")
     def _evidence(self) -> Self:
-        cutoff_et = _exchange_date(self.cutoff_at)
         calendar_cited = str(self.calendar_source_url) == CALENDAR_URL or _listing_https(
             self.calendar_source_url, self.venue
         )
@@ -307,21 +297,6 @@ class ReportDraft(_Record):
             or self.session_close_at > self.cutoff_at
             or _exchange_date(self.session_close_at) != self.expected_session_et
             or not calendar_cited
-            or (
-                self.listing_basis is not None
-                and (
-                    not self.expected_session_et <= self.listing_basis.admitted_session <= cutoff_et
-                    or (
-                        self.listing_basis.admission_session_et is not None
-                        and (
-                            self.screening_basis is None
-                            or self.listing_basis.listing_session_et > self.expected_session_et
-                            or self.listing_basis.listing_session_et
-                            >= self.listing_basis.admitted_session
-                        )
-                    )
-                )
-            )
         ):
             raise ValueError("invalid report cutoff or calendar citation")
         if any(
@@ -371,7 +346,7 @@ class ReportDraft(_Record):
         comparison = self.comparison
         if comparison is not None and (
             self.comparison_price is None
-            or comparison.horizon_et <= cutoff_et
+            or comparison.horizon_et <= _exchange_date(self.cutoff_at)
             or comparison.downside.total > comparison.base.total
         ):
             raise ValueError("cash comparison requires a price basis and coherent scenarios")
@@ -393,8 +368,8 @@ def _require_screening_basis(
         if path is not None:
             raise ValueError("a pinned Runs requires an explicit US report screening basis")
         return
-    if path is None or draft.listing_basis is None:
-        raise ValueError("a screening-based US report requires its pinned Runs and listing")
+    if path is None:
+        raise ValueError("a screening-based US report requires its pinned Runs")
     from baibai_engine.investment_judgment.workflow.us_selection_context import (
         require_saved_us_candidate,
     )
@@ -410,7 +385,6 @@ def _require_screening_basis(
             checked_at=checked_at,
             known_at=draft.cutoff_at,
             listing=(draft.venue, draft.ticker),
-            instrument_id=draft.listing_basis.instrument_id,
             issuer_cik=draft.cik,
             financial_citations=tuple(
                 (str(f.source_url), f.observed_at) for f in draft.financial_evidence
@@ -422,31 +396,25 @@ def _require_screening_basis(
 
 def admit_new_us_report(
     draft: ReportDraft,
-    current: CurrentListingMarket | None,
     calendar: AlpacaCalendarReading,
     *,
     checked_at: datetime,
     runs_path: Path | None = None,
     checked_calendar: AlpacaCalendarReading | None = None,
 ) -> ReportDraft:
-    """Bind even a price-incomplete draft to the current listing and known session."""
+    """Check the actual price session and optional discovery evidence for this report."""
     if checked_at.utcoffset() is None or draft.prepared_at > checked_at:
         raise ValueError("US Research draft is after the admission instant")
-    basis = require_us_research_listing(
-        current,
+    require_us_price_session(
         calendar,
-        key=(draft.venue, draft.ticker),
         cutoff=draft.cutoff_at,
         checked_at=checked_at,
         price_session=draft.expected_session_et,
         session_close_at=draft.session_close_at,
         checked_calendar=checked_calendar,
     )
-    if draft.listing_basis is not None and draft.listing_basis.instrument_id != basis.instrument_id:
-        raise ValueError("US Research draft identifies a different listing instance")
-    admitted = draft.model_copy(update={"listing_basis": basis})
-    _require_screening_basis(admitted, runs_path, checked_at=checked_at)
-    return admitted
+    _require_screening_basis(draft, runs_path, checked_at=checked_at)
+    return draft
 
 
 @dataclass(frozen=True, slots=True)
@@ -632,22 +600,6 @@ def render(draft: ReportDraft, review: ReportReview) -> bytes:
         "",
         "## 観測価格と評価",
     ]
-    if draft.listing_basis is not None:
-        basis = draft.listing_basis
-        if basis.admission_session_et is None:
-            lines.insert(5, f"- 現行銘柄区分の対象立会（ET）: {basis.listing_session_et}")
-        elif basis.listing_session_et == draft.expected_session_et:
-            lines.insert(
-                5,
-                f"- 使用した価格日の銘柄マスター（ET）: {basis.listing_session_et}"
-                f"、調査の判定立会（ET）: {basis.admission_session_et}",
-            )
-        else:
-            lines.insert(
-                5,
-                f"- 使用した前立会の銘柄マスター（ET）: {basis.listing_session_et}"
-                f"、調査の判定立会（ET）: {basis.admission_session_et}",
-            )
     if draft.screening_basis is not None and draft.screening_basis.price_session is not None:
         lines.insert(
             5, f"- 調査候補を選んだ選抜の価格日（ET）: {draft.screening_basis.price_session}"
@@ -809,7 +761,9 @@ class _USPositionFact(_Record):
     """Owner-attested as-of state, not an account, order, or balance."""
 
     source: Literal["owner_confirmation"]
-    instrument_id: Text
+    venue: PrimaryUSVenue
+    ticker: Annotated[str, Field(pattern=_TICKER_PATTERN, max_length=_TICKER_MAX_LENGTH)]
+    share_class: Text
     confirmed_at: _ReportClock
     state: Literal["held", "not_held"]
 
@@ -910,7 +864,11 @@ def _validate_decision(draft: USProposalDraft, analysis: ReviewedReport) -> None
     if basis is None:
         raise ValueError("US buy, hold and sell require an action basis")
     position = basis.position
-    if report.listing_basis is None or position.instrument_id != report.listing_basis.instrument_id:
+    if (position.venue, position.ticker, position.share_class) != (
+        report.venue,
+        report.ticker,
+        report.share_class,
+    ):
         raise ValueError("US position confirmation must identify the reviewed listing")
     if not report.session_close_at <= position.confirmed_at <= draft.prepared_at:
         raise ValueError("US position confirmation must be between session close and decision")
@@ -957,7 +915,7 @@ def _decision_digest(draft: USProposalDraft, analysis: ReviewedReport) -> str:
     )
 
 
-type USProposalCurrentInputs = tuple[CurrentListingMarket | None, AlpacaCalendarReading]
+type USProposalCurrentInputs = AlpacaCalendarReading
 
 
 class USProposalPriceUnverified(ValueError):
@@ -974,18 +932,13 @@ def _require_current_us_proposal(
     if checked_at.utcoffset() is None or draft.prepared_at > checked_at:
         raise ValueError("US decision draft is after the admission instant")
     report = analysis.draft
-    if report.listing_basis is None:
-        raise ValueError("new US decision requires a currently admitted analytical report")
-    actual = require_us_research_listing(
-        *current,
-        key=(report.venue, report.ticker),
+    require_us_price_session(
+        current,
         cutoff=checked_at,
         checked_at=checked_at,
         price_session=report.expected_session_et,
         session_close_at=report.session_close_at,
     )
-    if report.listing_basis.instrument_id != actual.instrument_id:
-        raise ValueError("US decision analysis identifies a different current instrument")
     if draft.action == "defer" and report.comparison_price is None:
         raise USProposalPriceUnverified("recover the verified US close before saving a defer")
 

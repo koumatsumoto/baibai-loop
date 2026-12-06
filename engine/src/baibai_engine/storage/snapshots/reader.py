@@ -100,15 +100,13 @@ def resolve_current_release(
     *,
     policy: ReleasePolicy,
     catalog: Mapping[str, LakeDataset],
-    published_coverage_start: Mapping[str, date] | None = None,
 ) -> FixedRelease:
-    """Freeze current and require policy, including a history floor if supplied."""
+    """Freeze current and require its declared policy."""
     return resolve_policy_release(
         source,
         _read_current_pointer(source),
         policy=policy,
         catalog=catalog,
-        published_coverage_start=published_coverage_start,
     )
 
 
@@ -118,7 +116,6 @@ def resolve_policy_release(
     *,
     policy: ReleasePolicy,
     catalog: Mapping[str, LakeDataset],
-    published_coverage_start: Mapping[str, date] | None = None,
 ) -> FixedRelease:
     """Apply the current production policy to an already selected release."""
     catalog = freeze_catalog(catalog)
@@ -132,7 +129,6 @@ def resolve_policy_release(
             release.manifest,
             release.dataset_manifests,
             policy=policy,
-            published_coverage_start=published_coverage_start,
             catalog={
                 name: descriptor.read_contract(release.dataset_manifests[name].contract_version)
                 if name in release.dataset_manifests

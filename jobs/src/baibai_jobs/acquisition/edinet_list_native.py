@@ -80,7 +80,7 @@ def acquire_lists(
         active = end
         rows += today_rows if end == today else obtain(end, force=True)
         for day in sorted(received):
-            if day >= end or day in fetched or not received[day]:
+            if day < start or day >= end or day in fetched or not received[day]:
                 continue
             projection = project_document_list(received[day])
             selected = projection.selected_receipt

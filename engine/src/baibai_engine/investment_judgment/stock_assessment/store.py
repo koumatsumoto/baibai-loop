@@ -107,13 +107,9 @@ def _read_fixed_pair(connection: sqlite3.Connection, assessment_id: str) -> Revi
 def load_reviewed_assessment(
     connection: sqlite3.Connection, assessment_id: str
 ) -> ReviewedAssessment:
-    """Read one exact immutable pair and, for a refresh, its immediate evidence only."""
+    """Verify this published assessment and its own Review; no prior report is required."""
     try:
         pair = _read_fixed_pair(connection, assessment_id)
-        if (refresh := pair.document.refresh) is not None:
-            if refresh.prior_assessment_ref.assessment_id == assessment_id:
-                raise ResearchValidationError("Assessment cannot refresh itself")
-            _verify_prior_ref(connection, refresh.prior_assessment_ref, pair.document)
     except ValueError as error:
         raise ResearchValidationError(f"要再評価: {assessment_id}: {error}") from error
     return pair

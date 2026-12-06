@@ -306,7 +306,6 @@ def run_history_full(
     calendar_key = prefix + "calendar.json"
     next_request = monotonic_clock()
     source_requests = 0
-    saved: SavedObject | None = None
     first_checkpoint: SavedObject | None = None
     closed_tail: tuple[AlpacaCalendarReading, AlpacaHTTPReceipt | None] | None = None
     source_auth = cache(credentials)
@@ -326,20 +325,14 @@ def run_history_full(
         source_requests += 1
 
     def check_shard_ceiling(roster: USHistoryRoster) -> None:
-        if max_shards is None or saved is not None:
-            return  # Readback of an already sealed period cannot add archive bytes.
+        if max_shards is None:
+            return
         needed = history_shard_count(len(roster.targets), through=through)
         if needed > max_shards:
             report.update(eligible_symbols=len(roster.targets), shards_planned=needed)
             raise _Stopped("budget_exhausted", "shard_limit_exceeded")
 
     def fetch_roster() -> USHistoryRoster:
-        if (
-            saved is not None
-            or first_checkpoint is not None
-            or store.head(calendar_key) is not None
-        ):
-            raise LakePublishError("fixed historical SIP roster is absent")
         if through is not None:
             # Reject an invalid explicit boundary before permanently choosing a cohort.
             fetch_calendar(*ranges[-1])
@@ -359,7 +352,7 @@ def run_history_full(
         start: date, end: date
     ) -> tuple[AlpacaCalendarReading, AlpacaHTTPReceipt | None]:
         nonlocal closed_tail
-        if saved is not None or first_checkpoint is not None:
+        if first_checkpoint is not None:
             raise LakePublishError("fixed historical SIP calendar is absent")
         if end == through and closed_tail is not None:
             return closed_tail
@@ -402,12 +395,35 @@ def run_history_full(
     try:
         check_budget()
         saved = trace.call("manifest_probe", read_write_once_private, store, manifest_key)
-        if saved is None:
-            first_checkpoint = trace.call(
-                "checkpoint_probe", read_write_once_private, store, _checkpoint_key(prefix, 0)
-            )
+        if saved is not None:
+            manifest = _Manifest.model_validate_json(saved.payload)
+            if (manifest.year, manifest.through) != (year, through):
+                raise ValueError("historical SIP completion belongs to a different period")
+            # The seal records what was saved. Consumers verify actual source bytes when read.
+            return 0, {
+                **report,
+                "status": "already_saved",
+                "sha256": sha256(saved.payload).hexdigest(),
+                "manifest_bytes": len(saved.payload),
+                "priced": sum(part.priced for part in manifest.shards),
+                "zero_volume": sum(part.zero_volume for part in manifest.shards),
+                "expected": sum(part.expected for part in manifest.shards),
+                "source_requests": 0,
+                "shards_saved_this_run": 0,
+                "shards_verified_by_head": 0,
+            }
+        first_checkpoint = trace.call(
+            "checkpoint_probe", read_write_once_private, store, _checkpoint_key(prefix, 0)
+        )
         check_budget()
-        roster = read_or_freeze_us_history_roster(store, fetch_roster)
+        roster = read_or_freeze_us_history_roster(
+            store,
+            period_prefix=prefix,
+            period_started=lambda: (
+                first_checkpoint is not None or store.head(calendar_key) is not None
+            ),
+            fetch_roster=fetch_roster,
+        )
         check_shard_ceiling(roster)
         roster_sha256 = roster.digest
         check_budget()
@@ -446,19 +462,6 @@ def run_history_full(
             first_session=plan.sessions[0].trading_date.isoformat(),
             last_session=plan.sessions[-1].trading_date.isoformat(),
         )
-        prior = None
-        if saved is not None:
-            prior = _Manifest.model_validate_json(saved.payload)
-            if (
-                prior.year != year
-                or prior.through != through
-                or prior.roster_sha256 != roster_sha256
-                or prior.calendar_sha256 != calendar_sha256
-                or prior.plan_sha256 != digest
-                or len(prior.shards) != len(plan.batches)
-                or prior.payload() != saved.payload
-            ):
-                raise ValueError("historical SIP completion seal belongs to another plan")
 
         def verify_parts(parts: tuple[_ShardSeal, ...]) -> None:
             nonlocal verified_by_head
@@ -472,33 +475,30 @@ def run_history_full(
                 seals.append(part)
                 verified_by_head += 1
 
-        if prior is not None:
-            verify_parts(prior.shards)
-        else:
-            while len(seals) < len(plan.batches):
-                check_budget()
-                first = len(seals)
-                record = (
-                    first_checkpoint
-                    if first == 0
-                    else trace.call(
-                        "checkpoint_probe",
-                        read_write_once_private,
-                        store,
-                        _checkpoint_key(prefix, first),
-                    )
+        while len(seals) < len(plan.batches):
+            check_budget()
+            first = len(seals)
+            record = (
+                first_checkpoint
+                if first == 0
+                else trace.call(
+                    "checkpoint_probe",
+                    read_write_once_private,
+                    store,
+                    _checkpoint_key(prefix, first),
                 )
-                if record is None:
-                    break
-                progress = _Checkpoint.model_validate_json(record.payload)
-                if (
-                    progress.plan_sha256 != digest
-                    or progress.first != first
-                    or first + len(progress.shards) > len(plan.batches)
-                ):
-                    raise ValueError("historical SIP checkpoint belongs to another plan")
-                verify_parts(progress.shards)
-            checkpoint_first = len(seals)
+            )
+            if record is None:
+                break
+            progress = _Checkpoint.model_validate_json(record.payload)
+            if (
+                progress.plan_sha256 != digest
+                or progress.first != first
+                or first + len(progress.shards) > len(plan.batches)
+            ):
+                raise ValueError("historical SIP checkpoint belongs to another plan")
+            verify_parts(progress.shards)
+        checkpoint_first = len(seals)
 
         closes = {session.trading_date: session.close_at for session in plan.sessions}
         for index, batch in enumerate(plan.batches[len(seals) :], len(seals)):
@@ -542,13 +542,11 @@ def run_history_full(
                 )
                 new_shards += disposition == "saved"
             seals.append(_ShardSeal.from_shard(found))
-            if checkpoint_first is not None and len(seals) - checkpoint_first == _CHECKPOINT_SHARDS:
+            if len(seals) - checkpoint_first == _CHECKPOINT_SHARDS:
                 _save_checkpoint(store, prefix, digest, checkpoint_first, seals, trace)
                 checkpoint_first = len(seals)
 
         if not any(part.priced for part in seals):
-            if prior is not None:
-                raise LakePublishError("historical SIP completion seal has no usable prices")
             raise _Stopped("no_priced_observations", "verified_no_usable_prices")
         manifest = _Manifest(
             year=year,
@@ -559,11 +557,8 @@ def run_history_full(
             shards=tuple(seals),
         )
         payload = manifest.payload()
-        if saved is None:
-            check_budget()
-            outcome = _save_proof(store, manifest_key, payload, trace, "manifest")
-        else:
-            outcome = "already_saved"
+        check_budget()
+        outcome = _save_proof(store, manifest_key, payload, trace, "manifest")
         report.update(
             status=outcome, sha256=sha256(payload).hexdigest(), manifest_bytes=len(payload)
         )

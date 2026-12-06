@@ -109,7 +109,7 @@ def retained_records(db_path, request_id):
 def test_legacy_source_only_fixed_release_retains_raw_pages_without_projecting(
     tmp_path, monkeypatch, source, target, table
 ):
-    narrow_release_policy(monkeypatch, datasets=("jquants.source_pages",), carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=("jquants.source_pages",))
     if source == "master":
         record = {
             "Date": target,
@@ -596,7 +596,7 @@ def test_margin_alert_same_three_column_identity_conflict_preserves_stored_rows(
 def test_margin_alert_lake_round_trip_preserves_three_column_identity(
     db_path, tmp_path, monkeypatch
 ):
-    narrow_release_policy(monkeypatch, datasets=("jquants.margin_alerts",), carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=("jquants.margin_alerts",))
     records = _margin_alert_records_2018()
     request_id = receive(db_path, "margin_alerts", {"date": "2018-08-10"}, body(records), FIRST_AT)
     assert (

@@ -298,7 +298,7 @@ def test_explicit_refresh_cli_uses_jpx_refresh_and_closes_it(tmp_path: Path) -> 
 def test_fixed_release_roundtrip_carries_l1_and_capital_l2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    narrow_release_policy(monkeypatch, datasets=DATASETS, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=DATASETS)
     source_path = market_store(tmp_path / "source.sqlite")
     body = _corrected_workbook()
     JPXRefresh(sqlite_path=source_path, session=_session(body)).refresh_capital_policy_snapshot(

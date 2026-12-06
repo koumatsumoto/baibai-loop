@@ -185,7 +185,7 @@ def test_write_rejects_pending_transaction_and_read_preserves_it(tmp_path: Path)
 def test_fixed_release_roundtrip_preserves_exact_receipt_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    narrow_release_policy(monkeypatch, datasets=DATASETS, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=DATASETS)
     source_path = market_store(tmp_path / "source.sqlite")
     with closing(open_connection(source_path)) as conn:
         first = _retain(conn)
@@ -203,7 +203,6 @@ def test_fixed_release_roundtrip_preserves_exact_receipt_rows(
         item for item in PRODUCTION_RELEASE_POLICY.datasets if item.dataset == contract.name
     )
     assert not policy.required
-    assert policy.carries_history
     assert not policy.require_complete_coverage
     mirror = tmp_path / "mirror"
     built = datetime(2026, 10, 17, tzinfo=UTC)

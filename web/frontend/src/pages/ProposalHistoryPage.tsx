@@ -143,8 +143,8 @@ export function ProposalPage() {
   const checkLatest = Boolean(proposalId && ticker
     && params.getAll('proposal').length === 1 && params.getAll('ticker').length === 1
     && ((error instanceof ApiError && error.status === 404)
-      || (isHistoryEnvelope(data) && data.status === 'unavailable'
-        && !data.unavailable_proposal_ids.includes(proposalId))))
+      || (isHistoryEnvelope(data) && !data.unavailable_proposal_ids.includes(proposalId)
+        && !data.proposals.some(row => savedProposalId(row) === proposalId))))
   useEffect(() => {
     const controller = new AbortController()
     fetchJson<unknown>('/api/proposal/history', { signal: controller.signal })
@@ -185,7 +185,7 @@ export function ProposalPage() {
         proposal={proposal}
         item={item}
         generatedAt={view.generated_at}
-        above={<><BackToReports /><p role="status">履歴を読み取れません。指定された最新の保存レポートを表示しています。</p></>}
+        above={<><BackToReports /><p role="status">指定された最新の保存レポートを表示しています。</p></>}
       />
     }
   }

@@ -405,7 +405,6 @@ def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitti
             session=fixed.technical.price_session,
             known_at=datetime.now(UTC),
             listing=(not_admitted["primary_mic"], not_admitted["symbol"]),
-            instrument_id=not_admitted["instrument_id"],
             issuer_cik=sec_fixture._CIK,
         )
     assert sha256(path.read_bytes()).digest() == before
@@ -631,7 +630,6 @@ def test_cli_and_report_admission_use_same_saved_candidate_evidence(
             session=ready.technical.price_session,
             known_at=evidence_cutoff,
             listing=target.listing_key,
-            instrument_id=target.instrument_id,
             issuer_cik=issuer,
         )
 

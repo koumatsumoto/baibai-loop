@@ -35,7 +35,6 @@ from baibai_engine.investment_judgment.us_proposal import (
     ReportReview,
     ReviewedReport,
     SipCloseProof,
-    USProposalCurrentInputs,
     USProposalDraft,
     USProposalPriceUnverified,
     USProposalReview,
@@ -48,9 +47,6 @@ from baibai_engine.investment_judgment.us_proposal import (
     require_close_receipt,
     reviewed_report,
     save_us_proposal,
-)
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    read_local_listing_master,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationStopped
@@ -261,13 +257,10 @@ def calendar_proof_from_bytes(data: bytes) -> AlpacaCalendarReading:
     )
 
 
-def _current_inputs(args: argparse.Namespace) -> USProposalCurrentInputs:
-    if args.current_listing_master is None or args.calendar_proof is None:
-        raise ValueError("new US Research or decision requires the current master and calendar")
-    return (
-        read_local_listing_master(args.current_listing_master).get("US"),
-        _calendar_proof(args.calendar_proof),
-    )
+def _current_calendar(args: argparse.Namespace) -> AlpacaCalendarReading:
+    if args.calendar_proof is None:
+        raise ValueError("new US research or decision requires the US trading calendar")
+    return _calendar_proof(args.calendar_proof)
 
 
 def _proof(draft: ReportDraft, args: argparse.Namespace) -> CloseProof | None:
@@ -354,12 +347,6 @@ def build_parser() -> _Parser:
             "--runs-path", type=Path, help="pinned local Runs for a screening-based report"
         )
         authoring.add_argument(
-            "--current-listing-master",
-            type=Path,
-            metavar="PATH",
-            help="required: pinned local listing master with current Alpaca US scope",
-        )
-        authoring.add_argument(
             "--calendar-proof",
             type=Path,
             metavar="RECEIPT",
@@ -427,7 +414,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         elif args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
             proof = _proof(draft, args)
-            current = _current_inputs(args)
+            current = _current_calendar(args)
             checked_calendar = (
                 _calendar_proof(args.checked_calendar_proof)
                 if args.checked_calendar_proof is not None
@@ -436,7 +423,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             checked_at = checked_time()
             draft = admit_new_us_report(
                 draft,
-                *current,
+                current,
                 checked_at=checked_at,
                 runs_path=args.runs_path,
                 checked_calendar=checked_calendar,
@@ -487,7 +474,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 digest_value = prepare_us_proposal(
                     decision,
                     analysis,
-                    current=_current_inputs(args),
+                    current=_current_calendar(args),
                     checked_at=checked_time(),
                     sip_proof=proof,
                     runs_path=args.runs_path,
@@ -500,7 +487,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     decision,
                     analysis,
                     review,
-                    read_current=lambda: _current_inputs(args),
+                    read_current=lambda: _current_calendar(args),
                     clock=checked_time,
                     sip_proof=proof,
                     runs_path=args.runs_path,

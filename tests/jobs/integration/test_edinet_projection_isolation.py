@@ -206,11 +206,10 @@ def test_edinet_failure_is_publishable_but_remains_unreadable_and_reported_after
         "edinet.document_lists",
         "jquants.market_calendar",
     )
-    narrow_release_policy(monkeypatch, datasets=names, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=names)
     policy = release_policy_for_profile("production")
     policies = {item.dataset: item for item in policy.datasets}
     assert policies["edinet.documents"].required is True
-    assert policies["edinet.documents"].carries_history is True
     assert policies["edinet.documents"].require_complete_coverage is False
     assert policies["jquants.market_calendar"].require_complete_coverage is True
     if other_partial:

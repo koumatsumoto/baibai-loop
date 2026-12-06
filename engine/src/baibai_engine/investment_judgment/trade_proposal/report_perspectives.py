@@ -669,24 +669,6 @@ def _fixed_target(selection: Row, ticker: str) -> _FixedTarget | None:
     return _FixedTarget(i, cutoff, limit, model_as_of, clock, _rows(g.get("models")))
 
 
-def saved_master_identity(
-    selection: Row, *, ticker: str, proposal_as_of: date, prepared_at: datetime
-) -> tuple[str, str | None] | None:
-    """Use the issuer label from the target's fixed generation, not its price day."""
-    target = _fixed_target(selection, ticker)
-    if target is None or target.cutoff > prepared_at or target.research_as_of > proposal_as_of:
-        return None
-    master = _own(target.market(ticker).get("master"), ticker)
-    name, sector = master.get("name"), master.get("sector_33")
-    if not _day(
-        master.get("snapshot_date"), target.model_evaluated_at.astimezone(JST).date()
-    ) or not isinstance(name, str):
-        return None
-    if not name.strip():
-        return None
-    return name, sector if isinstance(sector, str) and sector.strip() else None
-
-
 def estimate_missing(
     selection: Row, *, ticker: str, recorded: set[str], selection_sha256: str
 ) -> Row | None:

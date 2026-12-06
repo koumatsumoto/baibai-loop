@@ -1,14 +1,8 @@
 name: cloud-us-market-inputs
 
 # Standalone recovery shares the ordinary US acquisition code and writer queue.
-# A date selects an isolated current-roster backfill, not ordinary daily inputs.
 on:
   workflow_dispatch:
-    inputs:
-      ny_session:
-        description: "空欄は直近の引け済みNY立会を通常取得。日付指定（YYYY-MM-DD）は現在の銘柄一覧でその1日だけ別保存"
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -49,11 +43,10 @@ jobs:
         run: |
           created_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
           printf 'created_at=%s\n' "$created_at" >> "$GITHUB_OUTPUT"
-      - name: Collect US market inputs or save an isolated backfill
+      - name: Collect US market inputs
         id: us-market-inputs
         env:
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
-          NY_SESSION: ${{ inputs.ny_session }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

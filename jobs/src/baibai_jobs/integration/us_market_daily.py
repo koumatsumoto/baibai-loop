@@ -51,7 +51,6 @@ from baibai_jobs.integration.listing_master_current import (
     read_current_listing_master_bytes,
 )
 from baibai_jobs.integration.market_l1_cycle import L1PriceStage, run_market_l1_cycle
-from baibai_jobs.integration.us_current_roster_backfill import run_current_roster_sip_backfill
 from baibai_jobs.integration.us_daily_handoff import (
     alpaca_paper_credentials_from_env,
     paced_sip_bar_reader,
@@ -65,6 +64,7 @@ from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_pri
 from baibai_jobs.integration.us_daily_prices import (
     collect_planned_us_daily_prices,
     latest_closed_us_session,
+    native_sip_scope,
     require_native_sip_scope,
 )
 from baibai_jobs.integration.us_history_current import retain_current_us_split_prices
@@ -159,9 +159,11 @@ def _save_previous_prices(
     basis["listing_received_at"] = listing.received_at.isoformat()
     if listing.slice.session < cutoff.astimezone(_NY).date():
         basis["listing_warning"] = "older_master"
-    if saved is not None:
+    # An unchanged query can resume missing groups. Changed targets are an independent
+    # capture: never relabel old observations or let a past roster veto the new GET.
+    fresh = saved is not None and native_sip_scope(plan)[1] != saved.day.scope_sha256
+    if saved is not None and not fresh:
         try:
-            # A partial retry may add real observations only to the original request's scope.
             require_native_sip_scope(saved.day, plan, closed_at=session.close_at)
         except ValueError:
             return {
@@ -192,7 +194,7 @@ def _save_previous_prices(
         attempt_id=uuid4(),
         clock=clock,
         transport=read,
-        previous_day=saved.day if saved is not None else None,
+        previous_day=saved.day if saved is not None and not fresh else None,
         wait_and_retry=should_retry,
     )
     http_failures = [
@@ -201,7 +203,9 @@ def _save_previous_prices(
         if (capture := receipt.capture) is not None and capture.failure == "http_status"
     ]
     attempted = prepare_alpaca_sip_day(received)
-    stored = save_alpaca_sip_day(store, attempted)
+    stored = save_alpaca_sip_day(
+        store, attempted, replace_partial=saved.sha256 if saved is not None and fresh else None
+    )
     if stored is None:
         result: dict[str, object] = {**basis, "status": "prices_unavailable"}
         # An attempted fixed roster is known even when no response is admissible.
@@ -209,6 +213,12 @@ def _save_previous_prices(
             result.update(
                 scope_sha256=attempted.scope_sha256, **alpaca_sip_coverage_counts(attempted)
             )
+    elif fresh and saved is not None and stored.sha256 == saved.sha256:
+        result = {
+            **_receipts("partial", saved.day),
+            "retry_status": "current_capture_did_not_replace_previous_prices",
+            "current_target_observations": len(attempted.bars) + len(attempted.zero_volume),
+        }
     else:
         result = {**_receipts("partial" if stored.day.unverified else "saved", stored.day), **basis}
     if http_failures:
@@ -786,26 +796,13 @@ def run_us_market_daily(
     return int(not complete), report
 
 
-def _session_arg(value: str) -> date:
-    try:
-        session = date.fromisoformat(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("use YYYY-MM-DD for the US backfill session") from None
-    if value != session.isoformat():
-        raise argparse.ArgumentTypeError("use YYYY-MM-DD for the US backfill session")
-    return session
-
-
 def main(
     argv: list[str] | None = None, *, capture_sec_identity: CaptureUSSecIdentity | None = None
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-created-at", required=True, type=datetime.fromisoformat)
     parser.add_argument("--event", required=True, choices=("schedule", "workflow_dispatch"))
-    parser.add_argument("--current-roster-backfill", type=_session_arg, metavar="YYYY-MM-DD")
     args = parser.parse_args(argv)
-    if args.current_roster_backfill is not None and args.event != "workflow_dispatch":
-        parser.error("--current-roster-backfill requires workflow_dispatch")
     try:
         credentials = alpaca_paper_credentials_from_env()
         bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
@@ -813,35 +810,25 @@ def main(
             closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as store,
             HTTPTransport(trust_env=False, retries=0) as transport,
         ):
-            if args.current_roster_backfill is not None:
-                code, report = run_current_roster_sip_backfill(
-                    store,
-                    session=args.current_roster_backfill,
-                    run_created_at=args.run_created_at,
-                    credentials=credentials,
-                    transport=transport,
-                    clock=_now,
-                )
-            else:
-                code, report = run_us_market_daily(
-                    store,
-                    run_created_at=args.run_created_at,
-                    scheduled=args.event == "schedule",
-                    credentials=credentials,
-                    transport=transport,
-                    clock=_now,
-                    capture_sec_identity=capture_sec_identity,
-                    sec_source=(
-                        USSecDailySource(
-                            store,
-                            USSecSourceConfig(contact_email=_SEC_CONTACT_EMAIL),
-                            transport,
-                            clock=_now,
-                        )
-                        if capture_sec_identity is None
-                        else None
-                    ),
-                )
+            code, report = run_us_market_daily(
+                store,
+                run_created_at=args.run_created_at,
+                scheduled=args.event == "schedule",
+                credentials=credentials,
+                transport=transport,
+                clock=_now,
+                capture_sec_identity=capture_sec_identity,
+                sec_source=(
+                    USSecDailySource(
+                        store,
+                        USSecSourceConfig(contact_email=_SEC_CONTACT_EMAIL),
+                        transport,
+                        clock=_now,
+                    )
+                    if capture_sec_identity is None
+                    else None
+                ),
+            )
     except USMarketRunOriginExpired:
         code, report = 1, {"status": "failed", "reason": "run_origin_expired"}
     except (Exception, R2OperationStopped) as error:

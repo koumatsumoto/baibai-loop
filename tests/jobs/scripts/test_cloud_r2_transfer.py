@@ -16,11 +16,11 @@ from tests.helpers.r2_transfer import (
 )
 
 _SERVING_VIEW_ORDER = (
+    "latest-proposal",
+    "latest-us-proposal",
     "portfolio-dashboard",
     "outcomes",
-    "latest-proposal",
     "proposal-history",
-    "latest-us-proposal",
 )
 
 
@@ -761,13 +761,14 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
         for command in commands
         if command.startswith("s3 cp ") and command.split()[3].startswith("s3://")
     ]
+    required_missing = invalid not in (None, "proposal-history")
+    assert completed.returncode == (2 if required_missing else 0), completed.stderr
     if invalid is not None:
-        assert completed.returncode == 2
-        assert commands == []
         assert f"missing portfolio view: {invalid}" in completed.stderr
-        return
-    assert completed.returncode == 0, completed.stderr
-    expected_urls = [f"s3://baibai-serving/views/{name}.json" for name in _SERVING_VIEW_ORDER]
+    expected_names = [name for name in _SERVING_VIEW_ORDER if name != invalid]
+    expected_urls = [f"s3://baibai-serving/views/{name}.json" for name in expected_names]
+    if invalid == "proposal-history":
+        assert "optional proposal history was not verified" in completed.stderr
     assert [command.split()[3] for command in uploads] == expected_urls
     assert all(
         "--content-type application/json --cache-control no-store " in cmd for cmd in uploads
@@ -777,7 +778,10 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
     assert not any("delete-object" in command or "s3 rm" in command for command in commands)
     downloads = [command for command in commands if command.startswith("s3 cp s3://")]
     assert [command.split()[2] for command in downloads] == expected_urls
-    assert completed.stdout == "portfolio views verified from remote readback: 5\n"
+    assert (
+        completed.stdout
+        == f"portfolio views verified from remote readback: {len(expected_names)}\n"
+    )
     assert "synthetic-private-value" not in completed.stdout + completed.stderr
     assert not list(root.glob(".r2-transfer.*"))
 
@@ -808,16 +812,37 @@ def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, fai
         capture_output=True,
         text=True,
     )
-    assert completed.returncode != 0
-    assert "portfolio views verified" not in completed.stdout
+    optional_failed = name == "proposal-history" and failure != "RELEASE"
+    if optional_failed:
+        assert completed.returncode == 0, completed.stderr
+        assert "optional proposal history was not verified" in completed.stderr
+        assert completed.stdout == "portfolio views verified from remote readback: 4\n"
+    else:
+        assert completed.returncode != 0
+        if failure == "CORRUPT":
+            assert completed.stdout == "portfolio views verified from remote readback: 4\n"
+        else:
+            assert "portfolio views verified" not in completed.stdout
     assert "synthetic-private-value" not in completed.stdout + completed.stderr
     assert "corrupted-private-payload" not in completed.stdout + completed.stderr
     assert not list(root.glob(".r2-transfer.*"))
     commands = _transfer_commands(log)
     assert not any("delete-object" in command for command in commands)
+    attempted = _SERVING_VIEW_ORDER
+    if failure != "CORRUPT":
+        attempted = attempted[: attempted.index(name) + 1]
+    writes = [
+        command.split()[3]
+        for command in commands
+        if command.startswith("s3 cp ") and command.split()[3].startswith("s3://")
+    ]
+    assert writes == [f"s3://baibai-serving/views/{view}.json" for view in attempted]
     if failure == "UPLOAD":
         assert f"portfolio view upload failed: {name}" in completed.stderr
-        assert not any(command.startswith("s3 cp s3://") for command in commands)
+        assert not any(
+            command.startswith(f"s3 cp s3://baibai-serving/views/{name}.json ")
+            for command in commands
+        )
 
 
 @pytest.mark.parametrize("kind", ["file", "symlink", "directory"])

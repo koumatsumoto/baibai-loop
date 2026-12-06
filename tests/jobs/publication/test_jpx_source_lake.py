@@ -50,7 +50,7 @@ def _raw_rows(path: Path, table: str) -> tuple[tuple[object, ...], ...]:
 def test_jpx_complete_and_incomplete_bundles_roundtrip_fixed_lake_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    narrow_release_policy(monkeypatch, datasets=DATASETS, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=DATASETS)
     source_path = market_store(tmp_path / "source.sqlite")
     started = datetime(2026, 10, 14, 23, 59, tzinfo=UTC)
     received = datetime(2026, 10, 15, 0, 1, tzinfo=UTC)

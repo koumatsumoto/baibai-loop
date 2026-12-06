@@ -453,20 +453,20 @@ def read_and_generate_models(
         master = None
     if tickers is not None:
         subjects = tuple(sorted({normalize_ticker(ticker) for ticker in tickers}))
-    elif master is None:
+    else:
         with closing(connect_read_only(path)) as connection:
             connection.execute("BEGIN")
-            subjects = _priced_company_subjects(
+            observed = _priced_company_subjects(
                 connection, as_of=as_of, cutoff=cutoff, documents=financial_input.documents
             )
-    else:
-        subjects = tuple(
-            sorted(
-                ticker
-                for ticker, security in master.securities.items()
-                if security.is_common_stock and security.market_segment.upper() in ELIGIBLE_MARKETS
-            )
-        )
+        classifications = master.securities if master is not None else {}
+        # An absent listing is not negative issuer evidence; a known ETF is not a company.
+        eligible = {
+            ticker
+            for ticker, security in classifications.items()
+            if security.is_common_stock and security.market_segment.upper() in ELIGIBLE_MARKETS
+        }
+        subjects = tuple(sorted(eligible | (set(observed) - classifications.keys())))
     documents: dict[str, list[JQuantsFinancialSummary]] = defaultdict(list)
     for row in financial_input.documents:
         documents[row.ticker].append(row)

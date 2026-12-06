@@ -1,4 +1,4 @@
-"""Margin-source cutovers keep the remaining mixed-original history floor."""
+"""Margin-source cutovers preserve originals and publish current native observations."""
 
 import gzip
 import json
@@ -41,7 +41,7 @@ def native_source(request):
 @pytest.fixture
 def native_margin_release(tmp_path, monkeypatch, native_source):
     names = ("jquants.source_pages", f"jquants.{native_source}")
-    narrow_release_policy(monkeypatch, datasets=names, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=names)
     monkeypatch.setattr(publication, "LAKE_DATASETS", {name: LAKE_DATASETS[name] for name in names})
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
 
@@ -147,9 +147,7 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
     return create
 
 
-def test_margin_cutover_uses_remaining_floor_and_preserves_originals(
-    native_margin_release, native_source, monkeypatch
-):
+def test_margin_cutover_exports_remaining_sources_and_preserves_originals(native_margin_release):
     store, market, mirror, originals = native_margin_release(
         [("financial_summaries", "2026-10-02")]
     )
@@ -167,31 +165,8 @@ def test_margin_cutover_uses_remaining_floor_and_preserves_originals(
         ]
 
 
-@pytest.mark.parametrize("lost_source", ["financial_summaries"])
-@pytest.mark.parametrize("lose_all", [False, True])
-def test_margin_cutover_does_not_exempt_remaining_originals(
-    native_margin_release, native_source, monkeypatch, lost_source, lose_all
-):
-    rows = [(lost_source, "2026-10-02")]
-    if not lose_all:
-        rows.append(("weekly_margin", "2026-10-03"))
-    store, market, mirror, _ = native_margin_release(rows)
-    pointer = store.values[POINTER].body
-    with sqlite3.connect(market) as connection:
-        connection.execute("DELETE FROM jquants_source_pages WHERE source=?", (lost_source,))
-    message = "historical dataset" if lose_all else "coverage starts 2026-10-03"
-    with (
-        pytest.raises(ValueError, match=message),
-        publication.prepare_market_lake(
-            sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY, release_id="lost"
-        ),
-    ):
-        pytest.fail("remaining originals must retain their old history floor")
-    assert store.values[POINTER].body == pointer
-
-
 def test_margin_native_only_pages_may_leave_optional_dataset(
-    native_margin_release, native_source, monkeypatch
+    native_margin_release,
 ):
     store, market, mirror, originals = native_margin_release()
     with publication.prepare_market_lake(
@@ -202,9 +177,7 @@ def test_margin_native_only_pages_may_leave_optional_dataset(
     assert all(store.values[key].body == body for key, body in originals.items())
 
 
-def test_unmigrated_margin_receipt_still_blocks_before_history_adjustment(
-    native_margin_release, native_source, monkeypatch
-):
+def test_unmigrated_margin_receipt_still_blocks_publication(native_margin_release, native_source):
     store, market, mirror, _ = native_margin_release(
         [("financial_summaries", "2026-10-02")], migrated=False
     )

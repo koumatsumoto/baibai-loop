@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import gzip
 import json
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
@@ -27,13 +26,12 @@ from tools.experiments.us_research_report import main as research_cli
 
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
 from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
-from baibai_engine.investment_judgment.us_research_admission import require_us_research_listing
+from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     encode_current_listing_master,
-    read_local_listing_master,
 )
 from baibai_engine.storage.paths import APPLICATION_DB_PATH
 from baibai_engine.storage.sqlite.application.write import initialize_database
@@ -363,9 +361,9 @@ def _app_roundtrip(
         ),
     )
     daily_only = venue not in {"XNAS", "XNYS"}
+    # The request list selected what to fetch; the received bar stands on its own.
+    pinned.unlink()
     context = [
-        "--current-listing-master",
-        str(pinned),
         "--calendar-proof",
         str(manifest.parent.parent / "calendar.json"),
         "--daily-close-proof",
@@ -407,19 +405,6 @@ def _app_roundtrip(
     manifest.write_bytes(original_proof)
     assert research_cli(initial, now=at) == 0
     binding = json.loads(capsys.readouterr().out)
-    replacement = tmp_path / "different-instrument.json"
-    another = (((venue, "OTHER"), 999),)
-    prior = observe_alpaca_us(another, at=acquired_at - timedelta(days=3))
-    current = observe_alpaca_us(another, at=acquired_at, previous=prior)
-    replacement.write_bytes(encode_current_listing_master({"US": current}))
-    wrong_context = [context[0], str(replacement), *context[2:]]
-    assert (
-        research_cli(
-            ["draft-digest", draft, *wrong_context], now=acquired_at + timedelta(minutes=1)
-        )
-        == 2
-    )
-    assert capsys.readouterr().err == "FAIL draft\n"
     analysis_review = _write(
         tmp_path / "analysis-review.json",
         {
@@ -432,15 +417,6 @@ def _app_roundtrip(
     )
     analysis_path = tmp_path / "analysis.json"
     analysis = str(analysis_path)
-    assert (
-        research_cli(
-            ["save", draft, analysis_review, "--output", analysis, *wrong_context],
-            now=acquired_at + timedelta(minutes=3),
-        )
-        == 2
-    )
-    assert capsys.readouterr().err == "FAIL draft\n"
-    assert not analysis_path.exists()
     assert (
         research_cli(
             ["save", draft, analysis_review, "--output", analysis, *context],
@@ -459,22 +435,11 @@ def _app_roundtrip(
             "revisit_when": "根拠更新時。",
         },
     )
-    # A listing refresh does not modify the committed price receipt or the reviewed target.
-    repin = tmp_path / "same-instruments-refreshed.json"
-    listings = read_local_listing_master(pinned)
-    listings["US"] = replace(
-        listings["US"], received_at=listings["US"].received_at + timedelta(seconds=1)
-    )
-    repin.write_bytes(encode_current_listing_master(listings))
-    assert repin.read_bytes() != pinned.read_bytes()
-    formal_context = [context[0], str(repin), *context[2:]]
-    assert research_cli(["draft-digest", draft, *formal_context], now=at) == 0
-    assert json.loads(capsys.readouterr().out) == binding
     # New batch commit markers need not record the old request-list digest.
     result = json.loads(original_result)
     result.pop("listing_master_sha256")
     report.write_text(json.dumps(result))
-    assert research_cli(["draft-digest", draft, *formal_context], now=at) == 0
+    assert research_cli(["draft-digest", draft, *context], now=at) == 0
     assert json.loads(capsys.readouterr().out) == binding
     report.write_bytes(original_result)
     if daily_only:
@@ -486,27 +451,19 @@ def _app_roundtrip(
         assert capsys.readouterr().err == "FAIL draft\n"
         assert (
             research_cli(
-                ["proposal-digest", analysis, decision, *formal_context],
+                ["proposal-digest", analysis, decision, *context],
                 now=acquired_at + timedelta(minutes=4),
             )
             == 2
         )
         assert capsys.readouterr().err == "FAIL US proposal draft\n"
         manifest.write_bytes(original_proof)
-        assert (
-            research_cli(
-                ["proposal-digest", analysis, decision, *wrong_context],
-                now=acquired_at + timedelta(minutes=4),
-            )
-            == 2
-        )
-        assert capsys.readouterr().err == "FAIL US proposal draft\n"
     # A formal author with only the batch still has its fixed pages, but not
     # the generated handoff that the analytical author actually verified.
     report.unlink()
     assert (
         research_cli(
-            ["proposal-digest", analysis, decision, *formal_context],
+            ["proposal-digest", analysis, decision, *context],
             now=acquired_at + timedelta(minutes=4),
         )
         == 2
@@ -515,7 +472,7 @@ def _app_roundtrip(
     report.write_bytes(original_result)
     assert (
         research_cli(
-            ["proposal-digest", analysis, decision, *formal_context],
+            ["proposal-digest", analysis, decision, *context],
             now=acquired_at + timedelta(minutes=4),
         )
         == 0
@@ -540,7 +497,7 @@ def _app_roundtrip(
         decision_review,
         "--db",
         str(db),
-        *formal_context,
+        *context,
     ]
     before = db.read_bytes()
     report.unlink()
@@ -625,7 +582,9 @@ def test_raw_daily_uses_the_calendar_to_select_the_listing_session(
 
 
 @pytest.mark.parametrize("age", [0, 2, 3], ids=["D", "P-before-holiday", "older-than-P"])
-def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(invoke, caplog, age):
+def test_research_accepts_the_retained_close_independently_of_acquisition_list_date(
+    invoke, caplog, age
+):
     # Open Monday before its close; Friday closed early and Thursday was a holiday.
     key = ("ARCX", "SYNTH")
     observed = datetime(2026, 11, 27, 14, tzinfo=UTC) - timedelta(days=age)
@@ -640,7 +599,7 @@ def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(in
         assert query["start"] == query["end"] == [_FRI.isoformat()]
         return _whole(request, _payload((key[1],)))
 
-    code, _, calls, directory, pinned = invoke(receive, current=current)
+    code, _, calls, directory, _ = invoke(receive, current=current)
     assert code == 0
     assert len(calls) == 2
     result = json.loads((directory / "result.json").read_bytes())
@@ -657,18 +616,9 @@ def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(in
     assert sip_daily_close_fields(
         fixed, ticker=key[1], session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF
     )["session_et"] == str(_FRI)
-    listing = read_local_listing_master(pinned)["US"]
-    basis = require_us_research_listing(
-        listing,
-        calendar,
-        key=key,
-        cutoff=_CUTOFF,
-        checked_at=_CUTOFF,
-        price_session=_FRI,
-        session_close_at=close,
+    require_us_price_session(
+        calendar, cutoff=_CUTOFF, checked_at=_CUTOFF, price_session=_FRI, session_close_at=close
     )
-    assert basis.instrument_id == current.slice.rows[0].instrument_id
-    assert basis.listing_session_et == _MON
 
 
 @pytest.mark.parametrize(
