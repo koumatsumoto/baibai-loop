@@ -456,6 +456,8 @@ class USSecFilingsAdvance:
     checkpoint: SavedSecIntakeCurrent | None
     plan: USSecIntakePlan
     outcomes: dict[SecPeriodicAccession, USSecOriginalStatus]
+    # Current attempt only: a validated issuer envelope lacked a matching accession/form/end.
+    companyfacts_no_matching_row: frozenset[SecPeriodicAccession] = frozenset()
 
 
 def _annual_bridge(
@@ -769,6 +771,7 @@ class USSecDailySource:
         previous: SecIssuerReceipts,
         *,
         identity_submissions: SecRawReceipt | None,
+        companyfacts_no_matching_row: set[SecPeriodicAccession],
         transport: _WindowTransport,
         deadline: datetime,
     ) -> tuple[SecIssuerReceipts, dict[SecPeriodicAccession, USSecOriginalStatus]]:
@@ -868,6 +871,9 @@ class USSecDailySource:
                         fresh,
                         fact_targets,
                         cutoff=self._clock(),
+                    )
+                    companyfacts_no_matching_row.update(
+                        (cik, accession) for accession in need_facts if accession not in available
                     )
             for accession in need_facts:
                 if accession not in available:
@@ -1136,6 +1142,7 @@ class USSecDailySource:
         )
         issuers = dict(checkpoint.issuers)
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
+        companyfacts_no_matching_row: set[SecPeriodicAccession] = set()
         if acquire_originals and scope is not None and transport is not None and proof is not None:
             # The daily cursor remains authoritative. Spare source slots warm the
             # already observed universe without scanning or backdating EDGAR days.
@@ -1158,6 +1165,7 @@ class USSecDailySource:
                     accessions,
                     issuers.get(cik, SecIssuerReceipts()),
                     identity_submissions=proof.submissions.get(cik),
+                    companyfacts_no_matching_row=companyfacts_no_matching_row,
                     transport=transport,
                     deadline=deadline,
                 )
@@ -1179,10 +1187,9 @@ class USSecDailySource:
         )
         if self._clock() >= deadline:
             raise AcquisitionDeadlineExceeded("SEC filing window closed before checkpoint CAS")
-        if advanced == checkpoint:
-            return USSecFilingsAdvance(previous, plan, outcomes)
-        return USSecFilingsAdvance(
-            write_sec_intake_current(store, advanced, previous=previous),
-            plan,
-            outcomes,
+        saved = (
+            previous
+            if advanced == checkpoint
+            else write_sec_intake_current(store, advanced, previous=previous)
         )
+        return USSecFilingsAdvance(saved, plan, outcomes, frozenset(companyfacts_no_matching_row))
