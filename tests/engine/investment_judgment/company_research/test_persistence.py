@@ -155,6 +155,61 @@ def test_snapshot_scaffold_retry_and_stale_prior_are_distinct(tmp_path):
         assert load_research(connection, "r1") == r1
 
 
+@pytest.mark.parametrize("command", ["get", "latest"])
+def test_current_research_cli_uses_only_its_own_document(tmp_path, monkeypatch, capsys, command):
+    import json
+
+    from baibai_engine.cli import company_research as cli
+    from baibai_engine.investment_judgment.company_research import query
+
+    db = tmp_path / "app.sqlite"
+    first = ResearchStoreService(db, clock=lambda: NOW).save(draft("older-research", evidence=True))
+    clock = NOW + timedelta(minutes=1)
+    current = draft("current-research", evidence=True).document
+    current_digest = research_sha256(current)
+    # The selected row predates this change and still has a stored legacy association.
+    with closing(connect_rw(db)) as connection, connection:
+        connection.execute(
+            "INSERT INTO company_research(research_id,ticker,as_of,recorded_at,prior_research_id,"
+            "payload,payload_sha256) VALUES (?,?,?,?,?,?,?)",
+            (
+                "current-research",
+                current.ticker,
+                current.as_of.isoformat(),
+                clock.isoformat(),
+                first.reference.research_id,
+                canonical_json(current.model_dump(mode="json")),
+                current_digest,
+            ),
+        )
+    statements = []
+
+    def tracing_read(path):
+        connection = connect_read_only(path)
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr(cli, "connect_read_only", tracing_read)
+    monkeypatch.setattr(query, "connect_read_only", tracing_read)
+    args = (
+        ["--research-id", "current-research", "--sha256", current_digest]
+        if command == "get"
+        else ["--ticker", "1234", "--asof", AS_OF.isoformat()]
+    )
+    original = db.read_bytes()
+    assert cli.main([command, *args, "--db", str(db)], now=clock) == 0
+    result = json.loads(capsys.readouterr().out)
+    if command == "latest":
+        result = result["research"]["record"]
+    assert result["reference"] == {
+        "research_id": "current-research",
+        "payload_sha256": current_digest,
+    }
+    assert result["document"] == current.model_dump(mode="json")
+    assert not any("'older-research'" in sql for sql in statements)
+    assert db.read_bytes() == original
+
+
 @pytest.mark.parametrize("scheme", ["http", "https"])
 def test_external_source_preserves_cited_scheme_through_save_and_read(tmp_path, scheme):
     value = draft(evidence=True).model_dump(mode="json")
@@ -224,7 +279,7 @@ def test_precheck_research_can_be_read_retried_and_superseded(tmp_path):
     service = ResearchStoreService(path, clock=lambda: NOW + timedelta(seconds=1))
     assert service.save(original) == stored
     successor = service.save(draft("r2", prior=stored.reference, evidence=True))
-    assert successor.prior_research_ref == stored.reference
+    assert successor.prior_research_ref is None
     assert successor.document.sources[0].ref == "https://example.test/ir"
 
 

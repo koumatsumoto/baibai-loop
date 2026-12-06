@@ -251,9 +251,7 @@ def test_economic_workflow_passes_notice_classification_without_hiding_job_failu
     notify = source["jobs"]["notify"]
     assert " ".join(notify["if"].split()) == (
         "${{ always() && github.workflow_ref == "
-        "format('{0}/.github/workflows/cloud-economic-sources-current.yml@refs/heads/main', github.repository) "
-        "&& inputs.retirement_attempt == github.run_attempt "
-        "&& (inputs.requires_v2 == 'true' || inputs.requires_v2 == 'false') "
+        "'koumatsumoto/baibai-loop/.github/workflows/cloud-economic-sources-current.yml@refs/heads/main' "
         "&& needs.acquire.result != 'skipped' "
         "&& (github.event_name != 'schedule' || needs.acquire.outputs.handoff == '' "
         "|| (needs.acquire.result != 'success' && "
@@ -299,7 +297,7 @@ def test_common_integration_is_independently_scheduled_and_includes_weekends():
     common = workflow("cloud-daily-batch-current.yml")
     raw = (ROOT / ".github/workflows/cloud-daily-batch-current.yml").read_text()
     assert declared_schedule(raw) == [{"cron": "43 13 * * *"}]
-    assert common["jobs"]["daily"]["needs"] == "retirement"
+    assert "needs" not in common["jobs"]["daily"]
     runs = [str(step.get("run", "")) for step in common["jobs"]["daily"]["steps"]]
     assert sum("r2_transfer.sh hydrate-market" in run for run in runs) == 1
     assert sum("baibai-jobs model-integration" in run for run in runs) == 1

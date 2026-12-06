@@ -22,7 +22,7 @@ from baibai_engine.storage.sqlite.application.write import connect_existing, ini
 
 
 class ResearchConflictError(ValueError):
-    """同IDの別内容または既に更新されたpriorからの保存。"""
+    """同IDの別内容または既に更新された現行headからの保存。"""
 
 
 class ResearchReadError(ValueError):
@@ -50,37 +50,20 @@ def latest_research_id(
 
 def load_research(connection: sqlite3.Connection, research_id: str) -> ResearchRecord:
     row = connection.execute(
-        "SELECT ticker, as_of, recorded_at, prior_research_id, payload, payload_sha256 "
+        "SELECT ticker, as_of, recorded_at, payload, payload_sha256 "
         "FROM company_research WHERE research_id=?",
         (research_id,),
     ).fetchone()
     if row is None:
         raise ResearchReadError(f"unknown Research: {research_id}")
     try:
-        document = ResearchDocument.model_validate_json(str(row[4]))
+        document = ResearchDocument.model_validate_json(str(row[3]))
         if (str(row[0]), str(row[1])) != (document.ticker, document.as_of.isoformat()):
             raise ValueError("Research metadata differs from payload")
-        prior_ref = None
-        if row[3] is not None:
-            prior = connection.execute(
-                "SELECT ticker, as_of, recorded_at, payload_sha256 FROM company_research "
-                "WHERE research_id=?",
-                (row[3],),
-            ).fetchone()
-            if prior is None or prior[0] != document.ticker:
-                raise ValueError("Research prior is missing or belongs to another ticker")
-            if (
-                (document.as_of, _datetime(str(row[2])), research_id)
-                <= (date.fromisoformat(str(prior[1])), _datetime(str(prior[2])), str(row[3]))
-                or document.as_of < date.fromisoformat(str(prior[1]))
-                or _datetime(str(row[2])) < _datetime(str(prior[2]))
-            ):
-                raise ValueError("Research revision order does not advance")
-            prior_ref = ResearchRef(research_id=str(row[3]), payload_sha256=str(prior[3]))
         return ResearchRecord(
-            reference=ResearchRef(research_id=research_id, payload_sha256=str(row[5])),
+            reference=ResearchRef(research_id=research_id, payload_sha256=str(row[4])),
             recorded_at=_datetime(str(row[2])),
-            prior_research_ref=prior_ref,
+            prior_research_ref=None,
             document=document,
         )
     except ValueError as error:
@@ -121,10 +104,9 @@ class ResearchStoreService:
             "SELECT payload FROM company_research WHERE research_id=?", (draft.research_id,)
         ).fetchone()
         if existing is not None:
-            record = load_research(connection, draft.research_id)
-            if str(existing[0]) != payload or record.prior_research_ref != draft.prior_research_ref:
+            if str(existing[0]) != payload:
                 raise ResearchConflictError(f"immutable Research differs: {draft.research_id}")
-            return record
+            return load_research(connection, draft.research_id)
         # New authoring only: historical reads and same-content retries retain their snapshot.
         sources = {source.source_id: source for source in draft.document.sources}
         for source in sources.values():
@@ -143,41 +125,49 @@ class ResearchStoreService:
                 raise ValueError(
                     f"market_price {fact.fact_id} close date postdates all cited source retrievals"
                 )
-        # An unbounded header selection enforces one chain, including records after a skewed clock.
+        # Compare the current head under the same write transaction, not its ancestors.
         latest = latest_research_id(
             connection,
             draft.document.ticker,
             as_of=date.max,
             known_at=datetime.max.replace(tzinfo=JST),
         )
-        prior = None if latest is None else load_research(connection, latest)
-        if (None if prior is None else prior.reference) != draft.prior_research_ref:
+        expected = draft.prior_research_ref
+        if latest != (None if expected is None else expected.research_id):
             raise ResearchConflictError(f"new Research must follow latest: {latest}")
-        if prior is not None and (
-            draft.document.as_of < prior.document.as_of
-            or now < prior.recorded_at
-            or (draft.document.as_of, now, draft.research_id)
-            <= (prior.document.as_of, prior.recorded_at, prior.reference.research_id)
-        ):
-            raise ResearchConflictError("new Research must advance as_of/time/revision order")
+        if expected is not None:
+            head_as_of, head_recorded_at, head_sha256 = connection.execute(
+                "SELECT as_of, recorded_at, payload_sha256 FROM company_research "
+                "WHERE research_id=?",
+                (expected.research_id,),
+            ).fetchone()
+            if head_sha256 != expected.payload_sha256:
+                raise ResearchConflictError(f"new Research must follow latest: {latest}")
+            head_day, head_instant = date.fromisoformat(head_as_of), _datetime(head_recorded_at)
+            if (
+                draft.document.as_of < head_day
+                or now < head_instant
+                or (draft.document.as_of, now, draft.research_id)
+                <= (head_day, head_instant, expected.research_id)
+            ):
+                raise ResearchConflictError("new Research must advance as_of/time/revision order")
         record = ResearchRecord(
             reference=ResearchRef(
                 research_id=draft.research_id, payload_sha256=research_sha256(draft.document)
             ),
             recorded_at=now,
-            prior_research_ref=draft.prior_research_ref,
+            prior_research_ref=None,
             document=draft.document,
         )
         connection.execute(
-            "INSERT INTO company_research(research_id,ticker,as_of,recorded_at,prior_research_id,"
+            "INSERT INTO company_research(research_id,ticker,as_of,recorded_at,"
             "payload,payload_sha256) "
-            "VALUES (?,?,?,?,?,?,?)",
+            "VALUES (?,?,?,?,?,?)",
             (
                 draft.research_id,
                 draft.document.ticker,
                 draft.document.as_of.isoformat(),
                 now.isoformat(),
-                latest,
                 payload,
                 record.reference.payload_sha256,
             ),

@@ -35,24 +35,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  retirement:
-    if: >-
-      ${{ github.ref == 'refs/heads/main'
-      && (github.event_name == 'schedule'
-      || (github.event_name == 'workflow_dispatch'
-      && (inputs.scope == 'daily' || inputs.scope == 'saved-inputs'))) }}
-    uses: ./.github/workflows/cloud-writer-retirement.yml
-    permissions:
-      contents: read
-      actions: read
-
   daily:
     env:
       UV_NO_DEV: "true"
-    needs: retirement
     if: >-
-      ${{ needs.retirement.result == 'success' && needs.retirement.outputs.attempt == github.run_attempt
-      && (needs.retirement.outputs.requires_v2 == 'true' || needs.retirement.outputs.requires_v2 == 'false') }}
+      ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main'
+      && (github.event_name == 'schedule'
+      || (github.event_name == 'workflow_dispatch'
+      && (inputs.scope == 'daily' || inputs.scope == 'saved-inputs'))) }}
     concurrency:
       group: cloud-publish
       queue: max
@@ -126,15 +116,7 @@ jobs:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          REQUIRES_V2: ${{ needs.retirement.outputs.requires_v2 }}
-        run: |
-          args=(--purpose daily --handle "$RUNNER_TEMP/publication-lease-handle.json")
-          case "${REQUIRES_V2:-}" in
-            true) args+=(--require-v2) ;;
-            false) ;;
-            *) echo 'retirement v2 condition is not confirmed' >&2; exit 2 ;;
-          esac
-          uv run python -m baibai_jobs.publication.lease acquire "${args[@]}"
+        run: uv run python -m baibai_jobs.publication.lease acquire --purpose daily --handle "$RUNNER_TEMP/publication-lease-handle.json"
 
       - name: Pull and verify the current Machine pair
         id: pull

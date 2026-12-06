@@ -23,20 +23,12 @@ permissions:
   contents: read
 
 jobs:
-  retirement:
-    if: ${{ github.ref == 'refs/heads/main' }}
-    uses: ./.github/workflows/cloud-writer-retirement.yml
-    permissions:
-      contents: read
-      actions: read
-
   plan:
-    needs: retirement
     env:
       UV_NO_DEV: "true"
     if: >-
-      ${{ needs.retirement.result == 'success' && needs.retirement.outputs.attempt == github.run_attempt
-      && (needs.retirement.outputs.requires_v2 == 'true' || needs.retirement.outputs.requires_v2 == 'false') }}
+      ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main'
+      && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -78,10 +70,7 @@ jobs:
           uv run python -m baibai_jobs.integration.economic_handoff plan "${args[@]}"
 
   source:
-    needs: [retirement, plan]
-    if: >-
-      ${{ needs.retirement.result == 'success' && needs.retirement.outputs.attempt == github.run_attempt
-      && (needs.retirement.outputs.requires_v2 == 'true' || needs.retirement.outputs.requires_v2 == 'false') }}
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
@@ -92,16 +81,11 @@ jobs:
       source_id: ${{ inputs.source_id || '' }}
       asof: ${{ needs.plan.outputs.asof }}
       current_only_now: ${{ github.event_name == 'schedule' || inputs.asof == '' }}
-      retirement_attempt: ${{ needs.retirement.outputs.attempt }}
-      requires_v2: ${{ needs.retirement.outputs.requires_v2 }}
     secrets: inherit
 
   notify-plan-failure:
-    needs: [retirement, plan]
-    if: >-
-      ${{ always() && needs.retirement.result == 'success' && needs.retirement.outputs.attempt == github.run_attempt
-      && (needs.retirement.outputs.requires_v2 == 'true' || needs.retirement.outputs.requires_v2 == 'false')
-      && needs.plan.result != 'success' }}
+    needs: plan
+    if: ${{ always() && (needs.plan.result == 'failure' || needs.plan.result == 'cancelled') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
