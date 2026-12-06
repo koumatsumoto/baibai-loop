@@ -13,6 +13,7 @@ from baibai_engine.investment_judgment.trade_proposal.query import (
     ProposalRecordReader,
     load_investment_proposal,
 )
+from baibai_engine.investment_judgment.us_proposal import load_us_proposal
 from baibai_engine.investment_judgment.workflow.operation.progress import (
     fixed_proposal_scope,
     progress_binding,
@@ -79,15 +80,21 @@ def _check_us_view(args: argparse.Namespace) -> int:
         with closing(connect_read_only(args.db)) as connection:
             connection.execute("BEGIN")
             expected = read_us_proposal_in_snapshot(connection, generated_at=generation)
-        history = expected.history.proposals
-        available = ([expected.proposal] if expected.proposal is not None else []) + history
-        target = (
-            expected.proposal
-            if args.proposal_id is None
-            else next((row for row in available if row.proposal_id == args.proposal_id), None)
-        )
-        if target is None or any(row.published_at > generation for row in available):
-            raise ValueError
+            available = list(expected.history.proposals)
+            if expected.proposal is not None:
+                available.append(expected.proposal)
+            elif args.proposal_id is None:
+                raise ValueError
+            if any(row.published_at > generation for row in available):
+                raise ValueError
+            if args.proposal_id is not None and all(
+                row.proposal_id != args.proposal_id for row in available
+            ):
+                # 直近履歴にないだけでは、固定Appに未保存とは判断できない。
+                stage = "app_us_target_read"
+                saved = load_us_proposal(connection, args.proposal_id)
+                stage = "app_us_target_absent" if saved is None else "us_target_not_in_view"
+                raise ValueError
         print(f"PASS {stage}")
 
         stage = "captured_us_proposal"
