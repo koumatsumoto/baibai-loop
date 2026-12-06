@@ -5,6 +5,7 @@ from datetime import timedelta
 from hashlib import sha256
 
 import pytest
+from botocore.exceptions import ReadTimeoutError
 from compression import zstd
 from tests.jobs.integration.test_listing_master_current import _Store
 from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance, _with_finance_reference
@@ -12,7 +13,7 @@ from tests.jobs.integration.test_us_split_starter import capture as capture
 
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
-from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
 from baibai_jobs.integration import us_sec_prepared, us_split_current
 from baibai_jobs.integration.us_sec_prepared import (
     CURRENT_PREPARED_US_FINANCIAL_KEY,
@@ -41,6 +42,106 @@ def prepared(capture):
     clock = evaluated + timedelta(seconds=7)
     finance = _saved_finance(pin.target, evaluated, available_at=evaluated - timedelta(seconds=4))
     return store, pin, finance, clock
+
+
+@pytest.mark.parametrize("has_predecessor", [False, True])
+def test_lost_prepared_ack_confirms_the_exact_new_current_without_repeating_the_put(
+    prepared, monkeypatch, has_predecessor
+):
+    store, pin, finance, stamp = prepared
+    key = CURRENT_PREPARED_US_FINANCIAL_KEY
+    previous_etag = None
+    if has_predecessor:
+        first = prepare_us_financial(pin, finance, prepared_at=stamp)
+        assert save_prepared_us_financial(store, first, before_write=lambda: True) == "updated"
+        previous_etag = store.values[key].etag
+        stamp += timedelta(seconds=2)
+        finance = replace(
+            _with_finance_reference(finance, "sec:replayed"),
+            sec=replace(finance.sec, cutoff=finance.sec.cutoff + timedelta(seconds=2)),
+        )
+    candidate = prepare_us_financial(pin, finance, prepared_at=stamp)
+    put = store.put_file
+
+    def lose_ack(name, path, **kwargs):
+        assert name == key
+        assert kwargs["if_match"] == previous_etag
+        assert kwargs["if_none_match"] is not has_predecessor
+        put(name, path, **kwargs)
+        raise R2Error("prepared PUT acknowledgement lost") from ReadTimeoutError(
+            endpoint_url="https://example.invalid"
+        )
+
+    monkeypatch.setattr(store, "put_file", lose_ack)
+    store.put_keys.clear()
+    store.get_keys.clear()
+    store.head_keys.clear()
+
+    assert save_prepared_us_financial(store, candidate, before_write=lambda: True) == "updated"
+    assert store.put_keys == [key]
+    assert store.get_keys == [key, key]  # Prior version, then the one readback.
+    assert store.head_keys == [key]  # Only the in-memory PUT uses HEAD to construct its receipt.
+    assert read_prepared_us_pair(store, cutoff=stamp)[2] == finance
+
+
+@pytest.mark.parametrize(
+    ("failure", "http_status", "reads"),
+    [
+        ("no_commit", None, 2),
+        ("invalid_checksum", None, 2),
+        ("competing_body", None, 2),
+        ("cutoff", None, 1),
+        ("stopped_read", None, 2),
+        ("unknown", None, 1),
+        ("http", 403, 1),
+        ("http", 429, 1),
+    ],
+)
+def test_unconfirmed_prepared_write_is_not_retried_or_reported_as_saved(
+    prepared, monkeypatch, failure, http_status, reads
+):
+    store, pin, finance, stamp = prepared
+    candidate = prepare_us_financial(pin, finance, prepared_at=stamp)
+    key = CURRENT_PREPARED_US_FINANCIAL_KEY
+    put, get = store.put_file, store.get_checked_object
+    put_error = R2Error("prepared PUT unconfirmed", http_status=http_status)
+    stop = R2OperationStopped("budget or quota stopped the readback", http_status=429)
+    write_attempts = []
+    in_time = True
+    committed = failure in {"competing_body", "invalid_checksum", "stopped_read", "cutoff"}
+
+    def lose_ack(name, path, **kwargs):
+        nonlocal in_time
+        write_attempts.append(name)
+        if committed:
+            put(name, path, **kwargs)
+            if failure == "invalid_checksum":
+                store.values[name].metadata["sha256"] = "0" * 64
+            elif failure == "competing_body":
+                store.store_object(name, b"a different current object")
+            elif failure == "cutoff":
+                in_time = False
+        if failure == "unknown":
+            raise put_error
+        raise put_error from ReadTimeoutError(endpoint_url="https://example.invalid")
+
+    def readback(name, *, max_bytes):
+        if write_attempts and failure == "stopped_read":
+            store.get_keys.append(name)
+            raise stop
+        return get(name, max_bytes=max_bytes)
+
+    monkeypatch.setattr(store, "put_file", lose_ack)
+    monkeypatch.setattr(store, "get_checked_object", readback)
+    store.get_keys.clear()
+    store.head_keys.clear()
+    error = stop if failure == "stopped_read" else put_error
+    with pytest.raises(type(error)) as caught:
+        save_prepared_us_financial(store, candidate, before_write=lambda: in_time)
+    assert caught.value is error
+    assert write_attempts == [key]
+    assert store.get_keys == [key] * reads
+    assert store.head_keys == ([key] if committed else [])
 
 
 def test_one_checked_financial_read_preserves_actual_us_evaluation_clock(prepared):

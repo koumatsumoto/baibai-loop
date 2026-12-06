@@ -2,6 +2,7 @@
 
 from base64 import b64encode
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -29,6 +30,7 @@ from baibai_engine.storage.objects.r2 import (
     LakeCASConflict,
     LakePublishError,
     ObjectStore,
+    R2Error,
     RemoteObject,
 )
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
@@ -187,16 +189,23 @@ def _decode(data: bytes) -> PreparedUSFinancialPair:
     return pair
 
 
+def _checked_current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] | None:
+    if isinstance(store, Boto3R2Store):
+        return store.get_checked_object(
+            CURRENT_PREPARED_US_FINANCIAL_KEY, max_bytes=WIRE_LIMIT, single_attempt=True
+        )
+    return store.get_checked_object(CURRENT_PREPARED_US_FINANCIAL_KEY, max_bytes=WIRE_LIMIT)
+
+
 def _current(
     store: CheckedObjectMetadataReader,
 ) -> tuple[PreparedUSFinancialPair, RemoteObject] | None:
-    if isinstance(store, Boto3R2Store):
-        found = store.get_checked_object(
-            CURRENT_PREPARED_US_FINANCIAL_KEY, max_bytes=WIRE_LIMIT, single_attempt=True
-        )
-    else:
-        found = store.get_checked_object(CURRENT_PREPARED_US_FINANCIAL_KEY, max_bytes=WIRE_LIMIT)
+    found = _checked_current(store)
     return (_decode(found[0]), found[1]) if found is not None else None
+
+
+def _matches_receipt(receipt: RemoteObject, *, size: int, digest: str) -> bool:
+    return bool(receipt.etag) and receipt.size == size and receipt.metadata.get("sha256") == digest
 
 
 def read_prepared_us_pair(
@@ -254,6 +263,7 @@ def save_prepared_us_financial(
             return "older" if new_order < old_order else "conflict"
     data = _encode(pair)
     digest = sha256(data).hexdigest()
+    previous_etag = previous[1].etag if previous is not None else None
     with TemporaryDirectory(prefix="prepared-us-financial-") as directory:
         path = Path(directory) / "current.json.zst"
         path.write_bytes(data)
@@ -271,11 +281,29 @@ def save_prepared_us_financial(
                 sha256=digest,
                 content_md5=b64encode(md5(data, usedforsecurity=False).digest()).decode(),
                 content_type="application/octet-stream",
-                if_match=previous[1].etag if previous is not None else None,
+                if_match=previous_etag,
                 if_none_match=previous is None,
             )
         except LakeCASConflict:
             return "conflict"
-    if not result.etag or result.size != len(data) or result.metadata.get("sha256") != digest:
-        raise LakePublishError("prepared US financial receipt differs from the candidate")
+        except R2Error as error:
+            if not error.transport_uncertain or not before_write():
+                raise
+            # A known transport failure can hide a committed PUT. Check the same
+            # bounded snapshot that publication reads; never send another PUT.
+            recovered = None
+            with suppress(LakePublishError, OSError, KeyError, ValueError):
+                recovered = _checked_current(store)
+            if recovered is None:
+                raise
+            body, receipt = recovered
+            if (
+                body != data
+                or receipt.etag == previous_etag
+                or not _matches_receipt(receipt, size=len(data), digest=digest)
+            ):
+                raise
+        else:
+            if not _matches_receipt(result, size=len(data), digest=digest):
+                raise LakePublishError("prepared US financial receipt differs from the candidate")
     return "partial" if incomplete_base is not None else "updated"
