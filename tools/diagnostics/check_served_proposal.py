@@ -5,6 +5,7 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime
+from itertools import chain
 from pathlib import Path
 from typing import Never
 
@@ -198,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError
             app_index.sort(reverse=True)
             captured_index: list[tuple[datetime, str]] = []
+            latest_visible_at = app_index[0][0]
             for row in rows:
                 if row["proposal_id"] == fixed:
                     saved = expected
@@ -212,6 +214,12 @@ def main(argv: list[str] | None = None) -> int:
                     ):
                         raise ValueError
                 captured_index.append((saved.published_at, saved.proposal_id))
+                # 訂正・人間報告は後日届く。公開済みでも、受領前の表示には載らない。
+                for received in chain(
+                    (record.recorded_at for record in saved.corrections),
+                    (record.recorded_at for record in saved.human_reports),
+                ):
+                    latest_visible_at = max(latest_visible_at, received)
             if captured_index != app_index:
                 raise ValueError
             print(f"PASS {stage}")
@@ -220,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             if (
                 stamp.utcoffset() is None
                 or history["generated_at"] != latest["generated_at"]
-                or stamp < app_index[0][0]
+                or stamp < latest_visible_at
             ):
                 raise ValueError
             print(f"PASS {stage}")
