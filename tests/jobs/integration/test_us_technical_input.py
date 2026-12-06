@@ -221,7 +221,7 @@ def test_uses_market_matched_full_split_panel_and_same_calculations_as_jp():
     assert brk.payload["price_momentum"]["end_date"] == _DAYS[-22].isoformat()
     assert brk.payload["rsi_14bar"]["seed_end_date"] == _DAYS[14].isoformat()
     path = brk.payload["price_path"]
-    assert path["row_state_basis"] == "alpaca_sip_split_daily_ohlcv_and_historical_trade_count"
+    assert path["row_state_basis"] == "alpaca_sip_split_daily_ohlcv_and_trade_count"
     assert path["no_trade_reason"] is None
     assert path["adjustment_as_of"] is None
     assert path["read_semantics"] == "fixed_vendor_split_at_receipt_not_original_vintage"
@@ -285,15 +285,28 @@ def test_historical_adjusted_mark_is_not_a_traded_return_without_trades(
         assert model.payload["moving_averages"]["sma_20bar"]["value"] == 117.75
 
 
-def test_same_session_adjusted_observation_remains_distinct_from_raw_price_gate():
-    result = _admit((_capture(daily_fields={_FRI: {"v": 0, "n": 0}}),))
+@pytest.mark.parametrize(
+    ("trades", "state", "ready"), [(0, "no_trade", False), (1, "priced", True)]
+)
+def test_current_adjusted_mark_requires_trades_for_a_traded_endpoint(trades, state, ready):
+    result = _admit((_capture(daily_fields={_FRI: {"v": 0, "n": trades}}),))
+    regular = _admit()
     assert result is not None
+    assert regular is not None
     (row,) = result.rows
     (model,) = result.models
-    assert not row.missing_current
-    assert model.payload["price_path"]["current_price"] == _prices(_FRI)
-    assert model.payload["price_path"]["current_row_state"] == "priced"
-    # Eligibility of the same-session raw close is checked separately by the starter.
+    (control,) = regular.models
+    path = model.payload["price_path"]
+    assert not row.missing_current  # The observed mark survives in the model.
+    assert row.technical.price_ready is ready
+    assert path["current_price"] == (_prices(_FRI) if ready else None)
+    assert path["current_row_state"] == state
+    assert path["observations"]["R20"]["comparison_end_price"] == path["current_price"]
+    assert (path["observations"]["R20"]["value"] is not None) is ready
+    if not ready:
+        assert path["observations"]["R20"]["unavailable_reason"] == "missing_current_price"
+    for field in ("bar_count", "moving_averages", "bollinger_20bar", "rsi_14bar"):
+        assert model.payload[field] == control.payload[field]
 
 
 def test_recent_initial_listing_reports_short_history_and_does_not_adopt_older_ticker_price():

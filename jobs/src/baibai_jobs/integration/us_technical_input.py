@@ -62,7 +62,7 @@ from baibai_jobs.integration.us_daily_plan import (
 )
 from baibai_jobs.integration.us_history_projection import ArchiveActivity, ArchiveMark
 
-US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v1"
+US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v2"
 
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
 _NY = ZoneInfo("America/New_York")
@@ -80,7 +80,7 @@ class USDiscoveryRow:
 @dataclass(slots=True)
 class _SplitSeries:
     bars: list[PriceBar]
-    historical_no_trade_days: set[date]
+    no_trade_days: set[date]
     daily_traded_closes: dict[date, Decimal] | None = None
 
 
@@ -210,8 +210,8 @@ def _fixed_panel(
             if entry.daily_traded_closes is not None and row.volume > 0:
                 entry.daily_traded_closes[row.trade_date] = row.close
             # Preserve the adjusted mark for indicators, not traded-return endpoints.
-            if row.trade_date < days[-1] and row.volume == 0 and row.trade_count == 0:
-                entry.historical_no_trade_days.add(row.trade_date)
+            if row.volume == 0 and row.trade_count == 0:
+                entry.no_trade_days.add(row.trade_date)
             if (
                 row.returned_symbol in industry_prices
                 and row.trade_date in industry_days
@@ -281,7 +281,7 @@ def _extend_with_archive(
         return daily
     return _SplitSeries(
         older + daily.bars,
-        no_trade | daily.historical_no_trade_days,
+        no_trade | daily.no_trade_days,
     )
 
 
@@ -361,7 +361,7 @@ def _admit_models(
             scope.calendar,
             first[symbol],
             starter=starter,
-            historical_no_trade_days=enriched.historical_no_trade_days,
+            no_trade_days=enriched.no_trade_days,
             archive_extended=enriched is not entry,
         )
     if sample is not None:
@@ -444,19 +444,16 @@ def _technical_model(
     first: int,
     *,
     starter: bool = False,
-    historical_no_trade_days: Collection[date] = (),
+    no_trade_days: Collection[date] = (),
     archive_extended: bool = False,
 ) -> GeneratedModel:
     day_states: dict[date, PriceDayState] = {
-        bar.traded_at: "no_trade" if bar.traded_at in historical_no_trade_days else "priced"
-        for bar in bars
+        bar.traded_at: "no_trade" if bar.traded_at in no_trade_days else "priced" for bar in bars
     }
     path = observe_price_path(bars, calendar=calendar, day_states=day_states).payload
-    path["calculation_revision"] = f"{PRICE_PATH_REVISION}-us-split-trade-count-v1"
-    path["row_state_basis"] = "alpaca_sip_split_daily_ohlcv_and_historical_trade_count"
-    path["no_trade_reason"] = (
-        "provider_zero_historical_trade_count" if historical_no_trade_days else None
-    )
+    path["calculation_revision"] = f"{PRICE_PATH_REVISION}-us-split-trade-count-v2"
+    path["row_state_basis"] = "alpaca_sip_split_daily_ohlcv_and_trade_count"
+    path["no_trade_reason"] = "provider_zero_trade_count" if no_trade_days else None
     # The vendor's adjustment vintage is not the target NY session.
     path["adjustment_as_of"] = None
     path["read_semantics"] = _READ_SEMANTICS
