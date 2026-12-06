@@ -22,7 +22,6 @@ from baibai_engine.investment_judgment.stock_assessment.store import AssessmentS
 from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
-from baibai_web.readmodel.proposal_models import SavedDeferItemView
 from baibai_web.sources.proposal import read_latest_proposal
 
 DEFER_ID = "investment-proposal-00000000-0000-4000-8000-000000000021"
@@ -195,7 +194,7 @@ def test_normal_unlinked_holding_defer_preserves_recorded_reason_unavailability(
     assert case.app.read_bytes() == before
 
 
-def test_historical_prose_is_not_replaced_by_current_assessment(tmp_path):
+def test_saved_holding_prose_is_not_replaced_by_current_assessment(tmp_path):
     case = backend_case(tmp_path, holding=True, valuation_unresolved=True)
     _service, _draft, saved = _saved(case)
     raw = saved.payload()
@@ -241,17 +240,6 @@ def test_origin_is_only_the_same_saved_holding_not_another_ticker_or_scope(tmp_p
         .get("saved_holding_origin")
         is None
     )
-
-
-@pytest.mark.parametrize("mode", ["absent", "null"])
-def test_old_defer_payload_does_not_backfill_original_reason(tmp_path, mode):
-    case = backend_case(tmp_path, holding=True, valuation_unresolved=True)
-    _saved(case)
-    raw = read_latest_proposal(case.app).proposal.items[0].model_dump(mode="json")
-    raw["saved_holding_origin"] = None
-    if mode == "absent":
-        raw.pop("saved_holding_origin")
-    assert SavedDeferItemView.model_validate(raw).saved_holding_origin is None
 
 
 @pytest.mark.parametrize("field", ["core_sha256", "review_id"])

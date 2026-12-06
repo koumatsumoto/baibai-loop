@@ -31,7 +31,7 @@ from baibai_engine.investment_judgment.workflow.operation.models import Operatio
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.portfolio.ledger.events import ExecutionEvent, ReservationEvent
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 START = PUBLISHED + timedelta(minutes=20)
 RECEIPT = PUBLISHED + timedelta(hours=1)
@@ -280,7 +280,7 @@ def test_current_no_action_survives_archived_unrelated_purchase_assessment(tmp_p
         current.inputs.positions[0].original_assessment_ref.assessment_id
         == f.case.pair.assessment_id
     )
-    assert read_proposal_views(f.case.app, generated_at=NOW).latest.status == "ready"
+    assert read_latest_proposal(f.case.app, generated_at=NOW).status == "ready"
 
     with closing(sqlite3.connect(f.case.app)) as db, db:
         db.execute("DROP TRIGGER stock_assessment_immutable")
@@ -288,7 +288,7 @@ def test_current_no_action_survives_archived_unrelated_purchase_assessment(tmp_p
             "UPDATE stock_assessment SET payload='{}' WHERE assessment_id=?",
             (f.case.pair.assessment_id,),
         )
-    latest = read_proposal_views(f.case.app, generated_at=NOW).latest
+    latest = read_latest_proposal(f.case.app, generated_at=NOW)
     assert latest.status == "ready"
     assert latest.proposal.proposal_id == nextid
     # Unlike the former purchase rationale for 1234, the exact current case is essential.
@@ -296,4 +296,4 @@ def test_current_no_action_survives_archived_unrelated_purchase_assessment(tmp_p
         db.execute(
             "UPDATE stock_assessment SET payload='{}' WHERE assessment_id=?", (pair.assessment_id,)
         )
-    assert read_proposal_views(f.case.app, generated_at=NOW).latest.status == "unavailable"
+    assert read_latest_proposal(f.case.app, generated_at=NOW).status == "unavailable"
