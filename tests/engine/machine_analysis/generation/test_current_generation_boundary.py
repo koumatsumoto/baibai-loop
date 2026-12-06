@@ -33,6 +33,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     CurrentListingMarket,
 )
+from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -197,3 +198,63 @@ def test_model_uses_listing_received_after_market_seal_but_before_evaluation(tmp
     assert result["master"]["name"] == "合成企業"
     assert result["price"]["resolved_date"] == str(_FRI)
     assert result["price"]["close"] == 150.0
+
+
+@pytest.mark.parametrize(
+    ("seal_minutes", "evaluation_minutes", "monday_quote", "friday_expected"),
+    [
+        (240, 240, False, True),  # ordinary Monday pre-open
+        (929, 931, True, True),  # early seal: even a saved later row cannot enter
+        (931, 929, True, True),  # early evaluation: the same cutoff applies
+        (930, 930, False, False),  # after the close a missing Monday stays missing
+        (930, 930, True, False),
+    ],
+)
+def test_discovery_uses_only_completed_tokyo_closes(
+    tmp_path, seal_minutes, evaluation_minutes, monday_quote, friday_expected
+):
+    monday = _SUN + timedelta(days=1)
+    midnight = datetime(monday.year, monday.month, monday.day, tzinfo=JST)
+    market = _market(tmp_path / "market.sqlite")
+    if monday_quote:
+        insert_daily_bars_from_closes(market, "1234", [90.0], end_date=monday)
+    with closing(open_connection(market)) as db, db:
+        db.execute("INSERT INTO jquants_market_calendar VALUES (?, '1')", (str(monday),))
+        db.execute(
+            "UPDATE jquants_daily_bars SET open=close, high=close, low=close, "
+            "volume=10, turnover_value=10*close, market_cap_million_yen=1000, "
+            "adjustment_factor=CASE WHEN traded_at=? THEN 0.5 ELSE 1 END",
+            (str(monday),),
+        )
+    expected = _FRI if friday_expected else monday
+    financial = fixed_empty_financial_input(tmp_path / "financial", monday)
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "mirror") as seal:
+        result = materialize_generation(
+            read_and_generate_models(
+                as_of=monday,
+                evaluation_time=midnight + timedelta(minutes=evaluation_minutes),
+                market_snapshot=replace(seal, sealed_at=midnight + timedelta(minutes=seal_minutes)),
+                generation_id="jp-session-cutoff",
+                market_release=InputRelease(release_id="fixed", manifest_sha256="a" * 64),
+                economic_input=None,
+                financial_input=financial,
+                current_master=PinnedGenerationMaster(_section(), "market/current#JP"),
+                ttm_rules=DEFAULT_TTM_RULES,
+            )
+        )
+    models = tuple(model for model in result.models if model.subject == "1234")
+    row = project_discovery_row("1234", models=models, metadata=result)
+    assert result.as_of == monday
+    assert row["expected_price_date"] == str(expected)
+    assert row["price_ready"] == (friday_expected or monday_quote)
+    assert (row["price_date"], row["price"]) == (
+        (str(monday), 90.0) if monday_quote and not friday_expected else (str(_FRI), 150.0)
+    )
+    finance = result.result("company_financials", "1234").payload
+    assert finance["as_of"] == str(monday)
+    assert finance["expected_price_date"] == str(expected)
+    provider = finance["provider_capital_observation"]
+    if row["price_ready"]:
+        assert (provider["price_date"], provider["close_yen"]) == (str(expected), row["price"])
+    else:
+        assert provider is None
