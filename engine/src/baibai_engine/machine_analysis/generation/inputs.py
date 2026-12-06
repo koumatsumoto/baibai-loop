@@ -357,7 +357,7 @@ def _priced_company_subjects(
     connection: Connection,
     *,
     as_of: date,
-    cutoff: datetime,
+    price_through: date,
     documents: Sequence[JQuantsFinancialSummary],
 ) -> tuple[str, ...]:
     """Use positive current issuer evidence; this is not a product classification."""
@@ -370,12 +370,7 @@ def _priced_company_subjects(
     }
     if (
         not issuers
-        or (
-            day := read_latest_daily_bar_date(
-                connection, date.min, min(as_of, latest_eligible_close_date(cutoff))
-            )
-        )
-        is None
+        or (day := read_latest_daily_bar_date(connection, date.min, price_through)) is None
     ):
         return ()
     return tuple(
@@ -454,13 +449,17 @@ def read_and_generate_models(
     except JQuantsProviderError:
         # An unreadable optional classification must not invalidate independently sealed inputs.
         master = None
+    price_through = min(as_of, latest_eligible_close_date(cutoff))
     if tickers is not None:
         subjects = tuple(sorted({normalize_ticker(ticker) for ticker in tickers}))
     else:
         with closing(connect_read_only(path)) as connection:
             connection.execute("BEGIN")
             observed = _priced_company_subjects(
-                connection, as_of=as_of, cutoff=cutoff, documents=financial_input.documents
+                connection,
+                as_of=as_of,
+                price_through=price_through,
+                documents=financial_input.documents,
             )
         classifications = master.securities if master is not None else {}
         # An absent listing is not negative issuer evidence; a known ETF is not a company.
@@ -474,7 +473,7 @@ def read_and_generate_models(
     for row in financial_input.documents:
         documents[row.ticker].append(row)
     read_prices = partial(
-        _read_market_price_inputs, path, as_of=as_of, subjects=subjects, master=master
+        _read_market_price_inputs, path, as_of=price_through, subjects=subjects, master=master
     )
     with ExitStack() as reads, closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
@@ -620,7 +619,7 @@ def read_and_generate_models(
         market_context={
             "market": build_market_snapshot(
                 sqlite_path=path,
-                asof_date=as_of,
+                asof_date=price_through,
                 prepared=price_inputs.prepared,
             ),
             "benchmark_trend": None
