@@ -81,6 +81,7 @@ def assessment_quote_basis(
 def no_action_blocker(
     pair: ReviewedAssessment,
     *,
+    is_latest: bool,
     inputs: ProposalInputs,
     sqlite_path: Path,
     now: datetime,
@@ -135,7 +136,7 @@ def no_action_blocker(
             and _quote_is_current(quote, now)
             and observed is not None
             and not isinstance(observed.value, bool | str)
-            and assessment.input_snapshot.as_of == now.astimezone(JST).date()
+            and is_latest
             and observed.as_of == quote.price_as_of
             and observed.price_basis == quote.price_basis
             and finite_decimal(observed.value) == quote.price_yen
@@ -151,7 +152,7 @@ def no_action_blocker(
             return None
         return GateReason(
             code="no_action_reviewed_quote_mismatch",
-            message="査読した終値の鮮度・日付・金額・株式単位・取得権を今回の比較と照合できません。再評価するかdeferを使ってください。",
+            message="最新査読と終値の鮮度・日付・金額・株式単位・取得権を今回の比較と照合できません。再評価するかdeferを使ってください。",
         )
     return GateReason(
         code="no_action_comparison_incomplete",
