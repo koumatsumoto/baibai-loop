@@ -21,7 +21,7 @@ ORIGIN = LakeStoreOrigin("synthetic-fixed-release", "a" * 64)
 def _ordinary_rows(snapshot, count):
     day = snapshot.isoformat()
     sectors = sorted(TSE_33_SECTORS)
-    markets = ("PRIME", "standard", "グロース", "東証一部")
+    markets = ("PRIME", "standard", "growth", "プライム", "スタンダード", "グロース")
     return [
         (
             day,
