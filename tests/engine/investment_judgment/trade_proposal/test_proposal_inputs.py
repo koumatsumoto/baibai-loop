@@ -361,9 +361,7 @@ def test_scaffold_keeps_signal_integration_as_authoring_not_a_price_gate(tmp_pat
 
 
 @pytest.mark.parametrize("with_report", [False, True])
-def test_repeated_new_target_keeps_prior_evidence_out_of_the_unsigned_work_file(
-    tmp_path, with_report
-):
+def test_current_authoring_does_not_load_or_repeat_a_prior_buy(tmp_path, with_report):
     case = backend_case(tmp_path)
     saved = TradeProposalService(
         case.app,
@@ -392,9 +390,10 @@ def test_repeated_new_target_keeps_prior_evidence_out_of_the_unsigned_work_file(
         sqlite_path=case.market,
         now=PUBLISHED + timedelta(minutes=1),
     )
-    previous = context.previous_buy_context["targets"]["1234"]
-    assert previous["proposal_ref"]["proposal_id"] == saved.proposal_id
-    assert bool(previous["human_reports"]) is with_report
+    payload = context.payload()
+    assert "previous_buy_context" not in payload
+    assert "reported_buy_proposal_records" not in payload
+    assert "合成の本人による前回のみの説明。" not in str(payload)
     draft = scaffold_proposal(context)
     assert draft["items"][0]["action"] is None
     assert draft["items"][0]["review_conditions"] == []
@@ -549,7 +548,6 @@ def test_original_reason_respects_reported_buy_time_precision(
     )
     assert context.inputs.prior_buy_execution_references == (execution.execution_id,)
     assert context.inputs.positions[0].quantity == 100
-    assert context.previous_buy_context["targets"] == {}  # Held; not a repeat new candidate.
     [active] = context.inputs.active_reservations
     assert active.decision_reference == proposal.proposal_id
     assert active.reserved_yen == 100000

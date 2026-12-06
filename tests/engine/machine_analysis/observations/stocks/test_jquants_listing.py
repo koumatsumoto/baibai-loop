@@ -142,11 +142,12 @@ def test_a_metadata_correction_is_current_state_not_a_new_listing_event():
     updated = refresh_listing_slice(
         base.slice, market="JP", session=_DAY, observations=after, complete=True
     )
-    assert updated.slice.input_fingerprint != base.slice.input_fingerprint
+    assert updated.slice != base.slice
     assert updated.changes == ()
     old = base.slice.rows[0]
     new = updated.slice.rows[0]
-    assert new.instrument_id == old.instrument_id
+    assert new.instrument_id is None
+    assert old.instrument_id is None
     assert new.listing_state == "listed"
     assert new.effective_session is None
     assert new.japan == JapanListingAttributes("011", "プライム", "その他金融業", "0111", "7200")

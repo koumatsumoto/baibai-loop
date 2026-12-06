@@ -312,7 +312,7 @@ def test_different_issue_appears_before_verified_effective_date_on_an_incumbent_
     assert _row(effective, _WMT_NEW).instrument_id != _row(old, _WMT_NEW).instrument_id
 
 
-def test_same_processor_handles_jquants_observation_and_jpx_effective_delist_separate_from_us():
+def test_jp_current_list_does_not_reconstruct_delisting_or_market_identity():
     retired = ("XTKS", "10010")
     active = ("XTKS", "10020")
     before = refresh_listing_slice(
@@ -325,19 +325,17 @@ def test_same_processor_handles_jquants_observation_and_jpx_effective_delist_sep
         ),
         complete=True,
     )
-    official = VerifiedListingEvent("delisted", retired, _D9, "JPX official effective date")
     after = refresh_listing_slice(
         before.slice,
         market="JP",
         session=_D9,
         observations=(ObservedListing(active, "営業株式会社", None),),
         complete=True,
-        verified_events=(official,),
     )
     assert after.slice.market == "JP"
     assert [row.key for row in after.slice.rows] == [active]
-    assert [c.kind for c in after.changes] == ["delisted"]
-    assert after.changes[0].instrument_id.startswith("jp:XTKS:10010:")
+    assert after.changes == ()
+    assert after.slice.rows[0].instrument_id is None
     with pytest.raises(ValueError, match="other-market"):
         _refresh(before.slice)
 

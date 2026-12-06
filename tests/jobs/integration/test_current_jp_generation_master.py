@@ -649,3 +649,51 @@ def test_first_run_without_issuer_evidence_still_publishes_market_context(tmp_pa
         saved.result("market_context", "market").payload["market"]["points"][-1]["observation_date"]
         == _DAY.isoformat()
     )
+
+
+def test_latest_native_roster_changes_research_targets_without_changing_current_prices(run_inputs):
+    previous_rows = (
+        ObservedListing(
+            ("XTKS", "10010"),
+            "以前の企業名",
+            "common_stock",
+            JapanListingAttributes("011", "プライム", "機械"),
+        ),
+        ObservedListing(
+            ("XTKS", "55550"),
+            "今回の一覧にない企業",
+            "common_stock",
+            JapanListingAttributes("011", "スタンダード", "機械"),
+        ),
+    )
+    observations = tuple(
+        ObservedListing(
+            ("XTKS", f"{ticker}0"),
+            name,
+            "common_stock" if category == "011" else "etf",
+            JapanListingAttributes(category, market, sector),
+        )
+        for ticker, name, market, sector, category in _COLS
+    )
+    previous = refresh_listing_slice(
+        None, market="JP", session=_PRIOR, observations=previous_rows, complete=True
+    ).slice
+    generated = []
+    for prior in (previous, None):
+        latest = refresh_listing_slice(
+            prior, market="JP", session=_DAY, observations=observations, complete=True
+        ).slice
+        section = CurrentListingMarket(
+            latest, "jquants-equities-master", _RECEIVED, len(observations)
+        )
+        pin = generation.PinnedGenerationMaster(section, "fixture:jp-current")
+        stream = generation.read_and_generate_models(**run_inputs, current_master=pin)
+        assert stream.subjects == ("1001", "1002")
+        generated.append(materialize_generation(stream))
+    with_old, fresh = generated
+    for ticker, close in (("1001", 118.0), ("1002", 218.0)):
+        evidence = with_old.result("market_context", ticker).payload
+        assert evidence == fresh.result("market_context", ticker).payload
+        assert evidence["price"]["close"] == close
+        assert evidence["price"]["resolved_date"] == _DAY.isoformat()
+    assert with_old.inputs["master"] == fresh.inputs["master"]

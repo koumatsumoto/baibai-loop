@@ -107,7 +107,7 @@ def test_current_preview_does_not_report_an_author_ceiling_as_a_saved_order(sign
     assert (case.app.read_bytes(), case.market.read_bytes()) == before
 
 
-def test_previous_buy_projection_keeps_b_not_a_after_calendar_is_known(signed_history, capsys):
+def test_current_context_does_not_reuse_historical_limit_or_order_readiness(signed_history, capsys):
     case, a, old, b = signed_history
     before = case.app.read_bytes()
     for saved in (a, old, b):
@@ -124,15 +124,9 @@ def test_previous_buy_projection_keeps_b_not_a_after_calendar_is_known(signed_hi
             str(case.market),
             now=saved.published_at,
         )
-        prior = output["previous_buy_context"]["targets"]["1234"]
-        assert prior["proposal_ref"] == {
-            "proposal_id": saved.proposal_id,
-            "draft_sha256": saved.review.draft_sha256,
-        }
-        assert prior["previous_order_readiness"] == ("ready" if saved == a else "needs_terms")
-        assert prior["previous_economic_decision"] == (_MARKER if saved == b else None)
-        assert (prior["previous_terms"] is None) == (saved != a)
-        assert (prior["previous_timing"] is None) == (saved != a)
+        assert "previous_buy_context" not in output
+        assert "reported_buy_proposal_records" not in output
+        assert output["research_scope"]["targets"] == [{"ticker": "1234", "purpose": "new"}]
     assert case.app.read_bytes() == before
 
 

@@ -124,3 +124,49 @@ def test_current_financial_label_does_not_promote_a_bank_cash_flow(tmp_path):
     assert "fcf_yield" not in projected
     assert projected["reported_cash_flow_basis"]["reason"] == "bank_funding_flows"
     assert projected["reported_cash_flow_basis"]["reported_cfo_less_capex_to_market_cap"] == 0.12
+
+
+@pytest.mark.parametrize("sector", ["情報・通信業", "銀行業"])
+@pytest.mark.parametrize("reported_yield", [0.0, 0.07701720942384685])
+def test_research_labels_latest_annual_fcf_without_promoting_it_to_ttm(
+    tmp_path, sector, reported_yield
+):
+    path = tmp_path / "runs"
+    seed_generation(path, now=NOW, as_of=AS_OF)
+    saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=path)
+    payload = saved.result("company_financials", "1234").payload
+    # Shape from the 3836 current run: real annual FCF and a newer independent
+    # OCF TTM, with no comparably reported capex for that TTM in the model.
+    annual_period = {"start": "2025-07-01", "end": "2026-06-30"}
+    payload["financial"] = {
+        "fcf_yield": reported_yield,
+        "ttm_quality_fcf_yield": "exact",
+        "ocf_ttm": 3_427_140_000,
+        "ocf_ttm_period": {"start": "2025-10-01", "end": "2026-09-30"},
+        "edinet_reported_flows": {
+            "period_kind": "annual",
+            "filing_fiscal_period": annual_period,
+            "measurement_period": {"start": None, "end": None, "reason": "fact_dates_not_retained"},
+            "amounts": {"free_cash_flow": 0 if reported_yield == 0 else 3_121_934_000},
+        },
+    }
+    saved.result("market_context", "1234").payload["master"] = {
+        "snapshot_date": AS_OF.isoformat(),
+        "sector_33": sector,
+    }
+    original = saved.model_dump_json()
+    projected = project_generated_inputs(saved)["securities"]["1234"]["company_financials"][
+        "financial"
+    ]
+    assert "fcf_yield" not in projected
+    assert "ttm_quality_fcf_yield" not in projected
+    basis = projected["reported_cash_flow_basis"] if sector == "銀行業" else projected
+    assert "reported_cfo_less_capex_to_market_cap" not in basis
+    assert basis["reported_annual_fcf_yield"] == {
+        "value": reported_yield,
+        "filing_fiscal_period": annual_period,
+        "reported_period_quality": "exact",
+    }
+    assert projected["ocf_ttm_period"]["end"] == "2026-09-30"
+    assert projected["edinet_reported_flows"]["measurement_period"]["end"] is None
+    assert saved.model_dump_json() == original

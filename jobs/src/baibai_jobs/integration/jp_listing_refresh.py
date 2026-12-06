@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from datetime import date, datetime
 from typing import Literal
 
@@ -17,10 +16,6 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
 from baibai_engine.data_collection.providers.jquants.master_native import ExactMasterReceipt
 from baibai_engine.machine_analysis.generation.calendar_inputs import calendar_day_session
 from baibai_engine.machine_analysis.observations.stocks.jquants_listing import normalize_jp_listings
-from baibai_engine.machine_analysis.observations.stocks.listing_master import (
-    ListingKey,
-    VerifiedListingEvent,
-)
 from baibai_engine.primitives.time import JST
 from baibai_jobs.integration.listing_master_current import (
     ListingMasterStore,
@@ -38,7 +33,6 @@ def refresh_current_jp_listings(
     evaluated_at: datetime,
     calendar: FixedCalendarL1,
     master: ExactMasterReceipt | None,
-    verified_events: Iterable[VerifiedListingEvent] = (),
 ) -> JPListingRefreshStatus:
     """Apply only the caller's selected current cycle and only after native verification.
 
@@ -65,13 +59,6 @@ def refresh_current_jp_listings(
 
     request, received_at = _exact_master_request(master, session=session, evaluated_at=evaluated_at)
     capture = normalize_jp_listings(request.pages, session=session)
-    events = tuple(verified_events)
-    if any(
-        not _is_tse_issue_key(event.key)
-        or (event.previous_key is not None and not _is_tse_issue_key(event.previous_key))
-        for event in events
-    ):
-        raise ValueError("JP listing notices require an exact TSE issue and class")
     return refresh_current_listing_master(
         store,
         market="JP",
@@ -80,7 +67,6 @@ def refresh_current_jp_listings(
         received_at=received_at,
         observations=capture.observations,
         complete=True,
-        verified_events=events,
     )
 
 
@@ -112,14 +98,3 @@ def _exact_master_request(
     if received_at is None or received_at > evaluated_at:
         raise ValueError("native JP master original is later than the evaluation clock")
     return receipt.request, received_at
-
-
-def _is_tse_issue_key(key: ListingKey) -> bool:
-    mic, code = key
-    return (
-        mic == "XTKS"
-        and len(code) == 5
-        and code.isascii()
-        and code.isalnum()
-        and code == code.upper()
-    )
