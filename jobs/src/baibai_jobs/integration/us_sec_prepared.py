@@ -31,10 +31,7 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
-from baibai_jobs.integration.us_sec_financial_read import (
-    incomplete_sec_replay_base,
-    would_downgrade_sec_replay,
-)
+from baibai_jobs.integration.us_sec_financial_read import incomplete_sec_replay_base
 from baibai_jobs.integration.us_split_wire import WIRE_LIMIT as SPLIT_WIRE_LIMIT
 from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire
 
@@ -114,7 +111,6 @@ class PreparedUSFinancial(BaseModel):
             and self.raw_scope_sha256 == pin.raw_scope_sha256
             and sec.price_session == pin.target.price_session
             and sec.price_close_at == pin.target.price_close_at
-            and sec.listing_sha256 == pin.target.listing_sha256
             and self.split_cutoff == pin.split_cutoff
             and self.prepared_at <= cutoff
         )
@@ -237,13 +233,10 @@ def save_prepared_us_financial(
         return "cutoff"
     packet = pair.packet
     reference = packet.financial.reference
-    incomplete_base = incomplete_sec_replay_base(reference)
     previous = _current(store)
     if previous is not None:
         old = previous[0].packet
-        if would_downgrade_sec_replay(incomplete_base, old.financial.reference) or (
-            old.split_sha256 == packet.split_sha256 and reference == old.financial.reference
-        ):
+        if old.split_sha256 == packet.split_sha256 and reference == old.financial.reference:
             return "unchanged"
         new_sec, old_sec = packet.financial.sec, old.financial.sec
         new_order = (new_sec.price_session, packet.split_cutoff, new_sec.cutoff)
@@ -295,4 +288,4 @@ def save_prepared_us_financial(
         else:
             if not _matches_receipt(result, size=len(data), digest=digest):
                 raise LakePublishError("prepared US financial receipt differs from the candidate")
-    return "partial" if incomplete_base is not None else "updated"
+    return "partial" if incomplete_sec_replay_base(reference) is not None else "updated"

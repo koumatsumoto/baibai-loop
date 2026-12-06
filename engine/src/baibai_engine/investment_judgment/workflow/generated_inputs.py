@@ -207,7 +207,7 @@ def project_generated_inputs(
             limit = cash_flow_limit(
                 models.get("market_context"),
                 ticker=ticker,
-                as_of=min(saved.as_of, saved.evaluation_time.astimezone(JST).date()),
+                known_on=saved.evaluation_time.astimezone(JST).date(),
             )
             if limit is not None:
                 financial = models.get("company_financials")

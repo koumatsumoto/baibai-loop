@@ -262,14 +262,16 @@ def test_same_split_can_add_later_financial_receipts_and_then_remain_unchanged(
     )
 
 
-def test_split_intake_cannot_borrow_another_us_roster_or_guess_next_close(capture):
+@pytest.mark.parametrize("field", ["price_close_at", "cutoff"])
+def test_split_intake_cannot_change_observed_close_or_evaluation_clock(capture, field):
     _, raw, source, *_ = capture
     store = _Store()
     assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
 
     def wrong(target, *, cutoff, previous_reference):
         candidate = _saved_finance(target, cutoff)
-        return replace(candidate, sec=replace(candidate.sec, listing_sha256="f" * 64))
+        changed = getattr(candidate.sec, field) + timedelta(seconds=1)
+        return replace(candidate, sec=replace(candidate.sec, **{field: changed}))
 
     checked = us_split_current.read_current_us_technical(
         store, cutoff=source.cutoff_at, read_financial=wrong

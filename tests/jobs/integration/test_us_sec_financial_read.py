@@ -449,10 +449,6 @@ def test_a_transient_cover_read_does_not_claim_the_complete_replay_reference(
     assert recovered.reference != partial.reference
     assert reader.incomplete_sec_replay_base(partial.reference) == recovered.reference
     assert reader.incomplete_sec_replay_base(recovered.reference) is None
-    complete_bundle = recovered.reference.partition(":recipe:")[0]
-    incomplete_base = reader.incomplete_sec_replay_base(partial.reference)
-    assert reader.would_downgrade_sec_replay(incomplete_base, complete_bundle)
-    assert not reader.would_downgrade_sec_replay(incomplete_base, partial.reference)
     operands = recovered.operands_by_instrument["us:alpaca:class-c"]
     assert operands.common_stock is True
     assert operands.equity.amount_usd == 80

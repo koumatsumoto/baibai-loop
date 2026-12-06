@@ -11,7 +11,7 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from tests.helpers.master import TSE_33_SECTORS, master_record
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import CheckedMemoryR2Store
 
 ASOF = date(2026, 10, 11)
 RECEIVED = datetime(2026, 10, 11, 0, 0, 1, 123456, tzinfo=UTC)
@@ -54,77 +54,46 @@ def seed_database(path, *, count=2500, snapshot=ASOF, origin=True):
     return tuple(row[1] for row in rows)
 
 
-def build_native_master(tmp_path, *, snapshot=ASOF, count=2500, calendar=None):
-    """実native原本から固定universeを作る。旧lakeもready依存も用意しない。"""
-    from baibai_engine.data_collection.providers.jquants.calendar_native import (
-        CalendarAttempt,
-        CalendarL1,
-    )
+def build_current_listings(*, snapshot=ASOF, count=2500):
+    """Exercise the checked current-list store from a complete provider-shaped fixture."""
     from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
-    from baibai_engine.data_collection.providers.jquants.master_native import (
-        MasterAttempt,
-        MasterL1,
+    from baibai_engine.machine_analysis.observations.stocks.jquants_listing import (
+        normalize_jp_listings,
     )
+    from baibai_jobs.integration.listing_master_current import refresh_current_listing_master
 
     day = snapshot.isoformat()
     inputs = [
         *_ordinary_rows(snapshot, count),
         (day, "130A", "合成英字会社", "PRIME", "電気機器", "011"),
+        (day, "8306", "合成銀行", "PRIME", "銀行業", "011"),
         (day, "9401", "合成ETF", "PRIME", "その他", "014"),
         (day, "9402", "合成PRO", "TOKYO PRO MARKET", "電気機器", "011"),
         (day, "9403", "合成市場外", "RESIDUAL", "電気機器", "011"),
     ]
-    by_ticker = {row[1]: master_record(*row) for row in inputs}
-    rows = sorted(by_ticker.values(), key=lambda row: row["Code"])
-    store = MemoryR2Store()
-    master = MasterL1(store, tmp_path / "master-native")
-    master.initialize()
-    master.commit(
-        [
-            MasterAttempt(
-                "fixture-master",
-                snapshot,
-                RECEIVED,
-                (
-                    JQuantsPage(
-                        "master",
-                        {"date": snapshot.isoformat()},
-                        RECEIVED,
-                        json.dumps({"data": rows}).encode(),
-                    ),
-                ),
-            )
-        ]
+    rows = [master_record(*row) for row in inputs]
+    received = RECEIVED.replace(year=snapshot.year, month=snapshot.month, day=snapshot.day)
+    capture = normalize_jp_listings(
+        (
+            JQuantsPage(
+                "master",
+                {"date": snapshot.strftime("%Y%m%d")},
+                received,
+                json.dumps({"data": rows}).encode(),
+            ),
+        ),
+        session=snapshot,
     )
-    if calendar:
-        first, last = min(day for day, _ in calendar), max(day for day, _ in calendar)
-        owner = CalendarL1(store, tmp_path / "calendar-native")
-        owner.initialize()
-        owner.commit(
-            [
-                CalendarAttempt(
-                    "fixture-calendar",
-                    date.fromisoformat(first),
-                    date.fromisoformat(last),
-                    RECEIVED,
-                    (
-                        JQuantsPage(
-                            "market_calendar",
-                            {"from": first, "to": last},
-                            RECEIVED,
-                            json.dumps(
-                                {
-                                    "data": [
-                                        {"Date": day, "HolDiv": str(division)}
-                                        for day, division in calendar
-                                    ]
-                                }
-                            ).encode(),
-                        ),
-                    ),
-                )
-            ]
-        )
+    store = CheckedMemoryR2Store()
+    refresh_current_listing_master(
+        store,
+        market="JP",
+        session=capture.session,
+        source="jquants-equities-master",
+        received_at=capture.received_at,
+        observations=capture.observations,
+        complete=True,
+    )
     store.get_keys.clear()
     store.put_keys.clear()
-    return store, master
+    return store

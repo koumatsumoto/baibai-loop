@@ -9,7 +9,6 @@ from tests.helpers.external_assessment_http import RawSession as Session
 from tests.helpers.external_assessment_http import connect as connect
 from tests.helpers.external_assessment_responses import response
 from tests.helpers.external_assessment_stages import FakeObjectStore, plan, stage
-from tests.helpers.external_assessment_universe import ASOF
 
 import baibai_jobs.acquisition.external_assessments.collection as collection
 import baibai_jobs.acquisition.external_assessments.daily as external_assessment_daily
@@ -33,11 +32,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.store impo
 from baibai_jobs.acquisition.external_assessments.cohorts import make_plan
 from baibai_jobs.acquisition.external_assessments.raw import RAW_PREFIX, read_raw_bundle
 from baibai_jobs.acquisition.external_assessments.staging import read_stages
-from baibai_jobs.acquisition.external_assessments.universe import received_master_universe
-from baibai_jobs.acquisition.master_dependencies import (
-    fix_master_dependency,
-    saved_master_dependency,
-)
 
 RECEIVED = datetime(2026, 10, 12, 15, 0, 0, 123456, tzinfo=UTC)
 
@@ -342,21 +336,6 @@ def test_daily_plan_defaults_to_active_sources_and_reads_a_historical_subset():
     assert p.sources == ("monex", "kabumap")
     assert len(p.cohorts[0].pairs) == 4
     assert plan(sources=("monex", "rakuten")).sources == ("monex", "rakuten")
-
-
-def test_bank_is_in_saved_ordinary_universe_without_financial_eligibility_filter(tmp_path):
-    from tests.helpers.external_assessment_universe import build_native_master
-    from tests.jobs.integration.test_master_native_models import attempt, records
-
-    store, owner = build_native_master(tmp_path)
-    rows = records(ASOF)
-    for row in rows:
-        row["MktNm"] = "PRIME"
-    rows.append({**rows[0], "Code": "83060", "S33Nm": "銀行業"})
-    owner.commit([attempt("bank", day=ASOF, at=RECEIVED + timedelta(minutes=1), rows=rows)])
-    saved = fix_master_dependency(store, directory=tmp_path / "fixed", day=ASOF)
-    tickers = received_master_universe(saved_master_dependency(store, saved, day=ASOF), ASOF)
-    assert "8306" in tickers
 
 
 @pytest.mark.parametrize("missing", [False, True])

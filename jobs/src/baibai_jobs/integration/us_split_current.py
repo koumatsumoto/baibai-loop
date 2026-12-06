@@ -272,13 +272,21 @@ def read_current_us_technical(
         if same_split and read_financial is None and prepared is None:
             return None
         wire = decode_wire(data)
-        # A complete same-close pair still owns its own exact split; never reuse its SEC
-        # evidence against the wire from a different market day.
-        if prepared is not None and (wire.cutoff > cutoff or prepared[0].session >= wire.session):
-            return replay_prepared()
         if wire.cutoff > cutoff:
-            return None
+            return replay_prepared()
         financial = None
+        if prepared is not None:
+            paired_wire, _, paired_finance = prepared
+            if (paired_wire.session, paired_wire.cutoff) > (wire.session, wire.cutoff):
+                return replay_prepared()
+            # Same-close SEC evidence can accompany the latest prices if its actual
+            # evaluation includes the new split's receipt. Join ticker/CIK per row.
+            sec = paired_finance.sec
+            if (sec.price_session, sec.price_close_at) == (
+                wire.session,
+                wire.raw_closed_at,
+            ) and sec.cutoff >= wire.cutoff:
+                financial = paired_finance
         if read_financial is not None:
             listing = decode_current_listing_master(wire.listing.encode()).get("US")
             if listing is not None:
@@ -295,9 +303,10 @@ def read_current_us_technical(
                             candidate.sec.price_session != wire.session
                             or candidate.sec.price_close_at != wire.raw_closed_at
                             or candidate.sec.cutoff != cutoff
-                            or candidate.sec.listing_sha256 != target.listing_sha256
                         ):
-                            raise ValueError("SEC replay differs from the sealed US input")
+                            raise ValueError(
+                                "SEC replay differs from the US price close or evaluation cutoff"
+                            )
                         if candidate.sec.directory_sha256 is not None:
                             financial = candidate
                 except Exception as error:

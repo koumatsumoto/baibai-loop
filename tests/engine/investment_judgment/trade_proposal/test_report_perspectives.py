@@ -691,7 +691,7 @@ def test_future_account_is_not_a_missing_vintage_or_a_known_profit(end, disclose
         assert "9.00億円" not in row["summary"]
 
 
-def test_unfinished_report_uses_only_its_fixed_issuer_and_dated_master():
+def test_unfinished_report_uses_only_its_fixed_issuer_and_observable_listing():
     from datetime import date, datetime
 
     from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
@@ -715,7 +715,7 @@ def test_unfinished_report_uses_only_its_fixed_issuer_and_dated_master():
     assert identity(s, ticker="4321") is None  # Not a selected target.
     assert identity(s, cut="2026-10-20T14:59:59.999999+09:00") is None
     s["inputs"]["generation"]["as_of"] = "2026-10-18"
-    assert identity(s) is None
+    assert identity(s) == ("親会社", "情報・通信業")
     s["inputs"]["generation"]["as_of"] = DAY
     s["inputs"]["generation"]["models"][-1]["payload"]["ticker"] = "4321"
     assert identity(s) is None
@@ -811,3 +811,31 @@ def test_later_cash_component_cannot_qualify_earlier_reported_profit(sector):
     assert row["assessment"] == "supportive"
     assert "-1.00億円" not in row["summary"]
     assert "ocf_ttm" not in row["evidence"]
+
+
+def test_current_issuer_and_operating_cash_label_are_not_cut_off_by_older_prices():
+    from datetime import datetime
+
+    from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
+        saved_master_identity,
+    )
+
+    selection = _sel()
+    selection["inputs"]["generation"]["as_of"] = "2026-10-19"
+    _put(
+        selection,
+        "company_financials",
+        {"financial": {"edinet_ocf_ttm": 1e8, "edinet_source_period_end": "2026-03-31"}},
+    )
+    master = {"snapshot_date": DAY, "name": "当日の社名", "sector_33": "機械"}
+    _put(selection, "market_context", {"master": master})
+    identity_args = dict(
+        ticker="1234",
+        proposal_as_of=date.fromisoformat(DAY),
+        prepared_at=datetime.fromisoformat(CUT),
+    )
+    assert saved_master_identity(selection, **identity_args) == ("当日の社名", "機械")
+    assert _estimate(selection)["company_financials"]["assessment"] == "supportive"
+    master["snapshot_date"] = "2026-10-21"  # Future even at actual generation clock.
+    assert saved_master_identity(selection, **identity_args) is None
+    assert _estimate(selection)["company_financials"]["assessment"] == "context_only"

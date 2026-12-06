@@ -2,7 +2,6 @@
 
 import json
 from dataclasses import replace
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -23,7 +22,7 @@ _KABUMAP_V5_BINDING = "bb0d841f1cb4eaf5b2a9a15b1944835e088aedf67fc59a42f695c4ec1
 
 
 @pytest.mark.parametrize("source", ["rakuten", "minkabu"])
-def test_retired_source_cannot_start_http_or_initialize_a_store(monkeypatch, tmp_path, source):
+def test_retired_source_cannot_start_http_or_initialize_a_store(monkeypatch, source):
     def forbidden(*args, **kwargs):
         pytest.fail("retired acquisition touched HTTP or the store")
 
@@ -42,8 +41,6 @@ def test_retired_source_cannot_start_http_or_initialize_a_store(monkeypatch, tmp
         daily.initialize(
             object(),
             run_id="retired",
-            master_asof=date(2026, 11, 12),
-            mirror=tmp_path,
             source=source,
         )
     for main, args in (

@@ -463,10 +463,10 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 ```bash
 uv run baibai-jobs external-assessment collect --source monex --tickers 7203 4436 --output <NEW_PRIVATE_CAPTURE>
 uv run baibai-jobs external-assessment import --input <PRIVATE_CAPTURE> --db <LOCAL_MARKET_COPY>
-gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f batch_id=<LABEL> -f master_asof=<YYYY-MM-DD>
+gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f batch_id=<LABEL>
 ```
 
-現行の再開は固定master/calendar/parserの元bindingを使う。切替後に保持するのは未試行pairを特定する実際の要求範囲で、一覧の版を原本採用の条件にしない。依存不足を全market再取得で迂回しない。同sourceを重ねずqueue後cycleを確認し、plan再作成/hash手修正をせず期限内未試行pairだけを進める。保存失敗pairの再取得は別labelとする。HTTP 401/403はそのsourceの当該passを止め、次の通常slotでは未試行pairだけを進める。
+新規取得はその時点で利用できる日本株の取扱銘柄一覧で照会先だけを決める。中断した取得は、同じ照会で未試行だった対象と使用する抽出方式だけを引き継ぐ。過去の一覧や取引暦の復元は行わない。依存不足を全market再取得で迂回しない。同sourceを重ねずqueue後cycleを確認し、plan再作成/hash手修正をせず期限内未試行pairだけを進める。保存失敗pairの再取得は別labelとする。HTTP 401/403はそのsourceの当該passを止め、次の通常slotでは未試行pairだけを進める。
 
 [外部評価summary](src/baibai_jobs/acquisition/external_assessments/cohorts.py)のstate_counts/reason_countsと取得ログのfailed_http_status_countsは保存状態の集計。failed_http_status_countsは非200で失敗したpairだけの内訳で、正常欠測やHTTP 200の解析失敗を含まない。provider_requestsは今回の呼出し、http_requests/response_content_bytesは再開前を含む[cohortの記録](src/baibai_jobs/acquisition/external_assessments/daily.py)であり、本文の新規保存数とは分けて読む。
 

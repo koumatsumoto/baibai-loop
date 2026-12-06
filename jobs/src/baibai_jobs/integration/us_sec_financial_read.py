@@ -101,23 +101,6 @@ def incomplete_sec_replay_base(reference: str) -> str | None:
     return complete if separator else None
 
 
-def would_downgrade_sec_replay(incomplete_base: str | None, previous_reference: str | None) -> bool:
-    if (
-        incomplete_base is None
-        or previous_reference is None
-        or _INCOMPLETE_REPLAY in previous_reference
-    ):
-        return False
-    # V1 used the same bundle digest without identifying a failed reopen. Only
-    # this veto recognizes it; a successful V2 replay still repairs a saved V1.
-    if previous_reference.startswith("sec:fixed:v1:"):
-        previous_reference = _FIXED_REPLAY + previous_reference.removeprefix("sec:fixed:v1:")
-    return (
-        incomplete_base.partition(_REPLAY_RECIPE)[0]
-        == previous_reference.partition(_REPLAY_RECIPE)[0]
-    )
-
-
 class ReadUSSecIssuerPeriods(Protocol):
     def __call__(
         self,

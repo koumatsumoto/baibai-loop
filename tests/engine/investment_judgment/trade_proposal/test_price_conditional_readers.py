@@ -21,7 +21,8 @@ from baibai_engine.investment_judgment.judgment_retrospective.query import scaff
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.contracts import BuyItem, TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_engine.investment_judgment.workflow.selection_evidence import read_selection_evidence
+from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
+from baibai_engine.investment_judgment.workflow.selection import selection_sha256
 
 _MARKER = "price_conditional_allocation"
 _NOW = PUBLISHED + timedelta(minutes=5)
@@ -185,13 +186,9 @@ def test_thin_follow_up_and_exact_manual_replay_do_not_reclassify_b(signed_histo
     )["context"]
     assert context["origin"]["proposal"]["item"] == b.model_dump(mode="json")["items"][0]
     assert context["ledger"]["events"] == []
-    selection = read_selection_evidence(
-        operation_id=case.operation.operation_id,
-        proposal_id=b.proposal_id,
-        sha256=b.research_scope.selection_sha256,
-        db_path=case.app,
-    )
-    assert selection["selection_sha256"] == b.research_scope.selection_sha256
+    selection = selection_binding(case.operations.get(case.operation.operation_id).payload)
+    assert selection is not None
+    assert selection_sha256(selection) == b.research_scope.selection_sha256
     assert case.app.read_bytes() == before
 
 

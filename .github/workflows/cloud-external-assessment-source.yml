@@ -9,9 +9,6 @@ on:
       run_id:
         required: true
         type: string
-      master_asof:
-        type: string
-        default: ''
       observation_date:
         type: string
         default: ''
@@ -45,7 +42,6 @@ jobs:
       UV_NO_DEV: "true"
       SOURCE: ${{ inputs.source }}
       SOURCE_RUN_ID: ${{ inputs.run_id }}
-      MASTER_ASOF: ${{ inputs.master_asof }}
       OBSERVATION_DATE: ${{ inputs.observation_date }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,9 +66,8 @@ jobs:
           SOURCE_RUN_ID: ${{ steps.cycle.outputs.run_id }}
           OBSERVATION_DATE: ${{ steps.cycle.outputs.observation_date }}
         run: |
-          args=(--source "$SOURCE" --run-id "$SOURCE_RUN_ID" --directory "$RUNNER_TEMP/source-plan")
-          if [ -n "$OBSERVATION_DATE" ]; then args+=(--observation-date "$OBSERVATION_DATE");
-          else args+=(--master-asof "$MASTER_ASOF"); fi
+          args=(--source "$SOURCE" --run-id "$SOURCE_RUN_ID")
+          if [ -n "$OBSERVATION_DATE" ]; then args+=(--observation-date "$OBSERVATION_DATE"); fi
           timeout --signal=TERM --kill-after=30s 270m uv run python -m baibai_jobs.acquisition.external_assessments.sources acquire "${args[@]}"
 
   handoff:
@@ -98,11 +93,9 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           SOURCE_RUNS: ${{ format('[{{"source":"{0}","run_id":"{1}"}}]', inputs.source, needs.acquire.outputs.run_id || inputs.run_id) }}
-          MASTER_ASOF: ${{ inputs.master_asof }}
           OPERATION: ${{ inputs.operation }}
         run: |
           args=(--selection-json "$SOURCE_RUNS" --report-output "$RUNNER_TEMP/source-ready.json")
-          if [ -n "$MASTER_ASOF" ]; then args+=(--master-asof "$MASTER_ASOF"); fi
           if [ "$OPERATION" = stage_confirmed_partial ]; then args+=(--confirmed-partial);
           else args+=(--cumulative); fi
           uv run python -m baibai_jobs.acquisition.external_assessments.sources ready "${args[@]}"
@@ -122,7 +115,7 @@ jobs:
           PYTHONPATH: jobs/src
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           SOURCE_GROUP: external-${{ inputs.source }}
-          ASOF: ${{ needs.acquire.outputs.observation_date || inputs.observation_date || inputs.master_asof }}
+          ASOF: ${{ needs.acquire.outputs.observation_date || inputs.observation_date }}
           ACQUIRE_RESULT: ${{ needs.acquire.result }}
           STAGE_RESULT: ${{ needs.handoff.result }}
         run: python3 -m baibai_jobs.observability.source_discord

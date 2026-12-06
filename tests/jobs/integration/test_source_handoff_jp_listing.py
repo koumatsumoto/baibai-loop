@@ -12,10 +12,12 @@ from tests.helpers.screening_sqlite import make_master_records
 from baibai_engine.data_collection.providers.jquants import http
 from baibai_engine.data_collection.providers.jquants.calendar_native import CalendarL1
 from baibai_engine.data_collection.providers.jquants.contracts import (
+    JQuantsAcquisitionError,
     JQuantsPage,
     JQuantsRateLimitError,
 )
 from baibai_engine.data_collection.providers.jquants.master_native import PREFIX, MasterL1
+from baibai_engine.data_collection.providers.jquants.price_native import PriceL1
 from baibai_engine.storage.snapshots import objects
 from baibai_jobs.acquisition import (
     jquants_calendar_native,
@@ -78,8 +80,16 @@ class _Client:
                 json.dumps({"data": [{"Date": session, "HolDiv": division}]}).encode(),
             )
             return
+        if source == "daily_bars":
+            assert params == {"date": query}
+            rows = [] if self.case == "closed" else [{"Code": "13010", "Date": session, "C": 100}]
+            received = _RECEIVED + timedelta(seconds=2 * (self.calls.count(source) - 1))
+            yield JQuantsPage(source, params, received, json.dumps({"data": rows}).encode())
+            return
         assert source == "master"
         assert params == {"date": query}
+        if self.case == "authorization":
+            raise JQuantsAcquisitionError("J-Quants HTTP status 403: private test body")
         if self.case == "quota":
             raise JQuantsRateLimitError("private test body")
         if self.case == "closed":
@@ -108,10 +118,11 @@ class _Client:
         ("open", "updated", 0),
         ("half", "updated", 0),
         ("closed", "closed", 0),
-        ("wrong-day", "unavailable", 1),
-        ("partial", "unavailable", 1),
-        ("ambiguous-calendar", "unavailable", 1),
-        ("quota", "provider_halted", 1),
+        ("wrong-day", "unavailable", 0),
+        ("partial", "unavailable", 0),
+        ("ambiguous-calendar", "unavailable", 0),
+        ("authorization", "unavailable", 0),
+        ("quota", "provider_halted", 0),
         ("historical", "not_current_session", 0),
     ],
 )
@@ -127,19 +138,20 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     store = _Store()
     CalendarL1(store, tmp_path / "init-calendar").initialize()
     MasterL1(store, tmp_path / "init-master").initialize()
+    PriceL1(store, tmp_path / "init-price").initialize()
     store.store_object("lake/pointers/market/current.json", b"untouched")
     client = _Client(session, case)
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setattr(source_handoff, "FINANCIAL_HISTORY_DAYS", 0)
     monkeypatch.setattr(source_handoff, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(http, "JQuantsHTTP", lambda *_: client)
     monkeypatch.setattr(source_handoff, "datetime", _Clock)
-    for module in (jquants_master_native, jquants_calendar_native):
+    for module in (jquants_master_native, jquants_calendar_native, jquants_price_native):
         monkeypatch.setattr(module, "datetime", _StartClock)
     monkeypatch.setattr(jquants_calendar_native, "calendar_window", lambda *_: (session, session))
     monkeypatch.setattr(objects, "open_lake", lambda **_: pytest.fail("attempted Lake restore"))
     observed = []
     for module, name in (
-        (jquants_price_native, "acquire_price_native"),
         (jquants_margin_alerts_native, "acquire_margin_alerts_native"),
         (jquants_short_sale_reports_native, "acquire_short_sale_reports_native"),
         (jquants_margin_interest_native, "acquire_margin_interest_native"),
@@ -185,12 +197,23 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert run(directory) == code
     report = json.loads((directory / "result.json").read_bytes())
     assert report["listing_master_current"]["status"] == status
-    assert client.calls == ["market_calendar", "master"]
+    assert client.calls == ["market_calendar", "daily_bars", "master"]
     assert len(examined) == int(case not in {"quota", "historical"})
     assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
     assert not store.delete_keys
     assert "private test body" not in capsys.readouterr().err
-    assert len(observed) == (1 if case == "quota" else 4)
+    assert len(observed) == (0 if case == "quota" else 3)
+    retained = tuple(
+        PriceL1(store, tmp_path / "read-price").fixed().requests(store, days=[session])
+    )
+    assert len(retained) == 1
+    assert retained[0].request is not None
+    assert retained[0].request.records() == (
+        [] if case == "closed" else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
+    )
+    if case == "quota":
+        assert report["independent_l1"]["master"]["halted"] == 1
+        assert report["independent_l1"]["margin_alerts"]["status"] == "provider_halted"
     if status == "updated":
         result = read_current_listing_master(store)["JP"]
         assert result.slice.session == _DAY
@@ -198,11 +221,18 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert result.received_count == 2500
         assert store.put_keys.count(LISTING_MASTER_CURRENT_KEY) == 1
         second = tmp_path / "repeat"
+
+        class RetryClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return (_RECEIVED + timedelta(seconds=1)).astimezone(tz)
+
+        monkeypatch.setattr(jquants_price_native, "datetime", RetryClock)
         assert run(second) == 0
         assert json.loads((second / "result.json").read_bytes())["listing_master_current"] == {
             "status": "unchanged"
         }
-        assert client.calls == ["market_calendar", "master"]
+        assert client.calls == ["market_calendar", "daily_bars", "master", "daily_bars"]
         assert store.put_keys.count(LISTING_MASTER_CURRENT_KEY) == 1
     else:
         assert LISTING_MASTER_CURRENT_KEY not in store.values

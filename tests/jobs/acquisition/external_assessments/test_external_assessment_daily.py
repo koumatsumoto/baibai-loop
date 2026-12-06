@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import replace
-from datetime import date
 
 import pytest
 from tests.helpers.external_assessment_html import monex_html
@@ -18,8 +17,8 @@ from tests.helpers.external_assessment_stages import (
     stage,
     wire_success,
 )
-from tests.helpers.external_assessment_universe import ASOF, build_native_master
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.external_assessment_universe import ASOF, build_current_listings
+from tests.helpers.r2_store import CheckedMemoryR2Store
 
 import baibai_jobs.acquisition.external_assessments.daily as daily
 import baibai_jobs.acquisition.external_assessments.raw as external_assessment_raw
@@ -33,64 +32,27 @@ from baibai_jobs.acquisition.external_assessments.collection import (
 from baibai_jobs.acquisition.external_assessments.collection import (
     CollectionResult as ExternalAssessmentCollectionResult,
 )
+from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 
 
-def test_saved_plan_master_assertion_is_checked_without_refreezing(monkeypatch):
-    p = plan()
-    store = FakeObjectStore()
-    staging.save_new_plan(store, p)
-
-    def unexpected_master(*args, **kwargs):
-        raise AssertionError("existing plan must retain its frozen universe")
-
-    monkeypatch.setattr(daily, "_native_master_universe", unexpected_master)
-    assert (
-        daily.initialize(
-            store, run_id=p.run_id, master_asof=date(2026, 10, 11), mirror=None, source="monex"
-        )
-        == p
-    )
-    with pytest.raises(ValueError, match="master assertion changed"):
-        daily.initialize(
-            store, run_id=p.run_id, master_asof=date(2026, 10, 12), mirror=None, source="monex"
-        )
-
-
-def test_initial_native_plan_and_saved_resume_keep_immutable_universe(tmp_path):
-    from baibai_engine.data_collection.providers.jquants.master_native import HEAD_KEY
-
-    store, _master = build_native_master(tmp_path)
-    cache = tmp_path / "private-plan-cache"
-    p = daily.initialize(
-        store, run_id="new-master-only", master_asof=ASOF, mirror=cache, source="monex"
-    )
-    assert p.tickers == tuple(sorted((*map(str, range(1000, 3500)), "130A")))
-    assert json.loads(p.universe_binding)["master_native_input"]["kind"] == "native_l1"
-    assert cache.stat().st_mode & 0o777 == 0o700
-    assert not any(key.endswith(".parquet") or key.startswith("lake/") for key in store.get_keys)
-    assert not list(tmp_path.rglob("*.sqlite"))
-    del store.values[HEAD_KEY]
+def test_initial_current_plan_and_resume_after_removing_live_listing():
+    store = build_current_listings()
+    p = daily.initialize(store, run_id="new-current-targets", source="monex")
+    assert p.tickers == tuple(sorted((*map(str, range(1000, 3500)), "130A", "8306")))
+    binding = json.loads(p.universe_binding)
+    assert binding["source"] == "jquants-equities-master"
+    assert binding["listing_session"] == ASOF.isoformat()
+    assert store.get_keys == [staging.prefix(p.run_id) + "/plan.json", LISTING_MASTER_CURRENT_KEY]
+    del store.values[LISTING_MASTER_CURRENT_KEY]
     store.get_keys.clear()
-    assert (
-        daily.initialize(store, run_id=p.run_id, master_asof=ASOF, mirror=None, source="monex") == p
-    )
+    assert daily.initialize(store, run_id=p.run_id, source="monex") == p
     assert store.get_keys == [staging.prefix(p.run_id) + "/plan.json"]
 
 
-def test_new_plan_requires_cache_and_native_master_before_plan_writes(tmp_path):
-    store = MemoryR2Store()
-    with pytest.raises(ValueError, match="master cache directory"):
-        daily.initialize(
-            store, run_id="missing-cache", master_asof=ASOF, mirror=None, source="monex"
-        )
-    with pytest.raises(LakePublishError, match="explicit cutover"):
-        daily.initialize(
-            store,
-            run_id="missing-native",
-            master_asof=ASOF,
-            mirror=tmp_path / "cache",
-            source="monex",
-        )
+def test_new_plan_requires_available_current_jp_targets():
+    store = CheckedMemoryR2Store()
+    with pytest.raises(ValueError, match="current JP listing targets are unavailable"):
+        daily.initialize(store, run_id="missing-current", source="monex")
     assert not store.put_keys
 
 
@@ -99,9 +61,7 @@ def test_old_saved_collector_binding_can_load_without_release_reads(monkeypatch)
     store = FakeObjectStore()
     staging.save_new_plan(store, p)
     store.events.clear()
-    assert (
-        daily.initialize(store, run_id=p.run_id, master_asof=ASOF, mirror=None, source="monex") == p
-    )
+    assert daily.initialize(store, run_id=p.run_id, source="monex") == p
     assert all(key == staging.prefix(p.run_id) + "/plan.json" for _, key in store.events)
 
 
@@ -111,28 +71,18 @@ def test_initialization_cannot_reuse_a_plan_without_one_source():
     staging.save_new_plan(store, prior)
     before = store.objects.copy()
     with pytest.raises(TypeError, match="source"):
-        daily.initialize(store, run_id=prior.run_id, master_asof=ASOF, mirror=None)
+        daily.initialize(store, run_id=prior.run_id)
     with pytest.raises(ValueError, match="old multi-source"):
-        daily.initialize(store, run_id=prior.run_id, master_asof=ASOF, mirror=None, source="monex")
+        daily.initialize(store, run_id=prior.run_id, source="monex")
     assert staging.read_plan(store, prior.run_id) == prior
     assert store.objects == before
 
 
-def test_corrupt_native_master_cannot_publish_a_new_plan(tmp_path):
-    store, _ = build_native_master(tmp_path)
-    key = next(key for key in store.values if "/packs/" in key)
-    original = store.values[key].body
-    store.store_object(key, bytes([original[0] ^ 1]) + original[1:])
-    with pytest.raises(
-        (ValueError, LakePublishError), match="fixed full-day L1 pack is unavailable"
-    ):
-        daily.initialize(
-            store,
-            run_id="corrupt-master",
-            master_asof=ASOF,
-            mirror=tmp_path / "cache",
-            source="monex",
-        )
+def test_corrupt_current_listing_cannot_publish_a_new_plan():
+    store = build_current_listings()
+    store.values[LISTING_MASTER_CURRENT_KEY].body += b"broken"
+    with pytest.raises(LakePublishError, match="checked object read failed"):
+        daily.initialize(store, run_id="corrupt-current", source="monex")
     assert not any(key.endswith("/plan.json") for key in store.put_keys)
 
 
@@ -182,10 +132,6 @@ def test_old_binding_plan_with_pending_acquisition_is_rejected(monkeypatch):
                 "monex",
                 "--run-id",
                 p.run_id,
-                "--master-asof",
-                ASOF.isoformat(),
-                "--directory",
-                "/tmp/source-old-binding",
             ]
         )
         == 1

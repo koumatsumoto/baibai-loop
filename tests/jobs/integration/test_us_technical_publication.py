@@ -626,17 +626,26 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         assert archive_reads == [CURRENT_US_SPLIT_HISTORY]
         assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
         assert _us_wire(kwargs["runs"]) == retained
-        if prepared_financial:
-            # A fresh split with no matching prepared receipt must not evict the financial pair.
-            newer = replace(source_from_wire(split), cutoff_at=split.cutoff + timedelta(seconds=1))
-            assert save_current_us_split(store, newer, raw_day=raw) == "updated"
-            fix_base("new-release", "a" * 64)
-            us_reads.clear()
-            assert job.main(args) == 0
-            assert us_reads == expected_us_reads
-            assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
-            assert _us_wire(kwargs["runs"]) == retained
-            assert read_publication(path=kwargs["runs"]) == jp
+    if prepared_financial:
+        # A new actual split can publish immediately with already verified same-close finance.
+        newer = replace(source_from_wire(split), cutoff_at=split.cutoff + timedelta(seconds=1))
+        assert save_current_us_split(store, newer, raw_day=raw) == "updated"
+        fix_base("new-release", "a" * 64)
+        us_reads.clear()
+        assert job.main(args) == 0
+        assert us_reads == expected_us_reads
+        published_notice = json.loads(notice.read_text())
+        assert published_notice["us_technical_publication"] == "published"
+        result = read_publication(path=kwargs["runs"], market="US")
+        assert result is not None
+        assert result.generation.inputs["financial"].reference == finance.reference
+        assert result.generation.evaluation_time == fin_cutoff
+        assert (
+            result.generation.inputs["split"].descriptor["cutoff_at"] == newer.cutoff_at.isoformat()
+        )
+        assert read_publication(path=kwargs["runs"]) == jp
+        expected["US"] = published_notice["screening_publications"]["US"]
+        retained = _us_wire(kwargs["runs"])
     store.values.pop(SPLIT_CURRENT_KEY)
     if prepared_financial:
         store.values.pop(CURRENT_PREPARED_US_FINANCIAL_KEY)

@@ -166,6 +166,81 @@ def test_same_day_checked_prices_and_finance_preserve_actual_us_evaluation_clock
     assert read_prepared_us_pair(store, cutoff=finance.sec.cutoff) is None
 
 
+@pytest.mark.parametrize("prepared_reader", [False, True])
+def test_current_close_finance_has_no_same_roster_prerequisite(prepared, tmp_path, prepared_reader):
+    store, pin, baseline, stamp = prepared
+    cutoff = baseline.sec.cutoff
+    receipt = pin.split_cutoff + timedelta(seconds=1)
+    refreshed_listing = replace(
+        pin.target.listing,
+        slice=replace(pin.target.listing.slice, session=receipt.date()),
+        received_at=receipt,
+    )
+    refreshed_target = replace(pin.target, listing=refreshed_listing)
+    finance = _saved_finance(refreshed_target, cutoff)
+    assert baseline.sec.listing_sha256 != finance.sec.listing_sha256
+    assert finance.sec.by_instrument
+
+    def read_sec(target, *, cutoff, previous_reference):
+        assert target == pin.target
+        assert cutoff == finance.sec.cutoff
+        assert previous_reference is None
+        return finance
+
+    if prepared_reader:
+        pair = prepare_us_financial(pin, finance, prepared_at=stamp)
+        assert save_prepared_us_financial(store, pair, before_write=lambda: True) == "updated"
+        assert read_prepared_us_pair(store, cutoff=stamp)[2] == finance
+    ready = us_split_current.read_current_us_technical(
+        store,
+        cutoff=stamp if prepared_reader else cutoff,
+        read_financial=None if prepared_reader else read_sec,
+        use_prepared_financial=prepared_reader,
+    )
+    assert ready is not None
+    assert ready.financial == finance
+    runs = tmp_path / "current.sqlite"
+    assert (
+        seed_us_publication(
+            runs,
+            previous=None,
+            ready=ready,
+            source_key=us_split_current.SPLIT_CURRENT_KEY,
+            cutoff=stamp,
+        )
+        == "published"
+    )
+    published = read_publication(path=runs, market="US")
+    assert published is not None
+    by_symbol = {row.symbol: row for row in published.selection.result.rows}
+    assert by_symbol["BRK.B"].financial.common_stock is True
+    assert by_symbol["AAPL"].financial.growth.state == "input_unresolved"
+
+
+@pytest.mark.parametrize("finance_evaluated_after_latest_split", [False, True])
+def test_latest_same_close_split_does_not_wait_for_its_own_prepared_packet(
+    capture, prepared, finance_evaluated_after_latest_split
+):
+    _, raw, source, _, _ = capture
+    store, pin, finance, stamp = prepared
+    pair = prepare_us_financial(pin, finance, prepared_at=stamp)
+    assert save_prepared_us_financial(store, pair, before_write=lambda: True) == "updated"
+    offset = -1 if finance_evaluated_after_latest_split else 1
+    latest = replace(source, cutoff_at=finance.sec.cutoff + timedelta(seconds=offset))
+    assert us_split_current.save_current_us_split(store, latest, raw_day=raw) == "updated"
+    current = us_split_current.read_current_us_technical(
+        store,
+        cutoff=stamp,
+        previous_sha256=pin.split_sha256,
+        previous_financial_reference=finance.reference,
+        use_prepared_financial=True,
+    )
+    assert current is not None
+    assert current.sha256 != pin.split_sha256
+    assert current.technical.cutoff_at == latest.cutoff_at
+    assert current.financial == (finance if finance_evaluated_after_latest_split else None)
+
+
 @pytest.mark.parametrize("field", ["split_sha256", "raw_day_sha256", "raw_scope_sha256"])
 def test_different_price_or_scope_is_not_another_way_to_find_current_finance(prepared, field):
     store, pin, finance, stamp = prepared
@@ -361,44 +436,32 @@ def test_late_replay_of_older_split_cannot_replace_newer_same_day_packet(prepare
 
 
 @pytest.mark.parametrize("rotate_split", [False, True])
-@pytest.mark.parametrize("prior_version", [1, 2])
-@pytest.mark.parametrize("new_recipe", [False, True])
-def test_same_original_bundle_can_recover_but_cannot_regress_to_a_partial_replay(
-    prepared, rotate_split, prior_version, new_recipe
-):
+def test_newer_current_partial_replaces_prior_full_and_can_recover(prepared, rotate_split):
     store, pin, finance, stamp = prepared
-    recipe = ":recipe:native-fiscal-v7" if new_recipe else ""
-    complete = _with_finance_reference(finance, "sec:fixed:v2:" + "7" * 64 + recipe)
-    partial_reference = complete.reference + ":incomplete:" + "8" * 64
-    partial = replace(complete, reference=partial_reference, operands_by_instrument={})
+    complete = _with_finance_reference(
+        finance, "sec:fixed:v2:" + "7" * 64 + ":recipe:native-fiscal-v8"
+    )
+    partial = replace(
+        complete,
+        reference=complete.reference + ":incomplete:" + "8" * 64,
+        operands_by_instrument={},
+    )
 
     def save(value, now, fixed=pin):
         at = replace(value, sec=replace(value.sec, cutoff=now))
         pair = prepare_us_financial(fixed, at, prepared_at=now)
         return save_prepared_us_financial(store, pair, before_write=lambda: True)
 
-    if prior_version == 2:
-        assert save(partial, stamp) == "partial"
-        assert read_prepared_us_pair(store, cutoff=stamp)[2].reference == partial_reference
-    prior = _with_finance_reference(complete, f"sec:fixed:v{prior_version}:" + "7" * 64)
-    recovered = stamp + timedelta(seconds=1)
-    assert save(prior, recovered) == "updated"
-    later = recovered + timedelta(seconds=1)
-    attempted = _advance_split(pin) if rotate_split else pin
-    assert save(partial, later, attempted) == "unchanged"
+    assert save(complete, stamp) == "updated"
+    later = stamp + timedelta(seconds=1)
+    successor = _advance_split(pin) if rotate_split else pin
+    assert save(partial, later, successor) == "partial"
     _, actual_sha, actual = read_prepared_us_pair(store, cutoff=later)
-    assert actual_sha == pin.split_sha256
-    assert actual.reference == prior.reference
-    assert actual.operands_by_instrument == prior.operands_by_instrument
-    assert store.put_keys.count(CURRENT_PREPARED_US_FINANCIAL_KEY) == (
-        2 if prior_version == 2 else 1
-    )
-    if rotate_split or prior_version == 1 or new_recipe:
-        # Once the same bundle can be reopened completely, advance the pair normally.
-        assert save(complete, later, attempted) == "updated"
-        _, upgraded_sha, upgraded = read_prepared_us_pair(store, cutoff=later)
-        assert upgraded_sha == attempted.split_sha256
-        assert upgraded.reference == complete.reference
+    assert actual_sha == successor.split_sha256
+    assert actual.reference == partial.reference
+    assert not actual.operands_by_instrument
+    assert save(complete, stamp) == "older"
+    assert save(complete, later + timedelta(seconds=1), successor) == "updated"
 
 
 @pytest.mark.parametrize("same_bundle", [True, False])

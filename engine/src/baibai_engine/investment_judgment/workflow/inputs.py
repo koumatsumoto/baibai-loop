@@ -110,7 +110,7 @@ def project_research_inputs(
         limit = cash_flow_limit(
             context.get("market_context"),
             ticker=ticker,
-            as_of=min(selection.research_as_of, selection.input_known_at.astimezone(JST).date()),
+            known_on=selection.input_known_at.astimezone(JST).date(),
         )
         if cash is not None and limit is not None:
             for source, fields in (

@@ -633,6 +633,7 @@ class _FixedTarget:
     cutoff: datetime
     research_as_of: date
     model_as_of: date
+    model_evaluated_at: datetime
     entries: list[Row]
 
     def model(self, key: str, subject: str) -> Row:
@@ -665,19 +666,21 @@ def _fixed_target(selection: Row, ticker: str) -> _FixedTarget | None:
     if not day or not clock or clock > cutoff:
         return None
     model_as_of = min(day, clock.astimezone(JST).date())
-    return _FixedTarget(i, cutoff, limit, model_as_of, _rows(g.get("models")))
+    return _FixedTarget(i, cutoff, limit, model_as_of, clock, _rows(g.get("models")))
 
 
 def saved_master_identity(
     selection: Row, *, ticker: str, proposal_as_of: date, prepared_at: datetime
 ) -> tuple[str, str | None] | None:
-    """The issuer label for an unfinished target comes from its own dated master row only."""
+    """Use the issuer label from the target's fixed generation, not its price day."""
     target = _fixed_target(selection, ticker)
     if target is None or target.cutoff > prepared_at or target.research_as_of > proposal_as_of:
         return None
     master = _own(target.market(ticker).get("master"), ticker)
     name, sector = master.get("name"), master.get("sector_33")
-    if not _day(master.get("snapshot_date"), target.model_as_of) or not isinstance(name, str):
+    if not _day(
+        master.get("snapshot_date"), target.model_evaluated_at.astimezone(JST).date()
+    ) or not isinstance(name, str):
         return None
     if not name.strip():
         return None
@@ -725,7 +728,6 @@ def estimate_missing(
     if set(MODELS) <= recorded:
         return chart if "monex_fiscal_eps" in chart else None
     sec = target.market(ticker)
-    financial_clock = _stamp(g.get("evaluation_time"))
     global_market = model("market_context", "market")
     f, growth, ext, technical = (
         model(k, ticker)
@@ -753,8 +755,10 @@ def estimate_missing(
         _finance(
             f,
             target.model_as_of,
-            min(financial_clock, cutoff) if financial_clock else cutoff,
-            cash_flow_limit(sec, ticker=ticker, as_of=target.model_as_of),
+            target.model_evaluated_at,
+            cash_flow_limit(
+                sec, ticker=ticker, known_on=target.model_evaluated_at.astimezone(JST).date()
+            ),
         ),
         _growth(growth, limit),
         _with_context(
