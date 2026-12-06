@@ -139,16 +139,18 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
         read_current_us_technical(store, cutoff=source.cutoff_at - timedelta(microseconds=1))
         is None
     )
-    tokyo_day = _CLOSE.astimezone(ZoneInfo("Asia/Tokyo")).date()
+    us_session = _CLOSE.astimezone(NY).date()
 
     # Compare the four actual ETF closes independently of listing-observation dates.
-    def retained(day=tokyo_day, cutoff=source.cutoff_at, pinned=digest):
-        return read_retained_us_industry(store, as_of=day, cutoff=cutoff, admitted_sha256=pinned)
+    def retained(day=us_session, cutoff=source.cutoff_at, pinned=digest):
+        return read_retained_us_industry(
+            store, us_session=day, cutoff=cutoff, admitted_sha256=pinned
+        )
 
     assert retained() == result.us_industry
     if case == "complete":
-        assert retained(day=tokyo_day - timedelta(days=1)) is None
-        assert retained(day=tokyo_day + timedelta(days=1)) is None
+        assert retained(day=us_session - timedelta(days=1)) is None
+        assert retained(day=us_session + timedelta(days=1)) is None
         assert retained(cutoff=source.cutoff_at - timedelta(microseconds=1)) is None
         assert retained(pinned="0" * 64) is None
         store.store_object(SPLIT_CURRENT_KEY, b"broken")

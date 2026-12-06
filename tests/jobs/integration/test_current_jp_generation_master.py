@@ -540,8 +540,8 @@ def test_jobs_cli_adds_only_admitted_shared_us_context_without_changing_discover
         def retain(path, **options):
             return seed_us(path, **{**options, "previous": previous})
 
-        def read_retained(_store, *, as_of, cutoff, admitted_sha256):
-            assert as_of == _DAY
+        def read_retained(_store, *, us_session, cutoff, admitted_sha256):
+            assert us_session == observation.latest_session
             assert cutoff >= observation.received_at
             assert admitted_sha256 == observation.split_sha256
             return observation

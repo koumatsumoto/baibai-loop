@@ -48,6 +48,7 @@ from baibai_engine.machine_analysis.models.company_growth.models import (
 from baibai_engine.machine_analysis.models.market_context.us_industry import (
     USIndustryMarketObservation,
 )
+from baibai_engine.machine_analysis.observations.prices.calendar_reader import read_market_calendar
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     read_local_listing_master,
 )
@@ -134,6 +135,16 @@ def pin_current_jp_generation_master(path: Path | None) -> PinnedGenerationMaste
         if section is not None
         else None
     )
+
+
+def _industry_applies_to_jp(market: Path, *, us_session: date, as_of: date) -> bool:
+    """The NY close describes the first Tokyo session to see it, not later sessions."""
+    # Regular and early US closes both fall on the following civil day in Tokyo.
+    close_day = us_session + timedelta(days=1)
+    if close_day >= as_of:
+        return close_day == as_of
+    days = read_market_calendar(market, close_day, as_of - timedelta(days=1))
+    return days is not None and not any(day.is_business_day for day in days)
 
 
 def _phase_progress(phase: str, started: float | None = None) -> float:
@@ -364,16 +375,24 @@ def integrate_models(
         reuse_prior_prices = us_status == "retained"
         if us_input is not None and us_status == "published":
             if us_input.sha256 != prior_digest:
-                us_industry = us_input.us_industry
+                if us_input.us_industry is not None and _industry_applies_to_jp(
+                    prepared.source_snapshot.path,
+                    us_session=us_input.us_industry.latest_session,
+                    as_of=as_of,
+                ):
+                    us_industry = us_input.us_industry
             elif previous_runs is not None and us_input.financial is not None:
                 # A new SEC evaluation can republish US without refreshing its prices.
                 reuse_prior_prices = True
         del us_input  # Release the full US model panel before JP model work.
         if reuse_prior_prices and prior_digest is not None and read_retained_industry is not None:
             head = read_publication_headers(next_runs, selection_ids={"US": None})["US"]
-            # US regular-session closes (including early closes) fall the next civil date in Tokyo.
-            if head is not None and head.model_as_of + timedelta(days=1) == as_of:
-                us_industry = read_retained_industry(as_of, evaluation_time, prior_digest)
+            if head is not None and _industry_applies_to_jp(
+                prepared.source_snapshot.path, us_session=head.model_as_of, as_of=as_of
+            ):
+                us_industry = read_retained_industry(
+                    head.model_as_of, evaluation_time, prior_digest
+                )
         phase_started = _phase_progress("economic_input")
         economic_requests = (
             store.serial_requests(min_interval_seconds=0.25)
@@ -590,8 +609,8 @@ def main(argv: list[str] | None = None) -> int:
         ):
             # No scheduler edge or wait for US. Read at the owner's existing input freeze.
             result = integrate_models(
-                read_retained_industry=lambda day, cutoff, digest: read_retained_us_industry(
-                    split_store, as_of=day, cutoff=cutoff, admitted_sha256=digest
+                read_retained_industry=lambda session, cutoff, digest: read_retained_us_industry(
+                    split_store, us_session=session, cutoff=cutoff, admitted_sha256=digest
                 ),
                 read_us_split=lambda cutoff, previous: read_current_us_technical(
                     split_store,
