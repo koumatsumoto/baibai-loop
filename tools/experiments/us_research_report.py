@@ -53,7 +53,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     read_local_listing_master,
 )
 from baibai_engine.primitives.json import canonical_json
-from baibai_engine.storage.objects.r2 import Boto3R2Store, R2OperationStopped
+from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationStopped
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_jobs.integration.us_sec_source import read_retained_sec_filing
 from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
@@ -401,14 +401,22 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             cutoff = _transfer_time(args.cutoff)
             if cutoff > checked_time():
                 raise ValueError("use the actual Research cutoff")
-            with closing(Boto3R2Store(bucket="baibai-stores")) as store:
-                raw = read_retained_sec_filing(
-                    store,
-                    cik=args.cik,
-                    accession=args.accession,
-                    period_end=args.period_end,
-                    cutoff=cutoff,
-                )
+            stage = "retained SEC storage setup"
+            store = Boto3R2Store(bucket="baibai-stores")
+            stage = "retained SEC filing"
+            try:
+                with closing(store):
+                    raw = read_retained_sec_filing(
+                        store,
+                        cik=args.cik,
+                        accession=args.accession,
+                        period_end=args.period_end,
+                        cutoff=cutoff,
+                    )
+            except R2Error:
+                # A read failure says nothing about whether the issuer filed.
+                stage = "retained SEC storage read"
+                raise
             filing_json = canonical_json(
                 {
                     "issuer_cik": raw.query.issuer_cik,
@@ -420,6 +428,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     "original_html": raw.body.decode("utf-8"),
                 }
             )
+            stage = "retained SEC output"
             _write_private(args.output, (filing_json + "\n").encode())
         elif args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))

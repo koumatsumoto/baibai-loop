@@ -23,6 +23,7 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     read_sec_intake_current,
     write_sec_intake_current,
 )
+from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
 from baibai_jobs.integration.us_sec_source import _save_sec_json
 
 
@@ -102,6 +103,57 @@ def test_reads_the_complete_primary_filing_while_companyfacts_is_still_pending(
     out.write_text("prior private work")
     assert cli.main(_args(out, target), now=target.price_close_at) == 2
     assert out.read_text() == "prior private work"
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert captured.err == "FAIL retained SEC output\n"
+
+
+@pytest.mark.parametrize("failure", [LakePublishError, ValueError])
+def test_storage_setup_failure_does_not_attempt_a_filing_lookup(
+    failure, monkeypatch, target, tmp_path, capsys
+):
+    def fail_setup(*_args, **_kwargs):
+        raise failure("private R2 setup details")
+
+    def unexpected_lookup(*_args, **_kwargs):
+        pytest.fail("attempted a filing lookup after storage setup failed")
+
+    monkeypatch.setattr(cli, "Boto3R2Store", fail_setup)
+    monkeypatch.setattr(cli, "read_retained_sec_filing", unexpected_lookup)
+    out = tmp_path / "source.json"
+    assert cli.main(_args(out, target), now=target.price_close_at) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert captured.err == "FAIL retained SEC storage setup\n"
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (R2Error("private object rejected", http_status=403), "FAIL retained SEC storage read\n"),
+        (R2OperationStopped("private denial marker"), "FAIL R2 reads stopped\n"),
+    ],
+)
+def test_storage_read_failure_is_not_a_failed_filing_check(
+    error, expected, monkeypatch, target, tmp_path, capsys
+):
+    store, wire, _, _ = _pending(monkeypatch, target, 503)
+
+    def fail_read(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(store, "head", fail_read)
+    requests, writes = wire.starts[:], store.put_keys[:]
+    out = tmp_path / "source.json"
+    assert cli.main(_args(out, target), now=target.price_close_at) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert captured.err == expected
+    assert not out.exists()
+    assert wire.starts == requests
+    assert store.put_keys == writes
+    assert not store.delete_keys
 
 
 @pytest.mark.parametrize("mismatch", ["issuer", "accession", "period", "cutoff", "missing_body"])
