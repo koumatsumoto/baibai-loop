@@ -220,7 +220,7 @@ uv run baibai-engine investment-judgment prepare \
   --operation-id <OPERATION_ID> --db <APP_DB> --workspace .cache/research/<ASOF> --force
 ```
 
-完了時は現在の全対象・成果に一致する正式提案IDを明示する。既に訂正されたIDは使わず、最新への自動置換もしない。空選定または未発行で全対象未完の場合だけIDを省き、理由と次手を記す。同じID・結果・次手での再試行は元の完了を返す。buy完了には具体termsを要し、sell terms不足の理由付き調査終了を具体提案完成としない。completedは有限作業終了で、評価/提案完成・採否・注文・約定とは限らない。正本は`operation --db <APP_DB> --format json show <ID>`で読み、workspaceのincompleteと区別する。
+完了時は現在の全対象・成果に一致する正式提案IDを明示する。既に訂正されたIDは使わず、最新への自動置換もしない。空選定または未発行で全対象未完の場合だけIDを省き、理由と次手を記す。同じID・結果・次手での再試行は元の完了を返す。通常のbuy完了には具体条件が必要。次の立会だけ未確認で、独立査読済みの一株比較が割安を支持する場合は、価格上限を伴う条件付きの経済判断として調査を完了できる。注文・数量の確定にはならない。sellの条件不足のままの終了も注文条件を確定しない。completedは有限作業終了で、評価/提案完成・採否・注文・約定とは限らない。正本は`operation --db <APP_DB> --format json show <ID>`で読み、workspaceのincompleteと区別する。
 
 進行中のV5だけをOperationに保存された[Research Selection](../../../docs/architecture.md#store-authority)から再開し、selection-contextで選び直さない。旧形式（V2–V4）の未発行作業は復元・変換しない。進行中の枠が空いていれば、最新Runsから `investment-judgment prepare` で新規に始める。保存済みの正式提案は書き換えない。
 

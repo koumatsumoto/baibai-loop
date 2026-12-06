@@ -611,7 +611,12 @@ def _completion_reference(
         raise OperationCompletionError("Proposal scope differs from the Operation's fixed coverage")
     if any(pair.published_at > proposal.published_at for pair in pairs.values()):
         raise OperationCompletionError("Assessment is later than Proposal publication")
-    if any(item.action == "buy" and item.terms is None for item in proposal.items):
+    if any(
+        item.action == "buy"
+        and item.terms is None
+        and item.economic_decision != "price_conditional_allocation"
+        for item in proposal.items
+    ):
         raise OperationCompletionError("buy proposal completion requires concrete order terms")
     exact = ProposalRef(proposal_id=proposal_id, draft_sha256=proposal.review.draft_sha256)
     if reference is not None and reference.proposal_id == proposal_id and reference != exact:
