@@ -222,10 +222,14 @@ def evaluate_technical_strategy(
         expected is None
         or day is None
         or day > metadata.as_of
-        or _section(market, "master").get("is_common_stock") is not True
         or not _has_current_price(ta, path, expected)
     ):
         return TechnicalDiscovery("unavailable", expected, False)
+
+    common = _section(market, "master").get("is_common_stock")
+    if common is not True:
+        # No classification is not a missing quote; a known non-stock is out of scope.
+        return TechnicalDiscovery("unavailable", expected, common is None)
 
     observations = _section(path, "observations")
     relative = _section(market, "price_path_relative")

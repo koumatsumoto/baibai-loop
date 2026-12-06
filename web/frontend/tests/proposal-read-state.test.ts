@@ -143,14 +143,21 @@ const independentlyReady: LatestProposalView = {
 const exactId = newProposalFixture.proposal_id
 const exactTicker = newProposalFixture.items[0].ticker
 
-it('opens the exact latest JP report even if the history index or object cannot be read', async () => {
-  for (const fromMissingObject of [false, true]) {
+it('opens the exact latest JP report when history is missing, unreadable, or stale', async () => {
+  const older = { ...newProposalFixture, proposal_id: 'older' }
+  const prior: ProposalHistoryView = { ...proposalViewFixture(), proposals: [older] }
+  const histories: (ProposalHistoryView | null)[] = [
+    null, unreadableHistory, prior,
+    { ...prior, status: 'empty', proposals: [] },
+    { ...prior, status: 'partial', error: 'unrelated missing', unavailable_proposal_ids: ['another-older'] },
+  ]
+  for (const history of histories) {
     resetHooks()
     vi.mocked(fetchJson).mockClear()
     vi.mocked(fetchJson).mockResolvedValueOnce(independentlyReady)
     hooks.params = new URLSearchParams({ proposal: exactId, ticker: exactTicker })
-    if (fromMissingObject) hooks.values.set(1, new ApiError(404, 'Not Found'))
-    else hooks.values.set(0, unreadableHistory)
+    if (history === null) hooks.values.set(1, new ApiError(404, 'Not Found'))
+    else hooks.values.set(0, history)
     expect(renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))).toContain('日本株の保存レポートを確認しています')
     const cleanup = hooks.effects[2]()
     expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/api/proposal/latest', { signal: expect.any(AbortSignal) })
@@ -185,26 +192,4 @@ it('does not re-read latest when this exact JP report is disputed by the history
   expect(renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))).toContain('日本株の売買提案を読み取れません')
   hooks.effects[2]()
   expect(fetchJson).not.toHaveBeenCalled()
-})
-
-it.each(['empty', 'ready', 'partial'] as const)('opens the exact latest JP report when a %s history object is older', async status => {
-  const stale: ProposalHistoryView = {
-    ...proposalViewFixture(), status,
-    proposals: status === 'empty' ? [] : [{ ...newProposalFixture, proposal_id: 'older' }],
-    error: status === 'partial' ? 'older missing' : null,
-    unavailable_proposal_ids: status === 'partial' ? ['another-older'] : [],
-  }
-  hooks.params = new URLSearchParams({ proposal: exactId, ticker: exactTicker })
-  hooks.values.set(0, stale)
-  vi.mocked(fetchJson).mockResolvedValueOnce(independentlyReady)
-  ProposalPage()
-  const cleanup = hooks.effects[2]()
-  await Promise.resolve()
-  expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/api/proposal/latest', { signal: expect.any(AbortSignal) })
-  expect(hooks.setters[2]).toHaveBeenCalledExactlyOnceWith({ proposalId: exactId, ticker: exactTicker, view: independentlyReady })
-  cleanup()
-  hooks.values.set(2, { proposalId: exactId, ticker: exactTicker, view: independentlyReady })
-  const html = renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))
-  expect(html).toContain(exactId)
-  expect(html).toContain('指定された最新の保存レポートを表示しています。')
 })

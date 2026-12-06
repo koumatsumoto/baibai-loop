@@ -106,3 +106,14 @@ def test_turnover_requires_comparable_yen_volume_against_the_prior_excluding_cur
     result = _evaluate(models)
     assert result.price_ready
     assert result.state == state
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_missing_classification_does_not_hide_an_independently_priced_quote(fresh):
+    models = _example("continuation")
+    models[1].payload["master"] = None
+    if not fresh:
+        models[0].payload["price_path"]["freshness"] = "stale"
+    result = _evaluate(models)
+    assert result.state == "unavailable"  # The ordinary-share strategy cannot classify the issue.
+    assert result.price_ready is fresh
