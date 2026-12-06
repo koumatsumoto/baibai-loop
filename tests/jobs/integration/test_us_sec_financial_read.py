@@ -305,7 +305,7 @@ def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, or
 
 @pytest.mark.parametrize(
     "previous_recipe",
-    ["", ":recipe:native-fiscal-v6", ":recipe:native-fiscal-v7", ":recipe:native-fiscal-v8"],
+    ["", ":recipe:native-fiscal-v6", ":recipe:native-fiscal-v7", ":recipe:native-fiscal-v9"],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_caller_selector(
     target, originals, monkeypatch, previous_recipe
@@ -324,7 +324,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v9"
+    assert result.reference == bundle + ":recipe:native-fiscal-v10"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -457,10 +457,17 @@ def test_a_transient_cover_read_does_not_claim_the_complete_replay_reference(
 
 
 @pytest.mark.parametrize(
-    ("sic", "expected"), [("2080", True), ("7370", True), ("6021", False), ("6770", None)]
+    ("sic", "has_gross_basis", "expected"),
+    [
+        ("2080", False, True),
+        ("7370", False, True),
+        ("6770", False, None),
+        ("5065", True, True),
+        ("6021", True, False),
+    ],
 )
-def test_profit_margin_uses_the_same_issuer_industry_known_by_evaluation(
-    target, originals, sic, expected
+def test_profit_margin_uses_the_issuer_industry_or_reconciled_filing_basis(
+    target, originals, sic, has_gross_basis, expected
 ):
     store, _, _, cutoff = originals
     saved = read_sec_intake_current(store)
@@ -481,9 +488,36 @@ def test_profit_margin_uses_the_same_issuer_industry_known_by_evaluation(
     fixed = previous.model_copy(
         update={"submissions": {**previous.submissions, cik: _save_sec_json(store, observed)}}
     )
-    write_sec_intake_current(
-        store, saved.checkpoint.model_copy(update={"identity": fixed}), previous=saved
-    )
+    checkpoint = saved.checkpoint.model_copy(update={"identity": fixed})
+    if has_gross_basis:
+        issuer = checkpoint.issuers[cik]
+        facts_query = SecEdgarQuery("companyfacts", cik)
+        original_facts = read_saved_sec_json(store, issuer.companyfacts, facts_query)
+        facts = json.loads(original_facts.body)
+        gaap = facts["facts"]["us-gaap"]
+        quarterly = gaap["OperatingIncomeLoss"]["units"]["USD"][:2]
+        for tag, amounts in (
+            ("Revenues", (120, 100)),
+            ("CostOfRevenue", (70, 65)),
+            ("GrossProfit", (50, 35)),
+        ):
+            gaap[tag] = {
+                "units": {
+                    "USD": [
+                        {**row, "val": value} for row, value in zip(quarterly, amounts, strict=True)
+                    ]
+                }
+            }
+        captured = capture_sec_edgar(
+            facts_query,
+            transport=sec._transport(facts),
+            contact_email="team@baibai.test",
+            attempt_id=UUID(int=891),
+            clock=lambda: original_facts.received_at,
+        )
+        issuer = issuer.model_copy(update={"companyfacts": _save_sec_json(store, captured)})
+        checkpoint = checkpoint.model_copy(update={"issuers": {**checkpoint.issuers, cik: issuer}})
+    write_sec_intake_current(store, checkpoint, previous=saved)
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert result is not None
     outcome = result.operands_by_instrument["us:alpaca:class-c"]

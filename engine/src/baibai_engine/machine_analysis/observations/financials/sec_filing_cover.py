@@ -71,10 +71,11 @@ _NON_COMMON = re.compile(
     r"preferred (?:shares?|stock)|preference shares?)\b"
 )
 _AMOUNT = r"(?:[a-z]{2,3}\s*)?[$€£¥]?\s*(?:[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+)"
+_FRACTIONAL_CENTS = r"(?:[0-9]+-)?[1-9][0-9]*/[1-9][0-9]*\s+cents?"
 _PAR_VALUE = re.compile(
     r"(?:class [a-z0-9]+(?:-[a-z0-9]+)?(?:\s*[,;:–—-]?\s+|$))?"
     rf"(?:(?:no|without) par value|"
-    rf"par value(?: of)?\s+{_AMOUNT}(?: per share| each)?|"
+    rf"par value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS})(?: per share| each)?|"
     rf"(?:of\s+)?{_AMOUNT}(?:\s+(?:par|nominal) value)(?: per share| each)?|"
     rf"of\s+{_AMOUNT}(?: per share| each))?\.?"
 )

@@ -477,7 +477,13 @@ def _observe(
 def _read_amount(
     source: _PinnedCompanyFacts,
     period: SecReportedDuration | date,
-    concept: SecReportedConcept | Literal["us-gaap:StockholdersEquity"],
+    concept: SecReportedConcept
+    | Literal[
+        "us-gaap:StockholdersEquity",
+        "us-gaap:CostOfRevenue",
+        "us-gaap:CostOfGoodsAndServicesSold",
+        "us-gaap:GrossProfit",
+    ],
 ) -> tuple[Decimal, tuple[str, ...]] | _MissingAmount:
     tag = concept.removeprefix("us-gaap:")
     if tag not in source.gaap:
