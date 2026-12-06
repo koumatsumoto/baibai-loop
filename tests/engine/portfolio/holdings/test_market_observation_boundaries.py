@@ -110,12 +110,13 @@ def test_bulk_market_close_is_exact_and_reads_one_market_date_across_chunks(tmp_
         assert reader.in_transaction
 
     assert quotes == {ticker: UnadjustedCloseObservation(1000.0, day) for ticker in tickers}
-    assert len(statements) == 4
+    assert len(statements) == 5
     assert statements[0] == "PRAGMA user_version"
-    assert statements[1].startswith("SELECT MAX(traded_at)")
+    assert "FROM source_coverage" in statements[1]
+    assert statements[2].startswith("SELECT MAX(traded_at)")
     assert all(
         statement.startswith("SELECT ticker, close,") and "FROM jquants_daily_bars" in statement
-        for statement in statements[2:]
+        for statement in statements[3:]
     )
 
 

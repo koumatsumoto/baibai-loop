@@ -98,7 +98,10 @@ from baibai_engine.machine_analysis.observations.prices.price_reader import (
     _adjustment_events_from_rows,
     read_latest_daily_bar_date,
 )
-from baibai_engine.machine_analysis.observations.prices.sessions import latest_eligible_close_date
+from baibai_engine.machine_analysis.observations.prices.sessions import (
+    available_price_through,
+    latest_eligible_close_date,
+)
 from baibai_engine.machine_analysis.observations.stocks.contracts import MasterSnapshot
 from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     CurrentListingSection,
@@ -450,6 +453,11 @@ def read_and_generate_models(
         # An unreadable optional classification must not invalidate independently sealed inputs.
         master = None
     price_through = min(as_of, latest_eligible_close_date(cutoff))
+    if price_identity is not None and (
+        as_of == cutoff.astimezone(JST).date() or as_of == latest_eligible_close_date(cutoff)
+    ):
+        with closing(connect_read_only(path)) as connection:
+            price_through = available_price_through(connection, through=price_through, at=cutoff)
     if tickers is not None:
         subjects = tuple(sorted({normalize_ticker(ticker) for ticker in tickers}))
     else:

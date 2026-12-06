@@ -39,7 +39,7 @@ from baibai_engine.storage.objects.r2 import ObjectStore
 INPUT_FORMAT = "jquants-price-input-v2"
 INPUT_PREFIX = "fixed-inputs/jquants-price/v1/"
 # The recipe identifies the derived rows and coverage, not the raw selection layout.
-PRICE_PROJECTION_REVISION = "jquants-price-projection-v1"
+PRICE_PROJECTION_REVISION = "jquants-price-projection-v2"
 _CONTRACT = FullDayInputContract(
     INPUT_PREFIX,
     INPUT_FORMAT,

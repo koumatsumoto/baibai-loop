@@ -234,6 +234,9 @@ def model_input(
                 for item in requests
             ):
                 raise ValueError("price input contains receipts later than the evaluation clock")
+            received_at = {
+                r.request_id: r.request.received_at.isoformat() for r in requests if r.request
+            }
             results = rebuild_price_days(requests, days=batch, prepared=prepared)
             for day, item in results.items():
                 key = day.isoformat()
@@ -256,7 +259,8 @@ def model_input(
                     coverage_end=key,
                     record_count=len(item.rows),
                     status="partial" if failed and item.status == "ok" else item.status,
-                    fetched_at_utc=scope.get("confirmed_at")
+                    fetched_at_utc=received_at.get(item.request_id or "")
+                    or scope.get("confirmed_at")
                     or scope.get("last_attempt_at")
                     or evaluated_at.isoformat(),
                     error="native acquisition unresolved" if failed else None,
