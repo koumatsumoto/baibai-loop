@@ -706,7 +706,9 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 
 [表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つ。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有銘柄マスターを渡す。表示だけの更新は `gh workflow run cloud-materialize.yml --ref main`。lease内でApp、現行Marketの日足・立会暦、銘柄マスターを取得する。Runsは読まない。Marketを確認できなければAppだけを使い、マスターだけが読めなければ確認済みの価格と銘柄コードを使う。失敗はrunに残し、旧入力で埋めない。
 
-表示だけを更新するrunは生成後、アップロード前に実行SHAと現在の `main` を比較する。異なればその表示は公開せず、最新 `main` から表示だけを再生成する。すでに成功したAppのPUTはやり直さない。
+**生成中に `main` が更新された場合:** `Confirm the generated views are from current main` が `main changed` で失敗し、`Upload serving objects` がスキップされたら、生成済みの表示は公開されていない。[Re-run jobsや `gh run rerun` は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、`gh workflow run cloud-materialize.yml --ref main` で表示生成だけを新規起動する。成功済みのApp PUT・提案の再発行・日次の再実行は不要。ガードやleaseを迂回せず、新しいrunの現在版確認・表示アップロード・lease返却がすべて成功したことを確認する。
+
+新しいrunはその時点の正本Appを取り直すため、途中でAppの版が進んでいれば、前の版を再配信したとはみなさない。新しいrunが読んだAppの版を固定し、対象の提案IDと査読SHA、および下記の認証済み配信を照合する。配信が成功しても、照合前は対象提案の表示確認済みとはしない。
 
 ```bash
 uv run python -m baibai_web.materialize --output-dir /tmp/baibai-serving \
