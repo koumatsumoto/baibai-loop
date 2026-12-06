@@ -151,6 +151,9 @@ class FullDayAttempt:
             raise ValueError("attempt time is unavailable")
         return self.attempted_at
 
+    def complete(self) -> JQuantsRequest:
+        return complete_request(self.pages)
+
     def value(self) -> dict[str, Any]:
         return {
             "request_id": self.request_id,
@@ -359,6 +362,7 @@ def read_full_day_requests(
     attempt_type: type[FullDayAttempt],
     consume: VerifiedDayRows | None = None,
     read_pack: ReadFixedPack | None = None,
+    accept: Callable[[FullDayAttempt], bool] | None = None,
 ) -> Iterator[RetainedRequest]:
     """Read digest-verified packs using an explicitly fixed head or saved input selection."""
     by_pack: dict[str, set[str]] = {}
@@ -395,7 +399,7 @@ def read_full_day_requests(
             except JQuantsAcquisitionError:
                 request = None
             # A complete cursor chain does not make a recorded failed attempt selectable.
-            if scope.get("failure") == identity:
+            if scope.get("failure") == identity or (accept is not None and not accept(item)):
                 request = None
             if records is not None and request is not None and consume is not None:
                 consume(identity, request, records)
@@ -516,6 +520,7 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
             key: [] for key in ("changed", "equal", "failed", "held", "retried")
         }
         packed: list[dict[str, Any]] = []
+        adopted_attempts: dict[str, Attempt] = {}
         for item in attempts:
             raw = item.value()
             identity, day = item.request_id, item.day.isoformat()
@@ -530,7 +535,7 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
                 report["retried"].append(identity)
                 continue
             try:
-                request = complete_request(item.pages)
+                request = item.complete()
                 if _day(request, self.contract) != day:
                     raise ValueError("full-day request differs from its attempted day")
                 content_id, raw_count = full_day_content_facts(request, self.contract)
@@ -541,6 +546,10 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
             previous_at = scope.get("last_attempt_at")
             held = previous_at is not None and stamp <= datetime.fromisoformat(previous_at)
             equal = request is not None and content_id == scope.get("content_id")
+            if equal and not held:
+                equal = self._reuse_adopted(
+                    item, scope, value["receipts"], adopted_attempts.get(scope["adopted"])
+                )
             if held:
                 kind = "held"
             elif request is None:
@@ -580,6 +589,7 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
                     # Existing source head formats and their empty rules stay unchanged.
                     scope["record_count"] = raw_count
                 if not equal:
+                    adopted_attempts[identity] = item
                     scope["changed_at"] = stamp.isoformat()
             value["scopes"][day] = scope
         packs = self._packs(packed, value)
@@ -599,6 +609,15 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
             )
         _put(self.store, self.contract.head_key, _json(value), self.directory, etag=fixed.etag)
         return report
+
+    def _reuse_adopted(
+        self,
+        item: Attempt,
+        scope: dict[str, Any],
+        receipts: dict[str, Any],
+        pending: Attempt | None,
+    ) -> bool:
+        return True
 
     def _packs(self, rows: list[dict[str, Any]], head: dict[str, Any]) -> list[str]:
         packs: list[str] = []

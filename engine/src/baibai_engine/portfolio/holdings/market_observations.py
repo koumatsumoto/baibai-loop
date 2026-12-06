@@ -38,7 +38,10 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsAdjustmentFactorEvent,
     close_conflicts_with_jquants_row,
 )
-from baibai_engine.machine_analysis.observations.prices.sessions import latest_eligible_close_date
+from baibai_engine.machine_analysis.observations.prices.sessions import (
+    available_price_through,
+    latest_eligible_close_date,
+)
 from baibai_engine.portfolio.ledger.events import ShareConversionEvent, matches_share_conversion
 from baibai_engine.primitives.jquants_calendar import cash_equity_open
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
@@ -95,6 +98,7 @@ def read_unadjusted_closes(
         version_row = conn.execute("PRAGMA user_version").fetchone()
         if version_row is None or int(version_row[0]) != SQLITE_SCHEMA_VERSION:
             raise SQLiteSchemaError("market quote requires the current market schema")
+        latest_close_date = available_price_through(conn, through=latest_close_date, at=at)
         market_session_row = conn.execute(
             "SELECT MAX(traded_at) FROM jquants_daily_bars WHERE traded_at <= ?",
             (latest_close_date.isoformat(),),
