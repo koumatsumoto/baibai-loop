@@ -42,6 +42,7 @@ from baibai_engine.machine_analysis.screening.selection_query import read_public
 from baibai_engine.storage.snapshots import writer
 from baibai_engine.storage.snapshots.keys import release_manifest_key
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
+from baibai_engine.storage.sqlite.source_cache.coverage import record_source_coverage
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     LakeStoreOrigin,
     write_lake_store_origin,
@@ -378,10 +379,36 @@ def test_new_same_session_split_publishes_without_finance_evaluated_before_it(tm
 
 
 @pytest.fixture
-def dec3_jp_case(request, monkeypatch):
+def jp_context_case(request, monkeypatch):
     # Freeze the SQLite seal as well as the joint job: no wall clock can admit future evidence.
-    day = _WED + timedelta(days=1)
+    day = request.param
     received = datetime.combine(day, time(7), tzinfo=UTC)
+    if day in {_MON, _TUE}:
+        # Saturday/Sunday are closed; a later target must also see Monday's JP session.
+        create_market = jp.market_store
+
+        def market_with_weekend(*args, **kwargs):
+            path = create_market(*args, **kwargs)
+            first = _FRI + timedelta(days=1)
+            entries = [(first.isoformat(), "0"), ((first + timedelta(days=1)).isoformat(), "0")]
+            if day == _TUE:
+                entries.append((_MON.isoformat(), "1"))
+            with closing(sqlite3.connect(path)) as db, db:
+                db.executemany(
+                    "INSERT INTO jquants_market_calendar VALUES (?, ?)",
+                    entries,
+                )
+                record_source_coverage(
+                    db,
+                    source="jquants_market_calendar",
+                    coverage_key="weekend",
+                    coverage_start=first.isoformat(),
+                    coverage_end=entries[-1][0],
+                    record_count=len(entries),
+                )
+            return path
+
+        monkeypatch.setattr(jp, "market_store", market_with_weekend)
 
     class Clock(datetime):
         @classmethod
@@ -399,7 +426,7 @@ def dec3_jp_case(request, monkeypatch):
 
 def _us_benchmark_roster(session):
     assets = (_asset(1, "BRK.B", "NYSE"), _asset(2, "SPY", "ARCA"), _asset(3, "SOXX"))
-    preclose = datetime.combine(session, time(15, 55), tzinfo=_NY)
+    preclose = datetime.combine(session, time(12 if session == _FRI else 15, 55), tzinfo=_NY)
     previous = prepare_alpaca_research_inventory(
         _receipt(*assets, received_at=preclose - timedelta(days=10))
     ).current
@@ -417,19 +444,35 @@ def _save_sec_recipe(store, pin, version, cutoff):
     return reference
 
 
-@pytest.mark.parametrize("rotated", [False, True], ids=["same-native-prices", "new-current-split"])
+@pytest.mark.parametrize(
+    ("jp_context_case", "update"),
+    [
+        (_WED + timedelta(days=1), "finance"),
+        (_WED + timedelta(days=1), "prices"),
+        (_MON, "retain"),
+        (_MON, "finance"),
+        (_MON, "prices"),
+        (_TUE, "finance"),
+        (_TUE, "prices"),
+    ],
+    indirect=["jp_context_case"],
+)
 def test_jp_uses_only_the_native_split_admitted_into_current_us(
-    tmp_path, monkeypatch, dec3_jp_case, rotated
+    tmp_path, monkeypatch, jp_context_case, update
 ):
-    store = dec3_jp_case.store
-    pin = _admit_daily_split(store, _WED, listing_bytes=_us_benchmark_roster(_WED))
+    store = jp_context_case.store
+    session = _FRI if jp._DAY in {_MON, _TUE} else _WED
+    pin = _admit_daily_split(store, session, listing_bytes=_us_benchmark_roster(session))
     first = pin.split_cutoff + timedelta(seconds=10)
-    _save_sec_recipe(store, pin, 7, first)
+    original = _save_sec_recipe(store, pin, 7, first)
     previous = read_current_us_technical(store, cutoff=first, use_prepared_financial=True)
     assert previous is not None
     assert previous.us_industry is not None
     observed = previous.us_industry
-    assert (observed.previous_session, observed.latest_session) == (_TUE, _WED)
+    assert (observed.previous_session, observed.latest_session) == (
+        _DAYS[-2] if session == _FRI else _TUE,
+        session,
+    )
     name = "sec-finance-only"
     runs = tmp_path / f"{name}.sqlite"
     assert (
@@ -462,22 +505,27 @@ def test_jp_uses_only_the_native_split_admitted_into_current_us(
     monkeypatch.setattr(integration, "read_machine_current", read_machine_current)
 
     second = first + timedelta(minutes=1)
-    updated = _save_sec_recipe(store, pin, 8, second)
-    current = _advance_split(pin) if rotated else pin
-    if rotated:
+    updated = original if update == "retain" else _save_sec_recipe(store, pin, 8, second)
+    current = _advance_split(pin) if update == "prices" else pin
+    if update == "prices":
         # The latest verified wire changes, without manufacturing a new bar receipt.
         store.store_object(SPLIT_CURRENT_KEY, current.body)
-    status, notice = jp._run_cli(tmp_path, name, listing=dec3_jp_case.listing)
+    status, notice = jp._run_cli(tmp_path, name, listing=jp_context_case.listing)
     assert status == 0
-    assert notice["us_technical_publication"] == "published"
+    assert notice["us_technical_publication"] == ("retained" if update == "retain" else "published")
     us = read_publication(path=runs, market="US").generation
-    assert us.generation_id != before_id
+    assert (us.generation_id == before_id) == (update == "retain")
     assert us.inputs["split"].descriptor["split_sha256"] == current.split_sha256
     assert us.inputs["financial"].reference == updated
-    assert us.evaluation_time == second
+    assert us.evaluation_time == (first if update == "retain" else second)
     generation = read_generation(notice["generation_id"], path=runs)
-    assert generation.as_of == _WED + timedelta(days=1)
+    assert generation.as_of == jp._DAY
     payload = generation.result("market_context", "market").payload
+    if jp._DAY == _TUE:
+        # Japan already had a Monday session to observe the Friday US close.
+        assert "us_industry" not in payload
+        assert "us_industry" not in generation.inputs
+        return
     assert payload["us_industry"] == replace(observed, split_sha256=current.split_sha256).to_dict()
     descriptor = generation.inputs["us_industry"].descriptor
     assert descriptor["split_sha256"] == current.split_sha256

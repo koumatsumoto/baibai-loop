@@ -26,7 +26,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
-from baibai_engine.primitives.time import JST
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
@@ -323,9 +322,9 @@ def read_current_us_technical(
 
 
 def read_retained_us_industry(
-    store: CheckedObjectMetadataReader, *, as_of: date, cutoff: datetime, admitted_sha256: str
+    store: CheckedObjectMetadataReader, *, us_session: date, cutoff: datetime, admitted_sha256: str
 ) -> USIndustryMarketObservation | None:
-    """Reuse the already published split on its Tokyo close date, without contacting Alpaca."""
+    """Reuse the admitted US session and exact split without contacting Alpaca."""
     try:
         found = _current(store)
         if found is None:
@@ -337,7 +336,7 @@ def read_retained_us_industry(
         ):
             return None
         wire = decode_wire(data)
-        if wire.raw_closed_at.astimezone(JST).date() != as_of or wire.cutoff > cutoff:
+        if wire.session != us_session or wire.cutoff > cutoff:
             return None
         return retained_split_industry(wire, admitted_sha256)
     except (OSError, ValueError, LakePublishError, zstd.ZstdError):
