@@ -6,14 +6,14 @@ from stat import S_IMODE
 from types import SimpleNamespace
 
 import pytest
-from botocore.exceptions import ClientError
-from tests.jobs.integration.test_listing_master_current import _JP, _US, _refresh, _Store
-
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
     read_local_listing_master,
 )
 from baibai_engine.storage.objects.r2 import Boto3R2Store
+from botocore.exceptions import ClientError
+from tests.jobs.integration.test_listing_master_current import _JP, _US, _refresh, _Store
+
 from baibai_jobs.integration import listing_master_current as handoff
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
@@ -33,7 +33,17 @@ def master_capture():
 
 @pytest.mark.parametrize(
     "state",
-    ["valid", "absent", "denied", "corrupt", "oversize", "truncated", "unknown_schema", "race"],
+    [
+        "valid",
+        "absent",
+        "denied",
+        "rate_limited",
+        "corrupt",
+        "oversize",
+        "truncated",
+        "unknown_schema",
+        "race",
+    ],
 )
 def test_pin_cli_uses_one_checked_r2_response_and_no_other_object(
     tmp_path, monkeypatch, capsys, caplog, master_capture, state
@@ -44,7 +54,7 @@ def test_pin_cli_uses_one_checked_r2_response_and_no_other_object(
     monkeypatch.setenv("R2_ACCESS_KEY_ID", private)
     monkeypatch.setenv("R2_SECRET_ACCESS_KEY", private)
     monkeypatch.setenv("R2_STORES_BUCKET", "master-fixture")
-    monkeypatch.setenv("R2_STOP_ON_REJECTION", "0")
+    monkeypatch.setenv("R2_STOP_ON_REJECTION", str(int(state == "rate_limited")))
     monkeypatch.delenv("R2_REJECTION_STOP_FILE", raising=False)
     output = tmp_path / "run" / (private + ".json")
     if state == "unknown_schema":
@@ -67,11 +77,12 @@ def test_pin_cli_uses_one_checked_r2_response_and_no_other_object(
 
     def get_object(*, Bucket, Key):
         calls.append((Bucket, Key))
-        if state in ("absent", "denied"):
+        if state in ("absent", "denied", "rate_limited"):
+            code = {"absent": 404, "denied": 403, "rate_limited": 429}[state]
             raise ClientError(
                 {
                     "Error": {"Code": "NoSuchKey", "Message": private},
-                    "ResponseMetadata": {"HTTPStatusCode": 404 if state == "absent" else 403},
+                    "ResponseMetadata": {"HTTPStatusCode": code},
                 },
                 "GetObject",
             )
@@ -109,7 +120,7 @@ def test_pin_cli_uses_one_checked_r2_response_and_no_other_object(
         assert calls == [("master-fixture", LISTING_MASTER_CURRENT_KEY)]
         assert output.read_bytes() == payload
     else:
-        assert result == 1
+        assert result == (3 if state in ("absent", "unknown_schema") else 1)
         if state == "race":
             assert output.read_bytes() == b"another snapshot already pinned"
             assert list(output.parent.iterdir()) == [output]
@@ -117,13 +128,15 @@ def test_pin_cli_uses_one_checked_r2_response_and_no_other_object(
             assert not output.exists()
     if state == "denied":
         assert captured.err == "listing master pin failed: R2Error\n"
-    if state == "absent":
-        assert captured.err == "listing master pin failed: FileNotFoundError\n"
-    if state in ("absent", "denied", "oversize"):
+    if state in ("absent", "unknown_schema"):
+        assert captured.err == "current listing unavailable\n"
+    if state == "rate_limited":
+        assert captured.err == "listing master pin failed: R2OperationStopped\n"
+    if state in ("absent", "denied", "rate_limited", "oversize"):
         assert not read_sizes
     else:
         assert read_sizes == [size + 1]
-    if state not in ("absent", "denied"):
+    if state not in ("absent", "denied", "rate_limited"):
         assert body.closed
 
 

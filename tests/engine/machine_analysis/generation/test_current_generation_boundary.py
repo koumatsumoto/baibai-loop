@@ -6,14 +6,6 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 
 import pytest
-from tests.helpers.financial_native import fixed_empty_financial_input
-from tests.helpers.model_generation import materialize_generation
-from tests.helpers.screening_sqlite import insert_daily_bars_from_closes
-
-from baibai_engine.machine_analysis.generation.inputs import (
-    PinnedGenerationMaster,
-    read_and_generate_models,
-)
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     build_market_snapshot,
     prepare_market_context_from_bars,
@@ -35,6 +27,14 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
+from tests.helpers.financial_native import fixed_empty_financial_input
+from tests.helpers.model_generation import materialize_generation
+from tests.helpers.screening_sqlite import insert_daily_bars_from_closes
+
+from baibai_engine.machine_analysis.generation.inputs import (
+    PinnedGenerationMaster,
+    read_and_generate_models,
+)
 
 _FRI = date(2026, 10, 23)
 _SUN = _FRI + timedelta(days=2)
@@ -80,7 +80,7 @@ def _section(*, session=_FRI, received_at=_FRI_CLOSE):
     )
 
 
-def test_generation_requires_current_section_even_when_subjects_are_explicit(tmp_path, caplog):
+def test_explicit_subjects_keep_current_quotes_when_classification_is_unavailable(tmp_path, caplog):
     market = _market(tmp_path / "market.sqlite")
     financial = fixed_empty_financial_input(tmp_path / "financial", _FRI)
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "mirror") as seal:
@@ -95,19 +95,22 @@ def test_generation_requires_current_section_even_when_subjects_are_explicit(tmp
             ttm_rules=DEFAULT_TTM_RULES,
             tickers=("1234",),
         )
-        with pytest.raises(TypeError, match="current_master"):
-            read_and_generate_models(**arguments)
         older = _FRI - timedelta(days=1)
         late = _FRI_CLOSE + timedelta(microseconds=1)
         for invalid in (
-            _section(session=_FRI + timedelta(days=1)),
-            _section(received_at=late),
-            _section(session=older, received_at=late),
+            None,
+            PinnedGenerationMaster(_section(session=_FRI + timedelta(days=1)), "fixture:future"),
+            PinnedGenerationMaster(_section(received_at=late), "fixture:late"),
+            PinnedGenerationMaster(_section(session=older, received_at=late), "fixture:late-old"),
         ):
-            with pytest.raises(ValueError, match="does not match the generation seal and session"):
-                read_and_generate_models(
-                    **arguments, current_master=PinnedGenerationMaster(invalid, "market/current#JP")
-                )
+            result = materialize_generation(
+                read_and_generate_models(**arguments, current_master=invalid)
+            )
+            assert "master" not in result.inputs
+            evidence = result.result("market_context", "1234").payload
+            assert evidence["master"] is None
+            assert evidence["price"]["resolved_date"] == _FRI.isoformat()
+            assert evidence["price"]["close"] == 150.0
         for section in (
             _section(),
             _section(session=older, received_at=_FRI_CLOSE - timedelta(days=1)),

@@ -228,14 +228,15 @@ def test_failed_machine_publication_never_reports_ready_or_starts_another_proces
     }
 
 
-@pytest.mark.parametrize("pin_exit", [0, 41])
-def test_daily_l2_and_web_share_one_required_listing_pin(tmp_path, by_id, pin_exit):
-    assert "if" not in by_id["listing-master"]
-    assert "continue-on-error" not in by_id["listing-master"]
-    assert "if" not in by_id["batch"]  # A failed pin never reaches either consumer.
+@pytest.mark.parametrize("pin_exit", [0, 1, 3, 41])
+def test_daily_l2_and_web_share_one_optional_listing_pin(tmp_path, by_id, pin_exit):
     runner = tmp_path / "runner temp"
     runner.mkdir()
     path = runner / "current-listing-master.json"
+    if pin_exit == 3:
+        # Even a stray file cannot become a fallback when pinning failed to
+        # establish the current source for this execution.
+        path.write_bytes(b"not this run's checked input")
     binary = tmp_path / "bin"
     binary.mkdir()
     uv = binary / "uv"
@@ -252,8 +253,11 @@ if args[1:4] == ["python", "-m", "baibai_jobs.integration.listing_master_current
     phase = "pin"
     assert Path(args[args.index("--output") + 1]) == pin
 else:
-    assert Path(args[args.index("--current-listing-master") + 1]) == pin
-    assert pin.read_bytes() == b"same listing input"
+    if os.environ["PIN_EXIT"] == "0":
+        assert Path(args[args.index("--current-listing-master") + 1]) == pin
+        assert pin.read_bytes() == b"same listing input"
+    else:
+        assert "--current-listing-master" not in args
     phase = "l2" if args[1:3] == ["baibai-jobs", "model-integration"] else "web"
     if phase == "web":
         assert args[1:4] == ["python", "-m", "baibai_web.materialize"]
@@ -290,11 +294,28 @@ if phase == "pin":
         )
         if completed.returncode:
             break
-    assert completed.returncode == pin_exit
+        if phase == "listing-master":
+            assert (b"::warning::" in completed.stdout) == (pin_exit == 3)
+            output = (tmp_path / "output").read_text()
+            assert output == ("available=false\n" if pin_exit == 3 else "available=true\n")
+            env["LISTING_MASTER_AVAILABLE"] = output.strip().removeprefix("available=")
+    stopped = pin_exit not in (0, 3)
+    assert completed.returncode == (pin_exit if stopped else 0)
     assert (runner / "calls").read_text().splitlines() == (
-        ["pin"] if pin_exit else ["pin", "l2", "pull-app", "web", "upload-portfolio-views"]
+        ["pin"] if stopped else ["pin", "l2", "pull-app", "web", "upload-portfolio-views"]
     )
-    assert path.exists() == (pin_exit == 0)
+
+
+def test_listing_pin_status_remains_part_of_github_success_gate(by_id):
+    pin = by_id["listing-master"]
+    assert "if" not in pin
+    assert "continue-on-error" not in pin
+    assert pin["env"]["R2_STOP_ON_REJECTION"] == "1"
+    assert "if" not in by_id["batch"]  # Genuine R2 failures still stop publication.
+    for phase in ("batch", "portfolio-views"):
+        assert by_id[phase]["env"]["LISTING_MASTER_AVAILABLE"] == (
+            "${{ steps.listing-master.outputs.available }}"
+        )
 
 
 def test_main_dispatch_only_offers_date_scope_and_edinet_cutover(workflow, by_id):

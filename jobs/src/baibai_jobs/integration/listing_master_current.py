@@ -59,6 +59,10 @@ type ListingUpdateStatus = Literal["updated", "unchanged", "stale"]
 type ListingMarketUpdate = Callable[[CurrentListingMarket | None], CurrentListingMarket | None]
 
 
+class ListingPinUnavailable(ValueError):
+    """The checked current listing is absent or cannot be decoded."""
+
+
 @dataclass(frozen=True, slots=True)
 class RakutenListingBinding:
     """A verified broker join to the exact current exchange instrument."""
@@ -137,13 +141,16 @@ def pin_current_listing_master(store: CheckedObjectMetadataReader, *, output: Pa
         raise FileExistsError("the run's listing master is already pinned")
     payload = read_current_listing_master_bytes(store, single_attempt=True)
     if payload is None:
-        raise FileNotFoundError("the current listing master is not published")
+        raise ListingPinUnavailable("current listing unavailable")
     write_private_listing_master_pin(output, payload)
 
 
 def write_private_listing_master_pin(output: Path, payload: bytes) -> None:
     """Materialize a complete current file locally, without replacing any file."""
-    decode_current_listing_master(payload)
+    try:
+        decode_current_listing_master(payload)
+    except ValueError as error:
+        raise ListingPinUnavailable("current listing does not match its schema") from error
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent, prefix=".listing-master-") as directory:
         staged = Path(directory) / "current.json"
@@ -441,7 +448,7 @@ def prepare_rakuten_scope_update(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="現行銘柄マスターを今回の処理用に固定する。")
+    parser = argparse.ArgumentParser(description="最新取扱銘柄一覧を今回の処理用に固定する。")
     parser.add_argument("--output", required=True, type=Path, help="この実行専用の未作成ファイル")
     return parser
 
@@ -452,6 +459,9 @@ def main(argv: list[str] | None = None) -> int:
         bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
         with closing(Boto3R2Store(bucket=bucket)) as store:
             pin_current_listing_master(store, output=args.output)
+    except ListingPinUnavailable:
+        print("current listing unavailable", file=sys.stderr)
+        return 3
     except (Exception, R2OperationStopped) as error:
         print(f"listing master pin failed: {type(error).__name__}", file=sys.stderr)
         return 1
