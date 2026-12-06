@@ -39,7 +39,7 @@ _PRICE_BATCH_TICKERS = 64
 def iter_price_bar_batches(
     path: Path, *, start: date, end: date, tickers: Sequence[str] | None = None
 ) -> Iterator[tuple[tuple[str, ...], dict[str, list[price_models.PriceBar]]]]:
-    """Read complete histories a fixed ticker batch at a time from a held Market seal.
+    """Read an inclusive price window in fixed ticker batches from a held Market seal.
 
     A ticker predicate lets SQLite use the `(ticker,traded_at)` primary key in
     order, rather than sorting the global date-index scan. Close each reader

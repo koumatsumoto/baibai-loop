@@ -51,6 +51,21 @@ class PreparedMarketContext:
     benchmark_trend: BenchmarkTrendSnapshot | None
 
 
+def _weekly_price_start(asof_date: date, history_weeks: int) -> date:
+    return asof_date - timedelta(days=7 * (history_weeks - 1) + _POINT_LOOKBACK_CALENDAR_DAYS)
+
+
+def market_context_price_start(
+    asof_date: date, *, history_weeks: int = DEFAULT_HISTORY_WEEKS
+) -> date:
+    """Earliest bar any shared market-context calculation can use."""
+    return min(
+        _weekly_price_start(asof_date, history_weeks),
+        asof_date
+        - timedelta(days=max(SECURITY_LOOKBACK_CALENDAR_DAYS, _BENCHMARK_LOOKBACK_CALENDAR_DAYS)),
+    )
+
+
 def prepare_market_context_from_bars(
     *,
     sqlite_path: Path,
@@ -62,7 +77,7 @@ def prepare_market_context_from_bars(
     benchmark_ticker: str = NIKKEI225_ETF_PROXY,
 ) -> PreparedMarketContext:
     """Build shared context without retaining complete per-security histories."""
-    start = asof_date - timedelta(days=7 * (history_weeks - 1) + _POINT_LOOKBACK_CALENDAR_DAYS)
+    start = _weekly_price_start(asof_date, history_weeks)
     lookback_start = asof_date - timedelta(days=SECURITY_LOOKBACK_CALENDAR_DAYS)
     initial_floor = min(start, lookback_start)
     selected_subjects = frozenset(subjects)
@@ -169,9 +184,7 @@ def build_market_snapshot(
             or prepared.benchmark_ticker != benchmark_ticker
         ):
             raise ValueError("prepared market context does not match the requested scope")
-        start = _point_dates(asof_date, history_weeks)[0] - timedelta(
-            days=_POINT_LOOKBACK_CALENDAR_DAYS
-        )
+        start = _weekly_price_start(asof_date, history_weeks)
         series_by_ticker = {
             ticker: series.since(start)
             for ticker, series in prepared.series_by_ticker.items()
@@ -186,10 +199,6 @@ def build_market_snapshot(
         master=master,
         series_by_ticker=series_by_ticker,
     )
-
-
-def _point_dates(asof_date: date, history_weeks: int) -> list[date]:
-    return [asof_date - timedelta(weeks=offset) for offset in range(history_weeks - 1, -1, -1)]
 
 
 type _SnapshotInputs = tuple[date, dict[str, _Series], MasterSnapshot | None]
@@ -215,8 +224,7 @@ def _read_snapshot_inputs(
             if resolved is None:
                 return None
             asof_date = resolved
-        days = _point_dates(asof_date, history_weeks)
-        start = days[0] - timedelta(days=_POINT_LOOKBACK_CALENDAR_DAYS)
+        start = _weekly_price_start(asof_date, history_weeks)
         series = _load_series(connection, start=start, end=asof_date)
         master = None if read_current_master is None else read_current_master(connection, asof_date)
     return asof_date, series, master
