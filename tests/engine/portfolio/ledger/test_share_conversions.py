@@ -461,7 +461,7 @@ def test_reference_marks_keep_sub_yen_precision_until_whole_yen_output(
 
     mocker.patch.object(dashboard, "datetime").now.return_value = at
     view = dashboard.build_dashboard(
-        DbLedgerSource(tmp_path / "app.sqlite", market), CurrentJpMarketSource(market)
+        DbLedgerSource(tmp_path / "app.sqlite", market), CurrentJpMarketSource()
     )
     assert view.valuation_error is None
     assert view.valuation_as_of == end

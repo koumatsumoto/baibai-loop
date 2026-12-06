@@ -28,9 +28,6 @@ from baibai_engine.portfolio.ledger.read import load_ledger_document
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.read import read_store_if_written
-from baibai_engine.storage.sqlite.source_cache.read import (
-    connect_read_only as connect_market_read_only,
-)
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 from baibai_web.sources.protocols import PortfolioRead
 
@@ -80,34 +77,23 @@ class DbLedgerSource:
 class CurrentJpMarketSource:
     """Use one caller-pinned listing section; missing names do not read an older master."""
 
-    def __init__(
-        self, market_db_path: Path, *, listing: CurrentListingSection | None = None
-    ) -> None:
-        self._path = market_db_path
+    def __init__(self, *, listing: CurrentListingSection | None = None) -> None:
         self._listing = listing
 
     def security_names(self, *, at: datetime, tickers: tuple[str, ...]) -> Mapping[str, str]:
         if self._listing is None:
             return {}
-
-        def load() -> Mapping[str, str]:
-            with closing(connect_market_read_only(self._path)) as calendar:
-                calendar.execute("BEGIN")
-                snapshot = read_current_jp_master(
-                    self._listing,
-                    calendar=calendar,
-                    as_of=at.astimezone(JST).date(),
-                    evaluation_time=at,
-                    tickers=tickers,
-                )
-            if snapshot is None:
-                return {}
-            return {ticker: security.name for ticker, security in snapshot.securities.items()}
-
         try:
-            return read_store_if_written(self._path, load) or {}
-        except (OSError, JQuantsProviderError, SQLiteSchemaError, sqlite3.Error) as error:
+            snapshot = read_current_jp_master(
+                self._listing, as_of=at.astimezone(JST).date(), evaluation_time=at, tickers=tickers
+            )
+        except JQuantsProviderError as error:
             _LOGGER.warning(
                 "保有の銘柄名を取得できないためtickerで表示します (%s)", type(error).__name__
             )
             return {}
+        return (
+            {}
+            if snapshot is None
+            else {ticker: security.name for ticker, security in snapshot.securities.items()}
+        )

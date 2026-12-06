@@ -23,9 +23,6 @@ from baibai_engine.investment_judgment.workflow.operation.progress import (
 from baibai_engine.investment_judgment.workflow.operation.research_binding import (
     load_scope_operation,
 )
-from baibai_engine.investment_judgment.workflow.selection_evidence import (
-    read_selection_evidence_from_connection,
-)
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_web.readmodel.proposal_models import SavedProposalView
@@ -47,20 +44,7 @@ def _fixed_case_completed(connection: sqlite3.Connection, proposal: TradeProposa
         raise ValueError
     actual = fixed_proposal_scope(case.operation_id, selected, progress)
     if actual != published:
-        # 移行済みCaseの原公開hashだけは、既存の照合が通る場合に限り異なってよい。
-        if actual.model_copy(update={"selection_sha256": published.selection_sha256}) != published:
-            raise ValueError
-        evidence = read_selection_evidence_from_connection(
-            connection,
-            operation_id=case.operation_id,
-            sha256=published.selection_sha256,
-            proposal_id=proposal.proposal_id,
-        )
-        if (
-            evidence["role"] != "as_published"
-            or evidence["operational_selection_sha256"] != actual.selection_sha256
-        ):
-            raise ValueError
+        raise ValueError
     ref = progress.proposal_ref
     return (
         case.status == "completed"

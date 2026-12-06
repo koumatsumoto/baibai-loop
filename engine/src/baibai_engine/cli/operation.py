@@ -38,13 +38,6 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("operation_id", nargs="?")
     show.add_argument("--status", choices=("active", "completed"))
 
-    evidence = commands.add_parser(
-        "selection-evidence", help="read operational inputs or exact opaque publication evidence"
-    )
-    evidence.add_argument("operation_id")
-    evidence.add_argument("--selection-sha256", required=True)
-    evidence.add_argument("--proposal-id")
-
     complete = commands.add_parser(
         "complete",
         help="close an active session once its kind's completion requirements hold",
@@ -87,18 +80,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     current_time = now or datetime.now(JST)
     output: object
     try:
-        if args.command == "selection-evidence":
-            from baibai_engine.investment_judgment.workflow.selection_evidence import (
-                read_selection_evidence,
-            )
-
-            output = read_selection_evidence(
-                operation_id=args.operation_id,
-                sha256=args.selection_sha256,
-                proposal_id=args.proposal_id,
-                db_path=args.db,
-            )
-        elif args.command == "show":
+        if args.command == "show":
             if args.operation_id is not None:
                 if args.status is not None:
                     raise ValueError("--status cannot be combined with operation_id")

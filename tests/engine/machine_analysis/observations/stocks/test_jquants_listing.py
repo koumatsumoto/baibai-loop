@@ -160,11 +160,8 @@ def test_a_metadata_correction_is_current_state_not_a_new_listing_event():
         observations=after[1:],
         complete=True,
     )
-    missing = absent.slice.rows[0]
-    assert missing.key == new.key
-    assert missing.listing_state == "unverified"
-    assert missing.instrument_id == new.instrument_id
-    assert tuple(change.kind for change in absent.changes) == ("unverified",)
+    assert new.key not in {row.key for row in absent.slice.rows}
+    assert absent.changes == ()  # Absence is not a verified delisting.
 
 
 @pytest.mark.parametrize(

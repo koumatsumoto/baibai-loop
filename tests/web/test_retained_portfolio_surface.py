@@ -144,7 +144,7 @@ def test_uninitialized_ledger_is_not_damage_or_zero_capital(tmp_path, store):
     elif store == "unimported":
         initialize_database(app)
     before = app.read_bytes() if app.exists() else None
-    ledger, names = DbLedgerSource(app, market), CurrentJpMarketSource(market)
+    ledger, names = DbLedgerSource(app, market), CurrentJpMarketSource()
 
     dashboard = build_dashboard(ledger, names)
 
@@ -167,7 +167,7 @@ def test_corrupt_ledger_metadata_is_not_presented_as_empty(tmp_path):
     with closing(sqlite3.connect(app)) as connection, connection:
         connection.execute("UPDATE ledger_meta SET payload='{}' WHERE singleton=1")
     market = tmp_path / "absent-market"
-    dashboard = build_dashboard(DbLedgerSource(app, market), CurrentJpMarketSource(market))
+    dashboard = build_dashboard(DbLedgerSource(app, market), CurrentJpMarketSource())
     assert dashboard.ledger_exists is True
     assert dashboard.ledger_error
     assert dashboard.valuation_error is None
@@ -349,9 +349,10 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
             received_count=1,
         )
         # This adapter declares an optional name enrichment; callers need no provider exceptions.
+        expected_names = {"2331": "保有企業"} if failed_source == "names_stat" else {}
         assert (
-            CurrentJpMarketSource(market, listing=listing).security_names(at=now, tickers=("2331",))
-            == {}
+            CurrentJpMarketSource(listing=listing).security_names(at=now, tickers=("2331",))
+            == expected_names
         )
     output = tmp_path / "export"
     paths = export_read_models(tmp_path, output, current_jp_listing=listing)
@@ -367,7 +368,9 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
     assert dashboard["ledger_error"] is None
     assert dashboard["holdings"][0]["quantity"] == 100
     assert dashboard["holdings"][0]["deployed_cost_yen"] == 99000
-    assert dashboard["holdings"][0]["company_name"] is None
+    assert dashboard["holdings"][0]["company_name"] == (
+        "保有企業" if failed_source == "names_stat" else None
+    )
     assert dashboard["available_cash_yen"] == 10190500
     assert dashboard["reserved_cash_yen"] == 119000
     assert dashboard["deployed_cost_yen"] == 99000
@@ -383,9 +386,10 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
         assert dashboard["valuation_error"] == "市場評価を読み取れません。"
     else:
         assert dashboard["valuation_error"] is None
-    if failed_source.startswith("names"):
-        diagnostic = "PermissionError" if failed_source == "names_stat" else "JQuantsProviderError"
-        assert f"tickerで表示します ({diagnostic})" in caplog.text
+    if failed_source.startswith("names") and failed_source != "names_stat":
+        assert "tickerで表示します (JQuantsProviderError)" in caplog.text
+    if failed_source == "names_stat":
+        assert "tickerで表示します" not in caplog.text
     assert "SYNTHETIC_MARKET_PATH" not in caplog.text
     assert all("SYNTHETIC_MARKET_PATH" not in path.read_text() for path in paths)
     outcomes = json.loads((output / "views/outcomes.json").read_text())

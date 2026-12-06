@@ -142,7 +142,7 @@ def test_dashboard_reads_market_without_ledger_quotes_and_retains_unknowns(
     before = db.read_bytes()
     view = build_dashboard(
         DbLedgerSource(db, market),
-        CurrentJpMarketSource(market, listing=listing),
+        CurrentJpMarketSource(listing=listing),
     )
     assert view.ledger_error is None
     assert view.valuation_error is None
@@ -293,7 +293,7 @@ def test_dashboard_uses_one_clock_across_market_close(holding_case, monkeypatch)
         )
     before = db.read_bytes(), market.read_bytes()
 
-    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource(market))
+    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
     assert view.generated_at == before_close
     assert view.valuation_as_of == date(2026, 9, 4)
     assert view.holdings[0].market_value_yen == 200_000
@@ -322,7 +322,7 @@ def test_dashboard_retains_realized_pnl_when_market_price_is_missing(holding_cas
             )
     view = build_dashboard(
         DbLedgerSource(db, market),
-        CurrentJpMarketSource(market),
+        CurrentJpMarketSource(),
     )
     assert view.realized_gross_pnl_yen == 6_000
     assert view.holdings[0].market_value_yen == (None if missing else 100_000)
@@ -339,7 +339,7 @@ def test_cash_only_dashboard_keeps_ledger_facts_without_inventing_a_quote_date(t
         mocker.patch.object(module, "datetime").now.return_value = NOW
     before = app.read_bytes()
 
-    view = build_dashboard(DbLedgerSource(app, market), CurrentJpMarketSource(market))
+    view = build_dashboard(DbLedgerSource(app, market), CurrentJpMarketSource())
 
     assert view.ledger_exists is True
     assert view.ledger_error is None
@@ -390,7 +390,7 @@ def test_reported_full_sale_does_not_turn_unresolved_share_units_into_cash_only_
     for module in (db_sources, dashboard):
         mocker.patch.object(module, "datetime").now.return_value = NOW
     before = db.read_bytes(), market.read_bytes()
-    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource(market))
+    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
     assert view.ledger_exists
     assert view.ledger_error is None
     assert view.holdings == []  # Do not invent an unreported replacement quantity.
@@ -426,7 +426,7 @@ def test_dashboard_and_exact_ledger_bind_the_same_event_identity(
             return NOW if tz is None else NOW.astimezone(tz)
 
     monkeypatch.setattr(dashboard, "datetime", Clock)
-    baseline = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource(market))
+    baseline = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
     event = ContributionEvent(
         type="contribution",
         event_id="fixture-contribution",
@@ -456,7 +456,7 @@ def test_dashboard_and_exact_ledger_bind_the_same_event_identity(
             with pytest.raises(LedgerConflictError, match="ledger event identity differs"):
                 load_ledger_document(connection)
 
-    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource(market))
+    view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
     assert view.ledger_exists
     if consistent:
         assert view.ledger_error is None

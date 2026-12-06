@@ -247,3 +247,29 @@ def test_unknown_nested_schema_cannot_remove_another_market_field():
         _refresh(store, "US", (_US,))
     assert store.values[LISTING_MASTER_CURRENT_KEY].body == native
     assert store.put_keys == [LISTING_MASTER_CURRENT_KEY]
+
+
+def test_complete_jp_capture_drops_previous_only_rows_without_touching_us():
+    store = _Store()
+    previous_only = ObservedListing(("XTKS", "73330"), "前回のみの銘柄", "common_stock")
+    scheduled = VerifiedListingEvent(
+        "listed", ("XTKS", "93330"), _DAY + timedelta(days=5), "official notice fixture"
+    )
+    assert _refresh(store, "US", (_US,)) == "updated"
+    assert _refresh(store, "JP", (_JP, previous_only), events=(scheduled,)) == "updated"
+    us = read_current_listing_master(store)["US"]
+
+    next_day = _DAY + timedelta(days=3)
+    assert (
+        _refresh(store, "JP", (_JP,), day=next_day, received=_AT + timedelta(days=3)) == "updated"
+    )
+    state = read_current_listing_master(store)
+    assert state["US"] == us
+    assert state["JP"].slice.session == next_day
+    assert state["JP"].received_count == 1
+    assert {row.key: row.listing_state for row in state["JP"].slice.rows} == {
+        _JP.key: "listed",
+        scheduled.key: "scheduled",
+    }
+    assert set(store.values) == {LISTING_MASTER_CURRENT_KEY}
+    assert not store.delete_keys

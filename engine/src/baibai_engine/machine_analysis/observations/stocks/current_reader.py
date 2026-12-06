@@ -1,24 +1,17 @@
-"""Read the pinned JP listing section without converting its date into a price date."""
+"""取扱銘柄一覧の日本株区分を、価格・立会と独立に読み取る。"""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, datetime
 from logging import getLogger
-from sqlite3 import Connection
 from typing import Protocol
 
 from pydantic import ValidationError
 
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
-from baibai_engine.machine_analysis.observations.prices.calendar_context import (
-    observation_calendar_context,
-)
 from baibai_engine.machine_analysis.observations.stocks.contracts import MasterSnapshot
-from baibai_engine.machine_analysis.observations.stocks.listing_master import (
-    ListingSlice,
-    matches_frozen_listing_section,
-)
+from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingSlice
 from baibai_engine.machine_analysis.observations.stocks.master_snapshot import (
     project_primary_security,
 )
@@ -39,35 +32,25 @@ class CurrentListingSection(Protocol):
 def read_current_jp_master(
     current: CurrentListingSection | None,
     *,
-    calendar: Connection,
     as_of: date,
     evaluation_time: datetime,
     tickers: Sequence[str] | None = None,
 ) -> MasterSnapshot | None:
-    """Project a pinned file section and the caller's sealed cash-equity calendar.
+    """Project one already verified listing section, keeping its source date.
 
-    Select the target session before narrowing to tickers. A visible older
-    section may be used with its own date and a warning. An unavailable cash
-    calendar does not hide observable classification. No price or order
-    session is inferred from the listing section.
+    as_of supplies the age warning, not an eligibility or price-day join.
+    An announced future list or an unreceived correction is not current.
     """
     if evaluation_time.utcoffset() is None:
         raise ValueError("current JP master requires an aware evaluation time")
     if current is None or current.slice.market != "JP":
         return None
-    if as_of > evaluation_time.astimezone(JST).date():
-        return None
+    if current.received_at.utcoffset() is None:
+        raise ValueError("current JP master requires an aware receipt time")
     master_session = current.slice.session
-    try:
-        session, _ = observation_calendar_context(calendar, as_of)
-    except ValueError:
-        session = as_of  # Only a civil upper bound, never a confirmed trading day.
-    if master_session > session or not matches_frozen_listing_section(
-        current.slice,
-        received_at=current.received_at,
-        market="JP",
-        session=master_session,
-        available_at=evaluation_time,
+    if (
+        master_session > evaluation_time.astimezone(JST).date()
+        or current.received_at > evaluation_time
     ):
         return None
 
@@ -96,10 +79,10 @@ def read_current_jp_master(
             raise JQuantsProviderError("invalid current JP master security fields") from error
         if security is not None:
             securities[security.ticker] = security
-    if master_session < session:
+    if master_session < as_of:
         _logger.warning(
-            "WARNING: older JP listing master used: master_session=%s target_session=%s",
+            "WARNING: older JP listing master used: master_session=%s reference_date=%s",
             master_session,
-            session,
+            as_of,
         )
     return MasterSnapshot(master_session, dict(sorted(securities.items())))

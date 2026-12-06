@@ -19,7 +19,6 @@ from tests.helpers.proposal import PUBLISHED, read_saved_proposal
 from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
 from baibai_engine.investment_judgment.market_assessment.query import assessment_by_id
 from baibai_engine.investment_judgment.trade_proposal.query import saved_proposal_market_context
-from baibai_engine.investment_judgment.workflow.selection_evidence import read_selection_evidence
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_web.sources.proposal import read_proposal_views
 
@@ -114,13 +113,6 @@ def test_legacy_selection_does_not_decorate_but_preserves_saved_proposal_and_evi
     assert view.items[0].action == proposal.items[0].action
     assert _scaffold(case.app, proposal)["context"]["origin"]["market_context"] == context
     assert read_saved_proposal(proposal_id=proposal.proposal_id, db_path=case.app) == proposal
-    evidence = read_selection_evidence(
-        operation_id=case.operation.operation_id,
-        sha256=proposal.research_scope.selection_sha256,
-        proposal_id=proposal.proposal_id,
-        db_path=case.app,
-    )
-    assert evidence["canonical_json"] == canonical
     assert case.app.read_bytes() == before
 
 

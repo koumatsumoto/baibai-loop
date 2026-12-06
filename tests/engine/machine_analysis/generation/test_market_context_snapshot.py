@@ -86,10 +86,9 @@ def _current_listing(
 
 
 def _current_reader(section: CurrentListingMarket | None) -> CurrentMasterReader:
-    def read(connection: sqlite3.Connection, asof: date):
+    def read(_connection: sqlite3.Connection, asof: date):
         return read_current_jp_master(
             section,
-            calendar=connection,
             as_of=asof,
             evaluation_time=datetime(asof.year, asof.month, asof.day, 18, tzinfo=JST),
         )
@@ -106,7 +105,7 @@ def _calendar(sqlite_path: Path, days: dict[date, str]) -> None:
 
 
 @pytest.mark.parametrize("infer_price_day", [False, True])
-def test_raw_price_and_current_master_calendar_use_one_snapshot(tmp_path, infer_price_day):
+def test_raw_price_withdrawal_does_not_reclassify_a_pinned_list(tmp_path, infer_price_day):
     path = tmp_path / "market.sqlite"
     _insert_bars(path, "1321", [100.0] * 30 + [150.0], end=_ASOF)
     _insert_bars(path, "1234", [100.0] * 30 + [150.0], end=_ASOF)
@@ -129,8 +128,8 @@ def test_raw_price_and_current_master_calendar_use_one_snapshot(tmp_path, infer_
 
         def read_during_correction(connection, asof):
             assert asof == _ASOF
-            # After the cursor has read prices, replace both the bar and the session
-            # classification. The reader must still see the single pre-change view.
+            # Market transaction observes the pre-correction price. The separately
+            # pinned listing remains genuine regardless of the calendar correction.
             with writer:
                 writer.execute(
                     "UPDATE jquants_daily_bars SET close=75 WHERE ticker='1321' AND traded_at=?",
@@ -151,9 +150,9 @@ def test_raw_price_and_current_master_calendar_use_one_snapshot(tmp_path, infer_
     assert before["sectors"][0]["median_return_20d"] == 0.5
     assert observed == before
     assert after["points"][-1]["benchmark_return_20d"] == -0.25
-    assert after["points"][-1]["breadth_sample_size"] == 0
-    assert after["master_snapshot_date"] is None
-    assert after["sectors"] == []
+    assert after["points"][-1]["breadth_sample_size"] == 1
+    assert after["master_snapshot_date"] == str(_ASOF)
+    assert after["sectors"] == before["sectors"]
 
 
 def test_inferred_asof_and_snapshot_cannot_straddle_a_price_withdrawal(tmp_path, monkeypatch):
@@ -520,7 +519,7 @@ def test_current_price_view_uses_current_list_but_does_not_change_observation_da
     monday_section = _current_section(
         {"12340": "機械", "56780": "小売業"}, session=monday, funds=("12340",)
     )
-    # A cached price received for beyond the requested date must not alter the basis.
+    # A cached price beyond this view's date must not alter the price basis.
     seed_daily_bars(path, [("1321", str(monday + timedelta(days=1)), 200, 1)])
 
     def snapshot(asof, section):
@@ -853,3 +852,47 @@ def test_latest_price_cross_section_uses_the_current_list_without_backfilling_we
     assert sector["observation_date"] == str(_ASOF)
     assert sector["ticker_count"] == 1
     assert sector["median_return_20d"] == 0.25
+
+
+def test_cli_applies_current_listing_to_latest_cached_prices_not_explicit_earlier_view(tmp_path):
+    market = tmp_path / "market.sqlite"
+    listing = tmp_path / "current.json"
+    previous = _ASOF - timedelta(days=1)
+    for ticker in ("1321", "1234"):
+        _insert_bars(market, ticker, [100.0] * 65 + [125.0], end=previous)
+    # Real listing path and price table, intentionally no calendar rows.
+    _current_listing(listing)
+
+    def view(asof):
+        stdout = io.StringIO()
+        with patch("baibai_engine.cli.market_snapshot.datetime") as clock:
+            clock.now.return_value = datetime(2026, 5, 29, 18, tzinfo=JST)
+            assert (
+                market_snapshot_command(
+                    asof=asof,
+                    weeks=1,
+                    sqlite_path=market,
+                    output_format="json",
+                    current_listing_master=listing,
+                    stdout=stdout,
+                )
+                == 0
+            )
+        return json.loads(stdout.getvalue())
+
+    current = view(None)
+    explicit_prior = view(str(previous))
+    assert (
+        current["points"][0]["observation_date"]
+        == explicit_prior["points"][0]["observation_date"]
+        == str(previous)
+    )
+    assert (
+        current["points"][0]["benchmark_return_20d"]
+        == explicit_prior["points"][0]["benchmark_return_20d"]
+        == 0.25
+    )
+    assert current["master_snapshot_date"] == str(_ASOF)
+    assert [sect["sector_33"] for sect in current["sectors"]] == ["建設業"]
+    assert explicit_prior["master_snapshot_date"] is None
+    assert explicit_prior["sectors"] == []

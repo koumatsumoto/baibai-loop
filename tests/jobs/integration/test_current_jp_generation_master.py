@@ -206,7 +206,7 @@ def test_l2_publishes_latest_available_classification_with_the_real_master_date(
     assert points[-1]["observation_date"] == _DAY.isoformat()
     assert points[-1]["breadth_sample_size"] == 2
     assert [record.message for record in caplog.records if record.levelname == "WARNING"] == [
-        f"WARNING: older JP listing master used: master_session={_PRIOR} target_session={_DAY}"
+        f"WARNING: older JP listing master used: master_session={_PRIOR} reference_date={_DAY}"
     ]
 
 
@@ -251,8 +251,8 @@ def test_fixed_price_and_corporate_receipts_supply_only_supported_subjects(
         if case == "future_session":
             args["day"] = _DAY + timedelta(days=1)
         if case == "late_receipt":
-            late = run_inputs["market_snapshot"].sealed_at + timedelta(seconds=1)
-            args["received_at"] = run_inputs["evaluation_time"] = late
+            late = run_inputs["evaluation_time"] + timedelta(seconds=1)
+            args["received_at"] = late
         _populate_listing(path, **args)
         pinned = job.pin_current_jp_generation_master(path)
         if case == "invalid_labels":
@@ -623,7 +623,7 @@ def test_first_run_without_issuer_evidence_still_publishes_market_context(tmp_pa
     if case == "malformed_file":
         listing.write_bytes(b'{"JP":{"bad":"shape"}}')
     elif case == "future_receipt":
-        _populate_listing(listing, received_at=cli_case.seal.sealed_at + timedelta(seconds=1))
+        _populate_listing(listing, received_at=cli_case.seal.sealed_at + timedelta(minutes=2))
 
     result, notice = _run_cli(tmp_path, "market-only", listing=listing)
     assert result == 0

@@ -211,17 +211,20 @@ def test_incomplete_mixed_or_foreign_reports_fail_without_leaking_inputs(
     ]
 
 
-def test_migrated_case_and_corrected_latest_are_not_rebound_to_last_history(
+def test_latest_diagnostic_never_reconstructs_an_incompatible_case_scope(
     tmp_path, monkeypatch, capsys
 ):
     case, original, _, _ = evidence_case(tmp_path, monkeypatch)
     paths = _capture(case.app, tmp_path)
     assert json.loads(paths[1].read_bytes())["proposals"][0]["proposal_id"] != original.proposal_id
     args = [*_args(case.app, *paths), "--proposal-id", original.proposal_id]
-    assert main(args) == 0
-    assert capsys.readouterr().out.splitlines() == ["PASS " + name for name in STAGES]
-    assert main([*args, "--require-completed"]) != 0
-    assert capsys.readouterr().out.splitlines()[-1] == "FAIL completed_case"
+    before = case.app.read_bytes()
+    assert main(args) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        *["PASS " + name for name in STAGES[:-1]],
+        "FAIL fixed_case",
+    ]
+    assert case.app.read_bytes() == before
 
 
 @pytest.mark.parametrize("seconds_after_publication", [30, 90])

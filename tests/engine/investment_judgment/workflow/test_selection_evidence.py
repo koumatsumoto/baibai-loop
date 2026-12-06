@@ -1,7 +1,6 @@
-"""現行schemaの合成保存状態で、原公開入力と運用入力を区別する。"""
+"""保存済み提案と操作履歴が不一致でも、新しい入力へ付け替えない。"""
 
 import hashlib
-import json
 import sqlite3
 from contextlib import closing
 from datetime import timedelta
@@ -31,7 +30,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     parse_selection,
     selection_sha256,
 )
-from baibai_engine.investment_judgment.workflow.selection_evidence import read_selection_evidence
 from baibai_engine.investment_judgment.workflow.workspace.files import (
     ResearchWorkspaceConflictError,
 )
@@ -249,7 +247,7 @@ def evidence_case(tmp_path, monkeypatch, *, generation_version=1, selection_vers
 def test_original_signature_human_report_and_original_index_stay_exact(
     tmp_path, monkeypatch, generation_version, selection_version
 ):
-    case, original, operational, published = evidence_case(
+    case, original, _, _ = evidence_case(
         tmp_path,
         monkeypatch,
         generation_version=generation_version,
@@ -265,89 +263,7 @@ def test_original_signature_human_report_and_original_index_stay_exact(
         assert report["proposal_ref"] == reference(original).model_dump(mode="json")
         assert report["outcome"] == "not_purchased"
         assert report["reason_quote"] == "様子を見る"
-    old = read_selection_evidence(
-        operation_id=case.operation.operation_id,
-        sha256=original.research_scope.selection_sha256,
-        proposal_id=original.proposal_id,
-        db_path=case.app,
-    )
-    new = read_selection_evidence(
-        operation_id=case.operation.operation_id,
-        sha256=selection_sha256(operational),
-        db_path=case.app,
-    )
-    assert (old["role"], new["role"]) == ("as_published", "operational")
-    assert old["canonical_json"] == published
-    assert new["canonical_json"] == canonical_json(operational.model_dump(mode="json"))
-    assert old["operational_selection_sha256"] == new["selection_sha256"]
-    a = json.loads(old["canonical_json"])["inputs"]["generation"]["models"]
-    b = json.loads(new["canonical_json"])["inputs"]["generation"]["models"]
-    assert [model["model_id"] for model in a] == ["company_growth", OLD]
-    assert [model["model_id"] for model in b] == [NEW, "company_growth"]
-    assert (
-        a[1]["payload"]
-        == b[0]["payload"]
-        == {
-            "amount": "123456789.000",
-            "decimals": "-3",
-            "unknown": None,
-        }
-    )
     assert before == hashlib.sha256(case.app.read_bytes()).hexdigest()
-
-
-@pytest.mark.parametrize(
-    "damage", ["active", "operational_hash", "canonical", "duplicate_selection"]
-)
-def test_damaged_receipt_or_operation_is_not_reinterpreted(tmp_path, monkeypatch, damage):
-    case, original, _, _ = evidence_case(tmp_path, monkeypatch, damage=damage)
-    with pytest.raises(ValueError, match=r"exact inputs|one fixed selection"):
-        read_selection_evidence(
-            operation_id=case.operation.operation_id,
-            sha256=original.research_scope.selection_sha256,
-            proposal_id=original.proposal_id,
-            db_path=case.app,
-        )
-
-
-def test_historical_evidence_requires_exact_proposal_and_hash(tmp_path, monkeypatch):
-    case, original, operational, _ = evidence_case(tmp_path, monkeypatch)
-    with pytest.raises(ValueError, match="exact published"):
-        read_selection_evidence(
-            operation_id=case.operation.operation_id,
-            sha256=original.research_scope.selection_sha256,
-            db_path=case.app,
-        )
-    with pytest.raises(ValueError, match="proposal scope differs"):
-        read_selection_evidence(
-            operation_id=case.operation.operation_id,
-            sha256=selection_sha256(operational),
-            proposal_id=original.proposal_id,
-            db_path=case.app,
-        )
-    with pytest.raises(ValueError, match="exact published"):
-        read_selection_evidence(
-            operation_id=case.operation.operation_id, sha256="f" * 64, db_path=case.app
-        )
-    with pytest.raises(ValueError, match="unavailable"):
-        read_selection_evidence(operation_id="missing", sha256="f" * 64, db_path=case.app)
-
-
-def test_current_inputs_need_no_receipt_but_history_cannot_fall_back(tmp_path, monkeypatch):
-    case, original, operational, _ = evidence_case(tmp_path, monkeypatch, damage="no_receipt")
-    current = read_selection_evidence(
-        operation_id=case.operation.operation_id,
-        sha256=selection_sha256(operational),
-        db_path=case.app,
-    )
-    assert current["role"] == "operational"
-    with pytest.raises(ValueError, match="exact published"):
-        read_selection_evidence(
-            operation_id=case.operation.operation_id,
-            sha256=original.research_scope.selection_sha256,
-            proposal_id=original.proposal_id,
-            db_path=case.app,
-        )
 
 
 @pytest.mark.parametrize(

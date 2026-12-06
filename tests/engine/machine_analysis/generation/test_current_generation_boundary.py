@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -149,10 +150,8 @@ def test_raw_and_prepared_market_context_use_current_list_with_observed_price_da
 
     now = _FRI_CLOSE + timedelta(days=2)
 
-    def classification(connection, day):
-        return read_current_jp_master(
-            _section(), calendar=connection, as_of=day, evaluation_time=now
-        )
+    def classification(_connection, day):
+        return read_current_jp_master(_section(), as_of=day, evaluation_time=now)
 
     with closing(open_connection(market)) as db:
         current = classification(db, _SUN)
@@ -173,3 +172,28 @@ def test_raw_and_prepared_market_context_use_current_list_with_observed_price_da
     (sector,) = raw["sectors"]
     assert sector["observation_date"] == str(_FRI - timedelta(days=lagging))
     assert sector["pct_above_ma20"] == 1.0
+
+
+def test_model_uses_listing_received_after_market_seal_but_before_evaluation(tmp_path):
+    market = _market(tmp_path / "market.sqlite")
+    financial = fixed_empty_financial_input(tmp_path / "financial", _FRI)
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "mirror") as seal:
+        pinned = PinnedGenerationMaster(_section(), "market/current#JP")
+        stream = read_and_generate_models(
+            as_of=_FRI,
+            evaluation_time=_FRI_CLOSE,
+            market_snapshot=replace(seal, sealed_at=_FRI_CLOSE - timedelta(minutes=5)),
+            generation_id="current-listing-after-prices",
+            market_release=InputRelease(release_id="same", manifest_sha256="a" * 64),
+            economic_input=None,
+            financial_input=financial,
+            ttm_rules=DEFAULT_TTM_RULES,
+            current_master=pinned,
+            tickers=("1234",),
+        )
+        saved = materialize_generation(stream)
+    result = saved.result("market_context", "1234").payload
+    assert saved.inputs["master"] == pinned.input_identity()
+    assert result["master"]["name"] == "合成企業"
+    assert result["price"]["resolved_date"] == str(_FRI)
+    assert result["price"]["close"] == 150.0

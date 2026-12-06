@@ -285,10 +285,10 @@ def refresh_listing_slice(
 ) -> ListingRefresh:
     """Use an already verified, coherent capture for one local-market session.
 
-    A partial or older capture cannot replace current state. Omission from a
-    complete list is unverified, never official delisting. Same-symbol venue
-    overlaps and conflicting notices block only the affected listings. A trusted
-    official notice can join a move, not a price bar or a broker ticker.
+    A partial or older capture cannot replace current state. Absent JP rows are
+    not part of the current list, and absence alone is not a delisting. US broker
+    bindings still need prior identity state; venue overlaps and conflicting
+    official notices block only the affected listings.
     """
     if previous is not None and (previous.market != market or session < previous.session):
         raise ValueError("other-market or older listing session cannot replace this slice")
@@ -347,8 +347,21 @@ def refresh_listing_slice(
             retired[old_key] = notice
             moved[key] = prior[old_key]
 
+    keys = native.keys() | future_sessions.keys() | positive_events
+    if market == "US":
+        keys.update(prior)
+    else:
+        # Do not carry yesterday's omissions forward. Only actual notices can
+        # keep their unresolved targets visible until their effective session.
+        for notice in events:
+            if notice.effective_session >= session:
+                keys.update(
+                    key
+                    for key in (notice.key, notice.previous_key)
+                    if key is not None and key in prior
+                )
     current: dict[ListingKey, ListingMasterRow] = {}
-    for key in sorted(set(prior) | set(native) | set(future_sessions) | positive_events):
+    for key in sorted(keys):
         former, listing, event = prior.get(key), native.get(key), active.get(key)
         scheduled_for = future_sessions.get(key)
         if (

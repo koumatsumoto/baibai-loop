@@ -442,33 +442,31 @@ def read_and_generate_models(
     cutoff = min(evaluation_time, market_snapshot.sealed_at)
     if as_of > cutoff.astimezone(JST).date():
         raise ValueError("model date follows its fixed generation cutoff")
-    with closing(connect_read_only(path)) as connection:
-        connection.execute("BEGIN")
-        try:
-            master = read_current_jp_master(
-                current_master.section if current_master is not None else None,
-                calendar=connection,
-                as_of=as_of,
-                evaluation_time=cutoff,
-            )
-        except JQuantsProviderError:
-            # An unreadable optional classification must not invalidate independently sealed inputs.
-            master = None
-        if tickers is not None:
-            subjects = tuple(sorted({normalize_ticker(ticker) for ticker in tickers}))
-        elif master is None:
+    try:
+        master = read_current_jp_master(
+            current_master.section if current_master is not None else None,
+            as_of=as_of,
+            evaluation_time=evaluation_time,
+        )
+    except JQuantsProviderError:
+        # An unreadable optional classification must not invalidate independently sealed inputs.
+        master = None
+    if tickers is not None:
+        subjects = tuple(sorted({normalize_ticker(ticker) for ticker in tickers}))
+    elif master is None:
+        with closing(connect_read_only(path)) as connection:
+            connection.execute("BEGIN")
             subjects = _priced_company_subjects(
                 connection, as_of=as_of, cutoff=cutoff, documents=financial_input.documents
             )
-        else:
-            subjects = tuple(
-                sorted(
-                    ticker
-                    for ticker, security in master.securities.items()
-                    if security.is_common_stock
-                    and security.market_segment.upper() in ELIGIBLE_MARKETS
-                )
+    else:
+        subjects = tuple(
+            sorted(
+                ticker
+                for ticker, security in master.securities.items()
+                if security.is_common_stock and security.market_segment.upper() in ELIGIBLE_MARKETS
             )
+        )
     documents: dict[str, list[JQuantsFinancialSummary]] = defaultdict(list)
     for row in financial_input.documents:
         documents[row.ticker].append(row)

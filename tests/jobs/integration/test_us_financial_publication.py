@@ -253,11 +253,16 @@ def test_later_operand_does_not_become_earlier_evidence(tmp_path):
     assert result["financial_input_unresolved_count"] == 2
 
 
-def test_mismatched_financial_cutoff_cannot_be_published(tmp_path):
+def test_mismatched_financial_cutoff_does_not_block_current_prices(tmp_path):
     ready = _financial_input()
     sec = replace(ready.financial.sec, cutoff=ready.technical.cutoff_at + timedelta(seconds=1))
     ready = replace(ready, financial=replace(ready.financial, sec=sec))
-    assert _publish(tmp_path / "rejected.sqlite", ready) == "absent"
+    path = tmp_path / "current-prices.sqlite"
+    assert _publish(path, ready) == "published"
+    saved = read_publication(path=path, market="US")
+    assert saved is not None
+    assert "financial" not in saved.generation.inputs
+    assert saved.generation.as_of == ready.technical.price_session
 
 
 @pytest.mark.parametrize(

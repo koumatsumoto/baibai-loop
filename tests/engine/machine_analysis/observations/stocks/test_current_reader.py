@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
-from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -33,33 +31,12 @@ from baibai_engine.primitives.time import JST
 
 _THU = date(2026, 11, 26)
 _FRI = date(2026, 11, 27)
-_SAT = date(2026, 11, 28)
 _SUN = date(2026, 11, 29)
 _MON = date(2026, 11, 30)
 _RECEIVED = datetime(2026, 11, 27, 8, 30, tzinfo=UTC)
 _AFTER = datetime(2026, 11, 30, 8, 30, tzinfo=UTC)
 _DOMESTIC = JapanListingAttributes("011", "プライム", "情報･通信業")
 _ETF = JapanListingAttributes("014", "ETF・ETN", "その他")
-
-
-@pytest.fixture
-def calendar():
-    with closing(sqlite3.connect(":memory:")) as session:
-        # Only the calendar exists. An apparent success cannot read old master tables.
-        session.execute(
-            "CREATE TABLE jquants_market_calendar (day TEXT PRIMARY KEY, holiday_division TEXT)"
-        )
-        session.executemany(
-            "INSERT INTO jquants_market_calendar VALUES (?, ?)",
-            (
-                (_THU.isoformat(), "1"),
-                (_FRI.isoformat(), "2"),  # Half session is still an exact open session.
-                (_SAT.isoformat(), "0"),
-                (_SUN.isoformat(), "3"),  # Futures-only is closed for cash equities.
-                (_MON.isoformat(), "1"),
-            ),
-        )
-        yield session
 
 
 def _current(session=_FRI, received_at=_RECEIVED):
@@ -92,10 +69,8 @@ def _current(session=_FRI, received_at=_RECEIVED):
     )
 
 
-def test_exact_open_projection_filters_native_primary_code_and_listing_states(calendar, caplog):
-    snapshot = read_current_jp_master(
-        _current(), calendar=calendar, as_of=_FRI, evaluation_time=_AFTER
-    )
+def test_projection_filters_native_primary_code_and_listing_states(caplog):
+    snapshot = read_current_jp_master(_current(), as_of=_FRI, evaluation_time=_AFTER)
     assert snapshot is not None
     assert snapshot.as_of == _FRI
     assert list(snapshot.securities) == ["12A4", "9000"]
@@ -111,17 +86,16 @@ def test_exact_open_projection_filters_native_primary_code_and_listing_states(ca
 
 
 @pytest.mark.parametrize("tickers", [(), ("5678", "4444", "5555", "9999")])
-def test_eligible_date_is_chosen_before_an_empty_ticker_selection(calendar, tickers):
+def test_valid_list_and_empty_ticker_selection_preserves_source_date(tickers):
     snapshot = read_current_jp_master(
-        _current(), calendar=calendar, as_of=_FRI, evaluation_time=_AFTER, tickers=tickers
+        _current(), as_of=_FRI, evaluation_time=_AFTER, tickers=tickers
     )
     assert snapshot == MasterSnapshot(_FRI, {})
 
 
-def test_ticker_selection_normalizes_requested_tickers_but_not_different_issue_codes(calendar):
+def test_ticker_selection_normalizes_requested_tickers_but_not_different_issue_codes():
     snapshot = read_current_jp_master(
         _current(),
-        calendar=calendar,
         as_of=_FRI,
         evaluation_time=_AFTER,
         tickers=(" 12a4 ", "12A4", "5678"),
@@ -130,46 +104,21 @@ def test_ticker_selection_normalizes_requested_tickers_but_not_different_issue_c
     assert list(snapshot.securities) == ["12A4"]
 
 
-@pytest.mark.parametrize("closed_day", [_SAT, _SUN])
-def test_fully_confirmed_cash_closure_uses_same_pinned_previous_open_session(calendar, closed_day):
-    snapshot = read_current_jp_master(
-        _current(), calendar=calendar, as_of=closed_day, evaluation_time=_AFTER
+def test_latest_listing_is_independent_of_the_latest_price_day():
+    result = read_current_jp_master(
+        _current(_MON, received_at=_AFTER), as_of=_FRI, evaluation_time=_AFTER
     )
-    assert snapshot is not None
-    assert snapshot.as_of == _FRI
-
-
-@pytest.mark.parametrize("damage", ["closure_gap", "unknown_closure", "unknown_open", "no_basis"])
-def test_no_verified_cash_calendar_basis_keeps_the_original_classification_date(calendar, damage):
-    day = _SUN
-    if damage == "closure_gap":
-        calendar.execute("DELETE FROM jquants_market_calendar WHERE day=?", (_SAT.isoformat(),))
-    elif damage == "unknown_closure":
-        calendar.execute(
-            "UPDATE jquants_market_calendar SET holiday_division='unknown' WHERE day=?",
-            (_SAT.isoformat(),),
-        )
-    elif damage == "unknown_open":
-        day = _FRI
-        calendar.execute("DELETE FROM jquants_market_calendar WHERE day=?", (_FRI.isoformat(),))
-    else:
-        calendar.execute("DELETE FROM jquants_market_calendar WHERE day<=?", (_FRI.isoformat(),))
-    snapshot = read_current_jp_master(
-        _current(), calendar=calendar, as_of=day, evaluation_time=_AFTER
-    )
-    assert snapshot is not None
-    assert snapshot.as_of == _FRI
-    assert set(snapshot.securities) == {"12A4", "9000"}
+    assert result is not None
+    assert result.as_of == _MON
+    assert set(result.securities) == {"12A4", "9000"}
 
 
 @pytest.mark.parametrize(
     ("session", "as_of", "target"),
-    [(_THU, _FRI, _FRI), (_FRI, _MON, _MON), (_THU, _SUN, _FRI)],
+    [(_THU, _FRI, _FRI), (_FRI, _MON, _MON), (_THU, _SUN, _SUN)],
 )
-def test_visible_older_section_keeps_its_date_and_warns(calendar, caplog, session, as_of, target):
-    snapshot = read_current_jp_master(
-        _current(session), calendar=calendar, as_of=as_of, evaluation_time=_AFTER
-    )
+def test_visible_older_section_keeps_its_date_and_warns(caplog, session, as_of, target):
+    snapshot = read_current_jp_master(_current(session), as_of=as_of, evaluation_time=_AFTER)
     assert snapshot is not None
     assert snapshot.as_of == session
     assert list(snapshot.securities) == ["12A4", "9000"]
@@ -177,26 +126,14 @@ def test_visible_older_section_keeps_its_date_and_warns(calendar, caplog, sessio
     notice = caplog.records[0]
     assert notice.levelname == "WARNING"
     assert notice.message == (
-        f"WARNING: older JP listing master used: master_session={session} target_session={target}"
+        f"WARNING: older JP listing master used: master_session={session} reference_date={target}"
     )
 
 
-@pytest.mark.parametrize(("session", "as_of"), [(_MON, _SUN), (_FRI, _THU)])
-def test_later_section_never_supplies_an_earlier_basis(calendar, caplog, session, as_of):
-    assert (
-        read_current_jp_master(
-            _current(session), calendar=calendar, as_of=as_of, evaluation_time=_AFTER
-        )
-        is None
-    )
-    assert not caplog.records
-
-
-def test_older_section_received_after_evaluation_time_is_unavailable(calendar, caplog):
+def test_older_section_received_after_evaluation_time_is_unavailable(caplog):
     assert (
         read_current_jp_master(
             _current(_FRI, received_at=_AFTER + timedelta(seconds=1)),
-            calendar=calendar,
             as_of=_MON,
             evaluation_time=_AFTER,
         )
@@ -205,19 +142,16 @@ def test_older_section_received_after_evaluation_time_is_unavailable(calendar, c
     assert not caplog.records
 
 
-def test_missing_jp_section_is_not_an_empty_valid_market(calendar):
+def test_missing_jp_section_is_not_an_empty_valid_market():
     current = _current()
     us_only = SimpleNamespace(
         slice=replace(current.slice, market="US"), received_at=current.received_at
     )
     for entry in (None, us_only):
-        assert (
-            read_current_jp_master(entry, calendar=calendar, as_of=_FRI, evaluation_time=_AFTER)
-            is None
-        )
+        assert read_current_jp_master(entry, as_of=_FRI, evaluation_time=_AFTER) is None
 
 
-def test_receipt_view_is_pinned_even_when_a_newer_same_day_correction_exists(calendar):
+def test_receipt_view_is_pinned_even_when_a_newer_same_day_correction_exists():
     initial = _current()
     later = replace(
         initial,
@@ -230,7 +164,7 @@ def test_receipt_view_is_pinned_even_when_a_newer_same_day_correction_exists(cal
             ),
         ),
     )
-    kwargs = {"calendar": calendar, "as_of": _FRI, "tickers": ("12A4",)}
+    kwargs = {"as_of": _FRI, "tickers": ("12A4",)}
     pinned = read_current_jp_master(initial, evaluation_time=_RECEIVED.astimezone(JST), **kwargs)
     assert pinned is not None
     assert pinned.securities["12A4"].name == "本銘柄"
@@ -241,31 +175,24 @@ def test_receipt_view_is_pinned_even_when_a_newer_same_day_correction_exists(cal
     assert pinned.securities["12A4"].name == "本銘柄"
 
 
-def test_jst_effective_day_time_boundary_allows_advance_source_receipt_not_advance_use(calendar):
+def test_current_list_is_not_used_before_its_effective_day():
     available = _current(received_at=datetime(2026, 11, 26, 8, 30, tzinfo=UTC))
     jst_midnight = datetime(2026, 11, 26, 15, tzinfo=UTC)
     assert (
         read_current_jp_master(
             available,
-            calendar=calendar,
             as_of=_FRI,
             evaluation_time=jst_midnight - timedelta(microseconds=1),
         )
         is None
     )
-    assert (
-        read_current_jp_master(
-            available, calendar=calendar, as_of=_FRI, evaluation_time=jst_midnight
-        )
-        is not None
-    )
+    assert read_current_jp_master(available, as_of=_FRI, evaluation_time=jst_midnight) is not None
 
 
-def test_timezone_naive_cutoff_is_a_caller_error(calendar):
+def test_timezone_naive_cutoff_is_a_caller_error():
     with pytest.raises(ValueError, match="aware evaluation time"):
         read_current_jp_master(
             _current(),
-            calendar=calendar,
             as_of=_FRI,
             evaluation_time=_RECEIVED.replace(tzinfo=None),
         )
@@ -273,16 +200,14 @@ def test_timezone_naive_cutoff_is_a_caller_error(calendar):
 
 @pytest.mark.parametrize("code", ["13A4", "13A4 ", "13a40", "13A4٠"])
 @pytest.mark.parametrize("tickers", [None, ("13A4",)])
-def test_invalid_primary_code_cannot_become_a_verified_absence(calendar, code, tickers):
+def test_invalid_primary_code_cannot_become_a_verified_absence(code, tickers):
     good = _current()
     bad = ListingMasterRow(
         ("XTKS", code), "誤ったコード", "common_stock", "listed", japan=_DOMESTIC
     )
     invalid = replace(good, slice=replace(good.slice, rows=(*good.slice.rows, bad)))
     with pytest.raises(JQuantsProviderError, match="exact five-character Code"):
-        read_current_jp_master(
-            invalid, calendar=calendar, as_of=_FRI, evaluation_time=_AFTER, tickers=tickers
-        )
+        read_current_jp_master(invalid, as_of=_FRI, evaluation_time=_AFTER, tickers=tickers)
 
 
 @pytest.mark.parametrize(
@@ -293,17 +218,15 @@ def test_invalid_primary_code_cannot_become_a_verified_absence(calendar, code, t
         (("XTKS", "22220"), _DOMESTIC, None),
     ],
 )
-def test_malformed_active_jp_data_never_silently_supplies_classification(
-    calendar, key, attrs, name
-):
+def test_malformed_active_jp_data_never_silently_supplies_classification(key, attrs, name):
     good = _current()
     bad_row = ListingMasterRow(key, name, "common_stock", "listed", japan=attrs)
     invalid = replace(good, slice=replace(good.slice, rows=(bad_row, *good.slice.rows)))
     with pytest.raises(JQuantsProviderError, match="current JP master"):
-        read_current_jp_master(invalid, calendar=calendar, as_of=_FRI, evaluation_time=_AFTER)
+        read_current_jp_master(invalid, as_of=_FRI, evaluation_time=_AFTER)
 
 
-def test_existing_jp_master_projection_matches_the_shared_serialized_section(calendar):
+def test_existing_jp_master_projection_matches_the_shared_serialized_section():
     records = make_master_records(_FRI)
     records[0].update(Code="12a40", S33Nm="情報･通信業")
     records.extend(
@@ -329,9 +252,7 @@ def test_existing_jp_master_projection_matches_the_shared_serialized_section(cal
     ).slice
     entry = CurrentListingMarket(new, "jquants", capture.received_at, len(capture.observations))
     pinned = decode_current_listing_master(encode_current_listing_master({"JP": entry}))
-    actual = read_current_jp_master(
-        pinned["JP"], calendar=calendar, as_of=_FRI, evaluation_time=_RECEIVED
-    )
+    actual = read_current_jp_master(pinned["JP"], as_of=_FRI, evaluation_time=_RECEIVED)
     expected = {
         security.ticker: security
         for record in records

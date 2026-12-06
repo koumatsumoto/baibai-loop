@@ -281,17 +281,16 @@ def collect_proposal_inputs(
                             source_ref="jquants_daily_bars",
                         )
                     )
-        master = (
-            None
-            if market_connection is None or not relevant_tickers
-            else read_current_jp_master(
-                current_listing,
-                calendar=market_connection,
-                as_of=now.astimezone(JST).date(),
-                evaluation_time=now,
-                tickers=relevant_tickers,
-            )
+    master = (
+        read_current_jp_master(
+            current_listing,
+            as_of=now.astimezone(JST).date(),
+            evaluation_time=now,
+            tickers=relevant_tickers,
         )
+        if relevant_tickers
+        else None
+    )
     portfolio = summarize_portfolio(ledger, state, prices)
     positions: list[PositionInput] = []
     for holding in portfolio.holdings:
