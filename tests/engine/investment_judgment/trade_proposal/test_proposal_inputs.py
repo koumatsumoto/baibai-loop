@@ -19,6 +19,7 @@ from tests.helpers.proposal import (
     write_jp_proposal_listing,
 )
 
+from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
 from baibai_engine.investment_judgment.trade_proposal.contracts import ProposalError
 from baibai_engine.investment_judgment.trade_proposal.fingerprint import proposal_inputs_fingerprint
 from baibai_engine.investment_judgment.trade_proposal.inputs import (
@@ -361,7 +362,7 @@ def test_scaffold_keeps_signal_integration_as_authoring_not_a_price_gate(tmp_pat
 
 
 @pytest.mark.parametrize("with_report", [False, True])
-def test_current_authoring_does_not_load_or_repeat_a_prior_buy(tmp_path, with_report):
+def test_current_authoring_does_not_load_or_repeat_a_prior_buy(tmp_path, monkeypatch, with_report):
     case = backend_case(tmp_path)
     saved = TradeProposalService(
         case.app,
@@ -382,6 +383,20 @@ def test_current_authoring_does_not_load_or_repeat_a_prior_buy(tmp_path, with_re
                 reported_at=reported,
             )
         )
+    read_tables = set()
+
+    def tracked(path):
+        connection = connect_read_only(path)
+
+        def remember(action, table, _column, _db, _trigger):
+            if action == sqlite3.SQLITE_READ:
+                read_tables.add(table)
+            return sqlite3.SQLITE_OK
+
+        connection.set_authorizer(remember)
+        return connection
+
+    monkeypatch.setattr(input_reader, "connect_read_only", tracked)
     context = build_proposal_context(
         operation_id=case.operation.operation_id,
         proposal_id="investment-proposal-00000000-0000-4000-8000-000000000004",
@@ -389,6 +404,9 @@ def test_current_authoring_does_not_load_or_repeat_a_prior_buy(tmp_path, with_re
         listing_reader=case.listing_reader,
         sqlite_path=case.market,
         now=PUBLISHED + timedelta(minutes=1),
+    )
+    assert not read_tables.intersection(
+        {"investment_proposal", "investment_proposal_item", "proposal_human_report"}
     )
     payload = context.payload()
     assert "previous_buy_context" not in payload
