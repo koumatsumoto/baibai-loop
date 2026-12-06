@@ -484,11 +484,3 @@ class LatestProposalView(BaseModel):
     status: Literal["ready", "empty", "unavailable"]
     error: str | None
     proposal: SavedProposalView | None
-
-
-class ProposalHistoryView(BaseModel):
-    generated_at: datetime
-    status: Literal["ready", "empty", "partial", "unavailable"]
-    error: str | None
-    proposals: list[SavedProposalView]
-    unavailable_proposal_ids: list[str]

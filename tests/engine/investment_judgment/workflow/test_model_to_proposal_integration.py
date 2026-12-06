@@ -134,7 +134,7 @@ from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
 from baibai_jobs.integration.financial_native import model_input as financial_model_input
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 START = datetime.fromisoformat("2026-10-14T15:45:00+09:00")
 PROMOTED = datetime.fromisoformat("2026-10-14T16:06:00+09:00")
@@ -1025,7 +1025,7 @@ def test_five_domain_assessment_review_action_and_readback(tmp_path, monkeypatch
         assert evidence["selection_sha256"] == published.research_scope.selection_sha256
         assert evidence["screening_selection_id"] == case.selected.inputs.screening_selection_id
         assert [row["ticker"] for row in evidence["rows"]] == ["1234"]
-        displayed = read_proposal_views(case.app, generated_at=PUBLISHED).latest.proposal
+        displayed = read_latest_proposal(case.app, generated_at=PUBLISHED).proposal
         assert displayed.proposal_id == published.proposal_id
         assert displayed.headline == published.headline
         [shown] = displayed.items
@@ -1523,7 +1523,7 @@ def test_sealed_monex_eps_reaches_formal_web_without_bodies_in_authoring_copy(
     ).publish(draft)
     assert published.proposal_id == PROPOSAL_ID
     case.market.rename(tmp_path / "removed-market.sqlite")
-    item = read_proposal_views(case.app).latest.proposal.items[0]
+    item = read_latest_proposal(case.app).proposal.items[0]
     view = item.assessment.estimated_model_chart.monex_fiscal_eps
     assert view.current_fy.fiscal_end_label == "2027/03"
     assert view.next_fy.fiscal_end_label == "2028/03"
@@ -1883,9 +1883,9 @@ def test_cash_choice_uses_verified_finite_right_not_issuer_stance(tmp_path, monk
         saved.append(published)
         [item] = published.items
         assert "terms" not in item.model_dump(mode="json")
-        shown = read_proposal_views(
+        shown = read_latest_proposal(
             case.app, generated_at=now + timedelta(minutes=2)
-        ).latest.proposal
+        ).proposal
         [view] = shown.items
         assert (view.action, view.rationale) == (item.action, item.rationale)
         assert view.assessment.investment_case_status == pair.document.investment_case.status

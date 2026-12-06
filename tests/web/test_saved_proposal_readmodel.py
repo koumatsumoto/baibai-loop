@@ -43,7 +43,7 @@ from baibai_web.readmodel.builders import proposal as proposal_builder
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
 from baibai_web.readmodel.proposal_models import SavedAssessmentSourceView
 from baibai_web.sources import proposal as proposal_source
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.fixture
@@ -362,7 +362,7 @@ def test_saved_external_per_analyst_forecast_is_a_model_price_not_a_recommendati
     )
     service.publish(reviewed_proposal(case, action="no_action"))
     before = case.app.read_bytes()
-    view = read_proposal_views(case.app).latest.proposal
+    view = read_latest_proposal(case.app).proposal
     item = view.items[0]
     assessment = item.assessment
     chart = assessment.estimated_model_chart
@@ -697,9 +697,8 @@ def test_unconfirmed_session_exact_read_and_retry_do_not_need_a_current_market(t
         ).publish(signed)
         == saved
     )
-    views = read_proposal_views(case.app)
-    assert views.history.proposals == [views.latest.proposal]
-    item = views.latest.proposal.items[0]
+    views = read_latest_proposal(case.app)
+    item = views.proposal.items[0]
     assert item.terms is None
     assert item.saved_buy_comparison is None
     assert item.proposed_limit_yen == "1000"
@@ -852,11 +851,8 @@ def test_empty_is_only_a_readable_formal_store_with_no_proposal(tmp_path, store)
     elif store == "corrupt":
         path.write_bytes(b"not a sqlite database")
     before = path.read_bytes() if path.exists() else None
-    view, history = read_proposal_views(path, generated_at=PUBLISHED)
+    view = read_latest_proposal(path, generated_at=PUBLISHED)
     assert view.status == ("empty" if store == "empty" else "unavailable")
     assert view.proposal is None
     assert view.error == (None if store == "empty" else "保存済み提案を読み取れません。")
-    assert history.status == view.status
-    assert history.proposals == history.unavailable_proposal_ids == []
-    assert history.error == (None if store == "empty" else "保存済み提案の履歴を読み取れません。")
     assert (path.read_bytes() if path.exists() else None) == before

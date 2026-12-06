@@ -102,7 +102,6 @@ export interface LatestUSProposalView {
   status: 'ready' | 'empty' | 'unavailable'
   error: string | null
   proposal: USProposalView | null
-  history: USProposalHistoryView
 }
 
 export interface MonexFiscalEPSView {
@@ -143,14 +142,6 @@ export interface ProposalCorrection {
   replacement_ref: ProposalReference
   reason: NonEmptyStr
   recorded_at: string
-}
-
-export interface ProposalHistoryView {
-  generated_at: string
-  status: 'ready' | 'empty' | 'partial' | 'unavailable'
-  error: string | null
-  proposals: SavedProposalView[]
-  unavailable_proposal_ids: string[]
 }
 
 export interface ProposalReference {
@@ -633,17 +624,6 @@ export interface USProposalEntryBasisView {
   kind: 'price_conditional_entry'
   valuation_ceiling_usd_per_share: USProposalComparisonAmount
   condition_met_at_recorded_close: boolean
-}
-
-/**
- * Recent publication slots. The readable latest is carried only at the root.
- */
-export interface USProposalHistoryView {
-  status: 'ready' | 'empty' | 'partial' | 'unavailable'
-  error: string | null
-  proposals: USProposalView[]
-  unavailable_proposal_ids: string[]
-  has_more: boolean | null
 }
 
 export interface USProposalHoldingBasisView {

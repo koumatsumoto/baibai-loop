@@ -55,7 +55,7 @@ from baibai_engine.investment_judgment.workflow.operation.service import Operati
 from baibai_engine.investment_judgment.workflow.selection import selection_sha256
 from baibai_engine.portfolio.holdings.market_observations import read_order_session_bounds
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.fixture
@@ -1356,7 +1356,7 @@ def test_new_no_action_matches_the_authored_economic_finding(
         assert item.assessment_ref.review_id == case.pair.review.review_id
         assert read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app) == saved
         assert _counts(case.app)["position_decision_reference"] == 0
-        viewed = read_proposal_views(case.app, generated_at=PUBLISHED).latest.proposal
+        viewed = read_latest_proposal(case.app, generated_at=PUBLISHED).proposal
         assert (viewed.items[0].action, viewed.items[0].rationale) == ("no_action", rationale)
         assert viewed.items[0].assessment.price_value_case.status == price_finding
         if scenario == "quoted_rejection":
@@ -1484,7 +1484,7 @@ def test_no_action_only_needs_a_fresh_observation_when_its_comparison_uses_that_
     ).items[0]
     assert (item["current_quote_calculation"] is not None) == (quote_age_days == 7)
     assert (
-        read_proposal_views(case.app, generated_at=PUBLISHED).latest.proposal.items[0].action
+        read_latest_proposal(case.app, generated_at=PUBLISHED).proposal.items[0].action
         == "no_action"
     )
     assert read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app) == saved

@@ -28,7 +28,7 @@ import { SectionCard } from '../components/SectionCard'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { formatJstDateTime } from '../lib/format'
-import { proposalActionLabel, isCorrectedProposal } from '../lib/proposal-history'
+import { proposalActionLabel, isCorrectedProposal } from '../lib/proposal-report'
 
 type ProposalItem = SavedProposalView['items'][number]
 

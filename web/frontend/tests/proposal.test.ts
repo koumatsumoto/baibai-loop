@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
-import type { ProposalHistoryView } from '../src/api/types'
-import { ProposalHistory } from '../src/pages/ProposalHistoryPage'
+import type { LatestProposalView } from '../src/api/types'
+import { CurrentJPProposal } from '../src/pages/LatestJPProposalPage'
 import { ProposalItemCard, ProposalReport } from '../src/pages/ProposalPage'
 import {
   buyFixture,
@@ -135,7 +135,7 @@ describe('保存提案レポート', () => {
     expect(html).not.toContain('承認済み')
   })
 
-  it('部分取得でも選んだ保存レポートの作者判断と観測を読み分けられる', () => {
+  it('最新の保存レポートの作者判断と観測を読み分けられる', () => {
     const item = structuredClone(reviewedDeferFixture)
     if (item.assessment === null) throw new Error('test fixture requires a saved assessment')
     const summary = '継続利益の内訳が未確認。支持とは判定しない。'
@@ -150,20 +150,13 @@ describe('保存提案レポート', () => {
       monex_fiscal_eps: null,
     }
     const chosen = { ...newProposalFixture, items: [item] }
-    const other: ProposalHistoryView['proposals'][number] = {
-      ...chosen, proposal_id: 'other-report-same-ticker', published_at: '2026-10-28T09:00:02+09:00', items: [{
-        ...item, assessment: {
-          ...item.assessment, assessment_id: 'assessment-other', review_id: 'review-other', core_sha256: 'c'.repeat(64),
-          model_perspectives: [{ model: 'company_financials', assessment: 'mixed', summary: '同じ銘柄の別レポートだけの作者判断。', source_ids: [] }],
-        },
-      }],
-    }
     const unreadableId = 'unreadable-report-same-ticker'
-    const data: ProposalHistoryView = {
-      generated_at: '2026-10-29T02:30:03Z', status: 'partial', error: '一部のレポートを読み取れません。',
-      proposals: [other, chosen], unavailable_proposal_ids: [unreadableId],
+    const data: LatestProposalView = {
+      generated_at: '2026-10-29T02:30:03Z', status: 'ready', error: null, proposal: chosen,
     }
-    const render = (proposalId: string) => renderToStaticMarkup(createElement(MemoryRouter, null, createElement(ProposalHistory, { data, proposalId, ticker: item.ticker })))
+    const render = (proposalId: string) => renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(CurrentJPProposal, { data, search: new URLSearchParams({ proposal: proposalId, ticker: item.ticker }) }),
+    ))
 
     const html = render(chosen.proposal_id)
     const chart = html.match(/<table\b[^>]*>[\s\S]*?<\/table>/)?.[0] ?? ''
@@ -185,7 +178,7 @@ describe('保存提案レポート', () => {
     expect(html).not.toContain('同じ銘柄の別レポートだけの作者判断。')
 
     const unavailable = render(unreadableId)
-    expect(unavailable).toContain('別の時点の提案では代用していません。')
+    expect(unavailable).toContain('別の提案では代用していません。')
     expect(unavailable).not.toContain('売買判断の7つの観点')
     expect(unavailable).not.toContain(summary)
   })
@@ -308,14 +301,14 @@ it('銘柄別レポートでも、非購入報告は銘柄別の行動ではな�
       recorded_at: '2026-10-29T02:00:00Z',
     }],
   }
-  const data: ProposalHistoryView = {
+  const data: LatestProposalView = {
     generated_at: '2026-10-29T02:30:03Z', status: 'ready', error: null,
-    proposals: [proposal], unavailable_proposal_ids: [],
+    proposal,
   }
   const noAction = proposal.items.find(item => item.action === 'no_action')!
   for (const [item, other] of [[buyFixture, noAction], [noAction, buyFixture]] as const) {
-    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(ProposalHistory, {
-      data, proposalId: proposal.proposal_id, ticker: item.ticker,
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(CurrentJPProposal, {
+      data, search: new URLSearchParams({ proposal: proposal.proposal_id, ticker: item.ticker }),
     })))
     const tickerSection = html.indexOf('<section aria-labelledby="proposal-items-heading"')
     expect(tickerSection).toBeGreaterThan(0)

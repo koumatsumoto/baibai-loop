@@ -20,7 +20,6 @@ _SERVING_VIEW_ORDER = (
     "latest-us-proposal",
     "portfolio-dashboard",
     "outcomes",
-    "proposal-history",
 )
 
 
@@ -572,7 +571,7 @@ def test_shared_transfer_refuses_unavailable_lease_before_any_remote_write(
     assert _remote_writes(log) == []
 
 
-@pytest.mark.parametrize("released_after", ["portfolio-dashboard", "proposal-history"])
+@pytest.mark.parametrize("released_after", ["portfolio-dashboard", "outcomes"])
 def test_serving_transfer_stops_the_next_write_after_lease_release(tmp_path, released_after):
     root = _fake_repo(tmp_path)
     binary, log = _fake_aws(tmp_path)
@@ -739,7 +738,7 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
     views = export / "views"
     views.mkdir(parents=True)
     # Even a stale artifact in a reused export directory must not reach the old key.
-    for name in ("dashboard", "tasks", *_SERVING_VIEW_ORDER):
+    for name in ("dashboard", "tasks", "proposal-history", *_SERVING_VIEW_ORDER):
         file = views / f"{name}.json"
         if name != invalid:
             file.write_text(f'{{"synthetic-private-value": "{name}"}}\n')
@@ -761,20 +760,19 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
         for command in commands
         if command.startswith("s3 cp ") and command.split()[3].startswith("s3://")
     ]
-    required_missing = invalid not in (None, "proposal-history")
+    required_missing = invalid is not None
     assert completed.returncode == (2 if required_missing else 0), completed.stderr
     if invalid is not None:
         assert f"missing portfolio view: {invalid}" in completed.stderr
     expected_names = [name for name in _SERVING_VIEW_ORDER if name != invalid]
     expected_urls = [f"s3://baibai-serving/views/{name}.json" for name in expected_names]
-    if invalid == "proposal-history":
-        assert "optional proposal history was not verified" in completed.stderr
     assert [command.split()[3] for command in uploads] == expected_urls
     assert all(
         "--content-type application/json --cache-control no-store " in cmd for cmd in uploads
     )
     assert not any("views/dashboard.json" in command for command in commands)
     assert not any("views/tasks.json" in command for command in commands)
+    assert not any("views/proposal-history.json" in command for command in commands)
     assert not any("delete-object" in command or "s3 rm" in command for command in commands)
     downloads = [command for command in commands if command.startswith("s3 cp s3://")]
     assert [command.split()[2] for command in downloads] == expected_urls
@@ -812,17 +810,11 @@ def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, fai
         capture_output=True,
         text=True,
     )
-    optional_failed = name == "proposal-history" and failure != "RELEASE"
-    if optional_failed:
-        assert completed.returncode == 0, completed.stderr
-        assert "optional proposal history was not verified" in completed.stderr
-        assert completed.stdout == "portfolio views verified from remote readback: 4\n"
+    assert completed.returncode != 0
+    if failure == "CORRUPT":
+        assert completed.stdout == "portfolio views verified from remote readback: 3\n"
     else:
-        assert completed.returncode != 0
-        if failure == "CORRUPT":
-            assert completed.stdout == "portfolio views verified from remote readback: 4\n"
-        else:
-            assert "portfolio views verified" not in completed.stdout
+        assert "portfolio views verified" not in completed.stdout
     assert "synthetic-private-value" not in completed.stdout + completed.stderr
     assert "corrupted-private-payload" not in completed.stdout + completed.stderr
     assert not list(root.glob(".r2-transfer.*"))

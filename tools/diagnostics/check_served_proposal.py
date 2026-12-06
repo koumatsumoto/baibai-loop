@@ -72,7 +72,7 @@ def _check_us_view(args: argparse.Namespace) -> int:
 
         stage = "captured_us_proposal"
         if not (
-            set(captured) - {"history"} == {"generated_at", "status", "error", "proposal"}
+            set(captured) == {"generated_at", "status", "error", "proposal"}
             and captured["status"] == "ready"
             and captured["error"] is None
             and encode_json(captured["proposal"]) == encode_json(latest.model_dump(mode="json"))

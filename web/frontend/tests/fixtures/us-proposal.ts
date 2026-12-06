@@ -35,5 +35,4 @@ export const usProposalFixture: LatestUSProposalView = {
     model_perspectives: [],
     unresolved: [],
   },
-  history: { status: 'ready', error: null, proposals: [], unavailable_proposal_ids: [], has_more: false },
 }

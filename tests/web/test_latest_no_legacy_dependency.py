@@ -12,7 +12,7 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
     load_proposal_draft,
     proposal_draft_sha256,
 )
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 C = "investment-proposal-00000000-0000-4000-8000-000000000005"
 
@@ -48,7 +48,7 @@ def test_unrelated_unsupported_old_correction_does_not_disable_latest_v3(records
     case, _, previous, service, draft = records_case
     current = _newer_proposal(case, previous, C, 3)
     service.correct(draft, expected_latest_ref=ref(current))
-    assert read_proposal_views(case.app).latest.proposal.proposal_id == C
+    assert read_latest_proposal(case.app).proposal.proposal_id == C
     with closing(sqlite3.connect(case.app)) as c, c:
         # Post-cutover reproduction: App has unrelated historical body now using retired format,
         # and a correction originally linked to it. No production DB/schema is touched.
@@ -58,11 +58,9 @@ def test_unrelated_unsupported_old_correction_does_not_disable_latest_v3(records
             (previous.proposal_id,),
         )
     before = case.app.read_bytes()
-    views = read_proposal_views(case.app)
-    assert views.latest.status == "ready"
-    assert views.latest.proposal.proposal_id == C
-    assert views.history.status == "partial"
-    assert previous.proposal_id in views.history.unavailable_proposal_ids
+    views = read_latest_proposal(case.app)
+    assert views.status == "ready"
+    assert views.proposal.proposal_id == C
     assert case.app.read_bytes() == before
 
     # A new valid correction is not prevented by that unrelated unsupported group.
@@ -76,7 +74,7 @@ def test_unrelated_unsupported_old_correction_does_not_disable_latest_v3(records
     )
     saved = service.correct(new_draft, expected_latest_ref=ref(newer))
     assert service.correct(new_draft, expected_latest_ref=ref(current)) == saved
-    latest = read_proposal_views(case.app).latest
+    latest = read_latest_proposal(case.app)
     assert latest.status == "ready"
     assert latest.proposal.proposal_id == C
     assert latest.proposal.corrections == [saved]

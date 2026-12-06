@@ -188,7 +188,6 @@ def test_real_materialize_protects_private_validation_and_preserves_success(
             "portfolio-dashboard.json",
             "outcomes.json",
             "latest-proposal.json",
-            "proposal-history.json",
             "latest-us-proposal.json",
         }
     us_view = json.loads((tmp_path / "serving/views/latest-us-proposal.json").read_text())

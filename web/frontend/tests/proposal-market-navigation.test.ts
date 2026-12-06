@@ -3,17 +3,17 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useSearchParams } from 'react-router'
 import { expect, it, vi } from 'vitest'
 
-import type { ProposalHistoryView } from '../src/api/types'
+import type { LatestProposalView } from '../src/api/types'
 import { AppLayout } from '../src/components/AppLayout'
 import { RouteErrorBoundary } from '../src/components/RouteErrorBoundary'
-import { proposalReportHref } from '../src/lib/proposal-history'
-import { ProposalHistory, ProposalPage } from '../src/pages/ProposalHistoryPage'
+import { currentProposalHref } from '../src/lib/current-proposal'
+import { CurrentJPProposal, ProposalPage } from '../src/pages/LatestJPProposalPage'
 import { USProposal, USProposalPage } from '../src/pages/USProposalPage'
 import { newProposalFixture } from './fixtures/proposals'
 
 const generatedAt = '2026-11-20T00:00:00Z'
-const jpEmpty: ProposalHistoryView = {
-  generated_at: generatedAt, status: 'empty', error: null, proposals: [], unavailable_proposal_ids: [],
+const jpEmpty: LatestProposalView = {
+  generated_at: generatedAt, status: 'empty', error: null, proposal: null,
 }
 const usPending = createElement(USProposal, { state: { kind: 'pending' } })
 
@@ -49,9 +49,9 @@ function renderMarket(path: string, page: ReactNode, entry = path) {
 }
 
 it.each<[string, ReactNode, string]>([
-  ['/proposal', createElement(ProposalPage), '日本株の提案履歴を読み込んでいます'],
-  ['/proposal', createElement(ProposalHistory, { data: jpEmpty }), '日本株の保存済みレポートはありません'],
-  ['/proposal', createElement(ProposalHistory, { data: { ...jpEmpty, status: 'unavailable', error: '合成の読取失敗' } }), '合成の読取失敗'],
+  ['/proposal', createElement(ProposalPage), '日本株の提案を読み込んでいます'],
+  ['/proposal', createElement(CurrentJPProposal, { data: jpEmpty }), '日本株の保存済みレポートはありません'],
+  ['/proposal', createElement(CurrentJPProposal, { data: { ...jpEmpty, status: 'unavailable', error: '合成の読取失敗' } }), '合成の読取失敗'],
   ['/us-proposal', createElement(USProposalPage), '米国株の判断を読み込んでいます'],
   ['/us-proposal', usPending, '米国株の判断は配信準備中です'],
   ['/us-proposal', createElement(USProposal, { state: { kind: 'unavailable' } }), '米国株の判断を読み取れません'],
@@ -81,7 +81,7 @@ it('keeps market navigation above lazy fallback and the failed route boundary', 
     return render.call(this)
   })
   try {
-    const unavailable = renderMarket('/proposal', createElement(ProposalHistory, { data: jpEmpty }))
+    const unavailable = renderMarket('/proposal', createElement(CurrentJPProposal, { data: jpEmpty }))
     expectMarket(unavailable, '/proposal')
     expect(unavailable).toContain('この画面を表示できませんでした')
     expect(unavailable).not.toContain('日本株の保存済みレポートはありません')
@@ -93,12 +93,11 @@ it('keeps market navigation above lazy fallback and the failed route boundary', 
 it('switches via the market links and restores the exact JP report on Back', async () => {
   const saved = newProposalFixture
   const item = saved.items[0]
-  const deepURL = `${proposalReportHref(saved.proposal_id, item.ticker)}#summary`
+  const deepURL = `${currentProposalHref('/proposal', saved.proposal_id, item.ticker)}#summary`
   function JPReport() {
     const [params] = useSearchParams()
-    return createElement(ProposalHistory, {
-      data: { ...jpEmpty, status: 'ready', proposals: [saved] },
-      proposalId: params.get('proposal'), ticker: params.get('ticker'),
+    return createElement(CurrentJPProposal, {
+      data: { ...jpEmpty, status: 'ready', proposal: saved }, search: params,
     })
   }
   const router = createMemoryRouter([{ element: createElement(AppLayout), children: [
