@@ -270,9 +270,7 @@ def preview_current_terms(
             sqlite_path=sqlite_path,
             budget_min_yen=input_reader.DEFAULT_BUDGET_MIN_YEN,
             budget_max_yen=input_reader.DEFAULT_BUDGET_MAX_YEN,
-            current_listing=input_reader.pin_proposal_listing(
-                listing_reader, market_connection=market_connection
-            ),
+            current_listing=input_reader.pin_proposal_listing(listing_reader),
             market_connection=market_connection,
         )
         changes: list[GateReason] = []

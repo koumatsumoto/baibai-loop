@@ -337,7 +337,7 @@ def _check_proposal(
         sqlite_path=sqlite_path,
         budget_min_yen=DEFAULT_BUDGET_MIN_YEN,
         budget_max_yen=DEFAULT_BUDGET_MAX_YEN,
-        current_listing=pin_proposal_listing(listing_reader, market_connection=market_connection),
+        current_listing=pin_proposal_listing(listing_reader),
         market_connection=market_connection,
     )
     if proposal_inputs_fingerprint(actual) != proposal_inputs_fingerprint(proposal.inputs):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
@@ -69,6 +70,7 @@ from baibai_engine.machine_analysis.observations.disclosures.tender_filing_looku
     TenderFilingLookup,
     read_tender_filing_references,
 )
+from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     CurrentListingSection,
     read_current_jp_master,
@@ -106,6 +108,8 @@ DEFAULT_BUDGET_MAX_YEN = 300_000
 PROPOSAL_TERMS_POLICY_REVISION = "reviewed-price-case-and-author-terms-v2"
 
 type _ReportedBuy = tuple[str, TradeProposal]
+_LOGGER = logging.getLogger(__name__)
+
 type ProposalListingReader = Callable[[], CurrentListingSection | None]
 
 
@@ -206,13 +210,9 @@ def proposal_market_snapshot(
 
 def pin_proposal_listing(
     listing_reader: ProposalListingReader | None,
-    *,
-    market_connection: sqlite3.Connection | None,
 ) -> CurrentListingSection | None:
-    """Read the current listing section once for this proposal operation."""
-    return (
-        listing_reader() if listing_reader is not None and market_connection is not None else None
-    )
+    """Read the independent current listing once for this proposal operation."""
+    return listing_reader() if listing_reader is not None else None
 
 
 def collect_proposal_inputs(
@@ -281,16 +281,17 @@ def collect_proposal_inputs(
                             source_ref="jquants_daily_bars",
                         )
                     )
-    master = (
-        read_current_jp_master(
-            current_listing,
-            as_of=now.astimezone(JST).date(),
-            evaluation_time=now,
-            tickers=relevant_tickers,
-        )
-        if relevant_tickers
-        else None
-    )
+    master = None
+    if relevant_tickers:
+        try:
+            master = read_current_jp_master(
+                current_listing,
+                as_of=now.astimezone(JST).date(),
+                evaluation_time=now,
+                tickers=relevant_tickers,
+            )
+        except JQuantsProviderError:
+            _LOGGER.warning("current JP listing row unreadable; classification unconfirmed")
     portfolio = summarize_portfolio(ledger, state, prices)
     positions: list[PositionInput] = []
     for holding in portfolio.holdings:
@@ -709,9 +710,7 @@ def build_proposal_context(
             sqlite_path=sqlite_path,
             budget_min_yen=DEFAULT_BUDGET_MIN_YEN,
             budget_max_yen=DEFAULT_BUDGET_MAX_YEN,
-            current_listing=pin_proposal_listing(
-                listing_reader, market_connection=market_connection
-            ),
+            current_listing=pin_proposal_listing(listing_reader),
             market_connection=market_connection,
             original_buys=original_buys if scope.targets[0].purpose == "holding" else None,
         )
