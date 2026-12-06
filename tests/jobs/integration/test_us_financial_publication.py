@@ -370,6 +370,14 @@ def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitti
     gaps = _read(path, question="input_gap")
     assert gaps["purpose"] == "screening_input_inspection"
     assert gaps["financial_screening_included"]
+    assert gaps["financial_coverage"] == {
+        "models_saved": 2,
+        "models_missing": 0,
+        "growth_states": {"research_candidate": 1, "input_unresolved": 1},
+        "reasons_with_model": {"common_stock_unverified": 1},
+        "reasons_without_model": {},
+        "recovery_input_gaps": {},
+    }
     assert gaps["subject_count"] == gaps["universe_count"] == 2
     assert "candidates" not in gaps
     has_gap, not_admitted = gaps["subjects"]
@@ -380,6 +388,7 @@ def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitti
     assert not_admitted["technical_state"] == "not_matched"
     assert not_admitted["financial"]["growth"]["missing"] == ["common_stock_unverified"]
     normal = _read(path)
+    assert "financial_coverage" not in normal
     assert [row["symbol"] for row in normal["candidates"]] == [has_gap["symbol"]]
     for key in ("generation_id", "screening_selection_id", "selection_sha256"):
         assert gaps[key] == normal[key]
@@ -396,6 +405,43 @@ def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitti
             issuer_cik=sec_fixture._CIK,
         )
     assert sha256(path.read_bytes()).digest() == before
+
+
+def test_financial_coverage_distinguishes_the_same_gap_before_and_after_model_binding(tmp_path):
+    ready = _financial_input()
+    first, second = (row.target.instrument_id for row in ready.technical.rows)
+    sec = ready.financial.sec
+    (issuer,) = sec.by_issuer.values()
+    bound = replace(
+        sec,
+        by_instrument={first: sec.by_instrument[first]},
+        by_issuer={
+            issuer.issuer_cik: replace(
+                issuer,
+                periodic="periodic_source_missing",
+                periodic_accession=None,
+                periodic_period_end=None,
+            )
+        },
+        unbound={second: "periodic_source_missing"},
+    )
+    fixed = replace(ready, financial=replace(ready.financial, sec=bound))
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, fixed) == "published"
+    bytes_before = sha256(path.read_bytes()).digest()
+    expected = {
+        "models_saved": 1,
+        "models_missing": 1,
+        "growth_states": {"input_unresolved": 2},
+        "reasons_with_model": {"periodic_source_missing": 1},
+        "reasons_without_model": {"periodic_source_missing": 1},
+        "recovery_input_gaps": {},
+    }
+    for question in ("input_gap", "universe"):
+        inspection = _read(path, question=question)
+        assert inspection["financial_coverage"] == expected
+        assert [row["admits_research"] for row in inspection["subjects"]] == [False, False]
+    assert sha256(path.read_bytes()).digest() == bytes_before
 
 
 @pytest.mark.parametrize(
@@ -425,11 +471,13 @@ def test_input_review_distinguishes_unpriced_recovery_from_a_known_negative(
     )
     path = tmp_path / "runs.sqlite"
     assert _publish(path, _with_price(ready, target) if with_price else ready) == "published"
-    row = next(
-        r
-        for r in _read(path, question="universe")["subjects"]
-        if r["instrument_id"] == target.instrument_id
+    inspected = _read(path, question="universe")
+    coverage = inspected["financial_coverage"]
+    assert coverage["growth_states"] == {"not_selected": 1, "input_unresolved": 1}
+    assert coverage["recovery_input_gaps"] == (
+        {"issuer_capitalization_unverified": 1} if gap else {}
     )
+    row = next(r for r in inspected["subjects"] if r["instrument_id"] == target.instrument_id)
     assert row["price_ready"] is with_price
     assert row["technical_state"] == ("not_matched" if with_price else "unavailable")
     assert row["financial"]["growth"] == {

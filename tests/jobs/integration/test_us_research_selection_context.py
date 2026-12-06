@@ -255,6 +255,7 @@ def test_finite_stable_pages_and_empty_result_are_not_proposals(mixed, capsys, t
     assert inspected["subject_count"] == 25
     assert inspected["next_page"] is None
     assert not inspected["financial_screening_included"]
+    assert "financial_coverage" not in inspected
     assert [r["instrument_id"] for r in inspected["subjects"]] == [rows[-1].instrument_id]
     assert _run(path, *opts, "--discovery-question", "input_gap") == 0
     assert json.loads(capsys.readouterr().out)["subjects"] == []
