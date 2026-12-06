@@ -62,7 +62,7 @@ def edinet_state(market):
 @pytest.fixture
 def legacy(tmp_path, monkeypatch):
     names = (RAW, DOCUMENTS)
-    narrow_release_policy(monkeypatch, datasets=names, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=names)
     monkeypatch.setattr(publication, "LAKE_DATASETS", {name: LAKE_DATASETS[name] for name in names})
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
     store, _, _, lists, archives, _ = fixtures(tmp_path)

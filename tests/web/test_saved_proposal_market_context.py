@@ -265,7 +265,7 @@ def test_only_fixed_artifact_identity_not_current_checkpoint_controls_market_rea
 
 
 @pytest.mark.parametrize("unfinished", [True, False])
-def test_issuer_label_survives_without_live_master_and_does_not_create_an_assessment(
+def test_label_comes_from_authored_assessment_or_ticker_not_old_target_list(
     tmp_path, monkeypatch, unfinished
 ):
     from functools import partial
@@ -300,7 +300,7 @@ def test_issuer_label_survives_without_live_master_and_does_not_create_an_assess
     viewed = latest.proposal.items[0]
     assert history.proposals[0].items[0] == viewed
     if unfinished:
-        assert (viewed.company_name, viewed.sector) == ("当時の親会社", "合成業種")
+        assert (viewed.ticker, viewed.company_name, viewed.sector) == ("1234", None, None)
         assert viewed.unfinished is not None
         assert viewed.assessment is None
     else:

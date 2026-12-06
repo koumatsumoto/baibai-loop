@@ -691,41 +691,6 @@ def test_future_account_is_not_a_missing_vintage_or_a_known_profit(end, disclose
         assert "9.00億円" not in row["summary"]
 
 
-def test_unfinished_report_uses_only_its_fixed_issuer_and_observable_listing():
-    from datetime import date, datetime
-
-    from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
-        saved_master_identity,
-    )
-
-    def identity(s, *, cut=CUT, ticker="1234"):
-        return saved_master_identity(
-            s,
-            ticker=ticker,
-            proposal_as_of=date.fromisoformat(DAY),
-            prepared_at=datetime.fromisoformat(cut),
-        )
-
-    past = {"snapshot_date": "2026-10-19", "name": "親会社", "sector_33": "情報・通信業"}
-    other = {**past, "name": "子会社"}
-    s = _sel()
-    _put(s, "market_context", {"master": other}, subject="4321")
-    _put(s, "market_context", {"master": past})
-    assert identity(s) == ("親会社", "情報・通信業")
-    assert identity(s, ticker="4321") is None  # Not a selected target.
-    assert identity(s, cut="2026-10-20T14:59:59.999999+09:00") is None
-    s["inputs"]["generation"]["as_of"] = "2026-10-18"
-    assert identity(s) == ("親会社", "情報・通信業")
-    s["inputs"]["generation"]["as_of"] = DAY
-    s["inputs"]["generation"]["models"][-1]["payload"]["ticker"] = "4321"
-    assert identity(s) is None
-    del s["inputs"]["generation"]["models"][-1]["payload"]["ticker"]
-    _put(s, "market_context", {"master": other})  # Ambiguous same subject.
-    assert identity(s) is None
-
-    assert identity({**s, "schema_version": 2}) is None
-
-
 @pytest.mark.parametrize("sector", ["銀行業", "保険業", "その他金融業", None, "機械"])
 @pytest.mark.parametrize("cf", [-1e8, 0.0, 1e8])
 def test_cf_direction_is_not_a_financial_institution_owner_return(sector, cf):
@@ -813,13 +778,7 @@ def test_later_cash_component_cannot_qualify_earlier_reported_profit(sector):
     assert "ocf_ttm" not in row["evidence"]
 
 
-def test_current_issuer_and_operating_cash_label_are_not_cut_off_by_older_prices():
-    from datetime import datetime
-
-    from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
-        saved_master_identity,
-    )
-
+def test_operating_cash_sector_is_not_cut_off_by_older_prices():
     selection = _sel()
     selection["inputs"]["generation"]["as_of"] = "2026-10-19"
     _put(
@@ -829,13 +788,6 @@ def test_current_issuer_and_operating_cash_label_are_not_cut_off_by_older_prices
     )
     master = {"snapshot_date": DAY, "name": "当日の社名", "sector_33": "機械"}
     _put(selection, "market_context", {"master": master})
-    identity_args = dict(
-        ticker="1234",
-        proposal_as_of=date.fromisoformat(DAY),
-        prepared_at=datetime.fromisoformat(CUT),
-    )
-    assert saved_master_identity(selection, **identity_args) == ("当日の社名", "機械")
     assert _estimate(selection)["company_financials"]["assessment"] == "supportive"
     master["snapshot_date"] = "2026-10-21"  # Future even at actual generation clock.
-    assert saved_master_identity(selection, **identity_args) is None
     assert _estimate(selection)["company_financials"]["assessment"] == "context_only"

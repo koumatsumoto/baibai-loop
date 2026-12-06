@@ -430,7 +430,7 @@ def test_normal_publication_and_paired_hydrate_keep_coverage(tmp_path, monkeypat
     store, owner, market, mirror, _, _ = fixture(tmp_path)
     name = "jquants.short_sale_reports"
     catalog = {name: LAKE_DATASETS[name]}
-    narrow_release_policy(monkeypatch, datasets=(name,), carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=(name,))
     monkeypatch.setattr(publication, "LAKE_DATASETS", catalog)
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "b" * 40)
     owner.commit(

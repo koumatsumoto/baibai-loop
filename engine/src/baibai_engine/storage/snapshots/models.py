@@ -418,8 +418,6 @@ class ReleaseDatasetPolicy(BaseModel):
 
     dataset: str
     required: bool
-    carries_history: bool
-    """Archived datasets must not drop history served by the previous release."""
     require_complete_coverage: bool = True
     """Whether this dataset must prove complete coverage to enter a release.
 
@@ -535,7 +533,6 @@ class ReleasePolicyReason(StrEnum):
     UNKNOWN_RELEASE_DATASET = "unknown_release_dataset"
     REQUIRED_DATASET_MISSING = "required_dataset_missing"
     MANIFEST_SET_MISMATCH = "manifest_set_mismatch"
-    HISTORICAL_DATASET_MISSING = "historical_dataset_missing"
     SOURCE_GENERATION_MISMATCH = "source_generation_mismatch"
     MANIFEST_IDENTITY_MISMATCH = "manifest_identity_mismatch"
     MANIFEST_CLOCK_MISMATCH = "manifest_clock_mismatch"
@@ -543,7 +540,6 @@ class ReleasePolicyReason(StrEnum):
     MANIFEST_DIGEST_MISMATCH = "manifest_digest_mismatch"
     MANIFEST_INVENTORY_MISMATCH = "manifest_inventory_mismatch"
     INCOMPLETE_COVERAGE = "incomplete_coverage"
-    HISTORY_FLOOR_MOVED = "history_floor_moved"
     EMPTY_DATASET = "empty_dataset"
     POPULATION_MISSING = "population_missing"
     MANIFEST_BUDGET_EXCEEDED = "manifest_budget_exceeded"
@@ -567,9 +563,8 @@ def validate_release_policy(
     *,
     policy: ReleasePolicy,
     catalog: Mapping[str, LakeDataset],
-    published_coverage_start: Mapping[str, date] | None = None,
 ) -> None:
-    """Validate the release structure and preserve previously published history.
+    """Validate this release's structure and current publication requirements.
 
     Freshness is a consumer concern; a paused source must not block unrelated reads.
     """
@@ -603,18 +598,6 @@ def validate_release_policy(
             "release validation requires every referenced dataset manifest",
             reason=ReleasePolicyReason.MANIFEST_SET_MISMATCH,
         )
-    for dataset in published_coverage_start or {}:
-        dataset_policy = policy_by_dataset.get(dataset)
-        if (
-            dataset_policy is not None
-            and dataset_policy.carries_history
-            and dataset not in release.datasets
-        ):
-            raise ReleasePolicyError(
-                f"{dataset}: historical dataset served previously cannot disappear",
-                reason=ReleasePolicyReason.HISTORICAL_DATASET_MISSING,
-                dataset=dataset,
-            )
     # Whether these datasets are one picture of the store at all comes before what the
     # picture says.
     validate_source_generations(release, manifests)
@@ -680,20 +663,6 @@ def validate_release_policy(
                 f"{dataset}: coverage is {manifest.coverage_status}, but its profile requires "
                 "complete",
                 reason=ReleasePolicyReason.INCOMPLETE_COVERAGE,
-                dataset=dataset,
-            )
-        served_start = (published_coverage_start or {}).get(dataset)
-        if (
-            dataset_policy.carries_history
-            and served_start is not None
-            and manifest.coverage_start > served_start
-        ):
-            raise ReleasePolicyError(
-                f"{dataset}: coverage starts {manifest.coverage_start}, later than the "
-                f"{served_start} the serving release already covers; restore the history "
-                "in the store, or set carries_history=False if this source stopped "
-                "accumulating",
-                reason=ReleasePolicyReason.HISTORY_FLOOR_MOVED,
                 dataset=dataset,
             )
         if manifest.totals.rows == 0:

@@ -138,7 +138,6 @@ def test_edinet_list_responses_manifest_round_trips_as_optional_l1() -> None:
         if item.dataset == contract.name
     )
     assert not policy.required
-    assert policy.carries_history
 
 
 def test_edinet_document_lists_manifest_round_trips_as_required_l2() -> None:
@@ -160,7 +159,6 @@ def test_edinet_document_lists_manifest_round_trips_as_required_l2() -> None:
         if item.dataset == contract.name
     )
     assert policy.required
-    assert policy.carries_history
 
 
 @pytest.mark.parametrize(
@@ -592,7 +590,7 @@ def test_new_generation_uses_declared_observations_not_historical_size(
     population: int | None,
     accepted: bool,
 ) -> None:
-    narrow_release_policy(monkeypatch, carries_history=None)
+    narrow_release_policy(monkeypatch)
     daily = _load_dataset(
         _dataset_payload(
             coverage_start="2026-08-12",
@@ -646,15 +644,6 @@ def test_new_generation_uses_declared_observations_not_historical_size(
     validate_release_policy(
         release, manifests, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
     )
-
-    with pytest.raises(ValueError, match="the serving release already covers"):
-        validate_release_policy(
-            release,
-            manifests,
-            published_coverage_start={"jquants.daily_bars": date(2016, 8, 1)},
-            catalog=LAKE_DATASETS,
-            policy=release_policy_for_profile("production"),
-        )
 
 
 def test_a_release_reference_is_not_admissible_as_partition_lineage() -> None:
@@ -977,94 +966,11 @@ def test_every_lake_dataset_states_a_release_policy() -> None:
     assert len(set(tables)) == len(tables)
 
 
-def test_a_replaced_snapshot_carries_no_history_floor() -> None:
-    """置き換わる view に開始日を固定すると、source が約束していない履歴を課す。
-
-    `jpx.earnings_calendar` の SQLite table は fetch ごとに DELETE されて入れ直る
-    forward calendar なので、最古の行は取引所がまだ公表している範囲そのものである。
-    2026-08-17 の日次バッチは、snapshot が 2026-06-19 始まりから 2026-07-03 始まりへ
-    進んだだけで停止した。
-    """
-
-    from baibai_jobs.publication.policy import (
-        PRODUCTION_RELEASE_POLICY,
-    )
-
-    policy = {item.dataset: item for item in PRODUCTION_RELEASE_POLICY.datasets}
-
-    assert policy["jpx.earnings_calendar"].carries_history is False
-    assert policy["jpx.delistings"].carries_history is False
-    assert not policy["tse.capital_policy_snapshots"].required
-    assert policy["tse.capital_policy_snapshots"].carries_history is False
-    # 蓄積する dataset は床を持ち続ける。免除は snapshot に限る。
-    assert policy["jquants.daily_bars"].carries_history is True
-    assert policy["jquants.short_sale_reports"].carries_history is True
-
-
-def test_only_a_replaced_table_is_exempt_from_the_history_floor() -> None:
-    """免除の判定基準は「fetch が table を丸ごと置き換えるか」で、code から決まる。
-
-    範囲指定なしの `DELETE FROM <table>` はその table を snapshot にする — 行は蓄積せず、
-    最古の行も件数も source が今公表している範囲そのものになる。日付で絞った delete は
-    冪等な upsert で、通常公開では保存済みの履歴開始日と比較する。
-
-    将来 snapshot 型の dataset が増えたときも、過去 snapshot の履歴開始日を要求しない。
-    この検査は現在の SQL リテラル表記を対象とし、動的 SQL の全経路を解析するものではない。
-    """
-
-    import re
-
-    from baibai_jobs.publication.datasets import (
-        LAKE_DATASETS,
-    )
-    from baibai_jobs.publication.policy import (
-        PRODUCTION_RELEASE_POLICY,
-    )
-
-    # Inspect the observation and SQLite owners of snapshot replacement.
-    engine = Path(__file__).resolve().parents[3] / "engine/src/baibai_engine"
-    observations = engine / "machine_analysis" / "observations"
-    replaced = {
-        match.group(1)
-        for source_root in (observations, engine / "storage" / "sqlite" / "source_cache")
-        for path in source_root.rglob("*.py")
-        for match in re.finditer(r"DELETE FROM (\w+)\s*(?:\"|')", path.read_text(encoding="utf-8"))
-    }
-    snapshot_datasets = {
-        dataset.name for dataset in LAKE_DATASETS.values() if dataset.sqlite_table in replaced
-    }
-    exempt = {
-        item.dataset for item in PRODUCTION_RELEASE_POLICY.datasets if not item.carries_history
-    }
-
-    assert snapshot_datasets == {
-        "edinet.tender_offer_exit_values",
-        "jpx.earnings_calendar",
-        "jpx.delistings",
-        "tse.capital_policy_snapshots",
-    }
-    assert exempt == snapshot_datasets
-
-
 @pytest.mark.parametrize("rows", [1_100, 400, 1])
-def test_a_forward_only_calendar_accepts_small_complete_schedules_not_a_history_floor(
+def test_a_forward_only_calendar_accepts_small_complete_schedules(
     monkeypatch: pytest.MonkeyPatch, rows: int
 ) -> None:
-    """免除は宣言だけでなく、release policy の検証が通ることを確認する。
-
-    先だけを持つ calendar の最古の行は今日より後ろにある。2026-08-17 の日次バッチは
-    `coverage starts 2026-07-03, later than the profile boundary 2026-06-19` で止まり、
-    その日の lake release が 3 回とも publish されなかった。境界を持つ dataset では同じ
-    manifest が今も拒まれることを併せて固定し、通ったのが検査の不在ではないことを示す。
-    """
-
-    calendar = next(
-        item
-        for item in snapshot_policy.PRODUCTION_RELEASE_POLICY.datasets
-        if item.dataset == "jpx.earnings_calendar"
-    )
-    # Keep the production history behavior while narrowing only the fixture's datasets.
-    narrow_release_policy(monkeypatch, datasets=("jpx.earnings_calendar",), carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=("jpx.earnings_calendar",))
     payload = _dataset_payload(
         dataset="jpx.earnings_calendar",
         coverage_start="2026-07-03",
@@ -1117,33 +1023,12 @@ def test_a_forward_only_calendar_accepts_small_complete_schedules_not_a_history_
         release, manifests, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
     )
 
-    # Not the shared narrowing: this half turns the dataset under test into one that
-    # accumulates, which is the state the floor applies to.
-    monkeypatch.setattr(
-        snapshot_policy,
-        "PRODUCTION_RELEASE_POLICY",
-        snapshot_policy.PRODUCTION_RELEASE_POLICY.model_copy(
-            update={"datasets": (calendar.model_copy(update={"carries_history": True}),)}
-        ),
-    )
-    with pytest.raises(ValueError, match="the serving release already covers"):
-        validate_release_policy(
-            release,
-            manifests,
-            published_coverage_start={"jpx.earnings_calendar": date(2026, 6, 19)},
-            catalog=LAKE_DATASETS,
-            policy=release_policy_for_profile("production"),
-        )
 
-
-@pytest.mark.parametrize("carries_history", [True, False])
 @pytest.mark.parametrize(
     "dataset", ["tradingview.forecast_snapshots", "edinet.tender_offer_exit_values"]
 )
-def test_optional_published_history_cannot_disappear(monkeypatch, carries_history, dataset):
-    narrow_release_policy(
-        monkeypatch, datasets=("jquants.daily_bars", dataset), carries_history=carries_history
-    )
+def test_optional_dataset_accepts_presence_and_absence(monkeypatch, dataset):
+    narrow_release_policy(monkeypatch, datasets=("jquants.daily_bars", dataset))
     policy = snapshot_policy.PRODUCTION_RELEASE_POLICY
     assert not next(item for item in policy.datasets if item.dataset == dataset).required
     bars = _load_dataset(_dataset_payload())
@@ -1159,26 +1044,6 @@ def test_optional_published_history_cannot_disappear(monkeypatch, carries_histor
         catalog=LAKE_DATASETS,
         policy=release_policy_for_profile("production"),
     )
-    previous = {dataset: date(2026, 8, 1)}
-    if carries_history:
-        with pytest.raises(
-            ValueError, match="historical dataset served previously cannot disappear"
-        ):
-            validate_release_policy(
-                without_tv,
-                {bars.dataset: bars},
-                published_coverage_start=previous,
-                catalog=LAKE_DATASETS,
-                policy=release_policy_for_profile("production"),
-            )
-    else:
-        validate_release_policy(
-            without_tv,
-            {bars.dataset: bars},
-            published_coverage_start=previous,
-            catalog=LAKE_DATASETS,
-            policy=release_policy_for_profile("production"),
-        )
     payload["datasets"][dataset] = {
         "build_id": tv.build_id,
         "layer": tv.layer,
@@ -1192,7 +1057,6 @@ def test_optional_published_history_cannot_disappear(monkeypatch, carries_histor
     validate_release_policy(
         with_tv,
         {bars.dataset: bars, dataset: tv},
-        published_coverage_start=previous,
         catalog=LAKE_DATASETS,
         policy=release_policy_for_profile("production"),
     )
@@ -1311,4 +1175,3 @@ def test_recomputed_exit_proxies_do_not_require_historical_conclusions() -> None
         if item.dataset == "edinet.tender_offer_exit_values"
     )
     assert not policy.required
-    assert not policy.carries_history

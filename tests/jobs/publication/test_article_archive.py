@@ -58,7 +58,7 @@ def test_daily_retires_article_payloads_but_fixed_evidence_stays_readable(
     tmp_path, monkeypatch, capsys
 ):
     catalog = {name: LAKE_DATASETS[name] for name in sorted(ARCHIVE | {ACTIVE})}
-    narrow_release_policy(monkeypatch, datasets=catalog, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=catalog)
     monkeypatch.setattr(publication, "LAKE_DATASETS", catalog)
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
 

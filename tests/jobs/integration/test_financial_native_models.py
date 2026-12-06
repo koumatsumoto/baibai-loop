@@ -202,7 +202,7 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
         "jquants.fin_summaries",
         "jquants.market_calendar",
     )
-    narrow_release_policy(monkeypatch, datasets=names, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=names)
     monkeypatch.setattr(publication, "LAKE_DATASETS", {key: LAKE_DATASETS[key] for key in names})
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
     monkeypatch.setattr(job, "_load_handle", lambda _: object())
@@ -280,7 +280,7 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
         for item in release_policy_for_profile("production").datasets
         if item.dataset == "jquants.fin_summaries"
     )
-    assert financial_policy.carries_history is True
+    assert not financial_policy.required
     seed_prices(store, market, tmp_path / "native-price", as_of=DAY)
     from tests.helpers.master_calendar_native import seed_calendar
 

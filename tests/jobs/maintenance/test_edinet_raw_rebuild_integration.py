@@ -31,7 +31,7 @@ from baibai_jobs.publication.policy import release_policy_for_profile
 
 def test_raw_only_fixed_release_rebuilds_edinet_lists_metrics_and_facts(tmp_path, monkeypatch):
     names = ("edinet.list_responses", "edinet.source_archives")
-    narrow_release_policy(monkeypatch, datasets=names, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=names)
     day = date(2026, 7, 22)
     doc_id = "S100YR5P"
     document = _edinet_document(ticker="18730", doc_id=doc_id)

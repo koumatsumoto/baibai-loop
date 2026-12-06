@@ -737,7 +737,7 @@ def test_gc_keeps_source_and_processed_objects_in_current_market_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     names = ("jquants.source_pages", "jquants.fin_summaries", "jquants.daily_bars")
-    narrow_release_policy(monkeypatch, datasets=names, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=names)
     sqlite_path = market_store(tmp_path / "market.sqlite")
     with closing(sqlite3.connect(sqlite_path)) as connection, connection:
         connection.execute(

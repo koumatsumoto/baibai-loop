@@ -163,8 +163,6 @@ def read_saved_proposal_view(
     context = saved_proposal_report_context(connection, proposal, pairs)
     view.saved_market_context = project_saved_market_context(context.market)
     for item in view.items:
-        if item.ticker in context.issuer_names:
-            item.company_name, item.sector = context.issuer_names[item.ticker]
         assessment = item.assessment
         if assessment is not None and assessment.assessment_id in context.charts:
             item.assessment = assessment.model_copy(

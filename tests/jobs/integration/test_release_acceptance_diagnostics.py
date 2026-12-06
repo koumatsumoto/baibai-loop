@@ -22,10 +22,8 @@ from baibai_jobs.integration import models
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 
 
-def fail_acceptance(*, reason):
-    manifest = _load_dataset(_dataset_payload())
-    if reason == "incomplete_coverage":
-        manifest = manifest.model_copy(update={"coverage_status": "partial"})
+def fail_acceptance():
+    manifest = _load_dataset(_dataset_payload()).model_copy(update={"coverage_status": "partial"})
     release = ReleaseManifest(
         manifest_version=2,
         release_id="synthetic-release",
@@ -47,9 +45,7 @@ def fail_acceptance(*, reason):
     policy = ReleasePolicy(
         policy_version=1,
         profile="production",
-        datasets=(
-            ReleaseDatasetPolicy(dataset=manifest.dataset, required=True, carries_history=True),
-        ),
+        datasets=(ReleaseDatasetPolicy(dataset=manifest.dataset, required=True),),
         max_manifest_bytes=16 * 1024 * 1024,
         max_objects=10_000,
     )
@@ -58,9 +54,6 @@ def fail_acceptance(*, reason):
         {manifest.dataset: manifest},
         catalog=LAKE_DATASETS,
         policy=policy,
-        published_coverage_start={manifest.dataset: date(2026, 7, 1)}
-        if reason == "history_floor_moved"
-        else None,
     )
     pytest.fail("the original acceptance condition must still reject")
 
@@ -111,19 +104,16 @@ def run_failure(tmp_path, monkeypatch, error):
     return json.loads(notice.read_bytes())
 
 
-@pytest.mark.parametrize("reason", ["incomplete_coverage", "history_floor_moved"])
-def test_normal_failure_notice_names_only_the_acceptance_reason(
-    reason, tmp_path, monkeypatch, capsys
-):
-    notice = run_failure(tmp_path, monkeypatch, lambda: fail_acceptance(reason=reason))
-    expected = {"reason": reason, "dataset": "jquants.daily_bars"}
+def test_normal_failure_notice_names_only_the_acceptance_reason(tmp_path, monkeypatch, capsys):
+    notice = run_failure(tmp_path, monkeypatch, fail_acceptance)
+    expected = {"reason": "incomplete_coverage", "dataset": "jquants.daily_bars"}
     assert notice["release_acceptance"] == expected
     assert notice["models_ready"] is False
     output = capsys.readouterr()
     assert output.out == ""
-    assert '"reason": "' + reason + '"' in output.err
+    assert '"reason": "incomplete_coverage"' in output.err
     assert '"dataset": "jquants.daily_bars"' in output.err
-    assert "2026-07-01" not in output.err
+    assert "but its profile requires" not in output.err
 
 
 def test_unclassified_exception_keeps_its_body_private(tmp_path, monkeypatch, capsys):
@@ -143,11 +133,11 @@ def test_typed_failure_does_not_disclose_text_or_unregistered_dataset(
 
     secret = "private-token-path-request-document-and-receipt"
     error = ReleasePolicyError(
-        secret, reason=ReleasePolicyReason.HISTORY_FLOOR_MOVED, dataset=dataset
+        secret, reason=ReleasePolicyReason.INCOMPLETE_COVERAGE, dataset=dataset
     )
     notice = run_failure(tmp_path, monkeypatch, error)
     output = capsys.readouterr()
-    expected = {"reason": "history_floor_moved"}
+    expected = {"reason": "incomplete_coverage"}
     if dataset == "jquants.daily_bars":
         expected["dataset"] = dataset
     assert notice["release_acceptance"] == expected

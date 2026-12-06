@@ -24,22 +24,14 @@ def narrow_release_policy(
     monkeypatch: pytest.MonkeyPatch,
     *,
     datasets: Iterable[str] = FIXTURE_DATASETS,
-    carries_history: bool | None = False,
 ) -> None:
-    """Limit the fixture's datasets; None keeps their normal history behavior."""
+    """Limit the fixture's datasets without changing their production requirements."""
     wanted = set(datasets)
     policy = _FULL_RELEASE_POLICY
-    overrides = {} if carries_history is None else {"carries_history": carries_history}
     monkeypatch.setattr(
         snapshot_policy,
         "PRODUCTION_RELEASE_POLICY",
         policy.model_copy(
-            update={
-                "datasets": tuple(
-                    item.model_copy(update=overrides)
-                    for item in policy.datasets
-                    if item.dataset in wanted
-                )
-            }
+            update={"datasets": tuple(item for item in policy.datasets if item.dataset in wanted)}
         ),
     )

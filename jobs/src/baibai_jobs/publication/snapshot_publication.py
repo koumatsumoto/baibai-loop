@@ -5,8 +5,8 @@ filled the store from. SQLite records that origin with the rows; a separate
 sidecar cannot establish their origin after copying or restoration.
 
 Native source projections use fixed L1 identities; other datasets use the store snapshot.
-The serving release supplies the required store origin and history floor; its partitions
-are not carried forward.
+The serving release fixes the working store origin and can supply unchanged
+partitions for reuse. It does not determine the new release's coverage.
 """
 
 from __future__ import annotations
@@ -22,8 +22,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import cast
-
-import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
     CalendarL1,
@@ -59,8 +57,6 @@ from baibai_engine.storage.snapshots.reader import FixedRelease as LakeFixedRele
 from baibai_engine.storage.snapshots.reader import (
     LakeReadError,
     resolve_release,
-    selected_partitions,
-    verify_object,
 )
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
 from baibai_engine.storage.snapshots.release import create_release as create_lake_release
@@ -191,28 +187,9 @@ def prepare_market_lake(
     phase_started = _phase_progress("base_resolve")
     serving = _serving_pointer(store) if base is None else base
     previous = serving.pointer
-    published_coverage_start: dict[str, date] = {}
-    serving_release = None
-    if previous is not None:
-        serving_release = _resolve_serving_release(store, mirror_root, previous)
-        published_coverage_start = {
-            name: manifest.coverage_start
-            for name, manifest in serving_release.dataset_manifests.items()
-            if name not in ARCHIVED_ARTICLE_DATASETS
-            and name
-            not in {
-                "jquants.fin_summaries",
-                "jquants.daily_bars",
-                "jquants.market_calendar",
-            }
-            and name != "edinet.list_responses"
-            and not (native_alerts and name == "jquants.margin_alerts")
-            and not (native_shorts and name == "jquants.short_sale_reports")
-            and not (
-                native_interest
-                and name in {"jquants.weekly_margin", "jquants.all_issues_daily_margin"}
-            )
-        }
+    serving_release = (
+        _resolve_serving_release(store, mirror_root, previous) if previous is not None else None
+    )
     _phase_progress("base_resolve", phase_started)
     fixed_edinet = read_edinet_input(store, edinet_input) if edinet_input is not None else None
     phase_started = _phase_progress("native_calendar")
@@ -259,7 +236,6 @@ def prepare_market_lake(
             fixed_edinet.archives, sqlite_path, keep_small_slack=keep_small_slack
         )
         kept_small_slack = bool(archive_report["kept_small_slack"])
-        published_coverage_start.pop("edinet.source_archives", None)
         _phase_progress("retain_edinet_archives", phase_started)
     alerts_identity = None
     if native_alerts:
@@ -427,38 +403,9 @@ def prepare_market_lake(
                 )
             export = replace(export, datasets=datasets)
         phase_started = _phase_progress("release_prepare")
-        # source_pages mixes native-migrated originals with sources still served here.
-        # Compare like-for-like history, without exempting the remaining originals.
-        migrated_sources = frozenset(
-            source
-            for source, enabled in (
-                ("daily_bars", True),
-                ("market_calendar", True),
-                ("margin_alerts", native_alerts),
-                ("short_sale_reports", native_shorts),
-                ("margin_interest", native_interest),
-            )
-            if enabled
-        )
-        source_pages = export.datasets.get("jquants.source_pages")
-        served_start = published_coverage_start.get("jquants.source_pages")
-        if (
-            migrated_sources
-            and serving_release is not None
-            and served_start is not None
-            and (source_pages is None or source_pages.manifest.coverage_start > served_start)
-        ):
-            remaining_start = _remaining_source_pages_start(
-                serving_release, store, mirror_root, migrated_sources
-            )
-            if remaining_start is None:
-                published_coverage_start.pop("jquants.source_pages")
-            else:
-                published_coverage_start["jquants.source_pages"] = remaining_start
         export_finished = time.perf_counter()
         with _export_manifest_snapshot(export.datasets, mirror_root) as manifest_paths:
             release_path, release = create_lake_release(
-                published_coverage_start=published_coverage_start,
                 dataset_manifest_paths=manifest_paths,
                 mirror_root=mirror_root,
                 release_id=release_id,
@@ -612,40 +559,6 @@ def _pointer_origin(pointer: LakeReleasePointer | None) -> LakeStoreOrigin | Non
         release_id=pointer.release_id,
         release_manifest_sha256=pointer.manifest_sha256,
     )
-
-
-def _remaining_source_pages_start(
-    serving: LakeFixedRelease,
-    store: ObjectStore,
-    mirror_root: Path,
-    migrated_sources: frozenset[str],
-) -> date | None:
-    """Keep the fixed old release's floor only for originals still owned by the lake."""
-    dataset = LAKE_DATASETS["jquants.source_pages"]
-    for partition in selected_partitions(serving, dataset.name):
-        earliest = None
-        for item in partition.objects:
-            # Hydrate evicts large raw objects. Do not accumulate their second copies
-            # beside this publication's seal and exports just to inspect two columns.
-            with tempfile.TemporaryDirectory(
-                dir=mirror_root, prefix=".source-history-"
-            ) as directory:
-                root = (
-                    mirror_root
-                    if lake_mirror_path(mirror_root, item.key).is_file()
-                    else Path(directory)
-                )
-                path = _fetch(store, root, item.key, expected_sha256=item.sha256)
-                verify_object(path, dataset, item)
-                with pq.ParquetFile(path, pre_buffer=False) as parquet:
-                    for batch in parquet.iter_batches(columns=["source", "received_on"]):
-                        for row in batch.to_pylist():
-                            if row["source"] not in migrated_sources:
-                                received = date.fromisoformat(row["received_on"])
-                                earliest = received if earliest is None else min(earliest, received)
-        if earliest is not None:
-            return earliest
-    return None
 
 
 @contextmanager

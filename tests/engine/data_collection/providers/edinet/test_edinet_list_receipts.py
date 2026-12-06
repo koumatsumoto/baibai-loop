@@ -249,7 +249,7 @@ def test_bad_unicode_receipt_preserves_previous_projection_and_marks_failure(tmp
 
 def test_receipts_export_through_fixed_release_and_fresh_hydrate(tmp_path, monkeypatch):
     dataset = "edinet.list_responses"
-    narrow_release_policy(monkeypatch, datasets=(dataset,), carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=(dataset,))
     source_path = tmp_path / "market.sqlite"
     first_at = datetime(2026, 10, 15, 3, 4, 5, 123456, tzinfo=UTC)
     bodies = (b'{"results":[{"docID":"S100ONE"}]}', b"{invalid JSON")

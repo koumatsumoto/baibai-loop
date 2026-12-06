@@ -83,7 +83,7 @@ def _publish(path: Path, mirror: Path, datasets: tuple[str, ...], release_id: st
 def test_optional_release_roundtrip_preserves_received_history_and_other_dataset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    narrow_release_policy(monkeypatch, datasets=DATASETS, carries_history=True)
+    narrow_release_policy(monkeypatch, datasets=DATASETS)
     path = tmp_path / "market.sqlite"
     with closing(open_connection(path)) as connection, connection:
         # A previously published SQLite-era dataset, including its original coverage window.
@@ -193,5 +193,4 @@ def test_external_assessment_release_policy_is_optional_history_with_unproven_co
     for name in (VALUATION, RATING):
         policy = next(item for item in PRODUCTION_RELEASE_POLICY.datasets if item.dataset == name)
         assert policy.required is False
-        assert policy.carries_history is True
         assert policy.require_complete_coverage is False

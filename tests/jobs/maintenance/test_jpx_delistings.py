@@ -393,7 +393,7 @@ def test_refresh_cli_routes_to_jpx_refresh_and_closes(tmp_path: Path) -> None:
 def test_fixed_release_roundtrip_and_rebuild_from_retained_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    narrow_release_policy(monkeypatch, datasets=DATASETS, carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=DATASETS)
     source_path = market_store(tmp_path / "source.sqlite")
     JPXRefresh(
         sqlite_path=source_path, session=_session(_index(), _archive())

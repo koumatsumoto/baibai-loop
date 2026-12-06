@@ -296,7 +296,6 @@ def publish(path, mirror, name, at):
             ReleaseDatasetPolicy(
                 dataset=dataset.name,
                 required=True,
-                carries_history=True,
                 require_complete_coverage=False,
             )
             for dataset in datasets

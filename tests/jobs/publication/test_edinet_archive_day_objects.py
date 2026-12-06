@@ -91,7 +91,7 @@ def build(database, mirror, identity, dataset):
 
 @pytest.fixture(autouse=True)
 def policy(monkeypatch):
-    narrow_release_policy(monkeypatch, datasets=(DATASET.name,), carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=(DATASET.name,))
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
 
 

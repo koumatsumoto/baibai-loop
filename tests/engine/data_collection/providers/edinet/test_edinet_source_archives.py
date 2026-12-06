@@ -189,7 +189,7 @@ def test_retention_does_not_commit_a_callers_pending_transaction(tmp_path):
 
 def test_binary_source_archives_survive_lake_export_and_hydration(tmp_path, monkeypatch):
     name = "edinet.source_archives"
-    narrow_release_policy(monkeypatch, datasets=(name,), carries_history=None)
+    narrow_release_policy(monkeypatch, datasets=(name,))
     db = tmp_path / "source.sqlite"
     originals = {1: _zip(b"<xbrl>\x00\xff</xbrl>"), 5: _zip("円\t－\t".encode("utf-16-le"))}
     for source_type, content in originals.items():
