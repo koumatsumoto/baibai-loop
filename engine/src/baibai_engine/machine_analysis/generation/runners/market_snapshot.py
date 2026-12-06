@@ -138,8 +138,8 @@ def build_market_snapshot(
     ``points`` walks weekly evaluation dates from oldest to ``asof_date`` so a
     reader sees how trend and breadth evolved; ``sectors``
     aggregates per-sector returns and breadth at ``asof_date`` only. Market breadth
-    uses common-stock membership at the benchmark's actual price date. Without
-    matching current membership, prices are still known but membership is not.
+    uses current common-stock membership only for the latest view. Each member
+    must still have a price on the benchmark's actual price date.
     A raw store read can resolve its latest cached price day and use a current
     master reader on the same snapshot as the prices and calendar.
     """
@@ -159,7 +159,6 @@ def build_market_snapshot(
                 raise NoCachedDailyBars
             raw = (asof_date, {}, None)
         asof_date, series_by_ticker, master = raw
-        point_dates = _point_dates(asof_date, history_weeks)
     else:
         if (
             use_latest_cached_day
@@ -170,8 +169,9 @@ def build_market_snapshot(
             or prepared.benchmark_ticker != benchmark_ticker
         ):
             raise ValueError("prepared market context does not match the requested scope")
-        point_dates = _point_dates(asof_date, history_weeks)
-        start = point_dates[0] - timedelta(days=_POINT_LOOKBACK_CALENDAR_DAYS)
+        start = _point_dates(asof_date, history_weeks)[0] - timedelta(
+            days=_POINT_LOOKBACK_CALENDAR_DAYS
+        )
         series_by_ticker = {
             ticker: series.since(start)
             for ticker, series in prepared.series_by_ticker.items()
@@ -184,9 +184,6 @@ def build_market_snapshot(
         benchmark_ticker=benchmark_ticker,
         min_breadth_sample=min_breadth_sample,
         master=master,
-        masters_by_date=_breadth_masters(
-            point_dates=point_dates, benchmark=series_by_ticker.get(benchmark_ticker), master=master
-        ),
         series_by_ticker=series_by_ticker,
     )
 
@@ -196,17 +193,6 @@ def _point_dates(asof_date: date, history_weeks: int) -> list[date]:
 
 
 type _SnapshotInputs = tuple[date, dict[str, _Series], MasterSnapshot | None]
-
-
-def _breadth_masters(
-    *,
-    point_dates: Sequence[date],
-    benchmark: _Series | None,
-    master: MasterSnapshot | None,
-) -> dict[date, MasterSnapshot | None]:
-    if benchmark is None or master is None:
-        return {}
-    return {point: master for point in point_dates if benchmark.last_date_on(point) == master.as_of}
 
 
 def _read_snapshot_inputs(

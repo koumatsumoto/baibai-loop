@@ -116,9 +116,9 @@ def test_explicit_sec_stop_fails_us_job_without_erasing_finished_stages(run):
 
 
 def _saved_finance(target, cutoff, *, symbol="BRK.B", venue="NYSE", available_at=None):
-    # SEC identity was observed before the frozen close, CompanyFacts after it.
+    # SEC identity and CompanyFacts are independently received by evaluation.
     available_at = available_at or cutoff
-    identity = target.price_close_at - timedelta(minutes=2)
+    identity = max(target.price_close_at - timedelta(minutes=2), target.listing.received_at)
     cik = sec_fixture._CIK
     filing = sec_fixture._filing(received=available_at)
     raw_facts = loads(filing.capture.body)
@@ -136,7 +136,6 @@ def _saved_finance(target, cutoff, *, symbol="BRK.B", venue="NYSE", available_at
     sec = bind_us_sec_inputs(
         target.listing,
         price_session=target.price_session,
-        previous_session=target.previous_session,
         price_close_at=target.price_close_at,
         cutoff=cutoff,
         directory=sec_fixture._directory([[int(cik), "Fixture Inc.", symbol, venue]], at=identity),

@@ -6,7 +6,6 @@ from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
-from uuid import UUID
 
 import pytest
 from botocore.awsrequest import AWSResponse
@@ -16,7 +15,7 @@ from tests.jobs.integration.test_alpaca_research_scope import _CLOSE
 from tests.jobs.integration.test_listing_master_current import _JP, _refresh, _Store
 from tests.jobs.integration.test_us_split_starter import _acquire, _raw
 from tests.jobs.integration.test_us_technical_handoff import _preclose_test_roster
-from tests.jobs.integration.test_us_technical_input import _CUTOFF, _DAYS, _FRI, _calendars
+from tests.jobs.integration.test_us_technical_input import _DAYS, _FRI
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
@@ -26,9 +25,7 @@ from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationS
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
-    read_us_split_retry_listing,
     save_current_us_split,
-    save_us_split_retry_listing,
     split_acquisition_status,
 )
 from baibai_jobs.integration.us_split_starter import admit_us_split_starter
@@ -42,57 +39,12 @@ from baibai_jobs.integration.us_split_wire import (
 pytest_plugins = ("tests.jobs.integration.test_us_split_starter",)
 
 
-@pytest.mark.parametrize("offset_days", [2, 3, 0])
-def test_retries_restore_roster_without_relabelling_raw_day(offset_days):
-    prior = _DAYS[-2]
-    observed_at = _CLOSE - timedelta(days=offset_days, minutes=1)
-    pinned = _preclose_test_roster(observed_at)
-    listing = decode_current_listing_master(pinned)["US"]
-    raw = _raw(pinned, previous_session=prior)
-    session = _calendars(start=prior, end=_FRI)[0].session(_FRI)
-    assert session is not None
-    store = _Store()
-    assert (
-        save_us_split_retry_listing(
-            store,
-            listing=listing,
-            session=session,
-            raw=raw,
-            cutoff=_CUTOFF,
-            before_write=lambda: True,
-            previous_session=prior,
-        )
-        == "preserved"
-    )
-    args = dict(session=session, raw=raw, cutoff=_CUTOFF)
-    assert read_us_split_retry_listing(store, **args, previous_session=prior) == (
-        pinned,
-        listing,
-    )
-    legacy = read_us_split_retry_listing(store, **args)
-    assert legacy == ((pinned, listing) if offset_days == 0 else None)
-    rejected = raw.model_copy(update={"day": raw.day.model_copy(update={"scope_sha256": "0" * 64})})
-    if listing.slice.session == prior:
-        with pytest.raises(ValueError, match="scope"):
-            read_us_split_retry_listing(
-                store, session=session, raw=rejected, cutoff=_CUTOFF, previous_session=prior
-            )
-    else:
-        # A fallback cannot attest this RAW, but it must not hide a different valid pin.
-        assert (
-            read_us_split_retry_listing(
-                store, session=session, raw=rejected, cutoff=_CUTOFF, previous_session=prior
-            )
-            is None
-        )
-
-
 def test_complete_saved_window_and_native_raw_skip_split_even_with_new_listing():
     prior = _DAYS[-2]
     observed_at = _CLOSE - timedelta(days=(_FRI - prior).days)
     pin = _preclose_test_roster(observed_at)
     raw = _raw(pin, previous_session=prior)
-    source, *_ = _acquire(pin, raw, previous_session=prior)
+    source, *_ = _acquire(pin, raw)
     assert source is not None
     store = _Store()
     assert save_current_us_split(store, source, raw_day=raw) == "updated"
@@ -185,11 +137,9 @@ def test_retries_do_not_regress_or_grow_history(capture):
     assert read_current_us_technical(store, cutoff=source.cutoff_at) is None
 
 
-def test_real_native_membership_required_before_put(capture):
+def test_source_cannot_be_saved_with_a_different_raw_receipt(capture):
     _, raw, source, _, _ = capture
     store = _Store()
-    broken = raw.model_copy(update={"day": raw.day.model_copy(update={"bars": raw.day.bars[1:]})})
-    assert save_current_us_split(store, source, raw_day=broken) == "not_ready"
     assert (
         save_current_us_split(store, source, raw_day=raw.model_copy(update={"sha256": "0" * 64}))
         == "not_ready"
@@ -201,8 +151,6 @@ def test_real_native_membership_required_before_put(capture):
 @pytest.mark.parametrize(
     "change",
     [
-        "raw_scope_sha256",
-        "raw_expected",
         "raw_closed_at",
         "cross_url",
         "trailing_frame",
@@ -220,10 +168,6 @@ def test_malformed_or_mismatched_evidence_is_unavailable_not_fallback(capture, c
         store.store_object(SPLIT_CURRENT_KEY, body + zstd.compress(b"{}"))
     else:
         updated = doc.model_dump()
-        if change == "raw_scope_sha256":
-            updated[change] = "a" * 64
-        if change == "raw_expected":
-            updated[change] += 1
         if change == "raw_closed_at":
             updated[change] += timedelta(seconds=1)
         if change == "cross_url":
@@ -247,36 +191,16 @@ def test_malformed_or_mismatched_evidence_is_unavailable_not_fallback(capture, c
     assert not store.head_keys
 
 
-@pytest.mark.parametrize(
-    "unpriced",
-    [None, (UUID(int=42),), (UUID(int=1), UUID(int=1)), (UUID(int=1), UUID(int=2), UUID(int=3))],
-    ids=["unproved-old-wire", "unknown-asset", "duplicate-asset", "all-unpriced"],
-)
-def test_reader_cannot_certify_missing_or_invalid_raw_proof(capture, unpriced):
-    pin, raw, source, _, _ = capture
+@pytest.mark.parametrize("prices", [(), ("AAPL", "AAPL"), ("bad ticker",)])
+def test_reader_rejects_invalid_raw_prices(capture, prices):
+    _, raw, source, _, _ = capture
     wire = decode_wire(encode_source(source, raw=raw)).model_copy(
-        update={"raw_unpriced_asset_ids": unpriced}
+        update={"raw_priced_symbols": prices}
     )
-    if unpriced is None:
-        body = wire.model_dump_json(exclude={"raw_unpriced_asset_ids"}).encode()
-    else:
-        body = wire.model_dump_json().encode()
     store = _Store()
-    store.store_object(SPLIT_CURRENT_KEY, zstd.compress(body))
+    store.store_object(SPLIT_CURRENT_KEY, zstd.compress(wire.model_dump_json().encode()))
     assert read_current_us_technical(store, cutoff=source.cutoff_at) is None
     assert store.get_keys == [SPLIT_CURRENT_KEY]
-    if unpriced is None:
-        # Read the original order/ETag for replacement. Do not mistake the old
-        # object for corruption and prevent the next eligible session's write.
-        assert (
-            split_acquisition_status(
-                store,
-                session=source.session + timedelta(days=1),
-                raw_sha256=raw.sha256,
-                listing_bytes=pin,
-            ).status
-            == "acquire"
-        )
 
 
 def test_stop_is_not_reclassified_as_missing(capture):

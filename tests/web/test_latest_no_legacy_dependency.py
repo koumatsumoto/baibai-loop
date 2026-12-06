@@ -3,15 +3,16 @@ import sqlite3
 from contextlib import closing
 from datetime import timedelta
 
+from tests.helpers.proposal import PUBLISHED
+from tests.helpers.proposal_records import records_case as records_case
+from tests.helpers.proposal_records import ref
+
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     TradeProposal,
     load_proposal_draft,
     proposal_draft_sha256,
 )
 from baibai_web.sources.proposal import read_proposal_views
-from tests.helpers.proposal import PUBLISHED
-from tests.helpers.proposal_records import records_case as records_case
-from tests.helpers.proposal_records import ref
 
 C = "investment-proposal-00000000-0000-4000-8000-000000000005"
 

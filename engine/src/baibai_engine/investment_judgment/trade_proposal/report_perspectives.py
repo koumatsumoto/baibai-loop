@@ -8,13 +8,14 @@ from datetime import date, datetime, time
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from pydantic import ValidationError
+
 from baibai_engine.investment_judgment.cash_flow_use import CashFlowLimit, cash_flow_limit
 from baibai_engine.machine_analysis.models.company_financials import REPORTED_PROFIT_BASIS
 from baibai_engine.machine_analysis.models.company_financials.earnings import read_earnings_price
 from baibai_engine.machine_analysis.models.external_assessment.models import ExternalAssessment
 from baibai_engine.primitives.stocks import sector_33_peer_key
 from baibai_engine.primitives.time import JST
-from pydantic import ValidationError
 
 Row = dict[str, Any]
 Direction = Literal["supportive", "mixed", "adverse", "neutral", "context_only", "insufficient"]

@@ -35,18 +35,17 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import A
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
+    active_us_listing_ids,
     decode_current_listing_master,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_handoff import paced_sip_bar_reader
 from baibai_jobs.integration.us_daily_plan import (
+    USPriceTarget,
     USTechnicalScope,
     _verified_window,
-    plan_current_alpaca_research_prices,
-    plan_us_technical_scope,
     starter_history_first,
 )
-from baibai_jobs.integration.us_daily_prices import native_sip_scope, require_native_sip_scope
 from baibai_jobs.integration.us_sip_request_window import (
     SIP_DAILY_DELAY,
     SIPDailyRequestPending,
@@ -57,7 +56,11 @@ from baibai_jobs.integration.us_technical_handoff import (
     _read_calendar_windows,
     technical_request_id,
 )
-from baibai_jobs.integration.us_technical_input import USTechnicalInput, _admit_models
+from baibai_jobs.integration.us_technical_input import (
+    ReadUSSplitArchive,
+    USTechnicalInput,
+    _admit_models,
+)
 
 type CalendarWires = tuple[tuple[AlpacaCalendarReading, AlpacaHTTPReceipt], ...]
 
@@ -80,49 +83,47 @@ def _bound_scope(
     *,
     session: date,
     closed_at: datetime,
-    expected: int,
-    scope_sha256: str,
-    day: AlpacaSIPDay | None,
-    previous_session: date | None,
 ) -> USTechnicalScope | None:
-    if current is None or current.source != ALPACA_ASSETS_SOURCE:
+    if (
+        cutoff.utcoffset() is None
+        or current is None
+        or current.source != ALPACA_ASSETS_SOURCE
+        or current.received_at > cutoff
+    ):
         return None
-    scope = plan_us_technical_scope(
-        current,
-        readings,
-        cutoff=cutoff,
-        closed_session_pin=True,
-        previous_session=previous_session,
-        expected_price_session=session,
+    window = _verified_window(readings, cutoff=cutoff, expected_price_session=session)
+    if window is None:
+        return None
+    calendar, closes, confirmed_at, _ = window
+    if calendar.as_of != session or closes[-1] != closed_at:
+        return None
+    # The current inventory chooses what to request. It is not evidence of who
+    # could trade on the raw receipt's date, or when a ticker's history started.
+    targets = tuple(
+        USPriceTarget(key, instrument)
+        for key, instrument in sorted(
+            active_us_listing_ids(current).items(), key=lambda item: item[0][1]
+        )
     )
-    if scope is None or scope.calendar.as_of != session or scope.closed_at != closed_at:
+    if not targets:
         return None
-    # today_open is not used for the previous closed-session pin.
-    plan = plan_current_alpaca_research_prices(
-        current,
-        today_open=False,
-        price_session=session,
-        cutoff=cutoff,
-        adjustment="raw",
-        price_close_at=scope.closed_at,
-        closed_session_pin=True,
-        previous_session=previous_session,
+    return USTechnicalScope(
+        current.slice.session,
+        calendar,
+        targets,
+        {target.listing_key[1]: 0 for target in targets},
+        closed_at,
+        max(current.received_at, confirmed_at),
     )
-    if plan is None:
-        return None
-    if day is not None:
-        if day.unverified or not day.bars or any(bar.received_at > cutoff for bar in day.bars):
-            return None
-        try:
-            require_native_sip_scope(day, plan, closed_at=scope.closed_at)
-        except ValueError:
-            return None
-    else:
-        # Already verified by the native producer; L2 checks only that those
-        # facts describe the exact same list/close. This is not an L3 quote.
-        if expected != len(plan.targets) or native_sip_scope(plan)[1] != scope_sha256:
-            return None
-    return scope
+
+
+def _usable_raw(day: AlpacaSIPDay, *, cutoff: datetime) -> bool:
+    return (
+        cutoff.utcoffset() is not None
+        and day.closed_at <= cutoff
+        and bool(day.bars)
+        and all(row.received_at <= cutoff for row in (*day.bars, *day.zero_volume))
+    )
 
 
 def _requests(
@@ -201,23 +202,22 @@ def acquire_us_split_starter(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
-    previous_session: date | None = None,
     wait: Callable[[float], None] = wait_for_read_retry,
     monotonic_clock: Callable[[], float] = monotonic,
 ) -> USSplitStarterSource | None:
     """Use native Paper calendar and explicitly split SIP pages; no full-year price backfill."""
     current = decode_current_listing_master(listing_bytes).get("US")
-    if (
-        current is None
-        or current.source != ALPACA_ASSETS_SOURCE
-        or not raw_day.day.bars
-        or raw_day.day.unverified
-    ):
-        return None
     now = clock()
     if now.utcoffset() is None:
         raise ValueError("US split starter needs a timezone-aware clock")
     day = raw_day.day
+    if (
+        current is None
+        or current.source != ALPACA_ASSETS_SOURCE
+        or current.received_at > now
+        or not _usable_raw(day, cutoff=now)
+    ):
+        return None
     try:
         end_at = sip_daily_request_end(day.session, close_at=day.closed_at, checked_at=now)
     except SIPDailyRequestPending:
@@ -234,10 +234,6 @@ def acquire_us_split_starter(
         clock(),
         session=day.session,
         closed_at=day.closed_at,
-        expected=day.expected,
-        scope_sha256=day.scope_sha256,
-        day=day,
-        previous_session=previous_session,
     )
     if scope is None:
         return None
@@ -263,14 +259,7 @@ def acquire_us_split_starter(
         captures.append(captured)
     cutoff = clock()
     if (
-        plan_us_technical_scope(
-            current,
-            readings,
-            cutoff=cutoff,
-            closed_session_pin=True,
-            previous_session=previous_session,
-            expected_price_session=day.session,
-        )
+        _bound_scope(current, readings, cutoff, session=day.session, closed_at=day.closed_at)
         != scope
     ):
         return None
@@ -289,51 +278,38 @@ def acquire_us_split_starter(
 def admit_us_split_starter(
     source: USSplitStarterSource, *, raw_day: SavedAlpacaSIPDay
 ) -> USTechnicalInput | None:
-    """Producer: compare native read-back and full actual asset membership before publishing."""
+    """Producer: bind the exact received raw day's positive observations by symbol."""
     day = raw_day.day
-    if source.raw_sha256 != raw_day.sha256 or source.session != day.session:
+    if (
+        source.raw_sha256 != raw_day.sha256
+        or source.session != day.session
+        or not _usable_raw(day, cutoff=source.cutoff_at)
+    ):
         return None
-    return _admit_starter(
+    return replay_us_split_starter(
         source,
-        raw_scope_sha256=day.scope_sha256,
         raw_closed_at=day.closed_at,
         raw_expected=day.expected,
-        raw_unpriced_asset_ids=day.unpriced_asset_ids,
-        day=day,
+        raw_priced_symbols=tuple(row.symbol for row in day.bars),
     )
 
 
 def replay_us_split_starter(
     source: USSplitStarterSource,
     *,
-    raw_scope_sha256: str,
     raw_closed_at: datetime,
     raw_expected: int,
-    raw_unpriced_asset_ids: tuple[UUID, ...] | None,
+    raw_priced_symbols: tuple[str, ...],
+    read_archive: ReadUSSplitArchive | None = None,
 ) -> USTechnicalInput | None:
-    """L2: consume one complete, producer-verified body; no native-price or latest-master GET."""
-    if raw_unpriced_asset_ids is None:
-        # A previously written split wire can be read for its write precondition, not price proof.
+    """Use producer-checked raw marks without reconstructing an older master."""
+    raw_priced = frozenset(raw_priced_symbols)
+    if (
+        not raw_priced
+        or len(raw_priced) != len(raw_priced_symbols)
+        or len(raw_priced) > raw_expected
+    ):
         return None
-    return _admit_starter(
-        source,
-        raw_scope_sha256=raw_scope_sha256,
-        raw_closed_at=raw_closed_at,
-        raw_expected=raw_expected,
-        raw_unpriced_asset_ids=raw_unpriced_asset_ids,
-        day=None,
-    )
-
-
-def _admit_starter(
-    source: USSplitStarterSource,
-    *,
-    raw_scope_sha256: str,
-    raw_closed_at: datetime,
-    raw_expected: int,
-    raw_unpriced_asset_ids: tuple[UUID, ...],
-    day: AlpacaSIPDay | None,
-) -> USTechnicalInput | None:
     if not source.calendars or not _timed_receipts_match(source, closed_at=raw_closed_at):
         return None
     readings = []
@@ -356,34 +332,14 @@ def _admit_starter(
         readings.append(replay)
     pin = source.listing_bytes
     listing = decode_current_listing_master(pin).get("US")
-    # Recover the calendar's P independently of the fixed roster's actual receipt date.
-    window = _verified_window(
-        readings, cutoff=source.cutoff_at, expected_price_session=source.session
-    )
-    if window is None or (window[0].as_of, window[1][-1]) != (source.session, raw_closed_at):
-        return None
-    previous_session = (
-        None
-        if listing is not None and listing.slice.session == source.session
-        else window[0].trading_dates[-2]
-    )
     scope = _bound_scope(
         listing,
         tuple(readings),
         source.cutoff_at,
         session=source.session,
         closed_at=raw_closed_at,
-        expected=raw_expected,
-        scope_sha256=raw_scope_sha256,
-        day=day,
-        previous_session=previous_session,
     )
     if scope is None:
-        return None
-    raw_unpriced = {f"us:alpaca:{asset_id}" for asset_id in raw_unpriced_asset_ids}
-    if len(raw_unpriced) != len(raw_unpriced_asset_ids) or not raw_unpriced < {
-        target.instrument_id for target in scope.targets
-    }:
         return None
 
     listing_sha = sha256(pin).hexdigest()
@@ -405,25 +361,23 @@ def _admit_starter(
         captures=source.captures,
         cutoff=source.cutoff_at,
         closed_session_pin=True,
-        previous_session=previous_session,
         expected_price_session=source.session,
         starter=True,
+        starter_scope=scope,
+        read_archive=read_archive,
         # Adjusted returns cannot substitute for an unavailable same-session raw benchmark.
-        collect_industry=not any(
-            target.listing_key[1] in US_INDUSTRY_BENCHMARKS and target.instrument_id in raw_unpriced
-            for target in scope.targets
-        ),
+        collect_industry=raw_priced.issuperset(US_INDUSTRY_BENCHMARKS),
     )
     if result is None:
         return None
     assert isinstance(result, USTechnicalInput)
     # The two series have distinct purposes. Do not erase split observations or
-    # let them substitute for the same listing's unavailable raw close.
+    # let them substitute for the same symbol's unavailable raw close. L3 reads its own quote.
     return replace(
         result,
         rows=tuple(
             replace(row, technical=replace(row.technical, state="unavailable", price_ready=False))
-            if row.target.instrument_id in raw_unpriced
+            if row.target.listing_key[1] not in raw_priced
             else row
             for row in result.rows
         ),

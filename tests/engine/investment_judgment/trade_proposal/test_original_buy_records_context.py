@@ -6,17 +6,6 @@ from datetime import UTC, timedelta
 from types import SimpleNamespace
 
 import pytest
-from baibai_engine.investment_judgment.trade_proposal.contracts import proposal_draft_sha256
-from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
-    HumanProposalReportDraft,
-    ProposalCorrectionDraft,
-    ProposalReference,
-)
-from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.portfolio.ledger.events import ExecutionEvent, ReservationEvent
-from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.proposal import (
     PROPOSAL_ID,
@@ -30,7 +19,18 @@ from tests.helpers.proposal import (
 from tests.helpers.proposal_records import not_purchased_report
 
 from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
+from baibai_engine.investment_judgment.trade_proposal.contracts import proposal_draft_sha256
+from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
+    HumanProposalReportDraft,
+    ProposalCorrectionDraft,
+    ProposalReference,
+)
 from baibai_engine.investment_judgment.trade_proposal.records import ProposalRecordService
+from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
+from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
+from baibai_engine.investment_judgment.workflow.operation.service import OperationService
+from baibai_engine.portfolio.ledger.events import ExecutionEvent, ReservationEvent
+from baibai_engine.portfolio.ledger.store import LedgerStoreService
 
 START = PUBLISHED + timedelta(minutes=20)
 RECEIPT = PUBLISHED + timedelta(hours=1)

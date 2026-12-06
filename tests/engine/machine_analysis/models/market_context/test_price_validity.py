@@ -117,7 +117,6 @@ def test_invalid_benchmark_retains_its_target_date_without_a_false_trend(invalid
         benchmark_ticker="1321",
         min_breadth_sample=1,
         master=None,
-        masters_by_date={},
         series_by_ticker={"1321": _Series(list(DAYS), [price for _, price in series])},
     )["points"][0]
     assert point["observation_date"] == DAY.isoformat()

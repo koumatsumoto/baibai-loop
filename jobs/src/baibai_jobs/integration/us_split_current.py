@@ -6,6 +6,7 @@ import base64
 import logging
 import tempfile
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import partial
@@ -15,25 +16,17 @@ from typing import Literal
 
 from compression import zstd
 
-from baibai_engine.data_collection.providers.alpaca_calendar import USRegularSession
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
 from baibai_engine.machine_analysis.models.market_context.us_industry import (
     USIndustryMarketObservation,
 )
-from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
-    matches_alpaca_listing_receipt,
-)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    LISTING_MASTER_MAX_BYTES,
-    CurrentListingMarket,
     decode_current_listing_master,
-    encode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
 from baibai_engine.primitives.time import JST
-from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
@@ -46,9 +39,7 @@ from baibai_jobs.integration.listing_master_current import ListingMasterStore
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
     _verified_window,
-    plan_current_alpaca_research_prices,
 )
-from baibai_jobs.integration.us_daily_prices import require_native_sip_scope
 from baibai_jobs.integration.us_sec_daily import ReadUSSecFinancial, USSecDailyTarget
 from baibai_jobs.integration.us_sec_prepared import read_prepared_us_pair
 from baibai_jobs.integration.us_split_starter import (
@@ -64,14 +55,11 @@ from baibai_jobs.integration.us_split_wire import (
     encode_source,
     retained_split_industry,
     source_from_wire,
-    split_previous_session,
 )
-from baibai_jobs.integration.us_technical_input import ReadyUSSplit
+from baibai_jobs.integration.us_technical_input import ReadUSSplitArchive, ReadyUSSplit
 
-SPLIT_CURRENT_KEY = "l1/alpaca/sip-split-window/v1/current.json.zst"
-SPLIT_RETRY_LISTING_KEY = "l1/alpaca/sip-split-window/v1/retry-listing.json"
+SPLIT_CURRENT_KEY = "l1/alpaca/sip-split-window/v2/current.json.zst"
 _LOG = logging.getLogger(__name__)
-type RetryListingDisposition = Literal["preserved", "unchanged", "newer", "budget_exhausted"]
 type SaveDisposition = Literal[
     "updated",
     "unchanged",
@@ -97,113 +85,6 @@ def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] |
     return _checked(store, SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
 
 
-def _retry_listing(body: bytes) -> CurrentListingMarket:
-    markets = decode_current_listing_master(body)
-    if markets.keys() != {"US"}:
-        raise ValueError("US split retry pin must contain only its fixed US section")
-    return markets["US"]
-
-
-def _require_retry_scope(
-    listing: CurrentListingMarket,
-    session: USRegularSession,
-    raw: SavedAlpacaSIPDay | None,
-    *,
-    cutoff: datetime,
-    previous_session: date | None,
-) -> None:
-    plan = plan_current_alpaca_research_prices(
-        listing,
-        today_open=False,
-        price_session=session.trading_date,
-        price_close_at=session.close_at,
-        cutoff=cutoff,
-        adjustment="raw",
-        closed_session_pin=True,
-        previous_session=previous_session,
-    )
-    if plan is None:
-        raise ValueError("US price retry requires the original eligible Alpaca listing")
-    if raw is not None:
-        require_native_sip_scope(raw.day, plan, closed_at=session.close_at)
-
-
-def save_us_split_retry_listing(
-    store: ListingMasterStore,
-    *,
-    listing: CurrentListingMarket,
-    session: USRegularSession,
-    raw: SavedAlpacaSIPDay | None,
-    cutoff: datetime,
-    before_write: Callable[[], bool],
-    previous_session: date | None = None,
-) -> RetryListingDisposition:
-    """Retain the exact prior scope, or report why it did not get a write."""
-    _require_retry_scope(listing, session, raw, cutoff=cutoff, previous_session=previous_session)
-    body = encode_current_listing_master({"US": listing})
-    limit = LISTING_MASTER_MAX_BYTES
-    saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=limit)
-    prior_etag = None
-    if saved is not None:
-        prior_body, metadata = saved
-        prior = _retry_listing(prior_body)
-        if prior_body == body:
-            return "unchanged"
-        if prior.slice.session > listing.slice.session:
-            return "newer"
-        if prior.slice.session == listing.slice.session:
-            raise ValueError("US split retry already pins different listing bytes for this date")
-        prior_etag = metadata.etag
-    if not before_write():
-        return "budget_exhausted"
-    put_private(
-        store,
-        SPLIT_RETRY_LISTING_KEY,
-        body,
-        previous_etag=prior_etag,
-        max_bytes=limit,
-        single_attempt=True,
-    )
-    return "preserved"
-
-
-def read_us_split_retry_listing(
-    store: CheckedObjectMetadataReader,
-    *,
-    session: USRegularSession,
-    raw: SavedAlpacaSIPDay | None,
-    cutoff: datetime,
-    previous_session: date | None = None,
-) -> tuple[bytes, CurrentListingMarket] | None:
-    """Reuse the genuine roster pin and bind it to existing native RAW when present."""
-    saved = _checked(store, SPLIT_RETRY_LISTING_KEY, max_bytes=LISTING_MASTER_MAX_BYTES)
-    if saved is None:
-        return None
-    body, _ = saved
-    listing = _retry_listing(body)
-    if not matches_alpaca_listing_receipt(listing, session=listing.slice.session):
-        raise ValueError("US split retry pin must preserve its actual source receipt")
-    if listing.received_at >= session.close_at or (
-        previous_session is None and listing.slice.session != session.trading_date
-    ):
-        return None
-    try:
-        _require_retry_scope(
-            listing, session, raw, cutoff=cutoff, previous_session=previous_session
-        )
-    except ValueError:
-        # The rolling retry key is shared across price dates. A genuine fallback
-        # roster that cannot attest this saved day does not disqualify other pins.
-        if (
-            raw is not None
-            and previous_session is not None
-            and listing.slice.session != previous_session
-        ):
-            return None
-        raise
-    return body, listing
-
-
 def read_current_us_split_wire(
     store: CheckedObjectMetadataReader,
 ) -> tuple[SplitWire, str, bytes] | None:
@@ -223,15 +104,13 @@ class SplitAcquisitionCheck:
     """Short-lived single publisher's observed conditional-write precondition; never persisted."""
 
     status: CheckStatus
-    target: tuple[date, str, str]
+    target: tuple[date, str, str | None]
     prior_etag: str | None = None
     prior_sha256: str | None = None
     prior_order: tuple[date, datetime] | None = None
 
 
 def _covers_split_window(wire: SplitWire) -> bool:
-    if wire.raw_unpriced_asset_ids is None:
-        return False  # Not sufficient price proof for the current reader.
     window = _verified_window(
         (_calendar(row)[0] for row in wire.calendars),
         cutoff=wire.cutoff,
@@ -253,11 +132,12 @@ def split_acquisition_status(
     *,
     session: date,
     raw_sha256: str,
-    listing_bytes: bytes,
+    listing_bytes: bytes | None,
 ) -> SplitAcquisitionCheck:
-    """One conditional-write snapshot also avoids fetching 21 days again on duplicate sessions."""
-    # The active pin identifies this write attempt, not the valid retained price coverage.
-    target = (session, raw_sha256, sha256(listing_bytes).hexdigest())
+    """Check retained coverage before choosing any new source request or conditional write."""
+    # Only a new write attempt requires the target roster; existing coverage does not.
+    listing_sha = sha256(listing_bytes).hexdigest() if listing_bytes is not None else None
+    target = (session, raw_sha256, listing_sha)
     try:
         current = _current(store)
         if current is None:
@@ -356,47 +236,53 @@ def read_current_us_technical(
     previous_financial_reference: str | None = None,
     read_financial: ReadUSSecFinancial | None = None,
     use_prepared_financial: bool = False,
+    open_archive: Callable[[], AbstractContextManager[ReadUSSplitArchive | None]] = nullcontext,
 ) -> ReadyUSSplit | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US source read needs an explicit aware cutoff")
     if use_prepared_financial and read_financial is not None:
         raise ValueError("choose one SEC reader")
+
+    def replay(
+        wire: SplitWire, digest: str, financial: USFinancialPublicationInput | None
+    ) -> ReadyUSSplit | None:
+        with open_archive() as history:
+            return _replay_split(wire, digest, financial, read_archive=history)
+
     try:
-        if use_prepared_financial:
-            prepared = read_prepared_us_pair(
-                store,
-                cutoff=cutoff,
-                previous_sha256=previous_sha256,
-                previous_financial_reference=previous_financial_reference,
-            )
-            if prepared is not None and (ready := _replay_split(*prepared)) is not None:
-                return ready
-            if previous_financial_reference is not None:
-                return None  # Only carry an already admitted financial pair, never mix days.
+        prepared = read_prepared_us_pair(store, cutoff=cutoff) if use_prepared_financial else None
+
+        def replay_prepared() -> ReadyUSSplit | None:
+            if prepared is None or (
+                prepared[1] == previous_sha256
+                and prepared[2].reference == previous_financial_reference
+            ):
+                return None  # Already admitted; no need to build the same 13k models again.
+            return replay(*prepared)
+
         found = _current(store)
         if found is None:
-            return None
+            return replay_prepared()
         data, metadata = found
-        same_split = metadata.metadata["sha256"] == previous_sha256
-        # The saved input does not need a second 13k-model calculation unless another
-        # fixed input can change the Selection.
-        if same_split and read_financial is None:
+        digest = metadata.metadata["sha256"]
+        if prepared is not None and digest == prepared[1]:
+            return replay_prepared()
+        same_split = digest == previous_sha256
+        # No repeat of a large calculation unless another fixed input can change the selection.
+        if same_split and read_financial is None and prepared is None:
             return None
         wire = decode_wire(data)
+        # A complete same-close pair still owns its own exact split; never reuse its SEC
+        # evidence against the wire from a different market day.
+        if prepared is not None and (wire.cutoff > cutoff or prepared[0].session >= wire.session):
+            return replay_prepared()
         if wire.cutoff > cutoff:
             return None
         financial = None
         if read_financial is not None:
             listing = decode_current_listing_master(wire.listing.encode()).get("US")
             if listing is not None:
-                if listing.slice.session > wire.session:
-                    return None
-                previous_session = split_previous_session(wire)
-                if previous_session is None and listing.slice.session != wire.session:
-                    return None
-                target = USSecDailyTarget(
-                    listing, wire.raw_closed_at, previous_session=previous_session
-                )
+                target = USSecDailyTarget(listing, wire.raw_closed_at)
                 # Provider traffic does not run during the fixed-input replay.
                 try:
                     candidate = read_financial(
@@ -420,7 +306,7 @@ def read_current_us_technical(
             financial is None or financial.reference == previous_financial_reference
         ):
             return None
-        return _replay_split(wire, metadata.metadata["sha256"], financial)
+        return replay(wire, digest, financial)
     except (OSError, ValueError, LakePublishError, zstd.ZstdError):
         # Log no payload or credential; unavailable optional US evidence must not stop JP.
         _LOG.warning("current US split input could not be read or admitted")
@@ -451,14 +337,18 @@ def read_retained_us_industry(
 
 
 def _replay_split(
-    wire: SplitWire, digest: str, financial: USFinancialPublicationInput | None
+    wire: SplitWire,
+    digest: str,
+    financial: USFinancialPublicationInput | None,
+    *,
+    read_archive: ReadUSSplitArchive | None = None,
 ) -> ReadyUSSplit | None:
     technical = replay_us_split_starter(
         source_from_wire(wire),
-        raw_scope_sha256=wire.raw_scope_sha256,
         raw_closed_at=wire.raw_closed_at,
         raw_expected=wire.raw_expected,
-        raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+        raw_priced_symbols=wire.raw_priced_symbols,
+        read_archive=read_archive,
     )
     if technical is None:
         return None

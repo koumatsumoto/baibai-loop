@@ -94,7 +94,6 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None, previo
         filings={cik: filing},
         directory=sec_fixture._directory(at=clock),
         submissions={cik: sec_fixture._submissions("GOOG", "GOOGL", at=clock)},
-        **({"previous_session": previous} if previous is not None else {}),
     )
     technical = USTechnicalInput(
         listing.slice.session,
@@ -113,7 +112,6 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None, previo
             )
             for row in listing.slice.rows
         ),
-        **({"previous_roster_session": previous} if previous is not None else {}),
     )
     first = listing.slice.rows[0]
     reference = "fixture:fixed-sec-inputs"
@@ -215,9 +213,8 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     assert saved.selection.result.tickers == (candidate["instrument_id"],)
 
 
-def test_prior_ny_roster_and_short_close_survive_selection_and_research_readback(tmp_path):
-    # Thanksgiving was closed. The Wednesday roster is valid even though it
-    # was observed after Wednesday's close; the Tuesday roster is not the pin.
+def test_roster_provenance_does_not_change_short_close_or_research_readback(tmp_path):
+    # The roster's actual clock remains provenance, not the trading session epoch.
     previous = date(2026, 11, 25)
     ready = _financial_input(previous=previous)
     source = tmp_path / "runs.sqlite"
@@ -238,12 +235,14 @@ def test_prior_ny_roster_and_short_close_survive_selection_and_research_readback
     assert saved.selection.result.tickers == (candidate["instrument_id"],)
 
 
-def test_financial_match_cannot_publish_a_roster_first_observed_at_the_close(tmp_path):
+def test_financial_match_can_publish_with_current_targets_observed_at_the_close(tmp_path):
     ready = _financial_input()
     late = replace(ready.technical, listing_received_at=ready.technical.closed_at)
     target = tmp_path / "runs.sqlite"
-    assert _publish(target, replace(ready, technical=late)) == "absent"
-    assert read_publication(path=target, market="US") is None
+    assert _publish(target, replace(ready, technical=late)) == "published"
+    saved = read_publication(path=target, market="US")
+    assert saved is not None
+    assert saved.generation.as_of == ready.technical.price_session
 
 
 def test_later_operand_does_not_become_earlier_evidence(tmp_path):

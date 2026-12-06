@@ -13,6 +13,8 @@ from hashlib import sha256
 from pathlib import Path
 from types import EllipsisType
 
+from pydantic import JsonValue, TypeAdapter, ValidationError
+
 from baibai_engine.investment_judgment.stock_assessment.document import AssessmentRef
 from baibai_engine.investment_judgment.stock_assessment.store import (
     ResearchValidationError,
@@ -38,6 +40,11 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
 )
 from baibai_engine.investment_judgment.trade_proposal.discovery_context import (
     saved_discovery_context,
+)
+from baibai_engine.investment_judgment.trade_proposal.query import (
+    load_investment_proposal,
+    previous_buy_proposals,
+    proposal_records,
 )
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.operation.models import OperationSession
@@ -92,13 +99,6 @@ from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.read import (
     connect_read_only as connect_market_read_only,
-)
-from pydantic import JsonValue, TypeAdapter, ValidationError
-
-from baibai_engine.investment_judgment.trade_proposal.query import (
-    load_investment_proposal,
-    previous_buy_proposals,
-    proposal_records,
 )
 
 DEFAULT_BUDGET_MIN_YEN = 200_000

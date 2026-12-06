@@ -52,7 +52,6 @@ IDを省略した開始では、新規発見・銘柄指定・保有点検のい
 ```bash
 uv run baibai-engine operation --db <PRIVATE_APPLICATION_COPY> --format json show
 uv run baibai-engine operation --db <PRIVATE_APPLICATION_COPY> --format json show <OPERATION_ID>
-uv run baibai-engine operation --db <PRIVATE_APPLICATION_COPY> --format json selection-evidence <OPERATION_ID> --selection-sha256 <PUBLISHED_SELECTION_SHA256> --proposal-id <PROPOSAL_ID>
 ```
 
-最後の例は[正式提案のIDと選定原本のSHAを照合する読取](../../engine/src/baibai_engine/investment_judgment/workflow/selection_evidence.py)。今回の選定原本と正式提案を確認する用途で、過去の形式や欠けた本文を復元する手順ではない。提案がなければこの照合は不要で、`show` の保存内容を読む。私有本文や出力を公開しない。
+現在の案件の選定根拠は `show <OPERATION_ID>` の保存内容を読む。正式提案はAppの保存IDで読戻す。過去形式・移行前のhash・失われた本文を復元して照合する手順は使わない。私有本文や出力を公開しない。

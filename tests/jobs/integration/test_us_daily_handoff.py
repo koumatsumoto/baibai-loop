@@ -672,30 +672,40 @@ def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(in
 
 
 @pytest.mark.parametrize(
-    ("expected", "received", "with_prior"),
+    ("receipt", "explicit"),
     [
-        (None, "2026-11-25T15:00Z", True),  # Unpinned implicit acquisition keeps its old scope.
-        (_MON, "2026-11-25T15:00Z", True),  # The requested session has not closed.
-        (_FRI, "2026-11-25T15:00Z", False),  # No verified P; never guess the date.
-        (_FRI, "2026-11-27T18:01Z", True),  # First identity observed after the short close.
-        (_FRI, "2026-11-30T14:19Z", True),  # Same ticker newly listed today.
+        ("2026-11-25T15:00Z", False),
+        ("2026-11-25T15:00Z", True),
+        ("2026-11-27T18:01Z", True),
+        ("2026-11-30T14:19Z", True),
     ],
 )
-def test_raw_handoff_never_invents_a_closed_session_or_listing(
-    invoke, expected, received, with_prior
+def test_raw_handoff_uses_current_targets_without_preclose_or_previous_day(
+    invoke, receipt, explicit
 ):
-    current = observe_alpaca_us(((("ARCX", "SYNTH"), 1),), at=datetime.fromisoformat(received))
+    seen = datetime.fromisoformat(receipt)
+    current = observe_alpaca_us(((("ARCX", "SYNTH"), 1),), at=seen)
 
-    def only_calendar(request):
-        assert urlsplit(str(request.url)).path == "/v2/calendar"
-        wed = {"date": "2026-11-25", "open": "09:30", "close": "16:00"}
-        return _whole(request, ([wed] if with_prior else []) + list(_CALENDAR_ROWS))
+    def receive(request):
+        parts = urlsplit(str(request.url))
+        if parts.path == "/v2/calendar":
+            return _whole(request, _CALENDAR_ROWS)  # Contains D, not the preceding session P.
+        query = parse_qs(parts.query)
+        assert query["start"] == query["end"] == [_FRI.isoformat()]
+        assert query["adjustment"] == ["raw"]
+        assert query["symbols"] == ["SYNTH"]
+        return _whole(request, _payload(["SYNTH"]))
 
-    code, output, calls, directory, _ = invoke(only_calendar, current=current, expected=expected)
-    assert code == 1
-    assert len(calls) == 1
-    assert not directory.exists()
-    assert json.loads(output.out)["status"] == "session_or_scope_unavailable"
+    code, output, calls, directory, _ = invoke(
+        receive, current=current, expected=_FRI if explicit else None
+    )
+    assert code == 0
+    assert len(calls) == 2
+    result = json.loads(output.out)
+    assert result["asof"] == str(_FRI)
+    assert result["listing_session"] == current.slice.session.isoformat()
+    manifest = json.loads((directory / "result.json").read_bytes())
+    assert (directory / manifest["batches"][0]["proof"]).is_file()
 
 
 def test_explicit_nonlatest_date_fails_before_sip_call_and_no_packet(invoke):

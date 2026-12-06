@@ -9,6 +9,19 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
+from tests.helpers.edinet_native import empty_edinet_input
+from tests.helpers.financial_native import (
+    fixed_empty_financial_input,
+    seed_empty_financial,
+    seed_financial,
+)
+from tests.helpers.lake_policy import narrow_release_policy
+from tests.helpers.lake_release import market_store
+from tests.helpers.model_generation import materialize_generation
+from tests.helpers.r2_store import CheckedMemoryR2Store
+
+import baibai_engine.machine_analysis.generation.inputs as generation
+import baibai_jobs.integration.models as job
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
 from baibai_engine.machine_analysis.generation.contracts import ModelGeneration
 from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
@@ -20,9 +33,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
 from baibai_engine.machine_analysis.models.market_context.us_industry import (
     calculate_us_industry_market_observation,
-)
-from baibai_engine.machine_analysis.observations.financials.jquants_models import (
-    JQuantsFinancialSummary,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.stocks.contracts import MasterSnapshot
@@ -46,26 +56,13 @@ from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.cli import main as jobs_cli
 from baibai_jobs.integration.financial_native import model_input
+from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_technical_input import (
     ReadyUSSplit,
     USDiscoveryRow,
     USTechnicalInput,
 )
-from tests.helpers.edinet_native import empty_edinet_input
-from tests.helpers.financial_native import (
-    fixed_empty_financial_input,
-    seed_empty_financial,
-    seed_financial,
-)
-from tests.helpers.lake_policy import narrow_release_policy
-from tests.helpers.lake_release import market_store
-from tests.helpers.model_generation import materialize_generation
-from tests.helpers.r2_store import CheckedMemoryR2Store
-
-import baibai_engine.machine_analysis.generation.inputs as generation
-import baibai_jobs.integration.models as job
-from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 
 _DAY = date(2026, 10, 23)
 _PRIOR = _DAY - timedelta(weeks=1)
@@ -207,7 +204,7 @@ def test_l2_publishes_latest_available_classification_with_the_real_master_date(
     assert context["master"]["name"] == "合成機械A"
     points = saved.result("market_context", "market").payload["market"]["points"]
     assert points[-1]["observation_date"] == _DAY.isoformat()
-    assert points[-1]["breadth_sample_size"] == 0
+    assert points[-1]["breadth_sample_size"] == 2
     assert [record.message for record in caplog.records if record.levelname == "WARNING"] == [
         f"WARNING: older JP listing master used: master_session={_PRIOR} target_session={_DAY}"
     ]
@@ -287,7 +284,7 @@ def test_bare_snapshot_has_prices_without_classification(run_inputs):
 
 @pytest.mark.parametrize("has_benchmark", [True, False])
 @pytest.mark.parametrize("price_lag", [0, 1])
-def test_current_sector_breadth_requires_same_price_day_even_on_weekend(
+def test_current_sector_breadth_uses_actual_price_day_even_on_weekend(
     tmp_path, has_benchmark, price_lag
 ):
     sunday = _DAY + timedelta(days=2)
@@ -325,14 +322,11 @@ def test_current_sector_breadth_requires_same_price_day_even_on_weekend(
     )
     point = result["points"][-1]
     assert (point["breadth_pct_above_ma20"], point["breadth_sample_size"]) == (
-        (1.0, 2) if has_benchmark and not price_lag else (None, 0)
+        (1.0, 2) if has_benchmark else (None, 0)
     )
-    if price_lag:
-        assert result["sectors"] == []
-    else:
-        (sector,) = result["sectors"]
-        assert sector["observation_date"] == _DAY.isoformat()
-        assert (sector["pct_above_ma20"], sector["sample_sizes"]["pct_above_ma20"]) == (1.0, 2)
+    (sector,) = result["sectors"]
+    assert sector["observation_date"] == endpoint.isoformat()
+    assert (sector["pct_above_ma20"], sector["sample_sizes"]["pct_above_ma20"]) == (1.0, 2)
 
 
 def _run_cli(root, name, *, listing=None):
@@ -647,25 +641,3 @@ def test_first_run_without_issuer_evidence_still_publishes_market_context(tmp_pa
         saved.result("market_context", "market").payload["market"]["points"][-1]["observation_date"]
         == _DAY.isoformat()
     )
-
-
-def test_fallback_subjects_never_promote_priceless_or_no_trade_rows(tmp_path):
-    market = market_store(
-        tmp_path / "market.sqlite",
-        daily_bars=(
-            ("1001", _DAY.isoformat(), 110.0, 1000.0),
-            ("1002", _DAY.isoformat(), 120.0, 1000.0),
-            ("1003", _DAY.isoformat(), 130.0, 1000.0),
-            ("1004", _PRIOR.isoformat(), 150.0, 1000.0),
-        ),
-    )
-    documents = tuple(
-        JQuantsFinancialSummary(ticker, _DAY, document_type="FYFinancialStatements_Consolidated_JP")
-        for ticker in ("1001", "1002", "1003", "1004")
-    )
-    with closing(open_connection(market)) as conn, conn:
-        conn.execute("UPDATE jquants_daily_bars SET volume=0 WHERE ticker='1002'")
-        conn.execute("UPDATE jquants_daily_bars SET close='unknown' WHERE ticker='1003'")
-        assert generation._priced_company_subjects(
-            conn, as_of=_DAY, cutoff=_RECEIVED, documents=documents
-        ) == ("1001",)

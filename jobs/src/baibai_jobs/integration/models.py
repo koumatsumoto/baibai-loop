@@ -34,6 +34,10 @@ from baibai_engine.machine_analysis.generation.economic_inputs import (
     EconomicInputSession,
 )
 from baibai_engine.machine_analysis.generation.full_day_inputs import share_full_day_input_reads
+from baibai_engine.machine_analysis.generation.inputs import (
+    PinnedGenerationMaster,
+    read_and_generate_models,
+)
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
     DEFAULT_TTM_RULES,
@@ -75,6 +79,7 @@ from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.financial_native import model_input as native_financial_model_input
 from baibai_jobs.integration.financial_native import report_financial_r2_failure
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
+from baibai_jobs.integration.us_history_current import open_current_us_split_archive
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
@@ -112,11 +117,6 @@ from baibai_jobs.publication.snapshot_release import (
     read_pointer_snapshot,
 )
 from baibai_jobs.publication.snapshot_write_cli import prepare_market_transfer
-
-from baibai_engine.machine_analysis.generation.inputs import (
-    PinnedGenerationMaster,
-    read_and_generate_models,
-)
 
 
 class ModelIntegrationStore(FinancialObjectStore, MachineWriteStore, Protocol):
@@ -436,18 +436,16 @@ def integrate_models(
         phase_started = _phase_progress("screening")
         selection = evaluate_discovery_rows(generation.metadata, tickers=subjects, rows=rows)
         assert isinstance(selection.result, DiscoverySelection)
+        screening_summary = selection.result.summary
         if "master" not in generation.metadata.inputs:
+            screening_summary = {
+                **screening_summary,
+                "universe_basis": "priced_company_financials"
+                if subjects
+                else "market_context_only",
+            }
             selection = replace(
-                selection,
-                result=replace(
-                    selection.result,
-                    summary={
-                        **selection.result.summary,
-                        "universe_basis": (
-                            "priced_company_financials" if subjects else "market_context_only"
-                        ),
-                    },
-                ),
+                selection, result=replace(selection.result, summary=screening_summary)
             )
         selection_id = discovery_publication_id(generation.metadata.generation_id)
         ScreeningSelectionStore(next_runs).publish(selection_id, selection)
@@ -519,7 +517,7 @@ def integrate_models(
         "company_count": len(subjects),
         "model_count": saved.model_count,
         "screening_price_inputs": selection.price_inputs,
-        "screening_summary": selection.result.summary,
+        "screening_summary": screening_summary,
         "growth_start": None if growth_start is None else growth_start.isoformat(),
         "economic_input_sha256": economic_input.identity.sha256,
         "lake": publication.as_dict(),
@@ -603,6 +601,7 @@ def main(argv: list[str] | None = None) -> int:
                     if previous is not None
                     else None,
                     use_prepared_financial=True,
+                    open_archive=lambda: open_current_us_split_archive(split_store),
                 ),
                 store=store,
                 machine_store=machine_store,

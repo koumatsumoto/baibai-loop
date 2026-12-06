@@ -6,6 +6,14 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 
 import pytest
+from tests.helpers.financial_native import fixed_empty_financial_input
+from tests.helpers.model_generation import materialize_generation
+from tests.helpers.screening_sqlite import insert_daily_bars_from_closes
+
+from baibai_engine.machine_analysis.generation.inputs import (
+    PinnedGenerationMaster,
+    read_and_generate_models,
+)
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     build_market_snapshot,
     prepare_market_context_from_bars,
@@ -27,14 +35,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from tests.helpers.financial_native import fixed_empty_financial_input
-from tests.helpers.model_generation import materialize_generation
-from tests.helpers.screening_sqlite import insert_daily_bars_from_closes
-
-from baibai_engine.machine_analysis.generation.inputs import (
-    PinnedGenerationMaster,
-    read_and_generate_models,
-)
 
 _FRI = date(2026, 10, 23)
 _SUN = _FRI + timedelta(days=2)
@@ -131,7 +131,9 @@ def test_explicit_subjects_keep_current_quotes_when_classification_is_unavailabl
 
 
 @pytest.mark.parametrize("lagging", [False, True])
-def test_raw_and_prepared_market_context_only_classify_exact_observed_price_day(tmp_path, lagging):
+def test_raw_and_prepared_market_context_use_current_list_with_observed_price_day(
+    tmp_path, lagging
+):
     market = _market(tmp_path / "market.sqlite", lagging=lagging)
     arguments = dict(
         sqlite_path=market,
@@ -167,11 +169,7 @@ def test_raw_and_prepared_market_context_only_classify_exact_observed_price_day(
     assert raw["master_snapshot_date"] == str(_FRI)
     assert raw["points"][0]["breadth_sample_size"] == 0
     assert raw["points"][-1]["benchmark_return_20d"] == 0.5
-    if lagging:
-        assert raw["points"][-1]["breadth_pct_above_ma20"] is None
-        assert raw["sectors"] == []
-    else:
-        assert raw["points"][-1]["breadth_pct_above_ma20"] == 1.0
-        (sector,) = raw["sectors"]
-        assert sector["observation_date"] == str(_FRI)
-        assert sector["pct_above_ma20"] == 1.0
+    assert raw["points"][-1]["breadth_pct_above_ma20"] == 1.0
+    (sector,) = raw["sectors"]
+    assert sector["observation_date"] == str(_FRI - timedelta(days=lagging))
+    assert sector["pct_above_ma20"] == 1.0

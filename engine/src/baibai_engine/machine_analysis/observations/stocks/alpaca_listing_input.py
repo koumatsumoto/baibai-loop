@@ -4,17 +4,15 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAsset, AlpacaAssetsReceipt
 from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
-    ListingKey,
     ListingMasterRow,
     ListingSlice,
-    matches_frozen_listing_section,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
@@ -126,86 +124,4 @@ def matches_alpaca_listing_receipt(current: CurrentListingMarket, *, session: da
         and current.source == ALPACA_ASSETS_SOURCE
         and current.slice.market == "US"
         and current.slice.session == session == current.received_at.astimezone(_NY).date()
-    )
-
-
-def matches_alpaca_previous_listing(
-    current: CurrentListingMarket, *, session: date, previous_session: date, close_at: datetime
-) -> bool:
-    """Allow an authentic roster known before close; prefer the preceding session upstream."""
-    return (
-        type(session) is date
-        and type(previous_session) is date
-        and previous_session < session
-        and close_at.utcoffset() is not None
-        and close_at.astimezone(_NY).date() == session
-        and current.slice.session <= session
-        and matches_alpaca_listing_receipt(current, session=current.slice.session)
-        and current.received_at < close_at
-    )
-
-
-def matches_alpaca_preclose_listing(
-    current: CurrentListingMarket, *, session: date, close_at: datetime
-) -> bool:
-    """Require a usable scope on the NY session established by the actual receipt."""
-    return (
-        bool(current.slice.rows)
-        and current.source == ALPACA_ASSETS_SOURCE
-        and matches_frozen_listing_section(
-            current.slice,
-            received_at=current.received_at,
-            market="US",
-            session=session,
-            available_at=close_at,
-        )
-        and current.received_at.astimezone(_NY).date() == session
-        and current.received_at < close_at
-    )
-
-
-def alpaca_research_ids_for_close(
-    current: CurrentListingMarket | None,
-    *,
-    require_today_roster: bool,
-    price_session: date,
-    price_close_at: datetime | None,
-    cutoff: datetime,
-    previous_session: date | None = None,
-) -> tuple[tuple[ListingKey, str], ...]:
-    """Select exact current Alpaca identities proven by the verified close."""
-    if cutoff.utcoffset() is None:
-        raise ValueError("US price scope requires a timezone")
-    today = cutoff.astimezone(_NY).date()
-    if type(price_session) is not date or price_session > today:
-        raise ValueError("price session cannot follow the current NY date")
-    if (
-        current is None
-        or current.source != ALPACA_ASSETS_SOURCE
-        or current.received_at > cutoff
-        or price_close_at is None
-        or price_close_at.utcoffset() is None
-        or price_close_at > cutoff
-        or price_close_at.astimezone(_NY).date() != price_session
-    ):
-        return ()
-    if previous_session is not None:
-        if not matches_alpaca_previous_listing(
-            current,
-            session=price_session,
-            previous_session=previous_session,
-            close_at=price_close_at,
-        ):
-            return ()
-    elif current.slice.session not in (
-        (today,) if require_today_roster else (today, price_session)
-    ):
-        return ()
-    return tuple(
-        (row.key, row.instrument_id)
-        for row in current.slice.rows
-        if row.listing_state == "listed"
-        and row.instrument_id is not None
-        and row.identity_observed_at is not None
-        and row.identity_observed_at <= price_close_at
     )

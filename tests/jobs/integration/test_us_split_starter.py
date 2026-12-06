@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 from httpx2 import MockTransport
-from tests.jobs.integration.test_alpaca_research_scope import _CLOSE
+from tests.jobs.integration.test_alpaca_research_scope import _CLOSE, _asset, _receipt
 from tests.jobs.integration.test_listing_master_current import _Store
 from tests.jobs.integration.test_us_technical_handoff import (
     _AUTH,
@@ -26,8 +26,12 @@ from tests.jobs.integration.test_us_technical_input import (
 from baibai_engine.data_collection.providers.alpaca import BarsResponse
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
 from baibai_engine.data_collection.providers.alpaca_sip_native import save_alpaca_sip_day
+from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    prepare_alpaca_research_inventory,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
+    encode_current_listing_master,
 )
 from baibai_jobs.integration.us_daily_native import prepare_alpaca_sip_day
 from baibai_jobs.integration.us_daily_prices import collect_current_us_daily_prices
@@ -74,7 +78,6 @@ def _raw(pin, *, zero_volume=None, missing=None, previous_session=None):
         transport=read,
         expected_price_session=_FRI,
         closed_session_pin=True,
-        previous_session=previous_session,
     )
     assert capture is not None
     saved = save_alpaca_sip_day(_Store(), prepare_alpaca_sip_day(capture))
@@ -82,9 +85,7 @@ def _raw(pin, *, zero_volume=None, missing=None, previous_session=None):
     return saved
 
 
-def _acquire(
-    pin, raw, *, failure=None, clock=lambda: _CUTOFF, previous_session=None, after_bar=lambda: None
-):
+def _acquire(pin, raw, *, failure=None, clock=lambda: _CUTOFF, after_bar=lambda: None):
     requests = []
     calendar = []
     transport = _provider(calendar, requests, [], failure=failure, after_bar=after_bar)
@@ -95,7 +96,6 @@ def _acquire(
             credentials=AlpacaCredentials(*_AUTH),
             transport=transport,
             clock=clock,
-            previous_session=previous_session,
         )
     return source, calendar, requests
 
@@ -109,7 +109,7 @@ def capture():
     return pin, raw, source, calendars, requests
 
 
-def test_bounded_history_keeps_preclose_identity_and_long_windows_unavailable(capture):
+def test_bounded_history_leaves_long_windows_unavailable(capture):
     pin, raw, source, calendars, requests = capture
     assert len(calendars) == 12
     assert requests == [(("AAPL", "BRK.B", "EXT"), _DAYS[-21], _FRI, True)]
@@ -129,7 +129,7 @@ def test_bounded_history_keeps_preclose_identity_and_long_windows_unavailable(ca
     assert model.payload["bar_count"] == 21
     assert model.payload["max_split_history_sessions"] == 21
     assert model.payload["history_scope_start"] == _DAYS[-21].isoformat()
-    assert model.payload["earlier_current_key_history"] == "outside_window"
+    assert "older_price_basis" not in model.payload
     assert model.payload["price_path"]["observations"]["G60"]["window_return"] is None
     assert model.payload["moving_averages"]["sma_200bar"]["gap_ratio"] is None
     assert source == _acquire(pin, raw, failure="mixed_missing")[0]
@@ -146,18 +146,18 @@ def test_bounded_history_keeps_preclose_identity_and_long_windows_unavailable(ca
     )
 
 
-def test_prior_trading_session_survives_the_holiday_and_fixed_source_replay():
+def test_real_raw_friday_survives_holiday_and_fixed_source_replay():
     prior = _DAYS[-2]  # Wednesday; Thanksgiving Thursday is not an eligible anchor.
     observed_at = _CLOSE - timedelta(days=(_FRI - prior).days)
     listing = _preclose_test_roster(observed_at)
     raw = _raw(listing, previous_session=prior)
-    source, _, requests = _acquire(listing, raw, previous_session=prior, failure="mixed_missing")
+    source, _, requests = _acquire(listing, raw, failure="mixed_missing")
     assert source is not None
     assert source.session == _FRI
     assert requests == [(("AAPL", "BRK.B", "EXT"), _DAYS[-21], _FRI, True)]
     admitted = admit_us_split_starter(source, raw_day=raw)
     assert admitted is not None
-    assert admitted.listing_session == admitted.previous_roster_session == prior
+    assert admitted.listing_session == prior
     assert admitted.listing_received_at == observed_at
     assert admitted.price_session == _FRI
     assert admitted.closed_at == _CLOSE
@@ -175,22 +175,23 @@ def test_prior_trading_session_survives_the_holiday_and_fixed_source_replay():
     assert (
         replay_us_split_starter(
             source_from_wire(wire),
-            raw_scope_sha256=wire.raw_scope_sha256,
             raw_closed_at=wire.raw_closed_at,
             raw_expected=wire.raw_expected,
-            raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+            raw_priced_symbols=wire.raw_priced_symbols,
         )
         == admitted
     )
     # A different receipt cannot be grafted onto existing vendor requests.
     older = _preclose_test_roster(observed_at - timedelta(days=1))
     assert admit_us_split_starter(replace(source, listing_bytes=older), raw_day=raw) is None
-    for stamp in (_CLOSE, _CLOSE + timedelta(days=1)):
-        denied, _, denied_requests = _acquire(
-            _preclose_test_roster(stamp), raw, previous_session=prior
-        )
-        assert denied is None
-        assert not denied_requests
+    latest = _preclose_test_roster(_CUTOFF - timedelta(seconds=1))
+    accepted, _, observed_queries = _acquire(latest, raw)
+    assert accepted is not None
+    assert observed_queries == requests
+    future = _preclose_test_roster(_CUTOFF + timedelta(seconds=1))
+    denied, _, denied_requests = _acquire(future, raw)
+    assert denied is None
+    assert not denied_requests
 
 
 @pytest.mark.parametrize("same_day", [False, True])
@@ -199,20 +200,18 @@ def test_fallback_keeps_actual_roster_session_through_split_writer_and_replay(sa
     observed_at = _CLOSE - timedelta(minutes=1) if same_day else _CLOSE - timedelta(days=3)
     pin = _preclose_test_roster(observed_at)
     raw = _raw(pin, previous_session=previous)
-    source, _, _ = _acquire(pin, raw, previous_session=previous, failure="mixed_missing")
+    source, _, _ = _acquire(pin, raw, failure="mixed_missing")
     assert source is not None
     wire = decode_wire(encode_source(source, raw=raw))
     technical = replay_us_split_starter(
         source_from_wire(wire),
-        raw_scope_sha256=wire.raw_scope_sha256,
         raw_closed_at=wire.raw_closed_at,
         raw_expected=wire.raw_expected,
-        raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+        raw_priced_symbols=wire.raw_priced_symbols,
     )
     assert technical is not None
     assert technical.listing_received_at == observed_at
     assert technical.listing_session == observed_at.date()
-    assert technical.previous_roster_session == (None if same_day else previous)
     assert technical.price_session == _FRI
     assert [target.listing_key for target in technical.candidate_targets()] == [("XNAS", "AAPL")]
 
@@ -284,10 +283,9 @@ def test_split_starter_replays_the_timed_end_frozen_before_calendar_or_bars():
     assert (
         replay_us_split_starter(
             reused,
-            raw_scope_sha256=raw.day.scope_sha256,
             raw_closed_at=raw.day.closed_at,
             raw_expected=raw.day.expected,
-            raw_unpriced_asset_ids=raw.day.unpriced_asset_ids,
+            raw_priced_symbols=tuple(row.symbol for row in raw.day.bars),
         )
         == technical
     )
@@ -320,9 +318,7 @@ def test_split_retains_the_raw_session_when_a_later_market_closes_mid_acquisitio
         nonlocal instant
         instant = _CUTOFF + timedelta(hours=8)  # Monday has now closed; Friday stays pinned.
 
-    source, _, requests = _acquire(
-        listing, raw, previous_session=prior, clock=lambda: instant, after_bar=after_bar
-    )
+    source, _, requests = _acquire(listing, raw, clock=lambda: instant, after_bar=after_bar)
     assert source is not None
     assert source.cutoff_at == instant > _CUTOFF
     assert requests[0][2] == source.session == _FRI
@@ -336,7 +332,7 @@ def test_unverified_pages_cannot_become_observed_absences(capture, failure):
     assert _acquire(pin, raw, failure=failure)[0] is None
 
 
-def test_replay_checks_native_bytes_scope_and_late_pin(capture):
+def test_replay_checks_native_bytes_actual_close_and_cutoff(capture):
     _pin, raw, src, _, _ = capture
     r, w = src.calendars[0]
     c = src.captures[0]
@@ -365,12 +361,13 @@ def test_replay_checks_native_bytes_scope_and_late_pin(capture):
         admit_us_split_starter(replace(src, cutoff_at=_CLOSE - timedelta(minutes=1)), raw_day=raw)
         is None
     )
-    assert _acquire(_preclose_test_roster(_CLOSE), raw)[0] is None
-    fake_bar = raw.day.bars[0].model_copy(update={"mic": "XASE"})
-    fake = raw.model_copy(
-        update={"day": raw.day.model_copy(update={"bars": (fake_bar, *raw.day.bars[1:])})}
+    future_bar = raw.day.bars[0].model_copy(
+        update={"received_at": src.cutoff_at + timedelta(seconds=1)}
     )
-    assert admit_us_split_starter(src, raw_day=fake) is None
+    future = raw.model_copy(
+        update={"day": raw.day.model_copy(update={"bars": (future_bar, *raw.day.bars[1:])})}
+    )
+    assert admit_us_split_starter(src, raw_day=future) is None
 
 
 def test_next_owner_replays_one_producer_verified_receipt_without_raw_price_or_store_lookup(
@@ -378,17 +375,16 @@ def test_next_owner_replays_one_producer_verified_receipt_without_raw_price_or_s
 ):
     _, raw, src, _, _ = capture
     raw_scope = dict(
-        raw_scope_sha256=raw.day.scope_sha256,
         raw_closed_at=raw.day.closed_at,
         raw_expected=raw.day.expected,
-        raw_unpriced_asset_ids=raw.day.unpriced_asset_ids,
+        raw_priced_symbols=tuple(row.symbol for row in raw.day.bars),
     )
     technical = admit_us_split_starter(src, raw_day=raw)
     assert technical is not None
     assert replay_us_split_starter(src, **raw_scope) == technical
     for k, v in (
-        ("raw_scope_sha256", "f" * 64),
-        ("raw_expected", raw.day.expected + 1),
+        ("raw_priced_symbols", ("AAPL", "AAPL")),
+        ("raw_expected", 0),
         ("raw_closed_at", raw.day.closed_at + timedelta(minutes=1)),
     ):
         assert replay_us_split_starter(src, **{**raw_scope, k: v}) is None
@@ -421,14 +417,13 @@ def test_missing_usable_raw_close_does_not_discard_split_model_or_create_candida
 
     wire = decode_wire(encode_source(source, raw=raw))
     assert wire.raw_sha256 == raw.sha256
-    assert wire.raw_unpriced_asset_ids == raw.day.unpriced_asset_ids
+    assert set(wire.raw_priced_symbols) == {row.symbol for row in raw.day.bars}
     assert (
         replay_us_split_starter(
             source_from_wire(wire),
-            raw_scope_sha256=wire.raw_scope_sha256,
             raw_closed_at=wire.raw_closed_at,
             raw_expected=wire.raw_expected,
-            raw_unpriced_asset_ids=wire.raw_unpriced_asset_ids,
+            raw_priced_symbols=wire.raw_priced_symbols,
         )
         == admitted
     )
@@ -465,3 +460,65 @@ def test_retry_uses_new_capture_id_and_only_accepts_the_one_paced_replay(capture
     assert admit_us_split_starter(source, raw_day=raw) is not None
     forged = replace(source.captures[0], request_id=source.captures[0].request_id + "-retry")
     assert admit_us_split_starter(replace(source, captures=(forged,)), raw_day=raw) is None
+
+
+def test_current_targets_and_actual_raw_tickers_have_independent_membership(capture):
+    _, raw, _, _, _ = capture
+    # Received after the RAW close: "AAPL" now has another asset ID, and FRESH
+    # has adjusted bars but never appeared in that closed day's RAW receipt.
+    latest = prepare_alpaca_research_inventory(
+        _receipt(
+            _asset(401, "AAPL"),
+            _asset(402, "FRESH"),
+            received_at=_CUTOFF - timedelta(seconds=1),
+        )
+    ).current
+    pin = encode_current_listing_master({"US": latest})
+    source, _, queries = _acquire(pin, raw)
+    assert source is not None
+    assert queries == [(("AAPL", "FRESH"), _DAYS[-21], _FRI, True)]
+    technical = admit_us_split_starter(source, raw_day=raw)
+    assert technical is not None
+    assert technical.listing_received_at > technical.closed_at
+    assert technical.price_session == raw.day.session
+    by_symbol = {row.target.listing_key[1]: row for row in technical.rows}
+    assert by_symbol["AAPL"].target.instrument_id == f"us:alpaca:{UUID(int=401)}"
+    assert by_symbol["AAPL"].technical.price_ready
+    assert not by_symbol["FRESH"].technical.price_ready
+    assert not by_symbol["FRESH"].missing_current
+    assert {model.payload["ticker"] for model in technical.models} == {"AAPL", "FRESH"}
+
+    wire = decode_wire(encode_source(source, raw=raw))
+    assert wire.raw_priced_symbols == tuple(sorted(row.symbol for row in raw.day.bars))
+    assert "FRESH" not in wire.raw_priced_symbols
+    assert (
+        replay_us_split_starter(
+            source_from_wire(wire),
+            raw_closed_at=wire.raw_closed_at,
+            raw_expected=wire.raw_expected,
+            raw_priced_symbols=wire.raw_priced_symbols,
+        )
+        == technical
+    )
+
+
+def test_partial_raw_keeps_its_good_symbol_independent_of_unverified_symbol(capture):
+    pin, raw, _, _, _ = capture
+    omitted = next(bar for bar in raw.day.bars if bar.symbol == "BRK.B")
+    mixed_day = raw.day.model_copy(
+        update={
+            "bars": tuple(bar for bar in raw.day.bars if bar != omitted),
+            "unverified": (omitted.asset_id,),
+        }
+    )
+    mixed = save_alpaca_sip_day(_Store(), mixed_day)
+    assert mixed is not None
+    source, _, _ = _acquire(pin, mixed)
+    assert source is not None
+    technical = admit_us_split_starter(source, raw_day=mixed)
+    assert technical is not None
+    by_symbol = {row.target.listing_key[1]: row for row in technical.rows}
+    assert by_symbol["AAPL"].technical.price_ready
+    assert not by_symbol["BRK.B"].technical.price_ready
+    assert not by_symbol["BRK.B"].missing_current
+    assert "BRK.B" in {model.payload["ticker"] for model in technical.models}

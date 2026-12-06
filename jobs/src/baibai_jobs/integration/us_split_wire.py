@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from datetime import date, datetime
 from typing import Annotated, Literal
-from uuid import UUID
 
 from compression import zstd
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -16,6 +15,7 @@ from baibai_engine.data_collection.providers.alpaca import (
     BarsResponse,
     DailyBarsQuery,
     capture_daily_bars,
+    is_alpaca_symbol,
 )
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
@@ -28,11 +28,6 @@ from baibai_engine.machine_analysis.models.market_context.us_industry import (
     US_INDUSTRY_BENCHMARKS,
     USIndustryMarketObservation,
     calculate_us_industry_market_observation,
-)
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    ALPACA_ASSETS_SOURCE,
-    active_us_listing_ids,
-    decode_current_listing_master,
 )
 from baibai_jobs.integration.us_daily_plan import _verified_window
 from baibai_jobs.integration.us_split_starter import USSplitStarterSource
@@ -55,7 +50,7 @@ class SplitWire(BaseModel):
     """Only received source fields plus a summary of the producer-checked native raw roster."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    v: Literal[1]
+    v: Literal[2]
     session: date
     cutoff: AwareDatetime
     # Omit the optional bound for original V1 packets and retain their exact dates.
@@ -64,7 +59,7 @@ class SplitWire(BaseModel):
     raw_scope_sha256: _Digest
     raw_closed_at: AwareDatetime
     raw_expected: Annotated[int, Field(gt=0)]
-    raw_unpriced_asset_ids: tuple[UUID, ...] | None = None
+    raw_priced_symbols: tuple[str, ...]
     listing: str
     calendars: Annotated[tuple[_Calendar, ...], Field(min_length=1, max_length=32)]
     captures: Annotated[tuple[_Capture, ...], Field(min_length=1, max_length=2048)]
@@ -98,22 +93,8 @@ def split_previous_session(wire: SplitWire) -> date | None:
 
 def retained_split_industry(wire: SplitWire, digest: str) -> USIndustryMarketObservation | None:
     """Project just the benchmark batches from bytes already admitted by the retained US head."""
-    listing = decode_current_listing_master(wire.listing.encode()).get("US")
-    if (
-        listing is None
-        or listing.source != ALPACA_ASSETS_SOURCE
-        or wire.raw_unpriced_asset_ids is None
-    ):
-        return None
     benchmarks = set(US_INDUSTRY_BENCHMARKS)
-    identifiers = {
-        symbol: instrument
-        for (_, symbol), instrument in active_us_listing_ids(listing).items()
-        if symbol in benchmarks
-    }
-    if identifiers.keys() != benchmarks or set(identifiers.values()) & {
-        f"us:alpaca:{asset}" for asset in wire.raw_unpriced_asset_ids
-    }:
+    if not benchmarks.issubset(wire.raw_priced_symbols):
         return None
     window = _verified_window(
         (_calendar(row)[0] for row in wire.calendars),
@@ -128,8 +109,7 @@ def retained_split_industry(wire: SplitWire, digest: str) -> USIndustryMarketObs
         for raw in wire.captures
         if benchmarks.intersection(raw[1][0])
     ]
-    # Admission verified each request's lower bound against the original listing identity.
-    # Preserve that lower bound and the ETF pages' actual receipt, not the later JP run time.
+    # Use the requested range and the ETF pages' actual receipt, not a later JP run time.
     by_day = {day: i for i, day in enumerate(days)}
     if any(c.query.start not in by_day for c in captures):
         return None
@@ -138,9 +118,7 @@ def retained_split_industry(wire: SplitWire, digest: str) -> USIndustryMarketObs
         captures,
         days=days,
         first=first,
-        not_before=max(
-            window[2], listing.received_at, *(listing.rakuten.clocks if listing.rakuten else ())
-        ),
+        not_before=window[2],
         cutoff=wire.cutoff,
         trial=False,
         closed_session_pin=True,
@@ -222,7 +200,7 @@ def _store_capture(c: BarsCapture, *, end_at: datetime | None) -> _Capture:
 
 def encode_source(source: USSplitStarterSource, *, raw: SavedAlpacaSIPDay) -> bytes:
     value = SplitWire(
-        v=1,
+        v=2,
         session=source.session,
         cutoff=source.cutoff_at,
         end_at=source.end_at,
@@ -230,7 +208,7 @@ def encode_source(source: USSplitStarterSource, *, raw: SavedAlpacaSIPDay) -> by
         raw_scope_sha256=raw.day.scope_sha256,
         raw_closed_at=raw.day.closed_at,
         raw_expected=raw.day.expected,
-        raw_unpriced_asset_ids=raw.day.unpriced_asset_ids,
+        raw_priced_symbols=tuple(sorted({bar.symbol for bar in raw.day.bars})),
         listing=source.listing_bytes.decode(),
         calendars=tuple(
             (
@@ -262,4 +240,11 @@ def decode_wire(payload: bytes) -> SplitWire:
     plain = dec.decompress(payload, EXPANDED_LIMIT + 1)
     if len(plain) > EXPANDED_LIMIT or not dec.eof or dec.unused_data:
         raise ValueError("invalid bounded current split frame")
-    return SplitWire.model_validate_json(plain, strict=True)
+    wire = SplitWire.model_validate_json(plain, strict=True)
+    if (
+        len(wire.raw_priced_symbols) > wire.raw_expected
+        or len(set(wire.raw_priced_symbols)) != len(wire.raw_priced_symbols)
+        or any(not is_alpaca_symbol(symbol) for symbol in wire.raw_priced_symbols)
+    ):
+        raise ValueError("invalid current raw symbols")
+    return wire

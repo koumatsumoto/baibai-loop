@@ -1,4 +1,4 @@
-"""固定価格と各時点のmasterから市場breadth・業種集計を計算する。"""
+"""実際の価格系列と現在の取扱銘柄一覧から市場環境を計算する。"""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ def _breadth(
     min_sample: int,
     tickers: set[str],
 ) -> tuple[float | None, int]:
-    if observation_date is None:
+    if observation_date is None or not tickers:
         return None, 0
     above = 0
     sample = 0
@@ -115,8 +115,9 @@ def _sector_table(
     sector_by_ticker: dict[str, str],
     asof_date: date,
     benchmark_ticker: str,
-    required_observation_date: date | None,
 ) -> list[dict[str, object]]:
+    if not sector_by_ticker:
+        return []
     benchmark = series_by_ticker.get(benchmark_ticker)
     observation_date = benchmark.last_date_on(asof_date) if benchmark is not None else None
     if observation_date is None:
@@ -129,10 +130,7 @@ def _sector_table(
             ),
             default=None,
         )
-    if observation_date is None or (
-        required_observation_date is not None and observation_date != required_observation_date
-    ):
-        # Current membership cannot classify an earlier price cross-section.
+    if observation_date is None:
         return []
     grouped: dict[str, list[_Series]] = {}
     for ticker, series in series_by_ticker.items():
@@ -195,10 +193,9 @@ def calculate_market_snapshot(
     benchmark_ticker: str,
     min_breadth_sample: int,
     master: MasterSnapshot | None,
-    masters_by_date: Mapping[date, MasterSnapshot | None],
     series_by_ticker: Mapping[str, _Series],
 ) -> dict[str, object]:
-    """各評価点の市場breadthは価格日基準。現行マスターでの業種表も同じ価格日を要求する。"""
+    """最新の断面だけを現在の取扱銘柄で集計し、過去週の構成はさかのぼって作らない。"""
     point_dates = [
         asof_date - timedelta(days=7 * offset) for offset in range(history_weeks - 1, -1, -1)
     ]
@@ -212,27 +209,17 @@ def calculate_market_snapshot(
         }
     )
     benchmark = series_by_ticker.get(benchmark_ticker)
-    points = []
-    for point_date in point_dates:
-        point_master = masters_by_date.get(point_date)
-        breadth_tickers = (
-            set()
-            if point_master is None
-            else {
-                ticker
-                for ticker, security in point_master.securities.items()
-                if security.is_common_stock
-            }
+    current_members = set(sector_by_ticker)
+    points = [
+        _point(
+            point_date,
+            benchmark=benchmark,
+            series_by_ticker=series_by_ticker,
+            breadth_tickers=current_members if point_date == asof_date else set(),
+            min_breadth_sample=min_breadth_sample,
         )
-        points.append(
-            _point(
-                point_date,
-                benchmark=benchmark,
-                series_by_ticker=series_by_ticker,
-                breadth_tickers=breadth_tickers,
-                min_breadth_sample=min_breadth_sample,
-            )
-        )
+        for point_date in point_dates
+    ]
     return {
         "as_of": asof_date.isoformat(),
         "benchmark_ticker": benchmark_ticker,
@@ -244,6 +231,5 @@ def calculate_market_snapshot(
             sector_by_ticker=sector_by_ticker,
             asof_date=asof_date,
             benchmark_ticker=benchmark_ticker,
-            required_observation_date=None if master is None else master.as_of,
         ),
     }

@@ -18,11 +18,12 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarReceipt,
     read_sec_observed_annual_amendment_ends,
     read_sec_periodic_submission,
+    read_sec_ticker_exchange,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
+    SecCurrentIdentity,
     SecIssuerReceipts,
     SecOriginalStore,
-    SecPrecloseIdentity,
     SecRawReceipt,
     read_sec_intake_current,
     read_sec_original,
@@ -63,6 +64,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
     SecListingIssuer,
     bind_us_sec_inputs,
+    sec_submissions_request_scope,
 )
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USQuarterEndEquity,
@@ -210,7 +212,7 @@ def _eligible(ref: SecRawReceipt | None, cutoff: datetime) -> bool:
 
 
 def _issuer_refs(
-    proof: SecPrecloseIdentity,
+    proof: SecCurrentIdentity,
     issuers: dict[str, SecIssuerReceipts],
     cutoff: datetime,
 ) -> dict[str, SecIssuerReceipts]:
@@ -362,6 +364,8 @@ def read_fixed_us_sec_financial(
     """
     if cutoff.utcoffset() is None:
         raise ValueError("SEC evidence cutoff requires an offset")
+    if target.price_close_at.utcoffset() is None or target.price_close_at > cutoff:
+        return None
 
     if parallel_window is not None and parallel_window <= timedelta():
         raise ValueError("parallel SEC replay needs a positive window")
@@ -432,13 +436,8 @@ def _read_fixed(
     if saved is None:
         return None
     checkpoint = saved.checkpoint
-    proof = checkpoint.preclose_identity(
-        listing_session=target.listing.slice.session,
-        listing_sha256=target.listing_sha256,
-        price_close_at=target.price_close_at,
-        previous_session=target.previous_session,
-    )
-    if proof is None or proof.directory.received_at > cutoff:
+    proof = target.current_identity(checkpoint, cutoff=cutoff)
+    if proof is None:
         return None
     by_cik = _issuer_refs(proof, checkpoint.issuers, cutoff)
     if not by_cik:
@@ -449,6 +448,7 @@ def _read_fixed(
             canonical_json(
                 {
                     "identity": proof.model_dump(mode="json"),
+                    "target_listing_sha256": target.listing_sha256,
                     "selector": _NATIVE_BUNDLE_PROFILE if read_periods is None else "explicit-v4",
                     "filings": {cik: refs.model_dump(mode="json") for cik, refs in by_cik.items()},
                 }
@@ -458,6 +458,17 @@ def _read_fixed(
     if read_periods is None:
         reference += _NATIVE_REPLAY_SUFFIX
     if reference == previous_reference:
+        return None
+
+    directory = checked(partial(read_saved_sec_directory, store, proof.directory))
+    rows = read_sec_ticker_exchange(directory, cutoff=cutoff)
+    if isinstance(rows, str):
+        return None
+    # The current provider directory, not the master that happened to be used
+    # when the originals were collected, decides which CIKs are worth opening.
+    eligible_ciks = sec_submissions_request_scope(target.listing, rows)
+    by_cik = {cik: refs for cik, refs in by_cik.items() if cik in eligible_ciks}
+    if not by_cik:
         return None
 
     def submit_read(cik: str) -> tuple[str, SecEdgarReceipt | None]:
@@ -478,12 +489,10 @@ def _read_fixed(
         )
         if receipt is not None
     }
-    directory = checked(partial(read_saved_sec_directory, store, proof.directory))
     sec = bind_us_sec_inputs(
         target.listing,
         price_session=target.price_session,
         price_close_at=target.price_close_at,
-        previous_session=target.previous_session,
         cutoff=cutoff,
         directory=directory,
         submissions=submitted,
@@ -491,9 +500,7 @@ def _read_fixed(
         deferred_period_ciks=proof.submissions.keys() - by_cik.keys(),
     )
     industries = {
-        cik: observe_sec_issuer_industry(
-            receipt, expected_cik=cik, cutoff=min(cutoff, target.price_close_at)
-        )
+        cik: observe_sec_issuer_industry(receipt, expected_cik=cik, cutoff=cutoff)
         for cik, receipt in submitted.items()
     }
     stocks: dict[str, list[tuple[str, SecListingIssuer]]] = defaultdict(list)

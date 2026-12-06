@@ -3,13 +3,16 @@
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
+from uuid import UUID
 
 import pytest
 from botocore.exceptions import ReadTimeoutError
 from compression import zstd
 from tests.jobs.integration.test_listing_master_current import _Store
 from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance, _with_finance_reference
+from tests.jobs.integration.test_us_split_starter import _acquire
 from tests.jobs.integration.test_us_split_starter import capture as capture
+from tests.jobs.integration.test_us_technical_handoff import _preclose_test_roster
 
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
@@ -144,7 +147,7 @@ def test_unconfirmed_prepared_write_is_not_retried_or_reported_as_saved(
     assert store.head_keys == ([key] if committed else [])
 
 
-def test_one_checked_financial_read_preserves_actual_us_evaluation_clock(prepared):
+def test_same_day_checked_prices_and_finance_preserve_actual_us_evaluation_clock(prepared):
     store, pin, finance, prepared_at = prepared
     artifact = prepare_us_financial(pin, finance, prepared_at=prepared_at)
     assert save_prepared_us_financial(store, artifact, before_write=lambda: True) == "updated"
@@ -156,7 +159,7 @@ def test_one_checked_financial_read_preserves_actual_us_evaluation_clock(prepare
     )
     assert result is not None
     assert result.financial == finance
-    assert store.get_keys == [CURRENT_PREPARED_US_FINANCIAL_KEY]
+    assert store.get_keys == [CURRENT_PREPARED_US_FINANCIAL_KEY, us_split_current.SPLIT_CURRENT_KEY]
     assert store.head_keys == []
     assert result.financial.sec.cutoff < freeze
     assert read_prepared_us_pair(store, cutoff=prepared_at)[1:] == (pin.split_sha256, finance)
@@ -176,7 +179,7 @@ def test_different_price_or_scope_is_not_another_way_to_find_current_finance(pre
 
 
 @pytest.mark.parametrize("lost", ["missing", "corrupt"])
-def test_missing_prepared_pair_retains_prior_finance_without_blocking_initial_technical(
+def test_missing_prepared_pair_does_not_block_a_newer_actual_split(
     capture, prepared, tmp_path, lost
 ):
     _, raw, src, _, _ = capture
@@ -215,16 +218,27 @@ def test_missing_prepared_pair_retains_prior_finance_without_blocking_initial_te
         previous_sha256=current.sha256,
         previous_financial_reference=finance.reference,
     )
-    assert waiting is None
+    assert waiting == initial
     after = tmp_path / "after.sqlite"
     assert (
         seed_us_publication(after, previous=before, ready=waiting, source_key=key, cutoff=stamp)
-        == "retained"
+        == "published"
     )
-    assert read_publication(path=before, market="US") == read_publication(path=after, market="US")
+    old, latest = (read_publication(path=path, market="US") for path in (before, after))
+    assert old is not None
+    assert latest is not None
+    # The split is newer even though the prior optional finance clock was later.
+    assert latest.generation.evaluation_time < old.generation.evaluation_time
+    assert latest.generation.as_of == old.generation.as_of
+    assert latest.generation.inputs["split"].descriptor["cutoff_at"] == newer.cutoff_at.isoformat()
+    assert "financial" not in latest.generation.inputs
+    assert all(row.financial is None for row in latest.selection.result.rows)
 
 
-def test_prepared_projection_failure_retains_existing_saved_finance(prepared, tmp_path):
+@pytest.mark.parametrize("bad_listing", [False, True])
+def test_current_finance_subset_and_conflicts_are_joined_per_symbol(
+    prepared, tmp_path, bad_listing
+):
     store, pin, finance, stamp = prepared
     key = us_split_current.SPLIT_CURRENT_KEY
     assert (
@@ -242,35 +256,62 @@ def test_prepared_projection_failure_retains_existing_saved_finance(prepared, tm
         seed_us_publication(before, previous=None, ready=current, source_key=key, cutoff=stamp)
         == "published"
     )
-
-    # Byte frame and split binding are intact, but the financial group omitted its universe.
+    ((subject, association),) = finance.sec.by_instrument.items()
+    outside = f"us:alpaca:{UUID(int=122)}"
+    if bad_listing:
+        association = replace(association, listing_key=("XNYS", "OTHER"))
     later = stamp + timedelta(seconds=1)
-    incomplete = replace(
-        _with_finance_reference(finance, "sec:invalid"),
-        sec=replace(finance.sec, cutoff=later, by_instrument={}, unbound={}),
+    partial = _with_finance_reference(finance, "sec:current-subset")
+    partial = replace(
+        partial,
+        sec=replace(
+            partial.sec,
+            cutoff=later,
+            by_instrument={subject: association, outside: association},
+            unbound={},
+        ),
     )
     assert (
         save_prepared_us_financial(
-            store,
-            prepare_us_financial(pin, incomplete, prepared_at=later),
-            before_write=lambda: True,
+            store, prepare_us_financial(pin, partial, prepared_at=later), before_write=lambda: True
         )
         == "updated"
     )
-    proposed = us_split_current.read_current_us_technical(
+    latest = us_split_current.read_current_us_technical(
         store,
         cutoff=later,
         use_prepared_financial=True,
         previous_sha256=current.sha256,
         previous_financial_reference=finance.reference,
     )
-    assert proposed is not None
+    assert latest is not None
     after = tmp_path / "after.sqlite"
     assert (
-        seed_us_publication(after, previous=before, ready=proposed, source_key=key, cutoff=later)
-        == "retained"
+        seed_us_publication(after, previous=before, ready=latest, source_key=key, cutoff=later)
+        == "published"
     )
-    assert read_publication(path=before, market="US") == read_publication(path=after, market="US")
+    saved = read_publication(path=after, market="US")
+    assert saved is not None
+    assert saved.generation.inputs["financial"].reference == partial.reference
+    rows = {row.symbol: row for row in saved.selection.result.rows}
+    assert outside not in saved.selection.universe_tickers
+    assert rows["AAPL"].technical_state == "matched"
+    assert rows["AAPL"].admits_research
+    assert rows["AAPL"].financial.growth.state == "input_unresolved"
+    assert rows["AAPL"].financial.growth.missing == ("sec_financial_not_supplied",)
+    assert rows["AAPL"].financial.common_stock is None
+    observed = read_generation(saved.generation.generation_id, path=after, market="US")
+    assert observed is not None
+    finance_models = [m for m in observed.models if m.model_id == "company_financials"]
+    if bad_listing:
+        assert not finance_models
+        assert rows["BRK.B"].financial.growth.missing == ("sec_association_unverified",)
+        assert rows["BRK.B"].financial.common_stock is None
+    else:
+        (model,) = finance_models
+        assert model.subject == subject
+        assert model.payload["issuer_cik"] == association.issuer_cik
+        assert rows["BRK.B"].financial.common_stock is True
 
 
 def test_save_is_cas_newer_only_and_a_failed_prepare_does_not_replace_valid_input(prepared):
@@ -361,14 +402,10 @@ def test_same_original_bundle_can_recover_but_cannot_regress_to_a_partial_replay
 
 
 @pytest.mark.parametrize("same_bundle", [True, False])
-@pytest.mark.parametrize("prior_version", [1, 2])
-@pytest.mark.parametrize("new_recipe", [False, True])
-def test_runs_keep_a_complete_basis_if_prepared_moved_to_a_partial_replay_of_it(
-    prepared, tmp_path, same_bundle, prior_version, new_recipe
-):
+def test_latest_split_publishes_only_the_newly_proved_finance(prepared, tmp_path, same_bundle):
     store, pin, finance, stamp = prepared
     key = us_split_current.SPLIT_CURRENT_KEY
-    complete = _with_finance_reference(finance, f"sec:fixed:v{prior_version}:" + "7" * 64)
+    complete = _with_finance_reference(finance, "sec:fixed:v2:" + "7" * 64)
 
     def save(value, now, fixed=pin):
         at = replace(value, sec=replace(value.sec, cutoff=now))
@@ -390,8 +427,6 @@ def test_runs_keep_a_complete_basis_if_prepared_moved_to_a_partial_replay_of_it(
     intervening = _with_finance_reference(finance, "sec:fixed:v2:" + "8" * 64)
     assert save(intervening, stamp + timedelta(seconds=1)) == "updated"
     base = "sec:fixed:v2:" + ("7" if same_bundle else "9") * 64
-    if new_recipe:
-        base += ":recipe:native-fiscal-v7"
     partial = replace(
         complete, reference=base + ":incomplete:" + "0" * 64, operands_by_instrument={}
     )
@@ -420,28 +455,20 @@ def test_runs_keep_a_complete_basis_if_prepared_moved_to_a_partial_replay_of_it(
     assert proposed is not None
     assert proposed.sha256 == advanced.split_sha256
     after = tmp_path / "after.sqlite"
-    assert seed_us_publication(
-        after, previous=prior, ready=proposed, source_key=key, cutoff=later
-    ) == ("retained" if same_bundle else "published")
-    if same_bundle:
-        assert read_publication(path=after, market="US") == read_publication(
-            path=prior, market="US"
-        )
-    else:
-        assert previous_financial_reference(after) == partial.reference
-        publication = read_publication(path=after, market="US")
-        assert publication is not None
-        generation = read_generation(publication.generation.generation_id, path=after, market="US")
-        assert generation is not None
-        (observed,) = (m for m in generation.models if m.model_id == "company_financials")
-        assert observed.payload["issuer_observations"]["periodic"] == "annual_amendment_unresolved"
-
-    first = tmp_path / "first.sqlite"
     assert (
-        seed_us_publication(first, previous=None, ready=proposed, source_key=key, cutoff=later)
+        seed_us_publication(after, previous=prior, ready=proposed, source_key=key, cutoff=later)
         == "published"
     )
-    assert previous_financial_reference(first) == partial.reference
+    assert previous_financial_reference(after) == partial.reference
+    publication = read_publication(path=after, market="US")
+    assert publication is not None
+    generation = read_generation(publication.generation.generation_id, path=after, market="US")
+    assert generation is not None
+    (observed,) = (m for m in generation.models if m.model_id == "company_financials")
+    assert observed.payload["operands"] is None  # Never copy amounts from a prior Runs.
+    assert generation.inputs["split"].descriptor["split_sha256"] == advanced.split_sha256
+    if not same_bundle:
+        assert observed.payload["issuer_observations"]["periodic"] == "annual_amendment_unresolved"
 
 
 def test_same_bundle_new_recipe_keeps_original_until_a_later_evaluation(prepared, tmp_path):
@@ -535,3 +562,28 @@ def test_corrupt_multiple_or_oversize_frames_are_unavailable_but_r2_stop_escapes
     monkeypatch.setattr(store, "get_checked_object", stopped)
     with pytest.raises(R2OperationStopped, match="configured stop"):
         read_prepared_us_pair(store, cutoff=stamp)
+
+
+def test_prepared_pair_roundtrips_an_actual_current_roster_after_the_price_close(capture):
+    _, raw, baseline, _, _ = capture
+    rosters = _preclose_test_roster(baseline.cutoff_at - timedelta(seconds=1))
+    source, _, _ = _acquire(rosters, raw, failure="mixed_missing")
+    assert source is not None
+    store = _Store()
+    assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
+    body = store.values[us_split_current.SPLIT_CURRENT_KEY].body
+    wire = decode_wire(body)
+    pin = PreparedUSFinancialPin.from_split(wire, sha256=sha256(body).hexdigest(), body=body)
+    assert pin.target.price_session == raw.day.session
+    assert pin.target.listing.received_at > pin.target.price_close_at
+    stamp = baseline.cutoff_at + timedelta(minutes=1)
+    finance = _saved_finance(pin.target, stamp, available_at=stamp)
+    assert finance.sec.by_instrument
+    pair = prepare_us_financial(pin, finance, prepared_at=stamp)
+    assert save_prepared_us_financial(store, pair, before_write=lambda: True) == "updated"
+    assert read_prepared_us_pair(store, cutoff=stamp)[2] == finance
+    ready = us_split_current.read_current_us_technical(
+        store, cutoff=stamp, use_prepared_financial=True
+    )
+    assert ready is not None
+    assert ready.financial == finance

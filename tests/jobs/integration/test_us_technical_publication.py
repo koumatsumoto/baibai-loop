@@ -382,8 +382,6 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         _FRI,
         _MON,
         _MON_ORIGIN,
-        _WED,
-        _WED_ORIGIN,
         _native_split_fixture,
     )
     from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
@@ -405,6 +403,7 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         write_lake_store_origin,
     )
     from baibai_jobs.integration import models as job
+    from baibai_jobs.integration.us_history_current import CURRENT_US_SPLIT_HISTORY
     from baibai_jobs.integration.us_sec_prepared import (
         CURRENT_PREPARED_US_FINANCIAL_KEY,
         PreparedUSFinancialPin,
@@ -418,16 +417,16 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     )
     from baibai_jobs.integration.us_split_wire import source_from_wire
 
-    # The actual US daily entry gives the JP model entry a sealed Wednesday/Friday
-    # source. Keep the two dates and the exact candidate through read-back.
+    # No old US roster exists: Friday's prices remain Friday's, while the daily
+    # entry selects the current Monday inventory and carries both exact clocks.
     code, report, _, store = us_daily(
         quoted=("AAPL",),
-        identity_seen=_WED_ORIGIN - timedelta(days=60),
+        received_at=None,
         split_reply=_native_split_fixture([], expect_master=_MON),
     )
     assert code == 0
     assert report["split_technical"] == "updated"
-    assert report["sip_prices"]["listing_session"] == _WED.isoformat()
+    assert report["sip_prices"]["listing_session"] == _MON.isoformat()
     assert report["sip_prices"]["session"] == _FRI.isoformat()
     raw = read_alpaca_sip_day(store, session=_FRI)
     assert raw is not None
@@ -443,8 +442,14 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     monkeypatch.setattr(selection_store, "datetime", Clock)
 
     us_reads = []
+    archive_reads = []
 
     class OptionalReader:
+        def head(self, key):
+            assert key == CURRENT_US_SPLIT_HISTORY
+            archive_reads.append(key)
+            return store.head(key)
+
         def get_checked_object(self, key, *, max_bytes):
             assert key in {SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY}
             us_reads.append(key)
@@ -525,27 +530,27 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     if prepared_financial:
         pin = PreparedUSFinancialPin.from_split(split, sha256=split_sha, body=split_body)
         assert pin.target.price_session == _FRI
-        assert pin.target.previous_session == pin.target.listing.slice.session == _WED
+        assert pin.target.listing.slice.session == _MON
+        assert pin.target.listing.received_at == _MON_ORIGIN > pin.target.price_close_at
         finance = _saved_finance(pin.target, fin_cutoff, symbol="AAPL", venue="Nasdaq")
         packet = prepare_us_financial(pin, finance, prepared_at=fin_cutoff + timedelta(seconds=5))
         assert save_prepared_us_financial(store, packet, before_write=lambda: True) == "updated"
 
     store.get_keys.clear()
     assert job.main(args) == 0
-    expected_us_reads = [CURRENT_PREPARED_US_FINANCIAL_KEY]
-    if not prepared_financial:
-        expected_us_reads.append(SPLIT_CURRENT_KEY)
+    expected_us_reads = [CURRENT_PREPARED_US_FINANCIAL_KEY, SPLIT_CURRENT_KEY]
     assert us_reads == expected_us_reads
+    assert archive_reads == [CURRENT_US_SPLIT_HISTORY]
     published_notice = json.loads(notice.read_text())
     assert published_notice["us_technical_publication"] == "published"
     result = read_publication(path=kwargs["runs"], market="US")
     assert result is not None
     assert result.generation.as_of == _FRI
     assert result.selection.result.tickers == (f"us:alpaca:{UUID(int=1)}",)
-    assert result.generation.inputs["split"].descriptor["listing_session"] == _WED.isoformat()
+    assert result.generation.inputs["split"].descriptor["listing_session"] == _MON.isoformat()
     assert (
         result.generation.inputs["split"].descriptor["listing_received_at"]
-        == _WED_ORIGIN.isoformat()
+        == _MON_ORIGIN.isoformat()
     )
     assert result.generation.inputs["split"].descriptor["max_split_history_sessions"] == 21
     assert result.generation.inputs["split"].descriptor["raw_day_sha256"] == raw.sha256
@@ -618,6 +623,7 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         us_reads.clear()
         assert job.main(args) == 0
         assert us_reads == expected_us_reads
+        assert archive_reads == [CURRENT_US_SPLIT_HISTORY]
         assert json.loads(notice.read_text())["us_technical_publication"] == "retained"
         assert _us_wire(kwargs["runs"]) == retained
         if prepared_financial:

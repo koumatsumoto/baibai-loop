@@ -459,7 +459,10 @@ class SectorObservationDateTests(unittest.TestCase):
 
             lagging = view()
             self.assertEqual(lagging["points"][0]["observation_date"], str(thursday))
-            self.assertEqual(lagging["sectors"], [])
+            (lagging_sector,) = lagging["sectors"]
+            self.assertEqual(lagging_sector["observation_date"], str(thursday))
+            self.assertEqual(lagging_sector["ticker_count"], 1)
+            self.assertEqual(lagging_sector["median_return_20d"], 0.0)
             seed_daily_bars(path, [("1321", str(friday), 100, 1)])
             (sector,) = view()["sectors"]
             self.assertEqual(sector["observation_date"], str(friday))
@@ -498,7 +501,7 @@ def test_weekly_breadth_does_not_project_current_domestic_common_stock_backward(
 
 @pytest.mark.parametrize("prepared_read", [False, True])
 @pytest.mark.parametrize("has_friday_master", [False, True])
-def test_breadth_never_uses_a_master_snapshot_later_than_its_benchmark_close(
+def test_current_price_view_uses_current_list_but_does_not_change_observation_day(
     tmp_path, prepared_read, has_friday_master
 ):
     path = tmp_path / "market.sqlite"
@@ -551,10 +554,12 @@ def test_breadth_never_uses_a_master_snapshot_later_than_its_benchmark_close(
     assert delayed["points"][0] == {
         **old,
         "date": str(monday),
-        "breadth_pct_above_ma20": None,
-        "breadth_sample_size": 0,
+        "breadth_pct_above_ma20": 0.0,
+        "breadth_sample_size": 1,
     }
-    assert delayed["sectors"] == []
+    (delayed_sector,) = delayed["sectors"]
+    assert delayed_sector["sector_33"] == "小売業"
+    assert delayed_sector["observation_date"] == str(friday)
     assert delayed["master_snapshot_date"] == str(monday)
 
     # The fresh cohort really does change after the matching closes arrive. The
@@ -751,9 +756,12 @@ def test_public_current_snapshot_keeps_prices_and_reports_older_taxonomy(tmp_pat
     assert payload["master_snapshot_date"] == (
         (_ASOF - timedelta(days=1)).isoformat() if basis == "older_session" else None
     )
-    assert payload["sectors"] == []
-    assert [point["breadth_sample_size"] for point in payload["points"]] == [0, 0]
-    assert all(point["breadth_pct_above_ma20"] is None for point in payload["points"])
+    usable = basis == "older_session"
+    assert len(payload["sectors"]) == int(usable)
+    assert [point["breadth_sample_size"] for point in payload["points"]] == [0, int(usable)]
+    assert payload["points"][0]["breadth_pct_above_ma20"] is None
+    # CLI preserves its real minimum breadth sample (do not weaken it in production).
+    assert payload["points"][-1]["breadth_pct_above_ma20"] is None
     assert payload["points"][-1]["benchmark_return_20d"] == 0.5
     assert ("breadth and sectors unavailable" in result.err) == (
         basis in {"missing", "malformed", "invalid_row"}
@@ -804,11 +812,44 @@ def test_public_current_snapshot_on_verified_closure_never_backcasts_membership(
     active = payload["points"][-1]
     assert active["observation_date"] == end.isoformat()
     assert active["benchmark_return_20d"] == 0.5
-    if lagging_prices:
-        assert active["breadth_sample_size"] == 0
-        assert payload["sectors"] == []
-    else:
-        assert active["breadth_sample_size"] == 1
-        (sector,) = payload["sectors"]
-        assert sector["sector_33"] == "建設業"
-        assert sector["pct_above_ma20"] == 1
+    assert active["breadth_sample_size"] == 1
+    (sector,) = payload["sectors"]
+    assert sector["sector_33"] == "建設業"
+    assert sector["observation_date"] == end.isoformat()
+    assert sector["pct_above_ma20"] == 1
+
+
+def test_latest_price_cross_section_uses_the_current_list_without_backfilling_weekly_breadth(
+    tmp_path, caplog
+):
+    path = tmp_path / "market.sqlite"
+    prior = _ASOF - timedelta(days=7)
+    _insert_bars(path, "1321", [100.0] * 70, end=_ASOF)
+    _insert_bars(path, "LIVE", [100.0] * 69 + [125.0], end=_ASOF)
+    _insert_bars(path, "OLD1", [100.0] * 69 + [300.0], end=prior)
+    _insert_bars(path, "FUND", [100.0] * 69 + [300.0], end=_ASOF)
+    _calendar(path, {prior: "1", _ASOF: "1"})
+    arguments = dict(sqlite_path=path, asof_date=_ASOF, history_weeks=2, min_breadth_sample=1)
+    unclassified = build_market_snapshot(**arguments)
+    actual = build_market_snapshot(
+        **arguments,
+        read_current_master=_current_reader(
+            _current_section(
+                {"LIVE0": "建設業", "OLD10": "建設業", "FUND0": "その他"},
+                session=prior,
+                funds=("FUND0",),
+            )
+        ),
+    )
+    assert actual["master_snapshot_date"] == str(prior)
+    assert "older JP listing master used" in caplog.text
+    assert actual["points"][0] == unclassified["points"][0]
+    assert actual["points"][-1] == {
+        **unclassified["points"][-1],
+        "breadth_sample_size": 1,
+        "breadth_pct_above_ma20": 1.0,
+    }
+    (sector,) = actual["sectors"]
+    assert sector["observation_date"] == str(_ASOF)
+    assert sector["ticker_count"] == 1
+    assert sector["median_return_20d"] == 0.25

@@ -19,9 +19,9 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     capture_sec_edgar,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
+    SecCurrentIdentity,
     SecFilingReceipts,
     SecIssuerReceipts,
-    SecPrecloseIdentity,
     SecRawReceipt,
     read_sec_intake_current,
     write_sec_intake_current,
@@ -462,7 +462,7 @@ def test_a_transient_cover_read_does_not_claim_the_complete_replay_reference(
 @pytest.mark.parametrize(
     ("sic", "expected"), [("2080", True), ("7370", True), ("6021", False), ("6770", None)]
 )
-def test_profit_margin_uses_the_same_filed_issuer_industry_known_before_price_close(
+def test_profit_margin_uses_the_same_issuer_industry_known_by_evaluation(
     target, originals, sic, expected
 ):
     store, _, _, cutoff = originals
@@ -517,7 +517,7 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
         cik: _save_sec_json(store, sec._submissions(symbol, cik=cik, at=stamp))
         for symbol, cik in deferred
     }
-    proof = SecPrecloseIdentity(
+    proof = SecCurrentIdentity(
         listing_session=listing.slice.session,
         listing_sha256=target.listing_sha256,
         directory=_save_sec_directory(store, sec._directory(rows, at=stamp)),
@@ -526,21 +526,6 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
     checkpoint = previous.checkpoint.with_observed_identity(proof, as_of=target.price_close_at)
     previous = write_sec_intake_current(store, checkpoint, previous=previous)
 
-    # The preclose roster is no longer current by the time the separately pinned reader opens it.
-    after = timedelta(days=3)
-    newer = proof.model_copy(
-        update={
-            "listing_session": proof.listing_session + after,
-            "listing_sha256": "9" * 64,
-            "directory": _save_sec_directory(store, sec._directory(rows, at=stamp + after)),
-            "submissions": {},
-        }
-    )
-    write_sec_intake_current(
-        store,
-        checkpoint.with_observed_identity(newer, as_of=target.price_close_at + after),
-        previous=previous,
-    )
     get_verified = store.get_verified_object
     unused = {ref.body_sha256 for ref in refs.values()}
     reads = []
@@ -960,7 +945,7 @@ def test_missing_original_of_one_issuer_does_not_hide_independent_verified_perio
             "OTHER", cik=other, venue="Nasdaq", at=directory.received_at + timedelta(seconds=1)
         ),
     )
-    proof = SecPrecloseIdentity(
+    proof = SecCurrentIdentity(
         listing_session=listing.slice.session,
         listing_sha256=target.listing_sha256,
         directory=directory_ref,
@@ -1001,3 +986,59 @@ def test_missing_original_of_one_issuer_does_not_hide_independent_verified_perio
     else:
         assert result.sec.unbound == {"us:alpaca:other": "submissions_missing"}
     assert result.operands_by_instrument["us:alpaca:class-c"].annual is not None
+
+
+def test_after_close_current_issuer_originals_are_usable_without_a_matching_old_roster(
+    target, originals
+):
+    store, period, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    checkpoint = saved.checkpoint
+    old = checkpoint.identity
+    assert old is not None
+    received = target.price_close_at + timedelta(minutes=1)
+    current_listing = sec._master(
+        seen=received,
+        received=received,
+        listings=(
+            ("XNAS", "GOOG", "us:alpaca:refreshed-class-c"),
+            ("XNAS", "GOOGL", "us:alpaca:refreshed-class-a"),
+        ),
+    )
+    current = USSecDailyTarget(current_listing, target.price_close_at)
+    directory_at = received + timedelta(seconds=1)
+    submissions_at = directory_at + timedelta(seconds=1)
+    directory = _save_sec_directory(store, sec._directory(at=directory_at))
+    submitted = _save_sec_json(store, sec._submissions("GOOG", "GOOGL", at=submissions_at))
+    proof = SecCurrentIdentity(
+        listing_session=old.listing_session,
+        listing_sha256=old.listing_sha256,
+        directory=directory,
+        submissions={sec._CIK: submitted},
+    )
+    assert proof.listing_sha256 != current.listing_sha256
+    write_sec_intake_current(
+        store, checkpoint.model_copy(update={"identity": proof}), previous=saved
+    )
+
+    result = read_fixed_us_sec_financial(store, current, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    assert result.sec.price_close_at == target.price_close_at
+    assert result.sec.directory_received_at == directory_at > target.price_close_at
+    assert result.sec.listing_sha256 == current.listing_sha256
+    security = result.sec.by_instrument["us:alpaca:refreshed-class-c"]
+    assert security.issuer_cik == sec._CIK
+    assert security.reported_ticker.received_at == submissions_at
+    assert result.sec.by_issuer[sec._CIK].periodic_period_end == period.report_end
+    assert result.operands_by_instrument["us:alpaca:refreshed-class-c"].equity.amount_usd == 80
+
+    assert (
+        read_fixed_us_sec_financial(store, current, cutoff=directory_at, previous_reference=None)
+        is None  # The SEC submission itself is still in the future, not just its filing cover.
+    )
+    assert (
+        read_fixed_us_sec_financial(
+            store, current, cutoff=cutoff, previous_reference=result.reference
+        )
+        is None
+    )

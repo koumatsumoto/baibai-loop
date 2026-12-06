@@ -14,11 +14,8 @@ from typing import Annotated, Literal, Protocol, Self
 from compression import zstd
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
-    matches_alpaca_preclose_listing,
-    matches_alpaca_previous_listing,
-)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
     decode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
@@ -39,7 +36,7 @@ from baibai_jobs.integration.us_sec_financial_read import (
     would_downgrade_sec_replay,
 )
 from baibai_jobs.integration.us_split_wire import WIRE_LIMIT as SPLIT_WIRE_LIMIT
-from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire, split_previous_session
+from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire
 
 CURRENT_PREPARED_US_FINANCIAL_KEY = "l2/us/sec-financial/v1/current.bin"
 _FINANCIAL_WIRE_LIMIT = 12 * 1024 * 1024
@@ -64,24 +61,16 @@ class PreparedUSFinancialPin:
     @classmethod
     def from_split(cls, split: SplitWire, *, sha256: str, body: bytes) -> Self:
         listing = decode_current_listing_master(split.listing.encode()).get("US")
-        if listing is None:
-            raise ValueError("prepared SEC input needs the exact US split listing")
-        previous = split_previous_session(split)
-        matches = (
-            matches_alpaca_preclose_listing(
-                listing, session=split.session, close_at=split.raw_closed_at
-            )
-            if previous is None
-            else matches_alpaca_previous_listing(
-                listing,
-                session=split.session,
-                previous_session=previous,
-                close_at=split.raw_closed_at,
-            )
-        )
-        if not matches:
-            raise ValueError("prepared SEC input needs the exact US split listing")
-        target = USSecDailyTarget(listing, split.raw_closed_at, previous_session=previous)
+        if (
+            listing is None
+            or listing.source != ALPACA_ASSETS_SOURCE
+            or listing.received_at > split.cutoff
+            or split.raw_closed_at > split.cutoff
+        ):
+            raise ValueError("prepared SEC input requires the observed split source")
+        target = USSecDailyTarget(listing, split.raw_closed_at)
+        if target.price_session != split.session:
+            raise ValueError("prepared SEC input price session differs from its close")
         return cls(
             sha256,
             split.raw_sha256,

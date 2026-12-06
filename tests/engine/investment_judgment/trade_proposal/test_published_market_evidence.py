@@ -6,11 +6,6 @@ from copy import deepcopy
 from datetime import timedelta
 
 import pytest
-from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
-from baibai_engine.investment_judgment.market_assessment.query import assessment_by_id
-from baibai_engine.investment_judgment.workflow.selection_evidence import read_selection_evidence
-from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.sources.proposal import read_proposal_views
 from tests.engine.investment_judgment.judgment_retrospective.test_retrospective_market_context import (
     _scaffold,
 )
@@ -21,7 +16,12 @@ from tests.engine.investment_judgment.workflow import test_selection_evidence as
 from tests.helpers.assessment_history import publish_at_declared_time
 from tests.helpers.proposal import PUBLISHED, read_saved_proposal
 
+from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
+from baibai_engine.investment_judgment.market_assessment.query import assessment_by_id
 from baibai_engine.investment_judgment.trade_proposal.query import saved_proposal_market_context
+from baibai_engine.investment_judgment.workflow.selection_evidence import read_selection_evidence
+from baibai_engine.storage.sqlite.application.read import connect_read_only
+from baibai_web.sources.proposal import read_proposal_views
 
 
 def _case(tmp_path, monkeypatch, *, market=True, legacy_clock=False, **kwargs):

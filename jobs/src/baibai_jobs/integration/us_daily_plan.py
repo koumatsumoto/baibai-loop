@@ -24,10 +24,6 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
     AlpacaSIPDailyBatch,
     plan_alpaca_sip_daily_batches,
 )
-from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
-    alpaca_research_ids_for_close,
-    matches_alpaca_preclose_listing,
-)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
@@ -102,27 +98,17 @@ def plan_current_us_daily_prices(
     adjustment: Literal["raw", "split"],
     price_close_at: datetime | None = None,
     closed_session_pin: bool = False,
-    previous_session: date | None = None,
 ) -> USDailyPricePlan | None:
-    """Use today's scope on an open NY day, even before its close.
-
-    Use the explicitly supplied pin's source, not an automatic provider fallback.
-    A weekend does not create a retroactive listing, broker decision or price.
-    """
-    if (closed_session_pin or previous_session is not None) and (
-        current is None or current.source != ALPACA_ASSETS_SOURCE
-    ):
+    """Use literal Alpaca targets or independently qualified broker symbols."""
+    if closed_session_pin and (current is None or current.source != ALPACA_ASSETS_SOURCE):
         return None
     if current is not None and current.source == ALPACA_ASSETS_SOURCE:
-        return plan_current_alpaca_research_prices(
+        return plan_alpaca_current_roster_prices(
             current,
-            today_open=today_open,
             price_session=price_session,
+            closed_at=price_close_at,
             cutoff=cutoff,
             adjustment=adjustment,
-            price_close_at=price_close_at,
-            closed_session_pin=closed_session_pin,
-            previous_session=previous_session,
         )
     if cutoff.utcoffset() is None:
         raise ValueError("US daily price plan requires a timezone")
@@ -157,41 +143,27 @@ def plan_current_us_daily_prices(
     return _daily_plan(scope.effective_session, price_session, price_targets, adjustment)
 
 
-def plan_current_alpaca_research_prices(
+def plan_alpaca_current_roster_prices(
     current: CurrentListingMarket | None,
     *,
-    today_open: bool,
     price_session: date,
+    closed_at: datetime | None,
     cutoff: datetime,
-    adjustment: Literal["raw", "split"],
-    price_close_at: datetime | None = None,
-    closed_session_pin: bool = False,
-    previous_session: date | None = None,
+    adjustment: Literal["raw", "split"] = "raw",
 ) -> USDailyPricePlan | None:
-    """Plan explicit current research coverage without making broker-order claims."""
-    identities = alpaca_research_ids_for_close(
-        current,
-        require_today_roster=today_open and not closed_session_pin,
-        price_session=price_session,
-        price_close_at=price_close_at,
-        cutoff=cutoff,
-        previous_session=previous_session,
-    )
-    if current is None or not identities:
-        return None
+    """Use an actual Alpaca roster only to choose literal SIP request symbols."""
     if (
-        closed_session_pin
-        and previous_session is None
-        and (
-            price_close_at is None
-            or not matches_alpaca_preclose_listing(
-                current, session=price_session, close_at=price_close_at
-            )
-        )
+        current is None
+        or current.source != ALPACA_ASSETS_SOURCE
+        or cutoff.utcoffset() is None
+        or closed_at is None
+        or closed_at.utcoffset() is None
+        or closed_at.astimezone(_NY).date() != price_session
+        or current.received_at > cutoff
+        or closed_at > cutoff
     ):
         return None
-    targets = [USPriceTarget(key, instrument_id) for key, instrument_id in identities]
-    return _daily_plan(current.slice.session, price_session, targets, adjustment)
+    return _alpaca_plan(current, price_session, adjustment)
 
 
 def plan_alpaca_current_roster_backfill(
@@ -207,10 +179,18 @@ def plan_alpaca_current_roster_backfill(
         or any(row.identity_observed_at != current.received_at for row in current.slice.rows)
     ):
         return None
-    targets = [
-        USPriceTarget(key, identity) for key, identity in active_us_listing_ids(current).items()
-    ]
-    return _daily_plan(current.slice.session, price_session, targets, "raw")
+    return _alpaca_plan(current, price_session, "raw")
+
+
+def _alpaca_plan(
+    current: CurrentListingMarket, price_session: date, adjustment: Literal["raw", "split"]
+) -> USDailyPricePlan | None:
+    return _daily_plan(
+        current.slice.session,
+        price_session,
+        [USPriceTarget(key, identity) for key, identity in active_us_listing_ids(current).items()],
+        adjustment,
+    )
 
 
 def _daily_plan(
@@ -311,10 +291,9 @@ def plan_us_technical_scope(
     cutoff: datetime,
     sample: USTechnicalSampleKey | None = None,
     closed_session_pin: bool = False,
-    previous_session: date | None = None,
     expected_price_session: date | None = None,
 ) -> USTechnicalScope | None:
-    """Keep the ordinary scope unless using the exact previous finished session's pin."""
+    """Plan confirmed market sessions and current targets; preserve the wire profile."""
     if closed_session_pin and sample is not None:
         raise ValueError("closed-session technical scope cannot be used for a trial")
     if cutoff.utcoffset() is None:
@@ -325,8 +304,6 @@ def plan_us_technical_scope(
     if current is None or window is None:
         return None
     calendar, closes, start_clock, today_open = window
-    if previous_session is not None and calendar.trading_dates[-2] != previous_session:
-        return None
     plan = plan_current_us_daily_prices(
         current,
         today_open=today_open,
@@ -335,7 +312,6 @@ def plan_us_technical_scope(
         cutoff=cutoff,
         adjustment="split",
         closed_session_pin=closed_session_pin,
-        previous_session=previous_session,
     )
     if plan is None:
         return None

@@ -10,6 +10,13 @@ from pathlib import Path
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     ProposalConflictError,
 )
+from baibai_engine.investment_judgment.trade_proposal.query import (
+    ProposalRecordReader,
+    _require_ref,
+    load_investment_proposal,
+    load_latest_investment_proposal,
+    proposal_records,
+)
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     HumanProposalReport,
     HumanProposalReportDraft,
@@ -22,14 +29,6 @@ from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.application.write import connect_existing
-
-from baibai_engine.investment_judgment.trade_proposal.query import (
-    ProposalRecordReader,
-    _require_ref,
-    load_investment_proposal,
-    load_latest_investment_proposal,
-    proposal_records,
-)
 
 
 class ProposalRecordService:

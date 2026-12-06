@@ -9,7 +9,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import groupby
-from typing import Literal
+from typing import Literal, cast
 
 from baibai_engine.investment_judgment.stock_assessment.store import (
     ReviewedAssessment,
@@ -26,14 +26,13 @@ from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     ProposalRecords,
     ProposalReference,
 )
-from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionV5,
-    selection_payload_and_sha256,
-)
-
 from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
     estimate_missing,
     saved_master_identity,
+)
+from baibai_engine.investment_judgment.workflow.selection import (
+    GeneratedResearchSelectionV5,
+    selection_payload_and_sha256,
 )
 
 
@@ -405,7 +404,7 @@ class ProposalRecordReader:
                 raise ProposalConflictError("invalid stored proposal publication header") from error
             for _, proposal_id in headers:
                 if self.erroneous_correction(proposal_id) is None:
-                    return proposal_id
+                    return cast(str, proposal_id)
         return None
 
     def read(
