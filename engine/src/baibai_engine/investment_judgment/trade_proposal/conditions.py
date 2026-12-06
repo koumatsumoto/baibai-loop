@@ -202,21 +202,25 @@ def buy_evaluator(
 
 
 def buy_evaluation_payload(
-    result: BuyTermsEvaluation, *, order_blockers: tuple[GateReason, ...] = ()
+    result: BuyTermsEvaluation,
+    *,
+    order_blockers: tuple[GateReason, ...] = (),
+    show_order_amounts: bool = True,
 ) -> dict[str, object]:
     # 終値・仮の指値での一株価値は、元の注文案を再利用できることとは別。
     reasons = {reason.code: reason for reason in (*order_blockers, *result.hard_blockers)}
+    show_order_amounts = show_order_amounts and not order_blockers
     return {
         "hard_blockers": [reason.model_dump(mode="json") for reason in reasons.values()],
         "maximum_price_yen": None
         if result.maximum_price_yen is None
         else str(result.maximum_price_yen),
-        "quantity": 0 if order_blockers else result.quantity,
-        "maximum_quantity": None if order_blockers else result.maximum_quantity,
+        "quantity": result.quantity if show_order_amounts else 0,
+        "maximum_quantity": result.maximum_quantity if show_order_amounts else None,
         "current_price_above_maximum": result.current_price_above_maximum,
         "current_price_projection": result.current_price_projection,
         "limit_price_projection": result.limit_price_projection,
-        "capital_comparison": None if order_blockers else result.capital_comparison,
+        "capital_comparison": result.capital_comparison if show_order_amounts else None,
     }
 
 
