@@ -126,6 +126,23 @@ def _r20_index_sector_windows(market: dict[str, JsonValue]) -> dict[str, JsonVal
     }
 
 
+def _label_reported_annual_fcf(values: dict[str, JsonValue]) -> None:
+    flows = values.get("edinet_reported_flows")
+    if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
+        return
+    period = flows.get("filing_fiscal_period")
+    if not isinstance(period, dict) or not period.get("start") or not period.get("end"):
+        return
+    if values.get("fcf_yield") is None:
+        return
+    # Filing-year completeness does not establish a newer trailing period.
+    values["reported_annual_fcf_yield"] = {
+        "value": values.pop("fcf_yield"),
+        "filing_fiscal_period": period,
+        "reported_period_quality": values.pop("ttm_quality_fcf_yield", None),
+    }
+
+
 def project_generated_inputs(
     saved: ModelInputSlice,
     *,
@@ -209,18 +226,19 @@ def project_generated_inputs(
                 ticker=ticker,
                 known_on=saved.evaluation_time.astimezone(JST).date(),
             )
-            if limit is not None:
-                financial = models.get("company_financials")
-                values = financial.get("financial") if isinstance(financial, dict) else None
-                if isinstance(financial, dict) and isinstance(values, dict):
+            financial = models.get("company_financials")
+            values = financial.get("financial") if isinstance(financial, dict) else None
+            if isinstance(financial, dict) and isinstance(values, dict):
+                _label_reported_annual_fcf(values)
+                if limit is not None:
                     label_reported_cash(values, limit, GENERATED_YIELDS)
                     if "reported_cash_flow_basis" in values and financial_index is not None:
                         financial["full_result_ref"] = (
                             f"/inputs/generation/models/{financial_index}/payload"
                         )
-                elif proposal_view and limit.sector is not None:
-                    # 提案は査読された個社評価を使う。この表示だけで財務を再推定しない。
-                    row["reported_cash_flow_basis"] = limit.explanation()
+            elif proposal_view and limit is not None and limit.sector is not None:
+                # 提案は査読された個社評価を使う。この表示だけで財務を再推定しない。
+                row["reported_cash_flow_basis"] = limit.explanation()
         if proposal_view:
             row["omitted_from_view"] = sorted(available - _PROPOSAL_MODELS)
             market = models.get("market_context")

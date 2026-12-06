@@ -285,10 +285,9 @@ def refresh_listing_slice(
 ) -> ListingRefresh:
     """Use an already verified, coherent capture for one local-market session.
 
-    A partial or older capture cannot replace current state. Absent JP rows are
-    not part of the current list, and absence alone is not a delisting. US broker
-    bindings still need prior identity state; venue overlaps and conflicting
-    official notices block only the affected listings.
+    A partial or older capture cannot replace the current section. The JP list
+    represents the current native rows only. The explicit Nasdaq/Rakuten path
+    has a separate continuity contract for its existing broker bindings.
     """
     if previous is not None and (previous.market != market or session < previous.session):
         raise ValueError("other-market or older listing session cannot replace this slice")
@@ -296,6 +295,14 @@ def refresh_listing_slice(
     if market != "JP" and any(listing.japan is not None for listing in native.values()):
         raise ValueError("Japan listing attributes require a JP slice")
     events = tuple(verified_events)
+    if market == "JP":
+        if events:
+            raise ValueError("current JP list contains native observations only")
+        rows = tuple(
+            ListingMasterRow(key, row.security_name, row.issue_type, "listed", japan=row.japan)
+            for key, row in sorted(native.items())
+        )
+        return ListingRefresh(ListingSlice(market, session, rows), ())
     fingerprint = _input_fingerprint(native, events)
     if (
         previous is not None
@@ -348,18 +355,7 @@ def refresh_listing_slice(
             moved[key] = prior[old_key]
 
     keys = native.keys() | future_sessions.keys() | positive_events
-    if market == "US":
-        keys.update(prior)
-    else:
-        # Do not carry yesterday's omissions forward. Only actual notices can
-        # keep their unresolved targets visible until their effective session.
-        for notice in events:
-            if notice.effective_session >= session:
-                keys.update(
-                    key
-                    for key in (notice.key, notice.previous_key)
-                    if key is not None and key in prior
-                )
+    keys.update(prior)
     current: dict[ListingKey, ListingMasterRow] = {}
     for key in sorted(keys):
         former, listing, event = prior.get(key), native.get(key), active.get(key)

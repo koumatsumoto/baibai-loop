@@ -24,7 +24,6 @@ from baibai_engine.data_collection.providers.jquants.master_native import (
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ObservedListing,
-    VerifiedListingEvent,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     NASDAQ_DIRECTORY_SOURCE,
@@ -95,7 +94,7 @@ def _owners(tmp_path):
     return store, calendar, master
 
 
-def _refresh(store, calendar, master, *, day=_DAY, evaluated_at=_AT, events=()):
+def _refresh(store, calendar, master, *, day=_DAY, evaluated_at=_AT):
     fixed = master.fixed()
     resolved = list(resolved_master_requests(store, fixed, days=(day,)))
     return refresh_current_jp_listings(
@@ -104,7 +103,6 @@ def _refresh(store, calendar, master, *, day=_DAY, evaluated_at=_AT, events=()):
         evaluated_at=evaluated_at,
         calendar=calendar.fixed(),
         master=ExactMasterReceipt(fixed, resolved[0][1]) if resolved else None,
-        verified_events=events,
     )
 
 
@@ -141,10 +139,7 @@ def test_open_cash_session_writes_only_one_current_file_from_exact_native_pages(
     store.get_keys.clear()
     store.put_keys.clear()
 
-    noticed = VerifiedListingEvent(
-        "listed", ("XTKS", "56A70"), _DAY + timedelta(days=3), "verified full issue fixture"
-    )
-    assert _refresh(store, calendar, master, events=(noticed,)) == "updated"
+    assert _refresh(store, calendar, master) == "updated"
     master_packs = [key for key in store.get_keys if "/master/v1/packs/" in key]
     assert len(master_packs) == 1
     assert selected_pack in master_packs[0]
@@ -166,8 +161,9 @@ def test_open_cash_session_writes_only_one_current_file_from_exact_native_pages(
     rows = {row.key: row for row in jp.slice.rows}
     assert rows[("XTKS", "10000")].japan.sector_33 == "証券・商品先物取引業"
     assert rows[("XTKS", "10005")].issue_type == "preferred_stock"
-    assert rows[noticed.key].listing_state == "scheduled"
-    assert _refresh(store, calendar, master, events=(noticed,)) == "unchanged"
+    assert len(rows) == jp.received_count
+    assert all(row.instrument_id is None for row in rows.values())
+    assert _refresh(store, calendar, master) == "unchanged"
     assert store.put_keys == [LISTING_MASTER_CURRENT_KEY]
 
 
@@ -258,9 +254,7 @@ def test_invalid_native_master_cannot_replace_last_good_current(tmp_path, case, 
     assert not store.put_keys
 
 
-def test_delayed_previous_session_never_rolls_back_current_and_notice_requires_exact_class(
-    tmp_path,
-):
+def test_delayed_previous_session_never_rolls_back_current(tmp_path):
     store, calendar, master = _owners(tmp_path)
     _calendar(calendar)
     _calendar(calendar, day=_PREV)
@@ -269,9 +263,5 @@ def test_delayed_previous_session_never_rolls_back_current_and_notice_requires_e
     before = store.values[LISTING_MASTER_CURRENT_KEY]
     store.put_keys.clear()
     assert _refresh(store, calendar, master, day=_PREV) == "stale"
-    for key in [("XTKS", "1000"), ("XNAS", "10000"), ("XTKS", "12a45")]:
-        notice = VerifiedListingEvent("delisted", key, _DAY, "ambiguous identity fixture")
-        with pytest.raises(ValueError, match="exact TSE issue and class"):
-            _refresh(store, calendar, master, events=(notice,))
     assert not store.put_keys
     assert store.values[LISTING_MASTER_CURRENT_KEY] == before

@@ -110,19 +110,8 @@ class USProposalView(BaseModel):
     unresolved: list[str]
 
 
-class USProposalHistoryView(BaseModel):
-    """Recent publication slots. The readable latest is carried only at the root."""
-
-    status: Literal["ready", "empty", "partial", "unavailable"]
-    error: str | None
-    proposals: list[USProposalView]
-    unavailable_proposal_ids: list[str]
-    has_more: bool | None
-
-
 class LatestUSProposalView(BaseModel):
     generated_at: datetime
     status: Literal["ready", "empty", "unavailable"]
     error: str | None
     proposal: USProposalView | None
-    history: USProposalHistoryView

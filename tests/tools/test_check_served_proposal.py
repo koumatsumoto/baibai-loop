@@ -16,7 +16,7 @@ from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
 )
 from baibai_engine.investment_judgment.trade_proposal.records import ProposalRecordService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 
 def _publish(case, *, at=PUBLISHED, **draft):
@@ -29,7 +29,7 @@ def _publish(case, *, at=PUBLISHED, **draft):
 
 
 def _capture(case, path):
-    latest, _ = read_proposal_views(case.app, generated_at=PUBLISHED + timedelta(days=1))
+    latest = read_latest_proposal(case.app, generated_at=PUBLISHED + timedelta(days=1))
     path.write_text(latest.model_dump_json(), encoding="utf-8")
     return path
 
@@ -179,9 +179,8 @@ def test_missing_market_and_unreadable_prior_report_do_not_block_current_v5(tmp_
         )
     case.market.unlink()
     case.runs.unlink()
-    _, history = read_proposal_views(case.app)
-    assert history.status == "partial"
-    assert history.unavailable_proposal_ids == [old.proposal_id]
+    selected = read_latest_proposal(case.app)
+    assert selected.proposal.proposal_id == current.proposal_id
     latest = _capture(case, tmp_path / "private-latest.json")
     before = case.app.read_bytes()
     assert (

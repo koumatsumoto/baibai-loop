@@ -1,5 +1,4 @@
 import type { SavedProposalView } from '../api/types'
-import { jstDateTimeParts } from './format'
 
 export const ACTION_LABEL: Record<SavedProposalView['items'][number]['action'], string> = {
   buy: '保存時の買付（指値）',
@@ -18,21 +17,6 @@ export function proposalActionLabel(item: SavedProposalView['items'][number]) {
   if (item.action === 'sell' && item.reason_code === 'consider_full_recovery') return '全量回収の条件案'
   if (item.action === 'sell' && item.reason_code === 'consider_partial_recovery') return '一部回収の条件案'
   return ACTION_LABEL[item.action]
-}
-
-export function publicationPeriod(publishedAt: string) {
-  const parts = jstDateTimeParts(new Date(publishedAt))
-  const period = Number(parts.hour) < 12 ? '午前' : '午後'
-  return {
-    key: `${parts.year}-${parts.month}-${parts.day}-${period}`,
-    label: `${Number(parts.month)}/${Number(parts.day)} ${period}`,
-    year: parts.year,
-    time: `${parts.hour}:${parts.minute}`,
-  }
-}
-
-export function proposalReportHref(proposalId: string, ticker: string): string {
-  return `/proposal?${new URLSearchParams({ proposal: proposalId, ticker }).toString()}`
 }
 
 export interface ReportEntry {
@@ -70,25 +54,6 @@ export function reportListSummary({ proposal, item }: ReportEntry): string {
       }
       return item.reason_code === 'economic_invalidation' ? '重要な投資仮説が成立しなくなったため、全量売却を提案。' : '保有を続ける見返りが足りないため、全量売却を提案。'
   }
-}
-
-type ListedReport = ReportEntry & { publicationTime: string; corrected: boolean }
-type PublicationGroup = Omit<ReturnType<typeof publicationPeriod>, 'time'> & { reports: ListedReport[] }
-
-export function groupProposalReports(proposals: SavedProposalView[]) {
-  // The saved reader orders aware publication instants (including microseconds), not market as_of.
-  const groups = new Map<string, PublicationGroup>()
-  for (const proposal of proposals) {
-    const { key, label, year, time } = publicationPeriod(proposal.published_at)
-    let group = groups.get(key)
-    if (group === undefined) {
-      group = { key, label, year, reports: [] }
-      groups.set(key, group)
-    }
-    const corrected = isCorrectedProposal(proposal)
-    for (const item of proposal.items) group.reports.push({ proposal, item, publicationTime: time, corrected })
-  }
-  return [...groups.values()]
 }
 
 export function isCorrectedProposal(proposal: SavedProposalView): boolean {

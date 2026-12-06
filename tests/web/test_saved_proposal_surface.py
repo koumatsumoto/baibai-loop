@@ -14,7 +14,7 @@ from baibai_engine.storage.sqlite.application.write import initialize_database
 from baibai_web.contracts_export import ROOT_VIEWS
 from baibai_web.materialize import export_read_models
 from baibai_web.readmodel.models import DashboardView, OutcomesView
-from baibai_web.readmodel.proposal_models import LatestProposalView, ProposalHistoryView
+from baibai_web.readmodel.proposal_models import LatestProposalView
 from baibai_web.readmodel.us_proposal_models import LatestUSProposalView
 
 
@@ -25,7 +25,6 @@ def test_materialized_route_keys_match_the_generated_root_contract():
         "/api/dashboard": DashboardView,
         "/api/outcomes": OutcomesView,
         "/api/proposal/latest": LatestProposalView,
-        "/api/proposal/history": ProposalHistoryView,
         "/api/us-proposal/latest": LatestUSProposalView,
     }
     assert set(routes.values()) == set(ROOT_VIEWS)
@@ -79,7 +78,7 @@ def test_export_replaces_old_ready_with_unavailable_when_latest_is_corrupt(tmp_p
         )
     before = app.read_bytes()
     paths = export_read_models(tmp_path, output)
-    assert len(paths) == 5
+    assert len(paths) == 4
     damaged = json.loads(proposal_path.read_text())
     assert damaged["status"] == "unavailable"
     assert damaged["proposal"] is None

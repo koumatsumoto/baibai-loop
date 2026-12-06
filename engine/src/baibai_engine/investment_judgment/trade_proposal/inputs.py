@@ -36,17 +36,11 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
     RequestScope,
     ReservationInput,
     SecurityClassification,
-    TradeProposal,
-    order_readiness,
 )
 from baibai_engine.investment_judgment.trade_proposal.discovery_context import (
     saved_discovery_context,
 )
-from baibai_engine.investment_judgment.trade_proposal.query import (
-    load_investment_proposal,
-    previous_buy_proposals,
-    proposal_records,
-)
+from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.operation.models import OperationSession
 from baibai_engine.investment_judgment.workflow.operation.progress import (
@@ -107,7 +101,6 @@ DEFAULT_BUDGET_MIN_YEN = 200_000
 DEFAULT_BUDGET_MAX_YEN = 300_000
 PROPOSAL_TERMS_POLICY_REVISION = "reviewed-price-case-and-author-terms-v2"
 
-type _ReportedBuy = tuple[str, TradeProposal]
 _LOGGER = logging.getLogger(__name__)
 
 type ProposalListingReader = Callable[[], CurrentListingSection | None]
@@ -124,7 +117,7 @@ def _original_assessment(
     *,
     ticker: str,
     bought: ExecutionEvent | None,
-) -> tuple[AssessmentRef | None, str | None, _ReportedBuy | None]:
+) -> tuple[AssessmentRef | None, str | None]:
     reference = None if bought is None else bought.decision_reference
 
     def follows_reported_buy(published_at: datetime) -> bool:
@@ -158,7 +151,6 @@ def _original_assessment(
                         f"判断参照 {reference} の保存された元提案を読み取れません。"
                         "現在評価では補完しない。"
                     ),
-                    None,
                 )
             item = next(
                 (item for item in proposal.items if item.ticker == ticker and item.action == "buy"),
@@ -177,7 +169,6 @@ def _original_assessment(
                         f"判断参照 {reference} の評価公開は買付より後です。"
                         "買付時の評価と確認できず、現在評価を当初理由として補完しない。"
                     ),
-                    (reference, proposal),
                 )
             if follows_reported_buy(proposal.published_at):
                 return (
@@ -186,11 +177,10 @@ def _original_assessment(
                         f"判断参照 {reference} の提案公開は買付より後です。"
                         "買付時の提案と確認できず、後から作った提案を当初理由として補完しない。"
                     ),
-                    (reference, proposal),
                 )
-            return item.assessment_ref, None, (reference, proposal)
+            return item.assessment_ref, None
     label = "報告に判断参照なし" if reference is None else f"判断参照 {reference}"
-    return None, f"{label}の当初評価・投資理由を確認できない。現在評価では補完しない。", None
+    return None, f"{label}の当初評価・投資理由を確認できない。現在評価では補完しない。"
 
 
 @contextmanager
@@ -226,9 +216,8 @@ def collect_proposal_inputs(
     budget_max_yen: int,
     current_listing: CurrentListingSection | None,
     market_connection: sqlite3.Connection | EllipsisType | None = ...,
-    original_buys: dict[str, _ReportedBuy] | None = None,
 ) -> ProposalInputs:
-    """台帳・quoteを一度収集し、保有の起案時だけ対象の照合済み買付元も同じ読取内で渡す。"""
+    """台帳・quote・分類を現在の提案検証用に一度収集する。"""
     if not connection.in_transaction:
         raise ProposalError("proposal input collection requires an existing transaction")
     if now.utcoffset() is None:
@@ -296,11 +285,9 @@ def collect_proposal_inputs(
     positions: list[PositionInput] = []
     for holding in portfolio.holdings:
         episode = history.open_by_ticker.get(holding.ticker)
-        original_ref, unavailable, origin = _original_assessment(
+        original_ref, unavailable = _original_assessment(
             connection, ticker=holding.ticker, bought=None if episode is None else episode.first_buy
         )
-        if original_buys is not None and holding.ticker in tickers and origin is not None:
-            original_buys[holding.ticker] = origin
         positions.append(
             PositionInput(
                 ticker=holding.ticker,
@@ -423,106 +410,6 @@ def proposal_liquidity_context(
     return tuple(result)
 
 
-def _reported_buy_proposal_records(
-    connection: sqlite3.Connection,
-    original_buys: dict[str, _ReportedBuy],
-    *,
-    now: datetime,
-) -> dict[str, JsonValue]:
-    holdings: list[JsonValue] = []
-    result: dict[str, JsonValue] = {
-        "role": "reported_buy_reference_records_not_current_judgment",
-        "recorded_through": now.isoformat(),
-        "holdings": holdings,
-    }
-    for ticker, (reference, proposal) in sorted(original_buys.items()):
-        row: dict[str, JsonValue] = {
-            "ticker": ticker,
-            "decision_reference": reference,
-            "proposal_ref": {
-                "proposal_id": proposal.proposal_id,
-                "draft_sha256": proposal.review.draft_sha256,
-            },
-            "scope": "whole_proposal",
-            "status": "available",
-            "records": None,
-            "unavailable_reason": None,
-        }
-        try:
-            records = proposal_records(connection, proposal, recorded_through=now)
-        except (ValueError, FileNotFoundError) as error:
-            row.update(status="unavailable", unavailable_reason=str(error))
-        else:
-            row["records"] = {
-                "corrections": list(records["corrections"]),
-                "human_reports": list(records["human_reports"]),
-            }
-        holdings.append(row)
-    return result
-
-
-def _previous_buy_context(
-    connection: sqlite3.Connection,
-    scope: ProposalResearchScope,
-    inputs: ProposalInputs,
-    *,
-    proposal_id: str,
-    now: datetime,
-) -> dict[str, JsonValue]:
-    held = {position.ticker for position in inputs.positions if position.quantity > 0}
-    tickers = tuple(t.ticker for t in scope.targets if t.purpose == "new" and t.ticker not in held)
-    rows: dict[str, JsonValue] = {}
-    for ticker, prior in previous_buy_proposals(
-        connection, tickers=tickers, known_at=now, exclude_proposal_id=proposal_id
-    ).items():
-        if prior.status != "available":
-            rows[ticker] = {"status": prior.status, "unavailable_reason": prior.reason}
-            continue
-        proposal, index = prior.proposal, prior.item_index
-        assert proposal is not None
-        assert index is not None
-        item = proposal.items[index]
-        assert item.action == "buy"
-        assert item.ticker == ticker
-        quote = next((q for q in proposal.inputs.quotes if q.ticker == ticker), None)
-        rows[ticker] = {
-            "status": "available",
-            "proposal_ref": {
-                "proposal_id": proposal.proposal_id,
-                "draft_sha256": proposal.review.draft_sha256,
-            },
-            "item_index": index,
-            "proposal_item_count": len(proposal.items),
-            "as_of": proposal.as_of.isoformat(),
-            "published_at": proposal.published_at.isoformat(),
-            "assessment_ref": item.assessment_ref.model_dump(mode="json"),
-            "previous_economic_decision": item.economic_decision,
-            "previous_order_readiness": order_readiness(item),
-            "previous_timing": item.timing if item.terms is not None else None,
-            "previous_terms": None
-            if item.terms is None
-            else item.terms.model_dump(
-                mode="json", include={"target_session", "limit_price_yen", "quantity", "conditions"}
-            ),
-            "previous_proposed_limit_yen": str(item.proposed_limit_yen)
-            if item.terms is None and item.proposed_limit_yen is not None
-            else None,
-            "terms_unavailable_reasons": [
-                reason.model_dump(mode="json") for reason in item.terms_unavailable_reasons
-            ],
-            "previous_quote": None if quote is None else quote.model_dump(mode="json"),
-            "previous_rationale": item.rationale,
-            "previous_review_conditions": list(item.review_conditions),
-            "human_report_scope": "whole_proposal",
-            "human_reports": [report.model_dump(mode="json") for report in prior.reports],
-        }
-    return {
-        "role": "previous_published_buy_not_current_terms_or_execution",
-        "recorded_through": now.isoformat(),
-        "targets": rows,
-    }
-
-
 @dataclass(frozen=True, slots=True)
 class ProposalAuthoringContext:
     operation_id: str
@@ -541,10 +428,8 @@ class ProposalAuthoringContext:
     saved_selection_context: dict[str, JsonValue]
     saved_discovery_context: dict[str, JsonValue] | None
     saved_profit_context: dict[str, JsonValue] | None
-    reported_buy_proposal_records: dict[str, JsonValue]
     listing_designations: ListingDesignationCheck
     tender_filing_references: TenderFilingLookup | None
-    previous_buy_context: dict[str, JsonValue]
 
     def payload(self) -> dict[str, object]:
         return {
@@ -570,8 +455,6 @@ class ProposalAuthoringContext:
             "saved_selection_context": deepcopy(self.saved_selection_context),
             "saved_discovery_context": deepcopy(self.saved_discovery_context),
             "saved_profit_context": deepcopy(self.saved_profit_context),
-            "reported_buy_proposal_records": deepcopy(self.reported_buy_proposal_records),
-            "previous_buy_context": deepcopy(self.previous_buy_context),
             "listing_designations": self.listing_designations.model_dump(mode="json"),
             "tender_filing_references": self.tender_filing_references.model_dump(mode="json")
             if self.tender_filing_references is not None
@@ -701,7 +584,6 @@ def build_proposal_context(
         scope = fixed_proposal_scope(
             operation.operation_id, selection, progress_binding(operation.payload)
         )
-        original_buys: dict[str, _ReportedBuy] = {}
         inputs = collect_proposal_inputs(
             connection,
             tickers=tuple(target.ticker for target in scope.targets),
@@ -712,7 +594,6 @@ def build_proposal_context(
             budget_max_yen=DEFAULT_BUDGET_MAX_YEN,
             current_listing=pin_proposal_listing(listing_reader),
             market_connection=market_connection,
-            original_buys=original_buys if scope.targets[0].purpose == "holding" else None,
         )
         assessments = {
             outcome.assessment_ref.assessment_id: require_assessment_ref(
@@ -774,8 +655,6 @@ def build_proposal_context(
             },
             saved_discovery_context(selection, selection_hash=scope.selection_sha256),
             saved_profit_context(selection, selection_hash=scope.selection_sha256),
-            _reported_buy_proposal_records(connection, original_buys, now=now),
             listing,
             read_tender_filing_references(market_connection, tickers=flagged, known_at=now),
-            _previous_buy_context(connection, scope, inputs, proposal_id=proposal_id, now=now),
         )

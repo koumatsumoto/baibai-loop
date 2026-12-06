@@ -35,15 +35,14 @@ def export_read_models(
     market = CurrentJpMarketSource(listing=current_jp_listing)
     # Build every view before replacing artifacts. Optional display sources may be
     # unavailable; builders retain the independent facts and expose missing sections.
+    latest, latest_us = read_serving_proposal_views(app)
     dashboard = build_dashboard(ledger, market)
     outcomes = build_outcomes(app)
-    (latest, history), latest_us = read_serving_proposal_views(app)
     views = {
+        "latest-proposal": latest,
+        "latest-us-proposal": latest_us,
         "portfolio-dashboard": dashboard,
         "outcomes": outcomes,
-        "latest-proposal": latest,
-        "proposal-history": history,
-        "latest-us-proposal": latest_us,
     }
     directory = output_dir / "views"
     directory.mkdir(parents=True, exist_ok=True)

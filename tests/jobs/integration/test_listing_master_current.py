@@ -252,11 +252,8 @@ def test_unknown_nested_schema_cannot_remove_another_market_field():
 def test_complete_jp_capture_drops_previous_only_rows_without_touching_us():
     store = _Store()
     previous_only = ObservedListing(("XTKS", "73330"), "前回のみの銘柄", "common_stock")
-    scheduled = VerifiedListingEvent(
-        "listed", ("XTKS", "93330"), _DAY + timedelta(days=5), "official notice fixture"
-    )
     assert _refresh(store, "US", (_US,)) == "updated"
-    assert _refresh(store, "JP", (_JP, previous_only), events=(scheduled,)) == "updated"
+    assert _refresh(store, "JP", (_JP, previous_only)) == "updated"
     us = read_current_listing_master(store)["US"]
 
     next_day = _DAY + timedelta(days=3)
@@ -267,9 +264,35 @@ def test_complete_jp_capture_drops_previous_only_rows_without_touching_us():
     assert state["US"] == us
     assert state["JP"].slice.session == next_day
     assert state["JP"].received_count == 1
-    assert {row.key: row.listing_state for row in state["JP"].slice.rows} == {
-        _JP.key: "listed",
-        scheduled.key: "scheduled",
-    }
+    assert {row.key: row.listing_state for row in state["JP"].slice.rows} == {_JP.key: "listed"}
     assert set(store.values) == {LISTING_MASTER_CURRENT_KEY}
     assert not store.delete_keys
+
+
+def test_latest_jp_native_capture_is_identical_without_earlier_list_state():
+    previously_listed = ObservedListing(("XTKS", "73330"), "過去の一覧だけ", "common_stock")
+    next_day = _DAY + timedelta(days=3)
+    received = _AT + timedelta(days=3)
+    next_issue = ObservedListing(("XTKS", "83330"), "新規上場", "common_stock")
+    old, fresh = _Store(), _Store()
+    for store in (old, fresh):
+        assert _refresh(store, "US", (_US,)) == "updated"
+        store.store_object("l1/current-price-proof.json", b"separate independently received price")
+    assert _refresh(old, "JP", (_JP, previously_listed)) == "updated"
+    for store in (old, fresh):
+        assert (
+            _refresh(store, "JP", (_JP, next_issue), day=next_day, received=received) == "updated"
+        )
+    assert {row.key for row in read_current_listing_master(old)["JP"].slice.rows} == {
+        _JP.key,
+        next_issue.key,
+    }
+    assert (
+        old.values[LISTING_MASTER_CURRENT_KEY].body == fresh.values[LISTING_MASTER_CURRENT_KEY].body
+    )
+    assert (
+        old.values["l1/current-price-proof.json"].body
+        == fresh.values["l1/current-price-proof.json"].body
+    )
+    assert not old.delete_keys
+    assert not fresh.delete_keys

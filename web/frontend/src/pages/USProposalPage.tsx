@@ -11,10 +11,10 @@ import { PERSPECTIVE_JUDGMENTS, REPORT_MODELS } from '../lib/report-perspectives
 import { USReportPerspectives } from '../components/USReportPerspectives'
 import { formatJstDateTime } from '../lib/format'
 import { PROPOSAL_MARKETS } from '../lib/nav'
-import { shortWhole } from '../lib/proposal-history'
+import { currentProposalHref, currentProposalSelection } from '../lib/current-proposal'
+import { shortWhole } from '../lib/proposal-report'
 
 type ViewState<T> = { kind: 'loading' | 'pending' | 'unavailable' } | { kind: 'loaded'; data: T }
-type USProposalRead = Omit<LatestUSProposalView, 'history'>
 const US_PROPOSALS = PROPOSAL_MARKETS.us.to
 const ACTION_LABELS = {
   buy: '条件付き購入',
@@ -32,7 +32,7 @@ function hasZonedClock(value: unknown): value is string {
   return typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value))
 }
 
-function isExplicitEmptyView(view: USProposalRead | null): boolean {
+function isExplicitEmptyView(view: LatestUSProposalView | null): boolean {
   return view?.status === 'empty' && view.proposal === null && view.error === null && hasZonedClock(view.generated_at)
 }
 
@@ -159,12 +159,13 @@ function ActionBasis({ basis }: { basis: NonNullable<USProposalView['action_basi
   }
 }
 
-export function USProposal({ state, above, historyUnavailable }: {
-  state: ViewState<USProposalRead>; above?: ReactNode; historyUnavailable?: boolean
+export function USProposal({ state, above }: {
+  state: ViewState<LatestUSProposalView>; above?: ReactNode
 }) {
   if (state.kind === 'loading') return <LoadingPage label="米国株の判断を読み込んでいます" />
   const view = state.kind === 'loaded' ? state.data : null
-  const proposal = view?.status === 'ready' ? renderableProposal(view.proposal) : null
+  const proposal = view?.status === 'ready' && view.error === null && hasZonedClock(view.generated_at)
+    ? renderableProposal(view.proposal) : null
   const price = proposal?.comparison_price
   const daily = price?.origin === 'alpaca_sip_daily_close'
   const relayed = price?.origin === 'alpaca_sip_nasdaq_official_close'
@@ -174,7 +175,6 @@ export function USProposal({ state, above, historyUnavailable }: {
   const priceClockLabel = daily || relayed ? '終値データの受領時刻（JST）' : '終値の取得時刻（JST）'
   return (
     <PageShell title="米国株の判断" lead="保存済みの米ドル（USD）建て判断です。注文・口座操作はできません。" width="reading" above={above}>
-      {historyUnavailable && proposal !== null && <p role="status" className="text-sm text-muted-foreground">履歴を読み取れません。以下は最新の保存判断です。</p>}
       {state.kind === 'pending' ? (
         <SectionCard padded title="米国株の判断は配信準備中です">
           <p>表示データが未配信です。保存された判断がないという意味ではありません。</p>
@@ -247,7 +247,7 @@ export function USProposal({ state, above, historyUnavailable }: {
 }
 
 function BackToReports() {
-  return <Link className="inline-flex w-fit items-center gap-2 rounded text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" to={US_PROPOSALS}><ArrowLeft aria-hidden="true" className="size-4" />米国株のレポート一覧</Link>
+  return <Link className="inline-flex w-fit items-center gap-2 rounded text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" to={US_PROPOSALS}><ArrowLeft aria-hidden="true" className="size-4" />米国株の最新提案</Link>
 }
 
 function SelectionError({ children }: { children: ReactNode }) {
@@ -256,131 +256,46 @@ function SelectionError({ children }: { children: ReactNode }) {
   </PageShell>
 }
 
-function UnavailableSelection() {
-  return <SelectionError>この保存判断は読み取れません。別の判断では代用していません。</SelectionError>
-}
-
-function currentConflictsWithHistory(data: LatestUSProposalView) {
-  const id = data?.proposal?.proposal_id
-  const history = data?.history
-  if (!hasText(id) || !history) return false
-  return (Array.isArray(history.unavailable_proposal_ids) && history.unavailable_proposal_ids.includes(id))
-    || (Array.isArray(history.proposals) && history.proposals.some(row => row?.proposal_id === id))
-}
-
-function readableHistory(data: LatestUSProposalView) {
-  const history = data?.history
-  if (!history || !Array.isArray(history.proposals) || !Array.isArray(history.unavailable_proposal_ids)
-    || !history.unavailable_proposal_ids.every(hasText) || typeof history.has_more !== 'boolean'
-    || (data.status !== 'ready' && data.status !== 'empty' && data.status !== 'unavailable')) return null
-  if (history.status === 'empty') {
-    return isExplicitEmptyView(data) && history.error === null
-      && history.proposals.length === 0 && history.unavailable_proposal_ids.length === 0 && !history.has_more
-      ? { rows: [], unavailable: new Set<string>(), incomplete: false, latestId: null, hasMore: false }
-      : null
-  }
-  if (data.status === 'empty' || (history.status !== 'ready' && history.status !== 'partial')) return null
-  const unavailable = new Set(history.unavailable_proposal_ids)
-  const rows = new Map<string, USProposalView>()
-  let incomplete = history.status === 'partial' || unavailable.size > 0
-  const current = data.status === 'ready' ? data.proposal : null
-  // The current body is carried once, separately from the ordered remaining items.
-  // An unreadable or ambiguous ID must not select either body or demote another proposal to latest.
-  for (const row of data.status === 'ready' ? [current, ...history.proposals] : history.proposals) {
-    const saved = renderableProposal(row)
-    const id = row?.proposal_id
-    if (!saved || unavailable.has(saved.proposal_id) || rows.has(saved.proposal_id)) {
-      incomplete = true
-      if (hasText(id)) {
-        unavailable.add(id)
-        rows.delete(id)
-      }
-      continue
-    }
-    rows.set(saved.proposal_id, saved)
-  }
-  if (!rows.size) return null
-  const latestId = current && rows.has(current.proposal_id) ? current.proposal_id : null
-  return { rows: [...rows.values()], unavailable, incomplete, latestId, hasMore: history.has_more }
-}
-
-export function USProposalHistory({ state, search }: {
+export function CurrentUSProposal({ state, search }: {
   state: ViewState<LatestUSProposalView>; search: URLSearchParams
 }) {
-  const proposalId = search.get('proposal')
-  const ticker = search.get('ticker')
-  const above = proposalId !== null || ticker !== null ? <BackToReports /> : undefined
-  if (search.getAll('proposal').length > 1 || search.getAll('ticker').length > 1
-    || (proposalId !== null && !hasText(proposalId))
-    || (ticker !== null && (proposalId === null || !hasText(ticker)))) {
-    return <SelectionError>判断IDと銘柄を確認して、一覧から選び直してください。</SelectionError>
-  }
+  const selection = currentProposalSelection(search)
+  if (selection === false) return <SelectionError>判断IDと銘柄を確認してください。</SelectionError>
+  const above = selection ? <BackToReports /> : undefined
   if (state.kind !== 'loaded') return <USProposal state={state} above={above} />
-  const history = readableHistory(state.data)
-  if (history === null) {
-    const disputed = currentConflictsWithHistory(state.data)
-    if (proposalId !== null) {
-      const ids = state.data?.history?.unavailable_proposal_ids
-      if ((Array.isArray(ids) && ids.includes(proposalId))
-        || (disputed && proposalId === state.data?.proposal?.proposal_id)) return <UnavailableSelection />
-    }
-    const current = state.data?.status === 'ready' && !disputed ? state.data.proposal : null
-    // A failed list does not invalidate the separately published current decision.
-    // On a detail link, only the same saved ID and ticker may use that decision.
-    if (current && (proposalId === null
-      || (proposalId === current.proposal_id && (ticker === null || ticker === current.ticker)))) {
-      return <USProposal state={state} above={above} historyUnavailable />
-    }
-    return <USProposal state={{ kind: 'unavailable' }} above={above} />
-  }
-  const { rows, unavailable, incomplete, latestId, hasMore } = history
-  if (proposalId !== null) {
-    if (unavailable.has(proposalId)) return <UnavailableSelection />
-    const proposal = rows.find(row => row.proposal_id === proposalId && (ticker === null || row.ticker === ticker))
-    if (!proposal) {
-      return <SelectionError>指定した判断・銘柄の組合せはこの表示範囲にありません。最新の判断では代用していません。</SelectionError>
-    }
-    return <USProposal state={{ kind: 'loaded', data: { generated_at: state.data.generated_at, status: 'ready', error: null, proposal } }} above={above} />
+  const data = state.data
+  const row = data?.status === 'ready' && data.error === null && hasZonedClock(data.generated_at)
+    ? renderableProposal(data.proposal) : null
+  if (!row) return <USProposal state={state} above={above} />
+  if (selection) {
+    return selection.proposalId === row.proposal_id && selection.ticker === row.ticker
+      ? <USProposal state={state} above={above} />
+      : <SelectionError>指定した判断・銘柄は最新の判断にありません。別の判断では代用していません。</SelectionError>
   }
   return <PageShell
     title="米国株の売買提案"
-    lead="米ドル（USD）建ての保存済み判断です。現在の売買推奨や注文条件ではありません。"
-    meta={<span className="text-sm text-muted-foreground">{rows.length}件のレポート</span>}
+    lead="最新の米ドル（USD）建て保存判断です。注文条件ではありません。"
     width="reading"
   >
-    {rows.length === 0 ? <SectionCard padded title="保存済みの米国株の判断はありません">
-      <p>表示データ生成時点で、正式に保存された米国株の判断はありません。</p>
-    </SectionCard> : <>
-      <div className="grid gap-2 text-xs leading-6 text-muted-foreground">
-        <p>発行日時（JST）の新しい順です。対象立会日（米東部時間）や表示データ生成日時とは異なります。</p>
-        {hasMore && <p>一覧には直近の発行分だけを表示しています。</p>}
-        {latestId === null && <p role="status">最新の保存判断を読み取れません。過去の判断では代用していません。</p>}
-        {incomplete && <p role="status">一部の保存判断を読み取れません。読めたレポートだけを表示しています。</p>}
-      </div>
-      <div className="grid min-w-0 gap-3 md:grid-cols-2">
-        {rows.map(row => {
-          const query = new URLSearchParams({ proposal: row.proposal_id, ticker: row.ticker })
-          return <Link key={row.proposal_id} to={{ pathname: US_PROPOSALS, search: query.toString() }} className="group grid min-h-11 min-w-0 content-start gap-2 rounded-xl border bg-card p-4 transition-colors hover:border-border-strong hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0"><h2 className="break-words text-lg font-semibold">{row.ticker} · {row.venue} · USD</h2><p className="break-words text-xs text-muted-foreground">{row.share_class}</p></div>
-              <ArrowUpRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
-            </div>
-            <p className="text-sm">
-              {ACTION_LABELS[row.action]}
-              {row.action_basis?.kind === 'price_conditional_entry' && !row.action_basis.condition_met_at_recorded_close
-                && <span className="ml-2 text-xs text-muted-foreground">保存時の価格条件は未達</span>}
-              {row.proposal_id === latestId && <span className="ml-2 text-xs text-muted-foreground">最新の保存判断</span>}
-            </p>
-            <p className="break-words text-sm leading-6 text-muted-foreground">{shortWhole(row.reason, 160) ?? '判断理由の全文は個別レポートで確認できます。'}</p>
-            <dl className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
-              <div><dt className="inline">発行日時（JST）：</dt><dd className="inline"><SavedTime value={row.published_at} /></dd></div>
-              <div><dt className="inline">対象立会日（米東部時間）：</dt><dd className="inline"><time dateTime={row.session_et}>{row.session_et}</time></dd></div>
-            </dl>
-          </Link>
-        })}
-      </div>
-    </>}
-    {hasZonedClock(state.data.generated_at) && <p className="text-xs text-muted-foreground">表示データ生成（JST）：<SavedTime value={state.data.generated_at} /></p>}
+    <div className="grid min-w-0 gap-3 md:grid-cols-2">
+      <Link to={currentProposalHref(US_PROPOSALS, row.proposal_id, row.ticker)} className="group grid min-h-11 min-w-0 content-start gap-2 rounded-xl border bg-card p-4 transition-colors hover:border-border-strong hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:p-5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0"><h2 className="break-words text-lg font-semibold">{row.ticker} · {row.venue} · USD</h2><p className="break-words text-xs text-muted-foreground">{row.share_class}</p></div>
+          <ArrowUpRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
+        </div>
+        <p className="text-sm">
+          {ACTION_LABELS[row.action]}
+          {row.action_basis?.kind === 'price_conditional_entry' && !row.action_basis.condition_met_at_recorded_close
+            && <span className="ml-2 text-xs text-muted-foreground">保存時の価格条件は未達</span>}
+        </p>
+        <p className="break-words text-sm leading-6 text-muted-foreground">{shortWhole(row.reason, 160) ?? '判断理由の全文は個別レポートで確認できます。'}</p>
+        <dl className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
+          <div><dt className="inline">発行日時（JST）：</dt><dd className="inline"><SavedTime value={row.published_at} /></dd></div>
+          <div><dt className="inline">対象立会日（米東部時間）：</dt><dd className="inline"><time dateTime={row.session_et}>{row.session_et}</time></dd></div>
+        </dl>
+      </Link>
+    </div>
+    <p className="text-xs text-muted-foreground">表示データ生成（JST）：<SavedTime value={data.generated_at} /></p>
   </PageShell>
 }
 
@@ -399,5 +314,5 @@ export function USProposalPage() {
     return () => controller.abort()
   }, [])
   useEffect(() => { window.scrollTo(0, 0) }, [search])
-  return <USProposalHistory state={state} search={search} />
+  return <CurrentUSProposal state={state} search={search} />
 }

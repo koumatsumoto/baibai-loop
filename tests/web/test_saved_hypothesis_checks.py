@@ -10,7 +10,7 @@ from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, reviewed_p
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.proposal_models import SavedAssessmentView
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.mark.parametrize("action", ["buy", "no_action", "defer"])
@@ -80,7 +80,7 @@ def test_normal_saved_proposal_keeps_each_hypothesis_result_reason_and_dedicated
     )
 
     before = case.app.read_bytes()
-    view = read_proposal_views(case.app).latest.proposal
+    view = read_latest_proposal(case.app).proposal
     assessment = view.items[0].assessment
     raw = assessment.model_dump(mode="json")
     assert raw.get("hypothesis_checks") == hypotheses
@@ -99,7 +99,7 @@ def test_normal_saved_proposal_keeps_each_hypothesis_result_reason_and_dedicated
     assert service.publish(draft) == published
     assert case.app.read_bytes() == before
     case.market.rename(tmp_path / "unused-market.sqlite")
-    assert read_proposal_views(case.app).latest.proposal == view
+    assert read_latest_proposal(case.app).proposal == view
     assert case.app.read_bytes() == before
 
 
@@ -112,7 +112,7 @@ def test_old_display_does_not_infer_hypotheses_from_stance_or_countercase(tmp_pa
         sqlite_path=case.market,
         clock=lambda: PUBLISHED,
     ).publish(reviewed_proposal(case))
-    raw = read_proposal_views(case.app).latest.proposal.items[0].assessment.model_dump(mode="json")
+    raw = read_latest_proposal(case.app).proposal.items[0].assessment.model_dump(mode="json")
     raw["hypothesis_checks"] = None
     raw["hypothesis_sources"] = None
     if mode == "absent":

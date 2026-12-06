@@ -715,7 +715,7 @@ uv run python -m tools.diagnostics.check_served_proposal --market US \
   --db "$APP_COPY" --latest-json "$AUTH_US_JSON" --proposal-id "$PROPOSAL_ID"
 ```
 
-指定するのは、固定Appで最新の米国株提案ID。配信された最新の判断・査読SHA・USD価格・立会日がそのAppの投影と一致する場合だけ成功する。古いIDが履歴に表示されていても、今回の配信の成立とはみなさない。隔離生成でも使えるため、本番受入では認証済みの実応答と公開したApp版で確かめる。
+指定するのは、固定Appで最新の米国株提案ID。配信された最新の判断・査読SHA・USD価格・立会日がそのAppの投影と一致する場合だけ成功する。日米とも過去一覧は通常配信しない。保存済みの過去IDを今回の配信の成立とはみなさない。隔離生成でも使えるため、本番受入では認証済みの実応答と公開したApp版で確かめる。
 
 通常選抜からの受入では、同じ固定Appを `uv run --offline python -m tools.experiments.us_research_report proposal-show --db "$APP_COPY" --proposal-id "$PROPOSAL_ID"` で私有の場所に読み戻す。`analysis.draft.screening_basis` の世代ID・選抜ID・SHAが調査時の固定 `selection-context --market US` 出力と一致し、`analysis.draft` の市場・ティッカーと選抜の立会がその出力で選んだ銘柄と一致することを確認する。根拠がない判断は銘柄指定の独立調査として読めるが、上記の配信照合が成功しても選抜由来の受入には数えない。私有の選抜参照や原稿を公開用JSONやログに出さない。
 

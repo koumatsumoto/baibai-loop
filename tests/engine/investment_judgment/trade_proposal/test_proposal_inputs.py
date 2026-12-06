@@ -19,6 +19,7 @@ from tests.helpers.proposal import (
     write_jp_proposal_listing,
 )
 
+from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
 from baibai_engine.investment_judgment.trade_proposal.contracts import ProposalError
 from baibai_engine.investment_judgment.trade_proposal.fingerprint import proposal_inputs_fingerprint
 from baibai_engine.investment_judgment.trade_proposal.inputs import (
@@ -361,9 +362,7 @@ def test_scaffold_keeps_signal_integration_as_authoring_not_a_price_gate(tmp_pat
 
 
 @pytest.mark.parametrize("with_report", [False, True])
-def test_repeated_new_target_keeps_prior_evidence_out_of_the_unsigned_work_file(
-    tmp_path, with_report
-):
+def test_current_authoring_does_not_load_or_repeat_a_prior_buy(tmp_path, monkeypatch, with_report):
     case = backend_case(tmp_path)
     saved = TradeProposalService(
         case.app,
@@ -384,6 +383,20 @@ def test_repeated_new_target_keeps_prior_evidence_out_of_the_unsigned_work_file(
                 reported_at=reported,
             )
         )
+    read_tables = set()
+
+    def tracked(path):
+        connection = connect_read_only(path)
+
+        def remember(action, table, _column, _db, _trigger):
+            if action == sqlite3.SQLITE_READ:
+                read_tables.add(table)
+            return sqlite3.SQLITE_OK
+
+        connection.set_authorizer(remember)
+        return connection
+
+    monkeypatch.setattr(input_reader, "connect_read_only", tracked)
     context = build_proposal_context(
         operation_id=case.operation.operation_id,
         proposal_id="investment-proposal-00000000-0000-4000-8000-000000000004",
@@ -392,9 +405,13 @@ def test_repeated_new_target_keeps_prior_evidence_out_of_the_unsigned_work_file(
         sqlite_path=case.market,
         now=PUBLISHED + timedelta(minutes=1),
     )
-    previous = context.previous_buy_context["targets"]["1234"]
-    assert previous["proposal_ref"]["proposal_id"] == saved.proposal_id
-    assert bool(previous["human_reports"]) is with_report
+    assert not read_tables.intersection(
+        {"investment_proposal", "investment_proposal_item", "proposal_human_report"}
+    )
+    payload = context.payload()
+    assert "previous_buy_context" not in payload
+    assert "reported_buy_proposal_records" not in payload
+    assert "合成の本人による前回のみの説明。" not in str(payload)
     draft = scaffold_proposal(context)
     assert draft["items"][0]["action"] is None
     assert draft["items"][0]["review_conditions"] == []
@@ -549,7 +566,6 @@ def test_original_reason_respects_reported_buy_time_precision(
     )
     assert context.inputs.prior_buy_execution_references == (execution.execution_id,)
     assert context.inputs.positions[0].quantity == 100
-    assert context.previous_buy_context["targets"] == {}  # Held; not a repeat new candidate.
     [active] = context.inputs.active_reservations
     assert active.decision_reference == proposal.proposal_id
     assert active.reserved_yen == 100000

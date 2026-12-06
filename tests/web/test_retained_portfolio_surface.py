@@ -60,7 +60,6 @@ def test_export_reads_retained_sources_without_recreating_legacy_stores(tmp_path
         "portfolio-dashboard.json",
         "outcomes.json",
         "latest-proposal.json",
-        "proposal-history.json",
         "latest-us-proposal.json",
     }
     dashboard = json.loads((output / "views/portfolio-dashboard.json").read_text())
@@ -125,7 +124,6 @@ def test_retired_task_data_remains_untouched_and_cannot_block_portfolio_views(tm
         "portfolio-dashboard.json",
         "outcomes.json",
         "latest-proposal.json",
-        "proposal-history.json",
         "latest-us-proposal.json",
     }
     assert old_view.read_text() == '{"retired_private_view":true}\n'
@@ -361,7 +359,6 @@ def test_optional_market_read_failure_does_not_block_independent_view_export(
         "portfolio-dashboard.json",
         "outcomes.json",
         "latest-proposal.json",
-        "proposal-history.json",
         "latest-us-proposal.json",
     }
     dashboard = json.loads((output / "views/portfolio-dashboard.json").read_text())
@@ -451,7 +448,7 @@ def test_outcome_read_failure_does_not_block_independent_views(tmp_path, damage)
     output = tmp_path / "export"
     paths = export_read_models(tmp_path, output)
 
-    assert len(paths) == 5
+    assert len(paths) == 4
     dashboard = json.loads((output / "views/portfolio-dashboard.json").read_text())
     assert dashboard["ledger_error"] is None
     assert dashboard["holdings"][0]["quantity"] == 200
@@ -499,7 +496,7 @@ def test_materialize_unreadable_app_is_not_an_unwritten_store(tmp_path, monkeypa
         paths = export_read_models(tmp_path, tmp_path / "export")
 
     exported = {path.name: json.loads(path.read_text()) for path in paths}
-    assert len(exported) == 5
+    assert len(exported) == 4
     ledger = exported["portfolio-dashboard.json"]
     assert ledger["ledger_exists"] is True
     assert ledger["ledger_error"] == "保存済み台帳を読み取れません。"
@@ -509,7 +506,7 @@ def test_materialize_unreadable_app_is_not_an_unwritten_store(tmp_path, monkeypa
         "error": "保存済み運用成績を読み取れません。",
         "outcomes": [],
     }
-    for filename in ("latest-proposal.json", "proposal-history.json", "latest-us-proposal.json"):
+    for filename in ("latest-proposal.json", "latest-us-proposal.json"):
         assert exported[filename]["status"] == "unavailable"
     assert "SYNTHETIC_PRIVATE_PATH" not in json.dumps(exported)
     assert not (tmp_path / MARKET_DB_PATH).exists()

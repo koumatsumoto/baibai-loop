@@ -37,15 +37,9 @@ def args(app, captured, proposal_id=None):
     return base if proposal_id is None else [*base, "--proposal-id", proposal_id]
 
 
-def test_reads_only_latest_without_writing_or_looking_up_older_reports(
-    captured_us, capsys, monkeypatch
-):
+def test_reads_only_latest_without_writing_or_looking_up_older_reports(captured_us, capsys):
     app, capture, latest, earlier = captured_us
     before = app.read_bytes(), capture.read_bytes()
-    monkeypatch.setattr(
-        "baibai_web.sources.us_proposal.published_us_proposal_ids",
-        lambda *a, **kw: pytest.fail("acceptance read archived proposals"),
-    )
     for wanted in (None, latest.decision.proposal_id):
         assert main(args(app, capture, wanted)) == 0
         logged = capsys.readouterr()
@@ -57,18 +51,11 @@ def test_reads_only_latest_without_writing_or_looking_up_older_reports(
 
 
 @pytest.mark.parametrize("use_latest_id", [False, True])
-def test_current_acceptance_ignores_unrelated_history_but_compares_current_fields(
-    captured_us, capsys, use_latest_id
-):
+def test_current_acceptance_rejects_retired_history_envelope(captured_us, capsys, use_latest_id):
     app, capture, latest, _ = captured_us
     command = args(app, capture, latest.decision.proposal_id if use_latest_id else None)
     body = json.loads(capture.read_bytes())
-    body["history"]["proposals"][0]["reason"] = "irrelevant earlier report"
-    capture.write_text(json.dumps(body))
-    assert main(command) == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "PASS captured_us_proposal"
-
-    body["proposal"]["currency"] = "JPY"
+    body["history"] = {"proposals": []}
     capture.write_text(json.dumps(body))
     assert main(command) == 1
     assert capsys.readouterr().out.splitlines()[-1] == "FAIL captured_us_proposal"

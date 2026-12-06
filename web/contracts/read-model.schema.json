@@ -1,13 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Baibai Loop read model",
-  "schemaVersion": 18,
+  "schemaVersion": 19,
   "roots": {
     "views/latest-proposal.json": "#/$defs/LatestProposalView",
     "views/latest-us-proposal.json": "#/$defs/LatestUSProposalView",
     "views/outcomes.json": "#/$defs/OutcomesView",
-    "views/portfolio-dashboard.json": "#/$defs/DashboardView",
-    "views/proposal-history.json": "#/$defs/ProposalHistoryView"
+    "views/portfolio-dashboard.json": "#/$defs/DashboardView"
   },
   "$defs": {
     "ConsensusEPS": {
@@ -694,17 +693,13 @@
               "type": "null"
             }
           ]
-        },
-        "history": {
-          "$ref": "#/$defs/USProposalHistoryView"
         }
       },
       "required": [
         "generated_at",
         "status",
         "error",
-        "proposal",
-        "history"
+        "proposal"
       ],
       "title": "LatestUSProposalView",
       "type": "object"
@@ -923,59 +918,6 @@
         "recorded_at"
       ],
       "title": "ProposalCorrection",
-      "type": "object"
-    },
-    "ProposalHistoryView": {
-      "properties": {
-        "generated_at": {
-          "format": "date-time",
-          "title": "Generated At",
-          "type": "string"
-        },
-        "status": {
-          "enum": [
-            "ready",
-            "empty",
-            "partial",
-            "unavailable"
-          ],
-          "title": "Status",
-          "type": "string"
-        },
-        "error": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Error"
-        },
-        "proposals": {
-          "items": {
-            "$ref": "#/$defs/SavedProposalView"
-          },
-          "title": "Proposals",
-          "type": "array"
-        },
-        "unavailable_proposal_ids": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Unavailable Proposal Ids",
-          "type": "array"
-        }
-      },
-      "required": [
-        "generated_at",
-        "status",
-        "error",
-        "proposals",
-        "unavailable_proposal_ids"
-      ],
-      "title": "ProposalHistoryView",
       "type": "object"
     },
     "ProposalReference": {
@@ -4033,66 +3975,6 @@
         "condition_met_at_recorded_close"
       ],
       "title": "USProposalEntryBasisView",
-      "type": "object"
-    },
-    "USProposalHistoryView": {
-      "description": "Recent publication slots. The readable latest is carried only at the root.",
-      "properties": {
-        "status": {
-          "enum": [
-            "ready",
-            "empty",
-            "partial",
-            "unavailable"
-          ],
-          "title": "Status",
-          "type": "string"
-        },
-        "error": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Error"
-        },
-        "proposals": {
-          "items": {
-            "$ref": "#/$defs/USProposalView"
-          },
-          "title": "Proposals",
-          "type": "array"
-        },
-        "unavailable_proposal_ids": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Unavailable Proposal Ids",
-          "type": "array"
-        },
-        "has_more": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Has More"
-        }
-      },
-      "required": [
-        "status",
-        "error",
-        "proposals",
-        "unavailable_proposal_ids",
-        "has_more"
-      ],
-      "title": "USProposalHistoryView",
       "type": "object"
     },
     "USProposalHoldingBasisView": {

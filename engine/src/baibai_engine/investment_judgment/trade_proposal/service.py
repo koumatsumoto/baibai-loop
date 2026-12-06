@@ -329,6 +329,11 @@ def _check_proposal(
             ),
             {},
         )
+    order_tickers = frozenset(
+        item.ticker
+        for item in proposal.items
+        if item.action == "buy" or (item.action == "sell" and item.conditional_recovery is None)
+    )
     actual = collect_proposal_inputs(
         connection,
         tickers=tuple(target.ticker for target in proposal.research_scope.targets),
@@ -337,10 +342,12 @@ def _check_proposal(
         sqlite_path=sqlite_path,
         budget_min_yen=DEFAULT_BUDGET_MIN_YEN,
         budget_max_yen=DEFAULT_BUDGET_MAX_YEN,
-        current_listing=pin_proposal_listing(listing_reader),
+        current_listing=pin_proposal_listing(listing_reader) if order_tickers else None,
         market_connection=market_connection,
     )
-    if proposal_inputs_fingerprint(actual) != proposal_inputs_fingerprint(proposal.inputs):
+    if proposal_inputs_fingerprint(
+        actual, order_tickers=order_tickers
+    ) != proposal_inputs_fingerprint(proposal.inputs, order_tickers=order_tickers):
         raise ProposalConflictError(
             "proposal input facts changed; resnapshot and independently review"
         )

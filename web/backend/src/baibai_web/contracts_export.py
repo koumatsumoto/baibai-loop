@@ -29,12 +29,12 @@ from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
 from baibai_web.readmodel.models import DashboardView, OutcomesView
-from baibai_web.readmodel.proposal_models import LatestProposalView, ProposalHistoryView
+from baibai_web.readmodel.proposal_models import LatestProposalView
 from baibai_web.readmodel.us_proposal_models import LatestUSProposalView
 
 SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
-CONTRACT_SCHEMA_VERSION = 18
+CONTRACT_SCHEMA_VERSION = 19
 
 # Every artifact the UI reads through `/api`, and the model that writes it. The keys are
 # the serving paths `web/contracts/routes.json` maps those routes to, and a test pins
@@ -43,7 +43,6 @@ ROOT_VIEWS: Mapping[str, type[BaseModel]] = {
     "views/portfolio-dashboard.json": DashboardView,
     "views/outcomes.json": OutcomesView,
     "views/latest-proposal.json": LatestProposalView,
-    "views/proposal-history.json": ProposalHistoryView,
     "views/latest-us-proposal.json": LatestUSProposalView,
 }
 

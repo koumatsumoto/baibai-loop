@@ -16,7 +16,7 @@ from baibai_engine.investment_judgment.trade_proposal.query import saved_proposa
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.investment_judgment.workflow.selection import saved_market_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 
 def _case(tmp_path, monkeypatch, *, market=True):
@@ -72,7 +72,7 @@ def test_published_market_evidence_stays_fixed_without_current_sources(
     assert (
         helper.read_saved_proposal(proposal_id=proposal.proposal_id, db_path=case.app) == proposal
     )
-    latest = read_proposal_views(case.app).latest
+    latest = read_latest_proposal(case.app)
     assert latest.proposal.proposal_id == proposal.proposal_id
     assert latest.proposal.saved_market_context.assessment == expected
     assert case.app.read_bytes() == before

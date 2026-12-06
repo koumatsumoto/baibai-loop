@@ -47,9 +47,16 @@ def _input_facts(inputs: ProposalInputs) -> dict[str, Any]:
     return {name: _fact_value(value) for name, value in payload.items()}
 
 
-def proposal_inputs_fingerprint(inputs: ProposalInputs) -> str:
-    """再読の観測時刻と分類の原本日付を除いた事実の比較用hash。"""
-    return sha256(canonical_json(_input_facts(inputs)).encode()).hexdigest()
+def proposal_inputs_fingerprint(
+    inputs: ProposalInputs, *, order_tickers: frozenset[str] | None = None
+) -> str:
+    """再読時刻を除き、具体条件を確かめる銘柄の分類だけを発行時に比較する。"""
+    facts = _input_facts(inputs)
+    if order_tickers is not None:
+        facts["security_classification"] = [
+            row for row in facts["security_classification"] if row["ticker"] in order_tickers
+        ]
+    return sha256(canonical_json(facts).encode()).hexdigest()
 
 
 def changed_input_fields(saved: ProposalInputs, current: ProposalInputs) -> tuple[str, ...]:

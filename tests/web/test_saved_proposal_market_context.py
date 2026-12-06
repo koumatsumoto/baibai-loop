@@ -20,7 +20,7 @@ from baibai_engine.investment_judgment.workflow.operation.service import Operati
 from baibai_engine.investment_judgment.workflow.selection import saved_market_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_web.readmodel.builders.proposal import project_saved_market_context
-from baibai_web.sources.proposal import read_proposal_views
+from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.mark.parametrize("action", ["no_action", "defer"])
@@ -43,7 +43,7 @@ def test_saved_final_comparison_retains_market_countercase_and_original_clocks(t
     runs.rename(tmp_path / "unused-runs.sqlite")
     case.market.rename(tmp_path / "unused-market.sqlite")
     before = case.app.read_bytes()
-    latest, history = read_proposal_views(case.app)
+    latest = read_latest_proposal(case.app)
     view = latest.proposal
     assert view is not None
     market = view.model_dump(mode="json").get("saved_market_context")
@@ -59,7 +59,6 @@ def test_saved_final_comparison_retains_market_countercase_and_original_clocks(t
     assert view.items[0].action == action
     if action == "defer":
         assert view.items[0].assessment is None
-    assert history.proposals == [view]
     with closing(connect_read_only(case.app)) as connection:
         assert load_investment_proposal(connection, proposal.proposal_id) == proposal
     assert case.app.read_bytes() == before
@@ -80,15 +79,14 @@ def test_fixed_market_projection_hides_only_credential_refs_in_saved_app(tmp_pat
     case, proposal, _runs, _original = _case(tmp_path)
     expected = saved_market_assessment(selection_binding(case.operation.payload))
     before = case.app.read_bytes()
-    views = read_proposal_views(case.app)
-    view = views.latest.proposal
+    views = read_latest_proposal(case.app)
+    view = views.proposal
     assert view is not None
     assert view.saved_market_context is not None
     assert view.saved_market_context.assessment == {
         **expected,
         "sources": [{**expected["sources"][0], "reference": None}],
     }
-    assert view == views.history.proposals[0]
     assert original_href not in view.model_dump_json()
     assert expected["sources"][0]["reference"] == original_href
     with closing(connect_read_only(case.app)) as connection:
@@ -128,7 +126,7 @@ def test_not_recorded_at_selection_is_not_replaced_by_later_market_head(tmp_path
     case, proposal, _runs, _ = _case(tmp_path, market=False)
     publish_at_declared_time(case.app, _market_document(), expected_head=None)
     before = case.app.read_bytes()
-    view = read_proposal_views(case.app).latest.proposal
+    view = read_latest_proposal(case.app).proposal
     assert view.saved_market_context.status == "not_recorded"
     assert view.saved_market_context.assessment is None
     assert view.items[0].assessment.assessment_id == proposal.items[0].assessment_ref.assessment_id
@@ -161,7 +159,7 @@ def test_optional_fixed_market_failure_does_not_erase_the_saved_judgment(tmp_pat
                 (json.dumps(payload), case.operation.operation_id),
             )
     before = case.app.read_bytes()
-    view = read_proposal_views(case.app).latest.proposal
+    view = read_latest_proposal(case.app).proposal
     assert view.items[0].assessment.estimated_model_chart is None
     assert view.saved_market_context.status == "unavailable"
     assert (
@@ -194,12 +192,12 @@ def test_old_market_clock_is_not_backfilled_and_returned_value_is_detached(tmp_p
             )
         case, proposal, _runs, _ = _case(tmp_path)
     before = case.app.read_bytes()
-    view = read_proposal_views(case.app).latest.proposal
+    view = read_latest_proposal(case.app).proposal
     expected = saved_market_assessment(selection_binding(case.operation.payload))
     assert view.saved_market_context.assessment == expected
     assert "known_at" not in view.saved_market_context.assessment
     view.saved_market_context.assessment["counter_evidence"].clear()
-    assert read_proposal_views(case.app).latest.proposal.saved_market_context.assessment == expected
+    assert read_latest_proposal(case.app).proposal.saved_market_context.assessment == expected
     with closing(connect_read_only(case.app)) as connection:
         assert load_investment_proposal(connection, proposal.proposal_id) == proposal
     assert case.app.read_bytes() == before
@@ -210,7 +208,7 @@ def test_older_readmodel_payload_does_not_invent_market_evidence(tmp_path, old):
     from baibai_web.readmodel.proposal_models import SavedProposalView
 
     case, _proposal, _runs, _ = _case(tmp_path)
-    payload = read_proposal_views(case.app).latest.proposal.model_dump(mode="json")
+    payload = read_latest_proposal(case.app).proposal.model_dump(mode="json")
     if old == "absent":
         del payload["saved_market_context"]
     else:
@@ -252,7 +250,7 @@ def test_only_fixed_artifact_identity_not_current_checkpoint_controls_market_rea
             (json.dumps(payload), case.operation.operation_id),
         )
     before = case.app.read_bytes()
-    view = read_proposal_views(case.app).latest.proposal
+    view = read_latest_proposal(case.app).proposal
     if duplicate:
         assert view.saved_market_context.status == "unavailable"
         assert view.saved_market_context.reason == "selection_unreadable"
@@ -295,10 +293,9 @@ def test_label_comes_from_authored_assessment_or_ticker_not_old_target_list(
     )
     runs.rename(tmp_path / "unused-runs.sqlite")
     case.market.rename(tmp_path / "unused-market.sqlite")
-    latest, history = read_proposal_views(case.app)
+    latest = read_latest_proposal(case.app)
     assert latest.proposal is not None
     viewed = latest.proposal.items[0]
-    assert history.proposals[0].items[0] == viewed
     if unfinished:
         assert (viewed.ticker, viewed.company_name, viewed.sector) == ("1234", None, None)
         assert viewed.unfinished is not None

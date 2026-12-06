@@ -4,11 +4,11 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ApiError, fetchJson } from '../src/api/client'
-import type { LatestProposalView, ProposalHistoryView } from '../src/api/types'
-import { ProposalPage } from '../src/pages/ProposalHistoryPage'
+import type { LatestProposalView } from '../src/api/types'
+import { ProposalPage } from '../src/pages/LatestJPProposalPage'
 import { newProposalFixture } from './fixtures/proposals'
 
-const proposalViewFixture = (): ProposalHistoryView => ({ generated_at: '2026-11-14T03:00:00Z', status: 'ready', error: null, proposals: [newProposalFixture], unavailable_proposal_ids: [] })
+const proposalViewFixture = (): LatestProposalView => ({ generated_at: '2026-11-14T03:00:00Z', status: 'ready', error: null, proposal: newProposalFixture })
 
 const hooks = vi.hoisted(() => ({
   values: new Map<number, unknown>(),
@@ -54,9 +54,9 @@ it('opens a selected report at its summary rather than inheriting the list scrol
 it('loads only the saved report through the normal API client', async () => {
   const view = proposalViewFixture()
   vi.mocked(fetchJson).mockResolvedValue(view)
-  expect(renderToStaticMarkup(ProposalPage())).toContain('日本株の提案履歴を読み込んでいます')
+  expect(renderToStaticMarkup(ProposalPage())).toContain('日本株の提案を読み込んでいます')
   const cleanup = hooks.effects[0]()
-  expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/api/proposal/history', { signal: expect.any(AbortSignal) })
+  expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/api/proposal/latest', { signal: expect.any(AbortSignal) })
   await Promise.resolve()
   expect(hooks.setters[0]).toHaveBeenCalledExactlyOnceWith(view)
   expect(hooks.setters[1]).not.toHaveBeenCalled()
@@ -74,7 +74,7 @@ it('keeps a transport failure distinct from a valid empty report', async () => {
   resetHooks()
   hooks.values.set(1, failure)
   const html = renderToStaticMarkup(ProposalPage())
-  expect(html).toContain('日本株の提案履歴の通信エラー')
+  expect(html).toContain('日本株の提案の通信エラー')
   expect(html).toContain('transport failed')
   expect(html).not.toContain('保存済み提案はありません')
 })
@@ -90,14 +90,14 @@ it('shows a missing served artifact as pending, not an empty history or a generi
   resetHooks()
   hooks.values.set(1, missing)
   const html = renderToStaticMarkup(ProposalPage())
-  expect(html).toContain('日本株の提案履歴は配信準備中です')
+  expect(html).toContain('日本株の提案は配信準備中です')
   expect(html).toContain('表示データが未配信です')
-  expect(html).not.toContain('提案履歴の通信エラー')
+  expect(html).not.toContain('提案の通信エラー')
   expect(html).not.toContain('保存済みレポートはありません')
 })
 
 it.each(['success', 'failure'] as const)('ignores an old %s after leaving and re-entering the page', async result => {
-  let resolveOld!: (view: ProposalHistoryView) => void
+  let resolveOld!: (view: LatestProposalView) => void
   let rejectOld!: (error: Error) => void
   vi.mocked(fetchJson).mockReturnValueOnce(new Promise((resolve, reject) => {
     resolveOld = resolve
@@ -111,7 +111,7 @@ it.each(['success', 'failure'] as const)('ignores an old %s after leaving and re
   expect(oldSignal?.aborted).toBe(true)
 
   resetHooks()
-  const newView: ProposalHistoryView = { ...proposalViewFixture(), status: 'empty', proposals: [] }
+  const newView: LatestProposalView = { ...proposalViewFixture(), status: 'empty', proposal: null }
   vi.mocked(fetchJson).mockResolvedValueOnce(newView)
   ProposalPage()
   hooks.effects[0]()
@@ -127,69 +127,24 @@ it.each(['success', 'failure'] as const)('ignores an old %s after leaving and re
   expect(fetchJson).toHaveBeenCalledTimes(2)
 })
 
-const unreadableHistory: ProposalHistoryView = {
-  generated_at: '2026-11-14T02:00:00Z',
-  status: 'unavailable',
-  error: '保存提案の履歴を読み取れません。',
-  proposals: [],
-  unavailable_proposal_ids: ['unreadable-prior-id'],
-}
-const independentlyReady: LatestProposalView = {
-  generated_at: '2026-11-14T03:00:00Z',
-  status: 'ready',
-  error: null,
-  proposal: newProposalFixture,
-}
-const exactId = newProposalFixture.proposal_id
-const exactTicker = newProposalFixture.items[0].ticker
-
-it('opens the exact latest JP report when history is missing, unreadable, or stale', async () => {
-  const older = { ...newProposalFixture, proposal_id: 'older' }
-  const prior: ProposalHistoryView = { ...proposalViewFixture(), proposals: [older] }
-  const histories: (ProposalHistoryView | null)[] = [
-    null, unreadableHistory, prior,
-    { ...prior, status: 'empty', proposals: [] },
-    { ...prior, status: 'partial', error: 'unrelated missing', unavailable_proposal_ids: ['another-older'] },
-  ]
-  for (const history of histories) {
-    resetHooks()
-    vi.mocked(fetchJson).mockClear()
-    vi.mocked(fetchJson).mockResolvedValueOnce(independentlyReady)
-    hooks.params = new URLSearchParams({ proposal: exactId, ticker: exactTicker })
-    if (history === null) hooks.values.set(1, new ApiError(404, 'Not Found'))
-    else hooks.values.set(0, history)
-    expect(renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))).toContain('日本株の保存レポートを確認しています')
-    const cleanup = hooks.effects[2]()
-    expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/api/proposal/latest', { signal: expect.any(AbortSignal) })
-    await Promise.resolve()
-    expect(hooks.setters[2]).toHaveBeenCalledExactlyOnceWith({ proposalId: exactId, ticker: exactTicker, view: independentlyReady })
-    cleanup()
-    hooks.setters = []
-    hooks.values.set(2, { proposalId: exactId, ticker: exactTicker, view: independentlyReady })
-    const html = renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))
-    expect(html).toContain('指定された最新の保存レポートを表示しています。')
-    expect(html).toContain(exactId)
-    expect(html).not.toContain('日本株の保存済みレポートはありません')
-  }
-})
-
-it.each([
-  ['wrong ticker', { proposal: exactId, ticker: '0000' }],
-  ['old ID', { proposal: 'different-prior-id', ticker: exactTicker }],
-])('does not substitute the latest JP report for %s', (_case, query) => {
-  hooks.params = new URLSearchParams(query)
-  hooks.values.set(0, unreadableHistory)
-  hooks.values.set(2, { proposalId: query.proposal, ticker: query.ticker, view: independentlyReady })
-  const html = renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))
-  expect(html).toContain('日本株の売買提案を読み取れません')
-  expect(html).not.toContain('指定された最新の保存レポートを表示しています。')
-  expect(html).not.toContain(exactId)
-})
-
-it('does not re-read latest when this exact JP report is disputed by the history result', () => {
-  hooks.params = new URLSearchParams({ proposal: exactId, ticker: exactTicker })
-  hooks.values.set(0, { ...unreadableHistory, unavailable_proposal_ids: [exactId] })
-  expect(renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))).toContain('日本株の売買提案を読み取れません')
-  hooks.effects[2]()
-  expect(fetchJson).not.toHaveBeenCalled()
+it('uses that single response to open current deep links, with no fallback for older IDs', async () => {
+  const view = proposalViewFixture()
+  const proposal = view.proposal!
+  const ticker = proposal.items[0].ticker
+  hooks.params = new URLSearchParams({ proposal: proposal.proposal_id, ticker })
+  vi.mocked(fetchJson).mockResolvedValueOnce(view)
+  ProposalPage()
+  hooks.effects[0]()
+  await Promise.resolve()
+  expect(fetchJson).toHaveBeenCalledExactlyOnceWith('/api/proposal/latest', { signal: expect.any(AbortSignal) })
+  hooks.setters = []
+  hooks.values.set(0, view)
+  const render = () => renderToStaticMarkup(createElement(MemoryRouter, null, ProposalPage()))
+  expect(render()).toContain('data-report-summary')
+  hooks.setters = []
+  hooks.params = new URLSearchParams({ proposal: 'older', ticker })
+  const html = render()
+  expect(html).toContain('別の提案では代用していません。')
+  expect(html).not.toContain('data-report-summary')
+  expect(fetchJson).toHaveBeenCalledTimes(1)
 })
