@@ -598,7 +598,7 @@ export interface SavedValueRealizationView {
   delay_risk: string
 }
 
-export type USProposalAction = 'buy' | 'hold' | 'sell' | 'no_action' | 'defer'
+export type USProposalAction = 'buy' | 'hold' | 'sell' | 'no_action' | 'defer' | 'price_watch'
 
 export type USProposalComparisonAmount = string
 
@@ -621,7 +621,7 @@ export interface USProposalComparisonView {
 }
 
 export interface USProposalEntryBasisView {
-  kind: 'price_conditional_entry'
+  kind: 'price_conditional_entry' | 'price_conditional_value'
   valuation_ceiling_usd_per_share: USProposalComparisonAmount
   condition_met_at_recorded_close: boolean
 }

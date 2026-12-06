@@ -3874,7 +3874,8 @@
         "hold",
         "sell",
         "no_action",
-        "defer"
+        "defer",
+        "price_watch"
       ],
       "type": "string"
     },
@@ -3957,7 +3958,10 @@
     "USProposalEntryBasisView": {
       "properties": {
         "kind": {
-          "const": "price_conditional_entry",
+          "enum": [
+            "price_conditional_entry",
+            "price_conditional_value"
+          ],
           "title": "Kind",
           "type": "string"
         },

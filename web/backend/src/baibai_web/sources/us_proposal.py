@@ -29,7 +29,7 @@ def _project_action_basis(
     basis = record.decision.action_basis
     if basis is None:
         return None
-    if basis.kind == "price_conditional_entry":
+    if basis.kind == "price_conditional_entry" or basis.kind == "price_conditional_value":
         met = record.price_condition_met_at_recorded_close
         assert met is not None
         return USProposalEntryBasisView(

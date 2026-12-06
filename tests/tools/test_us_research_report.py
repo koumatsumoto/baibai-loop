@@ -618,6 +618,78 @@ def _opinion_basis(analysis, kind, *, ceiling="125"):
     }
 
 
+@pytest.mark.parametrize(("ceiling", "met"), [("125", True), ("120", True), ("115", False)])
+def test_price_watch_serves_price_economics_without_claiming_a_position(
+    tmp_path, capsys, ceiling, met
+):
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True, sip=True)
+    proof = _price_flags(tmp_path)
+    path = tmp_path / "decision.json"
+    # Hold the facts and valuation fixed: only the kind of judgment changes.
+    entry = _opinion_basis(analysis, "price_conditional_entry", ceiling=ceiling)
+    del entry["position"]
+    decision.update(action="buy", action_basis=entry)
+    assert main(["proposal-digest", analysis, _write(path, decision), *proof]) == 2
+    assert capsys.readouterr().err == "FAIL US proposal draft\n"
+
+    value = {"kind": "price_conditional_value", "valuation_ceiling_usd_per_share": ceiling}
+    decision.update(action="price_watch", action_basis=value)
+    decision_path = _write(path, decision)
+    review = _review_decision(analysis, decision_path, capsys, proof=proof)
+    db = tmp_path / APPLICATION_DB_PATH
+    initialize_database(db)
+    review_path = _write(tmp_path / "proposal-review.json", review)
+    args = ["proposal-save", analysis, decision_path, review_path, "--db", str(db), *proof]
+    assert main(args) == 0
+    stored = json.loads(capsys.readouterr().out)
+    assert stored["draft_sha256"] == review["draft_sha256"]
+
+    assert main(["proposal-show", "--db", str(db), "--proposal-id", decision["proposal_id"]]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["decision"] == decision
+    export_read_models(tmp_path, tmp_path / "served")
+    view = json.loads((tmp_path / "served" / "views/latest-us-proposal.json").read_bytes())
+    assert view["status"] == "ready"
+    assert view["proposal"]["action"] == "price_watch"
+    assert view["proposal"]["draft_sha256"] == review["draft_sha256"]
+    assert view["proposal"]["action_basis"] == {**value, "condition_met_at_recorded_close": met}
+    assert set(view) == {"generated_at", "status", "error", "proposal"}
+    with closing(sqlite3.connect(db)) as connection:
+        for table in ("investment_proposal", "operation_session", "ledger_event"):
+            assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    ("change", "sip"),
+    [
+        ({"action": "buy"}, True),
+        ({"action": "hold"}, True),
+        ({"action": "sell"}, True),
+        ({"action": "no_action"}, True),
+        ({"basis": None}, True),
+        ({"basis": {"valuation_ceiling_usd_per_share": "137"}}, True),
+        ({"basis": {"position": {"state": "not_held"}}}, True),
+        ({"basis": {"quantity": 1}}, True),
+        ({}, False),
+    ],
+)
+def test_price_watch_does_not_become_a_personal_or_price_unverified_decision(
+    tmp_path, capsys, change, sip
+):
+    analysis, decision = _decision_inputs(tmp_path, capsys, comparable=True, sip=sip)
+    fields = change.get("basis", {})
+    basis = (
+        None
+        if fields is None
+        else {"kind": "price_conditional_value", "valuation_ceiling_usd_per_share": "125", **fields}
+    )
+    decision.update(action=change.get("action", "price_watch"), action_basis=basis)
+    path = _write(tmp_path / "decision.json", decision)
+    proof = _price_flags(tmp_path) if sip else []
+    assert main(["proposal-digest", analysis, path, *proof]) == 2
+    assert capsys.readouterr().err == "FAIL US proposal draft\n"
+
+
 @pytest.mark.parametrize(
     ("action", "kind", "comparable", "ceiling", "condition_met"),
     [

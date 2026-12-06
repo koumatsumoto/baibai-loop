@@ -22,6 +22,7 @@ const ACTION_LABELS = {
   sell: '売却を検討',
   no_action: '見送り',
   defer: '判断保留',
+  price_watch: '価格条件付きの評価',
 } satisfies Record<USProposalView['action'], string>
 
 function hasText(value: unknown): value is string {
@@ -60,8 +61,11 @@ function readablePerspectives(rows: USProposalPerspectiveView[]): boolean {
 
 function requiresComparison({ action, action_basis: basis }: USProposalView): boolean | null {
   switch (action) {
-    case 'buy': {
-      if (basis?.kind !== 'price_conditional_entry') return null
+    case 'buy':
+    case 'price_watch': {
+      if (
+        basis?.kind !== (action === 'buy' ? 'price_conditional_entry' : 'price_conditional_value')
+      ) return null
       return hasPositiveDecimalText(basis.valuation_ceiling_usd_per_share)
         && typeof basis.condition_met_at_recorded_close === 'boolean' ? true : null
     }
@@ -139,8 +143,12 @@ function CashComparison({ comparison, horizon, cash }: {
 function ActionBasis({ basis }: { basis: NonNullable<USProposalView['action_basis']> }) {
   switch (basis.kind) {
     case 'price_conditional_entry':
+    case 'price_conditional_value':
       return <div className="grid min-w-0 gap-1">
         <h4 className="font-medium">価格の条件</h4>
+        {basis.kind === 'price_conditional_value' && <p className="text-muted-foreground">
+          保有を前提としない一株の評価です。資金配分や発注条件は示しません。
+        </p>}
         <p className="break-words text-muted-foreground">
           評価上限：USD {basis.valuation_ceiling_usd_per_share} / 株。発注指値ではありません。
         </p>
@@ -285,7 +293,8 @@ export function CurrentUSProposal({ state, search }: {
         </div>
         <p className="text-sm">
           {ACTION_LABELS[row.action]}
-          {row.action_basis?.kind === 'price_conditional_entry' && !row.action_basis.condition_met_at_recorded_close
+          {(row.action_basis?.kind === 'price_conditional_entry' || row.action_basis?.kind === 'price_conditional_value')
+            && !row.action_basis.condition_met_at_recorded_close
             && <span className="ml-2 text-xs text-muted-foreground">保存時の価格条件は未達</span>}
         </p>
         <p className="break-words text-sm leading-6 text-muted-foreground">{shortWhole(row.reason, 160) ?? '判断理由の全文は個別レポートで確認できます。'}</p>

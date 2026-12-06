@@ -68,11 +68,11 @@ class USProposalPerspectiveView(BaseModel):
     sources: list[USProposalPerspectiveSourceView]
 
 
-type USProposalAction = Literal["buy", "hold", "sell", "no_action", "defer"]
+type USProposalAction = Literal["buy", "hold", "sell", "no_action", "defer", "price_watch"]
 
 
 class USProposalEntryBasisView(BaseModel):
-    kind: Literal["price_conditional_entry"]
+    kind: Literal["price_conditional_entry", "price_conditional_value"]
     valuation_ceiling_usd_per_share: USProposalComparisonAmount
     condition_met_at_recorded_close: bool
 
