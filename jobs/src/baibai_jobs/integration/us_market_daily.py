@@ -481,6 +481,8 @@ def _advance_sec_filings(
             "no_matching_row": no_matching_row,
             "not_verified": missing_facts - no_matching_row,
         }
+    if result.discovery_status is not None:
+        report["discovery_status"] = result.discovery_status
     return report
 
 

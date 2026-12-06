@@ -4,21 +4,31 @@ import json
 import stat
 from datetime import timedelta
 from hashlib import sha256
+from uuid import uuid4
 
 import pytest
+from httpx2 import MockTransport
 from tests.jobs.integration import test_us_sec_filing_acquisition as sec
 from tests.jobs.integration.test_us_sec_source import target as target
 from tools.experiments import us_research_report as cli
 
+from baibai_engine.data_collection.providers.sec_edgar import (
+    SecEdgarQuery,
+    SecEdgarReceipt,
+    capture_sec_edgar,
+)
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_INTAKE_CURRENT_KEY,
     SEC_ORIGINAL_OBJECT_PREFIX,
+    read_sec_intake_current,
+    write_sec_intake_current,
 )
+from baibai_jobs.integration.us_sec_source import _save_sec_json
 
 
-def _pending(monkeypatch, target, status):
+def _pending(monkeypatch, target, status, *, preclose_recent=False):
     store = sec._Store()
-    wire = sec._native(store, target)
+    wire = sec._native(store, target, preclose_recent=preclose_recent)
     original = wire.primary_cover().replace(
         b"</body>", b"<p>Reported operating income: 0 USD.</p></body>"
     )
@@ -121,3 +131,65 @@ def test_absent_or_wrong_filing_never_returns_a_substitute(
     captured = capsys.readouterr()
     assert not captured.out
     assert captured.err == "FAIL retained SEC filing\n"
+
+
+@pytest.mark.parametrize(
+    ("previous_has_filing", "refresh_after_cutoff", "expected"),
+    [(True, True, 0), (False, True, 2), (True, False, 2)],
+    ids=["recover-fixed-original", "no-matching-preclose-row", "in-cutoff-conflict"],
+)
+def test_retained_filing_respects_submissions_refresh_time(
+    previous_has_filing, refresh_after_cutoff, expected, monkeypatch, target, tmp_path, capsys
+):
+    store, wire, issuer, original = _pending(
+        monkeypatch, target, 503, preclose_recent=previous_has_filing
+    )
+    saved = read_sec_intake_current(store)
+    checkpoint = saved.checkpoint
+    preclose = checkpoint.identity.submissions[sec._CIK]
+    cover = issuer.filings[sec._ACC_A].cover
+    cutoff = target.price_close_at
+    assert preclose.received_at < cutoff
+    assert cover.received_at < cutoff
+
+    # Emulate the next admitted Submissions response changing just this rolling pointer.
+    wire.clock = cutoff + timedelta(minutes=1 if refresh_after_cutoff else -1)
+    if refresh_after_cutoff:
+        wire.rows = {
+            **wire.rows,
+            f"{sec._CIK}-26-000013": ("10-Q/A", cutoff.isoformat(), "2026-09-30", "amended.htm"),
+        }
+    else:
+        form, accepted, _, document = wire.rows[sec._ACC_A]
+        wire.rows = {sec._ACC_A: (form, accepted, "2026-06-30", document)}
+    refresh = capture_sec_edgar(
+        SecEdgarQuery("submissions", sec._CIK),
+        transport=MockTransport(wire.request),
+        contact_email=wire.contact_email,
+        attempt_id=uuid4(),
+        clock=lambda: wire.clock,
+    )
+    assert isinstance(refresh, SecEdgarReceipt)
+    assert refresh.state == "received"
+    latest = _save_sec_json(store, refresh)
+    assert latest.body_sha256 != preclose.body_sha256
+    updated = checkpoint.model_copy(
+        update={"issuers": {sec._CIK: issuer.model_copy(update={"submissions": latest})}}
+    )
+    write_sec_intake_current(store, updated, previous=saved)
+
+    requests, writes = wire.starts[:], store.put_keys[:]
+    read_from = len(store.get_keys)
+    out = tmp_path / "selected-primary.json"
+    assert cli.main(_args(out, target), now=cutoff) == expected
+    key = preclose if refresh_after_cutoff else latest
+    reads = store.get_keys[read_from:]
+    assert reads[:2] == [SEC_INTAKE_CURRENT_KEY, SEC_ORIGINAL_OBJECT_PREFIX + key.body_sha256]
+    assert out.is_file() == (expected == 0)
+    if expected == 0:
+        assert json.loads(out.read_text())["body_sha256"] == sha256(original).hexdigest()
+    else:
+        assert len(reads) == 2  # A conflicting/missing row cannot substitute another filing.
+    assert capsys.readouterr().err == ("FAIL retained SEC filing\n" if expected else "")
+    assert wire.starts == requests
+    assert store.put_keys == writes

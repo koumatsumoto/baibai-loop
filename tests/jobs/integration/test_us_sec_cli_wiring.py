@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from compression import zstd
+from tests.jobs.integration import test_us_sec_filing_acquisition as filing_fixture
 from tests.jobs.integration.test_alpaca_research_scope import _asset
 from tests.jobs.integration.test_us_daily_handoff import _whole
 from tests.jobs.integration.test_us_daily_prices import _payload
@@ -31,8 +32,10 @@ from tests.jobs.integration.test_us_sec_filing_acquisition import (
     _PRIOR_YEAR,
     _native,
 )
+from tests.jobs.integration.test_us_sec_source import target as target
 
 from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
+from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_index_url
 from baibai_engine.data_collection.providers.sec_edgar_native import read_sec_intake_current
 from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_jobs.integration import us_market_daily
@@ -88,6 +91,7 @@ def configured(monkeypatch):
                     checkpoint=SimpleNamespace(preclose_identity=preclose_identity)
                 ),
                 outcomes={("fixture-private-issuer", "fixture-private-accession"): "ready"},
+                discovery_status=None,
             )
 
     monkeypatch.setattr(us_market_daily, "USSecDailySource", Source)
@@ -138,6 +142,54 @@ def test_sec_cli_counts_companyfacts_gaps_without_identifiers(run, configured, m
         "companyfacts": {"no_matching_row": 1, "not_verified": 1},
     }
     assert "fixture-private" not in json.dumps(report)
+
+
+@pytest.mark.parametrize(
+    ("catalog_status", "index_status", "expected"),
+    [
+        (200, None, None),  # Valid empty catalog, not a failed attempt.
+        (403, None, "provider_paused"),
+        (503, None, "directory_not_verified"),
+        (200, 429, "provider_paused"),
+        (200, 503, "index_not_verified"),
+    ],
+)
+def test_sec_filing_report_distinguishes_unverified_discovery_from_empty_catalog(
+    monkeypatch, target, catalog_status, index_status, expected
+):
+    quarter = filing_fixture._QUARTER
+    day = filing_fixture._FILING_DAY
+    store = filing_fixture._Store()
+    default = filing_fixture._ExpectedArchive.request
+
+    def request(wire, outgoing):
+        url = str(outgoing.url)
+        if url == quarter.directory_url and index_status is None:
+            return _whole(
+                outgoing,
+                {"directory": {"name": quarter.path, "item": []}},
+                status=catalog_status,
+            )
+        if url == sec_daily_index_url(day):
+            assert index_status is not None
+            return _whole(outgoing, {}, status=index_status)
+        return default(wire, outgoing)
+
+    monkeypatch.setattr(filing_fixture._ExpectedArchive, "request", request)
+    monkeypatch.setattr(
+        "baibai_jobs.integration.us_sec_source.sec_index_quarters",
+        lambda **_: (quarter,),
+    )
+    wire = _native(store, target)
+    report = us_market_daily._advance_sec_filings(
+        wire.source, target=target, deadline=target.price_close_at, clock=lambda: wire.clock
+    )
+    expected_report = {"status": "checked", "attempted": 0, "ready": 0}
+    if expected is not None:
+        expected_report["discovery_status"] = expected
+    assert report == expected_report
+    assert read_sec_intake_current(store).checkpoint.scanned_through is None
+    assert all(x not in json.dumps(report) for x in (_CIK, str(day), quarter.directory_url))
 
 
 def test_sec_cli_shares_the_remaining_three_minutes_between_filings_and_next_identity(
