@@ -46,7 +46,7 @@ set +a
 米国入力を取り直さず、到着済みの入力で共通統合・公開だけをやり直す場合は、次のように `scope=saved-inputs` を明示する。これは米国入力の**取得**を省く指定で、保存済み米国入力の採用や保持を無効にはしない。米国入力だけの復旧なら、共通公開は起動せず[専用入口](#米国株の日次入力)を使う。
 
 ```bash
-gh workflow run cloud-daily-batch-current.yml --ref main -f scope=saved-inputs -f "asof=${ASOF:?日本株のモデル基準日をYYYY-MM-DDで指定}"
+gh workflow run cloud-daily-batch-current.yml --ref main -f scope=saved-inputs
 gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5
 gh run watch "${RUN_ID:?対象の日次run IDを指定}" --exit-status --interval 60
 ```
@@ -58,7 +58,7 @@ gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対�
   --jq '.jobs[] | {name, status, conclusion}'
 ```
 
-[対象日](src/baibai_jobs/schedule.py)は手動の省略時は元run作成日のJST日付、定期は元run作成時点の直近cron枠。待機・再attemptで時計を変えない。寄前・場中はJSTの前日を明示する（前営業日に丸めない）。ローカルのActions起動には[コマンド単位で `GH_ACTIONS_TOKEN` を渡す](../docs/development.md#3-運用する端末に-env-を用意する)。
+手動の[モデル基準日](src/baibai_jobs/schedule.py)は、`asof` を省くと元の実行を作成した日（日本時間）になる。寄り前・取引中も前日指定は不要。日本株の価格判定が対象とするのは、モデル基準日を上限に、評価と入力固定の両時点で既に引けた直近の取引日。別のモデル基準日を指定したいときだけ `-f asof=YYYY-MM-DD` を加える。定期実行は元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。ローカルのActions起動には[コマンド単位で `GH_ACTIONS_TOKEN` を渡す](../docs/development.md#3-運用する端末に-env-を用意する)。
 
 ### 起動先と公開の排他
 

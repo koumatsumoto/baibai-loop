@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       asof:
-        description: "モデル基準日 YYYY-MM-DD。空欄は元run作成時のJST日（直近完了日ではない）。寄前・場中はJSTの前日を明示"
+        description: "日本株のモデル基準日（YYYY-MM-DD）。通常は空欄。寄り前・取引中も前日指定は不要"
         required: false
         type: string
       scope:
