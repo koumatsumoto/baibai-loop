@@ -124,8 +124,12 @@ class SecReportedDuration:
             raise ValueError("invalid requested SEC reporting duration")
 
     @property
+    def is_twelve_week_quarter(self) -> bool:
+        return (self.end - self.start).days == 83
+
+    @property
     def fits_regular_quarter(self) -> bool:
-        return 89 <= (self.end - self.start).days + 1 <= 98
+        return self.is_twelve_week_quarter or 89 <= (self.end - self.start).days + 1 <= 98
 
     @property
     def fits_regular_fiscal_year(self) -> bool:
@@ -237,6 +241,10 @@ def observe_sec_comparatives(
         (current_quarter.start, prior_quarter.start),
         (current_ytd.start, prior_ytd.start),
     )
+    if not _same_quarter_cadence(
+        current_quarter, prior_quarter, fiscal_year_days=(current_ytd.start - prior_ytd.start).days
+    ):
+        raise ValueError("SEC comparison requires the same twelve-week fiscal cadence")
     if not all(364 <= (current - prior).days <= 371 for current, prior in corresponding_dates):
         raise ValueError("SEC comparison requires the preceding fiscal year")
 
@@ -334,6 +342,18 @@ def _read_comparative_columns(
     return tuple(rows)
 
 
+def _same_quarter_cadence(
+    current: SecReportedDuration, prior: SecReportedDuration, *, fiscal_year_days: int
+) -> bool:
+    if current.is_twelve_week_quarter or prior.is_twelve_week_quarter:
+        return (
+            current.is_twelve_week_quarter
+            and prior.is_twelve_week_quarter
+            and (fiscal_year_days in {364, 371})
+        )
+    return True
+
+
 def _quarter_position(quarter: SecReportedDuration, ytd: SecReportedDuration) -> str:
     if not quarter.fits_regular_quarter:
         raise ValueError("SEC comparatives require regular standalone quarters")
@@ -341,6 +361,12 @@ def _quarter_position(quarter: SecReportedDuration, ytd: SecReportedDuration) ->
     # regular quarters. These coarse bounds reject arbitrary cumulative spans,
     # not establish an issuer's actual fiscal calendar.
     elapsed = (quarter.start - ytd.start).days
+    if quarter.is_twelve_week_quarter:
+        # Some full-year schedules close the first three quarters every 12
+        # weeks. Require that exact cadence rather than relaxing the bounds.
+        if elapsed in {0, 84, 168}:
+            return f"Q{1 + elapsed // 84}"
+        raise ValueError("SEC year-to-date dates do not describe a twelve-week cadence")
     if elapsed == 0:
         return "Q1"
     if 89 <= elapsed <= 98:

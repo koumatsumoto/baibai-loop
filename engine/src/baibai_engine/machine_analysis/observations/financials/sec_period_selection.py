@@ -18,6 +18,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     _PinnedCompanyFacts,
     _quarter_position,
     _reported_date,
+    _same_quarter_cadence,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
     SecFiscalQuarterInput,
@@ -332,6 +333,10 @@ def _quarter_columns(
     choices = set()
     for prior, prior_ytd in prior_quarters:
         for current, position in current_quarters:
+            if not _same_quarter_cadence(
+                current, prior, fiscal_year_days=(current_ytd.start - prior_ytd.start).days
+            ):
+                continue
             if 364 <= (current.start - prior.start).days <= 371 and position == _position(
                 prior, prior_ytd
             ):

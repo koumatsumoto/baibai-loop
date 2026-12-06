@@ -538,9 +538,9 @@ def test_same_bundle_new_recipe_keeps_original_until_a_later_evaluation(prepared
     store, pin, finance, stamp = prepared
     bundle = "sec:fixed:v2:" + "7" * 64
     old_finance = _with_finance_reference(
-        replace(finance, operands_by_instrument={}), bundle + ":recipe:native-fiscal-v7"
+        replace(finance, operands_by_instrument={}), bundle + ":recipe:native-fiscal-v8"
     )
-    fixed = _with_finance_reference(finance, bundle + ":recipe:native-fiscal-v8")
+    fixed = _with_finance_reference(finance, bundle + ":recipe:native-fiscal-v9")
     key = us_split_current.SPLIT_CURRENT_KEY
 
     def save(data, at):
@@ -577,6 +577,12 @@ def test_same_bundle_new_recipe_keeps_original_until_a_later_evaluation(prepared
     assert read_publication(path=retained, market="US") == original
 
     later = stamp + timedelta(seconds=1)
+    # The same recipe keeps the existing packet, even at a later cutoff.
+    obsolete = _with_finance_reference(fixed, old_finance.reference)
+    obsolete = replace(obsolete, sec=replace(obsolete.sec, cutoff=later))
+    assert save(obsolete, later) == "unchanged"
+    assert read_prepared_us_pair(store, cutoff=later)[2] == old_finance
+
     fixed = replace(fixed, sec=replace(fixed.sec, cutoff=later))
     assert save(fixed, later) == "updated"
     candidate = us_split_current.read_current_us_technical(
