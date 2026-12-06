@@ -337,43 +337,39 @@ pull_app() {
 
 # Only refresh the current views; a serving upload does not clean up other keys.
 upload_portfolio_views() {
-  local directory="$1" name view_file
-  local -a names=(portfolio-dashboard outcomes latest-proposal proposal-history latest-us-proposal)
-  for name in "${names[@]}"; do
-    view_file="${directory}/views/${name}.json"
-    [[ -f "${view_file}" && -s "${view_file}" ]] || {
-      printf 'missing portfolio view: %s\n' "${name}" >&2
-      return 2
-    }
-  done
+  local directory="$1" name view_file remote verified=0 result=0
   transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
-  for name in "${names[@]}"; do
-    verify_publication_lease
-    if ! aws_s3 cp "${directory}/views/${name}.json" \
-      "s3://${R2_SERVING_BUCKET:-baibai-serving}/views/${name}.json" \
-      --content-type application/json --cache-control no-store \
-      >> "${transfer_staging}/transfer.log" 2>&1; then
+  for name in latest-proposal latest-us-proposal portfolio-dashboard outcomes proposal-history; do
+    view_file="${directory}/views/${name}.json"
+    remote="s3://${R2_SERVING_BUCKET:-baibai-serving}/views/${name}.json"
+    verify_publication_lease || return 1
+    if [[ ! -f "${view_file}" || ! -s "${view_file}" ]]; then
+      printf 'missing portfolio view: %s\n' "${name}" >&2
+      [[ "${name}" == proposal-history ]] || result=2
+    elif ! aws_s3 cp "${view_file}" "${remote}" --content-type application/json --cache-control no-store \
+        >> "${transfer_staging}/transfer.log" 2>&1; then
       printf 'portfolio view upload failed: %s\n' "${name}" >&2
-      return 1
-    fi
-  done
-  # Verify the actual serving bytes while the caller still holds its publication
-  # lease. Never print the payload or a diff: these views contain private assets.
-  for name in "${names[@]}"; do
-    if ! aws_s3 cp "s3://${R2_SERVING_BUCKET:-baibai-serving}/views/${name}.json" \
-      "${transfer_staging}/${name}.json" >> "${transfer_staging}/transfer.log" 2>&1; then
+      # Transfer failure may be authentication rejection or an ambiguous PUT; stop.
+      [[ "${name}" == proposal-history ]] || return 1
+    elif ! aws_s3 cp "${remote}" "${transfer_staging}/${name}.json" >> "${transfer_staging}/transfer.log" 2>&1; then
       printf 'portfolio view readback failed: %s\n' "${name}" >&2
-      return 1
-    fi
-    if ! cmp -s "${directory}/views/${name}.json" "${transfer_staging}/${name}.json"; then
+      [[ "${name}" == proposal-history ]] || return 1
+    elif ! cmp -s "${view_file}" "${transfer_staging}/${name}.json"; then
       printf 'portfolio view readback mismatch: %s\n' "${name}" >&2
-      return 1
+      if [[ "${name}" != proposal-history && "${result}" -eq 0 ]]; then result=1; fi
+    else
+      verified=$((verified + 1))
+      continue
+    fi
+    if [[ "${name}" == proposal-history ]]; then
+      printf 'optional proposal history was not verified\n' >&2
     fi
   done
   cleanup_staging
   transfer_staging=""
-  verify_publication_lease
-  printf 'portfolio views verified from remote readback: %s\n' "${#names[@]}"
+  verify_publication_lease || return 1
+  printf 'portfolio views verified from remote readback: %s\n' "${verified}"
+  return "${result}"
 }
 
 usage() {

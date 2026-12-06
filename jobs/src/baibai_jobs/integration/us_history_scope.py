@@ -25,7 +25,7 @@ from baibai_engine.storage.objects.json import put_private, read_write_once_priv
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, ObjectStore
 
 US_HISTORY_PREFIX = "l1/alpaca/sip-history/v1/"
-_ROSTER_KEY = US_HISTORY_PREFIX + "roster.json"
+_FIRST_CAMPAIGN_ROSTER = US_HISTORY_PREFIX + "roster.json"
 _NY = ZoneInfo("America/New_York")
 
 
@@ -89,21 +89,34 @@ def make_us_history_roster(current: CurrentListingMarket) -> USHistoryRoster:
 
 
 def read_or_freeze_us_history_roster(
-    store: ObjectStore, fetch_roster: Callable[[], USHistoryRoster]
+    store: ObjectStore,
+    *,
+    period_prefix: str,
+    period_started: Callable[[], bool],
+    fetch_roster: Callable[[], USHistoryRoster],
 ) -> USHistoryRoster:
-    """Freeze once across all requested years and never update the ordinary master."""
-    prior = read_write_once_private(store, _ROSTER_KEY)
+    """Use current Assets for a new period; keep its original request on resume."""
+    key = period_prefix + "roster.json"
+    prior = read_write_once_private(store, key)
     if prior is not None:
         return USHistoryRoster.model_validate_json(prior.payload)
+
+    if period_started():
+        # First-campaign periods bound their calendar to one shared receipt.
+        # Only an unfinished period can read it; load_history_calendar verifies its digest.
+        original = read_write_once_private(store, _FIRST_CAMPAIGN_ROSTER)
+        if original is None:
+            raise LakePublishError("fixed historical SIP period roster is absent")
+        return USHistoryRoster.model_validate_json(original.payload)
 
     roster = fetch_roster()
     payload = roster.payload()
     created = True
     try:
-        put_private(store, _ROSTER_KEY, payload, previous_etag=None, single_attempt=True)
+        put_private(store, key, payload, previous_etag=None, single_attempt=True)
     except LakeCASConflict:
         created = False  # A concurrent writer's frozen roster is authoritative.
-    saved = read_write_once_private(store, _ROSTER_KEY)
+    saved = read_write_once_private(store, key)
     if saved is None or (created and saved.payload != payload):
         raise LakePublishError("historical SIP roster could not be verified")
     return USHistoryRoster.model_validate_json(saved.payload)

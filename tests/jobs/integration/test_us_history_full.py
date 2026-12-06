@@ -33,7 +33,7 @@ _LATER = _NOW + timedelta(minutes=1)
 _NY = ZoneInfo("America/New_York")
 _YEAR = 2025
 _MANIFEST = history_period_prefix(_YEAR) + "manifest.json"
-_ROSTER = US_HISTORY_PREFIX + "roster.json"
+_ROSTER = history_period_prefix(_YEAR) + "roster.json"
 _FIRST = history_shard_key(_YEAR, 0)
 _SECOND = history_shard_key(_YEAR, 1)
 _CHECKPOINT = history_period_prefix(_YEAR) + "checkpoints/0000.json"
@@ -99,6 +99,7 @@ def _run(
     through=None,
     started=_NOW,
     admit_assets=True,
+    new_symbol=None,
     admit_calendar=True,
     bars=(),
     calendars_closed=frozenset(),
@@ -113,6 +114,11 @@ def _run(
         _asset(91, "PAPER", tradable=False),
         _asset(92, "OTHERMKT", exchange="OTC"),
     ]
+
+    symbols = ["DIRECT", "PAPER"]
+    if new_symbol is not None:
+        symbols.append(new_symbol)
+        asset_rows.append(_asset(93, new_symbol, exchange="NYSE"))
 
     def calendar_rows(start, end):
         if start.month == skip_month:
@@ -149,7 +155,7 @@ def _run(
             return _response(request, 200, _encode(calendar_rows(start, end)))
         assert request.url.host == "data.alpaca.markets"
         assert request.url.path == "/v2/stocks/bars"
-        assert parameters["symbols"] == ["DIRECT,PAPER"]
+        assert parameters["symbols"] == [",".join(sorted(symbols))]
         assert parameters["feed"] == ["sip"]
         assert parameters["asof"] == ["-"]
         assert parameters["adjustment"] == ["split"]
@@ -249,28 +255,31 @@ def test_terminal_missing_zero_and_unverified_stay_separate_across_actual_resume
         store, started=_LATER, admit_assets=False, admit_calendar=False
     )
     assert again_code == 0
-    assert again == {
-        **done,
-        "status": "already_saved",
-        "source_requests": 0,
-        "shards_verified_by_head": 2,
-        "shards_saved_this_run": 0,
-    }
+    assert again["status"] == "already_saved"
+    for field in ("sha256", "expected", "priced", "zero_volume"):
+        assert again[field] == done[field]
+    assert again["shards_verified_by_head"] == 0
     assert not again_requests
-    assert store.head_keys == [_FIRST, _SECOND]
-    assert not {_FIRST, _SECOND} & set(store.get_keys)
-    assert _CHECKPOINT not in store.get_keys
+    assert not store.head_keys
+    assert store.get_keys == [_MANIFEST]
     assert store.put_keys.count(_MANIFEST) == 1
 
 
-def test_current_year_through_keeps_one_roster_but_a_separate_closed_period():
+def test_new_period_requests_new_current_assets_even_with_an_older_sealed_capture():
     store = _CreateOnly()
     result, previous, _ = _run(store, bars=_good_year())
     assert result == 0
     fixed_roster = store.values[_ROSTER].body
+    # An already sealed first-campaign capture may exist under the original address.
+    store.values[US_HISTORY_PREFIX + "roster.json"] = store.values.pop(_ROSTER)
     through = date(2026, 1, 5)
     code, bounded, requests = _run(
-        store, year=2026, through=through, admit_assets=False, bars=(_priced(date(2026, 1, 2)),)
+        store,
+        year=2026,
+        through=through,
+        started=datetime(2028, 11, 29, 14, tzinfo=UTC),
+        new_symbol="NEW",
+        bars=(_priced(date(2026, 1, 2)),),
     )
     assert code == 0
     assert bounded["through"] == through.isoformat()
@@ -280,8 +289,16 @@ def test_current_year_through_keeps_one_roster_but_a_separate_closed_period():
     assert requests[-1][1]["end"] == [through.isoformat()]
     period_prefix = history_period_prefix(2026, through=through)
     assert period_prefix != history_period_prefix(2026)
-    assert store.values[_ROSTER].body == fixed_roster
-    assert store.put_keys.count(_ROSTER) == 1
+    assert bounded["eligible_symbols"] == 3
+    assert "/v2/assets" in [req[0] for req in requests]
+    assert store.values[period_prefix + "roster.json"].body != fixed_roster
+    assert store.values[US_HISTORY_PREFIX + "roster.json"].body == fixed_roster
+    before = list(store.put_keys)
+    code, reread, calls = _run(store, started=_LATER, admit_assets=False, admit_calendar=False)
+    assert code == 0
+    assert reread["sha256"] == previous["sha256"]
+    assert not calls
+    assert store.put_keys == before
     assert (
         sha256(store.values[period_prefix + "manifest.json"].body).hexdigest() == bounded["sha256"]
     )
@@ -444,7 +461,9 @@ def test_cold_valid_through_checks_calendar_before_choosing_universe_without_dup
     )
     assert code == 0
     assert [path for path, _, _ in requests] == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
-    assert store.put_keys[0] == _ROSTER
+    assert (
+        store.put_keys[0] == history_period_prefix(2026, through=date(2026, 1, 5)) + "roster.json"
+    )
 
 
 @pytest.mark.parametrize("status", [401, 403, 429])
@@ -523,13 +542,11 @@ def test_period_without_any_priced_observation_stays_negative_after_resume(zero)
     assert len(store.put_keys) == put_count
 
 
-@pytest.mark.parametrize("sealed", [False, True])
 @pytest.mark.parametrize("changed", ["etag", "size", "sha256"])
-def test_changed_header_cannot_be_reinterpreted_or_reacquired(changed, sealed):
+def test_in_progress_shard_with_changed_header_is_not_used_for_resume(changed):
     store = _CreateOnly()
-    bars = _good_year() if sealed else (_priced(), (503, b"retry later"))
-    initial, _, _ = _run(store, bars=bars)
-    assert initial == (0 if sealed else 1)
+    initial, _, _ = _run(store, bars=(_priced(), (503, b"retry later")))
+    assert initial == 1
     item = store.values[_FIRST]
     if changed == "etag":
         item.etag = "different-version"
@@ -853,6 +870,21 @@ def test_transport_uncertainty_does_not_add_a_read_at_other_stages(monkeypatch, 
     assert operations == (["get"] if fault == "probe" else ["get", "put", "get"])
 
 
+def test_existing_campaign_checkpoint_resumes_its_own_saved_query_without_refresh():
+    store = _CreateOnly()
+    code, _, _ = _run(store, bars=(_priced(), (503, b"retry later")))
+    assert code == 1
+    # Only an existing unfinished capture needs the original request to finish its shard.
+    store.values[US_HISTORY_PREFIX + "roster.json"] = store.values.pop(_ROSTER)
+    code, summary, requests = _run(
+        store, started=_LATER, admit_assets=False, admit_calendar=False, bars=((200, _bars({})),)
+    )
+    assert code == 0
+    assert summary["shards_saved_this_run"] == 1
+    assert [path for path, _, _ in requests] == ["/v2/stocks/bars"]
+    assert _ROSTER not in store.values
+
+
 def test_checkpoint_cannot_rebind_when_roster_is_missing():
     store = _CreateOnly()
     code, _, _ = _run(store, bars=(_priced(), (503, b"retry later")))
@@ -866,26 +898,22 @@ def test_checkpoint_cannot_rebind_when_roster_is_missing():
     assert _ROSTER not in store.values
 
 
-@pytest.mark.parametrize("missing_scope", ["roster", "calendar", "shard"])
-def test_sealed_scope_missing_evidence_fails_without_provider_or_replace(missing_scope):
+def test_completed_acquisition_reads_its_seal_not_old_rosters_or_shards():
     store = _CreateOnly()
-    success, _, _ = _run(store, bars=_good_year())
+    success, saved, _ = _run(store, bars=_good_year())
     assert success == 0
-    manifest_before = store.values[_MANIFEST].body
-    del store.values[
-        {
-            "roster": _ROSTER,
-            "calendar": history_period_prefix(_YEAR) + "calendar.json",
-            "shard": _SECOND,
-        }[missing_scope]
-    ]
-    put_count = len(store.put_keys)
-    code, report, requests = _run(store, started=_LATER, admit_assets=False, admit_calendar=False)
-    assert code == 1
-    assert report["status"] == "failed"
-    assert not requests
-    assert len(store.put_keys) == put_count
-    assert store.values[_MANIFEST].body == manifest_before
+    store.values = {_MANIFEST: store.values[_MANIFEST]}
+    store.get_keys.clear()
+    store.head_keys.clear()
+    store.put_keys.clear()
+    code, summary, calls = _run(store, started=_LATER, admit_assets=False, admit_calendar=False)
+    assert code == 0
+    assert summary["status"] == "already_saved"
+    assert summary["sha256"] == saved["sha256"]
+    assert store.get_keys == [_MANIFEST]
+    assert not store.head_keys
+    assert not store.put_keys
+    assert not calls
 
 
 def test_lost_manifest_write_response_reconciles_once():
