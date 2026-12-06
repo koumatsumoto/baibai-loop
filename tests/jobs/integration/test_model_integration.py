@@ -45,11 +45,12 @@ def integration(tmp_path, monkeypatch):
     events = []
     economic = tmp_path / "economic"
     initialize_database(economic).close()
+    market = market_store(tmp_path / "market")
     prepared = SimpleNamespace(
         release=SimpleNamespace(release_id="new-release"),
         serving=SimpleNamespace(pointer=None),
         release_sha256="a" * 64,
-        source_snapshot=SimpleNamespace(sealed_at=datetime(2026, 10, 25, tzinfo=UTC)),
+        source_snapshot=SimpleNamespace(path=market, sealed_at=datetime(2026, 10, 25, tzinfo=UTC)),
         price_identity=None,
         margin_alerts_identity=None,
         margin_interest_identity=None,
@@ -191,7 +192,7 @@ def integration(tmp_path, monkeypatch):
     arguments = dict(
         store=store,
         edinet_input=empty_edinet_input(store, tmp_path),
-        market=market_store(tmp_path / "market"),
+        market=market,
         economic=economic,
         runs=tmp_path / "runs",
         mirror=tmp_path / "mirror",
