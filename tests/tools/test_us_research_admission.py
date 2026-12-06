@@ -155,12 +155,10 @@ def test_new_report_cannot_be_saved_before_the_independent_review(tmp_path, caps
     [
         "no_master",
         "no_calendar",
-        "old_master",
         "other_market",
         "other_class",
         "other_source",
         "duplicate_symbol",
-        "late_scope",
         "bad_cal_digest",
         "late_calendar",
         "rounded_late_calendar",
@@ -168,7 +166,6 @@ def test_new_report_cannot_be_saved_before_the_independent_review(tmp_path, caps
         "missing_calendar_end",
         "normal_close_not_short",
         "future_draft",
-        "next_open",
         "newer_completed",
     ],
 )
@@ -176,12 +173,10 @@ def test_new_report_never_uses_a_stale_or_unconfirmed_record(tmp_path, capsys, f
     _, source, listing, current, calendar, price = _inputs(tmp_path)
     flags = current_flags(listing, calendar)
     now = _NOW
-    old_date = _SHORT - timedelta(days=2)
     if fault in {"no_calendar", "no_master"}:
         flags = flags[2:] if fault == "no_master" else flags[:2]
-    elif fault in {"old_master", "other_market", "other_class"}:
+    elif fault in {"other_market", "other_class"}:
         current = _alpaca_listing(
-            old_date if fault == "old_master" else _SHORT,
             venue="XNAS" if fault == "other_market" else "XNYS",
             ticker="BRK.A" if fault == "other_class" else "BRK.B",
         )
@@ -192,8 +187,6 @@ def test_new_report_never_uses_a_stale_or_unconfirmed_record(tmp_path, capsys, f
             ((("XNYS", "BRK.B"), 1), (("XNAS", "BRK.B"), 2)),
             at=current.received_at,
         )
-    elif fault == "late_scope":
-        current = _alpaca_listing(received=_CUTOFF + timedelta(microseconds=1))
     elif fault in {
         "late_calendar",
         "rounded_late_calendar",
@@ -220,13 +213,44 @@ def test_new_report_never_uses_a_stale_or_unconfirmed_record(tmp_path, capsys, f
         )
     elif fault == "future_draft":
         now = _CUTOFF + timedelta(seconds=10)
-    elif fault in {"next_open", "newer_completed"}:
-        now = datetime(2025, 12, 1, 15 if fault == "next_open" else 22, tzinfo=UTC)
+    elif fault == "newer_completed":
+        now = datetime(2025, 12, 1, 22, tzinfo=UTC)
     listing.write_bytes(encode_current_listing_master({"US": current}))
     assert main(["draft-digest", source, *price, *flags], now=now) == 2
     result = capsys.readouterr()
     assert result.out == ""
     assert result.err == "FAIL draft\n"
+
+
+@pytest.mark.parametrize("fault", [None, "wrong-class"])
+def test_draft_checks_the_latest_completed_close_not_the_open_session_date(tmp_path, capsys, fault):
+    _, _, listing, _, calendar, _ = _inputs(tmp_path)
+    draft, capture, _ = _input(tmp_path, "BRK.B", fault=fault)
+    source = _write(tmp_path / "source.json", draft)
+    # Monday has opened, but the latest completed session is still the verified short Friday.
+    now = datetime(2025, 12, 1, 15, tzinfo=UTC)
+    flags = current_flags(listing, calendar)
+    assert main(["draft-digest", source, "--daily-close-proof", capture, *flags], now=now) == (
+        0 if fault is None else 2
+    )
+    result = capsys.readouterr()
+    if fault is None:
+        assert json.loads(result.out)["report_id"] == draft["report_id"]
+        assert result.err == ""
+    else:
+        assert result.out == ""
+        assert result.err == "FAIL draft\n"
+
+
+@pytest.mark.parametrize(
+    "received", [_SHORT_CLOSE - timedelta(days=3), _CUTOFF + timedelta(minutes=1)]
+)
+def test_current_report_target_is_not_a_past_listing_proof(tmp_path, capsys, received):
+    draft, source, listing, _, calendar, price = _inputs(tmp_path)
+    current = _alpaca_listing(received=received)
+    listing.write_bytes(encode_current_listing_master({"US": current}))
+    assert main(["draft-digest", source, *price, *current_flags(listing, calendar)], now=_NOW) == 0
+    assert json.loads(capsys.readouterr().out)["report_id"] == draft["report_id"]
 
 
 def test_same_day_reused_id_invalidates_existing_review_digest_without_touching_saved(
@@ -258,31 +282,25 @@ def test_same_day_reused_id_invalidates_existing_review_digest_without_touching_
     assert capsys.readouterr().err == "FAIL review/save\n"
 
 
-def test_preclose_latest_completed_price_may_be_prior_session_but_not_for_a_new_identity(
-    tmp_path, capsys
-):
+def test_preclose_latest_completed_price_accepts_a_newly_observed_current_target(tmp_path, capsys):
     draft, source, listing, _, calendar, price = _inputs(tmp_path)
     before_close = datetime(2025, 12, 1, 17, tzinfo=UTC)
     draft.update(cutoff_at=before_close.isoformat(), prepared_at=before_close.isoformat())
     _write(tmp_path / "source.json", draft)
     cmd = ["draft-digest", source, *price, *current_flags(listing, calendar)]
-    for first_seen, expected in ((_SHORT_CLOSE, 0), (None, 2)):
+    for first_seen in (_SHORT_CLOSE, None):
         current = _alpaca_listing(_NEXT, observed=first_seen)
         listing.write_bytes(encode_current_listing_master({"US": current}))
-        assert main(cmd, now=before_close) == expected
+        assert main(cmd, now=before_close) == 0
         capsys.readouterr()
 
 
-@pytest.mark.parametrize(("offset_us", "code"), [(-1, 0), (0, 0), (1, 2)])
-def test_exact_alpaca_identity_must_exist_by_the_shortened_close(tmp_path, capsys, offset_us, code):
+@pytest.mark.parametrize("offset_us", [-1, 0, 1])
+def test_current_target_receipt_is_independent_of_the_shortened_close(tmp_path, offset_us):
     _, source, listing, _, calendar, price = _inputs(tmp_path)
     current = _alpaca_listing(received=_SHORT_CLOSE + timedelta(microseconds=offset_us))
     listing.write_bytes(encode_current_listing_master({"US": current}))
-    assert (
-        main(["draft-digest", source, *price, *current_flags(listing, calendar)], now=_NOW) == code
-    )
-    if code == 2:
-        assert capsys.readouterr().err == "FAIL draft\n"
+    assert main(["draft-digest", source, *price, *current_flags(listing, calendar)], now=_NOW) == 0
 
 
 def test_closed_day_recapture_preserves_the_trading_basis_and_signed_digest(tmp_path, capsys):

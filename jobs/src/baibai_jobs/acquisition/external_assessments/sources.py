@@ -208,7 +208,6 @@ def inspect_ready(
     *,
     confirmed_partial: bool = False,
     cumulative: bool = False,
-    master_asof: date | None = None,
 ) -> tuple[list[PreparedPlan], dict[str, dict[str, object]]]:
     """Read only exact handoffs; all-sealed resume needs no lease or hydrate."""
     if confirmed_partial and len(selected) != 1:
@@ -224,11 +223,6 @@ def inspect_ready(
             reports[source] = {"source": source, "status": "not_started"}
             continue
         require_source(plan, source)
-        if (
-            master_asof is not None
-            and json.loads(plan.universe_binding)["master_asof"] != master_asof.isoformat()
-        ):
-            raise ValueError("saved master assertion changed")
         terminal = read_terminal(store, plan)
         if terminal is not None:
             reports[source] = {**terminal_result(terminal), "source": source}
@@ -271,9 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-created-at", type=datetime.fromisoformat)
     parser.add_argument("--run-id")
     parser.add_argument("--selection-json")
-    parser.add_argument("--master-asof", type=date.fromisoformat)
     parser.add_argument("--observation-date", type=date.fromisoformat)
-    parser.add_argument("--directory", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--confirmed-partial", action="store_true")
     mode.add_argument("--cumulative", action="store_true")
@@ -286,16 +278,11 @@ def main(argv: list[str] | None = None) -> int:
             selected, day = selection(
                 source=args.source, batch_id=args.batch_id, created_at=args.run_created_at
             )
-            if args.run_created_at is None and args.master_asof is None:
-                raise ValueError("manual acquisition requires a saved master date")
-            if args.run_created_at is not None and args.master_asof is not None:
-                raise ValueError("scheduled plan resolves its master from the acquisition cycle")
             if args.confirmed_partial and (len(selected) != 1 or args.run_created_at is not None):
                 raise ValueError("partial publication is an explicit single-source operation")
             report = {
                 "source_runs": json.dumps(selected),
                 "observation_date": day.isoformat() if day else "",
-                "master_asof": args.master_asof.isoformat() if args.master_asof else "",
             }
             if output := os.environ.get("GITHUB_OUTPUT"):
                 with Path(output).open("a", encoding="utf-8") as stream:
@@ -319,8 +306,6 @@ def main(argv: list[str] | None = None) -> int:
                 if args.command in {"inspect", "ready"}
                 else read_selection(json.dumps([{"source": args.source, "run_id": args.run_id}]))
             )
-            if args.command not in {"inspect", "ready"} and args.directory is None:
-                raise ValueError("private work directory required")
             store = Boto3R2Store(
                 bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores",
                 verify_put_with_head=args.command != "acquire",
@@ -331,7 +316,6 @@ def main(argv: list[str] | None = None) -> int:
                     selected,
                     confirmed_partial=args.confirmed_partial,
                     cumulative=args.cumulative,
-                    master_asof=args.master_asof,
                 )
                 references = []
                 if args.command == "ready":
@@ -353,25 +337,22 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 source = cast("ExternalAssessmentSource", args.source)
+                run_id = selected[0]["run_id"]
+                scheduled_prefix = f"{SCHEDULED_BATCH_PREFIX}{source}-"
+                cycle = args.observation_date
+                require_existing = cycle is None and run_id.startswith(scheduled_prefix)
+                if require_existing:
+                    cycle = date.fromisoformat(run_id.removeprefix(scheduled_prefix))
+                if cycle is not None and run_id != f"{scheduled_prefix}{cycle.isoformat()}":
+                    raise ValueError("scheduled source identity differs from its cycle")
                 plan = daily.initialize(
-                    store,
-                    run_id=selected[0]["run_id"],
-                    master_asof=args.master_asof,
-                    observation_date=args.observation_date,
-                    mirror=args.directory,
-                    source=source,
-                    require_existing=(
-                        args.observation_date is None
-                        and selected[0]["run_id"].startswith(SCHEDULED_BATCH_PREFIX)
-                    ),
+                    store, run_id=run_id, source=source, require_existing=require_existing
                 )
                 report = acquire_source(
                     store,
                     plan,
                     source=source,
-                    collect_before=external_assessment_cycle_end(args.observation_date)
-                    if args.observation_date is not None
-                    else None,
+                    collect_before=external_assessment_cycle_end(cycle) if cycle else None,
                 )
                 success = report["status"] in {
                     "acquired",

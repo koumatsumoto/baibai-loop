@@ -5,9 +5,21 @@ from datetime import UTC, date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from tests.jobs.integration.test_alpaca_research_scope import (
+    _CLOSE as _ALPACA_CLOSE,
+)
+from tests.jobs.integration.test_alpaca_research_scope import (
+    _asset,
+    _receipt,
+)
 from tests.jobs.integration.test_listing_master_current import _refresh, _Store
+from tests.jobs.integration.test_us_technical_input import _CUTOFF as _TECHNICAL_CUTOFF
+from tests.jobs.integration.test_us_technical_input import _DAYS, _calendars
 
 from baibai_engine.data_collection.providers.alpaca import MAX_SYMBOLS
+from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    prepare_alpaca_research_inventory,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ObservedListing,
     VerifiedListingEvent,
@@ -21,7 +33,13 @@ from baibai_jobs.integration.listing_master_current import (
     read_current_listing_master,
     refresh_current_us_rakuten_scope,
 )
-from baibai_jobs.integration.us_daily_plan import plan_current_us_daily_prices
+from baibai_jobs.integration.us_daily_plan import (
+    TECHNICAL_STARTER_SESSIONS,
+    plan_current_us_daily_prices,
+    plan_us_technical_scope,
+    starter_history_first,
+)
+from baibai_jobs.integration.us_technical_handoff import _batches
 
 _FRI = date(2026, 11, 27)
 _MON = date(2026, 11, 30)
@@ -198,3 +216,33 @@ def test_session_arguments_do_not_relabel_future_price_or_stale_scope():
         )
         is None
     )
+
+
+def test_alpaca_split_history_does_not_start_at_current_roster_discovery():
+    assets = (_asset(1, "ACTIVE"), _asset(2, "NEW"))
+    retained = prepare_alpaca_research_inventory(
+        _receipt(assets[0], received_at=_ALPACA_CLOSE - timedelta(days=90))
+    ).current
+    current = prepare_alpaca_research_inventory(
+        _receipt(*assets, received_at=_ALPACA_CLOSE - timedelta(minutes=1)), previous=retained
+    ).current
+
+    scope = plan_us_technical_scope(
+        current,
+        _calendars(),
+        cutoff=_TECHNICAL_CUTOFF,
+        closed_session_pin=True,
+        expected_price_session=_FRI,
+    )
+
+    assert scope is not None
+    assert scope.calendar.trading_dates == _DAYS
+    assert [target.listing_key[1] for target in scope.targets] == ["ACTIVE", "NEW"]
+    assert scope.first == {"ACTIVE": 0, "NEW": 0}
+    assert starter_history_first(scope) == {
+        "ACTIVE": len(_DAYS) - TECHNICAL_STARTER_SESSIONS,
+        "NEW": len(_DAYS) - TECHNICAL_STARTER_SESSIONS,
+    }
+    (batch,) = _batches(replace(scope, first=starter_history_first(scope)))
+    assert batch.query.symbols == ("ACTIVE", "NEW")
+    assert batch.session_dates == _DAYS[-TECHNICAL_STARTER_SESSIONS:]

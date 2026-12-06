@@ -142,15 +142,15 @@ _HANDOFF_REQUEST = re.compile(
 )
 
 
-def _handoff_listing_pin(
+def _is_committed_daily_handoff(
     manifest: Path, *, spec: dict[str, object], body: bytes, price_session: date
-) -> str | None:
+) -> bool:
     # Stand-alone receipts have no acquisition-run commit marker. A reserved
     # request ID cannot silently turn into a stand-alone receipt if its marker is lost.
     request_id = spec.get("request_id")
     generated = isinstance(request_id, str) and _HANDOFF_REQUEST.fullmatch(request_id) is not None
     if "source_handoff" not in spec and not generated:
-        return None
+        return False
     proof = f"{manifest.parent.name}/{manifest.name}"
     day = price_session.isoformat()
     if (
@@ -167,22 +167,20 @@ def _handoff_listing_pin(
         or report.get("status") not in ("complete", "partial")
         or report.get("asof") != day
         or not isinstance(batches := report.get("batches"), list)
-        or not isinstance(pin := report.get("listing_master_sha256"), str)
-        or re.fullmatch(r"[0-9a-f]{64}", pin) is None
     ):
         raise ValueError("invalid US price handoff result")
     matches = [row for row in batches if isinstance(row, dict) and row.get("proof") == proof]
     if len(matches) != 1 or matches[0].get("proof_sha256") != sha256(body).hexdigest():
         raise ValueError("US price proof does not belong to the committed handoff")
-    return pin
+    return True
 
 
-def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture, str | None]:
+def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture, bool]:
     body = manifest.read_bytes()
     spec = _decode(body)
     if not isinstance(spec, dict) or not isinstance(symbols := spec.get("symbols"), list):
         raise ValueError("daily close manifest requires the fixed request symbols")
-    listing_pin = _handoff_listing_pin(
+    committed = _is_committed_daily_handoff(
         manifest, spec=spec, body=body, price_session=draft.expected_session_et
     )
     end_at = _transfer_time(spec["end_at"]) if "end_at" in spec else None
@@ -205,7 +203,7 @@ def _daily_close_proof(draft: ReportDraft, manifest: Path) -> tuple[BarsCapture,
         <= capture.pages[0].response.received_at - SIP_DAILY_DELAY
     ):
         raise ValueError("timed SIP close does not match the fixed session and receipt window")
-    return capture, listing_pin
+    return capture, committed
 
 
 CALENDAR_PROOF_MAX_BYTES = 32 * 1024
@@ -263,26 +261,22 @@ def calendar_proof_from_bytes(data: bytes) -> AlpacaCalendarReading:
     )
 
 
-def _current_inputs(
-    args: argparse.Namespace, *, expected_listing_sha: str | None = None
-) -> USProposalCurrentInputs:
+def _current_inputs(args: argparse.Namespace) -> USProposalCurrentInputs:
     if args.current_listing_master is None or args.calendar_proof is None:
         raise ValueError("new US Research or decision requires the current master and calendar")
     return (
-        read_local_listing_master(
-            args.current_listing_master, expected_sha256=expected_listing_sha
-        ).get("US"),
+        read_local_listing_master(args.current_listing_master).get("US"),
         _calendar_proof(args.calendar_proof),
     )
 
 
-def _proof(draft: ReportDraft, args: argparse.Namespace) -> tuple[CloseProof | None, str | None]:
+def _proof(draft: ReportDraft, args: argparse.Namespace) -> CloseProof | None:
     if args.daily_close_proof is not None:
-        capture, pin = _daily_close_proof(draft, args.daily_close_proof)
-        if draft.requires_daily_handoff and pin is None:
+        capture, committed = _daily_close_proof(draft, args.daily_close_proof)
+        if draft.requires_daily_handoff and not committed:
             raise ValueError("this US listing venue requires a committed daily handoff")
-        return capture, pin
-    return _sip_proof(draft, args.sip_proof), None
+        return capture
+    return _sip_proof(draft, args.sip_proof)
 
 
 def _save(
@@ -432,8 +426,8 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             _write_private(args.output, (filing_json + "\n").encode())
         elif args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
-            proof, listing_pin = _proof(draft, args)
-            current = _current_inputs(args, expected_listing_sha=listing_pin)
+            proof = _proof(draft, args)
+            current = _current_inputs(args)
             checked_calendar = (
                 _calendar_proof(args.checked_calendar_proof)
                 if args.checked_calendar_proof is not None
@@ -488,7 +482,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             stage = "US proposal draft"
             analysis = ReviewedReport.model_validate(_read(args.saved_analysis))
             decision = USProposalDraft.model_validate(_read(args.decision))
-            proof, _ = _proof(analysis.draft, args)
+            proof = _proof(analysis.draft, args)
             if args.command == "proposal-digest":
                 digest_value = prepare_us_proposal(
                     decision,

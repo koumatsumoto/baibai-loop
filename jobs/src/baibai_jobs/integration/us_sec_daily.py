@@ -5,10 +5,15 @@ from datetime import date, datetime
 from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
+from baibai_engine.data_collection.providers.sec_edgar_native import (
+    SecCurrentIdentity,
+    SecIntakeCurrent,
+)
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
     us_sec_listing_sha256,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
 )
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
@@ -29,16 +34,39 @@ class USSecIdentityTarget:
 
 @dataclass(frozen=True, slots=True)
 class USSecDailyTarget(USSecIdentityTarget):
-    """D is the verified NY price close; P is the immediately preceding calendar session."""
+    """The current research roster and the actual, independent NY price close."""
 
     price_close_at: datetime
-    previous_session: date | None = None
 
     @property
     def price_session(self) -> date:
         if self.price_close_at.utcoffset() is None:
             raise ValueError("SEC settlement requires a timezone-aware price close")
         return self.price_close_at.astimezone(ZoneInfo("America/New_York")).date()
+
+    def current_identity(
+        self, checkpoint: SecIntakeCurrent, *, cutoff: datetime
+    ) -> SecCurrentIdentity | None:
+        """Read only the current issuer originals known by this evaluation."""
+        proof = checkpoint.identity
+        if (
+            cutoff.utcoffset() is None
+            or self.listing.source != ALPACA_ASSETS_SOURCE
+            or self.listing.received_at > cutoff
+            or proof is None
+            or proof.directory.received_at > cutoff
+        ):
+            return None
+        submissions = {
+            cik: receipt
+            for cik, receipt in proof.submissions.items()
+            if receipt.received_at <= cutoff
+        }
+        return (
+            proof
+            if len(submissions) == len(proof.submissions)
+            else proof.model_copy(update={"submissions": submissions})
+        )
 
 
 type USSecIdentityStatus = Literal["updated", "unchanged", "partial", "unavailable"]

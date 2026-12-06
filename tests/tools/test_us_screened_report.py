@@ -322,7 +322,7 @@ def test_unreadable_runs_is_a_draft_error_not_a_traceback(
     ],
 )
 def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_close(
-    tmp_path, capsys, caplog, screening, roster_day
+    tmp_path, capsys, screening, roster_day
 ):
     runs, raw = screening(with_sec=True)
     prior = date(2026, 11, 25)
@@ -379,11 +379,9 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
         *current_flags(listing, calendar),
     ]
     first = ["draft-digest", draft, *flags]
-    # A valid old date is not proof of a reused ticker; a new UUID cannot claim Friday's close.
-    # A late receipt also cannot be treated as known by the cutoff.
+    # A different UUID cannot claim the selected candidate. The current roster cannot be future-dated.
     for unavailable in (
         observe_alpaca_us(((("XNAS", "GOOGL"), 2),), at=receipt_at),
-        observe_alpaca_us(identity, at=friday_close + timedelta(hours=1)),
         observe_alpaca_us(identity, at=cutoff + timedelta(seconds=1), previous=roster),
     ):
         listing.write_bytes(encode_current_listing_master({"US": unavailable}))
@@ -391,17 +389,13 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
         assert capsys.readouterr().err == "FAIL draft\n"
     prior_bytes = encode_current_listing_master({"US": roster})
     listing.write_bytes(prior_bytes)
-    # A ticker-only SIP bar does not prove the prior UUID: the selection is mandatory.
+    # Explicitly citing a selection still requires its exact report target.
+    # A standalone report may independently prove the same literal SIP price.
     standalone = _write(tmp_path / "standalone.json", {**raw, "screening_basis": None})
-    assert author(["draft-digest", standalone, *flags[2:]], now=cutoff) == 2
-    assert capsys.readouterr().err == "FAIL draft\n"
-    caplog.clear()
+    assert author(["draft-digest", standalone, *flags[2:]], now=cutoff) == 0
+    capsys.readouterr()
     assert author(first, now=cutoff) == 0
     binding = json.loads(capsys.readouterr().out)
-    notices = [message for message in caplog.messages if "US listing master" in message]
-    assert len(notices) == 1
-    assert f"is eligible for price session {_DAY}" in notices[0]
-    assert f"(master date {roster_day}; target {monday})" in notices[0]
 
     def review(name, binding, at):
         return _write(
@@ -499,8 +493,7 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     saved = json.loads(capsys.readouterr().out)
     signed = saved["analysis"]["draft"]
     assert signed["listing_basis"] == {
-        "listing_session_et": str(roster_day),
-        "admission_session_et": str(monday),
+        "listing_session_et": str(monday),
         "instrument_id": f"us:alpaca:{UUID(int=1)}",
     }
     assert signed["expected_session_et"] == signed["daily_close"]["session_et"] == str(_DAY)
@@ -537,7 +530,7 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
 
 
 @pytest.mark.parametrize("action", ["no_action", "defer", "buy", "hold", "sell"])
-def test_only_screened_advisory_decisions_preserve_a_review_across_the_next_open(
+def test_same_completed_price_and_target_preserve_a_review_across_the_next_open(
     tmp_path, screening, capsys, action
 ):
     close = datetime(2026, 11, 27, 18, tzinfo=UTC)
@@ -622,24 +615,19 @@ def test_only_screened_advisory_decisions_preserve_a_review_across_the_next_open
     decision_review = review("decision reviewer")
     app = tmp_path / "isolated.sqlite"
     initialize_database(app)
-    before = app.read_bytes()
     save = ["proposal-save", str(analysis), decision, decision_review, "--db", str(app)]
 
-    # Current master confirms the exact UUID, but only screened advisory review crosses sessions.
+    # Current master still identifies the reviewed instrument; no newer price has closed.
     fresh = observe_alpaca_us(identity, at=next_open, previous=roster)
     master.write_bytes(encode_current_listing_master({"US": fresh}))
     assert author([*digest, *current], now=next_open) == 2  # Missing pinned Selection.
     assert capsys.readouterr().err == "FAIL US proposal draft\n"
-    assert author([*digest, *flags], now=next_open) == (0 if advisory else 2)
+    assert author([*digest, *flags], now=next_open) == 0
     capsys.readouterr()
-    assert author([*save, *flags], now=next_open) == (0 if advisory else 2)
-    if advisory:
-        saved = json.loads(capsys.readouterr().out)
-        signed = json.loads(Path(decision_review).read_bytes())
-        assert saved["draft_sha256"] == signed["draft_sha256"]
-    else:
-        assert capsys.readouterr().err == "FAIL US proposal save\n"
-        assert app.read_bytes() == before
+    assert author([*save, *flags], now=next_open) == 0
+    saved = json.loads(capsys.readouterr().out)
+    signed = json.loads(Path(decision_review).read_bytes())
+    assert saved["draft_sha256"] == signed["draft_sha256"]
 
 
 def test_latest_screening_may_precede_the_independently_verified_valuation_close(
@@ -881,7 +869,7 @@ def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
     assert saved["review"]["draft_sha256"] == first["draft_sha256"]
     assert saved["draft"]["cutoff_at"] == cutoff.isoformat().replace("+00:00", "Z")
     assert saved["draft"]["expected_session_et"] == str(_DAY)
-    assert saved["draft"]["listing_basis"]["listing_session_et"] == str(prior)
+    assert saved["draft"]["listing_basis"]["listing_session_et"] == str(_DAY)
 
 
 @pytest.mark.parametrize(

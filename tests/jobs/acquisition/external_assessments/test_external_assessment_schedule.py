@@ -18,7 +18,8 @@ from tests.helpers.external_assessment_stages import (
     seed_stage,
     wire_success,
 )
-from tests.helpers.external_assessment_universe import build_native_master
+from tests.helpers.external_assessment_universe import build_current_listings
+from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.helpers.workflow_schedule import declared_schedule
 
 import baibai_engine.data_collection.transport.public_pages as source_http
@@ -26,8 +27,8 @@ import baibai_jobs.acquisition.external_assessments.collection as collection
 import baibai_jobs.acquisition.external_assessments.daily as daily
 import baibai_jobs.acquisition.external_assessments.sources as sources
 import baibai_jobs.acquisition.external_assessments.staging as staging
-from baibai_engine.storage.snapshots.keys import current_release_pointer_key
 from baibai_jobs.acquisition.external_assessments.cohorts import new_result
+from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.schedule import (
     EXTERNAL_ASSESSMENT_SCHEDULED_FIRE_TIME,
     external_assessment_target_date,
@@ -35,7 +36,6 @@ from baibai_jobs.schedule import (
 
 CREATED = datetime(2026, 10, 11, 10, 13, tzinfo=UTC)
 FRIDAY = date(2026, 10, 9)
-CALENDAR = [("2026-10-09", 1), ("2026-10-10", 0), ("2026-10-11", 0), ("2026-10-12", 0)]
 WORKFLOW = Path(__file__).resolve().parents[4] / ".github/workflows/cloud-external-assessment.yml"
 
 
@@ -135,63 +135,43 @@ def test_manual_exact_plan_is_not_rebound_and_invalid_cycle_is_rejected():
         )
 
 
-@pytest.mark.parametrize("day", [date(2026, 10, 9), date(2026, 10, 11), date(2026, 10, 12)])
-def test_new_daily_plan_reads_calendar_and_exact_master_only_and_resumes_its_release(tmp_path, day):
-    store, _master = build_native_master(tmp_path, snapshot=FRIDAY, calendar=CALENDAR)
-    run_id = f"external-assessment-daily-monex-{day.isoformat()}"
-    p = daily.initialize(
-        store,
-        run_id=run_id,
-        master_asof=None,
-        observation_date=day,
-        mirror=tmp_path / "cache",
-        source="monex",
-    )
-    assert json.loads(p.universe_binding)["master_asof"] == FRIDAY.isoformat()
-    assert json.loads(p.universe_binding)["master_native_input"]["kind"] == "native_l1"
-    assert not any(key.startswith("lake/") or key.endswith(".parquet") for key in store.get_keys)
-    store.store_object(current_release_pointer_key(), b"unreadable newer pointer")
-    store.get_keys.clear()
-    store.head_keys.clear()
-    assert (
-        daily.initialize(
-            store,
-            run_id=run_id,
-            master_asof=None,
-            observation_date=day,
-            mirror=None,
-            source="monex",
-        )
-        == p
-    )
-    assert current_release_pointer_key() not in store.head_keys
-    assert set(store.get_keys) == {staging.prefix(run_id) + "/plan.json"}
+@pytest.mark.parametrize("listing_day", [date(2025, 12, 30), FRIDAY, date(2026, 10, 12)])
+def test_scheduled_plan_uses_available_list_not_cycle_calendar_or_exact_listing(listing_day):
+    store = build_current_listings(snapshot=listing_day)
+    run_id = "external-assessment-daily-monex-2026-10-11"
+    p = daily.initialize(store, run_id=run_id, source="monex")
+    assert json.loads(p.universe_binding)["listing_session"] == listing_day.isoformat()
+    assert store.get_keys == [staging.prefix(run_id) + "/plan.json", LISTING_MASTER_CURRENT_KEY]
+    assert len(p.tickers) == 2502
 
 
-@pytest.mark.parametrize("fault", ["missing_day", "gap", "no_business", "missing_master"])
-def test_unavailable_calendar_or_exact_master_creates_no_plan(tmp_path, fault):
-    calendar = list(CALENDAR)
-    snapshot = FRIDAY
-    if fault == "missing_day":
-        calendar = calendar[:-1]
-    elif fault == "gap":
-        calendar = [row for row in calendar if row[0] != "2026-10-10"]
-    elif fault == "no_business":
-        calendar = [(day, 0) for day, _ in calendar]
-    else:
-        snapshot = date(2026, 10, 8)
-    store, _ = build_native_master(tmp_path, snapshot=snapshot, calendar=calendar)
-    store.put_keys.clear()
-    with pytest.raises(ValueError, match=r"calendar|master"):
-        daily.initialize(
-            store,
-            run_id="unavailable",
-            master_asof=None,
-            observation_date=date(2026, 10, 12),
-            mirror=tmp_path / "cache",
-            source="monex",
-        )
-    assert not any(key.endswith("/plan.json") for key in store.put_keys)
+def test_missing_prior_scheduled_plan_cannot_be_reconstructed_from_current_listing():
+    store = CheckedMemoryR2Store()
+    run_id = "external-assessment-daily-monex-2026-10-11"
+    with pytest.raises(ValueError, match="requires an existing fixed plan"):
+        daily.initialize(store, run_id=run_id, source="monex", require_existing=True)
+    assert store.put_keys == []
+    assert store.get_keys == [staging.prefix(run_id) + "/plan.json"]
+
+
+def test_expired_exact_scheduled_plan_never_recollects_current_provider_pages(monkeypatch, capsys):
+    clock(monkeypatch, datetime(2026, 10, 14, 20, tzinfo=UTC))
+    p = replace(plan(), run_id="external-assessment-daily-monex-2026-10-11")
+    store = FakeObjectStore()
+    staging.save_new_plan(store, p)
+    monkeypatch.setattr(sources, "Boto3R2Store", lambda **kwargs: store)
+    monkeypatch.setattr(
+        daily,
+        "external_assessment_collect_pair",
+        lambda *args, **kwargs: pytest.fail("expired cycle sent a new provider request"),
+    )
+    argv = ["acquire", "--source", "monex", "--run-id", p.run_id]
+    assert sources.main(argv) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["stop_reason"] == "cycle_finished"
+    assert report["provider_requests"] == 0
+    assert staging.read_stages(store, p) == {}
+    assert sources.main([*argv, "--observation-date", "2026-10-14"]) == 1
 
 
 def test_saved_plan_history_status_never_refreezes_its_universe(monkeypatch, capsys):
@@ -204,22 +184,6 @@ def test_saved_plan_history_status_never_refreezes_its_universe(monkeypatch, cap
     assert daily.main(["status", "--run-id", p.run_id]) == 0
     assert json.loads(capsys.readouterr().out) == {"plan_exists": True}
     assert all(key == staging.prefix(p.run_id) + "/plan.json" for _, key in store.events)
-
-
-def test_new_year_rest_day_uses_previous_calendar_and_master_year(tmp_path):
-    basis = date(2025, 12, 30)
-    calendar = [("2025-12-30", 1), ("2025-12-31", 0), ("2026-01-01", 0), ("2026-01-02", 0)]
-    store, _ = build_native_master(tmp_path, snapshot=basis, calendar=calendar)
-    p = daily.initialize(
-        store,
-        run_id="external-assessment-daily-monex-2026-01-02",
-        master_asof=None,
-        observation_date=date(2026, 1, 2),
-        mirror=tmp_path / "cache",
-        source="monex",
-    )
-    assert json.loads(p.universe_binding)["master_asof"] == basis.isoformat()
-    assert not any(key.endswith(".parquet") for key in store.get_keys)
 
 
 def test_delayed_source_prepare_retains_cycle_without_touching_store_or_provider(
@@ -306,7 +270,6 @@ def test_workflow_pins_original_clock_and_passes_inputs_through_env(tmp_path, ev
         "GITHUB_EVENT_NAME": event,
         "SOURCE": "monex",
         "BATCH_ID": "manual-fixed",
-        "MASTER_ASOF": "2026-10-09",
         "RUN_CREATED_AT": CREATED.isoformat(),
         "OPERATION": "collect",
     }
@@ -320,7 +283,7 @@ def test_workflow_pins_original_clock_and_passes_inputs_through_env(tmp_path, ev
         assert "manual-fixed" not in args
     else:
         assert "manual-fixed" in args
-        assert "--master-asof" in args
+        assert "--master-asof" not in args
         assert "--run-created-at" not in args
 
 
@@ -345,16 +308,12 @@ def test_workflow_all_builds_independent_current_source_plans(
     if scheduled:
         args += ["--run-created-at", CREATED.isoformat()]
     else:
-        args += ["--batch-id", "manual", "--master-asof", FRIDAY.isoformat()]
+        args += ["--batch-id", "manual"]
     assert sources.main(args) == 0
     matrix = json.loads(capsys.readouterr().out)
-    store = FakeObjectStore()
+    store = build_current_listings(snapshot=FRIDAY)
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **kwargs: store)
-    monkeypatch.setattr(
-        daily,
-        "_native_master_universe",
-        lambda *a, **kw: (("7203",), '{"master_asof":"2026-10-09"}'),
-    )
+    assert "master_asof" not in matrix
     acquired = []
 
     def acquire_source(store, plan, *, source, collect_before):
@@ -367,9 +326,7 @@ def test_workflow_all_builds_independent_current_source_plans(
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
             "SOURCE": row["source"],
             "SOURCE_RUN_ID": row["run_id"],
-            "MASTER_ASOF": matrix["master_asof"],
             "OBSERVATION_DATE": matrix["observation_date"],
-            "RUNNER_TEMP": str(tmp_path / row["source"]),
         }
         command = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", acquire],
@@ -385,6 +342,6 @@ def test_workflow_all_builds_independent_current_source_plans(
         (source, label.format(source), (source,), collection.collector_binding(source=source))
         for source in ("monex", "kabumap")
     ]
-    assert set(store.objects) == {
+    assert set(store.values) == {LISTING_MASTER_CURRENT_KEY} | {
         staging.prefix(run_id) + "/plan.json" for _, run_id, *_ in acquired
     }

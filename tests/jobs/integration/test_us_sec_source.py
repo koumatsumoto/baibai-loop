@@ -133,11 +133,8 @@ def test_declares_contact_and_reopens_exact_native_receipts_without_a_second_pro
     assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
     assert len(starts) == 2  # Two stock classes, one SEC issuer.
     saved = read_sec_intake_current(store)
-    proof = saved.checkpoint.preclose_identity(
-        listing_session=target.listing.slice.session,
-        listing_sha256=target.listing_sha256,
-        price_close_at=target.price_close_at,
-    )
+    proof = target.current_identity(saved.checkpoint, cutoff=target.price_close_at)
+    assert proof is not None
     directory = read_saved_sec_directory(store, proof.directory)
     ref = proof.submissions[sec_fixture._CIK]
     original = read_saved_sec_json(store, ref, SecEdgarQuery("submissions", sec_fixture._CIK))

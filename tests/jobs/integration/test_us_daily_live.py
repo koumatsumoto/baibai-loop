@@ -1,4 +1,4 @@
-"""The scheduled path uses the previous closed session's exact, pre-close Alpaca pin."""
+"""Verify paced SIP reads of an actual closed session with the current targets."""
 
 from __future__ import annotations
 
@@ -20,10 +20,13 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
     prepare_alpaca_research_inventory,
 )
 from baibai_jobs.integration.us_daily_handoff import (
+    paced_sip_bar_reader,
     receive_us_daily_calendar,
-    receive_us_daily_prices,
 )
-from baibai_jobs.integration.us_daily_prices import latest_closed_us_session
+from baibai_jobs.integration.us_daily_prices import (
+    collect_current_us_daily_prices,
+    latest_closed_us_session,
+)
 
 _FRI = date(2026, 11, 27)
 _MON = date(2026, 11, 30)
@@ -108,16 +111,22 @@ def _run(reply, *, observed=_SHORT_CLOSE - timedelta(minutes=1), now=_MONDAY_SLO
             credentials=_CREDS, transport=transport, clock=lambda: now
         )
         assert wire is not None
-        result = receive_us_daily_prices(
-            _fixed_pin(observed=observed),
-            calendar=calendar,
+        paced, should_retry = paced_sip_bar_reader(
             credentials=_CREDS,
             transport=transport,
             clock=lambda: now,
-            attempt_id=_ATTEMPT,
-            expected_session=_FRI,
             wait=wait,
             monotonic_clock=lambda: elapsed,
+        )
+        result = collect_current_us_daily_prices(
+            _fixed_pin(observed=observed),
+            calendar,
+            attempt_id=_ATTEMPT,
+            clock=lambda: now,
+            transport=paced,
+            expected_price_session=_FRI,
+            closed_session_pin=True,
+            wait_and_retry=should_retry,
         )
     return calendar, result, requests, sleeps
 
@@ -227,14 +236,16 @@ def test_retry_after_on_last_attempt_still_delays_the_next_batch():
     assert len(collection.observations) == _FIXTURE_SYMBOLS - MAX_SYMBOLS
 
 
-def test_fresh_post_close_snapshot_cannot_attest_prior_price_identity():
-    _, collection, requests, sleeps = _run(
-        lambda *_: pytest.fail("unexpected SIP GET"),
+def test_post_close_snapshot_supplies_targets_without_changing_verified_close():
+    _, collection, requests, _ = _run(
+        lambda request, symbols, *_: _response(request, _daily_rows(symbols)),
         observed=_SHORT_CLOSE + timedelta(seconds=1),
     )
-    assert collection is None
-    assert len(requests) == 1
-    assert not sleeps
+    assert collection is not None
+    assert collection.plan.price_session == _FRI
+    assert collection.session_close_at == _SHORT_CLOSE
+    assert len(collection.observations) == _FIXTURE_SYMBOLS
+    assert [len(entry[0]) for entry in requests[1:]] == [20, 20, 2]
 
 
 @pytest.mark.parametrize(

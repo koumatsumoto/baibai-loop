@@ -301,18 +301,19 @@ def test_current_alpaca_pin_reaches_existing_split_and_offline_l2(run, capsys, a
     assert exit_code == 0
     assert json.loads(output.out)["status"] == "complete"
     expected_start = _DAYS[1] if after_next_close else _DAYS[0]
-    expected_queries = [(("AAPL",), expected_start, price_session, True)]
-    if after_next_close:
-        expected_queries.append((("REUSE",), _MON, _MON, True))
+    expected_queries = [
+        (("AAPL", "REUSE"), expected_start, price_session, True),
+        (("AAPL", "REUSE"), expected_start, price_session, False),
+    ]
     assert bars == expected_queries
     assert check(["--packet", str(packet), "--current-listing-master", str(listing)]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "listing_session": _MON.isoformat(),
-        "models": 2 if after_next_close else 1,
+        "models": 2,
         "technical_discovery": (
-            {"matched": 0, "not_matched": 1, "unavailable": 1}
+            {"matched": 0, "not_matched": 2, "unavailable": 0}
             if after_next_close
-            else {"matched": 1, "not_matched": 0, "unavailable": 0}
+            else {"matched": 2, "not_matched": 0, "unavailable": 0}
         ),
         "price_session": price_session.isoformat(),
         "status": "admitted",
@@ -322,8 +323,10 @@ def test_current_alpaca_pin_reaches_existing_split_and_offline_l2(run, capsys, a
     if after_next_close:
         assert observed.candidate_targets() == ()  # The verified universe has no matches.
     else:
-        with pytest.raises(ValueError, match="exact pre-close Alpaca"):
-            observed.candidate_targets()  # Monday diagnostics do not prove Friday's exact roster.
+        assert {target.listing_key[1] for target in observed.candidate_targets()} == {
+            "AAPL",
+            "REUSE",
+        }
     stable = observed.models[0]
     assert stable.subject == f"us:alpaca:{UUID(int=1)}"
     assert stable.payload["history_scope_start"] == expected_start.isoformat()
@@ -333,16 +336,19 @@ def test_current_alpaca_pin_reaches_existing_split_and_offline_l2(run, capsys, a
         assert new.subject == f"us:alpaca:{UUID(int=3)}"
         assert new.payload["ticker"] == "REUSE"
         assert new.payload["primary_mic"] == "XNYS"
-        assert new.payload["bar_count"] == 1
-        assert new.payload["history_scope_start"] == _MON.isoformat()
-        assert new.payload["moving_averages"]["sma_20bar"]["status"] == "insufficient_history"
+        # SIP series is by literal ticker, not evidence that earlier bars belong
+        # to the current issuer or to the current asset UUID.
+        assert new.payload["bar_count"] == len(_DAYS)
+        assert new.payload["history_scope_start"] == expected_start.isoformat()
+        assert new.payload["moving_averages"]["sma_20bar"]["status"] == "available"
 
 
 @pytest.mark.parametrize(
     ("mic", "number", "session", "from_day", "class_counts"),
     [
         ("XNAS", 1, _FRI, _DAYS[0], {"matched": 1, "not_matched": 0, "unavailable": 0}),
-        ("XNYS", 3, _MON, _MON, {"matched": 0, "not_matched": 0, "unavailable": 1}),
+        ("XNYS", 3, _MON, _DAYS[1], {"matched": 0, "not_matched": 1, "unavailable": 0}),
+        ("XNYS", 3, _FRI, _DAYS[0], {"matched": 1, "not_matched": 0, "unavailable": 0}),
     ],
 )
 def test_actual_trial_preserves_full_pin_and_never_admits_as_full(
@@ -392,8 +398,7 @@ def test_actual_trial_preserves_full_pin_and_never_admits_as_full(
     assert symbol not in checked.out
     assert str(UUID(int=number)) not in checked.out
     assert paths == {path: path.read_bytes() for path in packet.rglob("*") if path.is_file()}
-    # Friday's full usable cohort is already one asset. Dropping the trial flag
-    # still cannot promote the same committed pages into a full admission.
+    # A one-symbol trial cannot be promoted to full admission by editing its flag.
     del manifest["technical_sample"]
     receipt.write_text(json.dumps(manifest), encoding="utf8")
     assert check(args) == 2
@@ -404,7 +409,6 @@ def test_actual_trial_preserves_full_pin_and_never_admits_as_full(
     [
         (f"XNYS={UUID(int=1)}", "alpaca-us-technical", 1),
         (f"XNAS={UUID(int=999)}", "alpaca-us-technical", 1),
-        (f"XNYS={UUID(int=3)}", "alpaca-us-technical", 1),  # First observed after Friday's close.
         ("XNAS=not-a-uuid", "alpaca-us-technical", 1),
         ((f"XNAS={UUID(int=1)}",) * 2, "alpaca-us-technical", 1),
         (f"XNAS={UUID(int=1)}", "alpaca-us-daily", 1),
@@ -420,14 +424,18 @@ def test_trial_rejects_wrong_scope_or_source_before_any_bars(run, sample, source
     assert listing.read_bytes() == _alpaca_research_pin()
 
 
-def test_new_scope_after_the_verified_short_close_never_fetches_older_prices(run):
-    exit_code, output, packet, _, _, bars, _ = run(
+def test_postclose_target_snapshot_can_request_literal_split_history(run):
+    exit_code, output, packet, listing, _, bars, _ = run(
         pin_bytes=_alpaca_research_pin(with_old_history=False),
     )
-    assert exit_code == 1
-    assert json.loads(output.out)["status"] == "scope_unavailable"
-    assert not bars
-    assert not packet.exists()
+    assert exit_code == 0
+    assert json.loads(output.out)["status"] == "complete"
+    assert [query[0] for query in bars] == [("AAPL", "REUSE"), ("AAPL", "REUSE")]
+    result = check_packet(packet, listing)
+    assert result is not None
+    assert result.price_session == _FRI
+    assert result.listing_session == _MON
+    assert [row.target.listing_key[1] for row in result.rows] == ["AAPL", "REUSE"]
 
 
 @pytest.mark.parametrize(
@@ -488,7 +496,9 @@ def _preclose_test_roster(pinned_at):
 
 
 @pytest.mark.parametrize("pin_minutes", [-5, 0, 5])
-def test_full_packet_produces_candidates_only_from_the_preclose_roster(run, capsys, pin_minutes):
+def test_full_packet_produces_candidates_for_actual_prices_independent_of_roster_clock(
+    run, capsys, pin_minutes
+):
     pinned_at = _CLOSE + timedelta(minutes=pin_minutes)
     pin_bytes = _preclose_test_roster(pinned_at)
     cutoff = datetime.combine(_FRI + timedelta(days=1), time(14), tzinfo=UTC)
@@ -503,13 +513,9 @@ def test_full_packet_produces_candidates_only_from_the_preclose_roster(run, caps
     assert result.listing_received_at == pinned_at
     assert result.listing_sha256 == sha256(pin_bytes).hexdigest()
     assert result.price_session == result.listing_session == _FRI
-    if pin_minutes < 0:
-        (target,) = result.candidate_targets()
-        assert target.listing_key == ("XNAS", "AAPL")
-        assert target.instrument_id == f"us:alpaca:{UUID(int=1)}"
-    else:
-        with pytest.raises(ValueError, match="exact pre-close Alpaca"):
-            result.candidate_targets()
+    (target,) = result.candidate_targets()
+    assert target.listing_key == ("XNAS", "AAPL")
+    assert target.instrument_id == f"us:alpaca:{UUID(int=1)}"
     assert [
         (row.target.instrument_id, row.technical.state, row.missing_current) for row in result.rows
     ] == [
@@ -529,18 +535,13 @@ def test_full_packet_produces_candidates_only_from_the_preclose_roster(run, caps
 
 
 @pytest.mark.parametrize("weekday", [False, True])
-def test_closed_session_replay_requires_opt_in_even_when_scope_would_match(run, capsys, weekday):
+def test_closed_session_packet_replay_still_requires_its_original_request_mode(
+    run, capsys, weekday
+):
     cutoff = (
         _CUTOFF if weekday else datetime.combine(_FRI + timedelta(days=1), time(14), tzinfo=UTC)
     )
     pin_bytes = _preclose_test_roster(_CLOSE - timedelta(minutes=5))
-    if weekday:
-        status, output, packet, _, _, bars, _ = run(pin_bytes=pin_bytes, cutoff=cutoff)
-        assert status == 1
-        assert json.loads(output.out)["status"] == "scope_unavailable"
-        assert not bars
-        assert not packet.exists()
-
     status, _, packet, listing, _, bars, _ = run(
         pin_bytes=pin_bytes, cutoff=cutoff, closed_session_pin=True, failure="mixed_missing"
     )
@@ -571,22 +572,29 @@ def test_closed_session_replay_requires_opt_in_even_when_scope_would_match(run, 
 
 
 @pytest.mark.parametrize(
-    ("pinned_at", "asof", "expected_status"),
+    ("pinned_at", "asof", "success"),
     [
-        (_CLOSE, _FRI, "scope_unavailable"),
-        (_CLOSE + timedelta(minutes=5), _FRI, "scope_unavailable"),
-        (_CUTOFF - timedelta(minutes=1), _FRI, "scope_unavailable"),
-        (_CLOSE - timedelta(minutes=5), _MON, "session_unavailable"),
+        (_CLOSE, _FRI, True),
+        (_CLOSE + timedelta(minutes=5), _FRI, True),
+        (_CUTOFF - timedelta(minutes=1), _FRI, True),
+        (_CLOSE - timedelta(minutes=5), _MON, False),
     ],
 )
-def test_closed_session_rejects_wrong_or_not_preclose_roster(run, pinned_at, asof, expected_status):
-    status, output, packet, _, _, bars, _ = run(
+def test_explicit_closed_session_does_not_require_preclose_targets(run, pinned_at, asof, success):
+    status, output, packet, listing, _, bars, _ = run(
         pin_bytes=_preclose_test_roster(pinned_at), expected=asof, closed_session_pin=True
     )
-    assert status == 1
-    assert json.loads(output.out)["status"] == expected_status
-    assert not bars
-    assert not packet.exists()
+    assert status == int(not success)
+    assert json.loads(output.out)["status"] == ("complete" if success else "session_unavailable")
+    if success:
+        assert {query[2] for query in bars} == {_FRI}
+        result = check_packet(packet, listing, closed_session_pin=True)
+        assert result is not None
+        assert result.closed_at == _CLOSE
+        assert result.listing_received_at == pinned_at
+    else:
+        assert not bars
+        assert not packet.exists()
 
 
 @pytest.mark.parametrize(

@@ -24,7 +24,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     encode_current_listing_master,
 )
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
-from baibai_jobs.integration.us_daily_plan import plan_current_alpaca_research_prices
+from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_prices
 
 _FRI = date(2026, 11, 27)
 _SAT = date(2026, 11, 28)
@@ -107,12 +107,11 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
     assert current.slice.rows[-1].instrument_id == f"us:alpaca:{UUID(int=1)}"
 
     for adjustment in ("raw", "split"):
-        plan = plan_current_alpaca_research_prices(
+        plan = plan_alpaca_current_roster_prices(
             current,
             cutoff=_CLOSE,
-            today_open=True,
             price_session=_FRI,
-            price_close_at=_CLOSE,
+            closed_at=_CLOSE,
             adjustment=adjustment,
         )
         assert plan is not None
@@ -160,19 +159,17 @@ def test_complete_native_inventory_does_not_change_eligible_roster_or_sec_bindin
     )
     assert us_sec_listing_sha256(current) == us_sec_listing_sha256(old_scope)
     for adjustment in ("raw", "split"):
-        assert plan_current_alpaca_research_prices(
+        assert plan_alpaca_current_roster_prices(
             current,
             cutoff=_CLOSE,
-            today_open=True,
             price_session=_FRI,
-            price_close_at=_CLOSE,
+            closed_at=_CLOSE,
             adjustment=adjustment,
-        ) == plan_current_alpaca_research_prices(
+        ) == plan_alpaca_current_roster_prices(
             old_scope,
             cutoff=_CLOSE,
-            today_open=True,
             price_session=_FRI,
-            price_close_at=_CLOSE,
+            closed_at=_CLOSE,
             adjustment=adjustment,
         )
 
@@ -191,7 +188,7 @@ def test_partial_or_ambiguous_native_inventory_cannot_be_read_as_complete():
         decode_current_listing_master(json.dumps(duplicate).encode())
 
 
-def test_asset_uuid_survives_rename_but_not_reuse_and_old_alias_price_is_not_bound():
+def test_asset_uuid_survives_rename_but_not_reuse_and_current_targets_use_exact_new_labels():
     initial = prepare_alpaca_research_inventory(
         _receipt(_asset(1, "SAME"), _asset(2, "OLD"), _asset(3, "REUSE"))
     ).current
@@ -212,66 +209,43 @@ def test_asset_uuid_survives_rename_but_not_reuse_and_old_alias_price_is_not_bou
     assert not {"OLD"} & latest.keys()
     assert latest["SAME"].identity_since == _FRI
     assert latest["NEW"].identity_since == latest["REUSE"].identity_since == _MON
-    plan = plan_current_alpaca_research_prices(
+    plan = plan_alpaca_current_roster_prices(
         changed,
         cutoff=changed.received_at,
-        today_open=True,
         price_session=_FRI,
-        price_close_at=_CLOSE,
+        closed_at=_CLOSE,
         adjustment="raw",
     )
     assert plan is not None
-    assert [target.listing_key for target in plan.targets] == [("XNAS", "SAME")]
+    assert [target.listing_key for target in plan.targets] == [
+        ("XNYS", "NEW"),
+        ("XNAS", "REUSE"),
+        ("XNAS", "SAME"),
+    ]
+    assert tuple(t.instrument_id for t in plan.targets) == tuple(
+        latest[symbol].instrument_id for symbol in ("NEW", "REUSE", "SAME")
+    )
+    assert plan.price_session == _FRI
+    assert plan.listing_session == _MON
 
 
-def test_same_cutoff_cannot_relabel_old_inventory_or_a_new_weekend_alias():
+def test_new_and_older_rosters_can_choose_symbols_but_not_change_the_close_clock():
     current = prepare_alpaca_research_inventory(_receipt(_asset(1, "ACME"))).current
     sat = _RECEIVED + timedelta(days=1)
     new = prepare_alpaca_research_inventory(
         _receipt(_asset(2, "ACME"), received_at=sat), previous=current
     ).current
     assert new.slice.session == _SAT
-    assert (
-        plan_current_alpaca_research_prices(
-            new,
-            cutoff=sat,
-            today_open=False,
-            price_session=_FRI,
-            price_close_at=_CLOSE,
-            adjustment="raw",
+    for roster in (current, new):
+        plan = plan_alpaca_current_roster_prices(
+            roster, cutoff=sat, price_session=_FRI, closed_at=_CLOSE, adjustment="split"
         )
-        is None
-    )
-    prior = plan_current_alpaca_research_prices(
-        current,
-        cutoff=sat,
-        today_open=False,
-        price_session=_FRI,
-        price_close_at=_CLOSE,
-        adjustment="split",
-    )
-    assert prior is not None
-    assert prior.listing_session == _FRI
+        assert plan is not None
+        assert plan.listing_session == roster.slice.session
+        assert plan.price_session == _FRI
+        assert plan.targets[0].instrument_id == roster.slice.rows[0].instrument_id
     assert (
-        plan_current_alpaca_research_prices(
-            current,
-            cutoff=sat + timedelta(days=2),
-            today_open=True,
-            price_session=_FRI,
-            price_close_at=_CLOSE,
-            adjustment="raw",
-        )
-        is None
-    )
-    assert (
-        plan_current_alpaca_research_prices(
-            current,
-            cutoff=_RECEIVED - timedelta(seconds=1),
-            today_open=True,
-            price_session=_FRI,
-            price_close_at=_CLOSE,
-            adjustment="raw",
-        )
+        plan_alpaca_current_roster_prices(new, cutoff=_CLOSE, price_session=_FRI, closed_at=_CLOSE)
         is None
     )
 
@@ -292,12 +266,11 @@ def test_snapshot_uses_one_current_codec_and_does_not_change_existing_jp_or_enri
     ).current
     assert current.slice.rows[0].identity_since == _FRI
     assert (
-        plan_current_alpaca_research_prices(
+        plan_alpaca_current_roster_prices(
             baseline["US"],
             cutoff=_CLOSE,
-            today_open=True,
             price_session=_FRI,
-            price_close_at=_CLOSE,
+            closed_at=_CLOSE,
             adjustment="raw",
         )
         is None
@@ -319,12 +292,11 @@ def test_snapshot_uses_one_current_codec_and_does_not_change_existing_jp_or_enri
 def test_full_research_scope_splits_queries_at_vendor_limit():
     receipt = _receipt(*(_asset(i, f"TEST{i:03}") for i in range(1, MAX_SYMBOLS * 2 + 2)))
     current = prepare_alpaca_research_inventory(receipt).current
-    plan = plan_current_alpaca_research_prices(
+    plan = plan_alpaca_current_roster_prices(
         current,
         cutoff=_CLOSE,
-        today_open=True,
         price_session=_FRI,
-        price_close_at=_CLOSE,
+        closed_at=_CLOSE,
         adjustment="raw",
     )
     assert plan is not None
@@ -334,7 +306,7 @@ def test_full_research_scope_splits_queries_at_vendor_limit():
     ]
 
 
-def test_same_day_symbol_reuse_requires_new_uuid_to_be_seen_before_exact_close():
+def test_same_day_symbol_reuse_keeps_receipt_truth_and_is_a_current_request_target():
     early = _CLOSE - timedelta(hours=3)
     late = _CLOSE + timedelta(minutes=10)
     original = prepare_alpaca_research_inventory(
@@ -344,21 +316,20 @@ def test_same_day_symbol_reuse_requires_new_uuid_to_be_seen_before_exact_close()
         _receipt(_asset(2, "REUSE"), _asset(10, "SAME"), received_at=late),
         previous=original,
     ).current
-    # Replay the serialized clock, including the early same-day proof across a late refresh.
+    # Keep actual provider identity metadata; neither date defines where SIP history begins.
     current = decode_current_listing_master(encode_current_listing_master({"US": refreshed}))["US"]
     by_symbol = {row.key[1]: row for row in current.slice.rows}
     assert by_symbol["SAME"].identity_observed_at == early
     assert by_symbol["REUSE"].identity_observed_at == late
-    plan = plan_current_alpaca_research_prices(
+    plan = plan_alpaca_current_roster_prices(
         current,
         cutoff=late,
-        today_open=True,
         price_session=_FRI,
-        price_close_at=_CLOSE,
+        closed_at=_CLOSE,
         adjustment="raw",
     )
     assert plan is not None
-    assert [target.listing_key[1] for target in plan.targets] == ["SAME"]
+    assert [target.listing_key[1] for target in plan.targets] == ["REUSE", "SAME"]
 
     mon_close = datetime(2026, 11, 30, 21, tzinfo=UTC)
     monday = prepare_alpaca_research_inventory(
@@ -367,19 +338,18 @@ def test_same_day_symbol_reuse_requires_new_uuid_to_be_seen_before_exact_close()
         ),
         previous=current,
     ).current
-    next_plan = plan_current_alpaca_research_prices(
+    next_plan = plan_alpaca_current_roster_prices(
         monday,
         cutoff=mon_close,
-        today_open=True,
         price_session=_MON,
-        price_close_at=mon_close,
+        closed_at=mon_close,
         adjustment="raw",
     )
     assert next_plan is not None
     assert [target.listing_key[1] for target in next_plan.targets] == ["REUSE", "SAME"]
 
 
-def test_same_uuid_and_ticker_cannot_backdate_a_primary_listing_transfer_to_txse():
+def test_same_uuid_and_ticker_use_current_venue_on_sip_requests_without_backdating_master():
     late = _CLOSE + timedelta(minutes=10)
     original = prepare_alpaca_research_inventory(
         _receipt(_asset(1, "SYNTH", "NYSE"), received_at=_CLOSE - timedelta(hours=1))
@@ -391,32 +361,27 @@ def test_same_uuid_and_ticker_cannot_backdate_a_primary_listing_transfer_to_txse
     assert row.key == ("TXSE", "SYNTH")
     assert row.instrument_id == original.slice.rows[0].instrument_id
     assert row.identity_observed_at == late
-    assert (
-        plan_current_alpaca_research_prices(
-            current,
-            cutoff=late,
-            today_open=True,
-            price_session=_FRI,
-            price_close_at=_CLOSE,
-            adjustment="raw",
-        )
-        is None
+    plan = plan_alpaca_current_roster_prices(
+        current, cutoff=late, price_session=_FRI, closed_at=_CLOSE
     )
+    assert plan is not None
+    assert plan.targets[0].listing_key == ("TXSE", "SYNTH")
+    assert plan.batches[0].query.symbols == ("SYNTH",)
+    assert current.received_at == late
 
 
-def test_first_inventory_after_close_does_not_prove_earlier_bar_or_guess_calendar():
+def test_price_plan_does_not_infer_a_close_from_any_roster():
     late = _CLOSE + timedelta(minutes=10)
     current = prepare_alpaca_research_inventory(
         _receipt(_asset(1, "ACME"), received_at=late)
     ).current
-    for close in (_CLOSE, None, _CLOSE + timedelta(days=1)):
+    for close in (None, _CLOSE + timedelta(days=1)):
         assert (
-            plan_current_alpaca_research_prices(
+            plan_alpaca_current_roster_prices(
                 current,
                 cutoff=late,
-                today_open=True,
                 price_session=_FRI,
-                price_close_at=close,
+                closed_at=close,
                 adjustment="raw",
             )
             is None

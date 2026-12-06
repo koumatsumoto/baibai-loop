@@ -1,72 +1,39 @@
-"""外部評価の母集団はexact日付の完全なnative受領からだけ選ぶ。"""
+"""外部評価の対象は現在一覧にある対象市場の国内普通株。"""
 
-import json
-from datetime import UTC, date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from dataclasses import replace
 
 import pytest
-from tests.helpers.screening_sqlite import make_master_records
+from tests.helpers.external_assessment_universe import build_current_listings
 
-from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage, complete_request
-from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
-from baibai_jobs.acquisition.external_assessments.universe import received_master_universe
-
-DAY = date(2026, 10, 9)
-AT = datetime(2026, 10, 9, 7, tzinfo=UTC)
+from baibai_jobs.acquisition.external_assessments.universe import current_listing_universe
+from baibai_jobs.integration.listing_master_current import read_current_listing_master
 
 
-def dependency(rows, *, day=DAY):
-    return complete_request(
-        (JQuantsPage("master", {"date": day.isoformat()}, AT, json.dumps({"data": rows}).encode()),)
-    )
+def current_rows():
+    return read_current_listing_master(build_current_listings())["JP"].slice.rows
 
 
-def test_native_universe_keeps_banks_alpha_and_all_sectors_but_excludes_other_products():
-    rows = make_master_records(DAY)
-    rows.extend(
-        [
-            {**rows[0], "Code": "83060", "S33Nm": "銀行業"},
-            {**rows[0], "Code": "130A0", "S33Nm": "その他金融業"},
-            {**rows[0], "Code": "90000", "ProdCat": "014"},
-            {**rows[0], "Code": "90010", "MktNm": "TOKYO PRO MARKET"},
-            {**rows[0], "Code": "90020", "MktNm": "RESIDUAL"},
-        ]
-    )
-    result = received_master_universe(dependency(rows), DAY)
+def test_current_universe_keeps_banks_and_alpha_tickers_but_excludes_other_products():
+    result = current_listing_universe(current_rows())
     assert result == tuple(sorted((*map(str, range(1000, 3500)), "130A", "8306")))
 
 
-@pytest.mark.parametrize("requested", [DAY - timedelta(days=1), DAY + timedelta(days=1)])
-def test_native_universe_never_falls_back_to_a_nearby_master_date(requested):
-    with pytest.raises(ValueError, match="exact-date master"):
-        received_master_universe(dependency(make_master_records(DAY)), requested)
+def test_current_universe_excludes_inactive_and_parallel_issue_lines():
+    rows = current_rows()
+    first = rows[0]
+    result = current_listing_universe(
+        [
+            replace(first, listing_state="unverified"),
+            replace(first, key=("XTKS", "83065"), issue_type="preferred_stock"),
+            *rows[1:],
+        ]
+    )
+    assert result == tuple(sorted((*map(str, range(1001, 3500)), "130A", "8306")))
 
 
-def test_future_master_date_is_rejected_before_decoding_the_receipt():
-    future = datetime.now(ZoneInfo("Asia/Tokyo")).date() + timedelta(days=1)
-    with pytest.raises(ValueError, match="master cannot be in the future"):
-        received_master_universe(dependency([]), future)
-
-
-@pytest.mark.parametrize(
-    "invalid",
-    ["empty", "below_floor", "non_common", "excluded_market", "missing_product", "invalid_code"],
-)
-def test_native_universe_requires_complete_distinct_common_stock_population(invalid):
-    rows = make_master_records(DAY)
-    if invalid == "empty":
-        rows = []
-    elif invalid == "below_floor":
-        rows.pop()
-    elif invalid == "non_common":
-        for row in rows[1:]:
-            row["ProdCat"] = "014"
-    elif invalid == "excluded_market":
-        for row in rows[1:]:
-            row["MktNm"] = "TOKYO PRO MARKET"
-    elif invalid == "missing_product":
-        rows[0].pop("ProdCat")
-    else:
-        rows[0]["Code"] = "７２０３"
-    with pytest.raises((ValueError, JQuantsProviderError)):
-        received_master_universe(dependency(rows), DAY)
+def test_incomplete_current_universe_cannot_widen_to_nonordinary_or_duplicate_rows():
+    rows = current_rows()
+    with pytest.raises(ValueError, match="complete distinct common-stock population"):
+        current_listing_universe(rows[50:])
+    with pytest.raises(ValueError, match="complete distinct common-stock population"):
+        current_listing_universe([*rows, rows[0]])

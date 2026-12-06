@@ -114,7 +114,7 @@ def test_split_wire_keeps_original_shape_and_replays_both_pages_exactly(end_at):
     source, raw = _retained_source(end_at=end_at)
     payload = encode_source(source, raw=raw)
     wire = decode_wire(payload)
-    assert wire.v == 1
+    assert wire.v == 2
     assert wire.end_at == end_at
     assert ("end_at" in wire.model_dump(mode="json")) == (end_at is not None)
     request_id, query, page_limit, pages = wire.captures[0]

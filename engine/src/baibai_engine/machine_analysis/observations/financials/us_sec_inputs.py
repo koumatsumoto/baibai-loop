@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
+from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarReceipt,
@@ -21,11 +22,6 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecIssuerFinancialObservations,
     observe_sec_issuer_financials,
 )
-from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
-    alpaca_research_ids_for_close,
-    matches_alpaca_preclose_listing,
-    matches_alpaca_previous_listing,
-)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
@@ -34,6 +30,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     encode_current_listing_master,
 )
 
+_NY = ZoneInfo("America/New_York")
 _SEC_MIC = {
     "nasdaq": "XNAS",
     "nyse": "XNYS",
@@ -187,7 +184,6 @@ def bind_us_sec_inputs(
     submissions: Mapping[str, SecEdgarReceipt],
     filings: Mapping[str, SecFiscalQuarterInput | SecFiscalYearInput],
     deferred_period_ciks: Set[str] = frozenset(),
-    previous_session: date | None = None,
 ) -> USSecInputs:
     """Keep stocks by their native UUID, and calculate entity-wide facts once per CIK.
 
@@ -195,44 +191,36 @@ def bind_us_sec_inputs(
     class identity. Only a single-letter class's dot/dash spelling can differ.
     A fixed Submissions receipt corroborates that association; neither source
     proves a stock class or applies issuer facts to share-specific metrics.
-    Bindings must be observed between the listing identity and the verified
-    price close. The master retains its receipt and digest; later SEC receipts
-    can identify a different issuer following symbol reuse.
-    A bound issuer's statements only need to be public and received by the
-    analysis cutoff, which is separate from the price close. Deferred issuers
-    with no eligible period remain unresolved without opening Submissions.
+    Current issuer evidence and the current Alpaca scope must be known by the
+    analysis cutoff. They are independent of the actual price close and do not
+    reconstruct a historical security identity. Deferred issuers without an
+    eligible period remain unresolved without opening Submissions.
     """
     if any(stamp.utcoffset() is None for stamp in (price_close_at, cutoff)):
         raise ValueError("US SEC binding requires timezone-aware clocks")
     cutoff, close = cutoff.astimezone(UTC), price_close_at.astimezone(UTC)
-    matches = (
-        matches_alpaca_preclose_listing(current, session=price_session, close_at=close)
-        if previous_session is None
-        else matches_alpaca_previous_listing(
-            current, session=price_session, previous_session=previous_session, close_at=close
-        )
-    )
-    if close > cutoff or not matches:
-        raise ValueError("US SEC inputs require a fixed preclose master for the price session")
-    scope = alpaca_research_ids_for_close(
-        current,
-        require_today_roster=False,
-        price_session=price_session,
-        previous_session=previous_session,
-        price_close_at=close,
-        cutoff=cutoff,
-    )
-    observed = {row.key: row.identity_observed_at for row in current.slice.rows}
-    if len(observed) != len(current.slice.rows) or len(
-        {instrument_id for _, instrument_id in scope}
-    ) != len(scope):
+    if close > cutoff or close.astimezone(_NY).date() != price_session:
+        raise ValueError("US SEC inputs require a closed New York price session")
+    if (
+        current.source != ALPACA_ASSETS_SOURCE
+        or current.received_at > cutoff
+        or current.slice.session != current.received_at.astimezone(_NY).date()
+    ):
+        raise ValueError("US SEC inputs require the current Alpaca roster")
+    identities = active_us_listing_ids(current)
+    if not identities:
+        raise ValueError("US SEC inputs require a nonempty current Alpaca roster")
+    if len({row.key for row in current.slice.rows}) != len(current.slice.rows) or len(
+        set(identities.values())
+    ) != len(identities):
         raise ValueError("US SEC inputs require unique listing and instrument IDs")
+    scope = tuple(identities.items())
 
     listing_sha256 = us_sec_listing_sha256(current)
     rows = (
         "directory_missing"
         if directory is None
-        else read_sec_ticker_exchange(directory, cutoff=close)
+        else read_sec_ticker_exchange(directory, cutoff=cutoff)
     )
     if isinstance(rows, str):
         return USSecInputs(
@@ -264,14 +252,9 @@ def bind_us_sec_inputs(
                 else "submissions_missing"
             )
             continue
-        ticker = _bound_reported_ticker(submissions_receipt, candidate, cutoff=close)
+        ticker = _bound_reported_ticker(submissions_receipt, candidate, cutoff=cutoff)
         if isinstance(ticker, str):
             unbound[instrument_id] = ticker
-            continue
-        first_seen = observed[key]
-        assert first_seen is not None  # The price scope only returns verified identities.
-        if min(ticker.received_at, directory_received) < first_seen.astimezone(UTC):
-            unbound[instrument_id] = "evidence_predates_listing_identity"
             continue
         bindings[instrument_id] = SecListingIssuer(
             key, candidate.json_pointer, candidate.ticker, ticker

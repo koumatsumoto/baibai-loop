@@ -11,8 +11,7 @@ import sys
 import time
 from contextlib import ExitStack
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 
 import requests
 
@@ -26,10 +25,6 @@ from baibai_engine.data_collection.transport.public_pages import (
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     ObjectStore,
-)
-from baibai_jobs.acquisition.calendar_dependencies import (
-    fix_calendar_dependency,
-    saved_calendar_context,
 )
 from baibai_jobs.acquisition.cooldown import extend, quota_key, read_deadline
 from baibai_jobs.acquisition.external_assessments.cohorts import (
@@ -60,12 +55,10 @@ from baibai_jobs.acquisition.external_assessments.staging import (
     save_new_plan,
     terminal_result,
 )
-from baibai_jobs.acquisition.external_assessments.universe import (
-    received_master_universe as external_assessment_received_master_universe,
-)
-from baibai_jobs.acquisition.master_dependencies import (
-    fix_master_dependency,
-    saved_master_dependency,
+from baibai_jobs.acquisition.external_assessments.universe import current_listing_universe
+from baibai_jobs.integration.listing_master_current import (
+    ListingMasterStore,
+    read_current_listing_master,
 )
 
 SOFT_BUDGET_SECONDS = 4 * 60 * 60
@@ -82,76 +75,40 @@ def require_binding(plan: RunPlan) -> None:
 
 
 def initialize(
-    store: ObjectStore,
+    store: ListingMasterStore,
     *,
     run_id: str,
-    master_asof: date | None,
-    mirror: Path | None,
     source: ExternalAssessmentSource,
     require_existing: bool = False,
-    observation_date: date | None = None,
 ) -> RunPlan:
     if source not in SOURCES:
         raise ValueError("unsupported acquisition source")
-    if (master_asof is None) == (observation_date is None):
-        raise ValueError(
-            "external assessment plan requires either a saved master or a scheduled date"
-        )
     existing = read_plan(store, run_id)
     if existing is not None:
         if existing.sources != (source,):
             raise ValueError("saved plan source differs; old multi-source plans cannot be reused")
-        saved_master = date.fromisoformat(json.loads(existing.universe_binding)["master_asof"])
-        if master_asof is not None and saved_master != master_asof:
-            raise ValueError("external assessment saved master assertion changed")
-        if observation_date is not None and saved_master > observation_date:
-            raise ValueError("external assessment saved master is after the scheduled date")
         return existing
     if require_existing:
-        raise ValueError("external assessment partial publication requires an existing fixed plan")
-    if mirror is None:
-        raise ValueError("private master cache directory required for a new plan")
-    mirror.mkdir(mode=0o700, parents=True, exist_ok=True)
-    mirror.chmod(0o700)
-    tickers, binding = _native_master_universe(
-        store, mirror=mirror, master_asof=master_asof, observation_date=observation_date
-    )
+        raise ValueError("external assessment replay requires an existing fixed plan")
+    current = read_current_listing_master(store).get("JP")
+    if current is None or current.received_at > datetime.now(UTC):
+        raise ValueError("current JP listing targets are unavailable")
+    tickers = current_listing_universe(current.slice.rows)
+    binding = {
+        "source": current.source,
+        "listing_session": current.slice.session.isoformat(),
+        "listing_received_at": current.received_at.isoformat(),
+        "tickers_sha256": hashlib.sha256("\n".join(tickers).encode()).hexdigest(),
+    }
     plan = make_plan(
         run_id=run_id,
         tickers=tickers,
-        universe_binding=binding,
+        universe_binding=json.dumps(binding, sort_keys=True, separators=(",", ":")),
         collector_binding=external_assessment_collector_binding(source=source),
         sources=(source,),
     )
     save_new_plan(store, plan)
     return plan
-
-
-def _native_master_universe(
-    store: ObjectStore, *, mirror: Path, master_asof: date | None, observation_date: date | None
-) -> tuple[tuple[str, ...], str]:
-    """Fix native dependencies once; saved plans retain their original universe and basis."""
-    selected: dict[str, object] = {}
-    if observation_date is not None:
-        calendar_input = fix_calendar_dependency(
-            store, directory=mirror / "calendar-native", observation_date=observation_date
-        )
-        master_asof, _ = saved_calendar_context(
-            store, calendar_input, observation_date=observation_date
-        )
-        selected["calendar_native_input"] = calendar_input.model_dump(mode="json")
-    if master_asof is None:
-        raise ValueError("external assessment requires its exact master date")
-    saved = fix_master_dependency(store, directory=mirror / "master-native", day=master_asof)
-    tickers = external_assessment_received_master_universe(
-        saved_master_dependency(store, saved, day=master_asof), master_asof
-    )
-    selected.update(
-        master_asof=master_asof.isoformat(),
-        master_native_input=saved.model_dump(mode="json"),
-        tickers_sha256=hashlib.sha256("\n".join(tickers).encode()).hexdigest(),
-    )
-    return tickers, json.dumps(selected, sort_keys=True, separators=(",", ":"))
 
 
 def _wait_for_retry(

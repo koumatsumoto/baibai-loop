@@ -213,7 +213,6 @@ def test_refreshed_same_session_identity_preserves_the_review_and_saved_read(
     [
         "listing_removed",
         "remap",
-        "next_before_close",
         "next_completed",
         "missing_pin",
         "missing_calendar",
@@ -237,13 +236,6 @@ def test_review_from_an_earlier_input_cannot_authorize_new_decision(tmp_path, ca
     elif fault == "remap":
         # An eligible current quote for the same label now identifies a different UUID.
         _refresh(listing, calendar, number=2)
-    elif fault == "next_before_close":
-        at = datetime(2025, 12, 1, 17, tzinfo=UTC)
-        # Same instrument freshly confirmed on Monday; old Friday basis still cannot be used
-        # to authorize a *new* decision even though Friday's close is still the latest close.
-        listing.write_bytes(
-            encode_current_listing_master({"US": _alpaca_listing(_NEXT, observed=_SHORT_CLOSE)})
-        )
     elif fault == "next_completed":
         at = _LATE
     elif fault == "missing_pin":
@@ -271,6 +263,25 @@ def test_review_from_an_earlier_input_cannot_authorize_new_decision(tmp_path, ca
         key = ["--proposal-id", expected["proposal_id"]]
         assert cli.main(["proposal-show", "--db", str(app), *key]) == 1
         assert capsys.readouterr().out == "null\n"
+
+
+@pytest.mark.parametrize("action", ["no_action", "buy"])
+def test_new_decision_rechecks_actual_close_and_current_target_not_the_roster_day(
+    tmp_path, capsys, action
+):
+    digest, publish, app, listing, _, expected = _prepare(tmp_path, capsys, action=action)
+    checked_at = datetime(2025, 12, 1, 17, tzinfo=UTC)
+    # First observed after the reviewed close; the literal price receipt still identifies BRK.B.
+    current = _alpaca_listing(_NEXT)
+    listing.write_bytes(encode_current_listing_master({"US": current}))
+    assert cli.main(digest, now=checked_at) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+    assert cli.main(publish, now=checked_at) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+    assert cli.main(["proposal-show", "--db", str(app)]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    assert saved["analysis"]["draft"]["expected_session_et"] == str(_SHORT)
+    assert saved["analysis"]["draft"]["daily_close"]["symbol"] == "BRK.B"
 
 
 @pytest.mark.parametrize("during_wait", ["clock", "pin"])

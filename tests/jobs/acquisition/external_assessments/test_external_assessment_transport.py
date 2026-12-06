@@ -222,10 +222,6 @@ def test_source_cli_only_disables_put_head_for_private_acquisition(monkeypatch, 
                 "monex",
                 "--run-id",
                 "monex-synthetic",
-                "--master-asof",
-                "2026-10-11",
-                "--directory",
-                str(tmp_path),
             ]
         )
         == 0

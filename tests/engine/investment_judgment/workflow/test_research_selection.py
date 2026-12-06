@@ -3,7 +3,11 @@
 from datetime import datetime
 
 import pytest
-from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
+from tests.helpers.generated_selection import (
+    generated_draft_for,
+    legacy_selection_payload,
+    seed_generated_selection,
+)
 from tests.helpers.research_selection import selected_target, selection
 
 from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
@@ -12,7 +16,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionDraft,
     GeneratedResearchSelectionV5,
     ResearchRequest,
-    ResearchSelection,
     parse_selection,
     selection_sha256,
 )
@@ -25,8 +28,10 @@ NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 
 
 @pytest.mark.parametrize("count", [0, 1, 3])
-def test_capacity_accepts_saved_policy_and_hash_covers_the_entire_input(count):
-    value = selection(now=NOW, tickers=tuple(str(1000 + i) for i in range(count)))
+def test_capacity_accepts_saved_policy_and_hash_covers_the_entire_input(tmp_path, count):
+    value = seed_generated_selection(
+        runs=tmp_path / "runs", now=NOW, tickers=tuple(str(1000 + i) for i in range(count))
+    )
     assert parse_selection(value.model_dump(mode="json")) == value
     assert selection_sha256(value) != selection_sha256(
         value.model_copy(update={"selection_summary": "different reason"})
@@ -62,8 +67,10 @@ def test_capacity_accepts_saved_policy_and_hash_covers_the_entire_input(count):
         },
     ],
 )
-def test_invalid_request_scope_time_and_reason_rejected(change):
-    raw = selection(now=NOW, tickers=("1234",)).model_dump(mode="json")
+def test_invalid_request_scope_time_and_reason_rejected(tmp_path, change):
+    raw = seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",)).model_dump(
+        mode="json"
+    )
     raw.update(change)
     with pytest.raises(ValueError, match=r"validation error|capacity"):
         parse_selection(raw)
@@ -122,25 +129,8 @@ def test_japanese_holding_draft_accepts_standard_code_forms(code, ticker):
 
 
 def test_draft_four_parses_but_canonical_and_new_write_reject_it(tmp_path):
-    value = selection(now=NOW, tickers=("1000", "1001", "1002"))
-    raw = value.model_dump(mode="json")
-    raw["targets"].append(selected_target("1003").model_dump(mode="json"))
-    inputs = raw["inputs"]
-    gap = {**inputs["input_gaps"][0], "ticker": "1003"}
-    inputs["input_gaps"].append(gap)
-    inputs["analysis"]["unavailable"]["1003"] = gap["reason"]
-    inputs["securities_context"]["1003"] = {
-        "market_context": None,
-        "external_assessment": None,
-    }
     with pytest.raises(ValueError, match="saved research capacity"):
         validate_capacity(4, ResearchCapacity())
-    with pytest.raises(ValueError, match="saved research capacity"):
-        ResearchSelection.model_validate(raw)
-    # A positive control proves that capacity is the only invalid dimension.
-    raw["capacity"]["max_deep_research_targets"] = 4
-    expanded = ResearchSelection.model_validate(raw)
-    assert len(expanded.targets) == 4
     current = seed_generated_selection(
         runs=tmp_path / "runs", now=NOW, tickers=("1000", "1001", "1002")
     )
@@ -173,36 +163,19 @@ def test_draft_four_parses_but_canonical_and_new_write_reject_it(tmp_path):
 @pytest.mark.parametrize(
     "modify",
     [
-        lambda p: p["inputs"]["analysis"]["unavailable"].clear(),
-        lambda p: p["inputs"]["securities_context"].clear(),
-        lambda p: p["inputs"]["securities_context"]["1234"].update(machine_valuation={}),
-        lambda p: p["inputs"]["analysis"].update(run_revision_id="run"),
-        lambda p: p["inputs"]["analysis"].update(analyses={"1234": {"ticker": "5678"}}),
+        lambda p: p["inputs"]["generation"]["subjects"].remove("1234"),
+        lambda p: p["inputs"]["saved_company_context"].clear(),
+        lambda p: p["inputs"]["saved_company_context"].update({"5678": {}}),
+        lambda p: p["inputs"].update(screening_selection_id=None),
+        lambda p: p["inputs"].update(screening_published_at="2026-10-15T00:00:00+09:00"),
     ],
 )
-def test_snapshot_requires_exact_coverage_and_no_duplicate_analysis(modify):
-    raw = selection(now=NOW, tickers=("1234",)).model_dump(mode="json")
+def test_v5_requires_exact_subject_coverage_and_consistent_screening_receipt(tmp_path, modify):
+    raw = seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",)).model_dump(
+        mode="json"
+    )
     modify(raw)
-    with pytest.raises(ValueError, match=r"validation error|capacity"):
-        parse_selection(raw)
-
-
-@pytest.mark.parametrize(
-    "optional_domains",
-    [(), ("technical_analysis",), ("company_growth",), ("technical_analysis", "company_growth")],
-)
-def test_optional_domain_contexts_preserve_retained_snapshot_shape(optional_domains):
-    raw = selection(now=NOW, tickers=("1234",)).model_dump(mode="json")
-    context = raw["inputs"]["securities_context"]["1234"]
-    for domain in optional_domains:
-        context[domain] = {"status": "unavailable"}
-    assert parse_selection(raw).model_dump(mode="json") == raw
-    context["technical_score"] = 1
-    with pytest.raises(ValueError, match="security context"):
-        parse_selection(raw)
-    del context["technical_score"]
-    del context["market_context"]
-    with pytest.raises(ValueError, match="security context"):
+    with pytest.raises(ValueError, match="validation error"):
         parse_selection(raw)
 
 
@@ -219,21 +192,27 @@ def test_normalization_todo_text_and_legacy_rejection(tmp_path):
         .targets[0]
         .rationale.startswith("TODO")
     )
-    with pytest.raises(ValueError, match="explicit V2 cutover"):
+    with pytest.raises(ValueError, match="latest Runs"):
         parse_selection({"kind": "research_selection", "request": "old", "targets": []})
 
 
-def test_saved_legacy_selection_is_readable_but_cannot_start_new_operation(tmp_path):
-    saved = selection(now=NOW, tickers=("1234",))
-    assert parse_selection(saved.model_dump(mode="json")) == saved
-    with pytest.raises(ValueError, match="resume-only"):
+@pytest.mark.parametrize("version", [2, 3, 4])
+def test_saved_legacy_selection_cannot_start_new_operation(tmp_path, version):
+    runs = tmp_path / "fixture-runs"
+    current = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",))
+    raw = (
+        selection(now=NOW, tickers=("1234",)).model_dump(mode="json")
+        if version == 2
+        else legacy_selection_payload(current, runs, version=version)
+    )
+    with pytest.raises(ValueError, match="latest Runs"):
+        parse_selection(raw)
+    with pytest.raises(ValueError, match="investment-judgment prepare"):
         OperationService(tmp_path / "app", runs_path=tmp_path / "absent-runs").start(
             session_kind="capital-allocation",
             as_of=NOW.date(),
             started_at=NOW,
-            payload=OperationPayload(
-                checkpoint="new request", artifacts=(saved.model_dump(mode="json"),)
-            ),
+            payload=OperationPayload(checkpoint="new request", artifacts=(raw,)),
         )
     assert not (tmp_path / "app").exists()
     assert not (tmp_path / "absent-runs").exists()

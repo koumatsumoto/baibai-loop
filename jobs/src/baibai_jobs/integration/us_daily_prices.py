@@ -145,7 +145,6 @@ def collect_current_us_daily_prices(
     close_as_of: datetime | None = None,
     request_end_at: datetime | None = None,
     closed_session_pin: bool = False,
-    previous_session: date | None = None,
     previous_day: AlpacaSIPDay | None = None,
     wait_and_retry: Callable[[BarsCapture], bool] | None = None,
 ) -> USDailyPriceCollection | None:
@@ -168,8 +167,6 @@ def collect_current_us_daily_prices(
         expected_price_session is not None and session.trading_date != expected_price_session
     ):
         return None
-    if previous_session is not None and calendar.previous_session_date(session) != previous_session:
-        return None
     plan = plan_current_us_daily_prices(
         current,
         today_open=calendar.is_open(cutoff.astimezone(_NY).date()) is True,
@@ -178,7 +175,6 @@ def collect_current_us_daily_prices(
         cutoff=cutoff,
         adjustment="raw",
         closed_session_pin=closed_session_pin,
-        previous_session=previous_session,
     )
     if plan is None:
         return None

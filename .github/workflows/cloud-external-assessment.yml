@@ -15,10 +15,6 @@ on:
         description: "Manual label, or exact existing scheduled source plan ID"
         required: true
         type: string
-      master_asof:
-        description: "Exact already-saved J-Quants master date YYYY-MM-DD"
-        required: true
-        type: string
       operation:
         description: "Collect a source, or stage its confirmed partial observations for separate integration"
         type: choice
@@ -41,7 +37,6 @@ jobs:
     outputs:
       source_runs: ${{ steps.plan.outputs.source_runs }}
       observation_date: ${{ steps.plan.outputs.observation_date }}
-      master_asof: ${{ steps.plan.outputs.master_asof }}
       operation: ${{ inputs.operation || 'collect' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,7 +60,6 @@ jobs:
         env:
           SOURCE: ${{ inputs.source || 'all' }}
           BATCH_ID: ${{ inputs.batch_id }}
-          MASTER_ASOF: ${{ inputs.master_asof }}
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
           OPERATION: ${{ inputs.operation || 'collect' }}
         run: |
@@ -73,7 +67,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
             args+=(--run-created-at "$RUN_CREATED_AT")
           else
-            args+=(--batch-id "$BATCH_ID" --master-asof "$MASTER_ASOF")
+            args+=(--batch-id "$BATCH_ID")
           fi
           if [ "$OPERATION" = stage_confirmed_partial ]; then args+=(--confirmed-partial); fi
           uv run python -m baibai_jobs.acquisition.external_assessments.sources prepare "${args[@]}"
@@ -89,7 +83,6 @@ jobs:
     with:
       source: ${{ matrix.source }}
       run_id: ${{ matrix.run_id }}
-      master_asof: ${{ needs.plan.outputs.master_asof }}
       observation_date: ${{ needs.plan.outputs.observation_date }}
       operation: ${{ needs.plan.outputs.operation }}
     secrets: inherit

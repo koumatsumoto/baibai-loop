@@ -14,6 +14,7 @@ from functools import partial
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
+from sqlite3 import Connection
 
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
 from baibai_engine.machine_analysis.generation.comparison_evidence import SavedComparisonEvidence
@@ -61,12 +62,17 @@ from baibai_engine.machine_analysis.observations.financials.edinet_comparison_re
     read_comparison_population,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_reader import EDINETReader
+from baibai_engine.machine_analysis.observations.financials.financial_documents import (
+    accounting_standard,
+    statement_basis,
+)
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
 from baibai_engine.machine_analysis.observations.financials.pdf_statement_reader import (
     read_pdf_statements,
 )
+from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.prices.adjusted_prices import (
     iter_price_bar_batches,
 )
@@ -89,7 +95,9 @@ from baibai_engine.machine_analysis.observations.prices.price_observation_reader
 )
 from baibai_engine.machine_analysis.observations.prices.price_reader import (
     _adjustment_events_from_rows,
+    read_latest_daily_bar_date,
 )
+from baibai_engine.machine_analysis.observations.prices.sessions import latest_eligible_close_date
 from baibai_engine.machine_analysis.observations.stocks.contracts import MasterSnapshot
 from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     CurrentListingSection,
@@ -342,6 +350,49 @@ def _us_industry_input(context: dict[str, object]) -> InputSnapshot:
     )
 
 
+def _priced_company_subjects(
+    connection: Connection,
+    *,
+    as_of: date,
+    cutoff: datetime,
+    documents: Sequence[JQuantsFinancialSummary],
+) -> tuple[str, ...]:
+    """Use positive current issuer evidence; this is not a product classification."""
+    issuers = {
+        doc.ticker
+        for doc in documents
+        if doc.disclosed_at <= as_of
+        and accounting_standard(doc) is not None
+        and statement_basis(doc) in {"consolidated", "nonconsolidated"}
+    }
+    if (
+        not issuers
+        or (
+            day := read_latest_daily_bar_date(
+                connection, date.min, min(as_of, latest_eligible_close_date(cutoff))
+            )
+        )
+        is None
+    ):
+        return ()
+    return tuple(
+        sorted(
+            ticker
+            for ticker, close, high, low, volume, turnover in connection.execute(
+                "SELECT ticker,close,high,low,volume,turnover_value "
+                "FROM jquants_daily_bars WHERE traded_at=? AND close>0",
+                (day.isoformat(),),
+            )
+            if ticker in issuers
+            and isinstance(close, int | float)
+            and isfinite(close)
+            and not close_conflicts_with_jquants_row(
+                close, high=high, low=low, volume=volume, turnover_value=turnover
+            )
+        )
+    )
+
+
 def read_and_generate_models(
     *,
     generation_id: str,
@@ -352,7 +403,7 @@ def read_and_generate_models(
     as_of: date,
     evaluation_time: datetime,
     ttm_rules: TTMRules,
-    current_master: PinnedGenerationMaster,
+    current_master: PinnedGenerationMaster | None = None,
     tickers: Sequence[str] | None = None,
     growth_start: date | None = None,
     edinet_input: EdinetModelInput | None = None,
@@ -388,17 +439,27 @@ def read_and_generate_models(
         us_industry = None
     us_industry_context = us_industry.to_dict() if us_industry is not None else None
     path = market_snapshot.path
-    with closing(connect_read_only(path)) as connection:
-        connection.execute("BEGIN")
+    cutoff = min(evaluation_time, market_snapshot.sealed_at)
+    if as_of > cutoff.astimezone(JST).date():
+        raise ValueError("model date follows its fixed generation cutoff")
+    try:
         master = read_current_jp_master(
-            current_master.section,
-            calendar=connection,
+            current_master.section if current_master is not None else None,
             as_of=as_of,
-            evaluation_time=min(evaluation_time, market_snapshot.sealed_at),
+            evaluation_time=evaluation_time,
         )
-    if master is None:
-        raise ValueError("current JP master does not match the generation seal and session")
-    if tickers is None:
+    except JQuantsProviderError:
+        # An unreadable optional classification must not invalidate independently sealed inputs.
+        master = None
+    if tickers is not None:
+        subjects = tuple(sorted({normalize_ticker(ticker) for ticker in tickers}))
+    elif master is None:
+        with closing(connect_read_only(path)) as connection:
+            connection.execute("BEGIN")
+            subjects = _priced_company_subjects(
+                connection, as_of=as_of, cutoff=cutoff, documents=financial_input.documents
+            )
+    else:
         subjects = tuple(
             sorted(
                 ticker
@@ -406,10 +467,6 @@ def read_and_generate_models(
                 if security.is_common_stock and security.market_segment.upper() in ELIGIBLE_MARKETS
             )
         )
-        if not subjects:
-            raise ValueError("all-company generation has no eligible common-stock universe")
-    else:
-        subjects = tuple(sorted({normalize_ticker(ticker) for ticker in tickers}))
     documents: dict[str, list[JQuantsFinancialSummary]] = defaultdict(list)
     for row in financial_input.documents:
         documents[row.ticker].append(row)
@@ -485,7 +542,11 @@ def read_and_generate_models(
                 financial_documents=documents.get(ticker, ()),
                 adjusted_bars=prices.bars,
                 adjustment_events=price_inputs.adjustment_events.get(ticker, ()),
-                sector=master.securities[ticker].sector_33 if ticker in master.securities else None,
+                sector=(
+                    master.securities[ticker].sector_33
+                    if master is not None and ticker in master.securities
+                    else None
+                ),
                 edinet=edinet.get(ticker),
                 comparisons=comparisons.get(ticker, ()),
                 pdf_statements=pdf_statements.get(ticker, ()),
@@ -533,7 +594,11 @@ def read_and_generate_models(
                 if margin_interest_identity is not None
                 else {}
             ),
-            "master": current_master.input_identity(),
+            **(
+                {"master": current_master.input_identity()}
+                if current_master is not None and master is not None
+                else {}
+            ),
             **({"price": price_identity} if price_identity is not None else {}),
             "financial": financial_input.identity,
         },

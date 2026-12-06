@@ -6,7 +6,7 @@ import logging
 import re
 import sqlite3
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal
@@ -29,6 +29,7 @@ from baibai_engine.machine_analysis.screening.contracts import (
     USSelectionRow,
     USTechnicalPolicy,
 )
+from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
 from baibai_engine.machine_analysis.screening.selection_query import read_latest_publication_input
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
@@ -37,10 +38,6 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_plan import TECHNICAL_STARTER_SESSIONS
-from baibai_jobs.integration.us_sec_financial_read import (
-    incomplete_sec_replay_base,
-    would_downgrade_sec_replay,
-)
 from baibai_jobs.integration.us_technical_input import (
     US_TECHNICAL_CALCULATION_REVISION,
     ReadyUSSplit,
@@ -79,6 +76,32 @@ def _evaluation_time(ready: ReadyUSSplit) -> datetime:
     return ready.financial.sec.cutoff if ready.financial is not None else ready.technical.cutoff_at
 
 
+def _split_progress(ready: ReadyUSSplit, previous: Path) -> int:
+    """Compare actual price input progress independently of optional financial timing."""
+    original = _previous_us_input(previous, "split")
+    saved = original.descriptor if original is not None else None
+    if saved is None:
+        return 0
+    session, cutoff = saved.get("session"), saved.get("cutoff_at")
+    if not isinstance(session, str) or not isinstance(cutoff, str):
+        return 0
+    try:
+        prior_day, prior_cutoff = date.fromisoformat(session), datetime.fromisoformat(cutoff)
+    except ValueError:
+        return 0
+    if prior_cutoff.utcoffset() is None:
+        return 0
+    now = (ready.technical.price_session, ready.technical.cutoff_at)
+    then = (prior_day, prior_cutoff)
+    return (now > then) - (now < then)
+
+
+def _unresolved_financial(reason: str) -> USFinancialSelection:
+    return USFinancialSelection(
+        growth=GrowthDiscovery("input_unresolved", (), (reason,)), operating_recovery=None
+    )
+
+
 def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
     technical = ready.technical
     technical.require_publication_scope()
@@ -86,25 +109,36 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
     evaluation_time = _evaluation_time(ready)
     financial_models: list[GeneratedModel] = []
     financial_rows: dict[str, USFinancialSelection] = {}
+    unbound: dict[str, str] = {}
     if finance is not None:
-        expected = {row.target.instrument_id for row in technical.rows}
-        if (
-            finance.sec.price_close_at != technical.closed_at
-            or expected != finance.sec.by_instrument.keys() | finance.sec.unbound.keys()
-            or finance.sec.by_instrument.keys() & finance.sec.unbound.keys()
-            or finance.operands_by_instrument.keys() - expected
-        ):
-            raise ValueError("US price and SEC scopes differ")
         for row in technical.rows:
             subject = row.target.instrument_id
-            result = project_us_listing_financials(
-                subject,
-                row.target.listing_key,
-                price_session=technical.price_session,
-                cutoff=evaluation_time,
-                sec=finance.sec,
-                operands_by_instrument=finance.operands_by_instrument,
-            )
+            association = finance.sec.by_instrument.get(subject)
+            if association is None:
+                reason = finance.sec.unbound.get(subject, "sec_financial_not_supplied")
+                unbound[subject] = reason
+                financial_rows[subject] = _unresolved_financial(reason)
+                continue
+            try:
+                if subject in finance.sec.unbound:
+                    raise ValueError("US stock carries contradictory SEC associations")
+                operands = finance.operands_by_instrument
+                operand = operands.get(subject)
+                if operand is not None and operand.issuer_cik != association.issuer_cik:
+                    operands = {}  # Keep the actual issuer; discard another issuer's operands.
+                result = project_us_listing_financials(
+                    subject,
+                    row.target.listing_key,
+                    price_session=technical.price_session,
+                    cutoff=evaluation_time,
+                    sec=finance.sec,
+                    operands_by_instrument=operands,
+                )
+            except ValueError:
+                reason = "sec_association_unverified"
+                unbound[subject] = reason
+                financial_rows[subject] = _unresolved_financial(reason)
+                continue
             if result.model is not None:
                 financial_models.append(result.model)
             financial_rows[subject] = USFinancialSelection(
@@ -166,7 +200,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
             "session": technical.price_session.isoformat(),
             "cutoff_at": evaluation_time.isoformat(),
             "financial_inputs_sha256": constituents.hexdigest(),
-            "unbound_sha256": sha256(canonical_json(finance.sec.unbound).encode()).hexdigest(),
+            "unbound_sha256": sha256(canonical_json(unbound).encode()).hexdigest(),
         }
         inputs["financial"] = InputSnapshot(
             kind="native_l1",
@@ -208,41 +242,38 @@ def seed_us_publication(
     """Seed the owner's *empty private* next Runs before it writes its ordinary JP generation."""
     if next_runs.exists():
         raise ValueError("US seeding requires the owner's new, empty Runs path")
-    if ready is not None and not ready.technical.cutoff_at <= _evaluation_time(ready) <= cutoff:
-        ready = None
-    if ready is not None and ready.financial is not None and previous is not None:
-        incomplete_base = incomplete_sec_replay_base(ready.financial.reference)
-        # Prepared can advance independently; retain the already admitted complete pair.
-        if incomplete_base is not None and would_downgrade_sec_replay(
-            incomplete_base, previous_financial_reference(previous)
-        ):
+    if ready is not None:
+        technical = ready.technical
+        if technical.cutoff_at.utcoffset() is None or technical.cutoff_at > cutoff:
             ready = None
+        elif (finance := ready.financial) is not None and (
+            (finance.sec.price_session, finance.sec.price_close_at)
+            != (technical.price_session, technical.closed_at)
+            or finance.sec.cutoff.utcoffset() is None
+            or not technical.cutoff_at <= finance.sec.cutoff <= cutoff
+        ):
+            ready = replace(ready, financial=None)
+
     store = ScreeningSelectionStore(next_runs)
-    if previous is not None and store.retain_latest_us(
-        previous,
-        unless_newer=(ready.technical.price_session, _evaluation_time(ready))
-        if ready is not None
-        else None,
-    ):
-        return "retained"
+    if previous is not None:
+        progress = _split_progress(ready, previous) if ready is not None else 0
+        if progress <= 0 and store.retain_latest_us(
+            previous,
+            unless_newer=(ready.technical.price_session, _evaluation_time(ready))
+            if ready is not None and progress == 0
+            else None,
+        ):
+            return "retained"
     if ready is not None:
         try:
             _publish(next_runs, ready, source_key)
         except (ValueError, sqlite3.IntegrityError):
-            logging.getLogger(__name__).warning(
-                "US model or selection rejected; retaining prior publication"
-            )
+            logging.getLogger(__name__).warning("US model or selection rejected")
             # A rejected selection may follow a committed generation. Neither is published.
             # This path belongs solely to this attempt and has never contained JP or prior US.
             next_runs.unlink(missing_ok=True)
             if ready.financial is not None:
-                if (
-                    previous is not None
-                    and previous_financial_reference(previous) is not None
-                    and store.retain_latest_us(previous)
-                ):
-                    return "retained"
-                # Before financial rollout, keep the baseline technical-only result on failure.
+                # Invalid optional data must not replace or delay valid new technical input.
                 return seed_us_publication(
                     next_runs,
                     previous=previous,

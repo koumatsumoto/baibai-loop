@@ -1,16 +1,12 @@
 """部分保存、再訪、固定入力を有限fixtureで確認する。実原典の真偽は認定しない。"""
 
-import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import pytest
 from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
-from tests.helpers.db_seed import seed_historical_assessment, seed_historical_operation
 from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
-from tests.helpers.research_selection import historical_operation
 
 from baibai_engine.investment_judgment.company_research.context import AvailableResearch, Unreadable
 from baibai_engine.investment_judgment.company_research.document import (
@@ -30,12 +26,7 @@ from baibai_engine.investment_judgment.company_research.store import (
     load_research,
     require_research_ref,
 )
-from baibai_engine.investment_judgment.stock_assessment.document import (
-    StockAssessmentDocument,
-    assessment_core_hash,
-)
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
-from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
@@ -417,7 +408,7 @@ def test_revisit_brief_keeps_new_earnings_source_date_in_bounded_noncandidate_co
     assert research_catalog(path, as_of=AS_OF, known_at=NOW - timedelta(seconds=1))["items"] == []
 
 
-def test_selection_v4_freezes_only_selected_context_and_resume_never_reads_latest(
+def test_selection_v5_freezes_research_and_signed_assessment_without_rereading_latest(
     tmp_path, monkeypatch
 ):
     path, runs = tmp_path / "app", tmp_path / "runs"
@@ -425,7 +416,10 @@ def test_selection_v4_freezes_only_selected_context_and_resume_never_reads_lates
         draft(evidence=True)
     )
     ResearchStoreService(path, clock=lambda: NOW).save(draft("unselected", ticker="5678"))
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",))
+    document, review = pair_payload()
+    assessments = AssessmentStoreService(path, clock=lambda: NOW)
+    pair = assessments.publish_reviewed_assessment(assessment_id(), document, review)
+    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=path)
     prepared = prepare_selected_workspace(
         draft=generated_draft_for(selected),
         db_path=path,
@@ -437,12 +431,18 @@ def test_selection_v4_freezes_only_selected_context_and_resume_never_reads_lates
     saved = selection_binding(operation.payload)
     assert isinstance(saved, GeneratedResearchSelectionV5)
     assert set(saved.inputs.saved_company_context) == {"1234"}
-    assert saved.inputs.saved_company_context["1234"].research.record == r1
+    frozen = saved.inputs.saved_company_context["1234"]
+    assert frozen.research.record == r1
+    assert frozen.assessment.reference.core_sha256 == pair.core_sha256
+    assert frozen.assessment.reference.review_id == pair.review.review_id
     before = (tmp_path / "workspace/domain-inputs.yaml").read_bytes()
     digest = selection_sha256(saved)
-    ResearchStoreService(path, clock=lambda: NOW + timedelta(seconds=1)).save(
+    latest = ResearchStoreService(path, clock=lambda: NOW + timedelta(seconds=1)).save(
         draft("r2", prior=r1.reference)
     )
+    assert read(path, known_at=NOW + timedelta(seconds=2)).research.record == latest
+    assert assessments.publish_reviewed_assessment(assessment_id(), document, review) == pair
+    runs.unlink()
     monkeypatch.setattr(
         "baibai_engine.investment_judgment.company_research.query.company_context",
         lambda *a, **kw: pytest.fail("resume must not reread current context"),
@@ -464,54 +464,6 @@ def test_selection_v4_freezes_only_selected_context_and_resume_never_reads_lates
     raw["inputs"]["saved_company_context"].clear()
     with pytest.raises(ValueError, match="exactly cover"):
         parse_selection(raw)
-
-
-def test_legacy_selection_shapes_and_assessment_v1_identity_are_unchanged(tmp_path):
-    fixtures = Path(__file__).resolve().parents[3] / "fixtures"
-    legacy = json.loads((fixtures / "domain-assessment-proposal-synthetic.json").read_text())
-    v3 = json.loads((fixtures / "research/selection-v3-retained.json").read_text())
-    v2 = legacy["research_selection"]
-    scope = legacy["investment_proposal"]["research_scope"]
-    publication = legacy["assessment_publication"]
-    path = tmp_path / "app"
-    service = AssessmentStoreService(path, clock=lambda: NOW)
-    seed_historical_assessment(path, publication, NOW)
-    pair = service.publish_reviewed_assessment(
-        publication["assessment_id"], publication["document"], publication["review"]
-    )
-    ResearchStoreService(path, clock=lambda: NOW).save(draft())
-    assert (
-        service.publish_reviewed_assessment(
-            publication["assessment_id"], publication["document"], publication["review"]
-        )
-        == pair
-    )
-    assert pair.document.model_dump(mode="json") == publication["document"]
-    assert (
-        assessment_core_hash(StockAssessmentDocument.model_validate(publication["document"]))
-        == scope["outcomes"][0]["assessment_ref"]["core_sha256"]
-    )
-    for raw, digest in ((v2, scope["selection_sha256"]), (v3["selection"], v3["sha256"])):
-        assert parse_selection(raw).model_dump(mode="json") == raw
-        assert selection_sha256(parse_selection(raw)) == digest
-    # Old V3 is resume-only, and materialization uses retained bytes without a model store.
-    retained = parse_selection(v3["selection"])
-    with pytest.raises(ValueError, match="resume-only"):
-        OperationService(path).start(
-            session_kind="capital-allocation",
-            as_of=NOW.date(),
-            started_at=NOW,
-            payload=OperationPayload(checkpoint="new", artifacts=(v3["selection"],)),
-        )
-    operation = historical_operation(retained)
-    seed_historical_operation(path, operation)
-    resumed = resume_selected_workspace(
-        operation_id=operation.operation_id,
-        db_path=path,
-        workspace=tmp_path / "legacy-workspace",
-        now=NOW,
-    )
-    assert resumed.selection_sha256 == v3["sha256"]
 
 
 def test_unwritten_store_is_absence_but_missing_current_table_is_not(tmp_path):

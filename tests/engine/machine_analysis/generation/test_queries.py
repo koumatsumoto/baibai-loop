@@ -52,12 +52,11 @@ def current_reader(memberships, *, session=ASOF):
     section = pinned_jp_listing(as_of=session, companies=companies(memberships)).section
     evaluation_time = datetime.combine(session, time(17), tzinfo=JST)
 
-    def read(connection, as_of):
+    def read(_connection, as_of):
         return read_current_jp_master(
             section,
-            calendar=connection,
             as_of=as_of,
-            evaluation_time=evaluation_time,
+            evaluation_time=min(evaluation_time, datetime.combine(as_of, time(17), tzinfo=JST)),
         )
 
     return read

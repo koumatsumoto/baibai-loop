@@ -2,7 +2,9 @@
 
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from hashlib import sha256
 from json import dumps
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -24,7 +26,10 @@ from tests.jobs.integration.test_us_technical_input import _DAYS, _FRI, _MON, _c
 
 from baibai_engine.data_collection.providers.alpaca import BarsResponse
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
-from baibai_engine.data_collection.providers.alpaca_sip_native import save_alpaca_sip_day
+from baibai_engine.data_collection.providers.alpaca_sip_native import (
+    read_alpaca_sip_day,
+    save_alpaca_sip_day,
+)
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
@@ -58,6 +63,7 @@ from baibai_jobs.integration.us_split_current import (
     save_current_us_split,
 )
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
+from baibai_jobs.integration.us_split_wire import source_from_wire
 from baibai_jobs.integration.us_technical_publication import seed_us_publication
 from baibai_jobs.publication.machine_current import read_machine_current
 
@@ -171,7 +177,7 @@ def _after_freeze(store, pin, when):
     return finance
 
 
-def test_late_prior_daily_bundle_is_still_eligible_after_latest_split_rotates(tmp_path):
+def test_current_split_does_not_carry_a_late_previous_financial_pair(tmp_path):
     store = _Store()
     first = _admit_daily_split(store, _FRI)
     baseline_finance = _after_freeze(store, first, first.split_cutoff + timedelta(seconds=10))
@@ -195,16 +201,16 @@ def test_late_prior_daily_bundle_is_still_eligible_after_latest_split_rotates(tm
 
     second = _admit_daily_split(store, _MON)
     second_freeze = second.split_cutoff + timedelta(minutes=2)
-    assert (
-        read_current_us_technical(
-            store,
-            cutoff=second_freeze,
-            previous_sha256=first.split_sha256,
-            previous_financial_reference=baseline_finance.reference,
-            use_prepared_financial=True,
-        )
-        is None
+    unpaired = read_current_us_technical(
+        store,
+        cutoff=second_freeze,
+        previous_sha256=first.split_sha256,
+        previous_financial_reference=baseline_finance.reference,
+        use_prepared_financial=True,
     )
+    assert unpaired is not None
+    assert unpaired.financial is None
+    assert unpaired.sha256 == second.split_sha256
     second_finance = _after_freeze(store, second, second_freeze + timedelta(minutes=2))
     assert read_prepared_us_pair(store, cutoff=second_freeze + timedelta(minutes=2))[1:] == (
         second.split_sha256,
@@ -228,11 +234,11 @@ def test_late_prior_daily_bundle_is_still_eligible_after_latest_split_rotates(tm
         use_prepared_financial=True,
     )
     assert ready is not None
-    assert ready.technical.price_session == _MON
-    assert ready.financial == second_finance
-    assert ready.sha256 == second.split_sha256
-    assert ready.raw_sha256 == second.raw_day_sha256
-    assert store.get_keys == [CURRENT_PREPARED_US_FINANCIAL_KEY]
+    assert ready.technical.price_session == _TUE
+    assert ready.financial is None
+    assert ready.sha256 == third.split_sha256
+    assert ready.raw_sha256 == third.raw_day_sha256
+    assert store.get_keys == [CURRENT_PREPARED_US_FINANCIAL_KEY, SPLIT_CURRENT_KEY]
     result = tmp_path / "next.sqlite"
     assert (
         seed_us_publication(
@@ -241,8 +247,134 @@ def test_late_prior_daily_bundle_is_still_eligible_after_latest_split_rotates(tm
         == "published"
     )
     saved = read_publication(path=result, market="US")
+    assert saved.generation.as_of == _TUE
+    assert "financial" not in saved.generation.inputs
+
+
+def test_new_session_prices_publish_while_sec_is_delayed_then_rejoin_only_same_day(tmp_path):
+    store = _Store()
+    first = _admit_daily_split(store, _FRI)
+    first_finance = _after_freeze(store, first, first.split_cutoff + timedelta(seconds=10))
+    old_cutoff = first_finance.sec.cutoff + timedelta(seconds=1)
+    old_ready = read_current_us_technical(store, cutoff=old_cutoff, use_prepared_financial=True)
+    assert old_ready is not None
+    old = tmp_path / "old.sqlite"
+    assert (
+        seed_us_publication(
+            old, previous=None, ready=old_ready, source_key=SPLIT_CURRENT_KEY, cutoff=old_cutoff
+        )
+        == "published"
+    )
+    original = sha256(old.read_bytes()).hexdigest()
+
+    second = _admit_daily_split(store, _MON)
+    second_cutoff = second.split_cutoff + timedelta(minutes=2)
+    next_ready = read_current_us_technical(
+        store,
+        cutoff=second_cutoff,
+        previous_sha256=first.split_sha256,
+        previous_financial_reference=first_finance.reference,
+        use_prepared_financial=True,
+    )
+    assert next_ready is not None
+    assert next_ready.sha256 == second.split_sha256
+    assert next_ready.technical.price_session == _MON
+    assert next_ready.raw_sha256 == second.raw_day_sha256
+    assert next_ready.financial is None
+    current = tmp_path / "current.sqlite"
+    assert (
+        seed_us_publication(
+            current,
+            previous=old,
+            ready=next_ready,
+            source_key=SPLIT_CURRENT_KEY,
+            cutoff=second_cutoff,
+        )
+        == "published"
+    )
+    saved = read_publication(path=current, market="US")
+    assert saved is not None
     assert saved.generation.as_of == _MON
-    assert saved.generation.inputs["financial"].reference == second_finance.reference
+    assert "financial" not in saved.generation.inputs
+    assert sha256(old.read_bytes()).hexdigest() == original
+
+    second_finance = _after_freeze(store, second, second_cutoff + timedelta(minutes=2))
+    close = second_finance.sec.cutoff + timedelta(seconds=1)
+    updated = read_current_us_technical(
+        store, cutoff=close, previous_sha256=second.split_sha256, use_prepared_financial=True
+    )
+    assert updated is not None
+    assert updated.sha256 == second.split_sha256
+    assert updated.financial == second_finance
+
+
+def test_old_prepared_pair_cannot_block_next_current_after_technical_only_day():
+    store = _Store()
+    first = _admit_daily_split(store, _FRI)
+    _after_freeze(store, first, first.split_cutoff + timedelta(seconds=10))
+    second = _admit_daily_split(store, _MON)
+    third = _admit_daily_split(store, _TUE)
+    next_ready = read_current_us_technical(
+        store,
+        cutoff=third.split_cutoff + timedelta(minutes=2),
+        previous_sha256=second.split_sha256,
+        use_prepared_financial=True,
+    )
+    assert next_ready is not None
+    assert next_ready.technical.price_session == _TUE
+    assert next_ready.sha256 == third.split_sha256
+    assert next_ready.financial is None
+
+
+def test_new_same_session_split_publishes_without_finance_evaluated_before_it(tmp_path):
+    store = _Store()
+    pin = _admit_daily_split(store, _FRI)
+    finance = _after_freeze(store, pin, pin.split_cutoff + timedelta(seconds=10))
+    at = finance.sec.cutoff + timedelta(seconds=1)
+    complete = read_current_us_technical(store, cutoff=at, use_prepared_financial=True)
+    assert complete is not None
+    prior = tmp_path / "complete.sqlite"
+    assert (
+        seed_us_publication(
+            prior, previous=None, ready=complete, source_key=SPLIT_CURRENT_KEY, cutoff=at
+        )
+        == "published"
+    )
+    original = read_publication(path=prior, market="US")
+    original_bytes = prior.read_bytes()
+    later = at + timedelta(seconds=10)
+    wire, _, _ = read_current_us_split_wire(store)
+    raw = read_alpaca_sip_day(store, session=_FRI)
+    assert (
+        save_current_us_split(store, replace(source_from_wire(wire), cutoff_at=later), raw_day=raw)
+        == "updated"
+    )
+    current = read_current_us_technical(
+        store,
+        cutoff=later,
+        previous_sha256=pin.split_sha256,
+        previous_financial_reference=finance.reference,
+        use_prepared_financial=True,
+    )
+    assert current is not None
+    assert current.sha256 != pin.split_sha256
+    assert current.raw_sha256 == pin.raw_day_sha256
+    assert current.financial is None
+
+    latest = tmp_path / "retry.sqlite"
+    assert (
+        seed_us_publication(
+            latest, previous=prior, ready=current, source_key=SPLIT_CURRENT_KEY, cutoff=later
+        )
+        == "published"
+    )
+    saved = read_publication(path=latest, market="US")
+    assert saved.generation.as_of == _FRI
+    assert saved.generation.evaluation_time == later
+    assert saved.generation.inputs["split"].descriptor["split_sha256"] == current.sha256
+    assert "financial" not in saved.generation.inputs
+    assert "financial" in original.generation.inputs
+    assert prior.read_bytes() == original_bytes
 
 
 @pytest.fixture
@@ -285,10 +417,8 @@ def _save_sec_recipe(store, pin, version, cutoff):
     return reference
 
 
-@pytest.mark.parametrize(
-    "rotated", [False, True], ids=["same-native-prices", "rolling-prices-changed"]
-)
-def test_sec_only_republication_carries_only_reconfirmed_prices_into_jp(
+@pytest.mark.parametrize("rotated", [False, True], ids=["same-native-prices", "new-current-split"])
+def test_jp_uses_only_the_native_split_admitted_into_current_us(
     tmp_path, monkeypatch, dec3_jp_case, rotated
 ):
     store = dec3_jp_case.store
@@ -333,25 +463,23 @@ def test_sec_only_republication_carries_only_reconfirmed_prices_into_jp(
 
     second = first + timedelta(minutes=1)
     updated = _save_sec_recipe(store, pin, 8, second)
+    current = _advance_split(pin) if rotated else pin
     if rotated:
-        # The prepared SEC pair still embeds the original split, independently of rolling prices.
-        store.store_object(SPLIT_CURRENT_KEY, _advance_split(pin).body)
+        # The latest verified wire changes, without manufacturing a new bar receipt.
+        store.store_object(SPLIT_CURRENT_KEY, current.body)
     status, notice = jp._run_cli(tmp_path, name, listing=dec3_jp_case.listing)
     assert status == 0
     assert notice["us_technical_publication"] == "published"
     us = read_publication(path=runs, market="US").generation
     assert us.generation_id != before_id
-    assert us.inputs["split"].descriptor["split_sha256"] == pin.split_sha256
+    assert us.inputs["split"].descriptor["split_sha256"] == current.split_sha256
     assert us.inputs["financial"].reference == updated
+    assert us.evaluation_time == second
     generation = read_generation(notice["generation_id"], path=runs)
     assert generation.as_of == _WED + timedelta(days=1)
     payload = generation.result("market_context", "market").payload
-    if rotated:
-        assert "us_industry" not in payload
-        assert "us_industry" not in generation.inputs
-    else:
-        assert payload["us_industry"] == observed.to_dict()
-        descriptor = generation.inputs["us_industry"].descriptor
-        assert descriptor["split_sha256"] == pin.split_sha256
-        assert descriptor["received_at"] == observed.received_at.isoformat()
-        assert observed.received_at < first < second <= generation.evaluation_time
+    assert payload["us_industry"] == replace(observed, split_sha256=current.split_sha256).to_dict()
+    descriptor = generation.inputs["us_industry"].descriptor
+    assert descriptor["split_sha256"] == current.split_sha256
+    assert descriptor["received_at"] == observed.received_at.isoformat()
+    assert observed.received_at < first < second <= generation.evaluation_time

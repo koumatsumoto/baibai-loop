@@ -199,6 +199,7 @@ def test_materialize_keeps_verified_application_independent_of_market_failure():
     assert ordered == sorted(ordered)
     assert pin["if"] == "${{ steps.market.outcome == 'success' }}"
     assert "continue-on-error" not in pin
+    assert pin["env"]["R2_STOP_ON_REJECTION"] == "1"
     assert (
         sum(
             "baibai_jobs.integration.listing_master_current --output" in step.get("run", "")
@@ -215,7 +216,9 @@ def test_materialize_keeps_verified_application_independent_of_market_failure():
         "&& steps.pull-app.outcome == 'success' }}"
     )
     assert materialize["env"]["MARKET_OUTCOME"] == "${{ steps.market.outcome }}"
-    assert materialize["env"]["LISTING_MASTER_OUTCOME"] == "${{ steps.listing-master.outcome }}"
+    assert materialize["env"]["LISTING_MASTER_AVAILABLE"] == (
+        "${{ steps.listing-master.outputs.available }}"
+    )
     assert "R2_SECRET_ACCESS_KEY" not in materialize["env"]
     current_revision = by_id["current-revision"]
     assert steps.index(materialize) < steps.index(current_revision) < steps.index(upload)
@@ -251,17 +254,49 @@ gh() {{
         assert "regenerate views from the current main" in result.stderr
 
 
+@pytest.mark.parametrize("pin_exit", [0, 1, 3, 41])
+def test_standalone_view_publish_marks_only_known_listing_gap_optional(tmp_path, pin_exit):
+    steps = _steps(_workflow("cloud-materialize.yml"), "materialize")
+    pin = next(step for step in steps if step.get("id") == "listing-master")
+    output = tmp_path / "step-output"
+    stubs = """
+uv() {
+    [[ "$*" == "run python -m baibai_jobs.integration.listing_master_current --output $RUNNER_TEMP/current-listing-master.json" ]] || return 98
+    return "$PIN_EXIT"
+}
+"""
+    result = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", stubs + pin["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+            "PIN_EXIT": str(pin_exit),
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == (0 if pin_exit == 3 else pin_exit)
+    assert ("::warning::" in result.stdout) == (pin_exit == 3)
+    if pin_exit in (0, 3):
+        assert output.read_text() == ("available=true\n" if pin_exit == 0 else "available=false\n")
+    else:
+        assert not output.exists()
+
+
 @pytest.mark.parametrize(
-    ("market_outcome", "market_present", "listing_outcome"),
+    ("market_outcome", "market_present", "listing_available"),
     [
-        ("success", True, "success"),
-        ("success", True, "failure"),
-        ("failure", True, "skipped"),
-        ("failure", False, "skipped"),
+        ("success", True, "true"),
+        ("success", True, "false"),
+        ("failure", True, ""),
+        ("failure", False, ""),
     ],
 )
 def test_materialize_excludes_unverified_market_copies_but_keeps_application(
-    tmp_path, market_outcome, market_present, listing_outcome
+    tmp_path, market_outcome, market_present, listing_available
 ):
     steps = _steps(_workflow("cloud-materialize.yml"), "materialize")
     materialize = next(step for step in steps if step.get("id") == "materialize")
@@ -280,14 +315,17 @@ def test_materialize_excludes_unverified_market_copies_but_keeps_application(
         """#!/bin/sh
 set -eu
 if test -f stores/market/market.sqlite; then echo market-present; else echo market-absent; fi
-until test "$1" = --current-listing-master; do shift; done
-shift
-if test "$LISTING_MASTER_OUTCOME" = success; then
-    test "$1" = "$RUNNER_TEMP/current-listing-master.json"
-    test -f "$1"
+test "$1" = run && test "$2" = python && test "$3" = -m
+test "$4" = baibai_web.materialize && test "$5" = --output-dir
+test "$6" = "$RUNNER_TEMP/serving"
+shift 6
+if test "$LISTING_MASTER_AVAILABLE" = true; then
+    test "$1" = --current-listing-master
+    test "$2" = "$RUNNER_TEMP/current-listing-master.json"
+    test -f "$2"
     echo listing-pinned
 else
-    test ! -e "$1"
+    test "$#" = 0
     echo listing-unavailable
 fi
 """
@@ -302,7 +340,7 @@ fi
             "PATH": str(binary) + os.pathsep + os.environ["PATH"],
             "RUNNER_TEMP": str(tmp_path),
             "MARKET_OUTCOME": market_outcome,
-            "LISTING_MASTER_OUTCOME": listing_outcome,
+            "LISTING_MASTER_AVAILABLE": listing_available,
         },
         capture_output=True,
         text=True,
@@ -314,7 +352,7 @@ fi
     assert result.stdout == ""
     assert (tmp_path / "materialize-private.log").read_text().splitlines() == [
         "market-present" if verified else "market-absent",
-        "listing-pinned" if listing_outcome == "success" else "listing-unavailable",
+        "listing-pinned" if listing_available == "true" else "listing-unavailable",
     ]
     assert app.read_bytes() == b"verified application"
     if market_present:

@@ -32,7 +32,7 @@ def export_read_models(
     app = root / APPLICATION_DB_PATH
     market_path = root / MARKET_DB_PATH
     ledger = DbLedgerSource(app, market_path)
-    market = CurrentJpMarketSource(market_path, listing=current_jp_listing)
+    market = CurrentJpMarketSource(listing=current_jp_listing)
     # Build every view before replacing artifacts. Optional display sources may be
     # unavailable; builders retain the independent facts and expose missing sections.
     dashboard = build_dashboard(ledger, market)

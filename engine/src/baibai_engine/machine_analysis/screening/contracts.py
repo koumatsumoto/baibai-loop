@@ -64,7 +64,7 @@ class USFinancialSelection(BaseModel):
 
 
 class USSelectionRow(BaseModel):
-    """One exact pre-close Alpaca listing's technical decision, not trade eligibility."""
+    """Technical screen for one current Alpaca target, not trade eligibility."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     instrument_id: Annotated[

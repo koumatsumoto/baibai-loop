@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from hashlib import sha256
 from math import isfinite
 from zoneinfo import ZoneInfo
@@ -55,14 +56,18 @@ from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_TRIAL_REQUEST_PREFIX,
     USPriceTarget,
     USTechnicalSampleKey,
+    USTechnicalScope,
     plan_us_technical_scope,
     starter_history_first,
 )
+from baibai_jobs.integration.us_history_projection import ArchiveActivity, ArchiveMark
 
 US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v1"
 
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
 _NY = ZoneInfo("America/New_York")
+
+type ReadUSSplitArchive = Callable[[str, date, date], Sequence[ArchiveMark]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +81,7 @@ class USDiscoveryRow:
 class _SplitSeries:
     bars: list[PriceBar]
     historical_no_trade_days: set[date]
+    daily_traded_closes: dict[date, Decimal] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,25 +103,20 @@ class USTechnicalInput:
     models: tuple[GeneratedModel, ...]
     rows: tuple[USDiscoveryRow, ...]
     _industry_closes: _IndustryCloses | None = None
-    previous_roster_session: date | None = None
 
     @property
     def missing_current(self) -> tuple[USPriceTarget, ...]:
         return tuple(row.target for row in self.rows if row.missing_current)
 
     def require_publication_scope(self) -> None:
-        """Keep the admitted roster and the completed SIP session as distinct dates."""
-        previous = self.previous_roster_session
+        """Publish the verified closed SIP session independently of listing dates."""
         if (
             self.listing_source != ALPACA_ASSETS_SOURCE
-            or self.listing_session > self.price_session
-            or (previous is None and self.listing_session != self.price_session)
-            or (previous is not None and previous >= self.price_session)
-            or self.listing_received_at.utcoffset() is None
-            or self.listing_received_at.astimezone(_NY).date() != self.listing_session
-            or self.listing_received_at >= self.closed_at
+            or self.closed_at.utcoffset() is None
+            or self.closed_at.astimezone(_NY).date() != self.price_session
+            or self.cutoff_at < self.closed_at
         ):
-            raise ValueError("US discovery candidates require the exact pre-close Alpaca scope")
+            raise ValueError("US discovery candidates require an observed Alpaca close")
 
     def candidate_targets(self) -> tuple[USPriceTarget, ...]:
         """Technical matches only; published research membership may also use financials."""
@@ -166,9 +167,10 @@ def _fixed_panel(
     trial: bool,
     closed_session_pin: bool,
     collect_industry: bool,
+    capture_overlap: bool = False,
 ) -> tuple[dict[str, _SplitSeries], _IndustryCloses | None] | None:
     by_day = {day: index for index, day in enumerate(days)}
-    series = {symbol: _SplitSeries([], set()) for symbol in first}
+    series = {symbol: _SplitSeries([], set(), {} if capture_overlap else None) for symbol in first}
     seen: set[str] = set()
     industry_days = days[-2:]
     industry_prices: dict[str, dict[date, float]] = (
@@ -205,6 +207,8 @@ def _fixed_panel(
                 return None
             entry = series[row.returned_symbol]
             entry.bars.append(PriceBar(row.trade_date, price, None))
+            if entry.daily_traded_closes is not None and row.volume > 0:
+                entry.daily_traded_closes[row.trade_date] = row.close
             # Preserve the adjusted mark for indicators, not traded-return endpoints.
             if row.trade_date < days[-1] and row.volume == 0 and row.trade_count == 0:
                 entry.historical_no_trade_days.add(row.trade_date)
@@ -238,6 +242,49 @@ def _fixed_panel(
     return selected, industry
 
 
+def _extend_with_archive(
+    daily: _SplitSeries,
+    archive: Sequence[ArchiveMark],
+    *,
+    sessions: Collection[date],
+    daily_from: date,
+) -> _SplitSeries:
+    """Extend a verified daily panel on matching SIP split closes, not old listings."""
+    if not archive or not daily.daily_traded_closes:
+        return daily
+    older: list[PriceBar] = []
+    no_trade: set[date] = set()
+    seen: set[date] = set()
+    aligned = False
+    for row in archive:
+        day = row.session
+        if day not in sessions:
+            continue
+        if day in seen:
+            return daily
+        seen.add(day)
+        if day >= daily_from:
+            # The complete daily request owns that interval, even on omitted days.
+            witness = daily.daily_traded_closes.get(day)
+            if witness is not None and row.activity is ArchiveActivity.POSITIVE_VOLUME:
+                if witness != row.close:
+                    return daily  # Different split vintage or corrected price; do not splice.
+                aligned = True
+            continue
+        price = float(row.close)
+        if not isfinite(price) or price <= 0:
+            return daily
+        older.append(PriceBar(day, price, None))
+        if row.activity is ArchiveActivity.NO_TRADE:
+            no_trade.add(day)
+    if not aligned or not older:
+        return daily
+    return _SplitSeries(
+        older + daily.bars,
+        no_trade | daily.historical_no_trade_days,
+    )
+
+
 def _admit_models(
     *,
     listing_bytes: bytes,
@@ -248,23 +295,23 @@ def _admit_models(
     last_admitted_session: date | None = None,
     sample: USTechnicalSampleKey | None = None,
     closed_session_pin: bool = False,
-    previous_session: date | None = None,
     expected_price_session: date | None = None,
     starter: bool = False,
     collect_industry: bool = False,
+    read_archive: ReadUSSplitArchive | None = None,
+    starter_scope: USTechnicalScope | None = None,
 ) -> USTechnicalInput | USTechnicalTrial | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US technical cutoff requires a timezone")
     if sha256(listing_bytes).hexdigest() != captured_listing_sha256:
         return None
     current = decode_current_listing_master(listing_bytes).get("US")
-    scope = plan_us_technical_scope(
+    scope = starter_scope or plan_us_technical_scope(
         current,
         calendars,
         cutoff=cutoff,
         sample=sample,
         closed_session_pin=closed_session_pin,
-        previous_session=previous_session,
         expected_price_session=expected_price_session,
     )
     if scope is None or current is None:
@@ -273,6 +320,8 @@ def _admit_models(
     if last_admitted_session is not None and session <= last_admitted_session:
         return None
     first = starter_history_first(scope) if starter else scope.first
+    if not starter or current.source != ALPACA_ASSETS_SOURCE:
+        read_archive = None
     panel = _fixed_panel(
         captures,
         days=scope.calendar.trading_dates,
@@ -282,24 +331,39 @@ def _admit_models(
         trial=sample is not None,
         closed_session_pin=closed_session_pin,
         collect_industry=collect_industry,
+        capture_overlap=read_archive is not None,
     )
     if panel is None:
         return None
     series, industry = panel
-    models = {
-        target: _technical_model(
+    models = {}
+    days = scope.calendar.trading_dates
+    sessions = frozenset(days) if read_archive is not None else frozenset()
+    for target in scope.targets:
+        symbol = target.listing_key[1]
+        entry = series.get(symbol)
+        if entry is None:
+            continue
+        enriched = (
+            _extend_with_archive(
+                entry,
+                read_archive(symbol, days[0], session),
+                sessions=sessions,
+                daily_from=days[first[symbol]],
+            )
+            if read_archive is not None
+            else entry
+        )
+        models[target] = _technical_model(
             target.listing_key,
             target.instrument_id,
-            entry.bars,
+            enriched.bars,
             scope.calendar,
-            first[target.listing_key[1]],
+            first[symbol],
             starter=starter,
-            identity_first=scope.first[target.listing_key[1]],
-            historical_no_trade_days=entry.historical_no_trade_days,
+            historical_no_trade_days=enriched.historical_no_trade_days,
+            archive_extended=enriched is not entry,
         )
-        for target in scope.targets
-        if (entry := series.get(target.listing_key[1])) is not None
-    }
     if sample is not None:
         (model,) = models.values()
         return USTechnicalTrial(scope.listing_session, session, model)
@@ -323,7 +387,6 @@ def _admit_models(
             for target in scope.targets
         ),
         _industry_closes=industry,
-        previous_roster_session=previous_session,
     )
 
 
@@ -381,8 +444,8 @@ def _technical_model(
     first: int,
     *,
     starter: bool = False,
-    identity_first: int | None = None,
     historical_no_trade_days: Collection[date] = (),
+    archive_extended: bool = False,
 ) -> GeneratedModel:
     day_states: dict[date, PriceDayState] = {
         bar.traded_at: "no_trade" if bar.traded_at in historical_no_trade_days else "priced"
@@ -416,14 +479,13 @@ def _technical_model(
                     "price_unit": "USD_per_share",
                     "rsi_seed_scope": "retained_ny_sessions",
                     "read_semantics": _READ_SEMANTICS,
-                    "history_scope_start": calendar.trading_dates[first],
-                    "earlier_current_key_history": (
-                        "unverified"
-                        if first and (identity_first is None or first == identity_first)
-                        else "outside_window"
+                    "history_scope_start": (
+                        bars[0].traded_at if archive_extended else calendar.trading_dates[first]
                     ),
                     **(
-                        {"max_split_history_sessions": TECHNICAL_STARTER_SESSIONS}
+                        {"older_price_basis": "alpaca_sip_split_current_literal_ticker"}
+                        if archive_extended
+                        else {"max_split_history_sessions": TECHNICAL_STARTER_SESSIONS}
                         if starter
                         else {}
                     ),

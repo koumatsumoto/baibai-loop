@@ -73,7 +73,7 @@ class SecRawReceipt(_Record):
         return tuple(pair for pair in headers if pair[0].lower() in _REPRESENTATION_HEADERS)
 
 
-class SecPrecloseIdentity(_Record):
+class SecCurrentIdentity(_Record):
     listing_session: date
     listing_sha256: _Sha256
     directory: SecRawReceipt
@@ -84,27 +84,13 @@ class SecPrecloseIdentity(_Record):
         yield from self.submissions.values()
 
 
-def _check_close(
-    session: date, price_close_at: datetime, *, previous_session: date | None = None
-) -> None:
-    if price_close_at.utcoffset() is not None:
-        priced = price_close_at.astimezone(_NY).date()
-        if (previous_session is None and session == priced) or (
-            previous_session is not None and previous_session < priced and session <= priced
-        ):
-            return
-    raise ValueError("SEC identity needs the correct roster for the verified close")
-
-
 def _newer_receipt(old: SecRawReceipt, incoming: SecRawReceipt) -> SecRawReceipt:
     if old.received_at == incoming.received_at and old.body_sha256 != incoming.body_sha256:
         raise ValueError("different SEC originals claim the same identity receipt time")
     return incoming if incoming.received_at > old.received_at else old
 
 
-def _same_day_identity(
-    old: SecPrecloseIdentity, incoming: SecPrecloseIdentity
-) -> SecPrecloseIdentity:
+def _same_day_identity(old: SecCurrentIdentity, incoming: SecCurrentIdentity) -> SecCurrentIdentity:
     if old.listing_sha256 != incoming.listing_sha256:
         # New listing instance: old submissions cannot be carried across a different roster.
         return incoming if incoming.directory.received_at > old.directory.received_at else old
@@ -112,7 +98,7 @@ def _same_day_identity(
     for cik, ref in incoming.submissions.items():
         prior = submissions.get(cik)
         submissions[cik] = ref if prior is None else _newer_receipt(prior, ref)
-    return SecPrecloseIdentity(
+    return SecCurrentIdentity(
         listing_session=old.listing_session,
         listing_sha256=old.listing_sha256,
         directory=_newer_receipt(old.directory, incoming.directory),
@@ -141,77 +127,18 @@ class SecIssuerReceipts(_Record):
 class SecIntakeCurrent(_Record):
     """One live checkpoint, with only the receipts used by the current acquisition."""
 
+    # Unowned JSON fields do not belong to the current checkpoint projection.
+    # The typed originals and active cursor still use strict field validation.
+    model_config = ConfigDict(extra="ignore", frozen=True, strict=True)
+
     scanned_through: date | None = None
     pending: tuple[tuple[_Cik, _Accession], ...] = ()
     last_daily_index: SecRawReceipt | None = None
-    identity: SecPrecloseIdentity | None = None
-    previous_identity: SecPrecloseIdentity | None = None
-    # R prepares the next session while D may still retry with P. Nothing older is needed.
-    settling_identity: SecPrecloseIdentity | None = None
+    identity: SecCurrentIdentity | None = None
     issuers: dict[_Cik, SecIssuerReceipts] = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def _ordered_identity(self) -> Self:
-        if self.previous_identity is not None and (
-            self.identity is None
-            or self.previous_identity.listing_session >= self.identity.listing_session
-        ):
-            raise ValueError("previous SEC identity must be from an earlier listing session")
-        if self.settling_identity is not None and (
-            self.previous_identity is None
-            or self.settling_identity.listing_session >= self.previous_identity.listing_session
-        ):
-            raise ValueError("settling SEC identity must precede the previous listing session")
-        return self
-
-    def identity_receipts(self) -> Iterator[SecPrecloseIdentity]:
-        """At most three exact pins: latest, preceding, and the one still settling."""
-        return (p for p in (self.identity, self.previous_identity, self.settling_identity) if p)
-
-    def preclose_identity(
-        self,
-        *,
-        listing_session: date,
-        listing_sha256: str,
-        price_close_at: datetime,
-        previous_session: date | None = None,
-    ) -> SecPrecloseIdentity | None:
-        """Use only originals for the exact selected roster observed by D's close."""
-        _check_close(listing_session, price_close_at, previous_session=previous_session)
-        for proof in self.identity_receipts():
-            if (proof.listing_session, proof.listing_sha256) != (
-                listing_session,
-                listing_sha256,
-            ) or proof.directory.received_at > price_close_at:
-                continue
-            submissions = {
-                cik: receipt
-                for cik, receipt in proof.submissions.items()
-                if receipt.received_at <= price_close_at
-            }
-            if len(submissions) == len(proof.submissions):
-                return proof
-            if submissions:
-                return proof.model_copy(update={"submissions": submissions})
-            return None
-        return None
-
-    def observed_identity(
-        self, *, listing_session: date, listing_sha256: str, as_of: datetime
-    ) -> SecPrecloseIdentity | None:
-        """Locate genuine receipts for this exact roster at the caller's explicit cutoff."""
-        if as_of.utcoffset() is None:
-            raise ValueError("SEC identity needs an aware observation clock")
-        for proof in self.identity_receipts():
-            if (proof.listing_session, proof.listing_sha256) == (
-                listing_session,
-                listing_sha256,
-            ) and all(ref.received_at <= as_of for ref in proof.refs()):
-                return proof
-        return None
-
-    def with_observed_identity(self, proof: SecPrecloseIdentity, *, as_of: datetime) -> Self:
-        """Retain at most the three distinct roster pins (R, D, P) for in-flight retries."""
+    def with_observed_identity(self, proof: SecCurrentIdentity, *, as_of: datetime) -> Self:
+        """Advance the one current SEC observation without discarding issuer work."""
         if as_of.utcoffset() is None or as_of.astimezone(_NY).date() != proof.listing_session:
             raise ValueError("SEC capture needs the actual NY roster date and observation clock")
         if any(ref.received_at > as_of for ref in proof.refs()):
@@ -220,19 +147,13 @@ class SecIntakeCurrent(_Record):
         if old is None:
             return self.model_copy(update={"identity": proof})
         if proof.listing_session < old.listing_session:
-            return self  # An old retry cannot replace either of the already published pins.
+            return self  # An older observation cannot replace the current source.
         if proof.listing_session == old.listing_session:
             winner = _same_day_identity(old, proof)
             if any(ref.received_at > as_of for ref in winner.refs()):
                 raise ValueError("SEC same-session identity proof exceeds the observation cutoff")
             return self if winner == old else self.model_copy(update={"identity": winner})
-        return self.model_copy(
-            update={
-                "identity": proof,
-                "previous_identity": old,
-                "settling_identity": self.previous_identity,
-            }
-        )
+        return self.model_copy(update={"identity": proof})
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,8 +248,8 @@ def write_sec_original(store: SecOriginalStore, receipt: SecRawReceipt, body: by
 def _receipts(checkpoint: SecIntakeCurrent) -> Iterator[SecRawReceipt]:
     if checkpoint.last_daily_index is not None:
         yield checkpoint.last_daily_index
-    for proof in checkpoint.identity_receipts():
-        yield from proof.refs()
+    if checkpoint.identity is not None:
+        yield from checkpoint.identity.refs()
     for issuer in checkpoint.issuers.values():
         if issuer.submissions is not None:
             yield issuer.submissions
@@ -372,16 +293,10 @@ def _require_identity_progress(old: SecIntakeCurrent, new: SecIntakeCurrent) -> 
     incoming = new.identity
     if incoming is None or incoming.listing_session < current.listing_session:
         raise ValueError("cannot move the current SEC listing identity backwards")
-    if incoming.listing_session == current.listing_session:
-        expected_previous = old.previous_identity
-        expected_settling = old.settling_identity
-        if incoming != _same_day_identity(current, incoming):
-            raise ValueError("cannot replace a current SEC identity with older evidence")
-    else:
-        expected_previous = current
-        expected_settling = old.previous_identity
-    if (new.previous_identity, new.settling_identity) != (expected_previous, expected_settling):
-        raise ValueError("cannot discard the previous eligible SEC identity proof")
+    if incoming.listing_session == current.listing_session and incoming != _same_day_identity(
+        current, incoming
+    ):
+        raise ValueError("cannot replace a current SEC identity with older evidence")
 
 
 def write_sec_intake_current(

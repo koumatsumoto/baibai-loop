@@ -8,14 +8,15 @@ from datetime import datetime
 import pytest
 from pydantic import BaseModel, ValidationError, model_serializer
 from tests.helpers.db_seed import seed_historical_operation
-from tests.helpers.generated_selection import seed_generated_selection
+from tests.helpers.generated_selection import legacy_selection_payload, seed_generated_selection
 from tests.helpers.research_selection import historical_operation, selection
 
+from baibai_engine.cli.operation import main as operation_main
 from baibai_engine.investment_judgment.workflow.operation import service as operation_service
 from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import parse_selection, selection_sha256
+from baibai_engine.investment_judgment.workflow.selection import selection_sha256
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.write import initialize_database
@@ -63,7 +64,7 @@ def test_checkpoint_rejects_blank_notes_without_changing_saved_operation(
     tmp_path, monkeypatch, note, next_action
 ):
     app = tmp_path / "app"
-    selected = selection(now=NOW)
+    selected = seed_generated_selection(runs=tmp_path / "validation-runs", now=NOW)
     operation = historical_operation(selected)
     seed_historical_operation(app, operation)
     service = OperationService(app, runs_path=tmp_path / "absent-runs")
@@ -80,20 +81,9 @@ def test_checkpoint_rejects_blank_notes_without_changing_saved_operation(
     assert service.active() == operation
 
 
-@pytest.mark.parametrize("version", [2, 3, 4, 5])
-def test_valid_copied_notes_keep_saved_selection_and_retry_without_runs(tmp_path, version):
-    if version == 2:
-        raw = selection(now=NOW).model_dump(mode="json")
-    else:
-        from tests.helpers.generated_selection import legacy_selection_payload
-
-        source = seed_generated_selection(runs=tmp_path / "runs", now=NOW)
-        raw = (
-            source.model_dump(mode="json")
-            if version == 5
-            else legacy_selection_payload(source, tmp_path / "runs", version=version)
-        )
-    selected = parse_selection(raw)
+def test_current_notes_keep_saved_selection_and_retry_without_runs(tmp_path):
+    selected = seed_generated_selection(runs=tmp_path / "runs", now=NOW)
+    raw = selected.model_dump(mode="json")
     operation = historical_operation(selected)
     app = tmp_path / "app"
     operation = operation.model_copy(
@@ -119,6 +109,44 @@ def test_valid_copied_notes_keep_saved_selection_and_retry_without_runs(tmp_path
     with closing(sqlite3.connect(app)) as connection:
         assert connection.execute("SELECT * FROM operation_session").fetchall() == before_retry
     assert service.get(operation.operation_id) == updated
+
+
+@pytest.mark.parametrize("version", [2, 3, 4])
+def test_old_operations_can_be_read_but_not_resumed_or_reconstructed(tmp_path, capsys, version):
+    runs = tmp_path / "runs"
+    current = seed_generated_selection(runs=runs, now=NOW)
+    raw = (
+        selection(now=NOW).model_dump(mode="json")
+        if version == 2
+        else legacy_selection_payload(current, runs, version=version)
+    )
+    baseline = historical_operation(current)
+    active = baseline.model_copy(
+        update={"payload": baseline.payload.model_copy(update={"artifacts": (raw,)})}
+    )
+    completed = active.model_copy(
+        update={
+            "operation_id": historical_operation(current).operation_id,
+            "status": "completed",
+            "completed_at": NOW,
+            "payload": active.payload.model_copy(update={"result": "old", "next": "none"}),
+        }
+    )
+    app = tmp_path / "app"
+    seed_historical_operation(app, active)
+    seed_historical_operation(app, completed)
+    before = app.read_bytes()
+    for saved in (active, completed):
+        args = ["--db", str(app), "--format", "json"]
+        assert operation_main([*args, "show", saved.operation_id], now=NOW) == 0
+        assert json.loads(capsys.readouterr().out)["payload"]["artifacts"] == [raw]
+        assert (
+            operation_main([*args, "checkpoint", saved.operation_id, "--note", "continue"], now=NOW)
+            == 1
+        )
+        error = capsys.readouterr().err
+        assert ("latest Runs" if saved == active else "immutable") in error
+    assert app.read_bytes() == before
 
 
 def test_valid_copied_notes_start_and_complete_with_unchanged_artifacts(tmp_path):

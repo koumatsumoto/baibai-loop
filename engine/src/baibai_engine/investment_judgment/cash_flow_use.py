@@ -69,7 +69,7 @@ _OTHER_FINANCE = (
 _UNKNOWN = (
     "business_model_unverified",
     (
-        "当時の同社業種を確定できない。事業資金と顧客資金、必要資本、普通株への分配を確かめるまで"
+        "同社の業種を確認できない。事業資金と顧客資金、必要資本、普通株への分配を確かめるまで"
         "報告CFの符号を判断に使わない。"
     ),
 )
@@ -91,8 +91,8 @@ class CashFlowLimit:
         }
 
 
-def cash_flow_limit(market: object, *, ticker: str, as_of: date) -> CashFlowLimit | None:
-    """使うのは同じ固定入力の当時の個社masterだけ。銘柄名や他の会社から類推しない。"""
+def cash_flow_limit(market: object, *, ticker: str, known_on: date) -> CashFlowLimit | None:
+    """判断時点で取得済みの個社の業種だけを使い、価格日とは照合しない。"""
     master = market.get("master") if isinstance(market, Mapping) else None
     sector = day = None
     if (
@@ -108,7 +108,7 @@ def cash_flow_limit(market: object, *, ticker: str, as_of: date) -> CashFlowLimi
             except ValueError:
                 pass
             else:
-                if measured <= as_of and raw.strip():
+                if measured <= known_on and raw.strip():
                     sector, day = raw.strip(), measured.isoformat()
     label = sector.replace("･", "・").replace("、", "・") if sector else None
     if label in _OPERATING_SECTORS:

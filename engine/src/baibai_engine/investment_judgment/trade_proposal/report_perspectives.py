@@ -193,12 +193,11 @@ def _same_profit_window(earnings: Row, *, start: date, end: date) -> bool:
 
 def _finance(
     f: Row,
-    legacy: Row,
     limit: date,
     cutoff: datetime,
     cash_limit: CashFlowLimit | None,
 ) -> Reading | None:
-    ep, fin = _obj(f.get("earnings_price")), _obj(f.get("financial")) or legacy
+    ep, fin = _obj(f.get("earnings_price")), _obj(f.get("financial"))
     when = _day(ep.get("price_date"), limit)
     profit = _num(ep.get("profit_ttm_yen"))
     reason = ep.get("unavailable_reason")
@@ -331,18 +330,7 @@ def _finance(
     return None
 
 
-def _growth(g: Row, legacy: Row, limit: date) -> Reading | None:
-    if not g:
-        day = _day(legacy.get("fin_latest_disclosed_date"), limit)
-        value = _num(legacy.get("sales_yoy"))
-        if day and value is not None:
-            return _signals(
-                [(value, f"保存された売上高の前年同期比 {value:+.1%}")],
-                "売上のみの観測で、利益成長や継続性までは確定しません。",
-                "旧企業財務：sales_yoy（表示日は直近の財務開示日）",
-                day,
-            )
-        return None
+def _growth(g: Row, limit: date) -> Reading | None:
     changes = [
         v
         for v in _rows(g.get("changes"))
@@ -642,10 +630,10 @@ def _sector_price(sec: Row, limit: date) -> Reading | None:
 @dataclass(frozen=True)
 class _FixedTarget:
     inputs: Row
-    version: int
     cutoff: datetime
     research_as_of: date
     model_as_of: date
+    model_evaluated_at: datetime
     entries: list[Row]
 
     def model(self, key: str, subject: str) -> Row:
@@ -653,18 +641,14 @@ class _FixedTarget:
         return _own(rows[0].get("payload"), subject) if len(rows) == 1 else {}
 
     def market(self, ticker: str) -> Row:
-        if self.version == 2:
-            stock = _own(_at(self.inputs, "securities_context", ticker), ticker)
-            return _own(stock.get("market_context"), ticker)
         return self.model("market_context", ticker)
 
 
 def _fixed_target(selection: Row, ticker: str) -> _FixedTarget | None:
     # The caller verifies the as-published selection hash. A later name or model is not a fallback.
-    version = selection.get("schema_version")
     cutoff = _stamp(selection.get("input_known_at"))
     if (
-        version not in (2, 3, 4, 5)
+        selection.get("schema_version") != 5
         or not cutoff
         or not any(t.get("ticker") == ticker for t in _rows(selection.get("targets")))
     ):
@@ -674,29 +658,29 @@ def _fixed_target(selection: Row, ticker: str) -> _FixedTarget | None:
         return None
     i = _obj(selection.get("inputs"))
     g = _obj(i.get("generation"))
-    model_as_of = limit
-    if version != 2:
-        issued = _stamp(i.get("screening_published_at"))
-        if i.get("screening_published_at") is not None and (not issued or issued > cutoff):
-            return None
-        clock = _stamp(g.get("evaluation_time"))
-        day = _day(g.get("as_of"), limit)
-        if not day or not clock or clock > cutoff:
-            return None
-        model_as_of = min(day, clock.astimezone(JST).date())
-    return _FixedTarget(i, version, cutoff, limit, model_as_of, _rows(g.get("models")))
+    issued = _stamp(i.get("screening_published_at"))
+    if i.get("screening_published_at") is not None and (not issued or issued > cutoff):
+        return None
+    clock = _stamp(g.get("evaluation_time"))
+    day = _day(g.get("as_of"), limit)
+    if not day or not clock or clock > cutoff:
+        return None
+    model_as_of = min(day, clock.astimezone(JST).date())
+    return _FixedTarget(i, cutoff, limit, model_as_of, clock, _rows(g.get("models")))
 
 
 def saved_master_identity(
     selection: Row, *, ticker: str, proposal_as_of: date, prepared_at: datetime
 ) -> tuple[str, str | None] | None:
-    """The issuer label for an unfinished target comes from its own dated master row only."""
+    """Use the issuer label from the target's fixed generation, not its price day."""
     target = _fixed_target(selection, ticker)
     if target is None or target.cutoff > prepared_at or target.research_as_of > proposal_as_of:
         return None
     master = _own(target.market(ticker).get("master"), ticker)
     name, sector = master.get("name"), master.get("sector_33")
-    if not _day(master.get("snapshot_date"), target.model_as_of) or not isinstance(name, str):
+    if not _day(
+        master.get("snapshot_date"), target.model_evaluated_at.astimezone(JST).date()
+    ) or not isinstance(name, str):
         return None
     if not name.strip():
         return None
@@ -709,7 +693,7 @@ def estimate_missing(
     """Caller verifies the exact as-published selection; no current DB, ledger or price access."""
     if (target := _fixed_target(selection, ticker)) is None:
         return None
-    version, cutoff, limit = target.version, target.cutoff, target.research_as_of
+    cutoff, limit = target.cutoff, target.research_as_of
     i, model = target.inputs, target.model
     g = _obj(i.get("generation"))
     generation_id = g.get("generation_id")
@@ -721,7 +705,7 @@ def estimate_missing(
         "rows": [],
     }
     external = model("external_assessment", ticker)
-    if version == 5 and external.get("monex_fiscal_eps") is not None:
+    if external.get("monex_fiscal_eps") is not None:
         try:
             fixed = ExternalAssessment.model_validate(external)
         except ValidationError:
@@ -743,43 +727,17 @@ def estimate_missing(
                 }
     if set(MODELS) <= recorded:
         return chart if "monex_fiscal_eps" in chart else None
-    legacy = {}
     sec = target.market(ticker)
-    financial_clock = _stamp(g.get("evaluation_time"))
-    financial_day = target.model_as_of
-    if version == 2:
-        analysis = _obj(i.get("analysis"))
-        financial_clock = _stamp(analysis.get("run_at"))
-        analysis_day = _day(analysis.get("analysis_as_of"), limit)
-        if analysis_day and financial_clock and financial_clock <= cutoff:
-            financial_day = min(analysis_day, financial_clock.astimezone(JST).date())
-            analysis_row = _own(_at(analysis, "analyses", ticker), ticker)
-            legacy = _own(analysis_row.get("metrics"), ticker)
-        own = _own(_at(i, "securities_context", ticker), ticker)
-        global_market = _obj(i.get("market_context"))
-        f, growth, ext, technical = (
-            {},
-            *(
-                _own(own.get(k), ticker)
-                for k in ("company_growth", "external_assessment", "technical_analysis")
-            ),
+    global_market = model("market_context", "market")
+    f, growth, ext, technical = (
+        model(k, ticker)
+        for k in (
+            "company_financials",
+            "company_growth",
+            "external_assessment",
+            "technical_analysis",
         )
-    else:
-        global_market = model("market_context", "market")
-        f, growth, ext, technical = (
-            model(k, ticker)
-            for k in (
-                "company_financials",
-                "company_growth",
-                "external_assessment",
-                "technical_analysis",
-            )
-        )
-        # This was the original identifier in the v3/v4 receipts before the identity migration.
-        # Only original accounting fields, never ranks, modeled returns, or migrated bytes.
-        old_financial = model("company_valuation", ticker) if version in (3, 4) else {}
-        if old_financial:
-            f = {} if f else old_financial
+    )
     peers = _at(g, "subject_plan", ticker, "related_subjects")
     industry_facts = [
         r
@@ -796,12 +754,13 @@ def estimate_missing(
     readings = (
         _finance(
             f,
-            legacy,
-            financial_day,
-            min(financial_clock, cutoff) if financial_clock else cutoff,
-            cash_flow_limit(sec, ticker=ticker, as_of=target.model_as_of),
+            target.model_as_of,
+            target.model_evaluated_at,
+            cash_flow_limit(
+                sec, ticker=ticker, known_on=target.model_evaluated_at.astimezone(JST).date()
+            ),
         ),
-        _growth(growth, legacy, limit),
+        _growth(growth, limit),
         _with_context(
             _market_proxy(_obj(global_market.get("market")), limit),
             _article(

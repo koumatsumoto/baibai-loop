@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 from tests.engine.investment_judgment.workflow.test_generated_research_inputs import AS_OF, NOW
-from tests.helpers.research_selection import selection
+from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.retained_model_generation import seed_generation
 
 from baibai_engine.investment_judgment.cash_flow_use import cash_flow_limit
@@ -25,9 +25,9 @@ from baibai_engine.machine_analysis.generation.query import read_model_inputs
         ("情報･通信業", None),
     ],
 )
-def test_classification_is_instrument_and_date_bound(sector, reason):
+def test_classification_is_instrument_and_evaluation_day_bound(sector, reason):
     master = {"snapshot_date": "2026-05-12", "sector_33": sector}
-    sector_use = cash_flow_limit({"master": master}, ticker="1234", as_of=date(2026, 5, 12))
+    sector_use = cash_flow_limit({"master": master}, ticker="1234", known_on=date(2026, 5, 12))
     assert (sector_use.reason if sector_use else None) == reason
     for data in [
         {"ticker": "5678", "master": master},
@@ -35,12 +35,12 @@ def test_classification_is_instrument_and_date_bound(sector, reason):
         {"master": {**master, "snapshot_date": "2026-05-13"}},
         {"master": {"sector_33": sector}},
     ]:
-        unknown = cash_flow_limit(data, ticker="1234", as_of=date(2026, 5, 12))
+        unknown = cash_flow_limit(data, ticker="1234", known_on=date(2026, 5, 12))
         assert unknown.reason == "business_model_unverified"
         assert unknown.sector is None
 
 
-def test_new_and_legacy_readers_preserve_raw_and_keep_zero_separate(tmp_path):
+def test_current_v5_preserves_raw_and_keeps_zero_separate(tmp_path):
     path = tmp_path / "runs"
     seed_generation(path, now=NOW, as_of=AS_OF)
     saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=path)
@@ -49,6 +49,7 @@ def test_new_and_legacy_readers_preserve_raw_and_keep_zero_separate(tmp_path):
         "fcf_yield": 0.0,
         "ttm_quality_fcf_yield": "exact",
         "edinet_reported_flows": {"amounts": {"free_cash_flow": 0.0}},
+        "ocf_yield": None,
     }
     market = saved.result("market_context", "1234").payload
     market["master"] = {"snapshot_date": AS_OF.isoformat(), "sector_33": "銀行業"}
@@ -69,26 +70,57 @@ def test_new_and_legacy_readers_preserve_raw_and_keep_zero_separate(tmp_path):
         project_generated_inputs(saved)["securities"]["1234"]["company_financials"]["financial"]
         == payload["financial"]
     )
-    legacy = selection(now=NOW, tickers=("1234",), runs=tmp_path / "old-runs").model_dump(
-        mode="json"
+    market["master"]["sector_33"] = "銀行業"
+    current = seed_generated_selection(
+        runs=tmp_path / "current-runs", now=NOW, tickers=("1234",), models=saved.models
     )
-    c = legacy["inputs"]["securities_context"]["1234"]
-    c["market_context"] = {
-        "master": {"snapshot_date": legacy["research_as_of"], "sector_33": "銀行業"}
-    }
-    ana = legacy["inputs"]["analysis"]["analyses"]["1234"]
-    ana.setdefault("metrics", {}).update({"fcf_ttm": 0, "fcf_yield": 0, "ocf_yield": None})
-    ana.setdefault("ttm_quality", {})["fcf_yield"] = "exact"
-    parsed = parse_selection(legacy)
+    serialized = current.model_dump(mode="json")
+    parsed = parse_selection(serialized)
     raw_hash = selection_sha256(parsed)
-    cf = project_research_inputs(parsed)["securities"]["1234"]["cash_flow"]
-    assert cf["edinet"]["fcf_ttm"] == 0
-    assert cf["edinet"]["reported_cash_flow_basis"]["reported_cfo_less_capex_to_market_cap"] == 0
-    assert cf["jquants"]["reported_cash_flow_basis"]["reported_cfo_to_market_cap"] is None
-    assert selection_sha256(parsed) == raw_hash
-    assert parsed.model_dump(mode="json") == legacy
-    c["market_context"]["ticker"] = "5678"
-    context = project_research_inputs(parse_selection(legacy))["securities"]["1234"]
-    assert context["cash_flow"]["edinet"]["reported_cash_flow_basis"]["reason"] == (
-        "business_model_unverified"
+    cf = project_research_inputs(parsed)["securities"]["1234"]["company_financials"]["financial"]
+    assert cf == full
+    assert cf["edinet_reported_flows"]["amounts"]["free_cash_flow"] == 0
+    assert cf["reported_cash_flow_basis"]["reported_cfo_to_market_cap"] is None
+    assert "ocf_yield" not in cf
+    assert parsed.inputs.generation.result("company_financials", "1234").payload == payload
+    assert selection_sha256(parsed) == raw_hash == selection_sha256(current)
+    assert parsed.model_dump(mode="json") == serialized
+
+    market["ticker"] = "5678"
+    mismatched = seed_generated_selection(
+        runs=tmp_path / "mismatched-runs", now=NOW, tickers=("1234",), models=saved.models
     )
+    context = project_research_inputs(mismatched)["securities"]["1234"]["company_financials"]
+    assert context["financial"]["reported_cash_flow_basis"]["reason"] == "business_model_unverified"
+
+
+def test_current_label_after_price_day_preserves_the_operating_cash_flow_basis(tmp_path):
+    path = tmp_path / "runs"
+    seed_generation(path, now=NOW, as_of=AS_OF)
+    saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=path)
+    payload = saved.result("company_financials", "1234").payload
+    payload["financial"] = {"fcf_yield": 0.12, "ttm_quality_fcf_yield": "exact"}
+    market = saved.result("market_context", "1234").payload
+    market["master"] = {"snapshot_date": "2026-10-24", "sector_33": "機械"}
+    before = saved.model_dump_json()
+    actual = project_generated_inputs(saved)["securities"]["1234"]["company_financials"][
+        "financial"
+    ]
+    assert actual == payload["financial"]
+    assert before == saved.model_dump_json()
+
+
+def test_current_financial_label_does_not_promote_a_bank_cash_flow(tmp_path):
+    path = tmp_path / "runs"
+    seed_generation(path, now=NOW, as_of=AS_OF)
+    saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=path)
+    payload = saved.result("company_financials", "1234").payload
+    payload["financial"] = {"fcf_yield": 0.12, "ttm_quality_fcf_yield": "exact"}
+    market = saved.result("market_context", "1234").payload
+    market["master"] = {"snapshot_date": "2026-10-24", "sector_33": "銀行業"}
+    projected = project_generated_inputs(saved)["securities"]["1234"]["company_financials"][
+        "financial"
+    ]
+    assert "fcf_yield" not in projected
+    assert projected["reported_cash_flow_basis"]["reason"] == "bank_funding_flows"
+    assert projected["reported_cash_flow_basis"]["reported_cfo_less_capex_to_market_cap"] == 0.12

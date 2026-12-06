@@ -1,4 +1,4 @@
-"""価格入力集計は選定時の値を渡し、未記録の旧Selectionを補完しない。"""
+"""価格入力集計は選定時の値を渡し、未記録の原本を補完しない。"""
 
 import gzip
 import sqlite3
@@ -118,20 +118,15 @@ def test_zero_candidate_price_inputs_reach_fixed_research(tmp_path, kind):
     assert app.read_bytes() == app_before
 
 
-def test_legacy_selection_keeps_hash_payload_and_resume_without_price_summary(tmp_path):
+def test_current_v5_keeps_hash_and_resumes_without_unrecorded_price_summary(tmp_path):
     now = datetime(2026, 11, 1, tzinfo=UTC)
     runs, app = tmp_path / "runs", tmp_path / "app"
     original = seed_generated_selection(runs=runs, now=now)
     from tests.helpers.db_seed import seed_historical_operation
-    from tests.helpers.generated_selection import legacy_selection_payload
     from tests.helpers.research_selection import historical_operation
 
-    from baibai_engine.investment_judgment.workflow.selection import parse_selection
-
-    original = parse_selection(legacy_selection_payload(original, runs))
-    # 追加前のmain 18135aeで同じ合成fixtureを保存して取得したhash。
-    expected_hash = "aaed9564f60b8fa9e0f6cd23d407ed09b1a67a5513fd303a59442242d0879e56"
-    assert selection_sha256(original) == expected_hash
+    assert original.schema_version == 5
+    expected_hash = selection_sha256(original)
     identity = original.inputs.screening_selection_id
     store = ScreeningSelectionStore(runs)
     saved = store.read(identity)

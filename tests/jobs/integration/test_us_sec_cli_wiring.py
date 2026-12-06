@@ -71,25 +71,18 @@ def configured(monkeypatch):
             saved = read_alpaca_sip_day(self.store, session=_FRI)
             assert current.slice.session == _MON
             assert saved is not None
-            assert target.listing.slice.session == target.previous_session == _WED
+            assert target.listing.slice.session == _MON
             assert target.price_session == saved.day.session == _FRI
             assert target.price_close_at == saved.day.closed_at == _SHORT_CLOSE
-            assert target.listing != current
+            assert target.listing == current
             assert max_filings == us_market_daily._SEC_FILINGS_LIMIT > 0
             calls.append(("filings", target, deadline))
 
-            def preclose_identity(
-                *, listing_session, listing_sha256, price_close_at, previous_session
-            ):
-                assert listing_session == previous_session == _WED
-                assert listing_sha256 == target.listing_sha256
-                assert price_close_at == _SHORT_CLOSE
-                return object()
-
+            identity = SimpleNamespace(
+                directory=SimpleNamespace(received_at=target.listing.received_at), submissions={}
+            )
             return SimpleNamespace(
-                checkpoint=SimpleNamespace(
-                    checkpoint=SimpleNamespace(preclose_identity=preclose_identity)
-                ),
+                checkpoint=SimpleNamespace(checkpoint=SimpleNamespace(identity=identity)),
                 outcomes={("fixture-private-issuer", "fixture-private-accession"): "ready"},
                 discovery_status=None,
             )
@@ -98,7 +91,7 @@ def configured(monkeypatch):
     return calls, Source
 
 
-def test_sec_cli_gives_current_identity_and_prior_sip_filings_separate_budgets(run, configured):
+def test_sec_cli_uses_current_targets_without_changing_the_prior_sip_close(run, configured):
     calls, _ = configured
     code, report, alpaca, _ = run(quoted=("AAPL",))
     assert code == 0
@@ -106,7 +99,8 @@ def test_sec_cli_gives_current_identity_and_prior_sip_filings_separate_budgets(r
     (filing_step, filings, filings_by), (identity_step, identity, identity_by) = calls
     assert (filing_step, identity_step) == ("filings", "identity")
     assert identity.listing.slice.session == _MON
-    assert filings.listing.slice.session == _WED
+    assert filings.listing.slice.session == _MON
+    assert filings.price_session == _FRI
     assert filings_by == _MON_ORIGIN + timedelta(minutes=10)
     assert identity_by == _MON_ORIGIN + timedelta(minutes=8)
     assert report["sec_identity"] == "partial"
@@ -207,19 +201,22 @@ def test_sec_cli_shares_the_remaining_three_minutes_between_filings_and_next_ide
     ]
 
 
-def test_filing_acquisition_does_not_substitute_today_for_missing_prior_pin(run, configured):
+def test_filing_acquisition_does_not_invent_a_price_when_sip_denies_it(run, configured):
     calls, _ = configured
-    code, report, _, _ = run(received_at=None)
+    code, report, _, _ = run(received_at=None, bars_status=403)
     assert code == 1
-    assert report["sip_prices"]["status"] == "previous_listing_unavailable"
+    assert report["sip_prices"]["status"] == "prices_unavailable"
     assert report["sec_filings"] == {"status": "raw_unavailable"}
     assert [name for name, *_ in calls] == ["identity"]
 
 
-def test_missing_prior_pin_leaves_remaining_time_for_new_identity(run, configured):
+def test_missing_raw_close_leaves_remaining_time_for_new_identity(run, configured):
     calls, _ = configured
     code, report, _, _ = run(
-        received_at=None, origin=_MON_ORIGIN - timedelta(minutes=77), event="workflow_dispatch"
+        received_at=None,
+        bars_status=403,
+        origin=_MON_ORIGIN - timedelta(minutes=77),
+        event="workflow_dispatch",
     )
     assert code == 1  # Prior SIP day is still explicitly unavailable.
     assert report["sec_identity"] == "partial"
@@ -289,10 +286,10 @@ def _companyfacts():
     }
 
 
-def _seed_preclose_archive(store):
+def _seed_received_sec_archive(store):
     listing = read_current_listing_master(store)["US"]
     assert listing.slice.session == _WED
-    # Friday can use the frozen Wednesday mapping even if its own master never existed.
+    # Use already received SEC originals for the same issuer on the current targets.
     previous = USSecDailyTarget(listing, datetime(2026, 11, 25, 23, tzinfo=UTC))
     wire = _native(
         store,
@@ -320,13 +317,13 @@ def _seed_preclose_archive(store):
         ("expired_before_pin", "budget_exhausted", 0, "split_pin"),
         ("split_pin_deadline", "budget_exhausted", 0, "split_pin"),
         ("original_replay_deadline", "budget_exhausted", 0, "original_replay"),
-        ("raw_scope_changed", "split_mismatch", 0, None),
+        ("raw_close_changed", "split_mismatch", 0, None),
     ],
 )
 def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_filings(
     run, monkeypatch, caplog, injected, expected_status, expected_code, last_timed_phase
 ):
-    # No hand-authored preparation or L2 fixture: the earlier roster, native
+    # No hand-authored preparation or L2 fixture: current targets, native
     # split, EDGAR archives, CompanyFacts and packet all travel their owners.
     monkeypatch.delenv("SEC_CONTACT_EMAIL", raising=False)
     monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
@@ -383,7 +380,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
         monkeypatch.setattr(USSecDailySource, "advance_periodic_filings", slow_filings)
 
     def seed(store):
-        archive.append(_seed_preclose_archive(store))
+        archive.append(_seed_received_sec_archive(store))
         get = store.get_checked_object
 
         def read(key, **kwargs):
@@ -404,9 +401,9 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     def sec_reply(request, store):
         assert request.headers["User-Agent"] == f"Baibai Loop {_CONTACT}"
         assert SPLIT_CURRENT_KEY in store.values
-        if injected == "raw_scope_changed" and str(request.url) == _FACTS:
+        if injected == "raw_close_changed" and str(request.url) == _FACTS:
             split = decode_wire(store.values[SPLIT_CURRENT_KEY].body)
-            wrong = split.model_copy(update={"raw_scope_sha256": "f" * 64})
+            wrong = split.model_copy(update={"raw_closed_at": _SHORT_CLOSE + timedelta(minutes=1)})
             store.store_object(SPLIT_CURRENT_KEY, zstd.compress(wrong.model_dump_json().encode()))
         return archive[0].request(request)
 
@@ -445,7 +442,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
     if expected_status != "updated":
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
         if injected == "optional_read_error":
-            # Reuse the prior preclose roster without another bar request or saved-input write.
+            # Reuse verified prices without another bar request or saved-input write.
             injected = None
             retry = _MON_ORIGIN + timedelta(minutes=16)
             before = store.put_keys.copy()
@@ -455,7 +452,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
             assert code == 0
             assert calls == ["/v2/calendar"]
             assert report["sip_prices"]["status"] == "already_saved"
-            # P is still in the bounded previous slot, so no split retry lookup is needed.
+            # No historical listing lookup is needed.
             assert "split_retry_pin" not in report
             assert report["split_technical"] == "covered"
             assert report["sec_prepared"] == "updated"
@@ -474,7 +471,7 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
         store, cutoff=clock[0] + timedelta(seconds=1), use_prepared_financial=True
     )
     assert ready is not None
-    assert ready.technical.listing_session == _WED
+    assert ready.technical.listing_session == _MON
     assert ready.technical.price_session == _FRI
     assert ready.financial is not None
     assert ready.financial.sec.price_session == _FRI
@@ -510,7 +507,7 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     short_window = mode in {"short_window", "short_window_late"}
 
     def seed(store):
-        archive.append(_seed_preclose_archive(store))
+        archive.append(_seed_received_sec_archive(store))
         get = store.get_checked_object
 
         def no_first_packet(key, **kwargs):
@@ -630,7 +627,7 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     )
     assert ready is not None
     assert ready.technical.price_session == _FRI
-    assert ready.technical.listing_session == _WED
+    assert ready.technical.listing_session == _MON
     assert ready.financial is not None
     assert ready.financial.sec.cutoff == attempts[1][1]
     (fund,) = ready.financial.operands_by_instrument.values()

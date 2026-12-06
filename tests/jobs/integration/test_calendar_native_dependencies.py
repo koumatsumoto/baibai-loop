@@ -19,7 +19,6 @@ from baibai_engine.data_collection.providers.jquants.calendar_native import (
     CalendarL1,
 )
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
-from baibai_engine.data_collection.providers.jquants.master_native import HEAD_KEY as MASTER_HEAD
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.storage.json import write_json_atomic
 from baibai_jobs.acquisition.calendar_dependencies import (
@@ -64,44 +63,20 @@ def native_context(tmp_path, monkeypatch, *, days=None):
 
 
 @pytest.mark.parametrize("opening", ["1", "2"])
-def test_external_scheduled_holiday_fixes_native_calendar_without_release_or_ready(
+def test_native_calendar_scope_keeps_its_verified_holiday_after_head_advances(
     tmp_path, monkeypatch, opening
 ):
-    import baibai_jobs.acquisition.external_assessments.daily as daily
-
     observed = DAY + timedelta(days=1)
     store, _master, calendar, _market, directory = native_context(
         tmp_path, monkeypatch, days=[(DAY, opening), (observed, "3")]
     )
-    plan = daily.initialize(
-        store,
-        run_id="calendar-external",
-        master_asof=None,
-        observation_date=observed,
-        mirror=directory / "external",
-        source="monex",
+    saved = fix_calendar_dependency(
+        store, directory=directory / "calendar", observation_date=observed
     )
-    binding = json.loads(plan.universe_binding)
-    assert binding["master_asof"] == DAY.isoformat()
-    saved = InputSnapshot.model_validate(binding["calendar_native_input"])
     assert saved_calendar_context(store, saved, observation_date=observed) == (DAY, False)
-    assert "base_release_id" not in binding
-    assert "calendar_receipt" not in binding
     calendar.commit([calendar_attempt("later", [(observed, "1")], minute=1)])
-    assert saved_calendar_context(store, saved, observation_date=observed) == (DAY, False)
     del store.values[CALENDAR_HEAD]
-    del store.values[MASTER_HEAD]
-    assert (
-        daily.initialize(
-            store,
-            run_id=plan.run_id,
-            master_asof=None,
-            observation_date=observed,
-            mirror=None,
-            source="monex",
-        )
-        == plan
-    )
+    assert saved_calendar_context(store, saved, observation_date=observed) == (DAY, False)
 
 
 @pytest.mark.parametrize("fault", ["unknown", "invalid", "partial", "held", "gap"])

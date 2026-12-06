@@ -50,8 +50,11 @@ class ProposalRecordService:
                     (draft.correction_id,),
                 ).fetchone()
                 if existing is not None:
-                    saved = ProposalRecordReader(connection).by_erroneous_id[existing[0]]
-                    if saved.model_dump(exclude={"recorded_at"}) != draft.model_dump():
+                    saved = ProposalRecordReader(connection).erroneous_correction(existing[0])
+                    if (
+                        saved is None
+                        or saved.model_dump(exclude={"recorded_at"}) != draft.model_dump()
+                    ):
                         raise ProposalConflictError("immutable proposal correction differs")
                     connection.rollback()
                     return saved
@@ -75,7 +78,15 @@ class ProposalRecordService:
                         canonical_json(record.model_dump(mode="json")),
                     ),
                 )
-                ProposalRecordReader(connection)
+                if (
+                    ProposalRecordReader(connection).erroneous_correction(
+                        record.erroneous_ref.proposal_id
+                    )
+                    != record
+                ):
+                    raise ProposalConflictError(
+                        "stored proposal correction differs from new record"
+                    )
                 connection.commit()
                 return record
             except BaseException:

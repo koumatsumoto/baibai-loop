@@ -556,7 +556,7 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
     received_at = (
         now + timedelta(seconds=1)
         if state in {"late", "late_stale"}
-        else now - timedelta(days=int(state == "stale"), minutes=15)
+        else now - timedelta(days=int(state in {"stale", "closed_jst"}), minutes=15)
     )
     section = CurrentListingMarket(
         ListingSlice("JP", listing_session, (by_state.get(state, row),)),
@@ -588,7 +588,7 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
         read_file.assert_called_once_with(path)
     current = {view.name: view.read_bytes() for view in (output / "views").glob("*.json")}
     assert "SYNTHETIC_PRIVATE" not in caplog.text
-    assert ("older JP listing master used" in caplog.text) == (state == "stale")
+    assert ("older JP listing master used" in caplog.text) == (state in {"stale", "closed_jst"})
 
     current_dashboard = json.loads(current.pop("portfolio-dashboard.json"))
     expected["holdings"][0]["company_name"] = (

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date
 
 import pytest
 from tests.helpers.r2_store import MemoryR2Store
@@ -227,18 +226,14 @@ def test_historical_terminal_cli_reads_no_checkpoint_lease_db_or_l1(
     assert set(store.head_keys) <= allowed
 
 
-def test_explicit_partial_requires_saved_plan_before_cache_or_l1_access(tmp_path):
+def test_explicit_partial_requires_saved_plan_before_current_listing_access():
     store = MemoryR2Store()
-    cache = tmp_path / "must-not-exist"
     with pytest.raises(ValueError, match="requires an existing fixed plan"):
         daily.initialize(
             store,
             run_id="missing",
-            master_asof=date(2026, 10, 9),
-            mirror=cache,
             source="monex",
             require_existing=True,
         )
-    assert not cache.exists()
     assert store.put_keys == store.get_keys == []
     assert store.head_keys == [staging.prefix("missing") + "/plan.json"]

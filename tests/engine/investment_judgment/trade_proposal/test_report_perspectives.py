@@ -127,23 +127,12 @@ def test_other_subject_future_receipt_and_invalid_values_are_not_evidence(payloa
     assert row["observed_on"] is None
 
 
-def test_v2_missing_screen_is_not_missing_independent_security_inputs_or_zero():
-    s = _sel(2)
-    s["inputs"] = {
-        "analysis": {"analysis_as_of": None, "run_at": None},
-        "securities_context": {
-            "1234": {"technical_analysis": _technical(), "external_assessment": _external()}
-        },
-        "market_context": {"market": {"points": []}},
-    }
-    rows = _estimate(s)
-    assert rows["company_financials"]["assessment"] == "insufficient"
-    assert rows["technical_analysis"]["assessment"] == "mixed"
-    assert rows["external_assessment"]["assessment"] == "context_only"
-    s["inputs"]["securities_context"]["1234"]["technical_analysis"]["ticker"] = "5678"
-    assert _estimate(s)["technical_analysis"]["assessment"] == "insufficient"
-    del s["inputs"]["securities_context"]["1234"]["technical_analysis"]["ticker"]
-    assert _estimate(s)["technical_analysis"]["assessment"] == "mixed"
+@pytest.mark.parametrize("version", [2, 3, 4])
+def test_retired_selection_formats_do_not_decorate_reports(version):
+    s = _sel(version)
+    _put(s, "technical_analysis", _technical())
+    _put(s, "external_assessment", _external())
+    assert _estimate(s) is None
 
 
 def test_quarter_growth_is_difference_not_ratio_recovery_and_no_cherry_picking():
@@ -327,7 +316,7 @@ def test_sector_gap_uses_its_recorded_endpoints_not_the_market_calendar(excess, 
 
 @pytest.mark.parametrize("sector", ["その他", "0"])
 def test_unclassified_saved_sector_is_not_same_industry_evidence(sector):
-    s = _sel(4)
+    s = _sel()
     _put(s, "technical_analysis", _technical())
     before = _estimate(s)["technical_analysis"]
     assert before["assessment"] == "mixed"
@@ -353,8 +342,8 @@ def test_unclassified_saved_sector_is_not_same_industry_evidence(sector):
     assert s == saved_selection
 
 
-def test_exact_legacy_financial_identity_only_and_duplicate_models_not_summed():
-    s = _sel(3)
+def test_current_report_uses_only_current_financial_model_without_summing_duplicates():
+    s = _sel()
     fin = {
         "earnings_price": {
             "price_date": "2026-10-19",
@@ -363,11 +352,10 @@ def test_exact_legacy_financial_identity_only_and_duplicate_models_not_summed():
         }
     }
     _put(s, "company_valuation", fin)
+    assert _estimate(s)["company_financials"]["assessment"] == "insufficient"
+    _put(s, "company_financials", fin)
     assert _estimate(s)["company_financials"]["assessment"] == "adverse"
-    dup = deepcopy(s)
-    _put(dup, "company_financials", fin)
-    assert _estimate(dup)["company_financials"]["assessment"] == "insufficient"
-    s["schema_version"] = 5
+    _put(s, "company_financials", fin)
     assert _estimate(s)["company_financials"]["assessment"] == "insufficient"
 
 
@@ -703,7 +691,7 @@ def test_future_account_is_not_a_missing_vintage_or_a_known_profit(end, disclose
         assert "9.00億円" not in row["summary"]
 
 
-def test_unfinished_report_uses_only_its_fixed_issuer_and_dated_master():
+def test_unfinished_report_uses_only_its_fixed_issuer_and_observable_listing():
     from datetime import date, datetime
 
     from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
@@ -727,7 +715,7 @@ def test_unfinished_report_uses_only_its_fixed_issuer_and_dated_master():
     assert identity(s, ticker="4321") is None  # Not a selected target.
     assert identity(s, cut="2026-10-20T14:59:59.999999+09:00") is None
     s["inputs"]["generation"]["as_of"] = "2026-10-18"
-    assert identity(s) is None
+    assert identity(s) == ("親会社", "情報・通信業")
     s["inputs"]["generation"]["as_of"] = DAY
     s["inputs"]["generation"]["models"][-1]["payload"]["ticker"] = "4321"
     assert identity(s) is None
@@ -735,22 +723,7 @@ def test_unfinished_report_uses_only_its_fixed_issuer_and_dated_master():
     _put(s, "market_context", {"master": other})  # Ambiguous same subject.
     assert identity(s) is None
 
-    legacy = {
-        **s,
-        "schema_version": 2,
-        "inputs": {
-            "securities_context": {
-                "1234": {"market_context": {"master": {**past, "sector_33": None}}},
-                "4321": {"market_context": {"master": other}},
-            }
-        },
-    }
-    assert identity(legacy) == ("親会社", None)
-    legacy["inputs"]["securities_context"]["1234"]["market_context"]["master"] = {
-        **past,
-        "snapshot_date": "2026-10-21",
-    }
-    assert identity(legacy) is None
+    assert identity({**s, "schema_version": 2}) is None
 
 
 @pytest.mark.parametrize("sector", ["銀行業", "保険業", "その他金融業", None, "機械"])
@@ -780,7 +753,6 @@ def test_cf_direction_is_not_a_financial_institution_owner_return(sector, cf):
     assert "営業CF" in joined["summary"]
 
 
-@pytest.mark.parametrize("version", [2, 5])
 @pytest.mark.parametrize(
     ("sector", "observed"), [("銀行業", "context_only"), ("機械", "supportive")]
 )
@@ -805,24 +777,12 @@ def test_cf_direction_is_not_a_financial_institution_owner_return(sector, cf):
         ({"edinet_snapshot_asof": "2026-10-21"}, False),
     ],
 )
-def test_explicit_edinet_clocks_must_fit_the_financial_receipt(
-    version, sector, observed, clocks, known
-):
-    s = _sel(version)
+def test_explicit_edinet_clocks_must_fit_the_financial_receipt(sector, observed, clocks, known):
+    s = _sel()
     financial = {"edinet_source_period_end": "2026-03-31", "edinet_ocf_ttm": 1e8, **clocks}
     market = {"master": {"sector_33": sector, "snapshot_date": DAY}}
-    if version == 2:
-        s["inputs"] = {
-            "analysis": {
-                "analysis_as_of": DAY,
-                "run_at": EARLIER,
-                "analyses": {"1234": {"metrics": financial}},
-            },
-            "securities_context": {"1234": {"market_context": market}},
-        }
-    else:
-        _put(s, "company_financials", {"financial": financial})
-        _put(s, "market_context", market)
+    _put(s, "company_financials", {"financial": financial})
+    _put(s, "market_context", market)
     row = _estimate(s)["company_financials"]
     assert row["assessment"] == (observed if known else "insufficient")
     assert ("1.00億円" in row["summary"]) is known
@@ -851,3 +811,31 @@ def test_later_cash_component_cannot_qualify_earlier_reported_profit(sector):
     assert row["assessment"] == "supportive"
     assert "-1.00億円" not in row["summary"]
     assert "ocf_ttm" not in row["evidence"]
+
+
+def test_current_issuer_and_operating_cash_label_are_not_cut_off_by_older_prices():
+    from datetime import datetime
+
+    from baibai_engine.investment_judgment.trade_proposal.report_perspectives import (
+        saved_master_identity,
+    )
+
+    selection = _sel()
+    selection["inputs"]["generation"]["as_of"] = "2026-10-19"
+    _put(
+        selection,
+        "company_financials",
+        {"financial": {"edinet_ocf_ttm": 1e8, "edinet_source_period_end": "2026-03-31"}},
+    )
+    master = {"snapshot_date": DAY, "name": "当日の社名", "sector_33": "機械"}
+    _put(selection, "market_context", {"master": master})
+    identity_args = dict(
+        ticker="1234",
+        proposal_as_of=date.fromisoformat(DAY),
+        prepared_at=datetime.fromisoformat(CUT),
+    )
+    assert saved_master_identity(selection, **identity_args) == ("当日の社名", "機械")
+    assert _estimate(selection)["company_financials"]["assessment"] == "supportive"
+    master["snapshot_date"] = "2026-10-21"  # Future even at actual generation clock.
+    assert saved_master_identity(selection, **identity_args) is None
+    assert _estimate(selection)["company_financials"]["assessment"] == "context_only"

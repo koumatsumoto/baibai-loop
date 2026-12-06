@@ -14,11 +14,8 @@ from typing import Annotated, Literal, Protocol, Self
 from compression import zstd
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
-    matches_alpaca_preclose_listing,
-    matches_alpaca_previous_listing,
-)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
     decode_current_listing_master,
 )
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
@@ -34,12 +31,9 @@ from baibai_engine.storage.objects.r2 import (
     RemoteObject,
 )
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
-from baibai_jobs.integration.us_sec_financial_read import (
-    incomplete_sec_replay_base,
-    would_downgrade_sec_replay,
-)
+from baibai_jobs.integration.us_sec_financial_read import incomplete_sec_replay_base
 from baibai_jobs.integration.us_split_wire import WIRE_LIMIT as SPLIT_WIRE_LIMIT
-from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire, split_previous_session
+from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire
 
 CURRENT_PREPARED_US_FINANCIAL_KEY = "l2/us/sec-financial/v1/current.bin"
 _FINANCIAL_WIRE_LIMIT = 12 * 1024 * 1024
@@ -64,24 +58,16 @@ class PreparedUSFinancialPin:
     @classmethod
     def from_split(cls, split: SplitWire, *, sha256: str, body: bytes) -> Self:
         listing = decode_current_listing_master(split.listing.encode()).get("US")
-        if listing is None:
-            raise ValueError("prepared SEC input needs the exact US split listing")
-        previous = split_previous_session(split)
-        matches = (
-            matches_alpaca_preclose_listing(
-                listing, session=split.session, close_at=split.raw_closed_at
-            )
-            if previous is None
-            else matches_alpaca_previous_listing(
-                listing,
-                session=split.session,
-                previous_session=previous,
-                close_at=split.raw_closed_at,
-            )
-        )
-        if not matches:
-            raise ValueError("prepared SEC input needs the exact US split listing")
-        target = USSecDailyTarget(listing, split.raw_closed_at, previous_session=previous)
+        if (
+            listing is None
+            or listing.source != ALPACA_ASSETS_SOURCE
+            or listing.received_at > split.cutoff
+            or split.raw_closed_at > split.cutoff
+        ):
+            raise ValueError("prepared SEC input requires the observed split source")
+        target = USSecDailyTarget(listing, split.raw_closed_at)
+        if target.price_session != split.session:
+            raise ValueError("prepared SEC input price session differs from its close")
         return cls(
             sha256,
             split.raw_sha256,
@@ -125,7 +111,6 @@ class PreparedUSFinancial(BaseModel):
             and self.raw_scope_sha256 == pin.raw_scope_sha256
             and sec.price_session == pin.target.price_session
             and sec.price_close_at == pin.target.price_close_at
-            and sec.listing_sha256 == pin.target.listing_sha256
             and self.split_cutoff == pin.split_cutoff
             and self.prepared_at <= cutoff
         )
@@ -248,13 +233,10 @@ def save_prepared_us_financial(
         return "cutoff"
     packet = pair.packet
     reference = packet.financial.reference
-    incomplete_base = incomplete_sec_replay_base(reference)
     previous = _current(store)
     if previous is not None:
         old = previous[0].packet
-        if would_downgrade_sec_replay(incomplete_base, old.financial.reference) or (
-            old.split_sha256 == packet.split_sha256 and reference == old.financial.reference
-        ):
+        if old.split_sha256 == packet.split_sha256 and reference == old.financial.reference:
             return "unchanged"
         new_sec, old_sec = packet.financial.sec, old.financial.sec
         new_order = (new_sec.price_session, packet.split_cutoff, new_sec.cutoff)
@@ -306,4 +288,4 @@ def save_prepared_us_financial(
         else:
             if not _matches_receipt(result, size=len(data), digest=digest):
                 raise LakePublishError("prepared US financial receipt differs from the candidate")
-    return "partial" if incomplete_base is not None else "updated"
+    return "partial" if incomplete_sec_replay_base(reference) is not None else "updated"

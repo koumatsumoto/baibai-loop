@@ -37,12 +37,12 @@ NY = ZoneInfo("America/New_York")
     [
         "complete",
         "previous_roster",
-        "new_previous_roster_identity_after_close",
+        "older_known_current_symbol_id_changed",
         "zero",
         "missing_prior",
         "missing_current",
         "unsupported",
-        "unbound",
+        "current_symbol_id_changed",
         "raw_zero",
         "raw_missing",
         "unrelated_raw_missing",
@@ -53,12 +53,10 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
     listings = prior[:]
     if case == "unsupported":
         listings[1] = _asset(2, "SPY", "OTC")
-    if case in {"unbound", "new_previous_roster_identity_after_close"}:
+    if case in {"current_symbol_id_changed", "older_known_current_symbol_id_changed"}:
         listings[1] = _asset(7, "SPY", "ARCA")
     previous_session = (
-        _DAYS[-2]
-        if case in {"previous_roster", "new_previous_roster_identity_after_close"}
-        else None
+        _DAYS[-2] if case in {"previous_roster", "older_known_current_symbol_id_changed"} else None
     )
     observed = (
         datetime.combine(previous_session, time(17), NY)
@@ -124,7 +122,6 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
             transport=transport,
             clock=lambda: _CUTOFF + timedelta(seconds=next(step)),
             wait=lambda _: None,
-            previous_session=previous_session,
         )
     assert source is not None
     wire = encode_source(source, raw=raw)
@@ -134,7 +131,7 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
     result = read_current_us_technical(store, cutoff=source.cutoff_at)
     assert result is not None
     assert result.sha256 == digest
-    assert result.technical.previous_roster_session == previous_session
+    assert result.technical.listing_session == current.slice.session
     assert not store.put_keys
     assert store.get_keys == [SPLIT_CURRENT_KEY]
     assert read_current_us_technical(store, cutoff=source.cutoff_at, previous_sha256=digest) is None
@@ -144,8 +141,7 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
     )
     tokyo_day = _CLOSE.astimezone(ZoneInfo("Asia/Tokyo")).date()
 
-    # The exact same four closes and their receipt qualify, including all RAW/identity
-    # negatives, whether newly admitted or already published in a prior US generation.
+    # Compare the four actual ETF closes independently of listing-observation dates.
     def retained(day=tokyo_day, cutoff=source.cutoff_at, pinned=digest):
         return read_retained_us_industry(store, as_of=day, cutoff=cutoff, admitted_sha256=pinned)
 
@@ -165,13 +161,19 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
             "SPY",
             "SOXX",
         }
-    if case == "new_previous_roster_identity_after_close":
-        # Friday's new SPY identity is price-eligible; its Wednesday close is not.
+    if case in {"older_known_current_symbol_id_changed", "current_symbol_id_changed"}:
+        # The current ticker routes the actual SIP records, not proof of an old identifier.
         assert any(
             row.target.instrument_id == f"us:alpaca:{UUID(int=7)}" and not row.missing_current
             for row in result.technical.rows
         )
-    if case not in {"complete", "previous_roster", "unrelated_raw_missing"}:
+    if case not in {
+        "complete",
+        "previous_roster",
+        "current_symbol_id_changed",
+        "older_known_current_symbol_id_changed",
+        "unrelated_raw_missing",
+    }:
         assert result.us_industry is None
         assert result.technical.models
         return

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -80,7 +81,7 @@ def _section(*, session=_FRI, received_at=_FRI_CLOSE):
     )
 
 
-def test_generation_requires_current_section_even_when_subjects_are_explicit(tmp_path, caplog):
+def test_explicit_subjects_keep_current_quotes_when_classification_is_unavailable(tmp_path, caplog):
     market = _market(tmp_path / "market.sqlite")
     financial = fixed_empty_financial_input(tmp_path / "financial", _FRI)
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "mirror") as seal:
@@ -95,19 +96,22 @@ def test_generation_requires_current_section_even_when_subjects_are_explicit(tmp
             ttm_rules=DEFAULT_TTM_RULES,
             tickers=("1234",),
         )
-        with pytest.raises(TypeError, match="current_master"):
-            read_and_generate_models(**arguments)
         older = _FRI - timedelta(days=1)
         late = _FRI_CLOSE + timedelta(microseconds=1)
         for invalid in (
-            _section(session=_FRI + timedelta(days=1)),
-            _section(received_at=late),
-            _section(session=older, received_at=late),
+            None,
+            PinnedGenerationMaster(_section(session=_FRI + timedelta(days=1)), "fixture:future"),
+            PinnedGenerationMaster(_section(received_at=late), "fixture:late"),
+            PinnedGenerationMaster(_section(session=older, received_at=late), "fixture:late-old"),
         ):
-            with pytest.raises(ValueError, match="does not match the generation seal and session"):
-                read_and_generate_models(
-                    **arguments, current_master=PinnedGenerationMaster(invalid, "market/current#JP")
-                )
+            result = materialize_generation(
+                read_and_generate_models(**arguments, current_master=invalid)
+            )
+            assert "master" not in result.inputs
+            evidence = result.result("market_context", "1234").payload
+            assert evidence["master"] is None
+            assert evidence["price"]["resolved_date"] == _FRI.isoformat()
+            assert evidence["price"]["close"] == 150.0
         for section in (
             _section(),
             _section(session=older, received_at=_FRI_CLOSE - timedelta(days=1)),
@@ -128,7 +132,9 @@ def test_generation_requires_current_section_even_when_subjects_are_explicit(tmp
 
 
 @pytest.mark.parametrize("lagging", [False, True])
-def test_raw_and_prepared_market_context_only_classify_exact_observed_price_day(tmp_path, lagging):
+def test_raw_and_prepared_market_context_use_current_list_with_observed_price_day(
+    tmp_path, lagging
+):
     market = _market(tmp_path / "market.sqlite", lagging=lagging)
     arguments = dict(
         sqlite_path=market,
@@ -144,10 +150,8 @@ def test_raw_and_prepared_market_context_only_classify_exact_observed_price_day(
 
     now = _FRI_CLOSE + timedelta(days=2)
 
-    def classification(connection, day):
-        return read_current_jp_master(
-            _section(), calendar=connection, as_of=day, evaluation_time=now
-        )
+    def classification(_connection, day):
+        return read_current_jp_master(_section(), as_of=day, evaluation_time=now)
 
     with closing(open_connection(market)) as db:
         current = classification(db, _SUN)
@@ -164,11 +168,32 @@ def test_raw_and_prepared_market_context_only_classify_exact_observed_price_day(
     assert raw["master_snapshot_date"] == str(_FRI)
     assert raw["points"][0]["breadth_sample_size"] == 0
     assert raw["points"][-1]["benchmark_return_20d"] == 0.5
-    if lagging:
-        assert raw["points"][-1]["breadth_pct_above_ma20"] is None
-        assert raw["sectors"] == []
-    else:
-        assert raw["points"][-1]["breadth_pct_above_ma20"] == 1.0
-        (sector,) = raw["sectors"]
-        assert sector["observation_date"] == str(_FRI)
-        assert sector["pct_above_ma20"] == 1.0
+    assert raw["points"][-1]["breadth_pct_above_ma20"] == 1.0
+    (sector,) = raw["sectors"]
+    assert sector["observation_date"] == str(_FRI - timedelta(days=lagging))
+    assert sector["pct_above_ma20"] == 1.0
+
+
+def test_model_uses_listing_received_after_market_seal_but_before_evaluation(tmp_path):
+    market = _market(tmp_path / "market.sqlite")
+    financial = fixed_empty_financial_input(tmp_path / "financial", _FRI)
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "mirror") as seal:
+        pinned = PinnedGenerationMaster(_section(), "market/current#JP")
+        stream = read_and_generate_models(
+            as_of=_FRI,
+            evaluation_time=_FRI_CLOSE,
+            market_snapshot=replace(seal, sealed_at=_FRI_CLOSE - timedelta(minutes=5)),
+            generation_id="current-listing-after-prices",
+            market_release=InputRelease(release_id="same", manifest_sha256="a" * 64),
+            economic_input=None,
+            financial_input=financial,
+            ttm_rules=DEFAULT_TTM_RULES,
+            current_master=pinned,
+            tickers=("1234",),
+        )
+        saved = materialize_generation(stream)
+    result = saved.result("market_context", "1234").payload
+    assert saved.inputs["master"] == pinned.input_identity()
+    assert result["master"]["name"] == "合成企業"
+    assert result["price"]["resolved_date"] == str(_FRI)
+    assert result["price"]["close"] == 150.0

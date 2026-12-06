@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
@@ -9,7 +10,11 @@ from uuid import UUID
 
 import pytest
 from tests.helpers.edinet_native import empty_edinet_input
-from tests.helpers.financial_native import fixed_empty_financial_input, seed_empty_financial
+from tests.helpers.financial_native import (
+    fixed_empty_financial_input,
+    seed_empty_financial,
+    seed_financial,
+)
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.model_generation import materialize_generation
@@ -50,6 +55,7 @@ from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.cli import main as jobs_cli
+from baibai_jobs.integration.financial_native import model_input
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_technical_input import (
@@ -198,37 +204,72 @@ def test_l2_publishes_latest_available_classification_with_the_real_master_date(
     assert context["master"]["name"] == "合成機械A"
     points = saved.result("market_context", "market").payload["market"]["points"]
     assert points[-1]["observation_date"] == _DAY.isoformat()
-    assert points[-1]["breadth_sample_size"] == 0
+    assert points[-1]["breadth_sample_size"] == 2
     assert [record.message for record in caplog.records if record.levelname == "WARNING"] == [
-        f"WARNING: older JP listing master used: master_session={_PRIOR} target_session={_DAY}"
+        f"WARNING: older JP listing master used: master_session={_PRIOR} reference_date={_DAY}"
     ]
 
 
-@pytest.mark.parametrize("case", ["missing", "future_session", "late_receipt", "descriptor_only"])
-def test_new_l2_pin_fails_without_falling_back(tmp_path, run_inputs, case):
-    path = tmp_path / "current.json"
-
-    if case == "missing":
-        with pytest.raises(FileNotFoundError):
-            job.pin_current_jp_generation_master(path)
-        return
-    if case == "future_session":
-        _populate_listing(path, day=_DAY + timedelta(days=1))
-    elif case == "late_receipt":
-        # Receipt is visible to the nominal clock but not to the sealed input.
-        seal = run_inputs["market_snapshot"]
-        late = seal.sealed_at + timedelta(seconds=1)
-        run_inputs["evaluation_time"] = late
-        _populate_listing(path, received_at=late)
-    else:
-        _populate_listing(path)
-        identity = job.pin_current_jp_generation_master(path).input_identity()
-        with pytest.raises(TypeError, match="master_identity"):
-            generation.read_and_generate_models(**run_inputs, master_identity=identity)
-        return
-    pinned = job.pin_current_jp_generation_master(path)
-    with pytest.raises(ValueError, match="does not match the generation seal and session"):
-        generation.read_and_generate_models(**run_inputs, current_master=pinned, tickers=("1001",))
+@pytest.mark.parametrize("case", ["missing", "invalid_labels", "future_session", "late_receipt"])
+def test_fixed_price_and_corporate_receipts_supply_only_supported_subjects(
+    tmp_path, run_inputs, case
+):
+    store = CheckedMemoryR2Store()
+    documents = seed_financial(
+        store,
+        tmp_path / "company-evidence",
+        by_day={
+            _DAY: [
+                {
+                    "Code": ticker + "0",
+                    "DiscDate": _DAY.isoformat(),
+                    "DiscNo": str(index),
+                    "DocType": kind,
+                    "Sales": 100,
+                }
+                for index, (ticker, kind) in enumerate(
+                    (
+                        ("1001", "FYFinancialStatements_Consolidated_JP"),
+                        ("1002", "2QFinancialStatements_NonConsolidated_Foreign"),
+                        ("1321", "DividendForecastRevision"),
+                        ("5555", "FYFinancialStatements_Consolidated_REIT"),
+                        ("7777", "FYFinancialStatements_Consolidated_IFRS"),
+                    ),
+                    1,
+                )
+            ],
+        },
+        received_at=_RECEIVED,
+    )
+    run_inputs["financial_input"] = model_input(
+        store, documents.fixed(), as_of=_DAY, evaluated_at=run_inputs["evaluation_time"]
+    )
+    pinned = None
+    if case != "missing":
+        path = tmp_path / "current.json"
+        args = {}
+        if case == "future_session":
+            args["day"] = _DAY + timedelta(days=1)
+        if case == "late_receipt":
+            late = run_inputs["evaluation_time"] + timedelta(seconds=1)
+            args["received_at"] = late
+        _populate_listing(path, **args)
+        pinned = job.pin_current_jp_generation_master(path)
+        if case == "invalid_labels":
+            section = pinned.section
+            row = replace(section.slice.rows[0], japan=None)
+            pinned = generation.PinnedGenerationMaster(
+                replace(section, slice=replace(section.slice, rows=(row,))), "fixture:bad-labels"
+            )
+    stream = generation.read_and_generate_models(**run_inputs, current_master=pinned)
+    assert stream.subjects == ("1001",)
+    saved = materialize_generation(stream)
+    assert "master" not in saved.inputs
+    assert saved.result("market_context", "1001").payload["master"] is None
+    price = saved.result("market_context", "1001").payload["price"]
+    assert price["close"] == 118.0
+    assert price["resolved_date"] == _DAY.isoformat()
+    assert saved.result("market_context", "market").payload["market"]["sectors"] == []
 
 
 def test_bare_snapshot_has_prices_without_classification(run_inputs):
@@ -243,7 +284,7 @@ def test_bare_snapshot_has_prices_without_classification(run_inputs):
 
 @pytest.mark.parametrize("has_benchmark", [True, False])
 @pytest.mark.parametrize("price_lag", [0, 1])
-def test_current_sector_breadth_requires_same_price_day_even_on_weekend(
+def test_current_sector_breadth_uses_actual_price_day_even_on_weekend(
     tmp_path, has_benchmark, price_lag
 ):
     sunday = _DAY + timedelta(days=2)
@@ -281,14 +322,11 @@ def test_current_sector_breadth_requires_same_price_day_even_on_weekend(
     )
     point = result["points"][-1]
     assert (point["breadth_pct_above_ma20"], point["breadth_sample_size"]) == (
-        (1.0, 2) if has_benchmark and not price_lag else (None, 0)
+        (1.0, 2) if has_benchmark else (None, 0)
     )
-    if price_lag:
-        assert result["sectors"] == []
-    else:
-        (sector,) = result["sectors"]
-        assert sector["observation_date"] == _DAY.isoformat()
-        assert (sector["pct_above_ma20"], sector["sample_sizes"]["pct_above_ma20"]) == (1.0, 2)
+    (sector,) = result["sectors"]
+    assert sector["observation_date"] == endpoint.isoformat()
+    assert (sector["pct_above_ma20"], sector["sample_sizes"]["pct_above_ma20"]) == (1.0, 2)
 
 
 def _run_cli(root, name, *, listing=None):
@@ -579,20 +617,27 @@ def test_jp_generation_omits_us_context_outside_its_own_clocks(tmp_path, run_inp
     assert "us_industry" not in saved.result("market_context", "market").payload
 
 
-@pytest.mark.parametrize("case", ["missing_file", "malformed_file", "future_receipt"])
-def test_jobs_cli_bad_artifact_never_publishes(tmp_path, monkeypatch, cli_case, case):
+@pytest.mark.parametrize("case", ["omitted", "missing_file", "malformed_file", "future_receipt"])
+def test_first_run_without_issuer_evidence_still_publishes_market_context(tmp_path, cli_case, case):
+    listing = None if case == "omitted" else cli_case.listing
     if case == "malformed_file":
-        cli_case.listing.write_bytes(b'{"JP":{"bad":"shape"}}')
+        listing.write_bytes(b'{"JP":{"bad":"shape"}}')
     elif case == "future_receipt":
-        # Visible by the nominal model clock but not by the frozen calendar/price seal.
-        _populate_listing(
-            cli_case.listing, received_at=cli_case.seal.sealed_at + timedelta(seconds=1)
-        )
-    if case in ("missing_file", "malformed_file"):
-        monkeypatch.setattr(job, "Boto3R2Store", lambda **kwargs: pytest.fail("bad file opened R2"))
+        _populate_listing(listing, received_at=cli_case.seal.sealed_at + timedelta(minutes=2))
 
-    result, notice = _run_cli(tmp_path, "failed", listing=cli_case.listing)
-    assert result == 1
-    assert notice["models_ready"] is False
-    assert cli_case.calls == (["prepare"] if case == "future_receipt" else [])
-    assert not (tmp_path / "failed.sqlite").exists()
+    result, notice = _run_cli(tmp_path, "market-only", listing=listing)
+    assert result == 0
+    assert notice["models_ready"] is True
+    assert notice["company_count"] == 0
+    assert notice["screening_summary"]["universe_basis"] == "market_context_only"
+    assert cli_case.calls == ["prepare", "stage", "publish"]
+    runs = tmp_path / "market-only.sqlite"
+    published = read_publication(path=runs)
+    assert published.selection.universe_tickers == ()
+    assert published.selection.result.summary["universe_basis"] == "market_context_only"
+    saved = read_generation(notice["generation_id"], path=runs)
+    assert "master" not in saved.inputs
+    assert (
+        saved.result("market_context", "market").payload["market"]["points"][-1]["observation_date"]
+        == _DAY.isoformat()
+    )

@@ -104,5 +104,6 @@ def test_a_short_cold_capture_window_seals_partial_identity_and_keeps_progress_n
     assert 1 < len(prior_refs) < len(reused_refs) < count
     assert {cik: reused_refs[cik] for cik in prior_refs} == prior_refs
     assert second[2] + len(prior_refs) < count
-    assert second[1].checkpoint.previous_identity == first[1].checkpoint.identity
+    assert second[1].checkpoint.identity.listing_session == monday.slice.session
+    assert second[1].checkpoint.identity != first[1].checkpoint.identity
     assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == 2

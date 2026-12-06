@@ -1,10 +1,9 @@
-"""Master generation rebuilds sparse history from native L1, never previous L2."""
+"""Current fixed master inputs use native L1; stale projections are never authority."""
 
 import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
-import pyarrow.parquet as pq
 import pytest
 from tests.helpers.lake_release import market_store
 from tests.helpers.master import insert_master_rows
@@ -29,8 +28,6 @@ from baibai_jobs.integration.master_native import (
     fixed_input,
     materialize_saved_input,
     model_input,
-    rebuild,
-    rebuild_saved_input,
 )
 
 DAY = date(2026, 10, 1)
@@ -90,7 +87,7 @@ def stored_rows(market):
         return connection.execute("SELECT * FROM jquants_master_snapshots ORDER BY 1,2").fetchall()
 
 
-def test_sparse_history_all_products_and_unknown_fields_survive_cold_rebuild(tmp_path):
+def test_active_projection_preserves_all_native_products_and_unknown_fields(tmp_path):
     store, owner, market = setup_native(tmp_path, [attempt("first"), attempt("next", day=NEXT)])
     store.get_keys.clear()
     fixed = owner.fixed()
@@ -114,27 +111,8 @@ def test_sparse_history_all_products_and_unknown_fields_survive_cold_rebuild(tmp
     assert saved.descriptor["summary"]["snapshot_days"] == 2
     assert saved.descriptor["summary"]["snapshot_status"] == "prior_snapshot"
     assert "scopes" not in saved.descriptor
-    original = stored_rows(market)
-    del store.values[HEAD_KEY]
-    market.unlink()
-    store.get_keys.clear()
-    result = rebuild_saved_input(store, saved, start=DAY, end=NEXT, output=tmp_path / "cold")
-    assert HEAD_KEY not in store.get_keys
-    assert result["snapshot_days"] == 2
-    assert result["unavailable_days"] == 0
-    assert result["rows"] == 5006
-    cold = pq.read_table(tmp_path / "cold/master_snapshots.parquet").to_pylist()
-    assert [tuple(row.values()) for row in cold] == original
-    secondary = next(
-        json.loads(row["record_json"]) for row in cold if row["security_code"] == "13011"
-    )
+    secondary = next(json.loads(body) for _, code, body in stored_rows(market) if code == "13011")
     assert secondary["UnknownNative"] == {"x": None}
-    assert len(pq.read_table(tmp_path / "cold/master_receipt_status.parquet")) == 2
-    assert not (tmp_path / "cold/head.json").exists()
-    with pytest.raises(ValueError, match="outside"):
-        rebuild_saved_input(
-            store, saved, start=DAY - timedelta(days=1), end=NEXT, output=tmp_path / "outside"
-        )
 
 
 def test_corrections_withdraw_codes_and_change_classification_without_old_l2(tmp_path):
@@ -317,9 +295,6 @@ def test_newer_failed_or_held_keeps_native_adopted_with_explicit_partial(tmp_pat
     assert read_master_snapshot(market, as_of=DAY).as_of == DAY
     assert saved.descriptor["summary"]["coverage_status"] == "partial"
     assert saved.descriptor["summary"]["held_days" if held else "failed_days"] == 1
-    result = rebuild_saved_input(store, saved, start=DAY, end=DAY, output=tmp_path / "cold")
-    assert result["rows"] == 2503
-    assert result["partial_days"] == 1
 
 
 def test_future_confirmation_rejected_before_any_projection_change(tmp_path):
@@ -342,19 +317,6 @@ def test_preflight_materializes_only_explicit_exact_date_without_head(tmp_path):
     assert any(code == "99990" for _, code, _ in stored_rows(market))
     with pytest.raises(ValueError, match="outside"):
         materialize_saved_input(store, saved, market=market, days=(DAY,))
-
-
-def test_cold_sparse_gap_has_no_manufactured_daily_status(tmp_path):
-    store, owner, _market = setup_native(tmp_path, [attempt("first"), attempt("next", day=NEXT)])
-    result = rebuild(
-        store,
-        owner.fixed(),
-        start=DAY + timedelta(days=1),
-        end=NEXT - timedelta(days=1),
-        output=tmp_path / "gap",
-    )
-    assert result["snapshot_days"] == result["rows"] == result["unavailable_days"] == 0
-    assert len(pq.read_table(tmp_path / "gap/master_receipt_status.parquet")) == 0
 
 
 def test_unavailable_requested_snapshot_does_not_reuse_old_projection(tmp_path):
@@ -382,9 +344,11 @@ def test_saved_metadata_missing_fails_without_latest_fallback(tmp_path):
     )
     del store.values[root]
     store.get_keys.clear()
+    before = market.read_bytes()
     with pytest.raises(LakePublishError, match="unavailable"):
-        rebuild_saved_input(store, saved, start=DAY, end=DAY, output=tmp_path / "missing")
+        materialize_saved_input(store, saved, market=market, days=(DAY,))
     assert HEAD_KEY not in store.get_keys
+    assert market.read_bytes() == before
 
 
 def test_future_business_snapshot_is_retained_but_never_generation_asof(tmp_path):
@@ -448,20 +412,12 @@ def test_historical_invalid_is_unavailable_boundary_but_newer_valid_recovers(
     with pytest.raises(JQuantsProviderError):
         model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT, market=market)
     assert stored_rows(market) == old
-    del store.values[HEAD_KEY]
-    market.unlink()
-    store.get_keys.clear()
-    cold = rebuild_saved_input(store, saved, start=prior, end=NEXT, output=tmp_path / "cold")
-    assert cold["invalid_days"] == 1
-    assert cold["coverage_status"] == "partial"
-    statuses = pq.read_table(tmp_path / "cold/master_receipt_status.parquet").to_pylist()
-    invalid_status = next(row for row in statuses if row["day"] == DAY.isoformat())
-    assert invalid_status["status"] == "unavailable"
-    assert invalid_status["error"].startswith("invalid master snapshot: ")
-    assert invalid_status["row_count"] == 0
-    assert HEAD_KEY not in store.get_keys
-    # A historical slice reproduces its known invalid state, not a fabricated prior universe.
-    subset = rebuild_saved_input(store, saved, start=DAY, end=DAY, output=tmp_path / "subset")
-    assert subset["rows"] == 0
-    assert subset["invalid_days"] == 1
-    assert subset["coverage_status"] == "partial"
+    with sqlite3.connect(market) as connection:
+        status, error, count = connection.execute(
+            "SELECT status,error,record_count FROM source_coverage "
+            "WHERE source='jquants_master_snapshots' AND coverage_start=?",
+            (DAY.isoformat(),),
+        ).fetchone()
+    assert status == "unavailable"
+    assert error.startswith("invalid master snapshot: ")
+    assert count == 0

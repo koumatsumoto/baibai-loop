@@ -8,14 +8,14 @@ from tests.helpers import proposal as helper
 from tests.helpers.db_seed import seed_historical_operation
 from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.proposal import PROPOSAL_ID
-from tests.helpers.research_selection import historical_operation, selection
+from tests.helpers.research_selection import historical_operation
 
 from baibai_engine.investment_judgment.trade_proposal.inputs import build_proposal_context
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import parse_selection, selection_sha256
+from baibai_engine.investment_judgment.workflow.selection import selection_sha256
 
 START = helper.PREPARED - timedelta(minutes=3)
 REQUEST = (
@@ -124,20 +124,10 @@ def test_normal_operation_keeps_original_questions_after_source_is_unavailable(
     assert app.read_bytes() == before
 
 
-@pytest.mark.parametrize("version", [2, 3, 4, 5])
-def test_retained_selection_versions_keep_original_text_and_cutoff(tmp_path, version):
+def test_retained_current_selection_keeps_original_text_and_cutoff(tmp_path):
     app = tmp_path / "app.sqlite"
     helper.seed_context_ledger(app, START)
-    if version == 2:
-        selected = selection(now=START, tickers=("1234",))
-    else:
-        selected = _selected(tmp_path)
-        if version != 5:
-            from tests.helpers.generated_selection import legacy_selection_payload
-
-            selected = parse_selection(
-                legacy_selection_payload(selected, tmp_path / "runs.sqlite", version=version)
-            )
+    selected = _selected(tmp_path)
     operation = historical_operation(selected)
     seed_historical_operation(app, operation)
     operations = OperationService(app)

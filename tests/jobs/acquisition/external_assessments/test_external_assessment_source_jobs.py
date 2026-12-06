@@ -74,10 +74,6 @@ def test_manual_scheduled_resume_requires_existing_exact_plan(monkeypatch, tmp_p
                 "kabumap",
                 "--run-id",
                 "external-assessment-daily-kabumap-2026-10-22",
-                "--master-asof",
-                "2026-10-22",
-                "--directory",
-                str(tmp_path),
             ]
         )
         == 1
@@ -178,7 +174,7 @@ def test_completed_failed_attempts_are_not_success_but_keep_handoff(
     store = FakeObjectStore()
     p = replace(
         plan(sources=("kabumap",), tickers=("6758", "7203")),
-        run_id="external-assessment-daily-kabumap-2026-10-11",
+        run_id="kabumap-fixture-acquisition-failure",
     )
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **kwargs: store)
     monkeypatch.setattr(daily, "initialize", lambda *args, **kwargs: p)
@@ -188,10 +184,6 @@ def test_completed_failed_attempts_are_not_success_but_keep_handoff(
         "kabumap",
         "--run-id",
         p.run_id,
-        "--master-asof",
-        "2026-10-11",
-        "--directory",
-        str(tmp_path),
     ]
     for requests_made in (2, 0):
         assert sources.main(args) == 1
@@ -232,10 +224,6 @@ def test_source_cli_keeps_failed_acquisition_visible(monkeypatch, tmp_path, stat
                 "monex",
                 "--run-id",
                 "monex-test",
-                "--master-asof",
-                "2026-11-02",
-                "--directory",
-                str(tmp_path),
             ]
         )
         == exit_code
@@ -290,10 +278,6 @@ def test_sealed_source_inspection_and_acquire_read_no_stage_http_lease_or_db(
                 "monex",
                 "--run-id",
                 p.run_id,
-                "--master-asof",
-                "2026-10-09",
-                "--directory",
-                str(tmp_path / "unused-cache"),
             ]
         )
         == 0
@@ -367,7 +351,8 @@ def test_workflow_stages_each_source_without_waiting_for_its_siblings():
     assert "acquisition.external_assessments.sources ready" in ready["run"]
     assert '--selection-json "$SOURCE_RUNS"' in ready["run"]
     assert "needs.acquire.outputs.run_id || inputs.run_id" in ready["env"]["SOURCE_RUNS"]
-    assert '--master-asof "$MASTER_ASOF"' in ready["run"]
+    assert "--master-asof" not in str(child)
+    assert "master_asof" not in str(parent)
     assert "--confirmed-partial" in ready["run"]
     for forbidden in (
         "cloud-publish",

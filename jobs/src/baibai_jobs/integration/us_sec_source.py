@@ -42,11 +42,11 @@ from baibai_engine.data_collection.providers.sec_edgar import (
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_ORIGINAL_OBJECT_PREFIX,
     SavedSecIntakeCurrent,
+    SecCurrentIdentity,
     SecFilingReceipts,
     SecIntakeCurrent,
     SecIssuerReceipts,
     SecOriginalStore,
-    SecPrecloseIdentity,
     SecRawReceipt,
     read_sec_intake_current,
     read_sec_original,
@@ -386,16 +386,10 @@ def read_retained_sec_filing(
         raise ValueError("SEC Submissions not available at cutoff")
     submissions = issuer.submissions
     if submissions is None or submissions.received_at > cutoff:
-        # A later daily refresh does not invalidate originals already known at the
-        # Research cutoff. Never override a contradictory in-cutoff issuer receipt.
-        eligible = (
-            ref
-            for proof in saved.checkpoint.identity_receipts()
-            if (ref := proof.submissions.get(query.issuer_cik)) is not None
-            and ref.received_at <= cutoff
-        )
-        submissions = max(eligible, key=lambda ref: ref.received_at, default=None)
-    if submissions is None:
+        # Only the current general-source receipt is eligible as an alternate.
+        identity = saved.checkpoint.identity
+        submissions = identity.submissions.get(query.issuer_cik) if identity is not None else None
+    if submissions is None or submissions.received_at > cutoff:
         raise ValueError("SEC Submissions not available at cutoff")
     sub = read_saved_sec_json(store, submissions, SecEdgarQuery("submissions", query.issuer_cik))
     filing = read_sec_periodic_submission_metadata(sub, accession, cutoff=cutoff)
@@ -603,11 +597,17 @@ class USSecDailySource:
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
         session = target.listing.slice.session
         digest = target.listing_sha256
-        prior = checkpoint.observed_identity(
-            listing_session=session, listing_sha256=digest, as_of=self._clock()
-        )
-        if checkpoint.identity is not None and checkpoint.identity.listing_session > session:
+        latest = checkpoint.identity
+        if latest is not None and latest.listing_session > session:
             return "unavailable"
+        started = self._clock()
+        prior = (
+            latest
+            if latest is not None
+            and (latest.listing_session, latest.listing_sha256) == (session, digest)
+            and all(ref.received_at <= started for ref in latest.refs())
+            else None
+        )
         transport = _WindowTransport(
             self._transport,
             deadline=deadline,
@@ -638,20 +638,14 @@ class USSecDailySource:
         if not scope:
             return "unavailable"
         ref = prior.directory if prior is not None else _save_sec_directory(store, directory)
-        # A new master never inherits the old directory. Unchanged issuer originals
-        # may be reused only if they are newer than the exact listing UUID.
+        # Reuse an actual current SEC submission by its exact CIK.  An Alpaca
+        # roster refresh does not re-date that SEC original.
         saved = dict(prior.submissions) if prior is not None else {}
-        cache = {
-            cik: receipt
-            for proof in (checkpoint.previous_identity, checkpoint.identity)
-            if proof is not None
-            for cik, receipt in proof.submissions.items()
-        }
-        for cik, seen_at in sorted(scope.items()):
-            sources = [r for r in (saved.get(cik), cache.get(cik)) if r is not None]
-            eligible = [r for r in sources if seen_at <= r.received_at <= self._clock()]
-            if eligible:
-                saved[cik] = max(eligible, key=lambda r: r.received_at)
+        known = latest.submissions if latest is not None else {}
+        for cik in sorted(scope):
+            retained_receipt = known.get(cik)
+            if retained_receipt is not None and retained_receipt.received_at <= self._clock():
+                saved[cik] = retained_receipt
                 continue
             try:
                 receipt = capture_sec_edgar(
@@ -666,10 +660,10 @@ class USSecDailySource:
             if (
                 isinstance(receipt, SecEdgarReceipt)
                 and receipt.state == "received"
-                and (seen_at <= receipt.received_at < deadline)
+                and receipt.received_at < deadline
             ):
                 saved[cik] = _save_sec_json(store, receipt)
-        proof = SecPrecloseIdentity(
+        proof = SecCurrentIdentity(
             listing_session=session,
             listing_sha256=digest,
             directory=ref,
@@ -1089,7 +1083,7 @@ class USSecDailySource:
     def _bootstrap_periodics(
         self,
         store: SecOriginalStore,
-        proof: SecPrecloseIdentity,
+        proof: SecCurrentIdentity,
         issuers: dict[str, SecIssuerReceipts],
         *,
         eligible_ciks: Set[str],
@@ -1141,18 +1135,13 @@ class USSecDailySource:
         # already saved. The store and final CAS still use the original deadline.
         acquisition_end = deadline - _FILING_CHECKPOINT_RESERVE
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
-        proof = checkpoint.preclose_identity(
-            listing_session=target.listing.slice.session,
-            listing_sha256=target.listing_sha256,
-            price_close_at=target.price_close_at,
-            previous_session=target.previous_session,
-        )
+        proof = target.current_identity(checkpoint, cutoff=started)
         scope = None
         if proof is not None:
             original = read_saved_sec_directory(store, proof.directory)
             rows = read_sec_ticker_exchange(original, cutoff=started)
             if not isinstance(rows, str):
-                scope = sec_submissions_request_scope(target.listing, rows).keys()
+                scope = sec_submissions_request_scope(target.listing, rows).keys() or None
         completed = frozenset(
             (cik, accession)
             for cik, issuer in checkpoint.issuers.items()

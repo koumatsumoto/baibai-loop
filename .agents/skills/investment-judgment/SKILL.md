@@ -13,7 +13,7 @@ description: 人間の依頼に合わせて調査対象を選び、普通株一�
 
 ## 開始と固定対象
 
-既存Operationは旧形式も[IDで再開](#完了と再開)する。新しい依頼は、新規発見・銘柄指定・保有点検の範囲を決めて始める。旧draft/runを新Selectionにせず、人間による事前の銘柄選定や全社の査定を前提にしない。
+進行中のOperationは[現在の保存記録をIDで開く](#完了と再開)。過去の判断・旧形式は復元しない。新しい依頼は、新規発見・銘柄指定・保有点検の範囲を決め、現在確認できる入力から始める。
 
 ```bash
 uv run baibai-engine investment-judgment selection-context \
@@ -29,9 +29,9 @@ uv run baibai-engine investment-judgment selection-context \
 
 銘柄指定は `--scope specified_stocks --ticker <TICKER>`、保有点検は `--scope review_positions`。指定銘柄は探索の問いに該当する必要はない。比較したい会社は同じ公表物を指定して `--compare-ticker <TICKER>` で読む。照会だけでは調査対象は増えない。新規と保有を混ぜず、依頼の範囲内で深掘りする会社と、比較にだけ使う会社を区別する。
 
-保有を定期点検するときは、同じ選定画面の `holding_review_history` から、前の正式項目の理由・観測条件と、その後に書いた振り返りを読む。これは最新版台帳を事実日まで再生した対象で、現在口座の確認ではない。全売却後の買い直し、元の保有期間を照合できない場合は、旧条件を今回の保有へ引き継がない。根拠を詳しく読むには元項目の `origin.proposal_id` と同じ締切を下記の `judgment-retrospective coverage` へ渡す。受領したことや後日メモがないことを条件達成・未達にしない。
+定期の保有点検では、現在の台帳、確認できる価格、最新の開示、株式の権利と代替案を使う。台帳未確認は保有ゼロではない。全売却後の買い直しに以前の取得条件を引き継がない。前の提案は、継続点検の明示依頼がある場合や現在も有効な条件を確認する場合に限り、Appの保存済み記録を読む。
 
-前回の条件（配当の原資・普通株主に残る権利、採算、価格と代替など）から、今回確認する原典と問いを選び、採用対象の `research_question` に残す。元条件の誤りを訂正することと、企業が実際に変わったことを分ける。新しい根拠があれば、その時点の評価・独立Review・正式提案へ戻る。材料が増えていなければ同じ案の自動再発行や、原価からの損益だけでの変更はしない。
+今回の採否を変える原典と問いを選び、対象別に `research_question` に残す。例えば配当の原資や普通株主に残る権利を確認する。事実や仮定が変わったら現在の根拠で独立Reviewへ進み、材料が増えないなら古い案を再発行したり、原価からの損益だけで判断を改めたりしない。
 
 入力不足なら `--discovery-question input_gap`、発行時の索引で経済仮説が立っていない会社なら `outside_display` を選び、同じ個社比較へ進む。[二つの問いの条件](../../../docs/reference/screening-runtime.md#入力不足と品質)を参照する。仮説の反証、同業・地合いの影響、待機や別の資金用途によって判断が変わる比較を選び、[評価](../../../docs/reference/stock-assessment.md#uncertainty-and-decision)と[提案](../../../docs/reference/trade-proposal.md#wait-paths)へ渡す。入力未確定・執行不可と、価値は推定できても価格・損失・代替に見合わないことは別。
 
@@ -48,7 +48,7 @@ uv run baibai-engine technical-analysis saved \
 
 `--all-stocks`は当世代のstock plan、個社は繰返しの`--ticker`を使う。`--section MODEL.SECTION`で問いに必要な観測を選ぶ。上の例は指数・同業との比較。自社の移動平均・モメンタムなら `technical_analysis.moving_averages`・`technical_analysis.price_momentum`、変動・流動性やタイミングなら `market_context.price`、BB・RSI・価格経路など、[期間・価格基準と限界](../../../docs/reference/model-observations.md#technical-analysis)の合う欄を読む。
 
-`relative`の実在bar窓と`price_path_relative`の同一端点比較（R20は共通calendar）は区別し、旧世代で窓が未記録なら不明のまま扱う。
+`relative`の実在bar窓と`price_path_relative`の同一端点比較（R20は共通calendar）は区別し、必要な観測がなければ不明とする。旧世代は復元せず、必要な価格原本だけを確認する。
 
 各行のGeneration・subject・モデルrevisionで元結果へ戻れる。`price_context`の株価日/鮮度と、選んだセクション内の期間・欠測を合わせて読む。`missing_models`は当世代planと照合し、`not_recorded_sections`をnullや0に置換しない。失敗したcommandの途中出力を完全な全社結果として使わない。
 
@@ -88,15 +88,7 @@ uv run baibai-engine investment-judgment shared-context \
 
 新規調査は[発表元の見出しから原典を絞る](../../../docs/reference/stock-assessment.md#recent-news-research)。記事Lakeや原本一式の取得は不要。[既存Research](#途中成果の保存と再訪)の `sources[].ref` に原典URL、`retrieved_at` に実際に読んだ時刻（時差付き）を入れる。公表日で実読時刻を埋めない。`used_for` は読んだ箇所・公表時点・用途を記す説明欄で、CLIが原典を照合するわけではない。採った観測を `facts[].source_ids` で結び、対象期・母集団を残す。見出ししか読めない、締切以前の本文か不明などの不足は、`investigated_scope` と `unresolved_questions` に記し、事実に入れない。
 
-既存の調査・判断に記録された **保存原典の参照** を確かめる場合だけ、保持済みの指定版からその参照を読む。発行元の現行ページや別資料で当時の原本を補わない。
-
-```bash
-uv run baibai-engine articles exact-evidence \
-  --release <RETAINED_LOOKUP_RELEASE> --manifest-sha256 <LOOKUP_MANIFEST_SHA256> \
-  --reference-file <EXACT_DESCRIPTOR_JSON> --cache <PRIVATE_CACHE> --output-dir <NEW_PRIVATE_DIR>
-```
-
-指定参照を読み戻せない場合は「当時の原本は未確認」と残し、発行済みの判断・参照は書き換えない。全文・添付一式を新規に蓄積せず、公開ログにも転載しない。
+今の判断に必要な保存原典があればその受領を読む。なければ発表元を確認する。現在のページを過去の発行時点と同じ本文とはみなさず、旧公表物の復元や全文・添付の一括取得はしない。私有原本・未公開の調査記録は公開ログに出さない。
 
 ## Company Research・Stock Assessment・Independent Review
 
@@ -146,12 +138,12 @@ uv run baibai-engine operation --db <APP_DB> --format json record-unfinished \
 
 この状態では対象を保留として新規発行しない。他の対象の調査は続け、必要な根拠を再取得するか独立に確認した別の根拠で判断できたら、別査読済みの評価を同じOperationに `record-assessment` して再開する。今の作業を続けられない場合は、既存の `operation complete` に `--acquisition-unresolved` を付け、`--result` と `--next` に未回復の理由と再着手の条件を残す。この終了に使えるのは正式提案をまだ発行していないOperationだけ。作業だけを終え、次の明示案件を開始できる。発行済みのものは通常どおりIDを指定して完了し、過去の発行物は変更しない。
 
-通常の提案はcontextから作る。context / check / publish / preview には同じApp・Marketの作業コピーと、受け取った現行銘柄マスターを明示する。対象立会・受領時刻が合わない、または現行ファイルを読めないときは商品分類未確認とし、旧Market表に戻さない。同一ID・同一内容での発行再試行は保存済み提案を返し、現行ファイルを読み直さない。
+通常の提案はcontextから作る。context / check / publish / preview には現在のApp・Marketを使い、価格・立会・商品区分はそれぞれの根拠で確認する。最新の取扱銘柄一覧は照会対象を決めるためのもので、対象立会や過去の一覧の版・ID・時刻との一致で提案を止めない。現行CLIの任意引数 `--current-listing-master` を渡さず商品区分が未確認なら、確認できない実行条件だけを区別する。価格や判断を未確認へ戻したり、旧一覧を探して差し替えたりしない。同一ID・同一内容での発行再試行は保存済み提案を返す。
 
 ```bash
 uv run baibai-engine investment-judgment trade-proposal-context \
   --operation-id <OPERATION_ID> --proposal-id <NEW_PROPOSAL_ID> --out <DRAFT> \
-  --db <APP_DB> --sqlite-path <MARKET_DB> --current-listing-master <CURRENT_LISTING_JSON>
+  --db <APP_DB> --sqlite-path <MARKET_DB>
 ```
 
 標準出力のcontextと任意の新規作業ファイルは同じ時点・IDの投影である。新規発行では、固定元にある流動性の期間を省略しない。旧い未発行原稿がこれを欠く場合は新しい作業ファイルにcontextを出し直し、本文を移して再査読する。既発行の本文・hashは直さない。前回提案・本人報告、監理指定と関連届出の出典はcontextで確認し、今回の判断へ流用しない。作者は固定全対象の行動・理由・再調査条件を[Trade Proposal](../../../docs/reference/trade-proposal.md)に沿って書く。相対強弱を理由にするなら[反対の読み](../../../docs/reference/trade-proposal.md#fixed-price-comparison)で価値・採否・次の確認のどれが変わるかを残す。
@@ -168,7 +160,7 @@ uv run baibai-engine investment-judgment trade-proposal-context \
 
 ## 判断の振り返り
 
-継続点検では、全社・全提案を開き直す前に、前回以降に同社のResearchまたは査読済み評価が保存された元提案の問いを読む。
+明示依頼がある場合に限り、Appに保存済みの正式提案と記録を比較する。通常の新規・保有提案に過去版の照会は要求しない。記録のない過去の判断や世代は復元しない。
 
 ```bash
 uv run baibai-engine investment-judgment judgment-retrospective changes \
@@ -230,7 +222,9 @@ uv run baibai-engine investment-judgment prepare \
 
 完了時は現在の全対象・成果に一致する正式提案IDを明示する。既に訂正されたIDは使わず、最新への自動置換もしない。空選定または未発行で全対象未完の場合だけIDを省き、理由と次手を記す。同じID・結果・次手での再試行は元の完了を返す。buy完了には具体termsを要し、sell terms不足の理由付き調査終了を具体提案完成としない。completedは有限作業終了で、評価/提案完成・採否・注文・約定とは限らない。正本は`operation --db <APP_DB> --format json show <ID>`で読み、workspaceのincompleteと区別する。
 
-Operationに保存された[Research Selection](../../../docs/architecture.md#store-authority)から再開し、selection-contextで選び直さない。prepareの再開先はOperationの親workspaceとし、保有銘柄の`holdings/<ticker>`を直接指定しない。子workspaceは状態確認・執筆・発行に使う。forceは表示を再投影し執筆draftを保持する。DB commit後のfile失敗も返されたIDで再開する。別active workspaceを上書きせず、already_completedは戻さず、再依頼には新workspace/Operationを使う。取引/資金の報告は[Ledger](../ledger-record/SKILL.md)へ。
+進行中のV5だけをOperationに保存された[Research Selection](../../../docs/architecture.md#store-authority)から再開し、selection-contextで選び直さない。旧形式（V2–V4）の未発行作業は復元・変換しない。進行中の枠が空いていれば、最新Runsから `investment-judgment prepare` で新規に始める。保存済みの正式提案は書き換えない。
+
+prepareの再開先はOperationの親workspaceとし、保有銘柄の`holdings/<ticker>`を直接指定しない。子workspaceは状態確認・執筆・発行に使う。forceは表示を再投影し執筆draftを保持する。DB commit後のfile失敗も返されたIDで再開する。別active workspaceを上書きせず、already_completedは戻さず、再依頼には新workspace/Operationを使う。取引/資金の報告は[Ledger](../ledger-record/SKILL.md)へ。
 
 `company-research save`と`judgment-retrospective save`の`--out`は正本とは別の補助copy。保存後のexport失敗は終了codeを失敗のまま保ち、stdoutの`saved_output_failed`で保存済み参照と元記録時刻だけを返す。確認情報をprivateに保持し、同じcommand群の`get`へID/hashを渡して、新しい出力先に読み直す。新IDで保存し直したり、残った部分出力を完全な記録として使ったりしない。保存前の失敗では保存済みと報告しない。
 

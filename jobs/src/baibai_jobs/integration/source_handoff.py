@@ -197,8 +197,6 @@ def _acquire_financial_l1(asof: date, directory: Path) -> bool:
 class _JPCurrentL1:
     master: dict[str, object]
     listing: dict[str, object]
-    master_ok: bool
-    listing_ok: bool
     provider_halted: bool
 
 
@@ -273,7 +271,6 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
 
     def refresh_current() -> _JPCurrentL1:
         listing_result: dict[str, object] = {"status": "not_current_session"}
-        listing_ok = True
         halted = False
         try:
             with (
@@ -307,17 +304,14 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                             ),
                         }
                     except (ValueError, JQuantsProviderError) as error:
-                        listing_ok = False
                         listing_result = {"status": "unavailable", "error": type(error).__name__}
         except LakePublishError:
             raise
         except Exception as error:
-            master_ok = False
             master_result = {"error": type(error).__name__}
             if asof == datetime.now(JST).date():
-                listing_ok = False
                 listing_result = {"status": "unavailable", "error": type(error).__name__}
-        return _JPCurrentL1(master_result, listing_result, master_ok, listing_ok, halted)
+        return _JPCurrentL1(master_result, listing_result, halted)
 
     # JP's native day and request status survive a master refresh without a separate pin.
     price, current = run_market_l1_cycle(
@@ -327,16 +321,10 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
         current = _JPCurrentL1(
             {"halted": 1, "status": "provider_halted"},
             {"status": "provider_halted"},
-            False,
-            True,
             True,
         )
     master_result, listing_result = current.master, current.listing
-    master_ok, listing_ok, provider_halted = (
-        current.master_ok,
-        current.listing_ok,
-        current.provider_halted,
-    )
+    provider_halted = current.provider_halted
     directory.mkdir(parents=True, exist_ok=True)
     write_json_atomic(directory / "master-native-result.json", master_result)
     from baibai_engine.data_collection.providers.jquants.margin_alerts_native import (
@@ -449,7 +437,6 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
             if day == asof
         }
         if divisions and all(cash_equity_open(division) is False for division in divisions):
-            master_ok = True
             master_result = {**master_result, "status": "not_required_non_business_day"}
     write_json_atomic(
         directory / "result.json",
@@ -469,14 +456,12 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
             },
         },
     )
+    # A failed roster update changes today's selectable targets, not verified prices.
+    # A provider stop still prevents all later requests and remains in each diagnostic.
     return (
         price.succeeded
-        and master_ok
         and calendar_ok
-        and alerts_ok
-        and shorts_ok
-        and interest_ok
-        and listing_ok
+        and (current.provider_halted or (alerts_ok and shorts_ok and interest_ok))
     )
 
 

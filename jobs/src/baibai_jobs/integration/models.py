@@ -79,6 +79,7 @@ from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.financial_native import model_input as native_financial_model_input
 from baibai_jobs.integration.financial_native import report_financial_r2_failure
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
+from baibai_jobs.integration.us_history_current import open_current_us_split_archive
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
@@ -122,12 +123,17 @@ class ModelIntegrationStore(FinancialObjectStore, MachineWriteStore, Protocol):
     """Lake/native preparation and the exact Machine operations needed by this job."""
 
 
-def pin_current_jp_generation_master(path: Path) -> PinnedGenerationMaster:
+def pin_current_jp_generation_master(path: Path | None) -> PinnedGenerationMaster | None:
     """Pin the JP section from one local artifact without rereading the remote head."""
-    section = read_local_listing_master(path).get("JP")
-    if section is None:
-        raise ValueError("current JP master is unavailable")
-    return PinnedGenerationMaster(section, f"{LISTING_MASTER_CURRENT_KEY}#JP")
+    try:
+        section = read_local_listing_master(path).get("JP") if path is not None else None
+    except (OSError, ValueError):
+        section = None
+    return (
+        PinnedGenerationMaster(section, f"{LISTING_MASTER_CURRENT_KEY}#JP")
+        if section is not None
+        else None
+    )
 
 
 def _phase_progress(phase: str, started: float | None = None) -> float:
@@ -276,7 +282,7 @@ def integrate_models(
     lease_handle: Path,
     growth_start: date | None,
     edinet_input: InputSnapshot | None = None,
-    current_master: PinnedGenerationMaster,
+    current_master: PinnedGenerationMaster | None = None,
     read_us_split: Callable[[datetime, str | None], ReadyUSSplit | None] | None = None,
     read_retained_industry: Callable[[date, datetime, str], USIndustryMarketObservation | None]
     | None = None,
@@ -430,6 +436,17 @@ def integrate_models(
         phase_started = _phase_progress("screening")
         selection = evaluate_discovery_rows(generation.metadata, tickers=subjects, rows=rows)
         assert isinstance(selection.result, DiscoverySelection)
+        screening_summary = selection.result.summary
+        if "master" not in generation.metadata.inputs:
+            screening_summary = {
+                **screening_summary,
+                "universe_basis": "priced_company_financials"
+                if subjects
+                else "market_context_only",
+            }
+            selection = replace(
+                selection, result=replace(selection.result, summary=screening_summary)
+            )
         selection_id = discovery_publication_id(generation.metadata.generation_id)
         ScreeningSelectionStore(next_runs).publish(selection_id, selection)
         require_runs_publication(
@@ -500,7 +517,7 @@ def integrate_models(
         "company_count": len(subjects),
         "model_count": saved.model_count,
         "screening_price_inputs": selection.price_inputs,
-        "screening_summary": selection.result.summary,
+        "screening_summary": screening_summary,
         "growth_start": None if growth_start is None else growth_start.isoformat(),
         "economic_input_sha256": economic_input.identity.sha256,
         "lake": publication.as_dict(),
@@ -531,8 +548,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--current-listing-master",
         type=Path,
-        required=True,
-        help="same-run pinned listing master",
+        help="optional same-run listing classification; absent uses fixed company evidence",
     )
     return parser
 
@@ -585,6 +601,7 @@ def main(argv: list[str] | None = None) -> int:
                     if previous is not None
                     else None,
                     use_prepared_financial=True,
+                    open_archive=lambda: open_current_us_split_archive(split_store),
                 ),
                 store=store,
                 machine_store=machine_store,

@@ -6,13 +6,13 @@
 
 ## 発行物を固定して読む
 
-Runsで世代・選抜を読むときは市場を固定する（省略時JP）。USの選抜は取引所・Alpaca銘柄ID・シンボルを保持し、テクニカルの該当・非該当・判定不能と当日足の欠測を分ける。同じ立会・証券集合に対応するSEC財務が揃った世代では、テクニカル非該当や足の欠測でも、適格な普通株を財務・成長から調査候補にできる。テクニカルは分割調整済みの短期窓（最長21立会日）を使い、未調整の日次原本や不足する長期指標で補わない。調整済みモデルがあっても、同日・同銘柄の無調整SIPに利用可能な終値がなければテクニカルの候補には採らない。調整済みの観測は残し、`missing_current`（調整済みの当日足がない）と `price_ready`（両方の終値が使える）を区別する。
+Runsで世代・選抜を読むときは市場を固定する（省略時JP）。米国株は当世代の銘柄・市場・記号を保持し、テクニカルの該当・非該当・判定不能と当日足の欠測を分ける。現行の計算窓は最長21立会で、`missing_current`（調整済み当日足なし）と `price_ready`（両方の終値が使用可能）の区別は崩さない。発行体と開示時点を確認したSEC財務があれば、テクニカル非該当や足の欠測でも財務・成長から調査できる。米国価格の切替方針は[価格入力](model-observations.md#us-current-price-policy)を参照。分割調整済み窓に必要な観測が足りない指標は未算出。提案との価格比較に使う無調整終値とは混ぜない。同じ立会・記号の有効な無調整の終値がなければ、調整済みの観測があっても価格条件は成立しない。
 
-日次はUSジョブの完了を待たず、締切内に届いた適格な入力から、候補0件でも当該米国営業日の選抜を発行する。有効な新規入力がなければ、直前のUS選抜を公表時刻ごと引き継ぐ。銘柄マスターの固定時点・取得期限・再試行は[米国株の日次入力](../../jobs/OPERATIONS.md#米国株の日次入力)へ。
+日次はUSジョブの完了を待たず、締切内に届いた適格な入力から、候補0件でも当該米国営業日の選抜を発行する。有効な新規入力がなければ、直前のUS選抜を公表時刻ごと引き継ぐ。取得対象・期限・必要区間の再試行は[米国株の日次入力](../../jobs/OPERATIONS.md#米国株の日次入力)へ。
 
 [企業判断の開始手順](../../.agents/skills/investment-judgment/SKILL.md#開始と固定対象)で依頼の範囲・公表ID・情報締切を固定する。新規発見では、同じ問いに該当する会社を銘柄コード順に読める。複数の問いに該当する会社もある。ページ順や該当数は買い順位ではなく、比較のために開いた会社が調査・提案対象に自動で加わることもない。
 
-日次から取得するRunsには現行の公表物だけがある。旧IDを指定しても現行の値では補わない。過去の提案はAppの[保存された判断](#case-evidence)で照合する。未保存の過去の機械結果を調べるなら、手元に保持済みの隔離Runsを `--runs-path` に指定して、その公表ID・対象の[保存行](../../engine/src/baibai_engine/investment_judgment/workflow/selection_query.py)を読む。
+日次のRunsからは現行の公表物を読む。旧IDに現在の値を当てず、過去の機械結果は復元しない。現在の提案と進行中の案件はAppの[保存された判断](#case-evidence)で確認する。
 
 IDを省略した開始では、新規発見・銘柄指定・保有点検のいずれも、締切内の最新公表物に索引がなければ `unindexed_legacy_publication`、現行方式より古ければ `current_discovery_index_required` を返す。候補0社ではなく、別世代・当時の本文・台帳へ自動では進まない。新規発見で索引がない公表物を読むときは比較銘柄が必要。銘柄指定・保有点検でモデルだけを読むならGeneration IDを明示する。
 
@@ -52,7 +52,6 @@ IDを省略した開始では、新規発見・銘柄指定・保有点検のい
 ```bash
 uv run baibai-engine operation --db <PRIVATE_APPLICATION_COPY> --format json show
 uv run baibai-engine operation --db <PRIVATE_APPLICATION_COPY> --format json show <OPERATION_ID>
-uv run baibai-engine operation --db <PRIVATE_APPLICATION_COPY> --format json selection-evidence <OPERATION_ID> --selection-sha256 <PUBLISHED_SELECTION_SHA256> --proposal-id <PROPOSAL_ID>
 ```
 
-最後の例は[正式提案のIDと選定原本のSHAを照合する読取](../../engine/src/baibai_engine/investment_judgment/workflow/selection_evidence.py)。公開時と現在の運用用のSHAが違う場合、移行時に保存した原文と両方のSHAを照合できたときだけ、当時の本文が返る。提案がなければこの照合は不要で、`show` の保存内容を読む。私有本文や出力を公開しない。
+現在の案件の選定根拠は `show <OPERATION_ID>` の保存内容を読む。正式提案はAppの保存IDで読戻す。過去形式・移行前のhash・失われた本文を復元して照合する手順は使わない。私有本文や出力を公開しない。

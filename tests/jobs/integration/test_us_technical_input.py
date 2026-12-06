@@ -208,7 +208,6 @@ def test_uses_market_matched_full_split_panel_and_same_calculations_as_jp():
     assert brk.payload["price_unit"] == "USD_per_share"
     assert brk.payload["price_source"] == "alpaca_sip_daily_split"
     assert brk.payload["rsi_seed_scope"] == "retained_ny_sessions"
-    assert brk.payload["earlier_current_key_history"] == "outside_window"
     jp = generate_technical_analysis(
         [PriceBar(day, _prices(day), None) for day in _DAYS],
         ticker="7203",
@@ -303,7 +302,6 @@ def test_recent_initial_listing_reports_short_history_and_does_not_adopt_older_t
     model = _admit((_capture(days=(_FRI,)),), listing=listing).models[0]
     assert model.payload["bar_count"] == 1
     assert model.payload["history_scope_start"] == _FRI.isoformat()
-    assert model.payload["earlier_current_key_history"] == "unverified"
     assert model.payload["moving_averages"]["sma_20bar"]["status"] == "insufficient_history"
     assert model.payload["price_momentum"]["status"] == "missing_endpoint"
 

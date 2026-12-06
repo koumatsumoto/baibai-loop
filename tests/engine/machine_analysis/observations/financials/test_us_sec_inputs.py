@@ -286,10 +286,6 @@ def test_txse_requires_its_exact_sec_directory_and_submissions_venue(
             lambda: {"directory": _directory(at=_CUTOFF + timedelta(microseconds=1))},
             "not_yet_received",
         ),
-        (
-            lambda: {"directory": _directory(at=_FIRST - timedelta(seconds=1))},
-            "evidence_predates_listing_identity",
-        ),
         (lambda: {"submissions": {}}, "submissions_missing"),
         (
             lambda: {"submissions": {_CIK: _submissions("GOOG", "GOOGL", cik=_OTHER)}},
@@ -298,14 +294,6 @@ def test_txse_requires_its_exact_sec_directory_and_submissions_venue(
         (
             lambda: {"submissions": {_CIK: _submissions("GOOG", "GOOGL", venue="NYSE")}},
             "exchange_not_reported",
-        ),
-        (
-            lambda: {
-                "submissions": {
-                    _CIK: _submissions("GOOG", "GOOGL", at=_FIRST - timedelta(seconds=1))
-                }
-            },
-            "evidence_predates_listing_identity",
         ),
         (
             lambda: {
@@ -330,50 +318,26 @@ def test_wrong_symbol_fails_without_losing_the_other_class():
     assert result.by_issuer[_CIK].symbols == ("GOOGL",)
 
 
-@pytest.mark.parametrize(
-    "receipt", [_FIRST - timedelta(days=1), _CLOSE], ids=["prior-ny-date", "at-close"]
-)
-def test_sec_binding_requires_the_roster_actually_received_before_close_on_the_session(receipt):
-    with pytest.raises(ValueError, match="fixed preclose master"):
-        _bind(master=_master(seen=receipt, received=receipt))
-
-
-def test_previous_trading_roster_after_its_close_keeps_its_ids_under_fridays_price():
-    # Wednesday's 17:00 NY roster is valid for Friday's 13:00 shortened session.
-    # No Thursday/fictitious Friday roster or identity is introduced.
-    previous = date(2026, 11, 25)
-    received = datetime(2026, 11, 25, 22, tzinfo=UTC)
-    listing = _master(seen=received, received=received, session=previous)
-    digest = us_sec_listing_sha256(listing)
-    result = _bind(master=listing, previous_session=previous)
+@pytest.mark.parametrize("age", [0, 1, 3], ids=["at-close", "older", "previous-week"])
+def test_current_scope_does_not_require_a_master_observed_on_the_price_day(age):
+    received = _CLOSE - timedelta(days=age)
+    master = _master(seen=received, received=received, session=received.date())
+    result = _bind(
+        master=master,
+        directory=_directory(at=_CLOSE + timedelta(seconds=1)),
+        submissions={_CIK: _submissions("GOOG", "GOOGL", at=_CLOSE + timedelta(seconds=2))},
+    )
     assert result.price_session == _SESSION
     assert result.price_close_at == _CLOSE
-    assert result.listing_sha256 == digest
-    assert set(result.by_instrument) == {row.instrument_id for row in listing.slice.rows}
-    # The caller verifies the preceding date against its calendar. Here
-    # the receipt's actual day need not match the preferred roster day.
-    older = received - timedelta(days=2)
-    old_listing = _master(seen=older, received=older, session=older.date())
-    fallback = _bind(master=old_listing, previous_session=previous)
-    assert fallback.price_session == _SESSION
-    assert fallback.listing_sha256 == us_sec_listing_sha256(old_listing)
-    assert set(fallback.by_instrument) == set(result.by_instrument)
-    with pytest.raises(ValueError, match="fixed preclose master"):
-        _bind(master=listing, previous_session=_SESSION)
-    late = _bind(
-        master=listing,
-        previous_session=previous,
-        directory=_directory(at=_CLOSE + timedelta(seconds=1)),
-    )
-    assert not late.by_instrument
-    assert not late.by_issuer
+    assert result.listing_sha256 == us_sec_listing_sha256(master)
+    assert set(result.by_instrument) == {row.instrument_id for row in master.slice.rows}
 
 
 def test_sec_binding_rejects_a_complete_roster_with_no_price_eligible_listings():
     # All received assets can be outside the SIP research scope.
     master = _master()
     empty = replace(master, slice=replace(master.slice, rows=()))
-    with pytest.raises(ValueError, match="fixed preclose master"):
+    with pytest.raises(ValueError, match="nonempty current Alpaca roster"):
         _bind(master=empty)
 
 
@@ -448,10 +412,10 @@ def test_generic_cboe_is_not_a_bzx_listing_and_long_suffixes_are_not_aliased():
 
 
 @pytest.mark.parametrize("late_source", ["directory", "submissions", "both"])
-def test_monday_cik_cannot_be_bound_to_a_reused_friday_symbol(late_source):
+def test_current_issuer_is_not_rejected_just_because_the_price_closed_earlier(late_source):
     next_monday = _RECEIVED + timedelta(days=3)
     result = _bind(
-        master=_master(listings=(("XNAS", "REUSED", "friday-old-uuid"),)),
+        master=_master(listings=(("XNAS", "REUSED", "current-literal"),)),
         cutoff=next_monday + timedelta(minutes=5),
         directory=_directory(
             [[int(_OTHER), "Monday different issuer", "REUSED", "Nasdaq"]],
@@ -466,8 +430,10 @@ def test_monday_cik_cannot_be_bound_to_a_reused_friday_symbol(late_source):
         },
         filings={_OTHER: _filing(cik=_OTHER)},
     )
-    assert not result.by_issuer
-    assert result.unbound == {"friday-old-uuid": "not_yet_received"}
+    assert result.price_session == _SESSION
+    assert not result.unbound
+    assert set(result.by_issuer) == {_OTHER}
+    assert result.by_instrument["current-literal"].issuer_cik == _OTHER
 
 
 def test_eligible_issuer_facts_use_the_later_decision_cutoff_not_the_identity_cutoff():
@@ -477,3 +443,24 @@ def test_eligible_issuer_facts_use_the_later_decision_cutoff_not_the_identity_cu
     result = _bind(filings={_CIK: source})
     assert not result.unbound
     assert not isinstance(result.by_issuer[_CIK].periodic, str)
+
+
+def test_a_current_post_close_roster_can_bind_exact_current_finance_without_old_master():
+    monday = _CLOSE + timedelta(days=3)
+    master = _master(seen=monday, received=monday, session=monday.date())
+    result = _bind(
+        master=master,
+        cutoff=monday + timedelta(minutes=5),
+        directory=_directory(at=monday + timedelta(seconds=1)),
+        submissions={_CIK: _submissions("GOOG", "GOOGL", at=monday + timedelta(seconds=2))},
+    )
+    assert not result.unbound
+    assert set(result.by_instrument) == {"us:alpaca:class-a", "us:alpaca:class-c"}
+    assert result.price_close_at == _CLOSE
+    assert result.listing_sha256 == us_sec_listing_sha256(master)
+
+
+def test_no_future_roster_in_current_financial_binding():
+    future = _CUTOFF + timedelta(seconds=1)
+    with pytest.raises(ValueError, match="current Alpaca roster"):
+        _bind(master=_master(seen=future, received=future))

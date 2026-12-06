@@ -3,10 +3,10 @@
 from datetime import timedelta
 
 import pytest
-from tests.helpers.db_seed import seed_historical_operation, seed_ledger
+from tests.helpers.db_seed import seed_ledger
 from tests.helpers.model_generation import publish_generation
 from tests.helpers.proposal import PREPARED, PROPOSAL_ID
-from tests.helpers.research_selection import historical_operation, selected_target, selection
+from tests.helpers.research_selection import selected_target
 
 from baibai_engine.investment_judgment.trade_proposal.inputs import build_proposal_context
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
@@ -306,49 +306,4 @@ def test_final_context_keeps_saved_environment_without_source_or_latest_head(
         )
         == digest
     )
-    assert app.read_bytes() == before
-
-
-def test_retained_pre_generation_selection_is_not_filled_with_current_models(tmp_path):
-    app = tmp_path / "app.sqlite"
-    legacy = selection(now=START, tickers=("1234",), scope="specified_stocks")
-    operation = historical_operation(legacy)
-    seed_historical_operation(app, operation)
-    seed_ledger(
-        app,
-        PortfolioLedgerDocument.model_validate(
-            {
-                "schema_version": 3,
-                "portfolio_scope": "repository_only",
-                "as_of": START,
-                "events": [
-                    {
-                        "type": "opening_balance",
-                        "event_id": "synthetic",
-                        "occurred_at": START,
-                        "amount_yen": 1,
-                    }
-                ],
-            }
-        ),
-    )
-    OperationService(app).record_unfinished(
-        operation.operation_id,
-        ticker="1234",
-        reason="旧保存の未完",
-        references=("legacy",),
-        now=PREPARED,
-    )
-    before = app.read_bytes()
-    payload = build_proposal_context(
-        proposal_id=PROPOSAL_ID,
-        operation_id=operation.operation_id,
-        db_path=app,
-        sqlite_path=tmp_path / "absent",
-        now=PREPARED,
-    ).payload()
-    assert payload["saved_analysis_context"] is None
-    assert selection_sha256(
-        selection_binding(OperationService(app).get(operation.operation_id).payload)
-    ) == selection_sha256(legacy)
     assert app.read_bytes() == before

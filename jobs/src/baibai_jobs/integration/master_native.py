@@ -1,22 +1,16 @@
-"""Rebuild every retained master snapshot from one fixed native selection."""
+"""Select and validate retained J-Quants listing inputs for active consumers."""
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
-import os
 import sqlite3
-import sys
-import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager
-from datetime import date, datetime, timedelta
+from collections.abc import Iterable, Mapping, Sequence
+from contextlib import closing
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-import pyarrow as pa  # type: ignore[import-untyped]
-import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from pydantic import JsonValue
 
 from baibai_engine.data_collection.providers.jquants.contracts import RetainedRequest
@@ -25,7 +19,6 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
 )
 from baibai_engine.data_collection.providers.jquants.master_native import (
     FixedMasterL1,
-    MasterL1,
     read_master_requests,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
@@ -45,35 +38,13 @@ from baibai_engine.machine_analysis.observations.stocks.master_snapshot import (
     master_coverage_key,
     validate_master_snapshot,
 )
-from baibai_engine.machine_analysis.observations.stocks.storage_contracts import (
-    JQUANTS_MASTER_SNAPSHOTS_DDL,
-)
 from baibai_engine.primitives.json import canonical_json
-from baibai_engine.storage.json import write_json_atomic
-from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore
+from baibai_engine.storage.objects.r2 import ObjectStore
 from baibai_engine.storage.sqlite.source_cache.coverage import (
     covered_intervals,
     record_source_coverage,
 )
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
-
-
-@contextmanager
-def _projection() -> Iterator[sqlite3.Connection]:
-    # The history may exceed memory; only one native pack and one snapshot's rows
-    # need to be decoded at a time. This disposable DB is never a future input.
-    with (
-        tempfile.TemporaryDirectory(prefix=".master-projection-") as directory,
-        closing(sqlite3.connect(Path(directory) / "master.sqlite")) as connection,
-    ):
-        connection.executescript(JQUANTS_MASTER_SNAPSHOTS_DDL)
-        yield connection
-
-
-def _days(start: date, end: date) -> tuple[date, ...]:
-    if start > end:
-        raise ValueError("invalid master rebuild interval")
-    return tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
 
 
 def _project(
@@ -455,147 +426,3 @@ def _required_snapshot(saved: InputSnapshot) -> str | None:
     if value is not None and not isinstance(value, str):
         raise ValueError("native master selection has an invalid as-of snapshot date")
     return value
-
-
-def _write_projection(projection: sqlite3.Connection, output: Path) -> None:
-    schemas = {
-        "jquants_master_snapshots": pa.schema(
-            [
-                ("snapshot_date", pa.string()),
-                ("security_code", pa.string()),
-                ("record_json", pa.string()),
-            ]
-        ),
-        "master_receipt_status": pa.schema(
-            [
-                ("day", pa.string()),
-                ("request_id", pa.string()),
-                ("status", pa.string()),
-                ("row_count", pa.int64()),
-                ("failed", pa.int64()),
-                ("held", pa.int64()),
-                ("confirmed_at", pa.string()),
-                ("last_attempt_at", pa.string()),
-                ("error", pa.string()),
-            ]
-        ),
-    }
-    for table, schema in schemas.items():
-        filename = "master_snapshots" if table == "jquants_master_snapshots" else table
-        with pq.ParquetWriter(output / (filename + ".parquet"), schema=schema) as writer:
-            cursor = projection.execute(f"SELECT * FROM {table} ORDER BY 1,2")  # nosec B608
-            while rows := cursor.fetchmany(10000):
-                writer.write_table(
-                    pa.Table.from_pylist(
-                        [dict(zip(schema.names, row, strict=True)) for row in rows], schema=schema
-                    )
-                )
-
-
-def rebuild_saved_input(
-    store: ObjectStore, saved: InputSnapshot, *, start: date, end: date, output: Path
-) -> dict[str, Any]:
-    """Cold rebuild uses immutable selection/months/packs only, never latest or old SQLite."""
-    first, last = saved_interval(saved)
-    if not first <= start <= end <= last:
-        raise ValueError("requested interval is outside the saved master selection")
-    selected = read_master_input(store, _descriptor(saved), days=_days(start, end))
-    scopes = selected["scopes"]
-    days = tuple(date.fromisoformat(day) for day in sorted(scopes))
-    summary = _descriptor(saved)["summary"]
-    assert isinstance(summary, dict)
-    clock = summary["evaluated_at"]
-    if not isinstance(clock, str):
-        raise ValueError("native master selection requires its evaluation clock")
-    evaluated_at = datetime.fromisoformat(clock)
-    require_visible_full_day_scopes(scopes.values(), evaluated_at)
-    output.mkdir(parents=True, exist_ok=False)
-    with _projection() as projection:
-        result = _project(
-            projection,
-            read_master_requests(store, scopes=scopes, receipts=selected["receipts"], days=days),
-            scopes=scopes,
-            evaluated_at=evaluated_at,
-            required_snapshot=_required_snapshot(saved),
-        )
-        _write_projection(projection, output)
-    write_json_atomic(
-        output / "input.json",
-        {
-            "saved_input": saved.model_dump(mode="json"),
-            "source_head_sha256": _descriptor(saved)["head_sha256"],
-            "start": start.isoformat(),
-            "end": end.isoformat(),
-            **selected,
-        },
-    )
-    return result
-
-
-def rebuild(
-    store: ObjectStore, fixed: FixedMasterL1, *, start: date, end: date, output: Path
-) -> dict[str, Any]:
-    _days(start, end)
-    scopes = {
-        day: scope
-        for day, scope in fixed.value()["scopes"].items()
-        if start <= date.fromisoformat(day) <= end
-    }
-    days = tuple(date.fromisoformat(day) for day in sorted(scopes))
-    output.mkdir(parents=True, exist_ok=False)
-    with _projection() as projection:
-        result = _project(
-            projection,
-            fixed.requests(store, days=days),
-            scopes=scopes,
-            required_snapshot=max(
-                (day for day, scope in scopes.items() if scope.get("adopted")), default=None
-            ),
-        )
-        _write_projection(projection, output)
-    (output / "head.json").write_bytes(fixed.payload)
-    write_json_atomic(
-        output / "input.json",
-        {
-            "head_sha256": fixed.content_id,
-            "start": start.isoformat(),
-            "end": end.isoformat(),
-            "acquisition": scopes,
-        },
-    )
-    return result
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="baibai-jobs rebuild-master-native", description=__doc__)
-    parser.add_argument("--saved-input", type=Path)
-    parser.add_argument("--work-directory", type=Path, required=True)
-    parser.add_argument("--start", type=date.fromisoformat, required=True)
-    parser.add_argument("--end", type=date.fromisoformat, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    return parser
-
-
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    try:
-        with closing(
-            Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
-        ) as store:
-            if args.saved_input is not None:
-                saved = InputSnapshot.model_validate_json(args.saved_input.read_bytes())
-                result = rebuild_saved_input(
-                    store, saved, start=args.start, end=args.end, output=args.output
-                )
-            else:
-                fixed = MasterL1(store, args.work_directory).fixed()
-                result = rebuild(store, fixed, start=args.start, end=args.end, output=args.output)
-            print(json.dumps(result))
-    except Exception as error:
-        print(f"master native rebuild failed: {type(error).__name__}", file=sys.stderr)
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

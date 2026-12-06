@@ -62,11 +62,12 @@ def market_snapshot_command(
         except (OSError, ValueError):
             unconfirmed_master()
 
-    def read_master(connection: sqlite3.Connection, session: date) -> MasterSnapshot | None:
+    def read_master(_connection: sqlite3.Connection, session: date) -> MasterSnapshot | None:
+        # Explicit earlier-date queries are price reads, not reconstructions of the cohort.
+        if asof is not None and listing is not None and listing.slice.session > session:
+            return None
         try:
-            return read_current_jp_master(
-                listing, calendar=connection, as_of=session, evaluation_time=now
-            )
+            return read_current_jp_master(listing, as_of=session, evaluation_time=now)
         except JQuantsProviderError:
             unconfirmed_master()
             return None

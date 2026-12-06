@@ -431,16 +431,13 @@ def _validate_subjects(
         raise ValueError("input gaps must be unique selected tickers")
 
 
-def parse_selection(payload: Mapping[str, object]) -> ResearchSelectionRecord:
-    if payload.get("schema_version") == 5:
-        return GeneratedResearchSelectionV5.model_validate(payload)
-    if payload.get("schema_version") == 4:
-        return GeneratedResearchSelectionV4.model_validate(payload)
-    if payload.get("schema_version") == 3:
-        return GeneratedResearchSelection.model_validate(payload)
-    if payload.get("schema_version") != 2:
-        raise ValueError("Research selection requires an explicit V2 cutover")
-    return ResearchSelection.model_validate(payload)
+def parse_selection(payload: Mapping[str, object]) -> GeneratedResearchSelectionV5:
+    if payload.get("schema_version") != 5:
+        raise ValueError(
+            "start a new Research Operation from the latest Runs "
+            "using investment-judgment prepare (Selection V5)"
+        )
+    return GeneratedResearchSelectionV5.model_validate(payload)
 
 
 def selection_from_artifacts(

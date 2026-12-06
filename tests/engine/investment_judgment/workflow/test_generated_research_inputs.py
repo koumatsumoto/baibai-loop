@@ -6,8 +6,9 @@ from decimal import Decimal
 
 import pytest
 import yaml
+from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.model_generation import publish_generation
-from tests.helpers.research_selection import selected_target, selection
+from tests.helpers.research_selection import selected_target
 from tests.helpers.retained_model_generation import seed_generation
 
 from baibai_engine.investment_judgment.trade_proposal.contracts import GeneratedLiquidityContext
@@ -112,7 +113,7 @@ def test_prepare_resume_and_proposal_use_saved_generation_not_mutable_inputs(
     assert project_research_inputs(parse_selection(saved.model_dump(mode="json"))) == original
 
 
-def test_projection_is_detached_and_old_selection_hash_is_unchanged(tmp_path):
+def test_current_v5_projection_is_detached_and_keeps_selection_hash(tmp_path):
     runs = tmp_path / "runs"
     seed_generation(runs, now=NOW, as_of=AS_OF)
     saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=runs)
@@ -120,11 +121,15 @@ def test_projection_is_detached_and_old_selection_hash_is_unchanged(tmp_path):
     projection = project_generated_inputs(saved)
     projection["securities"]["1234"]["company_financials"]["earnings_price"]["earnings_yield"] = 999
     assert saved.model_dump_json() == before
-    legacy = selection(now=NOW, tickers=("1234",))
-    raw = legacy.model_dump(mode="json")
+    current = seed_generated_selection(
+        runs=tmp_path / "current-runs", now=NOW, tickers=("1234",), models=saved.models
+    )
+    raw = current.model_dump(mode="json")
     restored = parse_selection(raw)
+    projected = project_research_inputs(restored)
+    projected["securities"]["1234"]["company_financials"]["earnings_price"]["earnings_yield"] = 999
     assert restored.model_dump(mode="json") == raw
-    assert selection_sha256(restored) == selection_sha256(legacy)
+    assert selection_sha256(restored) == selection_sha256(current)
 
 
 def test_generation_after_cutoff_is_rejected(tmp_path):

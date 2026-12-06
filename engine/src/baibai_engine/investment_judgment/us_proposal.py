@@ -440,10 +440,9 @@ def admit_new_us_report(
         checked_at=checked_at,
         price_session=draft.expected_session_et,
         session_close_at=draft.session_close_at,
-        allow_previous_roster=draft.screening_basis is not None,
         checked_calendar=checked_calendar,
     )
-    if draft.listing_basis is not None and draft.listing_basis != basis:
+    if draft.listing_basis is not None and draft.listing_basis.instrument_id != basis.instrument_id:
         raise ValueError("US Research draft identifies a different listing instance")
     admitted = draft.model_copy(update={"listing_basis": basis})
     _require_screening_basis(admitted, runs_path, checked_at=checked_at)
@@ -977,10 +976,6 @@ def _require_current_us_proposal(
     report = analysis.draft
     if report.listing_basis is None:
         raise ValueError("new US decision requires a currently admitted analytical report")
-    # The fixed Selection binds the UUID even if today's roster hasn't arrived.
-    # This is separate from carrying a signed decision across NY sessions.
-    screening_backed = report.screening_basis is not None
-    allow_review_rollover = screening_backed and draft.action in {"no_action", "defer"}
     actual = require_us_research_listing(
         *current,
         key=(report.venue, report.ticker),
@@ -988,12 +983,9 @@ def _require_current_us_proposal(
         checked_at=checked_at,
         price_session=report.expected_session_et,
         session_close_at=report.session_close_at,
-        allow_previous_roster=screening_backed,
     )
-    if not report.listing_basis.permits_recheck(
-        actual, allow_retained_roster=allow_review_rollover
-    ):
-        raise ValueError("US decision analysis identifies a different listing or session")
+    if report.listing_basis.instrument_id != actual.instrument_id:
+        raise ValueError("US decision analysis identifies a different current instrument")
     if draft.action == "defer" and report.comparison_price is None:
         raise USProposalPriceUnverified("recover the verified US close before saving a defer")
 
