@@ -1,6 +1,8 @@
 """Verify the immutable US read model against the pinned App without any writes."""
 
 import json
+import sqlite3
+from contextlib import closing
 from datetime import timedelta
 
 import pytest
@@ -55,7 +57,7 @@ def test_reads_exact_latest_and_older_displayed_proposal_without_writing(capture
         ("currency", "JPY", "captured_us_proposal"),
         ("session_et", "2026-06-01", "captured_us_proposal"),
         ("reason", "private-unexpected-reason", "captured_us_proposal"),
-        ("missing_target", None, "app_us_publication"),
+        ("missing_target", None, "app_us_target_absent"),
         ("clock", "2026-06-03T17:00:00Z", "app_us_publication"),
     ],
 )
@@ -88,3 +90,31 @@ def test_us_command_does_not_claim_jp_case_completion(captured_us, capsys):
         main([*args(app, capture), "--require-completed"])
     assert error.value.code == 2
     assert capsys.readouterr().err == "FAIL arguments\n"
+
+
+def test_saved_target_outside_display_history_is_not_missing(captured_us, tmp_path, capsys):
+    app, capture, _, earlier = captured_us
+    for index in range(2, 21):
+        _save_us(
+            app,
+            f"us-proposal-synthetic-{index}",
+            comparable=False,
+            published_at=PUBLISHED_US + timedelta(minutes=index),
+        )
+    export_read_models(tmp_path, capture.parents[1])
+    assert main(args(app, capture)) == 0
+    capsys.readouterr()
+    assert main(args(app, capture, earlier.decision.proposal_id)) == 1
+    assert capsys.readouterr().out == "FAIL us_target_not_in_view\n"
+
+
+def test_unreadable_saved_target_is_not_reported_as_absent(captured_us, capsys):
+    app, capture, _, _ = captured_us
+    damaged_id = "us-proposal-synthetic-damaged"
+    with closing(sqlite3.connect(app, autocommit=True)) as db:
+        db.execute(
+            "INSERT INTO us_equity_proposal VALUES (?, ?, '{}')",
+            (damaged_id, PUBLISHED_US.isoformat(timespec="microseconds")),
+        )
+    assert main(args(app, capture, damaged_id)) == 1
+    assert capsys.readouterr().out == "FAIL app_us_target_read\n"
