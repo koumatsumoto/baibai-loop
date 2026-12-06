@@ -151,8 +151,23 @@ def test_financial_research_without_price_stays_private_and_old_judgment_reads_e
         main(["draft-digest", wrong, *flags], now=datetime.fromisoformat(raw["prepared_at"])) == 2
     )
     assert capsys.readouterr().err == "FAIL draft\n"
-    draft = _write(tmp_path / "draft.json", raw)
     report_prepared = datetime.fromisoformat(raw["prepared_at"])
+    fact = raw["financial_evidence"][0]
+    accepted = datetime.fromisoformat(operating["current"]["filing"]["accepted_at"])
+    before = accepted - timedelta(microseconds=1)
+    for url, observed, expected in (
+        (fact["source_url"], before, 2),
+        (fact["source_url"], accepted, 0),
+        (sec_filing_index_url(cik, "0000000001-25-000001"), before, 0),
+        (sec_filing_index_url("0000123456", issuer["periodic_accession"]), before, 0),
+        ("https://issuer.example/investors/earnings", before, 0),
+    ):
+        citation = {**fact, "source_url": url, "observed_at": observed.isoformat()}
+        cited = _write(tmp_path / "citation.json", {**raw, "financial_evidence": [citation]})
+        assert main(["draft-digest", cited, *flags], now=report_prepared) == expected
+        captured = capsys.readouterr()
+        assert captured.err == ("FAIL draft\n" if expected else "")
+    draft = _write(tmp_path / "draft.json", raw)
     assert main(["draft-digest", draft, *flags], now=report_prepared) == 0
     report_binding = json.loads(capsys.readouterr().out)
     report_reviewed = report_prepared + timedelta(hours=1)
