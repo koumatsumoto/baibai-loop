@@ -119,9 +119,9 @@ SEC財務準備は別の入力契約を使う。コードで定めた運用連�
 
 ### 本番の米国株調査に必要な原本だけを取得する
 
-取得元に接続できない作業環境では、[手動経路](../.github/workflows/us-iex-acceptance.yml)の `sip-close-proof` を使える。対象はAlpacaの最新の取扱銘柄一覧と照合できるXNAS/XNYSの1銘柄。対象立会の確認済み引けから16分以降、次のNY立会の引け前に起動できる。NY暦日全体が遅延幅を過ぎるまでは同じ立会日内の取得終了時刻を固定する。手動発行時の確認は承認された1銘柄の要求を変えないためのもの。取得後の価格・提案の成立条件には使わない。日次・銘柄一覧・提案などの正本は変更しない。
+取得元に接続できない作業環境では、[手動経路](../.github/workflows/us-iex-acceptance.yml)の `sip-close-proof` を使える。対象は依頼で指定するXNAS/XNYSの1銘柄。ティッカーを選んだ後の価格照会に取扱銘柄一覧は使わない。対象立会の確認済み引けから16分以降、次のNY立会の引け前に起動できる。NY暦日全体が遅延幅を過ぎるまでは同じ立会日内の取得終了時刻を固定する。手動発行時の確認は承認された1銘柄の要求を変えないためのもの。取得後の価格・提案の成立条件には使わない。日次・銘柄一覧・提案などの正本は変更しない。
 
-承認済みの作業環境で、`nonce`（UUIDv4）、`ticker`、`venue`、`asset_id`（選抜で固定したAlpaca UUID）、`expected_date`（YYYY-MM-DD）、`listing_master_sha256`（切替前の依頼範囲を固定する実バイトのSHA-256）を持つ正規JSONを作り、SHA-256で固定する。[capture](../tools/experiments/us_research_close_capture.py)の `request_key` が示す `baibai-stores` の非公開領域に一度だけ配置し、Actionsには `feed=sip-close-proof` と `research_request` のダイジェストだけ渡す。銘柄・資産ID・価格はActionsの入力、ログ、artifactへ載せない。
+承認済みの作業環境で、`nonce`（UUIDv4）、`ticker`、`venue`、`expected_date`（YYYY-MM-DD）を持つ正規JSONを作り、SHA-256で固定する。[capture](../tools/experiments/us_research_close_capture.py)の `request_key` が示す `baibai-stores` の非公開領域に一度だけ配置し、Actionsには `feed=sip-close-proof` と `research_request` のダイジェストだけ渡す。銘柄・価格はActionsの入力、ログ、artifactへ載せない。
 
 `status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は提案の受け入れや売買を意味しない。
 

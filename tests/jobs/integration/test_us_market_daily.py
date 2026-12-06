@@ -521,7 +521,7 @@ def test_partial_same_request_scope_fetches_only_unverified_groups(run, partial_
     assert read_alpaca_sip_day(store, session=_FRI) == repaired
 
 
-def test_partial_same_count_changed_identity_does_not_reclassify_existing_receipt(run, partial_day):
+def test_partial_same_count_changed_identity_uses_independent_prices(run, partial_day):
     stamp, assets, store, saved = partial_day
     assets[27] = _asset(200, "S27")
     changed = AlpacaAssetsReceipt(_WED_ORIGIN + timedelta(minutes=1), json.dumps(assets).encode())
@@ -535,11 +535,13 @@ def test_partial_same_count_changed_identity_does_not_reclassify_existing_receip
         stamp, received_at=None, bars_reply=lambda r, s: _whole(r, _payload(s))
     )
     assert code == 0
-    assert report["sip_prices"]["status"] == "partial"
-    assert report["sip_prices"]["retry_status"] == "request_scope_changed"
-    assert calls == ["/v2/calendar"]
-    assert store.put_keys == puts
-    assert read_alpaca_sip_day(store, session=_FRI) == saved
+    assert report["sip_prices"]["status"] == "saved"
+    assert calls == ["/v2/calendar", *(["/v2/stocks/bars"] * 3)]
+    assert store.put_keys != puts
+    current = read_alpaca_sip_day(store, session=_FRI)
+    assert current is not None
+    assert current.day.scope_sha256 != saved.day.scope_sha256
+    assert [bar.asset_id for bar in current.day.bars if bar.symbol == "S27"] == [UUID(int=200)]
 
 
 def test_weekend_has_no_master_update_and_reuses_last_closed_friday(run):
@@ -1291,20 +1293,49 @@ def test_current_only_new_raw_accepts_actual_postclose_roster(run):
     assert calls == ["/v2/calendar", "/v2/stocks/bars"]
 
 
-def test_current_only_partial_keeps_received_originals_when_targets_change(run, partial_day):
+@pytest.mark.parametrize("answer", ["denied", "new_only", "complete"])
+def test_current_only_partial_collects_changed_targets_without_relabeling(run, partial_day, answer):
     _stamp, assets, store, _saved = partial_day
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
     assert saved.day.bars
     assert saved.day.unverified
-    changed = [*assets, _asset(200, "NEW")]
-    code, report, calls, _ = run(received_at=None, assets=changed)
+    original = store.values[f"{PREFIX}{_FRI.isoformat()}.json"].body
+    changed = [*(row for row in assets if row["symbol"] != "S00"), _asset(200, "NEW")]
+    seen = []
+
+    def reply(request, symbols):
+        seen.extend(symbols)
+        if answer == "denied":
+            return _whole(request, {}, status=403)
+        return _whole(
+            request, _payload(symbols if answer == "complete" else set(symbols) & {"NEW"})
+        )
+
+    code, report, calls, _ = run(received_at=None, assets=changed, bars_reply=reply)
     assert code == 0
-    assert report["sip_prices"]["status"] == "partial"
-    assert report["sip_prices"]["retry_status"] == "request_scope_changed"
     assert report["listing_master"]["status"] == "updated"
-    assert calls == ["/v2/calendar", "/v2/assets"]
-    assert read_alpaca_sip_day(store, session=_FRI) == saved
+    assert "/v2/stocks/bars" in calls
+    assert "NEW" in seen
+    current = read_alpaca_sip_day(store, session=_FRI)
+    if answer == "denied":
+        assert report["sip_prices"]["status"] == "partial"
+        assert (
+            report["sip_prices"]["retry_status"]
+            == "current_capture_did_not_replace_previous_prices"
+        )
+        assert current == saved
+    else:
+        assert current is not None
+        assert current.day.scope_sha256 != saved.day.scope_sha256
+        assert current.day.expected == 41
+        assert set(seen) == {row["symbol"] for row in changed}
+        assert not current.day.unverified
+        assert {bar.symbol for bar in current.day.bars} == (
+            {"NEW"} if answer == "new_only" else set(seen)
+        )
+        assert len(saved.day.bars) == 20
+        assert store.values[f"l1/alpaca/sip-captures/v1/{saved.sha256}.json"].body == original
 
 
 def test_current_only_usable_retained_price_survives_failed_roster_refresh(run):

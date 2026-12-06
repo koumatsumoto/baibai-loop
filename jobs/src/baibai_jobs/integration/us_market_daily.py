@@ -65,6 +65,7 @@ from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_pri
 from baibai_jobs.integration.us_daily_prices import (
     collect_planned_us_daily_prices,
     latest_closed_us_session,
+    native_sip_scope,
     require_native_sip_scope,
 )
 from baibai_jobs.integration.us_history_current import retain_current_us_split_prices
@@ -159,9 +160,11 @@ def _save_previous_prices(
     basis["listing_received_at"] = listing.received_at.isoformat()
     if listing.slice.session < cutoff.astimezone(_NY).date():
         basis["listing_warning"] = "older_master"
-    if saved is not None:
+    # An unchanged query can resume missing groups. Changed targets are an independent
+    # capture: never relabel old observations or let a past roster veto the new GET.
+    fresh = saved is not None and native_sip_scope(plan)[1] != saved.day.scope_sha256
+    if saved is not None and not fresh:
         try:
-            # A partial retry may add real observations only to the original request's scope.
             require_native_sip_scope(saved.day, plan, closed_at=session.close_at)
         except ValueError:
             return {
@@ -192,7 +195,7 @@ def _save_previous_prices(
         attempt_id=uuid4(),
         clock=clock,
         transport=read,
-        previous_day=saved.day if saved is not None else None,
+        previous_day=saved.day if saved is not None and not fresh else None,
         wait_and_retry=should_retry,
     )
     http_failures = [
@@ -201,7 +204,9 @@ def _save_previous_prices(
         if (capture := receipt.capture) is not None and capture.failure == "http_status"
     ]
     attempted = prepare_alpaca_sip_day(received)
-    stored = save_alpaca_sip_day(store, attempted)
+    stored = save_alpaca_sip_day(
+        store, attempted, replace_partial=saved.sha256 if saved is not None and fresh else None
+    )
     if stored is None:
         result: dict[str, object] = {**basis, "status": "prices_unavailable"}
         # An attempted fixed roster is known even when no response is admissible.
@@ -209,6 +214,12 @@ def _save_previous_prices(
             result.update(
                 scope_sha256=attempted.scope_sha256, **alpaca_sip_coverage_counts(attempted)
             )
+    elif fresh and saved is not None and stored.sha256 == saved.sha256:
+        result = {
+            **_receipts("partial", saved.day),
+            "retry_status": "current_capture_did_not_replace_previous_prices",
+            "current_target_observations": len(attempted.bars) + len(attempted.zero_volume),
+        }
     else:
         result = {**_receipts("partial" if stored.day.unverified else "saved", stored.day), **basis}
     if http_failures:

@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Annotated
 from zoneinfo import ZoneInfo
-
-from pydantic import Field
 
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
@@ -29,12 +26,6 @@ class USResearchListingBasis:
 
     listing_session_et: date
     instrument_id: str
-    # A retained roster has its own date; keep the admission session for rechecks.
-    admission_session_et: Annotated[date | None, Field(exclude_if=lambda d: d is None)] = None
-
-    @property
-    def admitted_session(self) -> date:
-        return self.admission_session_et or self.listing_session_et
 
     def __post_init__(self) -> None:
         if not self.instrument_id.strip():
@@ -67,18 +58,16 @@ def _sessions_at(
     )
 
 
-def require_us_research_listing(
-    current: CurrentListingMarket | None,
+def require_us_price_session(
     calendar: AlpacaCalendarReading,
     *,
-    key: ListingKey,
     cutoff: datetime,
     checked_at: datetime,
     price_session: date,
     session_close_at: datetime,
     checked_calendar: AlpacaCalendarReading | None = None,
-) -> USResearchListingBasis:
-    """Validate the price-session clock and look up today's exact report target separately."""
+) -> date:
+    """Verify the latest completed regular close without consulting any target list."""
     if any(instant.utcoffset() is None for instant in (cutoff, checked_at, session_close_at)):
         raise ValueError("US Research admission requires timezone-aware clocks")
     cutoff, checked_at = cutoff.astimezone(UTC), checked_at.astimezone(UTC)
@@ -97,6 +86,29 @@ def require_us_research_listing(
         or completed.close_at.astimezone(UTC) != session_close_at.astimezone(UTC)
     ):
         raise ValueError("US Research price session is not the latest verified completed session")
+    return listing_session
+
+
+def require_us_research_listing(
+    current: CurrentListingMarket | None,
+    calendar: AlpacaCalendarReading,
+    *,
+    key: ListingKey,
+    cutoff: datetime,
+    checked_at: datetime,
+    price_session: date,
+    session_close_at: datetime,
+    checked_calendar: AlpacaCalendarReading | None = None,
+) -> USResearchListingBasis:
+    """Validate the price-session clock and look up today's exact report target separately."""
+    listing_session = require_us_price_session(
+        calendar,
+        cutoff=cutoff,
+        checked_at=checked_at,
+        price_session=price_session,
+        session_close_at=session_close_at,
+        checked_calendar=checked_calendar,
+    )
     if (
         current is None
         or current.source != ALPACA_ASSETS_SOURCE

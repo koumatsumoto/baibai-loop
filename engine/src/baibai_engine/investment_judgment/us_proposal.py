@@ -309,18 +309,9 @@ class ReportDraft(_Record):
             or not calendar_cited
             or (
                 self.listing_basis is not None
-                and (
-                    not self.expected_session_et <= self.listing_basis.admitted_session <= cutoff_et
-                    or (
-                        self.listing_basis.admission_session_et is not None
-                        and (
-                            self.screening_basis is None
-                            or self.listing_basis.listing_session_et > self.expected_session_et
-                            or self.listing_basis.listing_session_et
-                            >= self.listing_basis.admitted_session
-                        )
-                    )
-                )
+                and not self.expected_session_et
+                <= self.listing_basis.listing_session_et
+                <= cutoff_et
             )
         ):
             raise ValueError("invalid report cutoff or calendar citation")
@@ -633,21 +624,7 @@ def render(draft: ReportDraft, review: ReportReview) -> bytes:
         "## 観測価格と評価",
     ]
     if draft.listing_basis is not None:
-        basis = draft.listing_basis
-        if basis.admission_session_et is None:
-            lines.insert(5, f"- 現行銘柄区分の対象立会（ET）: {basis.listing_session_et}")
-        elif basis.listing_session_et == draft.expected_session_et:
-            lines.insert(
-                5,
-                f"- 使用した価格日の銘柄マスター（ET）: {basis.listing_session_et}"
-                f"、調査の判定立会（ET）: {basis.admission_session_et}",
-            )
-        else:
-            lines.insert(
-                5,
-                f"- 使用した前立会の銘柄マスター（ET）: {basis.listing_session_et}"
-                f"、調査の判定立会（ET）: {basis.admission_session_et}",
-            )
+        lines.insert(5, f"- 現行銘柄区分の対象立会（ET）: {draft.listing_basis.listing_session_et}")
     if draft.screening_basis is not None and draft.screening_basis.price_session is not None:
         lines.insert(
             5, f"- 調査候補を選んだ選抜の価格日（ET）: {draft.screening_basis.price_session}"

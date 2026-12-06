@@ -13,7 +13,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.json import SavedObject, put_private, read_private
-from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore
+from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, ObjectStore
 
 PREFIX = "l1/alpaca/sip-daily/v1/"
 _MAX_DAY_BYTES = 8 * 1024 * 1024
@@ -143,16 +143,48 @@ def merge_alpaca_sip_day(previous: AlpacaSIPDay, new: AlpacaSIPDay) -> AlpacaSIP
     )
 
 
-def save_alpaca_sip_day(store: ObjectStore, day: AlpacaSIPDay) -> SavedAlpacaSIPDay | None:
+def save_alpaca_sip_day(
+    store: ObjectStore, day: AlpacaSIPDay, *, replace_partial: str | None = None
+) -> SavedAlpacaSIPDay | None:
     """Install one day conditionally; a retry does not replace already proved coverage."""
     key = _key(day.session)
     saved = read_private(store, key, max_bytes=_MAX_DAY_BYTES)
     previous = _read_day(saved, session=day.session) if saved is not None else None
-    if previous is not None:
+    fresh = replace_partial is not None
+    if fresh and (
+        previous is None
+        or previous.sha256 != replace_partial
+        or not previous.day.unverified
+        or previous.day.closed_at != day.closed_at
+    ):
+        raise LakePublishError("partial SIP receipt changed during the new capture")
+    if fresh and previous is not None and saved is not None:
+        if not day.bars and not day.zero_volume:
+            return previous
+        # Replacing the current result must not erase an already captured daily-price
+        # original. Store its exact bytes once, without reading any previous listing,
+        # enumerating versions, or using that original to decide which prices qualify.
+        key_original = f"l1/alpaca/sip-captures/v1/{previous.sha256}.json"
+        try:
+            put_private(
+                store,
+                key_original,
+                saved.payload,
+                previous_etag=None,
+                max_bytes=_MAX_DAY_BYTES,
+                single_attempt=True,
+            )
+        except LakeCASConflict:
+            existing = read_private(store, key_original, max_bytes=_MAX_DAY_BYTES)
+            if existing is None or existing.payload != saved.payload:
+                raise
+    elif previous is not None:
         previous.day.require_scope(day.session, day.closed_at, day.expected, day.scope_sha256)
     if not day.bars and not day.zero_volume and not day.missing:
         return previous  # No valid response in this attempt; there is no new coverage.
-    selected = merge_alpaca_sip_day(previous.day, day) if previous is not None else day
+    selected = (
+        merge_alpaca_sip_day(previous.day, day) if previous is not None and not fresh else day
+    )
     if previous is not None and selected == previous.day:
         return previous
     payload = canonical_json(

@@ -12,7 +12,6 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
-from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from httpx2 import BaseTransport, HTTPTransport
@@ -29,7 +28,6 @@ from baibai_engine.data_collection.providers.alpaca_http import (
     AlpacaCredentials,
     AlpacaHTTPReceipt,
 )
-from baibai_engine.data_collection.providers.alpaca_sip_native import Digest
 from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     check_acquisition_deadline,
@@ -38,21 +36,11 @@ from baibai_engine.investment_judgment.us_proposal import (
     SIPDailyCloseZeroVolume,
     sip_daily_close_fields,
 )
-from baibai_engine.investment_judgment.us_research_admission import (
-    USResearchListingBasis,
-    require_us_research_listing,
-)
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    decode_current_listing_master,
-)
+from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError, R2OperationStopped
 from baibai_jobs.acquisition.economic_staging import stage_prefix
-from baibai_jobs.integration.listing_master_current import (
-    LISTING_MASTER_CURRENT_KEY,
-    read_current_listing_master_bytes,
-)
 from baibai_jobs.integration.us_daily_handoff import (
     alpaca_paper_credentials_from_env,
     paced_sip_bar_reader,
@@ -77,9 +65,7 @@ class _Request(BaseModel):
     nonce: UUID4
     ticker: str
     venue: Literal["XNAS", "XNYS"]
-    asset_id: UUID
     expected_date: date
-    listing_master_sha256: Digest
 
 
 class _MissingDailyBar(Exception):
@@ -142,18 +128,6 @@ def _capture(
     if not today - timedelta(days=7) <= day <= today:
         raise ValueError("Research proof requires a recent New York session")
 
-    check_acquisition_deadline()
-    listing = read_current_listing_master_bytes(store, single_attempt=True)
-    if listing is None or sha256(listing).hexdigest() != request.listing_master_sha256:
-        raise ValueError("the current listing master does not match the approved pin")
-    current = decode_current_listing_master(listing).get("US")
-    listing_key = (request.venue, request.ticker)
-    expected_id = f"us:alpaca:{request.asset_id}"
-    if current is None or not any(
-        row.key == listing_key and row.instrument_id == expected_id for row in current.slice.rows
-    ):
-        raise ValueError("the selected identity is not in the checked current roster")
-
     start = day - timedelta(days=7)
     calendar, calendar_wire = receive_operational_calendar(
         start, today, credentials=credentials, transport=transport, clock=clock
@@ -167,21 +141,12 @@ def _capture(
     close = session.close_at
     end_at = sip_daily_request_end(day, close_at=close, checked_at=checked)
 
-    def admit(at: datetime) -> USResearchListingBasis:
-        return require_us_research_listing(
-            current,
-            calendar,
-            key=listing_key,
-            cutoff=at,
-            checked_at=at,
-            price_session=day,
-            session_close_at=close,
+    def check_session(at: datetime) -> None:
+        require_us_price_session(
+            calendar, cutoff=at, checked_at=at, price_session=day, session_close_at=close
         )
 
-    basis = admit(checked)
-    if basis.instrument_id != expected_id:
-        raise ValueError("the selected identity is not the current request target")
-
+    check_session(checked)
     pages: dict[str, AlpacaHTTPReceipt] = {}
 
     def record(wire: AlpacaHTTPReceipt) -> None:
@@ -201,39 +166,21 @@ def _capture(
     if not capture.complete:
         raise _Unavailable(capture.pages[0].response.status_code if capture.pages else None)
     finished = clock()
-    if admit(finished) != basis:
-        raise ValueError("the verified current Research scope changed during capture")
-
-    def recheck_listing() -> None:
-        # Check just the metadata, not the whole master again.
-        check_acquisition_deadline()
-        head = store.head(LISTING_MASTER_CURRENT_KEY, single_attempt=True)
-        if (
-            head is None
-            or not head.etag
-            or head.size != len(listing)
-            or head.metadata.get("sha256") != request.listing_master_sha256
-        ):
-            raise ValueError("the current listing master changed during capture")
+    check_session(finished)
 
     ((_, groups),) = read_complete_daily_bar_pages(capture)
     bars = groups.get(request.ticker, [])
     if not bars:
-        recheck_listing()
         raise _MissingDailyBar()
     if len(bars) != 1:
         raise _Unavailable()
-    try:
-        sip_daily_close_fields(
-            capture,
-            ticker=request.ticker,
-            session_et=day,
-            session_close_at=close,
-            cutoff_at=finished,
-        )
-    except SIPDailyCloseZeroVolume:
-        recheck_listing()
-        raise
+    sip_daily_close_fields(
+        capture,
+        ticker=request.ticker,
+        session_et=day,
+        session_close_at=close,
+        cutoff_at=finished,
+    )
 
     with TemporaryDirectory(prefix="baibai-sip-close-proof-") as directory:
         path = Path(directory)
@@ -252,14 +199,10 @@ def _capture(
                 "request_sha256": request_digest,
                 "ticker": request.ticker,
                 "venue": request.venue,
-                "instrument_id": basis.instrument_id,
                 "expected_date": day.isoformat(),
-                "listing_master_sha256": request.listing_master_sha256,
                 "members": {name: (path / name).read_bytes().decode("utf-8") for name in _MEMBERS},
             }
         ).encode()
-
-    recheck_listing()
 
     check_acquisition_deadline()
     put_private(

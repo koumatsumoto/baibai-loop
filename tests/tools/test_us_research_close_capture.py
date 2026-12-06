@@ -3,30 +3,23 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import ByteStream, MockTransport, Response
 from tests.helpers.r2_store import CheckedMemoryR2Store, VerifiedMemoryR2Store
-from tests.helpers.us_research_admission import observe_alpaca_us
 from tools.experiments import us_research_close_capture as job
 from tools.experiments.us_research_report import _calendar_proof, _daily_close_proof
 
 from baibai_engine.data_collection.providers.alpaca import BARS_URL, DailyBarsQuery
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
 from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    encode_current_listing_master,
-)
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError
-from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 
 _DAY = date(2026, 11, 30)
 _NOW = datetime(2026, 12, 1, 5, 16, tzinfo=UTC)
@@ -53,11 +46,6 @@ class _Store(CheckedMemoryR2Store, VerifiedMemoryR2Store):
         assert max_bytes == (512 * 1024 if key == _KEY else 1024)
         return super().get_verified_object(key, sha256=sha256, max_bytes=max_bytes)
 
-    def head(self, key, *, single_attempt=False):
-        if key == LISTING_MASTER_CURRENT_KEY:
-            assert single_attempt is True
-        return super().head(key)
-
     def put_file(self, key, path, **options):
         assert key == _KEY
         assert options["if_none_match"] is True
@@ -69,13 +57,6 @@ class _Store(CheckedMemoryR2Store, VerifiedMemoryR2Store):
 @pytest.fixture
 def fixture(monkeypatch, tmp_path):
     store = _Store()
-    current = observe_alpaca_us(((("XNYS", "TEST"), 1),), at=datetime(2026, 11, 27, 16, tzinfo=UTC))
-    assert current.slice.rows[0].instrument_id is not None
-    instrument = current.slice.rows[0].instrument_id
-    asset_id = instrument.removeprefix("us:alpaca:")
-    assert UUID(asset_id)  # Use the exact synthetic provider-native identity from the roster.
-    listing = encode_current_listing_master({"US": current})
-    store.store_object(LISTING_MASTER_CURRENT_KEY, listing)
     event_path = tmp_path / "event.json"
     env = {
         "GITHUB_EVENT_NAME": "workflow_dispatch",
@@ -111,9 +92,7 @@ def fixture(monkeypatch, tmp_path):
                 "nonce": "12345678-abcd-4123-8abc-1234567890ab",
                 "ticker": "TEST",
                 "venue": "XNYS",
-                "asset_id": asset_id,
                 "expected_date": _DAY.isoformat(),
-                "listing_master_sha256": sha256(listing).hexdigest(),
                 **overrides,
             }
         ).encode()
@@ -179,9 +158,6 @@ def fixture(monkeypatch, tmp_path):
         stage_request=write_request,
         transport=setup_transport,
         digest=digest,
-        listing=listing,
-        current=current,
-        instrument=instrument,
     )
 
 
@@ -208,13 +184,11 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
     assert capsys.readouterr() == ("", "")
     assert fixture.store.get_keys == [
         job.request_key(fixture.digest),
-        LISTING_MASTER_CURRENT_KEY,
         _KEY,
     ]
     assert fixture.store.put_keys == [_KEY]
-    assert fixture.store.head_keys == [LISTING_MASTER_CURRENT_KEY, _KEY]
+    assert fixture.store.head_keys == [_KEY]
     assert not fixture.store.delete_keys
-    assert fixture.store.values[LISTING_MASTER_CURRENT_KEY].body == fixture.listing
     assert len(fixture.requests) == 2
     assert parse_qs(urlsplit(fixture.requests[0]).query) == {
         "start": ["2026-11-23"],
@@ -228,9 +202,8 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
     payload = fixture.store.values[_KEY].body
     proof = json.loads(payload)
     assert proof["request_sha256"] == fixture.digest
-    assert proof["listing_master_sha256"] == sha256(fixture.listing).hexdigest()
-    assert proof["instrument_id"] == fixture.instrument
     assert proof["expected_date"] == _DAY.isoformat()
+    assert {"asset_id", "listing_master_sha256", "instrument_id"}.isdisjoint(proof)
     assert proof["ticker"] == "TEST"
     assert proof["venue"] == "XNYS"
     assert _PRIVATE_BYTES.encode() not in payload
@@ -293,22 +266,18 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
     [
         ("untrusted_ref", 2, 0),
         ("invalid_digest", 2, 0),
-        ("different_asset", 2, 0),
-        ("changed_listing_pin", 2, 0),
         ("calendar_403", 4, 1),
         ("closed_calendar_day", 2, 1),
         ("new_later_session", 2, 1),
         ("not_settled", 3, 1),
         ("crosses_next_close", 2, 2),
         ("empty_after_next_close", 2, 2),
-        ("empty_changed_listing", 2, 2),
         ("bars_403", 4, 2),
         ("page_not_terminal", 5, 2),
         ("empty", 7, 2),
         ("zero_volume", 9, 2),
         ("zero_volume_wrong_day", 2, 2),
         ("zero_volume_invalid_ohlc", 2, 2),
-        ("zero_volume_changed_listing", 2, 2),
         ("unmapped_symbol", 5, 2),
     ],
 )
@@ -321,10 +290,6 @@ def test_no_private_write_without_one_valid_current_source_observation(
         (tmp_path / "event.json").write_text(
             json.dumps({"inputs": {"feed": "sip-close-proof", "research_request": "not-a-digest"}})
         )
-    elif fault == "different_asset":
-        fixture.stage_request(asset_id="12345678-1234-1234-1234-1234567890ab")
-    elif fault == "changed_listing_pin":
-        fixture.stage_request(listing_master_sha256="a" * 64)
     elif fault == "calendar_403":
         fixture.transport(calendar_status=403)
     elif fault == "closed_calendar_day":
@@ -347,9 +312,6 @@ def test_no_private_write_without_one_valid_current_source_observation(
         monkeypatch.setattr(job, "_now", lambda: next(clocks))
         if fault == "empty_after_next_close":
             fixture.transport(bars=b'{"bars":{},"next_page_token":null}')
-    elif fault == "empty_changed_listing":
-        fixture.transport(bars=b'{"bars":{},"next_page_token":null}')
-        monkeypatch.setattr(fixture.store, "head", lambda *args, **kwargs: None)
     elif fault == "bars_403":
         fixture.transport(bars_status=403)
     elif fault == "page_not_terminal":
@@ -362,8 +324,6 @@ def test_no_private_write_without_one_valid_current_source_observation(
             bars = bars.replace(b"2026-11-30", b"2026-11-27")
         elif fault == "zero_volume_invalid_ohlc":
             bars = bars.replace(b'"l":12', b'"l":0')
-        elif fault == "zero_volume_changed_listing":
-            monkeypatch.setattr(fixture.store, "head", lambda *args, **kwargs: None)
         fixture.transport(bars=bars)
     elif fault == "unmapped_symbol":
         fixture.transport(bars=_PRICE.replace(b'"TEST"', b'"OTHER"'))
@@ -374,27 +334,6 @@ def test_no_private_write_without_one_valid_current_source_observation(
     assert capsys.readouterr() == ("", "")
     if fault in {"untrusted_ref", "invalid_digest"}:
         assert not fixture.connections
-
-
-def test_private_capture_uses_current_target_first_observed_after_close(fixture):
-    newer = datetime(2026, 11, 30, 21, 1, tzinfo=UTC)
-    current = fixture.current
-    late = replace(current.slice.rows[0], identity_since=_DAY, identity_observed_at=newer)
-    current = replace(
-        current, received_at=newer, slice=replace(current.slice, rows=(late,), session=_DAY)
-    )
-    changed = encode_current_listing_master({"US": current})
-    fixture.store.store_object(LISTING_MASTER_CURRENT_KEY, changed)
-    fixture.stage_request(listing_master_sha256=sha256(changed).hexdigest())
-    assert job.main() == 0
-    assert len(fixture.requests) == 2
-    assert fixture.store.put_keys == [_KEY]
-    proof = json.loads(fixture.store.values[_KEY].body)
-    assert (proof["ticker"], proof["expected_date"], proof["instrument_id"]) == (
-        "TEST",
-        _DAY.isoformat(),
-        fixture.instrument,
-    )
 
 
 def test_existing_or_mismatched_private_object_cannot_be_replaced_or_reported_saved(
@@ -425,21 +364,6 @@ def test_private_request_digest_is_checked_before_contacting_alpaca(fixture):
     fixture.store.store_object(request_key, b"changed request")
     assert job.main() == 6
     assert not fixture.requests
-    assert not fixture.store.put_keys
-
-
-def test_changed_master_after_acquisition_does_not_create_a_private_receipt(fixture, monkeypatch):
-    original = fixture.store.head
-
-    def changed(key, **kwargs):
-        if key == LISTING_MASTER_CURRENT_KEY:
-            fixture.store.store_object(key, b"new version")
-        return original(key, **kwargs)
-
-    monkeypatch.setattr(fixture.store, "head", changed)
-    assert job.main() == 2
-    assert len(fixture.requests) == 2
-    assert fixture.store.head_keys == [LISTING_MASTER_CURRENT_KEY]
     assert not fixture.store.put_keys
 
 
