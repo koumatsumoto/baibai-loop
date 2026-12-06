@@ -46,9 +46,10 @@ def _input(tmp_path, ticker, *, fault=None, price="120.0100"):
     )
     cursor = '"next"' if fault == "missing-page" else "null"
     low = min(Decimal("110"), Decimal(price))
+    high = max(Decimal("127"), Decimal(price))
     body = (
         f'{{"bars":{{"{observed_symbol}":[{{"t":"{observation_day}T05:00:00Z",'
-        f'"o":115,"h":127,"l":{low},"c":{price},"v":120002}}]}},"next_page_token":'
+        f'"o":115,"h":{high},"l":{low},"c":{price},"v":120002}}]}},"next_page_token":'
         f"{cursor}" + "}"
     ).encode()
     if fault == "zero-volume":
@@ -207,6 +208,28 @@ def test_daily_close_binds_the_full_authoring_and_web_readback(
     with closing(sqlite3.connect(db)) as connection:
         assert connection.execute("SELECT count(*) FROM ledger_event").fetchone() == (0,)
         assert connection.execute("SELECT count(*) FROM investment_proposal").fetchone() == (0,)
+
+
+def test_daily_close_compares_exact_amount_without_rewriting_authored_evidence(tmp_path, capsys):
+    raw, manifest, _ = _input(tmp_path, "AMAT", price="321.6")
+    source = tmp_path / "draft.json"
+
+    def digest():
+        return main(["draft-digest", _write(source, raw), "--daily-close-proof", manifest])
+
+    assert digest() == 0
+    native = json.loads(capsys.readouterr().out)
+    raw["daily_close"]["price_usd"] = "321.60"
+    assert digest() == 0
+    display = json.loads(capsys.readouterr().out)
+    # Both are supported against one raw receipt, but their authored review digests stay distinct.
+    assert display["draft_sha256"] != native["draft_sha256"]
+    raw["daily_close"]["price_usd"] = "321.61"
+    assert digest() == 2
+
+    # Only the amount is compared numerically; the cited receipt fields must match exactly.
+    raw["daily_close"].update(price_usd="321.60", source_json_pointer="/bars/GOOG/0")
+    assert digest() == 2
 
 
 @pytest.mark.parametrize(
