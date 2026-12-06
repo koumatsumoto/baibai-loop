@@ -11,6 +11,7 @@ from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
 from tools.diagnostics.check_served_proposal import main
 
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
+    HumanProposalReportDraft,
     ProposalCorrectionDraft,
     ProposalReference,
 )
@@ -223,7 +224,10 @@ def test_migrated_case_and_corrected_latest_are_not_rebound_to_last_history(
     assert capsys.readouterr().out.splitlines()[-1] == "FAIL completed_case"
 
 
-def test_generation_cannot_predate_later_corrected_publication_in_history(tmp_path, capsys):
+@pytest.mark.parametrize("seconds_after_publication", [30, 90])
+def test_generation_cannot_predate_later_publication_or_correction_in_history(
+    tmp_path, capsys, seconds_after_publication
+):
     case = backend_case(tmp_path)
     first = TradeProposalService(
         case.app,
@@ -267,8 +271,8 @@ def test_generation_cannot_predate_later_corrected_publication_in_history(tmp_pa
     assert main(_args(case.app, *paths)) == 0
     assert capsys.readouterr().out.splitlines() == ["PASS " + stage for stage in STAGES]
 
-    early = PUBLISHED + timedelta(seconds=30)
-    assert first.published_at < early < second.published_at
+    # 30秒時点では別の公開、90秒時点では正式latestを変えた訂正がまだ存在しない。
+    early = PUBLISHED + timedelta(seconds=seconds_after_publication)
     for path, document in zip(paths, (latest, history), strict=True):
         document["generated_at"] = early.isoformat()
         path.write_text(json.dumps(document), encoding="utf-8")
@@ -279,6 +283,37 @@ def test_generation_cannot_predate_later_corrected_publication_in_history(tmp_pa
         *["PASS " + stage for stage in STAGES[:3]],
         "FAIL matching_view_timestamps",
     ]
+
+
+def test_generation_cannot_predate_receipt_of_visible_older_human_report(
+    two_publications, tmp_path, capsys
+):
+    case, first, _, _ = two_publications
+    received = PUBLISHED + timedelta(minutes=2)
+    ProposalRecordService(case.app, clock=lambda: received).report(
+        HumanProposalReportDraft(
+            report_id="synthetic-receipt-clock",
+            proposal_ref=ProposalReference(
+                proposal_id=first.proposal_id, draft_sha256=first.review.draft_sha256
+            ),
+            outcome="not_purchased",
+            statement="合成の報告",
+            reported_at=PUBLISHED,
+        )
+    )
+    paths = _capture(case.app, tmp_path)
+    documents = [json.loads(path.read_bytes()) for path in paths]
+    assert documents[0]["proposal"]["human_reports"] == []
+    assert (
+        documents[1]["proposals"][1]["human_reports"][0]["report_id"] == "synthetic-receipt-clock"
+    )
+    for generated, expected in ((received, 0), (received - timedelta(microseconds=1), 1)):
+        for path, document in zip(paths, documents, strict=True):
+            document["generated_at"] = generated.isoformat()
+            path.write_text(json.dumps(document), encoding="utf-8")
+        assert main(_args(case.app, *paths)) == expected
+        last = capsys.readouterr().out.splitlines()[-1]
+        assert last == ("PASS fixed_case" if expected == 0 else "FAIL matching_view_timestamps")
 
 
 @pytest.mark.parametrize(
