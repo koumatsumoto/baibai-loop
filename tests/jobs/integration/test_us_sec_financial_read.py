@@ -305,7 +305,7 @@ def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, or
 
 @pytest.mark.parametrize(
     "previous_recipe",
-    ["", ":recipe:native-fiscal-v6", ":recipe:native-fiscal-v7", ":recipe:native-fiscal-v9"],
+    ["", ":recipe:native-fiscal-v6", ":recipe:native-fiscal-v7", ":recipe:native-fiscal-v10"],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_caller_selector(
     target, originals, monkeypatch, previous_recipe
@@ -324,7 +324,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v10"
+    assert result.reference == bundle + ":recipe:native-fiscal-v11"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
