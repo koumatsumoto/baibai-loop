@@ -7,9 +7,6 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, FiniteFloat
 
-from baibai_engine.machine_analysis.observations.financials.edinet_comparison_models import (
-    FilingComparisons,
-)
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
     AccountingPeriodKey,
 )
@@ -138,14 +135,6 @@ class InputRelease(Contract):
     receipt_cutoff: None = None
 
 
-class ReportedComparison(Contract):
-    observation: FilingComparisons
-    changes: tuple[Change, ...] = ()
-    read_semantics: Literal["each_document_vintage_not_latest_or_ttm"] = (
-        "each_document_vintage_not_latest_or_ttm"
-    )
-
-
 class ArchivedContext(Contract):
     status: Literal["not_provided"] = "not_provided"
     reason: str
@@ -199,10 +188,6 @@ class CompanyGrowth(Contract):
     coverage: Coverage = Coverage()
     periods: tuple[PeriodState, ...] = ()
     changes: tuple[Change, ...] = ()
-    # Old growth payloads retain their own filing vintages; new ones never copy them.
-    reported_comparisons: tuple[ReportedComparison, ...] = Field(
-        default=(), exclude_if=lambda value: not value
-    )
     comparison_input_reason: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

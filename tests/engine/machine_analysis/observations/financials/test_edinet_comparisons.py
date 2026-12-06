@@ -368,13 +368,8 @@ def test_financial_model_owns_native_comparison_without_rewriting_jquants_or_ttm
     assert changed[1].payload["periods"] == baseline[1].payload["periods"]
     assert changed[1].payload["changes"] == baseline[1].payload["changes"]
     assert document.document_payload == old
-    # A previously saved growth-only copy retains its actual filing even without financials.
-    historical = dict(
-        baseline[1].payload,
-        calculation_method="company_growth_retrospective_v20-edinet-comparisons",
-        reported_comparisons=[comparison],
-    )
-    assert CompanyGrowth.model_validate(historical).model_dump(mode="json") == historical
+    # The current financial owner carries the filing, not the growth contract.
+    assert "reported_comparisons" not in CompanyGrowth.model_fields
     filtered = generate_financial_and_price_models(
         **kwargs, comparisons=[native], growth_start=date(2026, 8, 1)
     )
