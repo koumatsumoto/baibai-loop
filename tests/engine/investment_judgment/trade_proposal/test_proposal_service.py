@@ -1240,6 +1240,7 @@ def test_concluded_no_action_does_not_require_all_buy_inputs(
         ("uncompared", "undetermined", "no_action_comparison_incomplete"),
         ("quoted_rejection", "not_supported_at_quote", None),
         ("unchanged_close_next_morning", "not_supported_at_quote", None),
+        ("superseded_same_day", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
         ("superseded_next_morning", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
         ("different_price", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
         ("different_session", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
@@ -1323,11 +1324,19 @@ def test_new_no_action_matches_the_authored_economic_finding(
     draft = bind_review(raw, {case.pair.assessment_id: case.pair.document})
     assert draft.research_scope.selection_sha256 == selection_sha256(case.selected)
     next_morning = scenario in {"unchanged_close_next_morning", "superseded_next_morning"}
-    publish_at = (
-        (PUBLISHED + timedelta(days=1)).replace(hour=8, minute=0) if next_morning else PUBLISHED
-    )
+    superseded = scenario in {"superseded_same_day", "superseded_next_morning"}
+    publish_at = PUBLISHED
     if next_morning:
-        # The proposal and its independent review are new; only the assessed closing bar is unchanged.
+        publish_at = (PUBLISHED + timedelta(days=1)).replace(hour=8, minute=0)
+    elif superseded:
+        publish_at += timedelta(minutes=5)
+    if superseded:
+        newer, verified = pair_payload(review_number=84, price_case="supported_at_quote")
+        AssessmentStoreService(case.app, clock=lambda: PUBLISHED).publish_reviewed_assessment(
+            assessment_id(84), newer, verified, supersedes_id=case.pair.assessment_id
+        )
+    if next_morning or superseded:
+        # A newly reviewed proposal must not carry a contradicted assessment even on the same day.
         at = publish_at - timedelta(minutes=3)
         context = build_proposal_context(
             operation_id=case.operation.operation_id,
@@ -1344,11 +1353,6 @@ def test_new_no_action_matches_the_authored_economic_finding(
             fresh,
             {case.pair.assessment_id: case.pair.document},
             reviewed_at=at + timedelta(minutes=1),
-        )
-    if scenario == "superseded_next_morning":
-        newer, verified = pair_payload(review_number=84, price_case="supported_at_quote")
-        AssessmentStoreService(case.app, clock=lambda: PUBLISHED).publish_reviewed_assessment(
-            assessment_id(84), newer, verified, supersedes_id=case.pair.assessment_id
         )
     service = TradeProposalService(
         case.app,
