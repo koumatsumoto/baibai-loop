@@ -37,7 +37,7 @@ set +a
 <a id="日次実行と結果確認"></a>
 ## 日次と到達点
 
-[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期起動枠は毎日22:43 JST（13:43 UTC）。手動の既定も同じく日米を動かす。日本株の `daily` は旧writer確認と共有公開leaseを通って[Machineを公開](#machine-publication)し、米国株の `us-market` は[日次入力](#米国株の日次入力)を準備する。両者は互いの完了や各[取得枠](#sources)を待たず、遅着は次の統合に回す。GitHubが実際にrunを作成する時刻は定刻と別。
+[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期起動枠は毎日22:43 JST（13:43 UTC）。手動の既定も同じく日米を動かす。日本株の `daily` は共有公開leaseを取得して[Machineを公開](#machine-publication)し、米国株の `us-market` は[日次入力](#米国株の日次入力)を準備する。両者は互いの完了や各[取得枠](#sources)を待たず、遅着は次の統合に回す。GitHubが実際にrunを作成する時刻は定刻と別。
 
 手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認して、目的に合う入口を一つ選ぶ。通常の日次は `gh workflow run cloud-daily-batch-current.yml --ref main -f scope=daily`。`asof` は日本株モデルの基準日で、米国株の立会日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
 
@@ -60,9 +60,9 @@ gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対�
 
 [対象日](src/baibai_jobs/schedule.py)は手動の省略時は元run作成日のJST日付、定期は元run作成時点の直近cron枠。待機・再attemptで時計を変えない。寄前・場中はJSTの前日を明示する（前営業日に丸めない）。ローカルのActions起動には[コマンド単位で `GH_ACTIONS_TOKEN` を渡す](../docs/development.md#3-運用する端末に-env-を用意する)。
 
-### 旧writerの停止確認
+### 起動先と公開の排他
 
-日次の `daily` と[経済取得](#economic-acquisition)は、[旧writer確認](../.github/workflows/cloud-writer-retirement.yml)の同一attemptで旧workflowの無効化とrun終端が確認できた場合だけ進む。起動先は `*-current.yml` の日次・経済workflow。[退役対象と確認条件](../tools/diagnostics/check_article_cutoff.py)にある旧stubや、呼出専用の `cloud-economic-source-current.yml` は手動起動先ではない。既知の旧日次が同じ `queued` 状態かつjob 0件の場合だけv2 leaseで続行し、例外が残る間はv2記録を削除・旧版化しない。一覧不明や状態変化は停止する。この確認ではローカルwriterや入力の充足は分からない。
+起動先は main の現行日次・経済workflow。退役済みの旧workflowは無効のままにし、旧runを再実行しない。呼出専用の `cloud-economic-source-current.yml` は手動起動先ではない。日次は同じ共有leaseの取得・検証と条件付き公開で正本を守る。経済取得が先に書くのはgroupと実行attemptに固有のprivate受領で、正本へ反映するのは共有leaseを取得した日次だけ。
 
 | 同じrun・attemptで確認する到達点 | 成功してもまだ保証しないこと |
 | --- | --- |

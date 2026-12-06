@@ -42,7 +42,7 @@ def test_common_integration_runs_without_acquisition(workflow):
     job = workflow["jobs"]["daily"]
     assert int(job["timeout-minutes"]) == 210
     assert timedelta(minutes=int(job["timeout-minutes"])) == DAILY_LEASE_TTL - timedelta(minutes=10)
-    assert job["needs"] == "retirement"
+    assert "needs" not in job
     for secret in ("JQUANTS_API_KEY", "EDINET_API_KEY", "ESTAT_APP_ID"):
         assert secret not in str(job)
     for source in ("MASTER", "CALENDAR", "PRICE", "FINANCIAL"):
@@ -424,11 +424,31 @@ def test_daily_routes_the_actual_trigger_without_waiting_for_us(
     if scope is None:  # The operator presses Run workflow without changing the form.
         scope = workflow["on"]["workflow_dispatch"]["inputs"]["scope"]["default"]
     jobs = workflow["jobs"]
-    assert _admits(jobs["retirement"]["if"], event=event, ref=ref, scope=scope) is integration
+    assert _admits(jobs["daily"]["if"], event=event, ref=ref, scope=scope) is integration
+    assert not _admits(
+        jobs["daily"]["if"], event=event, ref=ref, scope=scope, repository="fork/example"
+    )
     assert _admits(jobs["us-market"]["if"], event=event, ref=ref, scope=scope) is us
-    assert jobs["daily"]["needs"] == "retirement"
-    assert "needs" not in jobs["retirement"]
+    assert "needs" not in jobs["daily"]
+    assert "retirement" not in jobs
     assert "needs" not in jobs["us-market"]
+
+
+@pytest.mark.parametrize(
+    ("event", "ref", "repository", "allowed"),
+    [
+        ("schedule", "refs/heads/main", "koumatsumoto/baibai-loop", True),
+        ("workflow_dispatch", "refs/heads/main", "koumatsumoto/baibai-loop", True),
+        ("workflow_dispatch", "refs/heads/topic", "koumatsumoto/baibai-loop", False),
+        ("workflow_dispatch", "refs/tags/main", "koumatsumoto/baibai-loop", False),
+        ("workflow_dispatch", "refs/heads/main", "fork/example", False),
+        ("pull_request", "refs/heads/main", "koumatsumoto/baibai-loop", False),
+    ],
+)
+def test_economic_plan_starts_only_for_the_current_main_entry(event, ref, repository, allowed):
+    path = WORKFLOW_PATH.with_name("cloud-economic-sources-current.yml")
+    plan = yaml.load(path.read_text(), Loader=yaml.BaseLoader)["jobs"]["plan"]
+    assert _admits(plan["if"], event=event, ref=ref, repository=repository) is allowed
 
 
 def test_standalone_us_recovery_runs_the_ordinary_job_without_custom_inputs(us_workflow):
