@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, Inexact, localcontext
 from hashlib import sha256
 from typing import Literal
 
@@ -15,7 +15,9 @@ from baibai_engine.primitives.numbers import finite_decimal
 _ACCESSION = re.compile(r"[0-9]{10}-[0-9]{2}-[0-9]{6}")
 
 type SecRevenueConcept = Literal[
-    "us-gaap:Revenues", "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+    "us-gaap:Revenues",
+    "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+    "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax",
 ]
 # Enumeration is for evidence, not preference or a net-sales definition.
 _REVENUE_CONCEPTS: tuple[SecRevenueConcept, ...] = (
@@ -97,10 +99,13 @@ type _UnavailableReceipt = Literal[
     "filing_period_mismatch",
     "filing_period_unverified",
 ]
+_ABSENT_FACT = ("no_fact_for_scope", "unmapped_concept_or_unit")
 type _MissingAmount = Literal["unmapped_concept_or_unit", "no_fact_for_scope"]
 type SecUsdResult = (
     SecIssuerUsdObservation | SecRevenueAmbiguity | _UnavailableReceipt | _MissingAmount
 )
+
+type _ColumnAmount = SecUsdResult | Literal["invalid_fact"]
 
 type SecReportedConcept = (
     SecRevenueConcept
@@ -147,8 +152,8 @@ class SecStatementComparison:
     basis: _Basis
     current_period: SecReportedDuration
     prior_period: SecReportedDuration
-    current: SecUsdResult | Literal["invalid_fact"]
-    prior: SecUsdResult | Literal["invalid_fact"]
+    current: _ColumnAmount
+    prior: _ColumnAmount
 
 
 type SecComparativeResult = tuple[SecStatementComparison, ...] | _UnavailableReceipt
@@ -326,7 +331,7 @@ def _read_comparative_columns(
 
     def amount(
         period: SecReportedDuration, concepts: tuple[SecReportedConcept, ...]
-    ) -> SecUsdResult | Literal["invalid_fact"]:
+    ) -> _ColumnAmount:
         try:
             return _observe(source, period, concepts)
         except (ValueError, ArithmeticError):
@@ -334,11 +339,21 @@ def _read_comparative_columns(
 
     rows = []
     for metric, (basis, current, prior), concepts in slots:
-        rows.append(
-            SecStatementComparison(
-                metric, basis, current, prior, amount(current, concepts), amount(prior, concepts)
+        left, right = amount(current, concepts), amount(prior, concepts)
+        # A tax-inclusive pair is not a synonym for net sales. Require both reported subtotals.
+        if (
+            metric == "revenue"
+            and basis == "quarter"
+            and left in _ABSENT_FACT
+            and right in _ABSENT_FACT
+            and (
+                pair := _reported_gross_profit_sales(
+                    source, (current, prior), native_sales=(left, right)
+                )
             )
-        )
+        ):
+            left, right = pair
+        rows.append(SecStatementComparison(metric, basis, current, prior, left, right))
     return tuple(rows)
 
 
@@ -472,6 +487,63 @@ def _observe(
     if len(matches) == 1:
         return matches[0]
     return SecRevenueAmbiguity(tuple(matches))
+
+
+def _reported_gross_profit_sales(
+    source: _PinnedCompanyFacts,
+    periods: tuple[SecReportedDuration, SecReportedDuration],
+    *,
+    native_sales: tuple[_ColumnAmount, _ColumnAmount] | None = None,
+) -> tuple[SecIssuerUsdObservation, SecIssuerUsdObservation] | None:
+    """Return the two reported sales amounts only when both income statements reconcile."""
+    try:
+        if native_sales is not None:
+            current, prior = native_sales
+        else:
+            current, prior = (_observe(source, period, _REVENUE_CONCEPTS) for period in periods)
+        if current in _ABSENT_FACT and prior in _ABSENT_FACT:
+            current, prior = (
+                _observe(
+                    source, period, ("us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax",)
+                )
+                for period in periods
+            )
+        if (
+            not isinstance(current, SecIssuerUsdObservation)
+            or not isinstance(prior, SecIssuerUsdObservation)
+            or current.concept != prior.concept
+        ):
+            return None
+        # A cost concept must cover both columns, and a second concept cannot
+        # contradict it. Never mix concepts or find an arbitrary matching subtotal.
+        cost_pairs = set()
+        for concept in ("us-gaap:CostOfRevenue", "us-gaap:CostOfGoodsAndServicesSold"):
+            cost, prior_cost = (_read_amount(source, period, concept) for period in periods)
+            if isinstance(cost, str) and isinstance(prior_cost, str):
+                continue
+            if isinstance(cost, str) or isinstance(prior_cost, str):
+                return None
+            cost_pairs.add((cost[0], prior_cost[0]))
+        if len(cost_pairs) != 1:
+            return None
+        with localcontext(prec=34) as context:
+            context.traps[Inexact] = True
+            for sale, period, cost_amount in zip(
+                (current, prior), periods, cost_pairs.pop(), strict=True
+            ):
+                gross = _read_amount(source, period, "us-gaap:GrossProfit")
+                operating = _read_amount(source, period, "us-gaap:OperatingIncomeLoss")
+                if (
+                    sale.amount <= 0
+                    or cost_amount < 0
+                    or isinstance(gross, str)
+                    or isinstance(operating, str)
+                    or context.subtract(sale.amount, cost_amount) != gross[0]
+                ):
+                    return None
+    except (ValueError, ArithmeticError):
+        return None
+    return current, prior
 
 
 def _read_amount(

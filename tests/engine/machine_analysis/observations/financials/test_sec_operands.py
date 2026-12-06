@@ -127,6 +127,7 @@ def _edit(q, y, revise):
     ("revenue", "cost"),
     [
         ("Revenues", "CostOfRevenue"),
+        ("RevenueFromContractWithCustomerIncludingAssessedTax", "CostOfGoodsAndServicesSold"),
         ("Revenues", "CostOfGoodsAndServicesSold"),
         ("RevenueFromContractWithCustomerExcludingAssessedTax", "CostOfGoodsAndServicesSold"),
     ],
@@ -147,6 +148,10 @@ def test_paired_reported_gross_profit_proves_margin_without_an_industry_code(rev
             }
 
     q, annual = _edit(q, annual, add)
+    comparison = q.observe(issuer_cik=_CIK, cutoff=cutoff)[0]
+    assert comparison.metric == "revenue"
+    assert (comparison.current.concept, comparison.prior.concept) == (f"us-gaap:{revenue}",) * 2
+    assert (comparison.current.amount, comparison.prior.amount) == (120, 100)
     for known, expected in ((None, True), (True, True), (False, False)):
         amounts, applicable = observe_sec_quarter_inputs(
             q, annual, expected_cik=_CIK, cutoff=cutoff, operating_margin_applicable=known
@@ -155,6 +160,49 @@ def test_paired_reported_gross_profit_proves_margin_without_an_industry_code(rev
         assert amounts == observe_sec_financial_operands(
             q, annual, expected_cik=_CIK, cutoff=cutoff
         )
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("prior_mismatch", None),
+        ("pro_forma_only", None),
+        ("primary", "Revenues"),
+        ("one_primary", None),
+    ],
+)
+def test_tax_inclusive_sales_are_never_a_proxy_for_unrelated_or_mixed_columns(scenario, expected):
+    quarter, annual, cutoff = _packet()
+    periods = (quarter.current_quarter, quarter.prior_quarter)
+
+    def add(gaap):
+        inclusive = "RevenueFromContractWithCustomerIncludingAssessedTax"
+        for tag, pair in {
+            inclusive: (120, 100),
+            "BusinessAcquisitionsProFormaRevenue": (120, 90),
+            "CostOfGoodsAndServicesSold": (70, 65),
+            "GrossProfit": (50, 34 if scenario == "prior_mismatch" else 35),
+        }.items():
+            gaap[tag] = {
+                "units": {
+                    "USD": [
+                        _amount(value, filing=quarter.filing, period=period)
+                        for value, period in zip(pair, periods, strict=True)
+                    ]
+                }
+            }
+        if scenario == "pro_forma_only":
+            del gaap[inclusive]
+        if scenario in ("primary", "one_primary"):
+            facts = gaap[inclusive]["units"]["USD"]
+            gaap["Revenues"] = {"units": {"USD": facts if scenario == "primary" else facts[:1]}}
+
+    q, _ = _edit(quarter, annual, add)
+    row = q.observe(issuer_cik=_CIK, cutoff=cutoff)[0]
+    if expected is None:
+        assert isinstance(row.prior, str)
+    else:
+        assert row.current.concept == row.prior.concept == f"us-gaap:{expected}"
 
 
 @pytest.mark.parametrize(

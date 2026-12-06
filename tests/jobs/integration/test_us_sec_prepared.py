@@ -538,9 +538,9 @@ def test_same_bundle_new_recipe_keeps_original_until_a_later_evaluation(prepared
     store, pin, finance, stamp = prepared
     bundle = "sec:fixed:v2:" + "7" * 64
     old_finance = _with_finance_reference(
-        replace(finance, operands_by_instrument={}), bundle + ":recipe:native-fiscal-v9"
+        replace(finance, operands_by_instrument={}), bundle + ":recipe:native-fiscal-v10"
     )
-    fixed = _with_finance_reference(finance, bundle + ":recipe:native-fiscal-v10")
+    fixed = _with_finance_reference(finance, bundle + ":recipe:native-fiscal-v11")
     key = us_split_current.SPLIT_CURRENT_KEY
 
     def save(data, at):

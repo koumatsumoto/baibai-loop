@@ -7,7 +7,6 @@ from decimal import Context, Decimal, Inexact, localcontext
 from typing import Literal
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
-    _REVENUE_CONCEPTS,
     SecFilingWitness,
     SecIssuerUsdObservation,
     SecPublicFilingObservation,
@@ -19,6 +18,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     _PinnedCompanyFacts,
     _quarter_position,
     _read_amount,
+    _reported_gross_profit_sales,
     _UnavailableReceipt,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
@@ -138,57 +138,19 @@ def observe_sec_quarter_inputs(
             operating_margin_applicable,
         )
 
-    if operating_margin_applicable is None and _has_reported_gross_profit_basis(quarterly, quarter):
+    if (
+        operating_margin_applicable is None
+        and _reported_gross_profit_sales(
+            quarterly, (quarter.current_quarter, quarter.prior_quarter)
+        )
+        is not None
+    ):
         operating_margin_applicable = True
     amounts = SecFinancialOperands(
         _parent_equity(quarterly, index, quarter.report_end),
         _ttm_operating_income(quarterly, quarter, prior_fiscal_year, cutoff=cutoff),
     )
     return amounts, operating_margin_applicable
-
-
-def _has_reported_gross_profit_basis(
-    source: _PinnedCompanyFacts, quarter: SecFiscalQuarterInput
-) -> bool:
-    """Test the same consolidated revenue-and-cost presentation in both filed quarters."""
-    periods = (quarter.current_quarter, quarter.prior_quarter)
-    try:
-        current, prior = (_observe(source, period, _REVENUE_CONCEPTS) for period in periods)
-        if (
-            not isinstance(current, SecIssuerUsdObservation)
-            or not isinstance(prior, SecIssuerUsdObservation)
-            or current.concept != prior.concept
-        ):
-            return False
-        # A cost concept must cover both columns, and a second concept cannot
-        # contradict it. Never mix concepts or find an arbitrary matching subtotal.
-        cost_pairs = set()
-        for concept in ("us-gaap:CostOfRevenue", "us-gaap:CostOfGoodsAndServicesSold"):
-            cost, prior_cost = (_read_amount(source, period, concept) for period in periods)
-            if isinstance(cost, str) and isinstance(prior_cost, str):
-                continue
-            if isinstance(cost, str) or isinstance(prior_cost, str):
-                return False
-            cost_pairs.add((cost[0], prior_cost[0]))
-        if len(cost_pairs) != 1:
-            return False
-        with localcontext(_TTM_CONTEXT) as context:
-            for sale, period, cost_amount in zip(
-                (current, prior), periods, cost_pairs.pop(), strict=True
-            ):
-                gross = _read_amount(source, period, "us-gaap:GrossProfit")
-                operating = _read_amount(source, period, "us-gaap:OperatingIncomeLoss")
-                if (
-                    sale.amount <= 0
-                    or cost_amount < 0
-                    or isinstance(gross, str)
-                    or isinstance(operating, str)
-                    or context.subtract(sale.amount, cost_amount) != gross[0]
-                ):
-                    return False
-    except (ValueError, ArithmeticError):
-        return False
-    return True
 
 
 def _parent_equity(
