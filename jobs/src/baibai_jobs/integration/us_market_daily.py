@@ -481,6 +481,11 @@ def _advance_sec_filings(
             "no_matching_row": no_matching_row,
             "not_verified": missing_facts - no_matching_row,
         }
+    unreadable = sum(
+        outcome == "retained_original_not_verified" for outcome in result.outcomes.values()
+    )
+    if unreadable:
+        report["retained_original_not_verified"] = unreadable
     if result.discovery_status is not None:
         report["discovery_status"] = result.discovery_status
     return report
