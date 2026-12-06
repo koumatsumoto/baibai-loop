@@ -182,6 +182,11 @@ def rolling_projection(tmp_path):
                     ("OUT", _PRIOR, Decimal("103"), traded),
                     ("REVISED", _PREFIX, Decimal("202"), traded),
                     ("REVISED", _FROM, Decimal("202"), traded),
+                    ("REVISED", _ADD, Decimal("101"), traded),
+                    ("CORRECTED", _PREFIX, Decimal("99"), traded),
+                    ("CORRECTED", _FROM, Decimal("101"), traded),
+                    ("CORRECTED", _PRIOR, Decimal("107"), traded),
+                    ("CORRECTED", _ADD, Decimal("101"), traded),
                 ],
             )
         ],
@@ -225,7 +230,7 @@ def test_completed_split_roll_updates_only_requested_settled_range(rolling_proje
     assert output.read_bytes() == on_disk
 
 
-def test_revised_split_close_reseeds_derivative_and_next_close_keeps_advancing(rolling_projection):
+def test_revised_first_overlap_excludes_old_scale_but_preserves_physical_rows(rolling_projection):
     from baibai_jobs.integration.us_history_projection import advance_current_history
 
     output = rolling_projection
@@ -251,7 +256,7 @@ def test_revised_split_close_reseeds_derivative_and_next_close_keeps_advancing(r
     next_capture = capture_daily_bars(
         DailyBarsQuery(
             ("REVISED",),
-            _PRIOR,
+            _PREFIX,  # Wider next query must not reactivate old physical marks.
             monday,
             "-",
             "split",
@@ -260,7 +265,9 @@ def test_revised_split_close_reseeds_derivative_and_next_close_keeps_advancing(r
         ),
         request_id="following-session-sip-split",
         transport=lambda _: BarsResponse(
-            200, cutoff, _bars({"REVISED": [_bar(_ADD, volume=1), _bar(_LATEST, volume=1)]})
+            200,
+            cutoff,
+            _bars({"REVISED": [_bar(day, volume=1) for day in (_PREFIX, _FROM, _ADD, _LATEST)]}),
         ),
     )
     assert advance_current_history(
@@ -275,23 +282,65 @@ def test_revised_split_close_reseeds_derivative_and_next_close_keeps_advancing(r
         assert [tuple(row) for row in db.execute("SELECT * FROM archive_period")] == [
             (2026, "f" * 64)
         ]
+        assert [tuple(row) for row in db.execute("SELECT * FROM split_basis_start")] == [
+            ("REVISED", _FROM.isoformat())
+        ]
+        assert (
+            db.execute(
+                "SELECT close FROM split_close WHERE symbol=? AND session=?",
+                ("REVISED", _PREFIX.isoformat()),
+            ).fetchone()[0]
+            == "202"
+        )
     assert not advance_current_history(
         output, captures=(next_capture,), calendar=next_calendar, cutoff_at=cutoff
     )
 
 
-def test_absent_overlap_does_not_discard_an_older_seed(rolling_projection):
+def test_single_ordinary_price_correction_preserves_the_longer_prefix(rolling_projection):
+    output = rolling_projection
+    positive = ArchiveActivity.POSITIVE_VOLUME
+    capture = _rolling_capture(
+        ("CORRECTED",),
+        {"CORRECTED": [_bar(day, volume=1) for day in (_FROM, _PRIOR, _ADD)]},
+    )
+    assert _refresh(output, capture)
+    assert _marks(output, "CORRECTED") == (
+        ArchiveMark(_PREFIX, Decimal("99"), positive),
+        ArchiveMark(_FROM, Decimal("101"), positive),
+        ArchiveMark(_PRIOR, Decimal("101"), positive),
+        ArchiveMark(_ADD, Decimal("101"), positive),
+    )
+    with closing(connect_read_only(output)) as db:
+        assert not db.execute("SELECT * FROM split_basis_start").fetchall()
+    assert not _refresh(output, capture)
+
+
+def test_no_traded_overlap_may_start_new_window_but_empty_never_can(rolling_projection):
     output = rolling_projection
     before = output.read_bytes()
-    capture = _rolling_capture(("REVISED",), {"REVISED": [_bar(_ADD, volume=1)]})
-    assert not _refresh(output, capture)
+    unavailable = _rolling_capture(("REVISED",), {"REVISED": [{**_bar(_ADD, volume=0), "n": 0}]})
+    assert not _refresh(output, unavailable)
     assert output.read_bytes() == before
+    capture = _rolling_capture(("REVISED",), {"REVISED": [_bar(_PRIOR, volume=1)]})
+    assert _refresh(output, capture)
+    assert _marks(output, "REVISED") == (
+        ArchiveMark(_PRIOR, Decimal("101"), ArchiveActivity.POSITIVE_VOLUME),
+    )
+    with closing(connect_read_only(output)) as db:
+        assert (
+            db.execute(
+                "SELECT close FROM split_close WHERE symbol=? AND session=?",
+                ("REVISED", _PREFIX.isoformat()),
+            ).fetchone()[0]
+            == "202"
+        )
 
 
 @pytest.mark.parametrize(("second_status", "delay"), [(503, 0), (200, 60)])
 def test_bad_next_batch_rolls_back_all_writes(rolling_projection, second_status, delay):
     output = rolling_projection
-    first = _rolling_capture(("DIRECT",), {"DIRECT": [_bar(_FROM, volume=1)]})
+    first = _rolling_capture(("REVISED",), {"REVISED": [_bar(_FROM, volume=1)]})
     second = _rolling_capture(
         ("OUT",),
         {},

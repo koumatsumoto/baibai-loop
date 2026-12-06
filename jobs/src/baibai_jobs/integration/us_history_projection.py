@@ -29,6 +29,10 @@ CREATE TABLE archive_period (
     year INTEGER PRIMARY KEY,
     manifest_sha256 TEXT NOT NULL
 ) STRICT;
+CREATE TABLE split_basis_start (
+    symbol TEXT PRIMARY KEY,
+    session TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
 CREATE TABLE split_close (
     symbol TEXT NOT NULL,
     session TEXT NOT NULL,
@@ -145,35 +149,53 @@ def project_us_history(
     _write_projection(output, (_period_rows(store, period) for period in scopes))
 
 
+def _basis_floor(db: sqlite3.Connection, symbol: str) -> str:
+    row = db.execute("SELECT session FROM split_basis_start WHERE symbol = ?", (symbol,)).fetchone()
+    return str(row[0]) if row else ""
+
+
 def _replace_settled(
     db: sqlite3.Connection, symbol: str, *, start: str, end: str, observed: dict[str, _MarkValues]
 ) -> None:
+    # A wider later query may not reactivate rows from an earlier split basis.
+    floor = _basis_floor(db, symbol)
+    effective_start = max(floor, start)
+    observed = {day: value for day, value in observed.items() if day >= effective_start}
     saved = {
         day: (Decimal(close), ArchiveActivity(activity))
         for day, close, activity in db.execute(
             "SELECT session,close,activity FROM split_close "
             "WHERE symbol = ? AND session >= ? AND session < ?",
-            (symbol, start, end),
+            (symbol, effective_start, end),
         )
     }
     traded = ArchiveActivity.POSITIVE_VOLUME
     common = [
         saved[day][0] == close
-        for day, (close, activity) in observed.items()
+        for day, (close, activity) in sorted(observed.items())
         if activity is traded and day in saved and saved[day][1] is traded
     ]
-    if common and not all(common):
-        # A verified revised close cannot witness the old scale. Keep the new
-        # settled window, but do not let its anchors certify the older derivative.
-        db.execute("DELETE FROM split_close WHERE symbol = ? AND session < ?", (symbol, start))
-    elif (
+    # Two agreeing closes, including the earliest one, retain the prefix for
+    # an isolated later change. A disagreeing first close cannot witness it.
+    changed = common.count(False)
+    needs_basis = changed > 0 and not (len(common) >= 3 and common[0] and changed == 1)
+    if (
         not common
         and db.execute(
-            "SELECT 1 FROM split_close WHERE symbol = ? AND session < ? LIMIT 1", (symbol, start)
+            "SELECT 1 FROM split_close WHERE symbol = ? AND session >= ? AND session < ? LIMIT 1",
+            (symbol, floor, effective_start),
         ).fetchone()
     ):
-        # Absence of a traded witness is not evidence that the old marks changed.
-        return
+        if not any(activity is traded for _, activity in observed.values()):
+            return  # No verified new trade with which to start a fresh window.
+        needs_basis = True
+    if needs_basis:
+        # Keep the earlier marks. Only their eligibility for the current model changes.
+        db.execute(
+            "INSERT INTO split_basis_start VALUES (?,?) ON CONFLICT(symbol) DO UPDATE "
+            "SET session=excluded.session WHERE excluded.session > split_basis_start.session",
+            (symbol, effective_start),
+        )
     db.executemany(
         "DELETE FROM split_close WHERE symbol = ? AND session = ?",
         ((symbol, day) for day in saved.keys() - observed.keys()),
@@ -250,6 +272,6 @@ def read_archive_marks(
         for day, close, activity in connection.execute(
             "SELECT session,close,activity FROM split_close "
             "WHERE symbol = ? AND session BETWEEN ? AND ? ORDER BY session",
-            (symbol, start.isoformat(), end.isoformat()),
+            (symbol, max(_basis_floor(connection, symbol), start.isoformat()), end.isoformat()),
         )
     )

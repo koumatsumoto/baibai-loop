@@ -133,9 +133,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"PASS {stage}")
             stage = "captured_latest"
             latest = json.loads(args.latest_json.read_bytes())
+            generated_at = datetime.fromisoformat(latest["generated_at"])
             if not (
                 latest["status"] == "ready"
                 and latest["error"] is None
+                and generated_at.utcoffset() is not None
+                and expected.published_at <= generated_at
+                and all(
+                    row.recorded_at <= generated_at
+                    for row in (*expected.corrections, *expected.human_reports)
+                )
                 and encode_json(latest["proposal"]) == encode_json(expected.model_dump(mode="json"))
             ):
                 raise ValueError

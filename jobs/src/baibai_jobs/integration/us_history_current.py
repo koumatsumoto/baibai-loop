@@ -67,6 +67,7 @@ def _open(store: Boto3R2Store, directory: Path) -> sqlite3.Connection | None:
         db = connect_read_only(database)
         try:
             db.execute("SELECT symbol, session, close, activity FROM split_close LIMIT 0")
+            db.execute("SELECT symbol, session FROM split_basis_start LIMIT 0")
         except sqlite3.Error:
             db.close()
             raise

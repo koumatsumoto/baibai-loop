@@ -9,6 +9,12 @@ import pytest
 from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
 from tools.diagnostics.check_served_proposal import main
 
+from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
+    HumanProposalReportDraft,
+    ProposalCorrectionDraft,
+    ProposalReference,
+)
+from baibai_engine.investment_judgment.trade_proposal.records import ProposalRecordService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.sources.proposal import read_proposal_views
 
@@ -72,6 +78,87 @@ def test_matches_exact_latest_and_completed_v5_case_without_history(fixed, capsy
         "PASS completed_case",
     ]
     assert before == (case.app.read_bytes(), latest.read_bytes())
+
+
+@pytest.mark.parametrize("clock", [None, "not-a-clock", "2026-10-15T18:00:00"])
+def test_jp_detail_link_clock_is_required_even_when_signed_content_is_exact(fixed, capsys, clock):
+    case, published, latest = fixed
+    body = json.loads(latest.read_bytes())
+    if clock is None:
+        del body["generated_at"]
+    else:
+        body["generated_at"] = clock
+    latest.write_text(json.dumps(body), encoding="utf-8")
+    assert main([*_args(case.app, latest), "--proposal-id", published.proposal_id]) == 1
+    assert capsys.readouterr().out.splitlines() == ["PASS app_publication", "FAIL captured_latest"]
+
+
+def test_generated_clock_covers_visible_human_report_receipt(fixed, capsys):
+    case, published, latest = fixed
+    received = published.published_at + timedelta(minutes=1)
+    ProposalRecordService(case.app, clock=lambda: received).report(
+        HumanProposalReportDraft(
+            report_id="synthetic-visible-report",
+            proposal_ref=ProposalReference(
+                proposal_id=published.proposal_id, draft_sha256=published.review.draft_sha256
+            ),
+            outcome="not_purchased",
+            statement="合成の報告",
+            reported_at=published.published_at,
+        )
+    )
+    _capture(case, latest)
+    body = json.loads(latest.read_bytes())
+    assert body["proposal"]["human_reports"][0]["report_id"] == "synthetic-visible-report"
+    args = [*_args(case.app, latest), "--proposal-id", published.proposal_id, "--require-completed"]
+    for stamp in (published.published_at - timedelta(days=1), received - timedelta(microseconds=1)):
+        body["generated_at"] = stamp.isoformat()
+        latest.write_text(json.dumps(body), encoding="utf-8")
+        assert main(args) == 1
+        assert capsys.readouterr().out.splitlines()[-1] == "FAIL captured_latest"
+    body["generated_at"] = received.isoformat()
+    latest.write_text(json.dumps(body), encoding="utf-8")
+    assert main(args) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "PASS completed_case"
+
+
+def test_corrected_latest_uses_effective_receipt_without_reconstructing_prior_view(
+    tmp_path, capsys
+):
+    case = backend_case(tmp_path)
+    first = _publish(case)
+    second = _publish(
+        case,
+        at=PUBLISHED + timedelta(minutes=1),
+        action="no_action",
+        proposal_id="investment-proposal-00000000-0000-4000-8000-000000000004",
+    )
+    received = second.published_at + timedelta(minutes=1)
+    replacement = ProposalReference(
+        proposal_id=first.proposal_id, draft_sha256=first.review.draft_sha256
+    )
+    erroneous = ProposalReference(
+        proposal_id=second.proposal_id, draft_sha256=second.review.draft_sha256
+    )
+    ProposalRecordService(case.app, clock=lambda: received).correct(
+        ProposalCorrectionDraft(
+            correction_id="synthetic-current-correction",
+            erroneous_ref=erroneous,
+            replacement_ref=replacement,
+            reason="合成の訂正",
+        ),
+        expected_latest_ref=erroneous,
+    )
+    latest = _capture(case, tmp_path / "private-latest.json")
+    args = [*_args(case.app, latest), "--proposal-id", first.proposal_id]
+    assert main(args) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "PASS captured_latest"
+    raw = json.loads(latest.read_bytes())
+    assert raw["proposal"]["corrections"][0]["correction_id"] == "synthetic-current-correction"
+    raw["generated_at"] = second.published_at.isoformat()
+    latest.write_text(json.dumps(raw), encoding="utf-8")
+    assert main(args) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "FAIL captured_latest"
 
 
 def test_missing_market_and_unreadable_prior_report_do_not_block_current_v5(tmp_path, capsys):
