@@ -514,7 +514,10 @@ def require_close_receipt(draft: ReportDraft, sip_proof: CloseProof | None = Non
             session_close_at=draft.session_close_at,
             cutoff_at=draft.cutoff_at,
         )
-        if observation != daily.model_dump(mode="json"):
+        # A display scale is not a different price. Other evidence remains exactly as cited.
+        if daily.price_usd != finite_decimal(observation.pop("price_usd")) or observation != (
+            daily.model_dump(mode="json", exclude={"price_usd"})
+        ):
             raise ValueError("daily close differs from the fixed SIP bars capture")
         return
     close = draft.official_close
