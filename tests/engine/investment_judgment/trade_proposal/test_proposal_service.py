@@ -2106,3 +2106,31 @@ def test_authored_proposal_yaml_fails_before_check_or_publish(
         assert private not in result.out
     assert case.app.read_bytes() == before
     assert draft.read_text(encoding="utf-8") == text
+
+
+def test_no_action_does_not_use_optional_listing_for_economic_comparison(tmp_path):
+    case = backend_case(tmp_path, stance="unsupported")
+    draft = reviewed_proposal(case, action="no_action")
+    assert draft.inputs.security_classification
+    assert draft.inputs.quotes[0].price_yen == 1100
+
+    def unexpected_listing_read():
+        pytest.fail("a no-action proposal does not offer execution")
+
+    service = TradeProposalService(
+        case.app,
+        listing_reader=unexpected_listing_read,
+        sqlite_path=case.market,
+        clock=lambda: PUBLISHED,
+    )
+    assert service.check(draft).valid
+    assert service.publish(draft).items[0].action == "no_action"
+
+
+def test_order_proposal_still_requires_current_target_classification(tmp_path):
+    case = backend_case(tmp_path)
+    draft = reviewed_proposal(case, action="buy")
+    assert draft.inputs.security_classification
+    changed = TradeProposalService(case.app, sqlite_path=case.market, clock=lambda: PUBLISHED)
+    with pytest.raises(ProposalConflictError, match="proposal input facts changed"):
+        changed.check(draft)

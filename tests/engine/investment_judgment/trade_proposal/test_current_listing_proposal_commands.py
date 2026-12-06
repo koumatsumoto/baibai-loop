@@ -13,10 +13,9 @@ from tests.helpers.proposal import (
     PREPARED,
     PROPOSAL_ID,
     PUBLISHED,
-    authored_defer_fixture,
     backend_case,
-    bind_review,
     read_saved_proposal,
+    reviewed_proposal,
     write_jp_proposal_listing,
 )
 
@@ -160,17 +159,7 @@ def test_each_command_pins_once_and_saved_retry_never_decodes_current_file(
         ]
         == "Standard"
     )
-    draft = authored_defer_fixture(
-        operation_id=case.operation.operation_id,
-        proposal_id=PROPOSAL_ID,
-        db_path=case.app,
-        sqlite_path=case.market,
-        now=PREPARED,
-        listing_reader=lambda: source,
-    )
-    proposal = bind_review(
-        draft, {case.pair.assessment_id: case.pair.document}, reviewed_at=PREPARED.isoformat()
-    )
+    proposal = reviewed_proposal(case, action="buy")
     path = tmp_path / "synthetic-proposal.yaml"
     path.write_text(
         yaml.safe_dump(proposal.model_dump(mode="json"), allow_unicode=True), encoding="utf-8"

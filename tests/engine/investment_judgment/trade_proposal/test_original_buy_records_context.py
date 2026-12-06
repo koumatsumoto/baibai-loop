@@ -6,6 +6,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from tests.helpers.assessment_v1 import assessment_id, pair_payload
 from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.proposal import (
     PROPOSAL_ID,
@@ -17,6 +18,7 @@ from tests.helpers.proposal import (
     reviewed_proposal,
 )
 
+from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
 from baibai_engine.investment_judgment.trade_proposal.contracts import proposal_draft_sha256
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
@@ -29,6 +31,7 @@ from baibai_engine.investment_judgment.workflow.operation.models import Operatio
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.portfolio.ledger.events import ExecutionEvent, ReservationEvent
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
+from baibai_web.sources.proposal import read_proposal_views
 
 START = PUBLISHED + timedelta(minutes=20)
 RECEIPT = PUBLISHED + timedelta(hours=1)
@@ -239,3 +242,58 @@ def test_no_legacy_buy_report_is_needed_for_current_proposal(tmp_path, scope):
     assert published.items[0].ticker == context.research_scope.targets[0].ticker
     assert f.store.load_with_head() == ledger
     assert read_saved_proposal(proposal_id=published.proposal_id, db_path=f.case.app) == published
+
+
+def test_current_no_action_survives_archived_unrelated_purchase_assessment(tmp_path):
+    f = _setup(tmp_path, scope="specified_stocks")
+    doc, review = pair_payload(ticker="5678", review_number=59)
+    pair = AssessmentStoreService(f.case.app, clock=lambda: START).publish_reviewed_assessment(
+        assessment_id(59), doc, review
+    )
+    ops = OperationService(f.case.app, runs_path=f.case.runs)
+    ops.record_assessment(f.operation.operation_id, pair.assessment_id, now=START)
+    nextid = "investment-proposal-00000000-0000-4000-8000-000000000022"
+    draft = authored_defer_fixture(
+        db_path=f.case.app,
+        proposal_id=nextid,
+        operation_id=f.operation.operation_id,
+        listing_reader=f.case.listing_reader,
+        sqlite_path=f.case.market,
+        now=NOW,
+    )
+    item = draft["items"][0]
+    item.update(action="no_action", rationale="同じ元手を維持する。注文しない。")
+    del item["blockers"], item["resume_conditions"]
+    draft.update(
+        headline="現在の5678", comparison="同額現金で待機。", forgone="現時点の機会を逃し得る。"
+    )
+    signed = bind_review(draft, {pair.assessment_id: pair.document}, reviewed_at=NOW)
+    current = TradeProposalService(
+        f.case.app,
+        listing_reader=f.case.listing_reader,
+        sqlite_path=f.case.market,
+        clock=lambda: NOW,
+    ).publish(signed)
+    assert current.inputs.positions[0].ticker == "1234"
+    assert current.items[0].ticker == "5678"
+    assert (
+        current.inputs.positions[0].original_assessment_ref.assessment_id
+        == f.case.pair.assessment_id
+    )
+    assert read_proposal_views(f.case.app, generated_at=NOW).latest.status == "ready"
+
+    with closing(sqlite3.connect(f.case.app)) as db, db:
+        db.execute("DROP TRIGGER stock_assessment_immutable")
+        db.execute(
+            "UPDATE stock_assessment SET payload='{}' WHERE assessment_id=?",
+            (f.case.pair.assessment_id,),
+        )
+    latest = read_proposal_views(f.case.app, generated_at=NOW).latest
+    assert latest.status == "ready"
+    assert latest.proposal.proposal_id == nextid
+    # Unlike the former purchase rationale for 1234, the exact current case is essential.
+    with closing(sqlite3.connect(f.case.app)) as db, db:
+        db.execute(
+            "UPDATE stock_assessment SET payload='{}' WHERE assessment_id=?", (pair.assessment_id,)
+        )
+    assert read_proposal_views(f.case.app, generated_at=NOW).latest.status == "unavailable"

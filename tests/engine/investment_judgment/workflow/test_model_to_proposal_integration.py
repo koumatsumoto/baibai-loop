@@ -1883,9 +1883,7 @@ def test_cash_choice_uses_verified_finite_right_not_issuer_stance(tmp_path, monk
         saved.append(published)
         [item] = published.items
         assert "terms" not in item.model_dump(mode="json")
-        shown = read_latest_proposal(
-            case.app, generated_at=now + timedelta(minutes=2)
-        ).proposal
+        shown = read_latest_proposal(case.app, generated_at=now + timedelta(minutes=2)).proposal
         [view] = shown.items
         assert (view.action, view.rationale) == (item.action, item.rationale)
         assert view.assessment.investment_case_status == pair.document.investment_case.status

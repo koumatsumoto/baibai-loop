@@ -105,8 +105,13 @@ def _load_investment_proposal(
                 raise ProposalConflictError("stored proposal assessment ticker differs")
             if pairs is not None:
                 pairs[pair.assessment_id] = pair
+    # Only rows for a current holding judgment can display its original rationale.
+    # An unrelated position's old reference must not decide whether the new proposal is readable.
+    holding_targets = {
+        target.ticker for target in proposal.research_scope.targets if target.purpose == "holding"
+    }
     for position in proposal.inputs.positions:
-        if position.original_assessment_ref is not None:
+        if position.ticker in holding_targets and position.original_assessment_ref is not None:
             pair = require_assessment_ref(connection, position.original_assessment_ref)
             if pair.document.input_snapshot.ticker != position.ticker:
                 raise ProposalConflictError("stored original assessment ticker differs")
