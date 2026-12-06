@@ -30,10 +30,16 @@ from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 START = PREPARED - timedelta(minutes=3)
 
 
-def _seed(tmp_path, *, planned=True, external=True, technical=None, market=None):
+def _seed(
+    tmp_path, *, planned=True, external=True, technical=None, market=None, shared_market=None
+):
     payloads = [
         ("company_financials", "1234", {"known_loss": -10}),
-        ("market_context", "market", {"value": None, "reason": "not_observed"}),
+        (
+            "market_context",
+            "market",
+            {"value": None, "reason": "not_observed", **(shared_market or {})},
+        ),
     ]
     if technical is not None:
         payloads.append(("technical_analysis", "1234", technical))
@@ -209,8 +215,24 @@ def test_final_context_keeps_saved_environment_without_source_or_latest_head(
         "price_path": {"freshness": "stale"},
         "rsi_14bar": {"rsi": 67},
     }
+    us_industry = {
+        "previous_session": "2026-10-12",
+        "latest_session": "2026-10-13",
+        "us_session_close_at": "2026-10-13T16:00:00-04:00",
+        "received_at": "2026-10-13T20:20:00+00:00",
+        "split_sha256": "b" * 64,
+        "price_source": "alpaca_sip_daily_split",
+        "price_basis": "split_adjusted_close_not_total_return",
+        "return_basis": "log_close_to_close",
+        "spy_log_return_pct": 0.5,
+        "soxx_log_return_pct": -1.5,
+        "soxx_minus_spy_log_pp": -2.0,
+        "jp_preopen_proven": False,
+    }
     runs, generation = _seed(
-        tmp_path, technical=None if momentum_status == "not_generated" else technical
+        tmp_path,
+        technical=None if momentum_status == "not_generated" else technical,
+        shared_market={"us_industry": us_industry},
     )
     app, market = tmp_path / "app.sqlite", tmp_path / "absent-market.sqlite"
     seed_ledger(
@@ -280,6 +302,8 @@ def test_final_context_keeps_saved_environment_without_source_or_latest_head(
     assert "saved_analysis_context" in payload
     expected = project_generated_inputs(saved.inputs.generation, proposal_view=True)
     assert payload["saved_analysis_context"] == expected
+    common = payload["saved_analysis_context"]["shared_subjects"]["market"]["models"]
+    assert common["market_context"]["us_industry"] == us_industry
     row = payload["saved_analysis_context"]["securities"]["1234"]
     if momentum_status == "not_generated":
         assert "technical_analysis" in row["not_generated"]
