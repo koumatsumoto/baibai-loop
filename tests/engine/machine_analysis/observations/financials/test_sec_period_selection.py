@@ -93,6 +93,79 @@ def _select(filings, rows, *, cutoff=_CUTOFF, other_facts=None):
     return select_sec_fiscal_periods(captured, filings, expected_cik=_CIK, cutoff=cutoff)
 
 
+def _twelve_week_packet(*, quarter, fiscal_days=364, drift=0, current_days=84):
+    prior_start = date(2024, 12, 29)
+    current_start = prior_start + timedelta(days=fiscal_days)
+    annual_end = current_start - timedelta(days=1)
+    elapsed = timedelta(weeks=12 * (quarter - 1) + drift)
+    current_quarter = current_start + elapsed
+    prior_quarter = prior_start + elapsed
+    current_end = current_quarter + timedelta(days=current_days - 1)
+    prior_end = prior_quarter + timedelta(weeks=12, days=-1)
+    annual = _evidence("10-K", sequence=11, end=annual_end)
+    report = _evidence("10-Q", sequence=13, end=current_end)
+    rows = [
+        _row(annual, prior_start, annual_end, 100),
+        _row(annual, prior_start - timedelta(weeks=52), prior_start - timedelta(days=1), 90),
+        _row(report, current_quarter, current_end, 22),
+        _row(report, prior_quarter, prior_end, 20),
+    ]
+    if quarter != 1:
+        rows.extend(
+            (_row(report, current_start, current_end, 80), _row(report, prior_start, prior_end, 70))
+        )
+    return annual, report, rows
+
+
+@pytest.mark.parametrize(("quarter", "fiscal_days"), [(1, 364), (2, 371), (3, 364)])
+def test_twelve_week_quarters_use_paired_actual_weekly_fiscal_columns(quarter, fiscal_days):
+    annual, report, rows = _twelve_week_packet(quarter=quarter, fiscal_days=fiscal_days)
+    result = _select((annual, report), rows)
+    assert result is not None
+    periodic = result.periodic
+    assert isinstance(periodic, SecFiscalQuarterInput)
+    assert periodic.reporting_quarter == f"Q{quarter}"
+    assert periodic.current_quarter.is_twelve_week_quarter
+    assert periodic.prior_quarter.is_twelve_week_quarter
+    income = observe_sec_financial_operands(
+        periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+    ).ttm_operating_income
+    assert isinstance(income, SecTTMOperatingIncome)
+    assert income.amount_usd == Decimal(102 if quarter == 1 else 110)
+    assert (income.period.end - income.period.start).days + 1 == fiscal_days
+    comparable = periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(comparable, tuple)
+    op = next(row for row in comparable if row.metric == "operating_income")
+    assert op.current.amount == Decimal(22)
+    assert op.prior.amount == Decimal(20)
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"quarter": 3, "drift": -1},
+        {"quarter": 1, "current_days": 89},
+        {"quarter": 3, "fiscal_days": 365},
+    ],
+    ids=["misaligned-YTD", "mixed-cadences", "civil-year"],
+)
+def test_short_quarters_do_not_admit_period_transitions(inputs):
+    annual, report, rows = _twelve_week_packet(**inputs)
+    assert _select((annual, report), rows) is None
+
+
+def test_twelve_week_ttm_keeps_prior_ytd_restatement_conflict():
+    annual, report, rows = _twelve_week_packet(quarter=3)
+    annual_prior_ytd = dict(rows[-1], accn=annual[0].accession, form="10-K", val=71)
+    result = _select((annual, report), [*rows, annual_prior_ytd])
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalQuarterInput)
+    income = observe_sec_financial_operands(
+        result.periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+    ).ttm_operating_income
+    assert income == "incomparable_periods"
+
+
 def test_quarter_and_ytd_replay_against_one_exact_preceding_full_year():
     quarter, annual, rows = _packet()
     result = _select((annual, quarter), rows)
