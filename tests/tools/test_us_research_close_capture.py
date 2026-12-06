@@ -295,7 +295,6 @@ def test_private_capture_preserves_exact_source_and_reads_through_the_research_c
         ("invalid_digest", 2, 0),
         ("different_asset", 2, 0),
         ("changed_listing_pin", 2, 0),
-        ("new_identity_after_close", 2, 1),
         ("calendar_403", 4, 1),
         ("closed_calendar_day", 2, 1),
         ("new_later_session", 2, 1),
@@ -326,16 +325,6 @@ def test_no_private_write_without_one_valid_current_source_observation(
         fixture.stage_request(asset_id="12345678-1234-1234-1234-1234567890ab")
     elif fault == "changed_listing_pin":
         fixture.stage_request(listing_master_sha256="a" * 64)
-    elif fault == "new_identity_after_close":
-        newer = datetime(2026, 11, 30, 21, 1, tzinfo=UTC)
-        current = fixture.current
-        late = replace(current.slice.rows[0], identity_since=_DAY, identity_observed_at=newer)
-        current = replace(
-            current, received_at=newer, slice=replace(current.slice, rows=(late,), session=_DAY)
-        )
-        changed = encode_current_listing_master({"US": current})
-        fixture.store.store_object(LISTING_MASTER_CURRENT_KEY, changed)
-        fixture.stage_request(listing_master_sha256=sha256(changed).hexdigest())
     elif fault == "calendar_403":
         fixture.transport(calendar_status=403)
     elif fault == "closed_calendar_day":
@@ -385,6 +374,27 @@ def test_no_private_write_without_one_valid_current_source_observation(
     assert capsys.readouterr() == ("", "")
     if fault in {"untrusted_ref", "invalid_digest"}:
         assert not fixture.connections
+
+
+def test_private_capture_uses_current_target_first_observed_after_close(fixture):
+    newer = datetime(2026, 11, 30, 21, 1, tzinfo=UTC)
+    current = fixture.current
+    late = replace(current.slice.rows[0], identity_since=_DAY, identity_observed_at=newer)
+    current = replace(
+        current, received_at=newer, slice=replace(current.slice, rows=(late,), session=_DAY)
+    )
+    changed = encode_current_listing_master({"US": current})
+    fixture.store.store_object(LISTING_MASTER_CURRENT_KEY, changed)
+    fixture.stage_request(listing_master_sha256=sha256(changed).hexdigest())
+    assert job.main() == 0
+    assert len(fixture.requests) == 2
+    assert fixture.store.put_keys == [_KEY]
+    proof = json.loads(fixture.store.values[_KEY].body)
+    assert (proof["ticker"], proof["expected_date"], proof["instrument_id"]) == (
+        "TEST",
+        _DAY.isoformat(),
+        fixture.instrument,
+    )
 
 
 def test_existing_or_mismatched_private_object_cannot_be_replaced_or_reported_saved(

@@ -260,7 +260,7 @@ def test_additional_primary_venue_requires_its_generated_daily_handoff(
     assert spec["start"] == spec["end"] == _FRI.isoformat()
     wire_end_at = datetime.fromisoformat(wire_end) if "T" in wire_end else None
     assert spec.get("end_at") == (wire_end_at.isoformat() if wire_end_at is not None else None)
-    fixed, pin = _daily_close_proof(
+    fixed, committed = _daily_close_proof(
         SimpleNamespace(
             expected_session_et=_FRI,
             session_close_at=calendar.session(_FRI).close_at,
@@ -269,7 +269,7 @@ def test_additional_primary_venue_requires_its_generated_daily_handoff(
         manifest,
     )
     assert fixed.query.end_at == wire_end_at
-    assert pin == sha256(pinned.read_bytes()).hexdigest()
+    assert committed
     _app_roundtrip(
         tmp_path,
         capsys,
@@ -407,8 +407,8 @@ def _app_roundtrip(
     manifest.write_bytes(original_proof)
     assert research_cli(initial, now=at) == 0
     binding = json.loads(capsys.readouterr().out)
-    replacement = tmp_path / "same-label-other-instrument.json"
-    another = (((venue, ticker), 999),)
+    replacement = tmp_path / "different-instrument.json"
+    another = (((venue, "OTHER"), 999),)
     prior = observe_alpaca_us(another, at=acquired_at - timedelta(days=3))
     current = observe_alpaca_us(another, at=acquired_at, previous=prior)
     replacement.write_bytes(encode_current_listing_master({"US": current}))
@@ -459,7 +459,7 @@ def _app_roundtrip(
             "revisit_when": "根拠更新時。",
         },
     )
-    # The formal decision still re-checks semantic identity rather than byte equality.
+    # A listing refresh does not modify the committed price receipt or the reviewed target.
     repin = tmp_path / "same-instruments-refreshed.json"
     listings = read_local_listing_master(pinned)
     listings["US"] = replace(
@@ -468,6 +468,15 @@ def _app_roundtrip(
     repin.write_bytes(encode_current_listing_master(listings))
     assert repin.read_bytes() != pinned.read_bytes()
     formal_context = [context[0], str(repin), *context[2:]]
+    assert research_cli(["draft-digest", draft, *formal_context], now=at) == 0
+    assert json.loads(capsys.readouterr().out) == binding
+    # New batch commit markers need not record the old request-list digest.
+    result = json.loads(original_result)
+    result.pop("listing_master_sha256")
+    report.write_text(json.dumps(result))
+    assert research_cli(["draft-digest", draft, *formal_context], now=at) == 0
+    assert json.loads(capsys.readouterr().out) == binding
+    report.write_bytes(original_result)
     if daily_only:
         spec = json.loads(original_proof)
         spec.pop("source_handoff")
@@ -640,15 +649,15 @@ def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(in
     assert str(_FRI) in caplog.text
     calendar = _calendar_proof(directory / "calendar.json")
     close = calendar.session(_FRI).close_at
-    fixed, digest = _daily_close_proof(
+    fixed, committed = _daily_close_proof(
         SimpleNamespace(expected_session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF),
         directory / result["batches"][0]["proof"],
     )
-    assert digest == sha256(pinned.read_bytes()).hexdigest()
+    assert committed
     assert sip_daily_close_fields(
         fixed, ticker=key[1], session_et=_FRI, session_close_at=close, cutoff_at=_CUTOFF
     )["session_et"] == str(_FRI)
-    listing = read_local_listing_master(pinned, expected_sha256=digest)["US"]
+    listing = read_local_listing_master(pinned)["US"]
     basis = require_us_research_listing(
         listing,
         calendar,
@@ -657,11 +666,9 @@ def test_explicit_raw_handoff_retains_eligible_alpaca_master_through_research(in
         checked_at=_CUTOFF,
         price_session=_FRI,
         session_close_at=close,
-        allow_previous_roster=True,
     )
     assert basis.instrument_id == current.slice.rows[0].instrument_id
-    assert basis.listing_session_et == observed.date()
-    assert basis.admitted_session == _MON
+    assert basis.listing_session_et == _MON
 
 
 @pytest.mark.parametrize(

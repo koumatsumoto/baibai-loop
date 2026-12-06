@@ -1,10 +1,9 @@
-"""Current US Research eligibility from one listing pin and a verified NY calendar."""
+"""Current US instrument and latest completed price-session validation."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from logging import getLogger
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -14,16 +13,14 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
     USRegularSession,
 )
-from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
-    alpaca_research_ids_for_close,
-)
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
+    active_us_listing_ids,
 )
 
 _NY = ZoneInfo("America/New_York")
-_LOG = getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,23 +35,6 @@ class USResearchListingBasis:
     @property
     def admitted_session(self) -> date:
         return self.admission_session_et or self.listing_session_et
-
-    def permits_recheck(
-        self, current: USResearchListingBasis, *, allow_retained_roster: bool
-    ) -> bool:
-        if self.instrument_id != current.instrument_id:
-            return False
-        if allow_retained_roster:
-            return (
-                self.listing_session_et <= current.listing_session_et
-                and self.admitted_session <= current.admitted_session
-            )
-        # A newly received roster can confirm the retained one within the signed session.
-        return self == current or (
-            self.admission_session_et is not None
-            and current.admission_session_et is None
-            and self.admitted_session == current.admitted_session
-        )
 
     def __post_init__(self) -> None:
         if not self.instrument_id.strip():
@@ -96,10 +76,9 @@ def require_us_research_listing(
     checked_at: datetime,
     price_session: date,
     session_close_at: datetime,
-    allow_previous_roster: bool,
     checked_calendar: AlpacaCalendarReading | None = None,
 ) -> USResearchListingBasis:
-    """Do not bind old prices to a relisted/reused/venue-transferred security."""
+    """Validate the price-session clock and look up today's exact report target separately."""
     if any(instant.utcoffset() is None for instant in (cutoff, checked_at, session_close_at)):
         raise ValueError("US Research admission requires timezone-aware clocks")
     cutoff, checked_at = cutoff.astimezone(UTC), checked_at.astimezone(UTC)
@@ -110,43 +89,19 @@ def require_us_research_listing(
     if checked_calendar is not None and not _calendar_received_by(checked_calendar, checked_at):
         raise ValueError("US Research requires a verified calendar received by the check")
     latest_calendar = calendar if checked_calendar is None else checked_calendar
-    checked_session, checked_close = _sessions_at(latest_calendar, checked_at)
+    # The next open session does not itself supersede the latest completed price.
+    _, checked_close = _sessions_at(latest_calendar, checked_at)
     if (
         completed != checked_close
-        or (listing_session != checked_session and not allow_previous_roster)
         or completed.trading_date != price_session
         or completed.close_at.astimezone(UTC) != session_close_at.astimezone(UTC)
     ):
         raise ValueError("US Research price session is not the latest verified completed session")
-    prior = (
-        calendar.previous_session_date(completed)
-        if allow_previous_roster and current is not None and current.slice.session < price_session
-        else None
-    )
-    identities = alpaca_research_ids_for_close(
-        current,
-        require_today_roster=listing_session == cutoff.astimezone(_NY).date()
-        and not allow_previous_roster,
-        price_session=price_session,
-        price_close_at=completed.close_at,
-        cutoff=cutoff,
-        previous_session=prior,
-    )
-    instrument_id = next((identity for candidate, identity in identities if candidate == key), None)
-    if instrument_id is None:
-        raise ValueError(
-            "US Research requires the exact current Alpaca identity at the price close"
-        )
-    if current is not None and current.slice.session < listing_session:
-        _LOG.warning(
-            "US listing master received %s is eligible for price session %s "
-            "(master date %s; target %s)",
-            current.received_at.isoformat(),
-            price_session,
-            current.slice.session,
-            listing_session,
-        )
-        return USResearchListingBasis(
-            current.slice.session, instrument_id, admission_session_et=listing_session
-        )
+    if (
+        current is None
+        or current.source != ALPACA_ASSETS_SOURCE
+        or current.received_at > checked_at
+        or (instrument_id := active_us_listing_ids(current).get(key)) is None
+    ):
+        raise ValueError("US Research requires the current report target")
     return USResearchListingBasis(listing_session, instrument_id)

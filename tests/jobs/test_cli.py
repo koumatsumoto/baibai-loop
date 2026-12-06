@@ -22,3 +22,13 @@ def test_external_acquisition_help_uses_its_current_jobs_entrypoint(capsys, comm
     assert error.value.code == 0
     output = capsys.readouterr().out
     assert output.startswith("usage: baibai-jobs external-assessment")
+
+
+def test_jobs_help_exposes_only_current_model_integration(capsys) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["--help"])
+
+    assert error.value.code == 0
+    output = capsys.readouterr().out
+    assert "model-integration" in output
+    assert "restore-model-history" not in output

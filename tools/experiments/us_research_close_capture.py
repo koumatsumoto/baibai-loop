@@ -176,12 +176,11 @@ def _capture(
             checked_at=at,
             price_session=day,
             session_close_at=close,
-            allow_previous_roster=True,
         )
 
     basis = admit(checked)
     if basis.instrument_id != expected_id:
-        raise ValueError("the selected identity cannot be proved at the price close")
+        raise ValueError("the selected identity is not the current request target")
 
     pages: dict[str, AlpacaHTTPReceipt] = {}
 
