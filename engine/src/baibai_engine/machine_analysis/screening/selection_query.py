@@ -32,7 +32,7 @@ class ScreeningGenerationMismatch(ValueError):
     """発行済みの選抜が、呼び出し側で固定したGenerationに属さない。"""
 
 
-def _load_selection_json(wire: bytes) -> object:
+def parse_selection_json(wire: bytes) -> object:
     return json.loads(wire.decode("utf-8"))
 
 
@@ -125,7 +125,7 @@ def _decode_publication(
     row: tuple[str, datetime, GenerationMetadata, bytes],
 ) -> ScreeningPublication:
     identity, published_at, generation, compressed = row
-    parsed = _load_selection_json(gzip.decompress(compressed))
+    parsed = parse_selection_json(gzip.decompress(compressed))
     return ScreeningPublication(
         identity, published_at, generation, _checked_selection(parsed, identity, generation)
     )
@@ -207,7 +207,7 @@ def read_case_publication_from_connection(
     identity, actual_time, generation, compressed = row
     wire = gzip.decompress(compressed)
     digest = sha256(wire).hexdigest()
-    parsed = _load_selection_json(wire)
+    parsed = parse_selection_json(wire)
     del wire
     return actual_time, digest, _checked_selection(parsed, identity, generation)
 

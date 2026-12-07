@@ -338,7 +338,7 @@ def test_non_numbers_and_nonfinite_amounts_never_become_observed_value(tmp_path,
         store.publish(identity, require)
 
 
-def test_saved_v1_and_new_v3_require_exact_policy_identity(tmp_path):
+def test_saved_v1_and_new_v3_require_exact_policy_identity(tmp_path, monkeypatch):
     runs = tmp_path / "runs"
     meta, _, v1, old_id = fixed(runs)
     store = ScreeningSelectionStore(runs)
@@ -361,6 +361,11 @@ def test_saved_v1_and_new_v3_require_exact_policy_identity(tmp_path):
     assert store.publish(new_id, v3)
     assert store.read(old_id) == v1
     assert store.read(new_id) == v3
+
+    def high_peak(*_args, **_kwargs):
+        pytest.fail("full index must not combine JSON decoding with schema validation")
+
+    monkeypatch.setattr(discovery_index._CODEC, "validate_json", high_peak)
     assert (
         discovery_index.read_discovery_index(path=runs, selection_id=old_id).rows == v1.result.rows
     )
