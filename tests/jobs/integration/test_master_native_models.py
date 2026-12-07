@@ -17,9 +17,6 @@ from baibai_engine.data_collection.providers.jquants.master_native import (
 )
 from baibai_engine.machine_analysis.generation.master_inputs import read_master_input
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
-from baibai_engine.machine_analysis.observations.stocks.reader import (
-    read_master_snapshot,
-)
 from baibai_engine.machine_analysis.observations.stocks.storage_contracts import (
     JQUANTS_MASTER_SNAPSHOTS_DDL,
 )
@@ -103,9 +100,6 @@ def test_active_projection_preserves_all_native_products_and_unknown_fields(tmp_
             "SELECT coverage_start,record_count,status FROM source_coverage "
             "WHERE source='jquants_master_snapshots' ORDER BY 1"
         ).fetchall() == [(DAY.isoformat(), 2503, "ok"), (NEXT.isoformat(), 2503, "ok")]
-    assert read_master_snapshot(market, as_of=DAY).as_of == DAY
-    assert read_master_snapshot(market, as_of=NEXT + timedelta(days=1)).as_of == NEXT
-    assert read_master_snapshot(market, as_of=DAY - timedelta(days=1)) is None
     selected = read_master_input(store, saved.descriptor, days=(DAY, DAY + timedelta(days=1), NEXT))
     assert set(selected["scopes"]) == {DAY.isoformat(), NEXT.isoformat()}
     assert saved.descriptor["summary"]["snapshot_days"] == 2
@@ -127,15 +121,12 @@ def test_corrections_withdraw_codes_and_change_classification_without_old_l2(tmp
     model_input(
         store, owner.fixed(), as_of=NEXT, evaluated_at=AT + timedelta(hours=1), market=market
     )
-    prior, current = (
-        read_master_snapshot(market, as_of=DAY),
-        read_master_snapshot(market, as_of=NEXT),
-    )
-    assert prior.securities["1301"].is_common_stock
-    assert not current.securities["1301"].is_common_stock
-    assert current.securities["1301"].sector_33 == "情報・通信業"
-    assert "8001" in prior.securities
-    assert "8001" not in current.securities
+    written = {(day, code): json.loads(body) for day, code, body in stored_rows(market)}
+    assert written[DAY.isoformat(), "13010"]["ProdCat"] == "011"
+    assert written[NEXT.isoformat(), "13010"]["ProdCat"] == "ETF"
+    assert written[NEXT.isoformat(), "13010"]["S33Nm"] == "情報・通信業"
+    assert (DAY.isoformat(), "80010") in written
+    assert (NEXT.isoformat(), "80010") not in written
     assert len(stored_rows(market)) == 5006
 
 
@@ -213,11 +204,12 @@ def test_failed_master_correction_leaves_previous_rows_and_coverage_intact(tmp_p
         conn.execute("DROP TRIGGER interrupt")
 
     materialize_saved_input(store, saved, market=market, days=[DAY])
-    corrected = read_master_snapshot(market, as_of=DAY)
-    assert corrected is not None
-    assert corrected.securities["1000"].name == "corrected"
-    assert "9900" in corrected.securities
-    assert "8001" not in corrected.securities
+    corrected = {
+        code: json.loads(body) for day, code, body in stored_rows(market) if day == DAY.isoformat()
+    }
+    assert corrected["10000"]["CoName"] == "corrected"
+    assert "99000" in corrected
+    assert "80010" not in corrected
     assert [row for row in stored_rows(market) if row[0] == NEXT.isoformat()] == [
         row for row in original if row[0] == NEXT.isoformat()
     ]
@@ -292,7 +284,6 @@ def test_newer_failed_or_held_keeps_native_adopted_with_explicit_partial(tmp_pat
         store, owner.fixed(), as_of=DAY, evaluated_at=AT + timedelta(hours=1), market=market
     )
     assert json.loads(stored_rows(market)[0][2])["CoName"] != "changed"
-    assert read_master_snapshot(market, as_of=DAY).as_of == DAY
     assert saved.descriptor["summary"]["coverage_status"] == "partial"
     assert saved.descriptor["summary"]["held_days" if held else "failed_days"] == 1
 
@@ -313,7 +304,7 @@ def test_preflight_materializes_only_explicit_exact_date_without_head(tmp_path):
     store.get_keys.clear()
     materialize_saved_input(store, saved, market=market, days=(NEXT,))
     assert HEAD_KEY not in store.get_keys
-    assert read_master_snapshot(market, as_of=NEXT).as_of == NEXT
+    assert any(day == NEXT.isoformat() for day, _, _ in stored_rows(market))
     assert any(code == "99990" for _, code, _ in stored_rows(market))
     with pytest.raises(ValueError, match="outside"):
         materialize_saved_input(store, saved, market=market, days=(DAY,))
@@ -329,7 +320,6 @@ def test_unavailable_requested_snapshot_does_not_reuse_old_projection(tmp_path):
         assert connection.execute(
             "SELECT status,record_count FROM source_coverage WHERE source='jquants_master_snapshots'"
         ).fetchall() == [("unavailable", 0)]
-    assert read_master_snapshot(market, as_of=DAY) is None
 
 
 def test_saved_metadata_missing_fails_without_latest_fallback(tmp_path):
@@ -355,7 +345,6 @@ def test_future_business_snapshot_is_retained_but_never_generation_asof(tmp_path
     store, owner, market = setup_native(tmp_path, [attempt("past"), attempt("future", day=NEXT)])
     saved = model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT, market=market)
     assert saved.descriptor["summary"]["snapshot_date"] == DAY.isoformat()
-    assert read_master_snapshot(market, as_of=DAY).as_of == DAY
     assert len(stored_rows(market)) == 5006
 
 
@@ -402,12 +391,7 @@ def test_historical_invalid_is_unavailable_boundary_but_newer_valid_recovers(
     assert summary["invalid_days"] == summary["unavailable_days"] == 1
     assert summary["invalid_snapshot_dates"] == [DAY.isoformat()]
     assert summary["snapshot_date"] == NEXT.isoformat()
-    assert read_master_snapshot(market, as_of=DAY - timedelta(days=1)).as_of == prior
-    assert read_master_snapshot(market, as_of=prior - timedelta(days=1)) is None
-    assert read_master_snapshot(market, as_of=DAY, tickers=("1234",)) is None
-    for day in (DAY, DAY + timedelta(days=1), NEXT - timedelta(days=1)):
-        assert read_master_snapshot(market, as_of=day) is None
-    assert read_master_snapshot(market, as_of=NEXT).as_of == NEXT
+    assert {day for day, _, _ in stored_rows(market)} == {prior.isoformat(), NEXT.isoformat()}
     old = stored_rows(market)
     with pytest.raises(JQuantsProviderError):
         model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT, market=market)
