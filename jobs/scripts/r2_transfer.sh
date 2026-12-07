@@ -183,28 +183,32 @@ etag_body() {
   printf '%s\n' "${value}"
 }
 
-download_indicator_snapshot() {
-  local body="$1" expected response version length
-  expected="$(etag_body "$2")" || return
-  # The bytes used by the pull or merge must come from the selected generation.
-  # HEADs around an unpinned copy can both see A even if the GET served B.
-  if ! response="$(aws s3api get-object --bucket "${stores_bucket}" --key indicators.sqlite \
-    --if-match "\"${expected}\"" --endpoint-url "${endpoint}" \
+download_snapshot() {
+  # Use the GET receipt, not a surrounding HEAD, to identify the downloaded bytes.
+  local key="$1" body="$2" expected="" response version actual length
+  local -a match=()
+  if [[ $# == 3 ]]; then
+    expected="$(etag_body "$3")" || return
+    match=(--if-match "\"${expected}\"")
+  fi
+  if ! response="$(aws s3api get-object --bucket "${stores_bucket}" --key "${key}" \
+    "${match[@]}" --endpoint-url "${endpoint}" \
     --query '[ETag, ContentLength]' --output text "${body}" 2>/dev/null)"; then
-    printf 'indicators store download failed (details withheld)\n' >&2
+    printf '%s download failed (details withheld)\n' "${key}" >&2
     return 1
   fi
   IFS=$'\t' read -r version length <<< "${response}"
   if [[ "${response}" != "${version}"$'\t'"${length}" || ! "${length}" =~ ^[1-9][0-9]*$ ]] \
     || [[ ! -f "${body}" || "$(wc -c < "${body}")" != "${length}" ]]; then
-    printf 'indicators store download length or metadata differs (details withheld)\n' >&2
+    printf '%s download length or metadata differs (details withheld)\n' "${key}" >&2
     return 1
   fi
-  version="$(etag_body "${version}")" || return
-  if [[ "${version}" != "${expected}" ]]; then
-    printf 'indicators store download did not return the requested generation\n' >&2
+  actual="$(etag_body "${version}")" || return
+  if [[ -n "${expected}" && "${actual}" != "${expected}" ]]; then
+    printf '%s download did not return the requested generation\n' "${key}" >&2
     return 1
   fi
+  printf '%s\n' "${version}"
 }
 
 pull_indicators() {
@@ -212,7 +216,7 @@ pull_indicators() {
   target="$(store_path "${key}")"
   transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
   version="$(remote_version "${key}")"
-  download_indicator_snapshot "${transfer_staging}/${key}" "${version}"
+  download_snapshot "${key}" "${transfer_staging}/${key}" "${version}" >/dev/null
   check_sqlite "${transfer_staging}/${key}"
   if [[ "$(remote_version "${key}")" != "${version}" ]]; then
     printf 'refusing to replace local stores: %s changed on R2 during the pull. ' "${key}" >&2
@@ -284,7 +288,7 @@ pull_app() {
   # cloud へ反映する)。未公開変更を失わないよう、既存の作業copyは置換しない。
   # ファイルがあれば止める。publish 済みで未 push の判断は再生成できず、上書きすると
   # 復元手段が無い。CI は checkout 直後で stores/application/ が空なので素通りする。
-  local key=baibai.sqlite target body response version length current pull_fd
+  local key=baibai.sqlite target body version current pull_fd
   target="$(store_path "${key}")"
   # Another pull must not retire our marker after our App and marker are installed.
   # Lock the stable local directory, not either file; process exit releases the lock.
@@ -301,20 +305,7 @@ pull_app() {
   clear_pulled_versions "${key}"
   transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
   body="${transfer_staging}/${key}"
-  # The same GET must identify the bytes we install. Matching HEADs around an
-  # unpinned copy can miss an intervening version if the original is restored.
-  if ! response="$(aws s3api get-object --bucket "${stores_bucket}" --key "${key}" \
-    --endpoint-url "${endpoint}" --query '[ETag, ContentLength]' --output text "${body}" 2>/dev/null)"; then
-    printf 'application store download failed (details withheld)\n' >&2
-    return 1
-  fi
-  IFS=$'\t' read -r version length <<< "${response}"
-  if [[ "${response}" != "${version}"$'\t'"${length}" || ! "${length}" =~ ^[1-9][0-9]*$ ]] \
-    || [[ ! -f "${body}" || "$(wc -c < "${body}")" != "${length}" ]]; then
-    printf 'application store download length or metadata differs (details withheld)\n' >&2
-    return 1
-  fi
-  etag_body "${version}" >/dev/null || return
+  version="$(download_snapshot "${key}" "${body}")" || return
   check_sqlite "${body}"
   current="$(remote_version "${key}" 2>/dev/null)" || {
     printf 'application store generation could not be checked (details withheld)\n' >&2
@@ -460,7 +451,7 @@ case "${1:-}" in
     # A late or unconfirmed receipt remains local for explicit source recovery.
     transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
     indicator_version="$(remote_version indicators.sqlite)"
-    download_indicator_snapshot "${transfer_staging}/indicators.sqlite" "${indicator_version}"
+    download_snapshot indicators.sqlite "${transfer_staging}/indicators.sqlite" "${indicator_version}" >/dev/null
     check_sqlite "${transfer_staging}/indicators.sqlite"
     merge_economic_store "${transfer_staging}/indicators.sqlite" "$(store_path indicators.sqlite)" "$@"
     cleanup_staging
