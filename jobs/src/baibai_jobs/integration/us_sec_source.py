@@ -557,6 +557,9 @@ def _bootstrap_accession(rows: Iterable[SecPeriodicSubmissionMetadata]) -> str |
     return latest[0] if len(latest) == 1 else None
 
 
+type _InspectedFilings = tuple[SecEdgarReceipt, dict[str, SecPeriodicSubmissionMetadata]]
+
+
 class USSecDailySource:
     """One configured US job's SEC producer; the model reader never uses its transport."""
 
@@ -825,6 +828,7 @@ class USSecDailySource:
         previous: SecIssuerReceipts,
         *,
         identity_submissions: SecRawReceipt | None,
+        inspected: _InspectedFilings | None,
         companyfacts_no_matching_row: set[SecPeriodicAccession],
         transport: _WindowTransport,
         deadline: datetime,
@@ -835,23 +839,28 @@ class USSecDailySource:
             key=lambda ref: ref.received_at,
             default=None,
         )
-        try:
-            submissions = (
-                _read_retained_for_acquisition(read_saved_sec_json, store, submissions_ref, query)
-                if submissions_ref is not None and submissions_ref.received_at <= self._clock()
-                else None
-            )
-        except _RetainedSecOriginalNotVerified:
-            # Submissions is shared by every accession of this issuer.
-            return previous, {
-                (cik, accession): "retained_original_not_verified" for accession in accessions
-            }
+        if inspected is None:
+            try:
+                submissions = (
+                    _read_retained_for_acquisition(
+                        read_saved_sec_json, store, submissions_ref, query
+                    )
+                    if submissions_ref is not None and submissions_ref.received_at <= self._clock()
+                    else None
+                )
+            except _RetainedSecOriginalNotVerified:
+                # Submissions is shared by every accession of this issuer.
+                return previous, {
+                    (cik, accession): "retained_original_not_verified" for accession in accessions
+                }
 
-        native = (
-            read_sec_periodic_submissions(submissions, cutoff=self._clock())
-            if submissions is not None
-            else {}
-        )
+            native = (
+                read_sec_periodic_submissions(submissions, cutoff=self._clock())
+                if submissions is not None
+                else {}
+            )
+        else:
+            submissions, native = inspected
         if any(accession not in native for accession in accessions):
             fresh = self._fresh_json(query, transport=transport, deadline=deadline)
             if fresh is not None and self._clock() < deadline:
@@ -1108,7 +1117,7 @@ class USSecDailySource:
                 previous, USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending), {}
             )
 
-    def _bootstrap_periodics(
+    def _filing_work(
         self,
         store: SecOriginalStore,
         proof: SecCurrentIdentity,
@@ -1119,14 +1128,20 @@ class USSecDailySource:
         max_filings: int,
         cutoff: datetime,
         deadline: datetime,
-    ) -> USSecIntakePlan:
+    ) -> Iterator[tuple[str, tuple[str, ...], _InspectedFilings | None]]:
+        # The daily queue has priority over speculative cold-issuer reads.
+        for cik, accessions in plan.by_issuer.items():
+            yield cik, accessions, None
         remaining = max_filings - len(plan.requested)
-        if remaining == 0 or self._access.paused:
-            return plan
+        if remaining == 0:
+            return
         queued = {cik for cik, _ in (*plan.requested, *plan.deferred)}
-        additional = []
         for cik, ref in sorted(proof.submissions.items()):
-            if remaining == 0 or self._clock() + _RESPONSE_MARGIN >= deadline:
+            if (
+                remaining == 0
+                or self._access.paused
+                or self._clock() + _RESPONSE_MARGIN >= deadline
+            ):
                 break
             if cik not in eligible_ciks or cik in issuers or cik in queued:
                 continue
@@ -1137,15 +1152,13 @@ class USSecDailySource:
                 )
             except (OSError, _RetainedSecOriginalNotVerified):
                 continue
-            accession = _bootstrap_accession(
-                read_sec_periodic_submissions(original, cutoff=cutoff).values()
-            )
+            native = read_sec_periodic_submissions(original, cutoff=cutoff)
+            accession = _bootstrap_accession(native.values())
             # This slot means only that this exact Submissions was inspected. Future daily
             # notices still refresh it; no filing is marked ready without the archive originals.
             issuers[cik] = SecIssuerReceipts(submissions=ref)
             if accession is not None:
-                additional.append((cik, accession))
-        return USSecIntakePlan(plan.scanned_through, (*plan.requested, *additional), plan.deferred)
+                yield cik, (accession,), (original, native)
 
     def _advance_filing_checkpoint(
         self,
@@ -1242,7 +1255,7 @@ class USSecDailySource:
         if acquire_originals and scope is not None and transport is not None and proof is not None:
             # The daily cursor remains authoritative. Spare source slots warm the
             # already observed universe without scanning or backdating EDGAR days.
-            plan = self._bootstrap_periodics(
+            work = self._filing_work(
                 store,
                 proof,
                 issuers,
@@ -1252,7 +1265,10 @@ class USSecDailySource:
                 cutoff=started,
                 deadline=acquisition_end,
             )
-            for cik, accessions in plan.by_issuer.items():
+            additional = []
+            for cik, accessions, inspected in work:
+                if inspected is not None:
+                    additional.append((cik, accessions[0]))
                 if self._clock() >= acquisition_end:
                     break
                 before = issuers.get(cik, SecIssuerReceipts())
@@ -1262,6 +1278,7 @@ class USSecDailySource:
                     accessions,
                     before,
                     identity_submissions=proof.submissions.get(cik),
+                    inspected=inspected,
                     companyfacts_no_matching_row=companyfacts_no_matching_row,
                     transport=transport,
                     deadline=deadline,
@@ -1269,6 +1286,9 @@ class USSecDailySource:
                 if result != before:
                     issuers[cik] = result
                 outcomes.update(progress)
+            plan = USSecIntakePlan(
+                plan.scanned_through, (*plan.requested, *additional), plan.deferred
+            )
         done = frozenset(
             key for key, outcome in outcomes.items() if outcome in {"ready", "amendment_originals"}
         )
