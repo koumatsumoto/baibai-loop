@@ -138,7 +138,9 @@ def test_storage_abort_rolls_back_prior_inserts_in_every_dataset(tmp_path):
     assert history.analyst_ratings[0].previous is None
 
 
-def test_single_company_cli_read_does_not_scan_unrelated_history(tmp_path, capsys, monkeypatch):
+def test_single_cli_and_multiple_company_reads_do_not_scan_unrelated_history(
+    tmp_path, capsys, monkeypatch
+):
     db = tmp_path / "market.sqlite"
     later = RECEIVED + timedelta(hours=1)
     save_observations(db, [valuation(), valuation(later, consensus_target=1300)])
@@ -160,7 +162,12 @@ def test_single_company_cli_read_does_not_scan_unrelated_history(tmp_path, capsy
     command = ["show", "--db", str(db), "--ticker", "1234", "--cutoff", later.isoformat()]
     assert external_assessment.main(command) == 0
     baseline = capsys.readouterr()
-    small_work, work = work, 0
+    cli_work, work = work, 0
+    pair = ("1234", "4999")
+    selected = reader.read_observation_population(
+        db, tickers=pair, cutoff=later, include_retired=False
+    )
+    pair_work, work = work, 0
     with closing(open_connection(db)) as connection, connection:
         # Use the same owner schema and many unrelated companies, without changing the
         # target's history. Count SQLite operations instead of asserting wall time.
@@ -179,4 +186,10 @@ def test_single_company_cli_read_does_not_scan_unrelated_history(tmp_path, capsy
         )
     assert external_assessment.main(command) == 0
     assert capsys.readouterr() == baseline
-    assert work <= small_work + 5
+    assert work <= cli_work + 5
+    work = 0
+    assert (
+        reader.read_observation_population(db, tickers=pair, cutoff=later, include_retired=False)
+        == selected
+    )
+    assert work <= pair_work + 5
