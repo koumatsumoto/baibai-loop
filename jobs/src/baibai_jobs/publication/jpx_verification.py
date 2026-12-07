@@ -22,11 +22,9 @@ from baibai_engine.machine_analysis.observations.disclosures.snapshot_contracts 
 from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore
 from baibai_engine.storage.snapshots.contracts import LakeDataset
 from baibai_engine.storage.snapshots.duck import LakeSession, lake_session
-from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
-from baibai_engine.storage.snapshots.reader import (
-    accepted_dataset,
-    materialize_partitions,
-)
+from baibai_engine.storage.snapshots.models import parquet_source_kind
+from baibai_engine.storage.snapshots.objects import LakeObjectError
+from baibai_engine.storage.snapshots.reader import accepted_dataset, verify_object
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_jobs.publication.snapshot_publication import (
     _fetch,
@@ -169,7 +167,6 @@ def verify_publication(
         raise LakePublishError("JPX readback differs from the fixed publication")
     directory.mkdir(parents=True, exist_ok=True)
     release = _resolve_serving_release(store, directory, pointer)
-    cache = LakeObjectCache(root=directory, source=LocalMirrorSource(directory))
     counts = {}
     with lake_session() as session:
         for name, scope in expected.items():
@@ -197,10 +194,16 @@ def verify_publication(
                 if manifest is not None
                 else ()
             )
+            paths = []
             for part in parts:
+                kind = parquet_source_kind(part.sources)
                 for obj in part.objects:
-                    _fetch(store, directory, obj.key, expected_sha256=obj.sha256)
-            paths = materialize_partitions(cache, dataset=dataset, partitions=parts)
+                    # _fetch returns the digest-verified file in this run's readback directory.
+                    path = _fetch(store, directory, obj.key, expected_sha256=obj.sha256)
+                    if path.stat().st_size != obj.bytes:
+                        raise LakeObjectError(f"cached lake object differs: {obj.key}")
+                    verify_object(path, dataset, obj, source_kind=kind)
+                    paths.append(path)
             actual = _digest(_scope_rows(session, dataset=dataset, paths=paths, scope=scope))
             if actual != {"rows": scope["rows"], "sha256": scope["sha256"]}:
                 raise LakePublishError("JPX original/projection publication readback differs")
