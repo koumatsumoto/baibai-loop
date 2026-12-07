@@ -24,6 +24,7 @@ from baibai_engine.investment_judgment.trade_proposal.conditions import (
     assessment_quote_basis,
     buy_evaluation_payload,
     buy_evaluator,
+    evaluate_holding_item,
     proposal_classification,
     terms_unavailable_reasons,
 )
@@ -37,9 +38,6 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
 )
 from baibai_engine.investment_judgment.trade_proposal.entry_policy import acquisition_blocker
 from baibai_engine.investment_judgment.trade_proposal.fingerprint import changed_input_fields
-from baibai_engine.investment_judgment.trade_proposal.holding_policy import (
-    evaluate_holding_proposal,
-)
 from baibai_engine.investment_judgment.trade_proposal.query import (
     load_proposal_with_assessments,
     proposal_records,
@@ -178,30 +176,15 @@ def _preview_holding(
         return {"current_quote_calculation": None}, [
             GateReason(code="holding_absent", message="保存した保有銘柄の現在保有がありません。")
         ]
-    quote = next((quote for quote in inputs.quotes if quote.ticker == item.ticker), None)
-    result = evaluate_holding_proposal(
-        pair.document,
+    result = evaluate_holding_item(
+        item,
+        pair,
         position=position,
-        as_of=now.astimezone(JST).date(),
-        quote=quote,
-        price_basis_confirmed=assessment_quote_basis(
-            pair.document,
-            quote,
-            sqlite_path=sqlite_path,
-            now=now,
-            market_connection=market_connection,
-        ),
-        remaining_reward=item.remaining_reward,
-        case_reassessment_reason=item.case_reassessment_reason,
-        primary_verified=pair.review.primary_source_check == "verified",
-        reviewed=True,
+        inputs=inputs,
         latest=latest,
-        max_quote_age_days=PORTFOLIO_POLICY["valuation"]["market_price_max_age_days"],
-        conditional_recovery=item.conditional_recovery if item.action == "sell" else None,
-        board_lot=inputs.board_lot,
-        proposed_sell_limit_yen=(
-            item.terms.limit_price_yen if item.action == "sell" and item.terms is not None else None
-        ),
+        sqlite_path=sqlite_path,
+        now=now,
+        market_connection=market_connection,
     )
     blockers = list(result.hard_blockers)
     if result.action != item.action:

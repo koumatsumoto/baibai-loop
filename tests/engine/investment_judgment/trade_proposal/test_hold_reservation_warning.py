@@ -14,7 +14,11 @@ from baibai_engine.investment_judgment.trade_proposal.preview import preview_cur
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.investment_judgment.trade_proposal.warnings import build_proposal_warnings
 from baibai_engine.portfolio.ledger.decision_references import resolve_buy_reference
-from baibai_engine.portfolio.ledger.drafts import apply_draft, build_broker_fact_draft
+from baibai_engine.portfolio.ledger.drafts import (
+    apply_draft,
+    build_broker_fact_draft,
+    build_sell_execution_draft,
+)
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from baibai_web.sources.proposal import read_latest_proposal
 
@@ -137,7 +141,8 @@ def test_expiry_alone_does_not_clear_recorded_reservation_warning(tmp_path):
     assert service.check(draft).valid
 
 
-def test_reported_cancellation_changes_current_warning_not_saved_hold(tmp_path):
+@pytest.mark.parametrize("filled", [False, True], ids=["cancelled", "fully_sold"])
+def test_closed_sell_order_updates_current_position_not_saved_hold(tmp_path, filled):
     case = helper.backend_case(tmp_path, holding=True)
     store = _order(case)
     draft = helper.reviewed_proposal(case, action="hold")
@@ -150,7 +155,20 @@ def test_reported_cancellation_changes_current_warning_not_saved_hold(tmp_path):
     saved = service.publish(draft)
     assert WARNING in saved.warnings
     now = helper.PUBLISHED + timedelta(minutes=15)
-    _order(case, status="cancelled", now=now)
+    if filled:
+        execution = build_sell_execution_draft(
+            store,
+            ticker="1234",
+            quantity=100,
+            price_yen=Decimal(1100),
+            occurred_at=now,
+            execution_id="synthetic-full-sell",
+            reservation_id="synthetic-working-order",
+        )
+        assert execution is not None
+        apply_draft(store, execution, human_confirmed=True, now=now)
+    else:
+        _order(case, status="cancelled", now=now)
     ledger_before = store.load_with_head()
     before = case.app.read_bytes()
     preview = preview_current_terms(
@@ -160,11 +178,14 @@ def test_reported_cancellation_changes_current_warning_not_saved_hold(tmp_path):
         sqlite_path=case.market,
         now=now,
     )
-    assert preview.status == "changed"
+    assert preview.status == ("blocked" if filled else "changed")
     assert preview.current_inputs.active_reservations == ()
     assert WARNING not in preview.warnings
     assert preview.items[0]["saved_action"] == "hold"
-    assert preview.items[0]["blockers"] == []
+    row = preview.items[0]
+    assert [reason["code"] for reason in row["blockers"]] == (["holding_absent"] if filled else [])
+    assert (row["current_quote_calculation"] is None) is filled
+    assert saved.items[0].position.quantity == 100
     assert service.publish(saved) == saved
     assert read_latest_proposal(case.app).proposal.warnings == [WARNING]
     assert store.load_with_head() == ledger_before

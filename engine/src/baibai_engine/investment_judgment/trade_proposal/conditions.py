@@ -14,6 +14,8 @@ from baibai_engine.investment_judgment.stock_assessment.price_value import refer
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     BuyItem,
     GateReason,
+    HoldItem,
+    PositionInput,
     ProposalInputs,
     QuoteInput,
     SecurityClassification,
@@ -23,6 +25,10 @@ from baibai_engine.investment_judgment.trade_proposal.entry_policy import (
     BuyTermsEvaluation,
     acquisition_blocker,
     prepare_buy_terms,
+)
+from baibai_engine.investment_judgment.trade_proposal.holding_policy import (
+    HoldingProposalEvaluation,
+    evaluate_holding_proposal,
 )
 from baibai_engine.machine_analysis.observations.stocks.universe import ELIGIBLE_MARKETS
 from baibai_engine.portfolio.holdings.market_observations import market_basis_is_confirmed
@@ -161,6 +167,44 @@ def no_action_blocker(
     return GateReason(
         code="no_action_comparison_incomplete",
         message="確認済みの事業反証も今回の経済比較も未確定です。deferと再確認条件を使ってください。",
+    )
+
+
+def evaluate_holding_item(
+    item: HoldItem | SellItem,
+    pair: ReviewedAssessment,
+    *,
+    position: PositionInput,
+    inputs: ProposalInputs,
+    latest: bool,
+    sqlite_path: Path,
+    now: datetime,
+    market_connection: sqlite3.Connection | None,
+) -> HoldingProposalEvaluation:
+    quote = proposal_quote(inputs, item.ticker)
+    return evaluate_holding_proposal(
+        pair.document,
+        position=position,
+        as_of=now.astimezone(JST).date(),
+        quote=quote,
+        price_basis_confirmed=assessment_quote_basis(
+            pair.document,
+            quote,
+            sqlite_path=sqlite_path,
+            now=now,
+            market_connection=market_connection,
+        ),
+        remaining_reward=item.remaining_reward,
+        case_reassessment_reason=item.case_reassessment_reason,
+        primary_verified=pair.review.primary_source_check == "verified",
+        reviewed=True,
+        latest=latest,
+        max_quote_age_days=PORTFOLIO_POLICY["valuation"]["market_price_max_age_days"],
+        conditional_recovery=item.conditional_recovery if item.action == "sell" else None,
+        board_lot=inputs.board_lot,
+        proposed_sell_limit_yen=(
+            item.terms.limit_price_yen if item.action == "sell" and item.terms is not None else None
+        ),
     )
 
 
