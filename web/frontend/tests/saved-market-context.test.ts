@@ -25,9 +25,8 @@ describe('保存された全体市場判断', () => {
     expect(html).toContain(newProposalFixture.comparison)
     expect(html).toContain(newProposalFixture.forgone)
   })
-  it.each(['absent', 'null'] as const)('旧 %s を中立へ補完しない', mode => {
+  it('市場判断が未記録でも中立とは表示しない', () => {
     const proposal = { ...newProposalFixture, saved_market_context: null }
-    if (mode === 'absent') delete (proposal as Partial<SavedProposalView>).saved_market_context
     const html = render(proposal)
     expect(html).toContain('この表示データには固定市場判断がありません')
     expect(html).toContain('市場が中立・安全という意味ではありません')

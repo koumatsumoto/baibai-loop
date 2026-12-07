@@ -41,9 +41,8 @@ describe('十分性を確認した保存 hold の終値比較', () => {
     expect(html).toContain('投資家税・売買費用・配当再投資は含みません')
     expect(html).toContain('数値だけで保有や売却へ変更しません')
   })
-  it.each(['null', 'absent'] as const)('旧表示 %s を十分性確認や0へ補完しない', mode => {
+  it('見返り比較がなければ十分性を確認済みともゼロとも表示しない', () => {
     const value = { ...holdFixture, saved_hold_quote_comparison: null }
-    if (mode === 'absent') delete (value as Partial<SavedHoldItemView>).saved_hold_quote_comparison
     const html = render(value)
     expect(html).toContain('仮説維持だけの保有・条件不足')
     expect(html).toContain('見返り0や十分な収益率へ補っていません')

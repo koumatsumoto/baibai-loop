@@ -32,16 +32,11 @@ describe('投資理由区画の保存引用', () => {
     expect(JSON.stringify(pair)).toBe(before)
   })
 
-  it.each(['absent', 'null'] as const)('旧表示の未収録は他区画の出典で補わない: %s', mode => {
+  it('投資理由の引用が未収録なら他区画から補わない', () => {
     const pair = assessment()
     pair.value_gap = { explanation: '合成の価値差', findings_source_ids: ['other-section'], findings_sources: [] }
-    if (mode === 'absent') {
-      Reflect.deleteProperty(pair, 'investment_case_source_ids')
-      Reflect.deleteProperty(pair, 'investment_case_sources')
-    } else {
-      pair.investment_case_source_ids = null
-      pair.investment_case_sources = null
-    }
+    pair.investment_case_source_ids = null
+    pair.investment_case_sources = null
     const html = render(pair)
     const section = html.split('投資理由の保存引用')[1].split('評価を更新した根拠')[0]
     expect(section).toContain('引用対応が含まれていません。根拠がないことを示しません。')

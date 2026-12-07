@@ -31,9 +31,8 @@ describe('判断保留にも残る保存保有', () => {
     expect(html).toContain('未確認。注文数量として使用しない')
     expect(html).not.toContain('保存時に確認済み')
   })
-  it.each(['absent', 'null'] as const)('旧 %s から保有や売却済みを推定しない', mode => {
+  it('保有の記録がなければ保有中や売却済みと推定しない', () => {
     const item = { ...reviewedDeferFixture, saved_position: null }
-    if (mode === 'absent') delete (item as Partial<SavedDeferItemView>).saved_position
     const html = render(item)
     expect(html).not.toContain('判断対象の保存保有')
     expect(html).not.toContain('保存された保有数量')

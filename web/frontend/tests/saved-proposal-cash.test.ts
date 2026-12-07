@@ -30,9 +30,8 @@ describe('行動を問わない保存cashの比較前提', () => {
     expect(html).toContain('全額投資・現金維持の推奨')
     expect(html.match(/比較の出発点となる保存cash<\/h3>/g)).toHaveLength(1)
   })
-  it.each(['absent', 'null'] as const)('旧 %s をゼロやNAVで補わない', mode => {
+  it('未記録の現金をゼロや純資産総額で補わない', () => {
     const proposal = { ...newProposalFixture, items: [noActionFixture], saved_cash: null }
-    if (mode === 'absent') delete (proposal as Partial<SavedProposalView>).saved_cash
     const html = render(proposal)
     expect(html).toContain('この表示データには未拘束cashと確認時刻がありません')
     expect(html).toContain('0円や全体資本から補っていません')

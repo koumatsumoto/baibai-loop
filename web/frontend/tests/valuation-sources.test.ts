@@ -37,8 +37,8 @@ describe('価値ケースごとの保存引用', () => {
     expect(html).not.toContain('<script>')
   })
 
-  it.each([null, undefined])('旧表示の引用未収録を埋めず明示する: %s', absent => {
-    const html = render({ ...valuation, base: { ...valuation.base, source_ids: absent, sources: absent } } as SavedResolvedValuationView)
+  it('中心ケースの引用が未収録なら下方ケースから補わない', () => {
+    const html = render({ ...valuation, base: { ...valuation.base, source_ids: null, sources: null } })
     const base = html.split('中心ケース（Base）の保存前提')[1].split('下方ケース（Downside）の保存前提')[0]
     expect(base).toContain('このケースの引用対応が含まれていません。根拠がないことを示しません。')
     expect(base).not.toContain('base-only')

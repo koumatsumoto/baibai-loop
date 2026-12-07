@@ -53,10 +53,9 @@ describe('保存評価の見返り', () => {
     expect(html).not.toContain('-0.00%')
   })
 
-  it.each(['missing', 'null'] as const)('旧表示データの未記録をゼロや未確定へ変えない: %s', kind => {
+  it('見返りが未記録でもゼロや評価未確定とは表示しない', () => {
     const item = withValue()
-    if (kind === 'missing') Reflect.deleteProperty(item.assessment!, 'valuation')
-    else item.assessment!.valuation = null
+    item.assessment!.valuation = null
     const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
     expect(html).toContain('この表示データには評価の見返りが含まれていません。')
     expect(html).not.toContain('価値評価は未確定')

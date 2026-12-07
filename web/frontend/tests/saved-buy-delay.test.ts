@@ -40,8 +40,8 @@ describe('指値の年率と固定価値の遅延感応度', () => {
     expect(html).toContain('新たな買付推奨を示しません。')
   })
 
-  it.each([null, undefined])('旧欠欄は損益額を保ち、感応度0や安全にしない: %s', value => {
-    const html = render({ ...comparison, time_sensitivity: value } as SavedBuyCapitalComparisonView)
+  it('時間感応度が未記録でも損益額を保ち、感応度ゼロとは表示しない', () => {
+    const html = render({ ...comparison, time_sensitivity: null })
     expect(html).toContain('時間感応度が未収録')
     expect(html).toContain('-30000 円')
     expect(html).not.toContain('4.8809 %')

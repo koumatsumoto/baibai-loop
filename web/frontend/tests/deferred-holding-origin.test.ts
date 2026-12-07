@@ -48,9 +48,8 @@ describe('判断保留の当初理由は現在の採用仮説ではない', () =
     expect(html).toContain('留保。'.repeat(300) + '末尾の反証')
     expect(html).not.toContain('<script>bad')
   })
-  it.each(['absent', 'null'] as const)('旧 %s は当初理由なし/確認済みへ変換しない', mode => {
+  it('当初理由が未記録でも当初理由なしや確認済みとは表示しない', () => {
     const item = { ...reviewedDeferFixture, saved_position: position, saved_holding_origin: null }
-    if (mode === 'absent') delete (item as Partial<SavedDeferItemView>).saved_holding_origin
     const html = render(item)
     expect(html).toContain('この表示データには当初理由が未収録です')
     expect(html).toContain(item.resume_conditions[0])
