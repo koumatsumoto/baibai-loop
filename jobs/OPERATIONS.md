@@ -483,7 +483,7 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 
 [数値の取得枠](../.github/workflows/cloud-external-assessment.yml)はMonexと株マップ。個社TradingViewは[必要時のL3調査](#tradingview-expectations)だけに使う。楽天・みんかぶの数値は[廃止判断](https://github.com/koumatsumoto/baibai-loop/issues/1820#issuecomment-6856119813)により新規取得・新しい評価への旧値採用をしない。旧原本や保持済みの隔離copyは読めるが、旧planから未試行pairを取得し直さない。ニュースやトウシル[記事](#article-acquisition)の扱いとは別。
 
-通常TLS/proxyで有限銘柄を直列取得し、試行別private captureをcurrent-schemaの隔離marketへimportする。`legacy_stage_unsupported` は原応答を含まない正規化済みstageの拒否で、原本captureを指定し直す。parse失敗でも原本は保ち、L2を部分追記しない。再投入0件を確認する。
+通常TLS/proxyで有限銘柄を直列取得し、試行別private captureをcurrent-schemaの隔離marketへimportする。`legacy_stage_unsupported` は原応答を含まない正規化済みstageの拒否で、原本captureを指定し直す。
 
 手元で新たに2銘柄を取得する例。`PRIVATE_CAPTURE` は未使用の保存先を指定する。
 
@@ -491,7 +491,7 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 uv run baibai-jobs external-assessment collect --source monex --tickers 7203 4436 --output "${PRIVATE_CAPTURE:?}"
 ```
 
-取得済みのcapture（直前に作ったものを含む）は、同じファイルを指定して隔離DBに取り込む。再取得は不要。
+`collect` が非0でも `status: captured` なら、全件成功ではないがcaptureは保存済みなので、再取得せず同じファイルを取り込む。`import` は受領した原本を残し、取得時に解析できた観測だけを一括で追加する（再現できなければ観測を追加せず失敗、取り込み済みなら追加0件で正常）。
 
 ```bash
 uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --db "${LOCAL_MARKET_COPY:?}"
