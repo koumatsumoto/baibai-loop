@@ -217,7 +217,7 @@ def collect_proposal_inputs(
     if now.utcoffset() is None:
         raise ProposalError("proposal clock requires a timezone")
     ledger, head = load_ledger_in_transaction(connection)
-    if ledger.as_of > now or any(event.occurred_at > now for event in ledger.events):
+    if ledger.as_of > now:
         raise ProposalError("ledger contains facts after the proposal instant")
     state = replay_events_through(ledger.events, now)
     history = prepare_holding_history(ledger, now=now)
