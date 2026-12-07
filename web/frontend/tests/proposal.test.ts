@@ -15,6 +15,7 @@ import {
   reportProps,
   reviewedDeferFixture,
   sellFixture,
+  termsFixture,
   unassessedDeferFixture,
 } from './fixtures/proposals'
 
@@ -133,6 +134,33 @@ describe('保存提案レポート', () => {
     expect(missing).toContain('当初理由を確認できない理由')
     expect(missing).toContain('当初理由の記録がない。')
     expect(missing).not.toContain('assessment-original-a')
+  })
+
+  it.each([
+    ['consider_full_recovery', '全量回収の条件案', null],
+    ['consider_partial_recovery', '一部回収の条件案', null],
+    ['economic_invalidation', '全量売却', { ...termsFixture, maximum_entry_price_yen: null }],
+  ] as const)('売却理由 %s を一覧・詳細・保存注文条件で同じ意味に表示する', (reason_code, label, terms) => {
+    // 長文の保存理由では、一覧は判断に応じた短い説明を使う。
+    const item = { ...sellFixture, reason_code, terms, terms_unavailable_reasons: [], rationale: sellFixture.rationale.repeat(5) }
+    const proposal = { ...holdingProposalFixture, headline: item.rationale, items: [item] }
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(CurrentJPProposal, {
+      data: { status: 'ready', error: null, generated_at: proposal.published_at, proposal }, search: new URLSearchParams(),
+    })))
+    const detail = renderProposal(proposal, item)
+    expect(list).toContain('>' + label + '<')
+    expect(detail).toContain('資金の判断：' + label + ' · sell')
+    if (terms === null) {
+      expect(list).toContain(label + '。保有継続との比較で、注文条件は提示していない。')
+      expect(detail).toContain('売却可能数量・指値・注文は確定していません。')
+      expect(detail).toContain('保有配分の条件案（注文対象外）')
+      expect(detail).not.toContain('保存指値')
+    } else {
+      expect(list).toContain('重要な投資仮説が成立しなくなったため、全量売却を提案。')
+      expect(detail).toContain('売却の根拠：重要な投資仮説の不成立')
+      expect(detail).toContain('保存指値')
+      expect(detail).not.toContain('保有配分の条件案（注文対象外）')
+    }
   })
 
   it('部分確認のReviewとuncertain評価を全面確認や未評価に潰さない', () => {
