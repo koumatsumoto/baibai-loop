@@ -431,13 +431,13 @@ PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activ
 <a id="指標観測とregistryの修正"></a>
 原本訂正は再取得/明示再構築、系列/式はL2定義、取得条件はData Collectionで変更する。式変更だけで再取得せず、local DELETEをcloud mergeへ流さない。
 
-手元で確認したいものに応じて選ぶ。
+登録系列の一覧にはDBは不要。作業コピーを取得した場合、読取と検証も同じ `LOCAL_INDICATORS_COPY` を使う。未指定なら通常の経済DBを読む。
 
 | 確認するもの | コマンド |
 | --- | --- |
 | 登録済みの経済系列 | `uv run baibai-jobs acquire-economic list` |
-| 指定日までの市場環境 | `uv run baibai-engine market-context reading --asof "${ASOF:?}"` |
-| 保存済み経済原本の整合 | `uv run baibai-jobs validate-market-context-stores` |
+| 指定日までの市場環境 | `uv run baibai-engine market-context reading --asof "${ASOF:?}" ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
+| 保存済み経済原本の整合 | `uv run baibai-jobs validate-market-context-stores ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
 
 原本の整合確認はL2の算式やL3の判断の検証ではない。経済原本を更新したときだけ公開する。
 
