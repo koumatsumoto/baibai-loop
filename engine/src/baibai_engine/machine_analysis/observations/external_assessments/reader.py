@@ -43,6 +43,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.tradingvie
 from baibai_engine.machine_analysis.observations.external_assessments.tradingview.contract import (
     TABLE as TV_TABLE,
 )
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 
@@ -51,7 +52,7 @@ def _latest_rows(
     conn: sqlite3.Connection,
     table: str,
     columns: tuple[Column, ...],
-    ticker: str | None,
+    ticker_scope: str,
     cutoff: datetime,
     *,
     monex_window: MonexGenerationWindow | None = None,
@@ -66,12 +67,8 @@ def _latest_rows(
     names = ",".join(column[0] for column in columns)
     # Restrict only Monex valuation rows, *before* ranking. The two newest receipts
     # can both be from after midnight; filtering the chosen pair would lose the last eligible row.
-    bound = ""
-    params: tuple[str, ...] = (cutoff.isoformat(timespec="microseconds"),)
-    if ticker is not None:
-        # Keep the company lookup on the existing (ticker, fetched_at_utc) key.
-        bound = " AND ticker=?"
-        params += (ticker,)
+    bound = " AND ticker IN (SELECT value FROM json_each(?))"
+    params: tuple[str, ...] = (cutoff.isoformat(timespec="microseconds"), ticker_scope)
     if monex_window is not None:
         bound += " AND (distributor<>'monex' OR (snapshot_date<=? AND fetched_at_utc<=?))"
         params += (
@@ -100,7 +97,7 @@ def tradingview_rows_at_cutoff(
     conn: sqlite3.Connection,
     cutoff: datetime,
     *,
-    ticker: str | None = None,
+    ticker_scope: str,
 ) -> list[sqlite3.Row]:
     """Select two received rows per ticker without decoding discarded history."""
     if (
@@ -112,13 +109,13 @@ def tradingview_rows_at_cutoff(
         return []
     names = ",".join(column[0] for column in TV_COLUMNS)
     day = cutoff.astimezone(ZoneInfo("Asia/Tokyo")).date().isoformat()
-    predicate = "snapshot_date<=?" + (" AND ticker=?" if ticker is not None else "")
     # Writers normalize received time to UTC with optional fractional seconds.
     # Parse it here so single-company and population reads agree exactly,
     # also for equivalent aware ISO representations in saved input.
     rows = conn.execute(
-        f"SELECT {names} FROM {TV_TABLE} WHERE {predicate}",  # nosec B608
-        (day, ticker) if ticker is not None else (day,),
+        f"SELECT {names} FROM {TV_TABLE} WHERE snapshot_date<=? "  # nosec B608
+        "AND ticker IN (SELECT value FROM json_each(?))",
+        (day, ticker_scope),
     )
     latest: dict[str, list[tuple[datetime, sqlite3.Row]]] = {}
     for row in rows:
@@ -160,8 +157,7 @@ def read_observation_population(
             )
             for ticker in requested
         }
-    selected = set(requested)
-    ticker = requested[0] if len(requested) == 1 else None
+    ticker_scope = encode_json(requested)
     conn = connect_read_only(sqlite_path)
     try:
         conn.execute("BEGIN")
@@ -171,35 +167,33 @@ def read_observation_population(
                 conn,
                 MODEL_VALUATION_TABLE,
                 MODEL_VALUATION_COLUMNS,
-                ticker,
+                ticker_scope,
                 cutoff,
                 monex_window=monex_window,
             )
-            if row["ticker"] in selected
         ]
         rating = (
             [
                 AnalystRatingObservation.model_validate(dict(row))
                 for row in _latest_rows(
-                    conn, ANALYST_RATING_TABLE, ANALYST_RATING_COLUMNS, ticker, cutoff
+                    conn, ANALYST_RATING_TABLE, ANALYST_RATING_COLUMNS, ticker_scope, cutoff
                 )
-                if row["ticker"] in selected
             ]
             if include_retired
             else []
         )
         quants = [
             QuantsScoreObservation.model_validate(dict(row))
-            for row in _latest_rows(conn, QUANTS_SCORE_TABLE, QUANTS_SCORE_COLUMNS, ticker, cutoff)
-            if row["ticker"] in selected
+            for row in _latest_rows(
+                conn, QUANTS_SCORE_TABLE, QUANTS_SCORE_COLUMNS, ticker_scope, cutoff
+            )
         ]
         minkabu = (
             [
                 AnalystForecastObservation.model_validate(dict(row))
                 for row in _latest_rows(
-                    conn, ANALYST_FORECAST_TABLE, ANALYST_FORECAST_COLUMNS, ticker, cutoff
+                    conn, ANALYST_FORECAST_TABLE, ANALYST_FORECAST_COLUMNS, ticker_scope, cutoff
                 )
-                if row["ticker"] in selected
             ]
             if include_retired
             else []
@@ -207,8 +201,7 @@ def read_observation_population(
         tradingview = (
             [
                 TradingViewObservation.model_validate(dict(row))
-                for row in tradingview_rows_at_cutoff(conn, cutoff, ticker=ticker)
-                if row["ticker"] in selected
+                for row in tradingview_rows_at_cutoff(conn, cutoff, ticker_scope=ticker_scope)
             ]
             if include_retired
             else []

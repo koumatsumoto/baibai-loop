@@ -5,6 +5,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -111,7 +112,13 @@ def test_population_read_keeps_each_company_history_separate_and_matches_single_
     save_observations(path, rows)
     tv_row(path, RECEIVED, ticker="1234", price_target_average=1100)
     tv_row(path, RECEIVED + timedelta(minutes=1), ticker="5678", price_target_average=2200)
+    tv_row(path, RECEIVED, ticker="4321")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(f"UPDATE {TABLE} SET fetched_at_utc='invalid' WHERE ticker='4321'")
     cutoff = RECEIVED + timedelta(days=1)
+    with pytest.raises(ValueError, match="Invalid isoformat string"):
+        read_observations(path, "4321", cutoff)
+    assert read_observation_population(path, tickers=(), cutoff=cutoff) == {}
     population = read_observation_population(path, tickers=("1234", "5678", "9999"), cutoff=cutoff)
     for ticker, history in population.items():
         assert history == read_observations(path, ticker, cutoff)
@@ -312,6 +319,7 @@ def test_show_parser_does_not_import_acquisition_or_store_implementations():
             "-c",
             """
 import sys
+from contextlib import closing
 from baibai_engine.cli.external_assessment import build_parser
 args = build_parser().parse_args([
     "show", "--ticker", "1234", "--cutoff", "2026-10-15T12:00:00+09:00"
