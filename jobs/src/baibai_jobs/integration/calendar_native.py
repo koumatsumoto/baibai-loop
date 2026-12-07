@@ -241,7 +241,6 @@ def materialize_saved_input(
     *,
     market: Path,
     days: Sequence[date] | None = None,
-    replace_all: bool = True,
     additional_evidence_days: Sequence[date] = (),
 ) -> dict[str, Any]:
     """Read only the saved edition and its original packs, never a current head."""
@@ -276,25 +275,7 @@ def materialize_saved_input(
         market,
         {day.isoformat(): scopes[day.isoformat()] for day in requested},
         clock=clock,
-        replace_all=replace_all,
     )
-
-
-def materialize_prepared_input(
-    prepared: VerifiedCalendarInput,
-    *,
-    market: Path,
-    days: Sequence[date] | None = None,
-    replace_all: bool = True,
-) -> dict[str, Any]:
-    """Use this operation's checked scopes without repeating pack reads."""
-    clock = _verification_clock(_descriptor(prepared.snapshot))
-    scopes = (
-        prepared.scopes
-        if days is None
-        else {day.isoformat(): prepared.scopes[day.isoformat()] for day in days}
-    )
-    return _materialize(market, scopes, clock=clock, replace_all=replace_all)
 
 
 def _materialize(
@@ -302,7 +283,6 @@ def _materialize(
     scopes: Mapping[str, Mapping[str, Any]],
     *,
     clock: str,
-    replace_all: bool,
 ) -> dict[str, Any]:
     with closing(sqlite3.connect(market)) as connection, connection:
         # This is a disposable execution copy. The migrated raw authority lives
@@ -311,17 +291,8 @@ def _materialize(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jquants_source_pages'"
         ).fetchone():
             connection.execute("DELETE FROM jquants_source_pages WHERE source='market_calendar'")
-        if replace_all:
-            connection.execute("DELETE FROM jquants_market_calendar")
-            connection.execute("DELETE FROM source_coverage WHERE source=?", (CALENDAR_SOURCE,))
-        else:
-            for day in scopes:
-                connection.execute("DELETE FROM jquants_market_calendar WHERE day=?", (day,))
-                connection.execute(
-                    "DELETE FROM source_coverage WHERE source=? "
-                    "AND coverage_start<=? AND coverage_end>=?",
-                    (CALENDAR_SOURCE, day, day),
-                )
+        connection.execute("DELETE FROM jquants_market_calendar")
+        connection.execute("DELETE FROM source_coverage WHERE source=?", (CALENDAR_SOURCE,))
         for day, scope in sorted(scopes.items()):
             usable = calendar_day_usable(scope)
             if usable:
@@ -364,7 +335,7 @@ def prepare_model_input(
     market: Path,
 ) -> VerifiedCalendarInput:
     prepared = prepare_input(store, fixed, as_of=as_of, evaluated_at=evaluated_at)
-    materialize_prepared_input(prepared, market=market)
+    _materialize(market, prepared.scopes, clock=_verification_clock(_descriptor(prepared.snapshot)))
     return prepared
 
 
