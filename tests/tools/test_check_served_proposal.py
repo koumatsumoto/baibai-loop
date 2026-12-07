@@ -10,6 +10,7 @@ from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
 from tests.helpers.serving import read_latest_proposal
 from tools.diagnostics.check_served_proposal import main
 
+from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     HumanProposalReportDraft,
     ProposalCorrectionDraft,
@@ -57,9 +58,10 @@ def fixed(tmp_path):
     return case, published, latest
 
 
-def test_matches_exact_latest_and_completed_v5_case_without_history(fixed, capsys):
+def test_matches_exact_latest_and_completed_v5_case_without_history(fixed, capsys, mocker):
     case, published, latest = fixed
     before = case.app.read_bytes(), latest.read_bytes()
+    saved_reads = mocker.spy(TradeProposal, "model_validate_json")
     assert (
         main(
             [
@@ -78,6 +80,7 @@ def test_matches_exact_latest_and_completed_v5_case_without_history(fixed, capsy
         "PASS completed_case",
     ]
     assert before == (case.app.read_bytes(), latest.read_bytes())
+    saved_reads.assert_called_once()
 
 
 @pytest.mark.parametrize("clock", [None, "not-a-clock", "2026-10-15T18:00:00"])
