@@ -1,5 +1,5 @@
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -7,6 +7,14 @@ from baibai_engine.investment_judgment.trade_proposal.report_perspectives import
     MODELS,
     estimate_missing,
 )
+from baibai_engine.machine_analysis.models.market_context.security import (
+    calculate_security_market_context,
+)
+from baibai_engine.machine_analysis.models.technical_analysis.generation import (
+    generate_technical_analysis,
+)
+from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
 
 DAY = "2026-10-20"
 CUT = DAY + "T15:00:00+09:00"
@@ -79,6 +87,33 @@ def _technical(ticker="1234"):
         },
         "price_momentum": {"status": "available", "end_date": "2026-09-17", "value": 0.115},
     }
+
+
+def test_sparse_issuer_report_names_observed_closes_not_exchange_sessions():
+    end = date.fromisoformat(DAY)
+    days = [end - timedelta(weeks=offset) for offset in reversed(range(61))]
+    bars = [PriceBar(day, 125.0 if day == end else 100.0, None) for day in days]
+    s = _sel()
+    market = calculate_security_market_context(
+        ticker="1234",
+        bars=bars,
+        calendar=price_calendar({}, as_of=end),
+        master=None,
+        benchmark_ticker="1321",
+        benchmark_prices={},
+        peer_returns=(),
+    )
+    _put(s, "market_context", market)
+    fallback = _estimate(s)["technical_analysis"]
+    assert fallback["assessment"] == "supportive"
+    assert "終値・20本前比 +25.0%" in fallback["summary"]
+    assert "終値・60本前比 +25.0%" in fallback["summary"]
+
+    technical = generate_technical_analysis(bars, ticker="1234", as_of=end, trading_dates=days)
+    _put(s, "technical_analysis", technical)
+    primary = _estimate(s)["technical_analysis"]
+    assert primary["assessment"] == "supportive"
+    assert "終値20本の移動平均からの乖離 +23.5%" in primary["summary"]
 
 
 def test_exact_scope_clock_and_author_priority_without_a_latest_fallback():
