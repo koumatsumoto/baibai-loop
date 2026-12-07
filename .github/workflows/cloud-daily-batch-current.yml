@@ -76,7 +76,6 @@ jobs:
           PYTHONPATH: jobs/src
         run: |
           python3 -m baibai_jobs.integration.workflow_inputs daily --asof "$MANUAL_ASOF" --edinet-metrics-acceptance "${EDINET_METRICS_ACCEPTANCE:-}"
-          echo "asof=$MANUAL_ASOF" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: setup
@@ -101,7 +100,7 @@ jobs:
       - name: Fix the integration date
         id: source-plan
         env:
-          MANUAL_ASOF: ${{ steps.validate-input.outputs.asof }}
+          MANUAL_ASOF: ${{ inputs.asof }}
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
         run: |
           asof="$MANUAL_ASOF"
@@ -215,22 +214,14 @@ jobs:
           if [[ "${LISTING_MASTER_AVAILABLE:-false}" == true ]]; then
             args+=(--current-listing-master "$RUNNER_TEMP/current-listing-master.json")
           fi
-          set +e
-          uv run baibai-jobs model-integration "${args[@]}"
-          code=$?
-          set -e
+          code=0
+          uv run baibai-jobs model-integration "${args[@]}" || code=$?
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          echo "asof=$INTEGRATION_ASOF" >> "$GITHUB_OUTPUT"
-          if [[ $code -eq 0 ]]; then
-            echo "models_ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "models_ready=false" >> "$GITHUB_OUTPUT"
-          fi
           exit "$code"
 
       - name: Seal canonical market handoffs
         id: source-seal
-        if: ${{ always() && steps.batch.outputs.models_ready == 'true' && steps.batch.outcome == 'success' }}
+        if: ${{ always() && steps.batch.outcome == 'success' }}
         env:
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -253,7 +244,7 @@ jobs:
       # Presentation follows core persistence; it never gates model generation or sealing.
       - name: Publish retained portfolio views
         id: portfolio-views
-        if: ${{ always() && steps.batch.outputs.models_ready == 'true' && steps.batch.outcome == 'success' }}
+        if: ${{ always() && steps.batch.outcome == 'success' }}
         env:
           PUBLICATION_LEASE_HANDLE: ${{ runner.temp }}/publication-lease-handle.json
           LISTING_MASTER_AVAILABLE: ${{ steps.listing-master.outputs.available }}
@@ -296,7 +287,7 @@ jobs:
 
       # `always()` includes timeouts, which GitHub reports as cancellations.
       # Notification failure must not overwrite the publication result.
-      - name: "Notify Discord #batch-runs for ${{ steps.batch.outputs.asof || steps.source-plan.outputs.asof || 'unknown' }}"
+      - name: "Notify Discord #batch-runs for ${{ steps.source-plan.outputs.asof || 'unknown' }}"
         id: notify
         if: ${{ always() }}
         continue-on-error: true
