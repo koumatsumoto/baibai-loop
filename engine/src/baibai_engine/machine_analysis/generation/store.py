@@ -13,7 +13,7 @@ from baibai_engine.machine_analysis.generation.contracts import (
     validate_full_plan,
     validate_model_scope,
 )
-from baibai_engine.primitives.json import canonical_json, encode_json
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.sqlite.machine_analysis import (
     connect_rw,
     initialize_run_store,
@@ -43,9 +43,7 @@ class ModelGenerationStore:
             )
         )
         validate_full_plan(metadata)
-        header = canonical_json(
-            metadata.model_dump(mode="json", include=set(GenerationMetadata.model_fields))
-        )
+        header = encode_json(metadata.model_dump(mode="json"))
         identity = metadata.generation_id
         initialize_run_store(self._path)
         with closing(connect_rw(self._path)) as connection:
