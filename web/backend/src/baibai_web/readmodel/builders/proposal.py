@@ -95,20 +95,15 @@ def project_saved_market_context(data: Mapping[str, object]) -> SavedMarketConte
         return view
     # Current inputs use reference; older projections used url. Local dataset
     # labels and the rest of the saved assessment are not citation URLs.
-    projected = [
-        {
-            key: _serving_source_ref(value)
-            if key in {"reference", "url"}
-            and isinstance(value, str)
-            and value.strip().lower().startswith(("http://", "https://"))
-            else value
-            for key, value in source.items()
-        }
-        if isinstance(source, dict)
-        else source
-        for source in sources
-    ]
-    return view.model_copy(update={"assessment": {**assessment, "sources": projected}})
+    # Validation made an owned JSON projection; never edit the saved input mapping.
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for key in ("reference", "url"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip().lower().startswith(("http://", "https://")):
+                source[key] = _serving_source_ref(value)
+    return view
 
 
 def _holding_origin(
