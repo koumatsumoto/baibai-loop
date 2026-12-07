@@ -42,6 +42,9 @@ def _submissions(cik="0000021344", **fields):
     [
         ("0000021344", "2080", "non_financial"),  # Official example: beverages.
         ("0000277948", "4011", "non_financial"),  # CSX, SEC 10-Q 2026-09-30.
+        ("0000878927", "4213", "non_financial"),  # ODFL, SEC 10-Q 2026-09-30.
+        ("0001492691", "4213", "non_financial"),  # KNX, SEC 10-Q 2026-09-30.
+        ("0001166003", "4700", "unknown"),  # XPO is not in the SEC 4213 group.
         ("0000092380", "4512", "non_financial"),  # Southwest Airlines, SEC 10-Q 2026-09-30.
         ("0001652044", "7370", "non_financial"),  # Alphabet's filed primary SIC.
         ("0000019617", "6021", "financial"),  # Official example: national commercial banks.
