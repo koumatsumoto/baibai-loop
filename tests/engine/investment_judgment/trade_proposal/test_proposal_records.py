@@ -130,8 +130,16 @@ def test_human_report_reads_order_by_receipt_instant_without_changing_saved_reco
     assert snapshot(case.app) == before
 
 
-def test_report_with_another_publications_digest_is_unreadable(records_case):
+def test_report_retry_reads_only_its_receipt_while_full_read_checks_all_reports(records_case):
     case, a, b, service, _draft = records_case
+    draft = HumanProposalReportDraft(
+        report_id="valid-receipt",
+        proposal_ref=ref(a),
+        outcome="not_purchased",
+        statement="今回は購入しなかった。",
+        reported_at=PUBLISHED,
+    )
+    saved = service.report(draft)
     wrong = HumanProposalReport(
         report_id="mismatched-receipt",
         proposal_ref=ref(a).model_copy(update={"draft_sha256": ref(b).draft_sha256}),
@@ -145,6 +153,7 @@ def test_report_with_another_publications_digest_is_unreadable(records_case):
             "INSERT INTO proposal_human_report VALUES (?,?,?,?)",
             (wrong.report_id, a.proposal_id, PUBLISHED.isoformat(), wrong.model_dump_json()),
         )
+    assert service.report(draft) == saved
     with pytest.raises(ProposalConflictError):
         service.read(a.proposal_id)
     assert service.read(b.proposal_id)["human_reports"] == []

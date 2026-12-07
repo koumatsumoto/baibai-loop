@@ -206,7 +206,7 @@ def _read_corrections(
         yield _verified_correction(connection, row)
 
 
-def _verified_report(proposal: TradeProposal, row: Sequence[str]) -> HumanProposalReport:
+def verified_human_report(proposal: TradeProposal, row: Sequence[str]) -> HumanProposalReport:
     report = HumanProposalReport.model_validate_json(row[2])
     if (
         report.report_id != row[0]
@@ -314,7 +314,7 @@ class ProposalRecordReader:
                 and _stored_instant(row[1]) > self._recorded_through
             ):
                 continue
-            reports.append(_verified_report(proposal, row))
+            reports.append(verified_human_report(proposal, row))
         reports.sort(key=lambda report: (report.recorded_at, report.report_id))
         return list(
             _read_corrections(

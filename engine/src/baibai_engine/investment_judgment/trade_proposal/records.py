@@ -16,6 +16,7 @@ from baibai_engine.investment_judgment.trade_proposal.query import (
     load_investment_proposal,
     load_latest_investment_proposal,
     proposal_records,
+    verified_human_report,
 )
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     HumanProposalReport,
@@ -100,17 +101,14 @@ class ProposalRecordService:
             try:
                 proposal = _require_ref(connection, draft.proposal_ref)
                 existing = connection.execute(
-                    "SELECT payload FROM proposal_human_report WHERE report_id=?",
+                    "SELECT report_id,recorded_at,payload,proposal_id FROM proposal_human_report "
+                    "WHERE report_id=?",
                     (draft.report_id,),
                 ).fetchone()
                 if existing is not None:
-                    stored = HumanProposalReport.model_validate_json(existing[0])
-                    if stored.proposal_ref != draft.proposal_ref:
+                    if existing[3] != draft.proposal_ref.proposal_id:
                         raise ProposalConflictError("immutable human proposal report differs")
-                    _, reports = ProposalRecordReader(connection).read(proposal)
-                    saved = next(
-                        report for report in reports if report.report_id == draft.report_id
-                    )
+                    saved = verified_human_report(proposal, existing)
                     if saved.model_dump(exclude={"recorded_at"}) != draft.model_dump():
                         raise ProposalConflictError("immutable human proposal report differs")
                     connection.rollback()
