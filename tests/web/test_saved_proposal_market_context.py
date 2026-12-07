@@ -15,7 +15,10 @@ from tests.helpers.assessment_history import publish_at_declared_time
 from tests.helpers.proposal import PUBLISHED
 from tests.helpers.serving import read_latest_proposal
 
-from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
+from baibai_engine.investment_judgment.trade_proposal.query import (
+    load_investment_proposal,
+    saved_proposal_market_context,
+)
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import saved_market_assessment
@@ -90,6 +93,12 @@ def test_fixed_market_projection_hides_only_credential_refs_in_saved_app(tmp_pat
     assert original_href not in view.model_dump_json()
     assert expected["sources"][0]["reference"] == original_href
     with closing(connect_read_only(case.app)) as connection:
+        connection.execute("BEGIN")
+        context = saved_proposal_market_context(connection, proposal)
+        assert context["assessment"] == expected
+        assert isinstance(context["assessment"], dict)
+        context["assessment"]["sources"][0]["reference"] = None
+        assert saved_proposal_market_context(connection, proposal)["assessment"] == expected
         assert load_investment_proposal(connection, proposal.proposal_id) == proposal
     assert case.app.read_bytes() == before
 
@@ -204,8 +213,6 @@ def test_old_market_clock_is_not_backfilled_and_returned_value_is_detached(tmp_p
 
 
 def test_market_reference_mismatch_never_substitutes_another_assessment(tmp_path):
-    from baibai_engine.investment_judgment.trade_proposal.query import saved_proposal_market_context
-
     case, proposal, _runs, _ = _case(tmp_path)
     mismatch = proposal.model_copy(update={"market_context_assessment_id": "another-market"})
     with closing(connect_read_only(case.app)) as connection:
