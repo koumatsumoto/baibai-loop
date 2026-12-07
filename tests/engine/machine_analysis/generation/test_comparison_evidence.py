@@ -62,9 +62,7 @@ def generation(*, reference="serving", market=MARKET, as_of=DAY, evaluated=AT):
 
 
 def observations(path, *, market=MARKET, tickers=("1234",)):
-    return SavedComparisonEvidence(market, path).observations(
-        tickers=tickers, as_of=DAY, known_at=AT
-    )
+    return SavedComparisonEvidence(market, path).observations(tickers=tickers, known_at=AT)
 
 
 def test_only_pinned_serving_generation_is_read_not_newer_or_failed_attempt(tmp_path):
@@ -91,8 +89,8 @@ def test_only_pinned_serving_generation_is_read_not_newer_or_failed_attempt(tmp_
     assert list(observations(path, market=MARKET.model_copy(update={"reference": "failed"}))) == []
 
 
-@pytest.mark.parametrize("change", ["hash", "reference", "as_of", "evaluation_time", "kind"])
-def test_identity_and_future_clocks_reject_before_payload_decode(tmp_path, monkeypatch, change):
+@pytest.mark.parametrize("change", ["hash", "reference", "evaluation_time", "kind"])
+def test_identity_and_future_evaluation_reject_before_payload_decode(tmp_path, monkeypatch, change):
     path = tmp_path / "runs"
     value = generation()
     if change in {"hash", "reference", "kind"}:
@@ -105,9 +103,7 @@ def test_identity_and_future_clocks_reject_before_payload_decode(tmp_path, monke
             update={"inputs": {"market": MARKET.model_copy(update={field: replacement})}}
         )
     else:
-        value = value.model_copy(
-            update={change: (DAY if change == "as_of" else AT) + timedelta(days=1)}
-        )
+        value = value.model_copy(update={"evaluation_time": AT + timedelta(days=1)})
     publish_generation(value, path=path)
 
     def forbidden(*args):
@@ -167,9 +163,11 @@ def test_only_requested_company_financials_decode_one_company_per_iteration(tmp_
     assert list(stream) == []
 
 
-@pytest.mark.parametrize(("other_ticker", "expected_parses"), [("5678", 0), ("1873", 1)])
+@pytest.mark.parametrize(
+    ("other_ticker", "expected_parses", "prior_day_offset"), [("5678", 0, 0), ("1873", 1, 1)]
+)
 def test_generation_reuses_saved_comparisons_with_identical_complete_output(
-    tmp_path, mocker, monkeypatch, other_ticker, expected_parses
+    tmp_path, mocker, monkeypatch, other_ticker, expected_parses, prior_day_offset
 ):
     from tests.helpers.lake_release import market_store
     from tests.jobs.integration.test_edinet_fixed_consumer_input import ASOF, fixtures
@@ -192,9 +190,11 @@ def test_generation_reuses_saved_comparisons_with_identical_complete_output(
     materialize_lists(lists, market)
     seed_listing_session(market, ASOF)
     runs = tmp_path / "runs.sqlite"
+    prior_at = datetime.combine(ASOF + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
+    current_at = prior_at + timedelta(hours=1)
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as snapshot:
         fixed = read_edinet_input(
-            store, retain_edinet_input(store, lists, archives, selected_at=snapshot.sealed_at)
+            store, retain_edinet_input(store, lists, archives, selected_at=prior_at)
         )
         arguments = dict(
             generation_id="models-serving",
@@ -205,7 +205,7 @@ def test_generation_reuses_saved_comparisons_with_identical_complete_output(
             economic_input=None,
             edinet_input=fixed,
             as_of=ASOF,
-            evaluation_time=snapshot.sealed_at,
+            evaluation_time=current_at,
             ttm_rules=DEFAULT_TTM_RULES,
             tickers=("436A", f" {other_ticker} ", "436A"),
         )
@@ -218,7 +218,19 @@ def test_generation_reuses_saved_comparisons_with_identical_complete_output(
         assert cold.result("company_financials", "436A").payload["financial"][
             "reported_comparisons"
         ]
-        publish_generation(cold, path=runs)
+        # A manually dated run can finish before the routine run with an earlier label.
+        previous = materialize_generation(
+            inputs.read_and_generate_models(
+                **(
+                    arguments
+                    | {
+                        "as_of": ASOF + timedelta(days=prior_day_offset),
+                        "evaluation_time": prior_at,
+                    }
+                )
+            )
+        )
+        publish_generation(previous, path=runs)
         saved_generation = runs.read_bytes()
         source = SavedComparisonEvidence(MARKET, runs)
         observations_spy = mocker.spy(SavedComparisonEvidence, "observations")
@@ -255,8 +267,7 @@ def test_generation_reuses_saved_comparisons_with_identical_complete_output(
         ]
         assert observations_spy.call_args.kwargs == {
             "tickers": tuple(sorted(("436A", other_ticker))),
-            "as_of": ASOF,
-            "known_at": snapshot.sealed_at,
+            "known_at": current_at,
         }
         assert extract_spy.call_count == expected_parses
         assert all(call.kwargs["ticker"] != "436A" for call in extract_spy.call_args_list)

@@ -195,6 +195,25 @@ def test_invalid_or_ambiguous_seed_falls_back_to_exact_cold_parse(read, damage):
     assert serialized(result) == serialized(cold)
 
 
+@pytest.mark.parametrize("clock", ["as_of", "known_at"])
+def test_mixed_saved_filings_reuse_only_currently_eligible_originals(read, clock):
+    documents = [metadata(), metadata("S100YV6Y")]
+    bodies = [(doc["docID"], archive(doc["docID"])) for doc in documents]
+    previous, _, _ = read(documents, bodies)
+    early, later = previous["436A"][0], previous["1605"][0]
+    assert early.source_submit_datetime < later.source_submit_datetime
+    cutoff = (
+        later.source_submit_datetime.date() - timedelta(days=1)
+        if clock == "as_of"
+        else later.source_submit_datetime - timedelta(seconds=1)
+    )
+    seeds = [filing.model_dump(mode="json") for filing in (early, later)]
+    warm, counts, gets = read(documents, bodies, seeds=seeds, **{clock: cutoff})
+    assert serialized(warm) == serialized({"436A": (early,)})
+    assert counts == {"extract": 0, "xml": 0}
+    assert len(gets) == 1
+
+
 @pytest.mark.parametrize("cutoff", ["asof", "known_at", "ticker"])
 @pytest.mark.parametrize("standard", ["IFRS", "Japan GAAP"])
 def test_fresh_publication_and_subject_cutoffs_do_not_consume_seed_or_body(read, cutoff, standard):
