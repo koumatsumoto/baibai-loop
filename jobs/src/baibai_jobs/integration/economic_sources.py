@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import filecmp
 import hashlib
 import json
 import os
@@ -239,7 +240,8 @@ def integrate(
     before_canonical_put()
     # The unchanged base was already read and validated under this same ETag.
     published, readback = original, base
-    if candidate != base and sha256_file(candidate) != sha256_file(base):
+    # Both frozen files belong to this unique attempt. Hash only for the actual PUT/readback.
+    if candidate != base and not filecmp.cmp(candidate, base, shallow=False):
         readback = work / "readback.sqlite"
         published = _publish_current(
             store,

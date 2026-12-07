@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
@@ -225,6 +226,18 @@ def test_cli_releases_merge_copy_after_candidate_validation_before_upload(
     assert not (tmp_path / "failed.sqlite").exists()
 
     put = store.put_file
+
+    capture = economic_sources.create_snapshot
+
+    def capture_with_same_stat(source, output):
+        capture(source, output)
+        if output.name == "candidate.sqlite":
+            # Same-size snapshots can share an mtime and still contain a new receipt.
+            base = output.with_name("base.sqlite").stat()
+            assert output.stat().st_size == base.st_size
+            os.utime(output, ns=(base.st_atime_ns, base.st_mtime_ns))
+
+    monkeypatch.setattr(economic_sources, "create_snapshot", capture_with_same_stat)
 
     def assert_released(key, path, **kwargs):
         if key == "indicators.sqlite":
