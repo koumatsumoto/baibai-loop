@@ -16,10 +16,9 @@ from baibai_engine.data_collection.providers.jquants.calendar_native import (
 )
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
 from baibai_engine.data_collection.providers.jquants.master_native import (
-    ExactMasterReceipt,
     MasterAttempt,
     MasterL1,
-    resolved_master_requests,
+    inspect_master_days,
 )
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
@@ -96,13 +95,13 @@ def _owners(tmp_path):
 
 def _refresh(store, calendar, master, *, day=_DAY, evaluated_at=_AT):
     fixed = master.fixed()
-    resolved = list(resolved_master_requests(store, fixed, days=(day,)))
+    _, exact = inspect_master_days(store, fixed, days=(day,))
     return refresh_current_jp_listings(
         store,
         session=day,
         evaluated_at=evaluated_at,
         calendar=calendar.fixed(),
-        master=ExactMasterReceipt(fixed, resolved[0][1]) if resolved else None,
+        master=exact,
     )
 
 
@@ -238,9 +237,9 @@ def test_invalid_native_master_cannot_replace_last_good_current(tmp_path, case, 
             changed_at=_EARLY.isoformat(),
         )
     member_day = _PREV if case == "wrong-day" else _DAY
-    resolved = list(resolved_master_requests(store, fixed, days=(member_day,)))
-    fixed = replace(fixed, payload=json.dumps(head).encode())
-    exact = ExactMasterReceipt(fixed, resolved[0][1]) if resolved else None
+    _, exact = inspect_master_days(store, fixed, days=(member_day,))
+    if exact is not None:
+        exact = replace(exact, fixed=replace(fixed, payload=json.dumps(head).encode()))
     store.put_keys.clear()
     with pytest.raises(exception, match=match):
         refresh_current_jp_listings(

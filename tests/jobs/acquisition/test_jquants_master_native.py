@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
-from baibai_engine.data_collection.providers.jquants.master_native import MasterL1
+from baibai_engine.data_collection.providers.jquants.master_native import HEAD_KEY, PREFIX, MasterL1
 from baibai_jobs.acquisition.jquants_master_native import acquire_master_native
 
 DAY = date(2026, 11, 5)
@@ -44,12 +44,15 @@ def test_empty_then_nonempty_receipt_retries_without_l2_and_stops_when_fulfilled
     assert second.exact_receipt is not None
     assert second.exact_receipt.original.last_received_at == AT + timedelta(hours=1)
     unused = Client([])
+    store.get_keys.clear()
     third = acquire_master_native(
         MasterL1(store, tmp_path / "fulfilled"), start=DAY, end=DAY, client=unused
     )
     assert third.report["changed"] == third.report["incomplete"] == 0
     assert third.exact_receipt == second.exact_receipt
     assert unused.calls == []
+    assert store.get_keys.count(HEAD_KEY) == 2  # initial planning and final handoff
+    assert len([key for key in store.get_keys if key.startswith(PREFIX + "packs/")]) == 1
 
 
 def test_explicit_force_rechecks_same_day_for_tradingview_backfill(tmp_path):
@@ -58,6 +61,8 @@ def test_explicit_force_rechecks_same_day_for_tradingview_backfill(tmp_path):
     for index, force in enumerate((False, True)):
         at = AT + timedelta(hours=index)
         client = Client([{"Code": f"130{index}0"}], at)
+        previous_packs = {key for key in store.values if key.startswith(PREFIX + "packs/")}
+        store.get_keys.clear()
         result = acquire_master_native(
             MasterL1(store, tmp_path / str(index)),
             start=DAY,
@@ -68,6 +73,39 @@ def test_explicit_force_rechecks_same_day_for_tradingview_backfill(tmp_path):
         )
         assert result.report["changed"] == 1
         assert len(client.calls) == 1
+        assert not previous_packs.intersection(store.get_keys)
+
+
+def test_fulfilled_master_handoff_uses_the_current_receipt_if_head_changes(tmp_path, monkeypatch):
+    import baibai_jobs.acquisition.jquants_master_native as command
+
+    store = MemoryR2Store()
+    owner = MasterL1(store, tmp_path / "initial")
+    owner.initialize()
+    acquire_master_native(
+        owner, start=DAY, end=DAY, client=Client([{"Code": "13010"}]), clock=lambda: AT
+    )
+    run = command.acquire_full_day_native
+    later = AT + timedelta(hours=1)
+
+    def during_run(owner, **kwargs):
+        result = run(owner, **kwargs)
+        # Another writer adopted a correction after planning; keep the handoff on its real receipt.
+        assert not kwargs["planned_days"]
+        from baibai_engine.data_collection.providers.jquants.master_native import MasterAttempt
+
+        (page,) = Client([{"Code": "13320"}], later).pages("master", {"date": DAY.isoformat()})
+        owner.commit([MasterAttempt("correction", DAY, later, (page,))])
+        return result
+
+    monkeypatch.setattr(command, "acquire_full_day_native", during_run)
+    unused = Client([])
+    updated = acquire_master_native(
+        MasterL1(store, tmp_path / "rerun"), start=DAY, end=DAY, client=unused
+    )
+    assert unused.calls == []
+    assert updated.exact_receipt.original.request_id == "correction"
+    assert updated.exact_receipt.original.last_received_at == later
 
 
 def test_commit_work_does_not_turn_saved_empty_into_fulfilled_master(tmp_path, monkeypatch, capsys):
