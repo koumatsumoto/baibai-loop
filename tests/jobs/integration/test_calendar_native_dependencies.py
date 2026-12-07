@@ -3,12 +3,12 @@
 import json
 import sqlite3
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from tests.helpers.edinet_native import empty_edinet_input
-from tests.jobs.integration.test_master_native_dependencies import AT, DAY, context
-from tests.jobs.integration.test_master_native_models import attempt, records
+from tests.helpers.lake_release import market_store
+from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.providers.jquants import calendar_native
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
@@ -26,6 +26,9 @@ from baibai_jobs.acquisition.calendar_dependencies import (
     fix_calendar_dependency,
     saved_calendar_context,
 )
+
+DAY = date(2026, 11, 4)
+AT = datetime(2026, 11, 4, 3, tzinfo=UTC)
 
 
 def calendar_attempt(identity, days, *, minute=0, partial=False):
@@ -49,26 +52,32 @@ def calendar_attempt(identity, days, *, minute=0, partial=False):
     )
 
 
-def native_context(tmp_path, monkeypatch, *, days=None):
-    population = records(DAY)
-    for record in population:
-        record["MktNm"] = "プライム"
-    store, master, market, directory = context(
-        tmp_path, attempts=[attempt("master", day=DAY, at=AT, rows=population)]
-    )
+def native_context(tmp_path, *, days=None):
+    store = MemoryR2Store()
+    market = market_store(tmp_path / "market.sqlite", short_sale_reports=())
+    with sqlite3.connect(market) as connection:
+        connection.execute(
+            "INSERT INTO jquants_market_calendar VALUES (?, '1')", (DAY.isoformat(),)
+        )
     calendar = CalendarL1(store, tmp_path / "calendar")
+    calendar.initialize()
+    calendar.commit([calendar_attempt("calendar", [(DAY, "1")])])
+    directory = tmp_path / "input"
+    directory.mkdir()
+    write_json_atomic(
+        directory / "result.json",
+        {"group": "tradingview", "created_at": AT.isoformat(), "canonical_generations": {}},
+    )
     if days is not None:
         calendar.commit([calendar_attempt("calendar-range", days, minute=1)])
-    return store, master, calendar, market, directory
+    return store, calendar, market, directory
 
 
 @pytest.mark.parametrize("opening", ["1", "2"])
-def test_native_calendar_scope_keeps_its_verified_holiday_after_head_advances(
-    tmp_path, monkeypatch, opening
-):
+def test_native_calendar_scope_keeps_its_verified_holiday_after_head_advances(tmp_path, opening):
     observed = DAY + timedelta(days=1)
-    store, _master, calendar, _market, directory = native_context(
-        tmp_path, monkeypatch, days=[(DAY, opening), (observed, "3")]
+    store, calendar, _market, directory = native_context(
+        tmp_path, days=[(DAY, opening), (observed, "3")]
     )
     saved = fix_calendar_dependency(
         store, directory=directory / "calendar", observation_date=observed
@@ -80,8 +89,8 @@ def test_native_calendar_scope_keeps_its_verified_holiday_after_head_advances(
 
 
 @pytest.mark.parametrize("fault", ["unknown", "invalid", "partial", "held", "gap"])
-def test_unresolved_calendar_never_falls_back_to_saved_l2(tmp_path, monkeypatch, fault):
-    store, _master, calendar, market, directory = native_context(tmp_path, monkeypatch)
+def test_unresolved_calendar_never_falls_back_to_saved_l2(tmp_path, fault):
+    store, calendar, market, directory = native_context(tmp_path)
     observed = DAY
     if fault == "gap":
         observed = DAY + timedelta(days=2)
@@ -109,7 +118,7 @@ def test_unresolved_calendar_never_falls_back_to_saved_l2(tmp_path, monkeypatch,
 def test_native_calendar_dependency_will_not_use_a_disputed_latest_day(
     tmp_path, monkeypatch, problem
 ):
-    store, _, calendar, market, directory = native_context(tmp_path, monkeypatch)
+    store, calendar, market, directory = native_context(tmp_path)
     observed = DAY + timedelta(days=1)
     calendar.commit([calendar_attempt("good", [(DAY, "1")], minute=1)])
     latest = calendar_attempt(
@@ -141,12 +150,10 @@ def test_native_calendar_dependency_will_not_use_a_disputed_latest_day(
     assert len(packs) == len(set(packs)) == 2  # One previous open and one disputed range.
 
 
-def test_native_scoped_input_never_requires_legacy_calendar_or_copies_its_coverage(
-    tmp_path, monkeypatch
-):
+def test_native_scoped_input_never_requires_legacy_calendar_or_copies_its_coverage(tmp_path):
     from baibai_jobs.acquisition.inputs import export_source_input
 
-    _store, _master, _calendar, source, _directory = native_context(tmp_path, monkeypatch)
+    _store, _calendar, source, _directory = native_context(tmp_path)
     with sqlite3.connect(source) as conn:
         conn.execute("DELETE FROM jquants_market_calendar")
     output = tmp_path / "input.sqlite"
@@ -170,7 +177,7 @@ def test_common_integration_defers_full_calendar_projection_to_model_publication
     import baibai_jobs.integration.sources as sources
     import baibai_jobs.publication.snapshot_publication as publication
 
-    store, _master, _calendar, market, directory = native_context(tmp_path, monkeypatch)
+    store, _calendar, market, directory = native_context(tmp_path)
     monkeypatch.setattr(sources, "extract_saved_edinet", lambda *a, **k: {})
     write_json_atomic(
         directory / "plan.json",

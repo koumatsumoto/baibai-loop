@@ -24,7 +24,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.service imp
     IndicatorsService,
 )
 from baibai_engine.machine_analysis.observations.prices.calendar_context import (
-    observation_calendar_context,
+    read_price_calendar,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_case_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
@@ -63,7 +63,7 @@ def test_observation_calendar_resolver_reports_unreadable_store_not_a_closed_day
         closing(connect_market_read_only(empty)) as connection,
         pytest.raises(sqlite3.OperationalError, match="no such table: jquants_market_calendar"),
     ):
-        observation_calendar_context(connection, date(2026, 7, 29))
+        read_price_calendar(connection, as_of=date(2026, 7, 29))
     assert empty.stat().st_size == 0
 
 

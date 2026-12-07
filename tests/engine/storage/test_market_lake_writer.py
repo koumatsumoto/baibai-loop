@@ -1069,3 +1069,18 @@ def test_snapshot_seal_clock_is_an_upper_bound_for_included_bytes(tmp_path) -> N
         sqlite_path=sqlite_path, mirror_root=tmp_path / "mirror"
     ) as snapshot:
         assert snapshot.ref.captured_at <= snapshot.sealed_at <= datetime.now(UTC)
+
+
+def test_base_export_still_rejects_empty_without_native_composition(tmp_path):
+    market = market_store(tmp_path / "market.sqlite")
+    with (
+        sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "seal") as snapshot,
+        pytest.raises(LakeBuildError, match="no lake dataset holds a row"),
+    ):
+        writer_module.export_market_snapshot(
+            catalog={},
+            source_snapshot=snapshot,
+            mirror_root=tmp_path / "export",
+            producer_git_commit="a" * 40,
+            expected_store_origin=None,
+        )

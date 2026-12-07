@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import unittest
 from datetime import date, timedelta
 
@@ -9,26 +8,11 @@ from tests.helpers.screening_sqlite import make_master_records
 
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.stocks.master_snapshot import (
-    validate_master_snapshot,
+    validate_master_codes,
 )
 
 
 class MasterSnapshotContractTests(unittest.TestCase):
-    def test_native_snapshot_preserves_secondary_classes_and_all_provider_fields(self) -> None:
-        asof = date(2026, 5, 29)
-        records = make_master_records(asof, secondary_class_count=2)
-        records[0].update(CoNameEn="Source name", S17="1", ScaleCat="TOPIX Small", Mrgn="2")
-        records.append(dict(records[0], Code="90000", CoName="ETF native record", ProdCat="014"))
-        validated = validate_master_snapshot(records, asof)
-        self.assertEqual(validated.persisted_count, 2503)
-        self.assertEqual(json.loads(validated.rows[0][2]), records[0])
-        self.assertEqual(json.loads(validated.rows[-1][2]), records[-1])
-        self.assertTrue(validated.rows[-2][1].endswith("1"))
-        self.assertEqual(
-            {code: json.loads(payload) for _, code, payload in validated.rows},
-            {row["Code"]: row for row in records},
-        )
-
     def test_invalid_response_is_not_a_complete_requested_snapshot(self) -> None:
         requested = date(2026, 7, 31)
         base = make_master_records(requested)
@@ -69,4 +53,4 @@ class MasterSnapshotContractTests(unittest.TestCase):
 
         for label, records in invalid_cases.items():
             with self.subTest(label=label), self.assertRaises(JQuantsProviderError):
-                validate_master_snapshot(records, requested)
+                validate_master_codes(records, requested)

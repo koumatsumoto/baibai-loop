@@ -6,7 +6,6 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsRequest,
@@ -18,7 +17,6 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FullDayContract,
     FullDayL1,
     FullDayObjectStore,
-    read_full_day_requests,
 )
 from baibai_engine.storage.objects.r2 import ObjectStore
 
@@ -50,19 +48,6 @@ def is_master_for_day(request: JQuantsRequest, day: date) -> bool:
         request.source == "master"
         and set(request.params) == {"date"}
         and request.params["date"] in {day.isoformat(), day.strftime("%Y%m%d")}
-    )
-
-
-def read_master_requests(
-    store: ObjectStore, *, scopes: dict[str, Any], receipts: dict[str, Any], days: Sequence[date]
-) -> Iterator[RetainedRequest]:
-    return read_full_day_requests(
-        store,
-        scopes=scopes,
-        receipts=receipts,
-        days=days,
-        contract=_CONTRACT,
-        attempt_type=MasterAttempt,
     )
 
 

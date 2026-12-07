@@ -5,7 +5,6 @@ import pytest
 from mcp.types import CallToolResult
 from tests.helpers.tradingview import DAY, payload, retain_result, seed_snapshot, store
 
-from baibai_engine.machine_analysis.observations.stocks.master_snapshot import master_coverage_key
 from baibai_engine.storage.sqlite.source_cache.coverage import record_source_coverage
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.acquisition.inputs import export_source_input
@@ -32,7 +31,7 @@ def test_tradingview_input_copies_retained_state_from_asof_without_sql_dependenc
             record_source_coverage(
                 conn,
                 source="jquants_master_snapshots",
-                coverage_key=master_coverage_key(day),
+                coverage_key=f"unrelated-{day}",
                 coverage_start=day.isoformat(),
                 coverage_end=day.isoformat(),
                 record_count=2,
