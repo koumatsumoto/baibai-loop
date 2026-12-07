@@ -67,7 +67,13 @@ def add_cohort(store, plan, index, *, seconds=0):
 def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, monkeypatch):
     store, plan = make_partial(publication)
     _, _, handle, database, mirror, directory = publication
-    first = save_ready(store, prepare_plan(store, plan, cumulative=True))
+    prepared = prepare_plan(store, plan, cumulative=True)
+    (raw_key,) = prepared.stages[0][0].raw_bundle_keys
+    store.get_keys.clear()
+    store.head_keys.clear()
+    first = save_ready(store, prepared)
+    assert store.get_keys.count(raw_key) == 1
+    assert raw_key not in store.head_keys
     state = merge_ready(store, [first], database=database)
     assert state["failed"] == []
     publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
