@@ -96,7 +96,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 ### 米国株の日次入力
 
-米国の日次入力だけを復旧する場合は[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を `gh workflow run cloud-us-market-inputs.yml --ref main` で起動する。共通日次と同じく、元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決める。待機中にNY日付をまたいだり、元run時点にまだ引けていなかった立会へのずれを検出したりしても、別日の取得に切り替えない。この入口では日本株の `asof` を渡さず、Machine・Web・提案を公開しない。
+米国の日次入力だけを復旧する場合は[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-us-market-inputs.yml --ref main` で起動する。共通日次と同じく、元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決める。待機中にNY日付をまたいだり、元run時点にまだ引けていなかった立会へのずれを検出したりしても、別日の取得に切り替えない。この入口では日本株の `asof` を渡さず、Machine・Web・提案を公開しない。
 
 `run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
@@ -325,7 +325,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?GH_ACTIONS_TOKENを設定してください}" \
   jobs/scripts/publish.sh --bucket baibai-stores --proposal-id "$PROPOSAL_ID"
 ```
 
-取引記録など、提案以外のApp反映は `jobs/scripts/publish.sh --bucket baibai-stores --app-only` と明示する。引数なしでは反映しない。 `--bucket` は実行時の対象との照合であり、設定を上書きする指定ではない。設定から導いた実際のバケットが違えば停止する。本番Webを起動するこの入口は `baibai-stores` 専用。書き込み鍵が `baibai-serving` を含んでいても、そこへ直接書かず、既存のGitHub Actionsが配信を更新する。
+取引記録など、提案以外のApp反映は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" jobs/scripts/publish.sh --bucket baibai-stores --app-only` と明示する。引数なしでは反映しない。 `--bucket` は実行時の対象との照合であり、設定を上書きする指定ではない。設定から導いた実際のバケットが違えば停止する。本番Webを起動するこの入口は `baibai-stores` 専用。書き込み鍵が `baibai-serving` を含んでいても、そこへ直接書かず、既存のGitHub Actionsが配信を更新する。
 
 [`publish.sh`](scripts/publish.sh)は、台帳事前確認 → 取得ETagとR2の比較 → Appのスナップショット作成・指定ID確認 → 取得ETagで条件付きPUT → PUT応答のETagを記録 → Web生成依頼の順。ID確認はアップロードするDBに指定した提案があることだけを確かめる。他の行が変わっていないことや、IDが新規・最新であることまでは判定しない。DBとETagは、取得時と同じ作業領域・R2アカウント・バケットで使う。ETag自体はアカウントやバケットを照合しないため、別環境の取得物や版を持ち込まない。未確認世代を現HEADから補わない。通常のApp反映ではR2に日付別バックアップは作らない。
 
@@ -690,17 +690,17 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 <a id="web-serving"></a>
 ## 保有・運用Webの表示更新
 
-[表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つ。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有の取扱銘柄一覧を渡す。表示だけの更新は `gh workflow run cloud-materialize.yml --ref main`。lease内でApp、現行Marketの日足・立会暦、取扱銘柄一覧を取得する。Runsは読まない。Marketを確認できなければAppだけを使い、一覧だけが読めなければ確認済みの価格と銘柄コードを使う。失敗はrunに残し、旧入力で埋めない。
+[表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つ。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有の取扱銘柄一覧を渡す。表示だけの更新は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-materialize.yml --ref main`。lease内でApp、現行Marketの日足・立会暦、取扱銘柄一覧を取得する。Runsは読まない。Marketを確認できなければAppだけを使い、一覧だけが読めなければ確認済みの価格と銘柄コードを使う。失敗はrunに残し、旧入力で埋めない。
 
-**生成中に `main` が更新された場合:** `Confirm the generated views are from current main` が `main changed` で失敗し、`Upload serving objects` がスキップされたら、生成済みの表示は公開されていない。[Re-run jobsや `gh run rerun` は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、`gh workflow run cloud-materialize.yml --ref main` で表示生成だけを新規起動する。成功済みのApp PUT・提案の再発行・日次の再実行は不要。ガードやleaseを迂回せず、新しいrunの現在版確認・表示アップロード・lease返却がすべて成功したことを確認する。
+**生成中に `main` が更新された場合:** `Confirm the generated views are from current main` が `main changed` で失敗し、`Upload serving objects` がスキップされたら、生成済みの表示は公開されていない。[Re-run jobsや `gh run rerun` は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、上記の表示生成だけを現行の `main` で新規起動する。成功済みのApp PUT・提案の再発行・日次の再実行は不要。ガードやleaseを迂回せず、新しいrunの現在版確認・表示アップロード・lease返却がすべて成功したことを確認する。
 
 新しいrunはその時点の正本Appを取り直すため、途中でAppの版が進んでいれば、前の版を再配信したとはみなさない。新しいrunが読んだAppの版を固定し、対象の提案IDと査読SHA、および下記の認証済み配信を照合する。配信が成功しても、照合前は対象提案の表示確認済みとはしない。
 
 ```bash
-uv run python -m baibai_web.materialize --output-dir /tmp/baibai-serving
+LOCAL_VIEWS="$(mktemp -d)" && uv run python -m baibai_web.materialize --output-dir "$LOCAL_VIEWS"
 ```
 
-これはlocal生成だけ。[現在の取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。公開はworkflow内の`jobs/scripts/r2_transfer.sh upload-portfolio-views /tmp/baibai-serving`を使い、生成済みviewの全bytes読戻しを同lease内で確認する。
+これはローカルの新規ディレクトリに表示を生成するだけで、本番には送らない。[現在の取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。本番は[表示生成workflow](../.github/workflows/cloud-materialize.yml)が正本から生成し、同じlease内でアップロードと読戻しを行う。
 
 <a id="proposal-delivery-readback"></a>
 ### 配信された提案を正本と照合する
@@ -712,11 +712,36 @@ uv run python -m baibai_web.materialize --output-dir /tmp/baibai-serving
 | JP | `/api/proposal/latest` → `AUTH_LATEST_JSON` | 訂正・本人報告を含む最新提案。新規受入の `--require-completed` は、V5選定・対象・結果・査読済み提案が同じ完了案件に属することも確認する。表示だけの照合では省く。 |
 | US | `/api/us-proposal/latest` → `AUTH_US_JSON` | 最新のUSD提案と査読SHA・価格・立会日。JPの案件完了条件は使わない。 |
 
+取得済みの私有ファイルがあればそのまま照合する。これから取得する場合は、[同じシェルに読み込んだ設定](#actions-write-boundary)を使い、必要な市場だけを読む。次の例は日米両方。対話用の配備確認は本文を保存しないため、この取得の代わりにはならない。
+
 ```bash
-uv run python -m tools.diagnostics.check_served_proposal \
-  --db "${APP_COPY:?}" --latest-json "${AUTH_LATEST_JSON:?}" --proposal-id "${JP_PROPOSAL_ID:?}" --require-completed
-uv run python -m tools.diagnostics.check_served_proposal --market US \
-  --db "${APP_COPY:?}" --latest-json "${AUTH_US_JSON:?}" --proposal-id "${US_PROPOSAL_ID:?}"
+READBACK_DIR="$(mktemp -d)"
+AUTH_LATEST_JSON="$READBACK_DIR/proposal.json"; AUTH_US_JSON="$READBACK_DIR/us-proposal.json"
+(
+  set +x
+  set -euo pipefail
+  umask 077
+  : "${READBACK_DIR:?}" "${VIEW_PASSWORD:?}"
+  for route in proposal us-proposal; do
+    status="$(printf 'Authorization: Bearer %s\n' "$VIEW_PASSWORD" |
+      curl -q --silent --show-error --fail --connect-timeout 10 --max-time 30 --header @- \
+        --output "$READBACK_DIR/response.part" \
+        --write-out '%{http_code}' "https://baibai-loop.koumatsumoto.workers.dev/api/$route/latest")"
+    [[ "$status" == 200 && -s "$READBACK_DIR/response.part" ]] || exit 1
+    mv -- "$READBACK_DIR/response.part" "$READBACK_DIR/$route.json"
+  done
+)
+```
+
+```bash
+(
+  failed=0
+  uv run python -m tools.diagnostics.check_served_proposal \
+    --db "${APP_COPY:?}" --latest-json "${AUTH_LATEST_JSON:?}" --proposal-id "${JP_PROPOSAL_ID:?}" --require-completed || failed=1
+  uv run python -m tools.diagnostics.check_served_proposal --market US \
+    --db "${APP_COPY:?}" --latest-json "${AUTH_US_JSON:?}" --proposal-id "${US_PROPOSAL_ID:?}" || failed=1
+  exit "$failed"
+)
 ```
 
 Appと対象の配信objectは、採取前後でETagが同じか確認する。WorkerはETagを返さないので、対象のbucket・routeを照合する。診断成功で分かるのは、そのID・本文が一致したこと。生成元も同じApp版だと言えるのは、該当する表示生成runの公開・読戻しまで確認できたときだけ。隔離生成、過去ID、配備の成功を実配信や新規発行、売買の証拠にしない。
@@ -732,7 +757,7 @@ gh run list --workflow web.yml --branch main --event push --commit "${TARGET_SHA
 gh run watch "${WEB_RUN_ID:?}" --exit-status --interval 60
 ```
 
-自動配備の復旧や現行mainの再配備には `gh workflow run web.yml --ref main` を使う。自動・手動の本番配備は同じキューで直列実行する。
+自動配備の復旧や現行mainの再配備には `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run web.yml --ref main` を使う。自動・手動の本番配備は同じキューで直列実行する。
 
 対象SHAの`Deploy Worker and UI assets`が実行・成功したことを確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・提案emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。旧object/secretは削除しない。
 

@@ -4,7 +4,7 @@
 
 [日次の取得・再開とRunsへの採用](../../jobs/OPERATIONS.md#米国株の日次入力)は運用手順、[価格・履歴の採用基準](model-observations.md#us-current-price-policy)はモデル仕様を参照する。本書では、保存済みの原本からUSD建ての分析を作り、独立査読を経て判断を隔離Appに保存する。価格条件が成立しなくても、発行体・対象期・公表時点を確かめたSEC原本から財務・成長の調査は始められる。[本番Appへの反映と配信確認](../../jobs/OPERATIONS.md#production-proposal-acceptance)は保存後の別工程。
 
-リポジトリ直下で[開発環境](../development.md#手元で始める)を準備する。`uv --offline` は依存取得を止めるだけで、取得コマンドの通信を止めるものではない。取得には同じAlpaca Paper口座の `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` を使い、Trading CalendarとSIP Market Dataそれぞれの利用権を確認する。鍵・認証ヘッダー・原本はコミット、共有ログ、公開artifactに入れない。取得・保持・第三者配信は別の用途であり、認証Webであることだけで配信できるわけではない。[Alpacaの配信方針](https://alpaca.markets/support/redistribute-alpaca-api)
+リポジトリ直下で[開発環境](../development.md#手元で始める)を準備する。`uv --offline` は依存取得を止めるだけで、取得コマンドの通信を止めるものではない。ローカル取得は同じシェルにexportした `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` を使う。[認可済みの設定を読み込む手順](../../jobs/OPERATIONS.md#actions-write-boundary)に従い、同じAlpaca Paper口座でTrading CalendarとSIP Market Dataそれぞれの利用権を確認する。鍵・認証ヘッダー・原本はコミット、共有ログ、公開artifactに入れない。取得・保持・第三者配信は別の用途であり、認証Webであることだけで配信できるわけではない。[Alpacaの配信方針](https://alpaca.markets/support/redistribute-alpaca-api)
 
 ## Alpaca Assetsを調査母集団にする
 
