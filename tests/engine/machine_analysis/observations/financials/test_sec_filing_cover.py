@@ -110,6 +110,13 @@ def _observe(
         ("Nonvoting Common Stock, without par value", True),
         ("Class B Ordinary Shares of US$0.00001 par value each", True),
         ("Common Stock, $0.01 par value", True),
+        ("Common Stock ($1.00 par value)", True),  # LUV 2026 Q3 tagged 12(b) title.
+        ("Common Stock ($1.00 par value) and warrants", None),
+        ("Common Stock ($1.00 par value and warrants)", None),
+        ("Common Stock (Class A)", None),
+        ("Common Stock ($1.00 par value) options", None),
+        ("Senior Notes ($1.00 par value)", None),
+        ("Preferred Stock ($1.00 par value)", False),
         ("Common Stock, par value 1-2/3 cents per share", True),
         ("Ordinary Shares, par value of 3/4 cent each", True),
         ("Ordinary Shares, no par value", True),

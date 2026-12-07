@@ -72,12 +72,15 @@ _NON_COMMON = re.compile(
 )
 _AMOUNT = r"(?:[a-z]{2,3}\s*)?[$€£¥]?\s*(?:[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+)"
 _FRACTIONAL_CENTS = r"(?:[0-9]+-)?[1-9][0-9]*/[1-9][0-9]*\s+cents?"
-_PAR_VALUE = re.compile(
-    r"(?:class [a-z0-9]+(?:-[a-z0-9]+)?(?:\s*[,;:–—-]?\s+|$))?"
+_PAR_CLAUSE = (
     rf"(?:(?:no|without) par value(?: per share)?|"
     rf"par value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS})(?: per share| each)?|"
     rf"(?:of\s+)?{_AMOUNT}(?:\s+(?:par|nominal) value)(?: per share| each)?|"
-    rf"of\s+{_AMOUNT}(?: per share| each))?\.?"
+    rf"of\s+{_AMOUNT}(?: per share| each))"
+)
+_PAR_VALUE = re.compile(
+    r"(?:class [a-z0-9]+(?:-[a-z0-9]+)?(?:\s*[,;:–—-]?\s+|$))?"
+    rf"(?:{_PAR_CLAUSE}|\({_PAR_CLAUSE}\))?\.?"
 )
 
 type SecCoverUnavailable = Literal[
