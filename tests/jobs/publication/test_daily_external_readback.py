@@ -58,11 +58,12 @@ def _retain(root: Path, item: LakeObject):
         "other-release",
         "independent",
         "missing",
-        "damaged",
-        "damaged-after-prepare",
+        "damaged-before-use",
     ],
 )
-def test_actual_publication_get_reused_only_for_the_same_daily_release(tmp_path, change):
+def test_actual_publication_get_reused_only_for_the_same_daily_release(
+    tmp_path, change, monkeypatch
+):
     payload = b"a" * 1024**2
     item = _item(payload)
     remote = _Remote(payload)
@@ -83,15 +84,25 @@ def test_actual_publication_get_reused_only_for_the_same_daily_release(tmp_path,
         scope = daily_external_readback_dir(tmp_path, bucket="other", run="1-1")
     if change == "missing":
         saved.unlink()
-    if change == "damaged":
-        saved.write_bytes(b"b" + payload[1:])
     release = "d" * 64 if change == "other-release" else "c" * 64
     retained = None if change == "independent" else scope / release
     readback = _SealReadback(remote, tmp_path / "mandatory", retained)
-    readback.prepare(item)
-    if change == "damaged-after-prepare":
+    if change == "damaged-before-use":
         saved.write_bytes(b"b" + payload[1:])
-    assert readback.materialize(item).read_bytes() == payload
+    reads = []
+    open_path = Path.open
+
+    def opened(path, mode="r", *args, **kwargs):
+        if mode == "rb" and path.name == Path(item.key).name:
+            reads.append(path)
+        return open_path(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as check:
+        check.setattr(Path, "open", opened)
+        materialized = readback.materialize(item)
+    assert materialized.read_bytes() == payload
+    # A damaged optional copy needs one extra read to discover it; valid bytes are hashed once.
+    assert len(reads) == (2 if change == "damaged-before-use" else 1)
     assert remote.downloads == [(item.key, item.bytes)] * (1 if change == "none" else 2)
     assert (readback.root / item.key).is_file() is (change != "none")
 
@@ -107,7 +118,6 @@ def test_optional_retention_failure_neither_repeats_nor_breaks_the_mandatory_get
     assert publisher.get_requests == 1
 
     readback = _SealReadback(remote, tmp_path / "mandatory", denied)
-    readback.prepare(item)
     assert readback.materialize(item).read_bytes() == remote.body
     assert remote.downloads == [(item.key, item.bytes)] * 2
 
@@ -127,7 +137,7 @@ def test_bad_remote_body_never_becomes_local_proof(tmp_path):
     assert not (tmp_path / item.key).exists()
     readback = _SealReadback(remote, tmp_path / "mandatory", tmp_path)
     with pytest.raises(LakePublishError, match="downloaded lake object digest mismatch"):
-        readback.prepare(item)
+        readback.materialize(item)
     assert not (readback.root / item.key).exists()
 
 
