@@ -59,6 +59,10 @@ class ReturnProjection:
     annualized_return_pct: Decimal
 
 
+def _terminal_wealth(projection: Projection) -> Decimal:
+    return projection.terminal_value_per_share_yen + projection.cash_distribution_per_share_yen
+
+
 def project_return(
     projection: Projection, *, price_yen: Decimal, horizon_months: int
 ) -> ReturnProjection:
@@ -67,9 +71,7 @@ def project_return(
         context.prec = 50
         price = _positive(price_yen, "price_yen")
         horizon = _horizon(horizon_months)
-        wealth = (
-            projection.terminal_value_per_share_yen + projection.cash_distribution_per_share_yen
-        )
+        wealth = _terminal_wealth(projection)
         ratio = wealth / price
         return ReturnProjection(
             wealth,
@@ -91,6 +93,8 @@ def project_buy_capital(
     """同じ未拘束cashの全量指値成立例。既保有/予約の価値や約定確率は含めない。"""
     with localcontext() as arithmetic:
         arithmetic.prec = 50
+        _positive(limit, "price_yen")
+        _horizon(horizon_months)
         notional = limit * quantity
         unspent = cash - notional
         result: dict[str, object] = {
@@ -108,12 +112,7 @@ def project_buy_capital(
             "cash_only_terminal_value_yen": str(cash),
         }
         for name, projection in (("base", base), ("downside", downside)):
-            total = (
-                project_return(
-                    projection, price_yen=limit, horizon_months=horizon_months
-                ).total_value_yen
-                * quantity
-            )
+            total = _terminal_wealth(projection) * quantity
             result[name] = {
                 "investment_total_value_yen": str(total),
                 "profit_loss_yen": str(total - notional),
@@ -130,9 +129,7 @@ def maximum_entry_price(
         context.prec = 50
         horizon = _horizon(horizon_months)
         rate = _positive(required_annual_return_pct, "required_annual_return_pct") / 100
-        wealth = (
-            projection.terminal_value_per_share_yen + projection.cash_distribution_per_share_yen
-        )
+        wealth = _terminal_wealth(projection)
         return wealth / (1 + rate) ** horizon
 
 
@@ -177,10 +174,8 @@ def two_case_balance(
             horizon_months=horizon_months,
             required_annual_return_pct=required_annual_return_pct,
         )
-        base_total = base.terminal_value_per_share_yen + base.cash_distribution_per_share_yen
-        downside_total = (
-            downside.terminal_value_per_share_yen + downside.cash_distribution_per_share_yen
-        )
+        base_total = _terminal_wealth(base)
+        downside_total = _terminal_wealth(downside)
 
         def condition(target: Decimal) -> dict[str, object]:
             weight = None
