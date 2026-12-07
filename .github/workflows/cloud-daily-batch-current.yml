@@ -96,9 +96,7 @@ jobs:
         id: clock
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          created_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
-          printf 'created_at=%s\n' "$created_at" >> "$GITHUB_OUTPUT"
+        run: bash jobs/scripts/original-run-clock.sh
 
       - name: Fix the integration date
         id: source-plan
@@ -362,9 +360,7 @@ jobs:
         id: clock
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          created_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
-          printf 'created_at=%s\n' "$created_at" >> "$GITHUB_OUTPUT"
+        run: bash jobs/scripts/original-run-clock.sh
       - name: Save closed NY session SIP prices and refresh the current US listing master
         id: us-market-inputs
         env:
