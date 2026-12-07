@@ -103,7 +103,9 @@ def test_reads_the_complete_primary_filing_while_companyfacts_is_still_pending(
     assert out.read_bytes() == (canonical_json(saved) + "\n").encode()
     assert "Reported operating income: 0 USD" in saved["original_html"]
     out.write_text("prior private work")
+    reads = len(store.get_keys), len(store.head_keys)
     assert cli.main(_args(out, target), now=target.price_close_at) == 2
+    assert (len(store.get_keys), len(store.head_keys)) == reads
     assert out.read_text() == "prior private work"
     captured = capsys.readouterr()
     assert not captured.out

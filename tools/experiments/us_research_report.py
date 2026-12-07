@@ -443,6 +443,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             cutoff = _transfer_time(args.cutoff)
             if cutoff > checked_time():
                 raise ValueError("use the actual Research cutoff")
+            if os.path.lexists(args.output):
+                stage = "retained SEC output"
+                raise FileExistsError("use a new private output")
             stage = "retained SEC storage setup"
             store = Boto3R2Store(bucket="baibai-stores")
             stage = "retained SEC filing"
