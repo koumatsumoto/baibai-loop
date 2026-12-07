@@ -4,6 +4,7 @@ import zipfile
 from dataclasses import asdict
 from datetime import date
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 
@@ -256,6 +257,34 @@ def test_ifrs_interim_financing_flows_preserve_units_sign_and_unchanged_core(kin
     }
 
 
+def test_native_ifrs_standalone_interim_lease_preserves_reported_fcf():
+    fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / "S100ZLS0.tsv"
+    record = parse_csv_zip_metric_record(
+        ticker="436A", doc_id="S100ZLS0", doc_type_code="160", content=zipped(fixture.read_text())
+    )
+    assert record.consolidation_basis == "non_consolidated"
+    assert record.financing_lease_repayments_cash_effect == -43_822_000
+    assert record.financing_noncontrolling_dividends_cash_effect is None
+    assert (record.ocf_ttm, record.capex_ttm, record.fcf_ttm) == (
+        476_937_000,
+        131_649_000,
+        345_288_000,
+    )
+    assert record.ttm_quality_fcf == "approximated"
+    assert _reported_flows(record)["amounts"]["free_cash_flow"] == 345_288_000
+
+
+@pytest.mark.parametrize("kind", ["160", "170"])
+def test_standalone_ifrs_financing_never_borrows_group_core_or_pays_nci(kind):
+    context = "InterimDuration_NonConsolidatedMember"
+    detail = [(IFRS_LEASE, context, "JPY", "-61"), (IFRS_NCI, context, "JPY", "-38")]
+    for core_context, lease in [("InterimDuration", None), (context, -61)]:
+        record = parse_ifrs(
+            [(IFRS_OCF, core_context, "JPY", "100"), *detail], consolidated="false", kind=kind
+        )
+        assert tuple(getattr(record, name) for name in FIELDS) == (lease, None)
+
+
 @pytest.mark.parametrize(
     "core_rows",
     [
@@ -287,12 +316,13 @@ def test_ifrs_financing_cash_cannot_anchor_its_own_statement(core_rows):
         ({}, "InterimDuration", [(STANDARD, "FilingDateInstant", "－", "Japan GAAP")]),
         ({"consolidated": None}, "InterimDuration", []),
         ({}, "InterimDuration", [(CONSOLIDATED, "FilingDateInstant", "－", "false")]),
-        ({"consolidated": "false"}, "InterimDuration_NonConsolidatedMember", []),
+        ({"consolidated": "false"}, "InterimDuration", []),
+        ({"consolidated": None}, "InterimDuration_NonConsolidatedMember", []),
         ({"kind": "120"}, "CurrentYearDuration", []),
         ({"kind": "140"}, "CurrentYTDDuration", []),
     ],
 )
-def test_ifrs_financing_does_not_expand_beyond_declared_consolidated_interim(scope, context, extra):
+def test_ifrs_financing_rejects_unverified_statement_scopes(scope, context, extra):
     actual = parse_ifrs(
         [(IFRS_OCF, context, "JPY", "100"), (IFRS_LEASE, context, "JPY", "-61"), *extra],
         **scope,
