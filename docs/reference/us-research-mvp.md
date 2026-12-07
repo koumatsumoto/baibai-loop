@@ -133,7 +133,12 @@ XASE・ARCX・BATS・TXSEで価格を使う場合は、保存済みL1または `
 取引所から直接受領した場合や、価格を用いない途中の分析を隔離保存するときは `--daily-close-proof` を外す。通常取得できる価格を取らずに正式判断を保留として出す手順ではない。Nasdaqの公式値をSIPから採る場合のみ[別の証拠](#nasdaqの公式終値を固定受領から読む)を指定する。保存は私有新規ファイル。原稿を変えたら再査読する。表示用の本文も必要なら、未使用の私有ファイルへ出し `check-render` で原稿と本文を照合する。両方とも原本の再取得はしない。
 
 ```bash
-(umask 077; set -o noclobber; uv run --offline python -m tools.experiments.us_research_report render "$REVIEWED" > "$RENDERED") &&
+(
+  tmp=$(mktemp -- "${RENDERED}.XXXXXX") || exit 1
+  trap 'rm -f -- "$tmp"' EXIT
+  uv run --offline python -m tools.experiments.us_research_report render "$REVIEWED" > "$tmp" &&
+    ln -T -- "$tmp" "$RENDERED"
+) &&
 uv run --offline python -m tools.experiments.us_research_report check-render "$REVIEWED" "$RENDERED"
 ```
 
