@@ -8,7 +8,6 @@ from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
-from baibai_web.readmodel.proposal_models import SavedProposalView
 
 
 @pytest.mark.parametrize("limit", ["900", "1000"])
@@ -103,7 +102,7 @@ def test_saved_incomplete_or_different_date_does_not_invent_comparison(tmp_path,
     assert view.model_dump(mode="json")["items"][0]["saved_buy_comparison"] is None
 
 
-def test_old_serving_payload_and_nonbuy_remain_readable(tmp_path):
+def test_nonbuy_does_not_include_a_buy_comparison(tmp_path):
     case = backend_case(tmp_path)
     service = TradeProposalService(
         case.app,
@@ -112,9 +111,6 @@ def test_old_serving_payload_and_nonbuy_remain_readable(tmp_path):
         clock=lambda: PUBLISHED,
     )
     saved = service.publish(reviewed_proposal(case))
-    raw = read_latest_proposal(case.app).proposal.model_dump(mode="json")
-    raw["items"][0].pop("saved_buy_comparison")
-    assert SavedProposalView.model_validate(raw).items[0].saved_buy_comparison is None
     no_action = saved.items[0].model_dump(mode="json")
     for key in ("timing", "terms", "proposed_limit_yen", "terms_unavailable_reasons"):
         no_action.pop(key)

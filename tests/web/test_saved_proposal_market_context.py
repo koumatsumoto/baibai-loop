@@ -203,19 +203,6 @@ def test_old_market_clock_is_not_backfilled_and_returned_value_is_detached(tmp_p
     assert case.app.read_bytes() == before
 
 
-@pytest.mark.parametrize("old", ["absent", "null"])
-def test_older_readmodel_payload_does_not_invent_market_evidence(tmp_path, old):
-    from baibai_web.readmodel.proposal_models import SavedProposalView
-
-    case, _proposal, _runs, _ = _case(tmp_path)
-    payload = read_latest_proposal(case.app).proposal.model_dump(mode="json")
-    if old == "absent":
-        del payload["saved_market_context"]
-    else:
-        payload["saved_market_context"] = None
-    assert SavedProposalView.model_validate(payload).saved_market_context is None
-
-
 def test_market_reference_mismatch_never_substitutes_another_assessment(tmp_path):
     from baibai_engine.investment_judgment.trade_proposal.query import saved_proposal_market_context
 

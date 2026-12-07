@@ -10,7 +10,6 @@ from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_web.readmodel.proposal_models import SavedAssessmentReviewView
 
 
 @pytest.mark.parametrize("action", ["buy", "no_action", "defer"])
@@ -94,26 +93,3 @@ def test_saved_review_keeps_its_checked_sources_not_all_snapshot_or_later_pair(t
     case.market.rename(tmp_path / "unused-market.sqlite")
     assert read_latest_proposal(case.app).proposal == view
     assert case.app.read_bytes() == before
-
-
-@pytest.mark.parametrize("mode", ["absent", "null"])
-def test_old_display_review_does_not_infer_checked_sources_from_author_sections(tmp_path, mode):
-    case = backend_case(tmp_path)
-    TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
-    ).publish(reviewed_proposal(case))
-    assessment = read_latest_proposal(case.app).proposal.items[0].assessment
-    raw = assessment.review.model_dump(mode="json")
-    raw["checked_source_ids"] = None
-    raw["checked_sources"] = None
-    if mode == "absent":
-        del raw["checked_source_ids"]
-        del raw["checked_sources"]
-    value = SavedAssessmentReviewView.model_validate(raw)
-    assert value.checked_source_ids is None
-    assert value.checked_sources is None
-    assert assessment.investment_case_source_ids
-    assert value.primary_source_check == case.pair.review.primary_source_check

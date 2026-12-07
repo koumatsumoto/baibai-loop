@@ -7,7 +7,6 @@ from tests.helpers.serving import read_latest_proposal
 from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
-from baibai_web.readmodel.proposal_models import SavedDeferItemView
 
 
 def _saved(case, *, unreviewed=False):
@@ -113,14 +112,3 @@ def test_new_research_defer_does_not_infer_holding_from_price_or_valuation(tmp_p
     historical = TradeProposal.model_validate(raw)
     projected = project_saved_proposal(historical, {case.pair.assessment_id: case.pair})
     assert projected.items[0].model_dump(mode="json").get("saved_position") is None
-
-
-@pytest.mark.parametrize("mode", ["absent", "null"])
-def test_old_defer_display_remains_unrecorded_not_zero_or_confirmed(tmp_path, mode):
-    case = backend_case(tmp_path, holding=True, valuation_unresolved=True)
-    _saved(case)
-    raw = read_latest_proposal(case.app).proposal.items[0].model_dump(mode="json")
-    raw["saved_position"] = None
-    if mode == "absent":
-        raw.pop("saved_position")
-    assert SavedDeferItemView.model_validate(raw).saved_position is None

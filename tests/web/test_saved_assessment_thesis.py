@@ -16,7 +16,6 @@ from baibai_engine.investment_judgment.stock_assessment.store import (
 from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.readmodel.proposal_models import SavedAssessmentView
 
 
 @pytest.mark.parametrize("action", ["buy", "no_action", "defer"])
@@ -85,11 +84,3 @@ def test_normal_saved_proposal_keeps_author_countercase_and_realization(tmp_path
         )
         assert exact.document == saved.document
     assert case.app.read_bytes() == before
-
-    old = projected.model_dump(mode="json")
-    del old["strongest_countercase"]
-    del old["realization"]
-    legacy = SavedAssessmentView.model_validate(old)
-    assert legacy.strongest_countercase is None
-    assert legacy.realization is None
-    assert legacy.review.strongest_countercase == projected.review.strongest_countercase

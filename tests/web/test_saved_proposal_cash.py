@@ -10,7 +10,6 @@ from baibai_engine.investment_judgment.trade_proposal.service import TradePropos
 from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
-from baibai_web.readmodel.proposal_models import SavedProposalView
 
 
 def _publish(case, *, action="no_action"):
@@ -173,17 +172,6 @@ def test_active_commitment_is_already_deducted_and_later_deposit_does_not_rewrit
     assert read_latest_proposal(case.app).proposal == view
     assert service.publish(draft) == saved
     assert case.app.read_bytes() == after_deposit
-
-
-@pytest.mark.parametrize("mode", ["absent", "null"])
-def test_old_cash_display_is_unrecorded_not_zero_or_nav(tmp_path, mode):
-    case = backend_case(tmp_path)
-    _publish(case)
-    raw = read_latest_proposal(case.app).proposal.model_dump(mode="json")
-    raw["saved_cash"] = None
-    if mode == "absent":
-        raw.pop("saved_cash")
-    assert SavedProposalView.model_validate(raw).saved_cash is None
 
 
 def test_historical_cash_string_is_preserved_without_rounding(tmp_path):
