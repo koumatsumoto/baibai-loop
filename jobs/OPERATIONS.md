@@ -6,7 +6,8 @@ repository rootのBashで、依頼された対象だけを操作する。[archit
 | --- | --- |
 | 初めて実行する | [権限・秘密・対象storeの確認](#actions-write-boundary)。環境準備は[開発手順](../docs/development.md)。 |
 | 日次の進行や失敗を見る | [日次の起動・到達点](#daily) → 最後に成功したphaseと同じrun/attemptで確認する。 |
-| 取得・再抽出をやり直す | [経済](#economic-acquisition)／[記事](#article-acquisition)／[JPX PDF](#jpx-pdf)／[外部評価](#external-assessment-acquisition)／[個社TradingViewの履歴確認](#tradingview-expectations)／[J-Quants](#jquants-native-operations)／[EDINET](#edinet-list-native-l1) |
+| 取得・再抽出をやり直す | [経済](#economic-acquisition)／[JPX PDF](#jpx-pdf)／[外部評価](#external-assessment-acquisition)／[J-Quants](#jquants-native-operations)／[EDINET](#edinet-list-native-l1) |
+| 個社調査の補助資料を読む | [記事](#article-acquisition)／[個社TradingView](#tradingview-expectations)。必要なときだけ参照し、日次の一括取得は行わない。 |
 | 公開済みの候補・観測・提案を読む | [必要な正本だけを取得する](#fixed-release-read)。RunsはMachine、発行済み提案はAppにある。 |
 | 反映が一部だけ成功した | [machine公開の結果不明](#machine公開の結果不明)／[seal・次input](#machine公開後の失敗再開)／[経済単独の再開](#経済単独公開と失敗再開)。日次を丸ごと再送しない。 |
 | 日米の新規提案を本番データで検証する | [本番データで新規の売買提案を受け入れる](#production-proposal-acceptance)。日次成功・保存済み提案の表示とは別。 |
@@ -512,20 +513,18 @@ lease外でacquire→inspect→ready --cumulative、共通統合で固定集合�
 <a id="tradingview-expectations"></a>
 ### 個社TradingView
 
-取得は**L3で選定済みの個社に、判断を変え得る問いがある場合だけ**。利用を認められたTradingViewの個社予想を参照し、対象期間・通貨・観測時点の比較可能性が確認できない値は、方向や執行条件の根拠にしない。データが得られなくてもL3を止めず、一次資料の確認を続ける。全銘柄の定期・手動一括収集や旧巡回の途中からの再開、日次の個社入力発行、受領の新規stage・通常統合・sealは行わない。[多市場の補助観測](#判断直前の多市場補助観測)も新規の定期収集は行わない。
+個社予想は、選定済み銘柄のL3判断を変え得る問いがある場合に限り、利用を認められた範囲で参照する。対象期・通貨・観測時点を比較できない値は、売買の方向や条件の根拠にしない。資料がなくても一次資料で調査を続ける。
 
-通常planはhandoffの宣言sourceで旧個社を除外する。stage名だけでJPXを除外しない。保存済みstage、元のreceiptと判定、過去のGeneration・提案は書き換えず、成功markerを付けない。
+個社の一括取得や旧巡回の再開、日次への取り込みは行わない。旧受領と他の取得元が混ざった計画は引き継がず、必要な他の受領だけを現行の計画で扱う。[多市場の補助観測](#判断直前の多市場補助観測)も定期取得しない。
 
-切替前に旧版の個社取得と共通日次の稼働・待機を確認し、新規起動せず使われなくなってから切り替える。旧個社と他sourceが混ざった `plan.json` / `applied.json` を、新版で引き継いで部分sealしない。残る非TradingViewの受領を確認し、必要なら現行の固定計画からやり直す。
-
-履歴の確認には、元の `result.json` とWAL反映済みの同じ `receipts.sqlite` を使う。必要なら既知のstageを新しい私有作業領域に `source_handoff download --source tradingview --stage-id <STAGE_ID>` で取得できる。 `result.json` の `snapshot_date` と `receipt_ids` を指定した下記の診断は読取専用で、評価列の欠落と正常な欠測を分ける。
+保管済みの受領を個別に診断する場合だけ、元の `result.json` の `snapshot_date`・`receipt_ids` と、WALを反映済みの同じ `receipts.sqlite` を使う。次の読取は評価列の欠落と正常な欠測を区別する。再取得やL2への再取込は行わない。
 
 ```bash
 uv run python -m baibai_jobs.integration.tradingview_receipts \
   --sqlite "${LOCAL_RECEIPTS_SQLITE:?}" --asof "${CYCLE_DATE:?}" --diagnose-receipt "${RECEIPT_ID:?}"
 ```
 
-旧個社TradingViewの再投影・コピーへの再取込は廃止。必要時は固定receiptの読取診断だけを使い、現在の取扱銘柄一覧で過去観測を作り直さない。
+原本が既知の私有stageにだけある場合は、[固定取得](src/baibai_jobs/integration/source_handoff.py)の `download --source tradingview --stage-id <STAGE_ID> --directory <新しい私有ディレクトリ>` で読み出せる。
 
 ### 判断直前の多市場補助観測
 
