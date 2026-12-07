@@ -617,6 +617,7 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
     from types import SimpleNamespace
 
     from baibai_engine.storage.objects import r2
+    from baibai_engine.storage.snapshots import objects
     from baibai_engine.storage.sqlite.snapshot import backup_to_new_file
     from baibai_jobs.publication import _snapshot_target
     from baibai_jobs.publication import snapshot_write_cli as cli
@@ -625,23 +626,28 @@ def test_snapshot_cli_verifies_native_cache_in_the_lake_write_target(
     store.close = lambda: None
     database = tmp_path / "market.sqlite"
     materialize_lists(owner.freeze(), database)
-    monkeypatch.setattr(r2, "Boto3R2Store", lambda **_: store)
+    # Exercise the real credential/source selection in both commands with an offline transport.
+    monkeypatch.setenv("R2_ACCOUNT_ID", "0" * 32)
+    monkeypatch.setenv("R2_ACCESS_KEY_ID", "fixture" * 3)
+    monkeypatch.setenv("R2_SECRET_ACCESS_KEY", "fixture-only")
+
+    def offline_store(*, bucket, **_kwargs):
+        assert bucket == "synthetic"
+        return store
+
+    monkeypatch.setattr(r2, "Boto3R2Store", offline_store)
+    monkeypatch.setattr(objects, "Boto3R2Store", offline_store)
+    store.store_object("lake/fixture-pin.json", b"offline")
     release = SimpleNamespace(dataset_names=lambda: ("edinet.document_lists",))
-    cache = SimpleNamespace(source=None, root=tmp_path / "mirror")
 
     @contextmanager
-    def opened(**kwargs):
-        yield None, cache
-
-    @contextmanager
-    def prefetched(*args, **kwargs):
+    def prefetched(cache, **kwargs):
         yield cache
 
-    monkeypatch.setattr(cli, "open_lake", opened)
     monkeypatch.setattr(cli, "prefetching_hydration_cache", prefetched)
 
     def read_pinned(source, release_id, *, manifest_sha256):
-        assert source is cache.source
+        assert source.read_bytes("lake/fixture-pin.json") == b"offline"
         assert (release_id, manifest_sha256) == ("fixture-release", "a" * 64)
         return release
 
