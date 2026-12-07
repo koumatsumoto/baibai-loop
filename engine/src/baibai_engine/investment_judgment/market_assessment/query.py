@@ -120,7 +120,6 @@ def latest_assessment_from_connection(
     *,
     as_of: date,
     known_at: datetime,
-    require_receipt: bool = False,
 ) -> StoredAssessment | None:
     """呼出元のtransaction内で選ぶ。Operationの他の開始材料と断面を揃える。"""
     require_aware(known_at)
@@ -130,49 +129,16 @@ def latest_assessment_from_connection(
         (as_of.isoformat(),),
     )
     eligible: list[tuple[datetime, date, str]] = []
-    unknown: set[str] = set()
     for row in rows:
         version = row["schema_version"]
         if version not in (3, 4, 5, ASSESSMENT_SCHEMA_VERSION, RECEIPTED_ENVELOPE_VERSION):
-            if require_receipt:
-                # An unknown edition cannot establish the meaning of its clock.
-                # Do not interpret it even to exclude this publication after C.
-                raise ValueError(
-                    f"unsupported market publication envelope {version}: {row['context_id']}"
-                )
-            continue  # Ordinary analytical latest still ignores unsupported publications.
+            continue
         instant = require_aware(datetime.fromisoformat(str(row["published_at"])))
         if instant > known_at:
             continue
         identity = str(row["context_id"])
-        if require_receipt and row["schema_version"] != RECEIPTED_ENVELOPE_VERSION:
-            unknown.add(identity)
-        else:
-            eligible.append(
-                (instant.astimezone(UTC), date.fromisoformat(str(row["as_of"])), identity)
-            )
+        eligible.append((instant.astimezone(UTC), date.fromisoformat(str(row["as_of"])), identity))
     selected_id = max(eligible)[2] if eligible else None
-    if unknown:
-        # A superseded ancestor indisputably existed before this trusted publication.
-        # An independent or later old-writer row has no receipt; don't call it absent
-        # or silently declare some other judgment was the most recent at the cutoff.
-        ancestors = set()
-        if selected_id is not None:
-            ancestors = {
-                row[0]
-                for row in connection.execute(
-                    "WITH RECURSIVE ancestry(id) AS (SELECT supersedes_id "
-                    "FROM market_context_assessment WHERE context_id=? UNION "
-                    "SELECT m.supersedes_id FROM market_context_assessment m JOIN ancestry a "
-                    "ON m.context_id=a.id) SELECT id FROM ancestry WHERE id IS NOT NULL",
-                    (selected_id,),
-                )
-            }
-        if unknown - ancestors:
-            raise ValueError(
-                "market publication receipt unknown for historical judgment: "
-                + ", ".join(sorted(unknown - ancestors))
-            )
     if selected_id is None:
         return None
     selected = connection.execute(
