@@ -36,8 +36,10 @@ from baibai_engine.investment_judgment.trade_proposal.service import TradePropos
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 
-def _collect(case, *, now=PREPARED, proposal_id=PROPOSAL_ID, tickers=("1234",)):
+def _collect(case, *, now=PREPARED, proposal_id=PROPOSAL_ID, tickers=("1234",), queries=None):
     with closing(connect_read_only(case.app)) as connection, connection:
+        if queries is not None:
+            connection.set_trace_callback(queries.append)
         connection.execute("BEGIN")
         return collect_proposal_inputs(
             connection,
@@ -541,7 +543,10 @@ def test_original_reason_respects_reported_buy_time_precision(
     from tests.helpers.screening_sqlite import seed_daily_bars
 
     seed_daily_bars(case.market, [("1234", "2026-10-15", 900.0, 1.0)])
-    inputs = _collect(case, now=PUBLISHED + timedelta(days=1))
+    queries = []
+    inputs = _collect(case, now=PUBLISHED + timedelta(days=1), queries=queries)
+    # 元評価の公開時刻は同じreadで検証済み。時刻だけを再照会しない。
+    assert sum("FROM stock_assessment " in query for query in queries) == 1
     assert inputs.prior_buy_execution_references == (execution.execution_id,)
     if unavailable_reason is not None:
         assert inputs.positions[0].original_assessment_ref is None
