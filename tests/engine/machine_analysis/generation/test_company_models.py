@@ -413,6 +413,8 @@ def assert_unclassified_financial_facts(projected, raw):
         ("ttm_quality_fcf_yield", "reported_fcf_period_quality"),
         ("ocf_yield", "reported_cfo_to_market_cap"),
         ("ttm_quality_ocf_yield", "reported_ocf_period_quality"),
+        ("pcfr", "reported_market_cap_to_cfo"),
+        ("ttm_quality_pcfr", "reported_pcfr_period_quality"),
     ):
         assert basis[reported_field] == raw_fields.pop(source_field)
     assert displayed == raw_fields
