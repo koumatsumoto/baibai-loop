@@ -314,6 +314,7 @@ def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, or
         ":recipe:native-fiscal-v7",
         ":recipe:native-fiscal-v10",
         ":recipe:native-fiscal-v12",
+        ":recipe:native-fiscal-v13",
     ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_caller_selector(
@@ -333,7 +334,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v13"
+    assert result.reference == bundle + ":recipe:native-fiscal-v14"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -470,6 +471,7 @@ def test_a_transient_cover_read_does_not_claim_the_complete_replay_reference(
     [
         ("2080", False, True),
         ("7370", False, True),
+        ("4512", False, True),
         ("6770", False, None),
         ("5065", True, True),
         ("6021", True, False),
@@ -498,40 +500,48 @@ def test_profit_margin_uses_the_issuer_industry_or_reconciled_filing_basis(
         update={"submissions": {**previous.submissions, cik: _save_sec_json(store, observed)}}
     )
     checkpoint = saved.checkpoint.model_copy(update={"identity": fixed})
+    issuer = checkpoint.issuers[cik]
+    facts_query = SecEdgarQuery("companyfacts", cik)
+    original_facts = read_saved_sec_json(store, issuer.companyfacts, facts_query)
+    facts = json.loads(original_facts.body)
+    gaap = facts["facts"]["us-gaap"]
+    quarterly = gaap["OperatingIncomeLoss"]["units"]["USD"][:2]
+    amounts_by_tag = {"Revenues": (120, 100)}
     if has_gross_basis:
-        issuer = checkpoint.issuers[cik]
-        facts_query = SecEdgarQuery("companyfacts", cik)
-        original_facts = read_saved_sec_json(store, issuer.companyfacts, facts_query)
-        facts = json.loads(original_facts.body)
-        gaap = facts["facts"]["us-gaap"]
-        quarterly = gaap["OperatingIncomeLoss"]["units"]["USD"][:2]
-        for tag, amounts in (
-            ("Revenues", (120, 100)),
-            ("CostOfRevenue", (70, 65)),
-            ("GrossProfit", (50, 35)),
-        ):
-            gaap[tag] = {
-                "units": {
-                    "USD": [
-                        {**row, "val": value} for row, value in zip(quarterly, amounts, strict=True)
-                    ]
-                }
+        amounts_by_tag.update(CostOfRevenue=(70, 65), GrossProfit=(50, 35))
+    for tag, amounts in amounts_by_tag.items():
+        gaap[tag] = {
+            "units": {
+                "USD": [
+                    {**row, "val": value} for row, value in zip(quarterly, amounts, strict=True)
+                ]
             }
-        captured = capture_sec_edgar(
-            facts_query,
-            transport=sec._transport(facts),
-            contact_email="team@baibai.test",
-            attempt_id=UUID(int=891),
-            clock=lambda: original_facts.received_at,
-        )
-        issuer = issuer.model_copy(update={"companyfacts": _save_sec_json(store, captured)})
-        checkpoint = checkpoint.model_copy(update={"issuers": {**checkpoint.issuers, cik: issuer}})
+        }
+    captured = capture_sec_edgar(
+        facts_query,
+        transport=sec._transport(facts),
+        contact_email="team@baibai.test",
+        attempt_id=UUID(int=891),
+        clock=lambda: original_facts.received_at,
+    )
+    issuer = issuer.model_copy(update={"companyfacts": _save_sec_json(store, captured)})
+    checkpoint = checkpoint.model_copy(update={"issuers": {**checkpoint.issuers, cik: issuer}})
     write_sec_intake_current(store, checkpoint, previous=saved)
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert result is not None
     outcome = result.operands_by_instrument["us:alpaca:class-c"]
     assert outcome.operating_margin_applicable is expected
     assert outcome.capitalization is None
+    projection = project_us_listing_financials(
+        "us:alpaca:class-c",
+        ("XNAS", "GOOG"),
+        price_session=target.listing.slice.session,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    )
+    assert ("operating_recovery" in projection.discovery.growth.matched_paths) is (expected is True)
+    assert "profit_growth" in projection.discovery.growth.matched_paths
 
 
 def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical_universe(
