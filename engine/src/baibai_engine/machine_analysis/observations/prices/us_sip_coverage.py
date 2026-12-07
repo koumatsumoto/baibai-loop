@@ -10,6 +10,7 @@ from typing import Literal
 
 from baibai_engine.data_collection.providers.alpaca import (
     MAX_SYMBOLS,
+    PAGE_LIMIT,
     BarsCapture,
     BarsFailure,
     DailyBarsQuery,
@@ -94,6 +95,7 @@ def plan_alpaca_sip_daily_batches(
     *,
     session_dates: Iterable[date],
     adjustment: Literal["raw", "split"],
+    page_limit: int = PAGE_LIMIT,
 ) -> tuple[AlpacaSIPDailyBatch, ...]:
     """Batch qualified literal listing keys and the applicable NY sessions."""
     days = tuple(session_dates)
@@ -117,6 +119,7 @@ def plan_alpaca_sip_daily_batches(
                 symbol_asof="-",
                 adjustment=adjustment,
                 feed="sip",
+                page_limit=page_limit,
             ),
             days,
         )
