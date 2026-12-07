@@ -20,6 +20,7 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
     require_saved_us_candidate,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecReportedDuration,
 )
@@ -39,6 +40,7 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialOperands,
     USFinancialPublicationInput,
 )
+from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_sec_prepared import PreparedUSFinancial
@@ -210,7 +212,17 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     assert _read(restored, question="operating_recovery")["candidates"] == [candidate]
     assert _read(restored, question="earning_power")["candidates"] == []
     saved = read_publication(path=restored, market="US")
-    assert "financial" in saved.generation.inputs
+    assert saved is not None
+    generation = read_generation(saved.selection.generation_id, path=restored, market="US")
+    assert generation is not None
+    digest = sha256()
+    for subject in saved.selection.universe_tickers:
+        model = generation.result("company_financials", subject)
+        if model is not None:
+            digest.update((canonical_json(model.model_dump(mode="json")) + "\n").encode())
+    financial = saved.generation.inputs["financial"]
+    assert financial.descriptor["financial_inputs_sha256"] == digest.hexdigest()
+    assert financial.sha256 in saved.selection.generation_id
     assert saved.selection.result.tickers == (candidate["instrument_id"],)
 
 
