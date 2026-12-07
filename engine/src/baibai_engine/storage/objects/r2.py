@@ -43,6 +43,13 @@ if TYPE_CHECKING:
         PutObjectRequestTypeDef,
     )
 
+_TRANSPORT_ERRORS = (
+    ConnectTimeoutError,
+    ReadTimeoutError,
+    ConnectionClosedError,
+    EndpointConnectionError,
+)
+
 # Preserve the established per-attempt transfer budget and conditional-write errors.
 _R2_ACCOUNT_ID = re.compile(r"^[0-9a-f]{32}$")
 
@@ -68,10 +75,7 @@ class R2Error(LakePublishError):
     @property
     def transport_uncertain(self) -> bool:
         """An identified transport failure, not an unclassified response or credentials error."""
-        return self.http_status is None and isinstance(
-            self.__cause__,
-            (ConnectTimeoutError, ReadTimeoutError, ConnectionClosedError, EndpointConnectionError),
-        )
+        return self.http_status is None and isinstance(self.__cause__, _TRANSPORT_ERRORS)
 
 
 class LakeCASConflict(LakePublishError):
@@ -932,11 +936,12 @@ def _log_r2_failure(
     operation: str, error: ClientError | BotoCoreError, *, key: str | None = None
 ) -> None:
     status = _http_status(error) if isinstance(error, ClientError) else None
+    unavailable = "transport_error" if isinstance(error, _TRANSPORT_ERRORS) else "unknown"
     # Never attach the exception: its message/cause can contain private request data.
     logging.getLogger(__name__).warning(
         "R2 request failed: operation=%s status=%s key_sha256=%s",
         operation,
-        status if status is not None else "unknown",
+        status if status is not None else unavailable,
         hashlib.sha256(key.encode("utf-8")).hexdigest() if key is not None else "none",
     )
 
