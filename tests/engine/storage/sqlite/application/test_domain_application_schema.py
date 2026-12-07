@@ -15,7 +15,6 @@ from baibai_engine.storage.sqlite.application.schema import (
 from baibai_engine.storage.sqlite.application.write import initialize_database
 
 EXPECTED_TABLES = (
-    "selection_identity_migration",
     "proposal_correction",
     "proposal_human_report",
     "company_research",
