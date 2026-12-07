@@ -20,21 +20,12 @@ function BackToReports() {
   return <Link className="inline-flex w-fit items-center gap-2 rounded text-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring" to="/proposal"><ArrowLeft aria-hidden="true" className="size-4" />日本株の最新提案</Link>
 }
 
-// An omitted collection cannot establish that there are no saved corrections or reports.
-function hasProposalRecordCollections({ corrections, human_reports }: SavedProposalView): boolean {
-  return Array.isArray(corrections) && Array.isArray(human_reports)
-}
-
-function savedProposalId(row: unknown): string | undefined {
-  return row !== null && typeof row === 'object' && 'proposal_id' in row
-    && typeof row.proposal_id === 'string' ? row.proposal_id : undefined
-}
-
-// Check the fields this page traverses before choosing a current report.
+// Check the fields this page uses. Missing collections are not known to be empty.
 function hasDisplayFields(row: unknown): row is SavedProposalView {
-  if (savedProposalId(row) === undefined) return false
-  const { published_at, items } = row as Partial<SavedProposalView>
-  return typeof published_at === 'string' && Number.isFinite(Date.parse(published_at))
+  if (row === null || typeof row !== 'object') return false
+  const { proposal_id, published_at, items, corrections, human_reports } = row as Partial<SavedProposalView>
+  return typeof proposal_id === 'string' && typeof published_at === 'string' && Number.isFinite(Date.parse(published_at))
+    && Array.isArray(corrections) && Array.isArray(human_reports)
     && Array.isArray(items) && items.length > 0
     && items.every(item => item !== null && typeof item === 'object' && typeof item.ticker === 'string')
 }
@@ -57,7 +48,7 @@ export function CurrentJPProposal({ data, search = new URLSearchParams() }: { da
       <SectionCard padded title="日本株の保存済みレポートはありません"><p>表示データ生成時点で、正式に保存された提案はありません。</p></SectionCard>
     </PageShell>
   }
-  if (!stamped || view?.status !== 'ready' || view.error !== null || !hasDisplayFields(view.proposal) || !hasProposalRecordCollections(view.proposal)) {
+  if (!stamped || view?.status !== 'ready' || view.error !== null || !hasDisplayFields(view.proposal)) {
     return <ReportUnavailable message={typeof view?.error === 'string' ? view.error : '日本株の売買提案を読み取れません。'} />
   }
   const proposal = view.proposal
