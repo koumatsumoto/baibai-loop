@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -41,11 +40,14 @@ from baibai_engine.investment_judgment.trade_proposal.discovery_context import (
 )
 from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
-from baibai_engine.investment_judgment.workflow.operation.models import OperationSession
 from baibai_engine.investment_judgment.workflow.operation.progress import (
     fixed_proposal_scope,
     progress_binding,
     selection_binding,
+)
+from baibai_engine.investment_judgment.workflow.operation.service import (
+    OperationNotFoundError,
+    OperationService,
 )
 from baibai_engine.investment_judgment.workflow.profit_context import saved_profit_context
 from baibai_engine.investment_judgment.workflow.selection import (
@@ -538,14 +540,10 @@ def build_proposal_context(
         proposal_market_snapshot(sqlite_path) as market_connection,
     ):
         connection.execute("BEGIN")
-        row = connection.execute(
-            "SELECT * FROM operation_session WHERE operation_id=?", (operation_id,)
-        ).fetchone()
-        if row is None:
-            raise ProposalError(f"Research Operation is unavailable: {operation_id}")
-        operation = OperationSession.model_validate(
-            {**dict(row), "payload": json.loads(str(row["payload"]))}
-        )
+        try:
+            operation = OperationService(db_path).get(operation_id, connection=connection)
+        except OperationNotFoundError:
+            raise ProposalError(f"Research Operation is unavailable: {operation_id}") from None
         selection = selection_binding(operation.payload)
         if operation.status != "active" or selection is None:
             raise ProposalError("proposal authoring requires an active selected Research Operation")

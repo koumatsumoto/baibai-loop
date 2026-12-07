@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from datetime import datetime
 
@@ -16,18 +15,20 @@ from baibai_engine.investment_judgment.workflow.operation.progress import (
     progress_binding,
     selection_binding,
 )
+from baibai_engine.investment_judgment.workflow.operation.service import (
+    OperationNotFoundError,
+    OperationService,
+)
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionV5,
 )
 
 
 def load_scope_operation(connection: sqlite3.Connection, operation_id: str) -> OperationSession:
-    row = connection.execute(
-        "SELECT * FROM operation_session WHERE operation_id=?", (operation_id,)
-    ).fetchone()
-    if row is None:
-        raise ValueError("Proposal requires its current Research Operation")
-    return OperationSession.model_validate({**dict(row), "payload": json.loads(row["payload"])})
+    try:
+        return OperationService().get(operation_id, connection=connection)
+    except OperationNotFoundError:
+        raise ValueError("Proposal requires its current Research Operation") from None
 
 
 def require_proposal_research_scope(
