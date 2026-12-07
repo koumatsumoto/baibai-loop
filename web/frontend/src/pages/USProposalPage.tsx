@@ -81,6 +81,25 @@ function requiresComparison({ action, action_basis: basis }: USProposalView): bo
   }
 }
 
+function signedUsdDifference(value: string): string {
+  return value.startsWith('-') ? value : `+${value}`
+}
+
+function usReportListSummary(row: USProposalView): string {
+  const authored = shortWhole(row.reason, 160)
+  if (authored !== null) return authored
+
+  // The figures are saved scenarios, not a substitute explanation for a thesis-only decision.
+  const comparison = row.comparison
+  if (comparison && row.comparison_horizon_et && requiresComparison(row)) {
+    const delta = (scenario: 'base' | 'downside') =>
+      signedUsdDifference(comparison[scenario].difference_from_cash_usd_per_share)
+    return `${row.comparison_horizon_et}までの試算。無利息のUSD現金との差（1株当たり、税・費用・為替を除く）：基本 ${delta('base')} USD、下方 ${delta('downside')} USD。`
+  }
+  const revisit = shortWhole(row.revisit_when, 160)
+  return revisit ? `見直し条件：${revisit}` : '判断理由の全文は個別レポートで確認できます。'
+}
+
 function renderableProposal(proposal: USProposalView | null | undefined) {
   if (!proposal || proposal.currency !== 'USD') return null
   const needsComparison = requiresComparison(proposal)
@@ -132,12 +151,20 @@ function CashComparison({ comparison, horizon, cash }: {
           <dl className="mt-2 grid gap-1 text-muted-foreground">
             <div><dt>終価</dt><dd>USD {scenario.terminal_value_usd_per_share}</dd></div>
             <div><dt>分配（権利を得ると仮定）</dt><dd>USD {scenario.eligible_distributions_usd_per_share}</dd></div>
-            <div><dt>現金との差</dt><dd>USD {difference.startsWith('-') ? difference : `+${difference}`}</dd></div>
+            <div><dt>現金との差</dt><dd>USD {signedUsdDifference(difference)}</dd></div>
           </dl>
         </div>
       })}
     </div>
   </>
+}
+
+function detailActionLabel({ action, action_basis: basis }: USProposalView): string {
+  if (basis?.kind === 'price_conditional_entry' && !basis.condition_met_at_recorded_close) {
+    return '条件付き購入（保存時の価格条件は未達）'
+  }
+  if (basis?.kind === 'price_conditional_value') return '価格条件付きの評価（買付判断ではない）'
+  return ACTION_LABELS[action]
 }
 
 function ActionBasis({ basis }: { basis: NonNullable<USProposalView['action_basis']> }) {
@@ -198,7 +225,7 @@ export function USProposal({ state, above }: {
       ) : (
         <SectionCard padded title={`${proposal.ticker} · ${proposal.venue} · USD`} description={proposal.share_class}>
           <div className="grid min-w-0 gap-4 text-sm leading-6">
-            <h3 className="text-lg font-semibold">{ACTION_LABELS[proposal.action]}</h3>
+            <h3 className="text-lg font-semibold">{detailActionLabel(proposal)}</h3>
             <p className="whitespace-pre-wrap break-words">{proposal.reason}</p>
             {proposal.action_basis && <ActionBasis basis={proposal.action_basis} />}
             <div>
@@ -297,7 +324,7 @@ export function CurrentUSProposal({ state, search }: {
             && !row.action_basis.condition_met_at_recorded_close
             && <span className="ml-2 text-xs text-muted-foreground">保存時の価格条件は未達</span>}
         </p>
-        <p className="break-words text-sm leading-6 text-muted-foreground">{shortWhole(row.reason, 160) ?? '判断理由の全文は個別レポートで確認できます。'}</p>
+        <p className="break-words text-sm leading-6 text-muted-foreground">{usReportListSummary(row)}</p>
         <dl className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
           <div><dt className="inline">発行日時（JST）：</dt><dd className="inline"><SavedTime value={row.published_at} /></dd></div>
           <div><dt className="inline">対象立会日（米東部時間）：</dt><dd className="inline"><time dateTime={row.session_et}>{row.session_et}</time></dd></div>

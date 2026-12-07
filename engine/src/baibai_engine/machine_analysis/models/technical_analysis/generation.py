@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import asdict
 from datetime import date
 
@@ -42,9 +42,16 @@ def generate_technical_observations(
     as_of: date,
     trading_dates: Sequence[date],
     price_path: dict[str, object] | None = None,
+    momentum_unpriced_days: Collection[date] = (),
 ) -> dict[str, object]:
     """Compute from an already admitted adjusted price series, without a market symbol."""
     bars = sorted((bar for bar in bars if bar.traded_at <= as_of), key=lambda bar: bar.traded_at)
+    # An observed mark can belong to the indicator series without proving a traded endpoint.
+    momentum_bars = (
+        [bar for bar in bars if bar.traded_at not in momentum_unpriced_days]
+        if momentum_unpriced_days
+        else bars
+    )
     return {
         "as_of": as_of.isoformat(),
         "calculation_revision": TECHNICAL_CALCULATION_REVISION,
@@ -61,7 +68,7 @@ def generate_technical_observations(
         "rsi_14bar": rsi_14bar(bars),
         "price_momentum": json.loads(
             canonical_json(
-                asdict(price_momentum_12_1(bars, trading_dates=trading_dates, as_of=as_of))
+                asdict(price_momentum_12_1(momentum_bars, trading_dates=trading_dates, as_of=as_of))
             )
         ),
         "price_momentum_revision": "common-calendar-252-21-v2",

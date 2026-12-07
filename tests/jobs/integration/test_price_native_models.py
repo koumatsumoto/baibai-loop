@@ -544,3 +544,231 @@ def test_saved_price_interval_validates_bounds_without_expanding_history(monkeyp
     else:
         with pytest.raises(ValueError, match="invalid saved price interval"):
             rehydrate_price_input(saved)
+
+
+@pytest.mark.parametrize(
+    ("day_receipts", "use_monday", "clock", "monday_in_calendar"),
+    [
+        ((), False, "monday", True),  # still waiting for publication after exchange close
+        (((5, False), (7, True)), False, "monday", True),  # 14:00 receipt, failed 16:00 retry
+        (((5, False), (7, False)), True, "monday", True),  # re-confirmed identical full response
+        (
+            ((7, False), (8, True)),
+            True,
+            "monday",
+            True,
+        ),  # the failed retry cannot withdraw a confirmed close
+        (((6, "cross-close"),), False, "monday", True),  # an intact cursor chain can span the close
+        (((6, "cross-close"), (7, False)), True, "monday", True),  # a later normal request recovers
+        (
+            ((5, False), (7, True)),
+            False,
+            "tuesday",
+            True,
+        ),  # still no Monday close before Tuesday opens
+        (((5, False), (7, True)), False, "pinned-monday", True),
+        (((5, False), (7, True)), False, "monday", False),
+        (((6, "already-adopted"),), False, "monday", True),
+        (((6, "already-adopted"), (7, False)), True, "monday", True),
+    ],
+)
+def test_native_current_close_changes_l2_and_l3_together(
+    tmp_path, monkeypatch, day_receipts, use_monday, clock, monday_in_calendar
+):
+    from dataclasses import replace
+
+    from tests.helpers.model_generation import materialize_generation
+
+    from baibai_engine.machine_analysis.generation.inputs import read_and_generate_models
+    from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
+        DEFAULT_TTM_RULES,
+    )
+    from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
+    from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
+    from baibai_engine.portfolio.holdings.market_observations import read_unadjusted_closes
+
+    friday, monday = date(2026, 12, 4), date(2026, 12, 7)
+    cutoff = datetime(2026, 12, 7, 9, tzinfo=UTC)
+    if clock != "monday":
+        cutoff = cutoff.replace(hour=22)  # 07:00 JST Tuesday
+    business_day = monday + timedelta(days=int(clock == "tuesday"))
+    tickers = ("1301", "1302", "1303")
+    store = MemoryR2Store()
+    source = PriceL1(store, tmp_path / "price")
+    source.initialize()
+
+    def receive(day, hour, *, partial=False):
+        instant = datetime(day.year, day.month, day.day, hour, tzinfo=UTC)
+        # Monday: 1301 trades, 1302 is absent and 1303 has the provider's explicit no-trade row.
+        records = [
+            {
+                "Code": ticker + "0",
+                "Date": str(day),
+                **dict.fromkeys(("O", "H", "L", "C"), value),
+                "Vo": 10,
+                "Va": 10 * value,
+                "AdjFactor": 1,
+            }
+            for ticker, value in (
+                zip(tickers, (100, 200, 300), strict=True) if day == friday else [("1301", 105)]
+            )
+        ]
+        if day == monday:
+            records.append(
+                {
+                    "Code": "13030",
+                    "Date": str(day),
+                    **dict.fromkeys(("O", "H", "L", "C", "Vo", "Va")),
+                    "AdjFactor": 1,
+                }
+            )
+
+        def page(at, rows, *, following=False, more=False):
+            query = {"date": str(day), **({"pagination_key": "more"} if following else {})}
+            body = json.dumps({"data": rows, **({"pagination_key": "more"} if more else {})})
+            return JQuantsPage("daily_bars", query, at, body.encode())
+
+        if partial in ("cross-close", "already-adopted"):
+            instant = instant.replace(minute=29)
+            pages = (
+                page(instant, records[:1], more=True),
+                page(instant.replace(minute=31), records[1:], following=True),
+            )
+        else:
+            pages = (page(instant, records, more=partial),)
+        native = PriceAttempt(instant.isoformat(), day, instant, pages)
+        if partial == "already-adopted":
+            from baibai_engine.data_collection.providers.jquants.full_day_native import (
+                FullDayAttempt,
+            )
+            from baibai_engine.data_collection.providers.jquants.price_native import (
+                read_price_requests,
+            )
+
+            # Earlier heads adopted complete chains regardless of which side of the close
+            # the fetch started on. Read the real immutable pack in both projection paths.
+            with monkeypatch.context() as patch:
+                patch.setattr(PriceAttempt, "complete", FullDayAttempt.complete)
+                assert source.commit([native])["changed"] == [native.request_id]
+            fixed = source.fixed().value()
+            for sink in (None, lambda *_: pytest.fail("mixed receipt reached the fast projector")):
+                (retained,) = read_price_requests(
+                    store,
+                    scopes=fixed["scopes"],
+                    receipts=fixed["receipts"],
+                    days=(day,),
+                    consume=sink,
+                )
+                assert retained.request is None
+            return
+        result = source.commit([native])
+        if partial:
+            assert result["failed"] == [instant.isoformat()]
+
+    receive(friday, 7)
+    for hour, partial in day_receipts:
+        receive(monday, hour, partial=partial)
+    path = market_store(tmp_path / "market.sqlite", daily_bars=())
+    with sqlite3.connect(path) as connection:
+        connection.executemany(
+            "INSERT OR REPLACE INTO jquants_market_calendar VALUES (?,?)",
+            [
+                (str(friday + timedelta(days=n)), "1" if n in (0, 3, 4) else "0")
+                for n in range(5)
+                if n != 3 or monday_in_calendar
+            ],
+        )
+    identity = model_input(
+        store, source.fixed(), as_of=business_day, evaluated_at=cutoff, market=path
+    )
+    with sealed_sqlite_snapshot(sqlite_path=path, mirror_root=tmp_path / "mirror") as seal:
+        generation = materialize_generation(
+            read_and_generate_models(
+                generation_id="japan-publication",
+                as_of=business_day,
+                evaluation_time=cutoff,
+                market_snapshot=replace(seal, sealed_at=cutoff),
+                financial_input=fixed_empty_financial_input(tmp_path / "financial", business_day),
+                market_release=InputRelease(release_id="fixed", manifest_sha256="a" * 64),
+                economic_input=None,
+                ttm_rules=DEFAULT_TTM_RULES,
+                tickers=tickers,
+                price_identity=identity,
+            )
+        )
+    observed = read_unadjusted_closes(sqlite_path=path, tickers=tickers, at=cutoff)
+    assert generation.as_of == business_day
+    session = monday if use_monday else friday
+    for ticker in tickers:
+        models = tuple(m for m in generation.models if m.subject == ticker)
+        row = project_discovery_row(ticker, models=models, metadata=generation)
+        assert row["expected_price_date"] == str(session)
+        assert row["price_ready"] == (ticker in observed) == (ticker == "1301" or not use_monday)
+        if ticker in observed:
+            assert (observed[ticker].price_as_of, observed[ticker].close_yen) == (
+                session,
+                row["price"],
+            )
+
+
+def test_earlier_intraday_receipt_is_not_a_close_in_later_technical_history(tmp_path):
+    from baibai_engine.machine_analysis.generation.runners.technical_analysis import (
+        technical_analysis,
+    )
+
+    monday, tuesday = date(2026, 12, 7), date(2026, 12, 8)
+    store = MemoryR2Store()
+    source = PriceL1(store, tmp_path / "price")
+    source.initialize()
+    market = market_store(tmp_path / "market.sqlite", daily_bars=())
+    with sqlite3.connect(market) as connection:
+        connection.executemany(
+            "INSERT INTO jquants_market_calendar VALUES (?, '1')", [(str(monday),), (str(tuesday),)]
+        )
+
+    def receive(day, hour, close):
+        instant = datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=hour)
+        row = {
+            "Code": "13010",
+            "Date": str(day),
+            **dict.fromkeys(("O", "H", "L", "C"), close),
+            "Vo": 10,
+            "Va": 10 * close,
+            "AdjFactor": 1,
+        }
+        page = JQuantsPage(
+            "daily_bars", {"date": str(day)}, instant, json.dumps({"data": [row]}).encode()
+        )
+        receipt = PriceAttempt(instant.isoformat(), day, instant, (page,))
+        assert source.commit([receipt])["changed"] == [receipt.request_id]
+
+    def compare(expected_rows):
+        saved = model_input(
+            store,
+            source.fixed(),
+            as_of=tuesday,
+            evaluated_at=datetime(2026, 12, 8, 12, tzinfo=UTC),
+            market=market,
+        )
+        assert saved.descriptor["summary"]["coverage_status"] == "complete"
+        assert saved.descriptor["summary"]["normal_empty_days"] == 0
+        with sqlite3.connect(market) as connection:
+            assert connection.execute(
+                "SELECT status,record_count FROM source_coverage WHERE coverage_key=?",
+                ("native:" + str(monday),),
+            ).fetchone() == ("ok", 1)
+        cold = tmp_path / f"cold-{expected_rows}"
+        counts = rebuild_saved_input(store, saved, start=monday, end=tuesday, output=cold)
+        assert counts["rows"] == expected_rows
+        assert set(pq.read_table(cold / "daily_bars.parquet").column("traded_at").to_pylist()) == (
+            {str(monday), str(tuesday)} if expected_rows == 2 else {str(tuesday)}
+        )
+        path = technical_analysis(market, ticker="1301", as_of=tuesday)["price_path"]
+        assert path["current_price"] == 110
+        return path["observations"]["R1"]["value"]
+
+    receive(monday, 5, 100)  # 14:00 JST, genuinely received but not a close
+    receive(tuesday, 7, 110)  # 16:00 JST, the current close really is available
+    assert compare(1) is None
+    receive(monday, 7, 100)  # even the same bytes, now confirmed after close
+    assert compare(2) == pytest.approx(0.1)

@@ -3,7 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
@@ -38,13 +38,16 @@ def seed_prices(store, market: Path, directory: Path, *, as_of: date | None = No
     return _commit_price_groups(owner, grouped, as_of=as_of)
 
 
+_FIXTURE_CLOSE = time(7)  # 16:00 JST: these fixtures contain finalized daily bars.
+
+
 def _commit_price_groups(owner: PriceL1, grouped, *, as_of: date | None) -> date:
     first = date.fromisoformat(min(grouped)) if grouped else (as_of or date(2026, 1, 5))
     last = max(date.fromisoformat(max(grouped)), as_of or first) if grouped else first
     attempts = []
     for index in range((last - first).days + 1):
         day = first + timedelta(days=index)
-        at = datetime.combine(day, datetime.min.time(), tzinfo=UTC)
+        at = datetime.combine(day, _FIXTURE_CLOSE if grouped.get(day.isoformat()) else time(0), UTC)
         query = {"date": day.isoformat()}
         page = JQuantsPage(
             "daily_bars", query, at, json.dumps({"data": grouped.get(day.isoformat(), [])}).encode()
@@ -68,7 +71,7 @@ def project_price_records(market: Path, records) -> None:
         store,
         owner.fixed(),
         as_of=last,
-        evaluated_at=datetime.combine(last, datetime.min.time(), tzinfo=UTC),
+        evaluated_at=datetime.combine(last, _FIXTURE_CLOSE, tzinfo=UTC),
         market=market,
     )
 

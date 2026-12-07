@@ -50,10 +50,14 @@ def native_dependencies(store, tmp_path, *, day=DAY, holiday=None, request_close
     price = PriceL1(store, tmp_path / "price")
     price.initialize()
     body = json.dumps({"data": [{"Code": "13010", "Date": day.isoformat(), "C": 100}]}).encode()
+    close_received = AT + timedelta(hours=7)  # 16:00 JST, a completed daily bar.
     price.commit(
         [
             PriceAttempt(
-                "price", day, AT, (JQuantsPage("daily_bars", {"date": day.isoformat()}, AT, body),)
+                "price",
+                day,
+                close_received,
+                (JQuantsPage("daily_bars", {"date": day.isoformat()}, close_received, body),),
             )
         ]
     )

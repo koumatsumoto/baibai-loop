@@ -14,7 +14,6 @@ from baibai_engine.machine_analysis.observations.prices.benchmark_observation im
     BenchmarkObservation,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import JQuantsDailyBar
-from baibai_engine.machine_analysis.observations.prices.sessions import cash_equity_close_time
 from baibai_engine.portfolio.ledger.events import (
     ConfirmedTaxEvent,
     ContributionEvent,
@@ -40,6 +39,7 @@ from baibai_engine.portfolio.ledger.events import (
     share_conversions,
     value_replayed_state,
 )
+from baibai_engine.primitives.jquants_calendar import cash_equity_close_time
 
 _TOKYO = ZoneInfo("Asia/Tokyo")
 

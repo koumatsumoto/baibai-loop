@@ -169,3 +169,47 @@ def test_rounded_shares_do_not_create_no_trade_evidence_in_archive(capture, proj
     )
     plain, _ = _read(capture, project, _previous_prices(count=61))
     assert variant == plain
+
+
+@pytest.mark.parametrize("index", [0, -22], ids=["start", "end"])
+def test_momentum_requires_traded_archive_endpoints_but_keeps_indicators(capture, project, index):
+    endpoint = _DAYS[index]
+    fields = {
+        day: dict.fromkeys(("o", "h", "l", "c"), 100 + offset) for offset, day in enumerate(_DAYS)
+    }
+    split = _capture(
+        days=_DAYS[-21:],
+        symbols=("AAPL", "BRK.B", "EXT"),
+        daily_fields=fields,
+        request_id=capture[2].captures[0].request_id,
+    )
+
+    def projected(quotes):
+        result, _ = _read(
+            capture, project, _previous_prices(fields=quotes), override_captures=(split,)
+        )
+        model = next(model.payload for model in result.models if model.payload["ticker"] == "AAPL")
+        row = next(row for row in result.rows if row.target.listing_key[1] == "AAPL")
+        return model, row
+
+    plain, plain_row = projected(fields)
+    no_trade, row = projected({**fields, endpoint: {**fields[endpoint], "v": 0, "n": 0}})
+
+    assert plain["price_momentum"]["status"] == "available"
+    assert plain_row.technical.state == "matched"
+    momentum = no_trade["price_momentum"]
+    assert momentum["status"] == "missing_endpoint"
+    assert momentum["value"] is None
+    assert (momentum["start_date"], momentum["end_date"]) == (
+        _DAYS[0].isoformat(),
+        _DAYS[-22].isoformat(),
+    )
+    assert momentum["start_price" if index == 0 else "end_price"] is None
+    assert row.technical.state == "unavailable"
+    assert row.technical.price_ready
+    assert not row.missing_current
+    assert no_trade["price_path"]["observations"]["G252"]["coverage"]["unpriced_dates"] == {
+        "no_trade": [endpoint.isoformat()]
+    }
+    for key in ("bar_count", "moving_averages", "bollinger_20bar", "rsi_14bar"):
+        assert no_trade[key] == plain[key]

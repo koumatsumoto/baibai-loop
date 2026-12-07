@@ -81,9 +81,9 @@ it('shows the selection day separately from the latest verified valuation sessio
 
 it.each([
   { action: 'buy', kind: 'price_conditional_entry', title: '条件付き購入', met: true, ceiling: '100.50' },
-  { action: 'buy', kind: 'price_conditional_entry', title: '条件付き購入', met: false, ceiling: '1E-12' },
-  { action: 'price_watch', kind: 'price_conditional_value', title: '価格条件付きの評価', met: true, ceiling: '100.50' },
-  { action: 'price_watch', kind: 'price_conditional_value', title: '価格条件付きの評価', met: false, ceiling: '99' },
+  { action: 'buy', kind: 'price_conditional_entry', title: '条件付き購入（保存時の価格条件は未達）', met: false, ceiling: '1E-12' },
+  { action: 'price_watch', kind: 'price_conditional_value', title: '価格条件付きの評価（買付判断ではない）', met: true, ceiling: '100.50' },
+  { action: 'price_watch', kind: 'price_conditional_value', title: '価格条件付きの評価（買付判断ではない）', met: false, ceiling: '99' },
 ] as const)('renders $action without an order, met=$met', ({ action, kind, title, met, ceiling }) => {
   const proposal: USProposalView = {
     ...fixture.proposal!,

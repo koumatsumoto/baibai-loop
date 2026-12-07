@@ -62,7 +62,7 @@ from baibai_jobs.integration.us_daily_plan import (
 )
 from baibai_jobs.integration.us_history_projection import ArchiveActivity, ArchiveMark
 
-US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v2"
+US_TECHNICAL_CALCULATION_REVISION = f"{TECHNICAL_CALCULATION_REVISION}-us-split-trade-count-v3"
 
 _READ_SEMANTICS = "fixed_vendor_split_at_receipt_not_original_vintage"
 _NY = ZoneInfo("America/New_York")
@@ -458,7 +458,11 @@ def _technical_model(
     path["adjustment_as_of"] = None
     path["read_semantics"] = _READ_SEMANTICS
     payload = generate_technical_observations(
-        bars, as_of=calendar.as_of, trading_dates=calendar.trading_dates, price_path=path
+        bars,
+        as_of=calendar.as_of,
+        trading_dates=calendar.trading_dates,
+        price_path=path,
+        momentum_unpriced_days=no_trade_days,
     )
     return GeneratedModel(
         model_id="technical_analysis",
