@@ -16,6 +16,7 @@ from baibai_engine.storage.objects.r2 import (
     LakeCASConflict,
     LakePublishError,
     R2Error,
+    R2PinnedObjectMismatch,
     RemoteObject,
 )
 from baibai_jobs.acquisition.economic_staging import _PLANNING_INPUT_FORMATS, stage_prefix
@@ -29,10 +30,14 @@ class EconomicRetirementDeferred(LakePublishError):
         super().__init__("detached economic input cleanup remains pending")
 
 
-def _detached_failure_can_wait(error: R2Error) -> bool:
-    # Do not infer a transport failure from a missing HTTP status. Authorization,
-    # throttling, and unrecognized errors are not optional; strict stop bypasses us.
-    return error.http_status in {408, 500, 502, 503, 504} or error.transport_uncertain
+def temporary_economic_input_failure(error: R2Error) -> str | None:
+    """Return a safe reason for an economic input operation that can be deferred."""
+    # Integrity, authorization, throttling and unclassified errors stay hard.
+    if isinstance(error, R2PinnedObjectMismatch):
+        return None
+    if error.http_status in {408, 500, 502, 503, 504}:
+        return f"http_{error.http_status}"
+    return "transport_uncertain" if error.transport_uncertain else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +129,7 @@ def outstanding_retirement(
     try:
         saved = read_fixed_private(store, _manifest_key(stage), sha256=digest, single_attempt=True)
     except R2Error as error:
-        if _detached_failure_can_wait(error):
+        if temporary_economic_input_failure(error) is not None:
             raise EconomicRetirementDeferred(accepted_stage=None) from error
         raise
     if saved is None:
@@ -171,7 +176,7 @@ def retire_confirmed_predecessor(
         try:
             observed = head_detached(key)
         except R2Error as error:
-            if _detached_failure_can_wait(error):
+            if temporary_economic_input_failure(error) is not None:
                 return False
             raise
         if observed is None:
@@ -190,7 +195,7 @@ def retire_confirmed_predecessor(
             store.delete_object(key)
             after = head_detached(key)
         except R2Error as error:
-            if _detached_failure_can_wait(error):
+            if temporary_economic_input_failure(error) is not None:
                 return False
             raise
         if after is None:

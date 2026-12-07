@@ -21,6 +21,7 @@ from baibai_engine.storage.objects.r2 import (
     LakePublishError,
     R2Error,
     R2OperationStopped,
+    R2PinnedObjectMismatch,
 )
 from baibai_jobs.acquisition.economic_staging import FRED_HANDOFF_NAMESPACE, save_handoff
 from baibai_jobs.acquisition.market_context import prepare as prepare_market_captures
@@ -302,6 +303,107 @@ def test_fresh_runner_recovers_after_publication_without_refetch_or_new_original
     with closing(sqlite3.connect(tmp_path / "retry.sqlite")) as conn:
         assert conn.execute("SELECT count(*) FROM economic_source_records").fetchone()[0] == 1
         assert next(read_snapshots(conn, DAY, DAY, source_id=SOURCE)).records == ({"value": "A"},)
+
+
+@pytest.mark.parametrize("lost_acknowledgement", [False, True])
+def test_temporary_next_input_failure_keeps_current_l2_snapshot_and_resumes(
+    tmp_path, setup, monkeypatch, lost_acknowledgement
+):
+    store, _, _ = setup
+    stage(tmp_path, store)
+    group = "economic-fred_csv"
+    key = input_key(group)
+    groups = ["economic-" + name for name in acquisition_groups()]
+    failed_at = groups.index(group)
+    real_put = store.put_file
+
+    def temporary_failure(path, *args, **kwargs):
+        if path != key:
+            return real_put(path, *args, **kwargs)
+        if lost_acknowledgement:
+            real_put(path, *args, **kwargs)
+            raise R2Error("private transport detail") from ReadTimeoutError(
+                endpoint_url="https://private.invalid"
+            )
+        raise R2Error("private service detail", http_status=503)
+
+    monkeypatch.setattr(store, "put_file", temporary_failure)
+    report = run(tmp_path, setup)
+    assert report["l1_published"]
+    assert report["l1_sealed"]
+    assert report["inputs_updated"] == groups[:failed_at]
+    assert report["inputs_reused"] == []
+    assert report["inputs_publication_deferred"] == {
+        "unconfirmed_group": group,
+        "reason": "transport_uncertain" if lost_acknowledgement else "http_503",
+        "not_attempted": groups[failed_at + 1 :],
+    }
+    assert report == json.loads((tmp_path / "run" / "applied.json").read_text())
+    assert (store.head(key) is not None) is lost_acknowledgement
+    assert all(store.head(input_key(name)) is None for name in groups[failed_at + 1 :])
+    assert not available_handoffs(store, market=False)
+    with closing(sqlite3.connect(tmp_path / "run.sqlite")) as conn:
+        assert next(read_snapshots(conn, DAY, DAY, source_id=SOURCE)).records == ({"value": "A"},)
+
+    monkeypatch.setattr(store, "put_file", real_put)
+    resumed = run(tmp_path, setup, "retry")
+    assert "inputs_publication_deferred" not in resumed
+    assert resumed["canonical_generations"] == report["canonical_generations"]
+    assert resumed["inputs_updated"] == groups[failed_at + int(lost_acknowledgement) :]
+    assert resumed["inputs_reused"] == groups[: failed_at + int(lost_acknowledgement)]
+    assert store.put_keys.count("indicators.sqlite") == 1
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        R2Error("forbidden", http_status=403),
+        R2Error("rate limited", http_status=429),
+        R2OperationStopped("stop", http_status=429),
+        R2PinnedObjectMismatch("response version differs", http_status=503),
+        LakeCASConflict("ownership conflict"),
+    ],
+)
+def test_next_input_non_deferrable_failure_stays_hard(tmp_path, setup, monkeypatch, fault):
+    store, _, _ = setup
+    key = input_key("economic-fred_csv")
+    real_put = store.put_file
+
+    def fail_input(path, *args, **kwargs):
+        if path == key:
+            raise fault
+        return real_put(path, *args, **kwargs)
+
+    monkeypatch.setattr(store, "put_file", fail_input)
+    with pytest.raises(type(fault)) as raised:
+        run(tmp_path, setup)
+    assert raised.value is fault
+    assert "inputs_publication_deferred" not in (tmp_path / "run" / "applied.json").read_text()
+
+
+def test_next_input_transient_cannot_hide_lost_canonical_ownership(tmp_path, setup, monkeypatch):
+    store, _, _ = setup
+    key = input_key("economic-fred_csv")
+    real_put, real_head = store.put_file, store.head
+    lost_ownership = False
+
+    def fail_input(path, *args, **kwargs):
+        nonlocal lost_ownership
+        if path == key:
+            lost_ownership = True
+            raise R2Error("temporarily unavailable", http_status=503)
+        return real_put(path, *args, **kwargs)
+
+    def head_after_failure(path):
+        if lost_ownership and path == "indicators.sqlite":
+            return None
+        return real_head(path)
+
+    monkeypatch.setattr(store, "put_file", fail_input)
+    monkeypatch.setattr(store, "head", head_after_failure)
+    with pytest.raises(LakeCASConflict, match="economic canonical changed"):
+        run(tmp_path, setup)
+    assert "inputs_publication_deferred" not in (tmp_path / "run" / "applied.json").read_text()
 
 
 def test_wrong_group_source_isolated_from_valid_handoff(tmp_path, setup):

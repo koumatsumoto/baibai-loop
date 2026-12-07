@@ -40,7 +40,10 @@ from baibai_engine.storage.objects.r2 import (
 from baibai_engine.storage.snapshots.sources import sha256_file
 from baibai_engine.storage.sqlite.merge import MergeError
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
-from baibai_jobs.acquisition.economic_input_retirement import EconomicRetirementDeferred
+from baibai_jobs.acquisition.economic_input_retirement import (
+    EconomicRetirementDeferred,
+    temporary_economic_input_failure,
+)
 from baibai_jobs.acquisition.market_context import validate_packet
 from baibai_jobs.acquisition.receipts import (
     ReceiptStore,
@@ -277,9 +280,9 @@ def integrate(
     updated: list[str] = []
     reused: list[str] = []
     retirement_pending: dict[str, str] = {}
-    # Complete every group even if the preceding run stopped part-way through.
-    for group in acquisition_groups():
-        name = "economic-" + group
+    # Resume all groups from the current verified readback on each run.
+    groups = ["economic-" + group for group in acquisition_groups()]
+    for index, name in enumerate(groups):
         try:
             stage = publish_input(
                 guarded,
@@ -289,7 +292,7 @@ def integrate(
                 asof=asof,
                 generations=generations,
                 group=name,
-                economic_readback=work / ("input-" + group),
+                economic_readback=work / ("input-" + name.removeprefix("economic-")),
             )
         except EconomicRetirementDeferred as error:
             accepted_stage = error.accepted_stage
@@ -297,7 +300,20 @@ def integrate(
             if accepted_stage is None:
                 continue
             stage = accepted_stage
+        except R2Error as error:
+            reason = temporary_economic_input_failure(error)
+            if reason is None:
+                raise
+            # The previous PUT may have succeeded. Do not retry, infer the pointer,
+            # or issue further acquisition inputs during a possible outage.
+            report["inputs_publication_deferred"] = {
+                "unconfirmed_group": name,
+                "reason": reason,
+                "not_attempted": groups[index + 1 :],
+            }
+            break
         (updated if stage == f"{name}-{identity}" else reused).append(name)
+    # Even a deferred input requires the lease and economic canonical to remain current.
     before_put()
     report.update(inputs_updated=updated, inputs_reused=reused)
     if retirement_pending:

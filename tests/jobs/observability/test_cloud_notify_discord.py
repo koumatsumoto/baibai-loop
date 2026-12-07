@@ -454,6 +454,34 @@ def test_malformed_url_is_a_sanitized_delivery_failure(url):
     assert transport.calls == []
 
 
+def test_next_economic_acquisition_input_defer_preserves_current_publication():
+    report = discord.combined_integration_report(
+        {},
+        {
+            "l1_published": True,
+            "inputs_publication_deferred": {
+                "unconfirmed_group": "economic-fred_csv",
+                "reason": "http_503",
+                "not_attempted": ["economic-yahoo"],
+            },
+        },
+    )
+    message = render_message(
+        outcome=discord.OUTCOME_OK,
+        asof="2026-12-07",
+        failed_steps=[],
+        notice={"models_ready": True, "company_count": 2, "model_count": 11, "candidate_count": 0},
+        url=RUN_URL,
+        integration_report=report,
+        step_outcomes={"machine-publication": "success", "portfolio-views": "success"},
+    )
+    assert "[DEGRADED]" in message
+    assert "経済L1: 公開・読戻し済み" in message
+    assert "次回の経済取得入力: 発行未確認 / economic-fred_csv / http_503" in message
+    assert "Machine・Lake公開 成功" in message
+    assert "モデル生成: 2社 / 11件 / 候補0社" in message
+
+
 def test_successful_integration_notice_keeps_deferred_input_and_real_source_day():
     message = render_message(
         outcome=discord.OUTCOME_OK,
