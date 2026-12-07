@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING, TextIO
 import yaml
 from pydantic import ValidationError
 
-from baibai_engine.investment_judgment.draft_files import parse_authored_yaml
 from baibai_engine.investment_judgment.trade_proposal.contracts import ProposalConflictError
 from baibai_engine.investment_judgment.workflow.discovery import (
     DISCOVERY_QUESTIONS,
@@ -502,9 +501,6 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     + "\n"
                 )
             case "trade-proposal-check" | "trade-proposal-publish":
-                from baibai_engine.investment_judgment.trade_proposal.contracts import (
-                    load_proposal_draft,
-                )
                 from baibai_engine.investment_judgment.trade_proposal.service import (
                     TradeProposalService,
                 )
@@ -521,8 +517,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                     published = service.publish(document)
                     _emit(published.model_dump(mode="json"), out)
                     return 0
-                proposal = load_proposal_draft(parse_authored_yaml(document, label="proposal"))
-                validation = service.check(proposal, require_review=False)
+                proposal, validation = service.precheck_authored(document)
                 expected = validation.draft_sha256
                 binding = (
                     "unreviewed"
