@@ -299,7 +299,10 @@ class BuildMarketSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             sqlite_path = Path(tmpdir) / "market.sqlite"
             _insert_bars(sqlite_path, "OLD1", [100 * 1.01**i for i in range(30)], end=_ASOF)
-            _insert_bars(sqlite_path, "LIVE", [100 * 1.01**i for i in range(30)], end=_ASOF)
+            live_day = _ASOF - timedelta(days=1)
+            _insert_bars(sqlite_path, "LIVE", [100.0] * 29 + [110.0], end=live_day)
+            for other in ("FUND", "UNCL"):
+                _insert_bars(sqlite_path, other, [90.0] * 30, end=_ASOF)
             _calendar(sqlite_path, {_ASOF: "1"})
 
             payload = build_market_snapshot(
@@ -307,12 +310,19 @@ class BuildMarketSnapshotTests(unittest.TestCase):
                 asof_date=_ASOF,
                 history_weeks=1,
                 min_breadth_sample=1,
-                read_current_master=_current_reader(_current_section({"LIVE0": "機械"})),
+                read_current_master=_current_reader(
+                    _current_section(
+                        {"LIVE0": "機械", "FUND0": "機械", "UNCL0": "その他"}, funds=("FUND0",)
+                    )
+                ),
             )
 
             sectors = payload["sectors"]
             assert isinstance(sectors, list)
             self.assertEqual([row["sector_33"] for row in sectors], ["機械"])
+            self.assertEqual(sectors[0]["observation_date"], live_day.isoformat())
+            self.assertEqual(sectors[0]["median_return_20d"], 110.0 / 100 - 1)
+            self.assertIsNone(payload["points"][-1]["observation_date"])
 
 
 class MarketSnapshotCliTests(unittest.TestCase):

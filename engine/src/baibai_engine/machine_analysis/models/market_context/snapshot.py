@@ -116,29 +116,27 @@ def _sector_table(
     asof_date: date,
     benchmark_ticker: str,
 ) -> list[dict[str, object]]:
-    if not sector_by_ticker:
-        return []
+    grouped: dict[str, list[_Series]] = {}
+    for ticker, label in sector_by_ticker.items():
+        sector = sector_33_peer_key(label)
+        series = series_by_ticker.get(ticker)
+        if ticker != benchmark_ticker and sector is not None and series is not None:
+            grouped.setdefault(sector, []).append(series)
     benchmark = series_by_ticker.get(benchmark_ticker)
     observation_date = benchmark.last_date_on(asof_date) if benchmark is not None else None
     if observation_date is None:
-        # benchmark欠測でも業種内比較は残し、古い最終価格を同じ断面へ混ぜない。
+        # 指標がなければ、業種表に含める普通株の中で最新の価格日を使う。
         observation_date = max(
             (
                 day
-                for series in series_by_ticker.values()
+                for members in grouped.values()
+                for series in members
                 if (day := series.last_date_on(asof_date)) is not None
             ),
             default=None,
         )
     if observation_date is None:
         return []
-    grouped: dict[str, list[_Series]] = {}
-    for ticker, series in series_by_ticker.items():
-        if ticker == benchmark_ticker or series.last_date_on(asof_date) != observation_date:
-            continue
-        sector = sector_33_peer_key(sector_by_ticker.get(ticker))
-        if sector is not None:
-            grouped.setdefault(sector, []).append(series)
     table: list[dict[str, object]] = []
     for sector, members in grouped.items():
         returns_20d: list[float] = []
@@ -146,6 +144,8 @@ def _sector_table(
         above = 0
         breadth_sample = 0
         for series in members:
+            if series.last_date_on(asof_date) != observation_date:
+                continue
             prices = series.prefix(asof_date)
             short = trailing_return(prices, _SECTOR_RETURN_WINDOW_BARS)
             if short is not None:
