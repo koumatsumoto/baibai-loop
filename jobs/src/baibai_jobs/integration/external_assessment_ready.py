@@ -66,14 +66,12 @@ def prepare_saved_stages(
     accounting = summarize(plan, results, require_all=not (confirmed_partial or cumulative))
     if not (confirmed_partial or cumulative) and not accounting["attempted_completeness"]:
         raise ValueError("external assessment publication requires all fixed pairs attempted")
-    staged_observations = tuple(item for result in results for item in result.observations)
-    if confirmed_partial and not staged_observations:
+    states = cast("dict[str, int]", accounting["state_counts"])
+    if confirmed_partial and not (states["success"] or states["normal_null"]):
         raise ValueError(
             "external assessment partial publication requires confirmed typed observations"
         )
-    if cumulative and not any(
-        entry.state != "unattempted" for result in results for entry in result.entries
-    ):
+    if cumulative and states["unattempted"] == accounting["expected_pairs"]:
         raise ValueError("cumulative handoff requires at least one attempted pair")
     return PreparedPlan(plan, stages, accounting, confirmed_partial, cumulative)
 
@@ -217,7 +215,9 @@ def _contains(new: PreparedPlan, old: PreparedPlan) -> bool:
         return False
     try:
         for index, (stage, _) in old.stages.items():
-            require_extension(stage, new.stages[index][0])
+            newer = new.stages[index][0]
+            if stage is not newer:
+                require_extension(stage, newer)
     except ValueError:
         return False
     return True
