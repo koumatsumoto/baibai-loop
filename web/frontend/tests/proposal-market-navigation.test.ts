@@ -8,14 +8,14 @@ import { AppLayout } from '../src/components/AppLayout'
 import { RouteErrorBoundary } from '../src/components/RouteErrorBoundary'
 import { currentProposalHref } from '../src/lib/current-proposal'
 import { CurrentJPProposal, ProposalPage } from '../src/pages/LatestJPProposalPage'
-import { USProposal, USProposalPage } from '../src/pages/USProposalPage'
+import { CurrentUSProposal, USProposalPage } from '../src/pages/USProposalPage'
 import { newProposalFixture } from './fixtures/proposals'
 
 const generatedAt = '2026-11-20T00:00:00Z'
 const jpEmpty: LatestProposalView = {
   generated_at: generatedAt, status: 'empty', error: null, proposal: null,
 }
-const usPending = createElement(USProposal, { state: { kind: 'pending' } })
+const usPending = createElement(CurrentUSProposal, { search: new URLSearchParams(), state: { kind: 'pending' } })
 
 function marketNavigation(html: string) {
   return html.match(/<nav\b[^>]*aria-label="売買提案の市場"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? ''
@@ -54,7 +54,7 @@ it.each<[string, ReactNode, string]>([
   ['/proposal', createElement(CurrentJPProposal, { data: { ...jpEmpty, status: 'unavailable', error: '合成の読取失敗' } }), '合成の読取失敗'],
   ['/us-proposal', createElement(USProposalPage), '米国株の判断を読み込んでいます'],
   ['/us-proposal', usPending, '米国株の判断は配信準備中です'],
-  ['/us-proposal', createElement(USProposal, { state: { kind: 'unavailable' } }), '米国株の判断を読み取れません'],
+  ['/us-proposal', createElement(CurrentUSProposal, { search: new URLSearchParams(), state: { kind: 'unavailable' } }), '米国株の判断を読み取れません'],
 ])('keeps market navigation on %s through %s', (path, content, label) => {
   const html = renderMarket(path, content, `${path}/`)
   expectMarket(html, path)
