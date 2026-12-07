@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 
 from pydantic import TypeAdapter
@@ -30,6 +31,11 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.write import connect_existing, initialize_database
+
+
+@cache
+def _assessment_id_adapter() -> TypeAdapter[AssessmentId]:
+    return TypeAdapter(AssessmentId)
 
 
 class ResearchConflictError(ValueError):
@@ -77,7 +83,7 @@ def _read_fixed_pair(connection: sqlite3.Connection, assessment_id: str) -> Revi
     row = rows[0]
     if len(rows) != 1 or row[6] is None:
         raise ResearchValidationError("Reviewed Assessment requires exactly one Review")
-    TypeAdapter(AssessmentId).validate_python(assessment_id)
+    _assessment_id_adapter().validate_python(assessment_id)
     document = StockAssessmentDocument.model_validate_json(str(row[4]))
     identity = require_recorded_identity(row[5], assessment_id)
     review = AssessmentReview.model_validate_json(str(row[7]))
@@ -188,7 +194,7 @@ def publish_reviewed_assessment(
         raise ResearchValidationError("publication requires an existing transaction")
     if not assessment_id.strip() or published_at.tzinfo is None or published_at.utcoffset() is None:
         raise ResearchValidationError("publication requires an ID and timezone-aware time")
-    TypeAdapter(AssessmentId).validate_python(assessment_id)
+    _assessment_id_adapter().validate_python(assessment_id)
     assessment = StockAssessmentDocument.model_validate(assessment_payload)
     review = AssessmentReview.model_validate(review_payload)
     assessment_json = encode_json(assessment.model_dump(mode="json"))

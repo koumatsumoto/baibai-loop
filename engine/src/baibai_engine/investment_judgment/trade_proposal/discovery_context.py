@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import cache
 from typing import cast
 
 from pydantic import JsonValue, TypeAdapter
@@ -15,6 +16,11 @@ from baibai_engine.machine_analysis.screening.policies.technical_financial impor
     TechnicalFinancialRow,
     TechnicalFinancialSelection,
 )
+
+
+@cache
+def _technical_financial_row_adapter() -> TypeAdapter[TechnicalFinancialRow]:
+    return TypeAdapter(TechnicalFinancialRow)
 
 
 def saved_discovery_context(
@@ -33,7 +39,7 @@ def saved_discovery_context(
             r["ticker"]: cast(JsonValue, deepcopy(r)) for r in result.rows if r["ticker"] in used
         }
     else:
-        codec = TypeAdapter(TechnicalFinancialRow)
+        codec = _technical_financial_row_adapter()
         rows = {
             r.ticker: codec.dump_python(r, mode="json") for r in result.rows if r.ticker in used
         }
