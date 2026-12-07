@@ -25,9 +25,8 @@ from baibai_engine.investment_judgment.workflow.selection import (
 from baibai_engine.investment_judgment.workflow.workspace.files import (
     ResearchWorkspaceConflictError,
     ResearchWorkspaceDataError,
-    _load_mapping,
+    _matches_domain_inputs,
 )
-from baibai_engine.primitives.json import canonical_json
 
 
 def _validate_editable_drafts(
@@ -39,13 +38,9 @@ def _validate_editable_drafts(
         ref != "../../domain-inputs.yaml" or manifest.get("holding_ticker") is None
     ):
         raise ResearchWorkspaceConflictError("invalid parent domain input reference")
-    actual = _load_mapping(path, label="domain inputs")
     periods = cast("int | None", manifest.get("company_growth_periods", 12))
-    if canonical_json(actual) != canonical_json(
-        project_research_inputs(
-            gate,
-            company_growth_periods=periods,
-        )
+    if not _matches_domain_inputs(
+        path, project_research_inputs(gate, company_growth_periods=periods)
     ):
         raise ResearchWorkspaceConflictError(
             "domain inputs differ from the Operation's fixed snapshot"

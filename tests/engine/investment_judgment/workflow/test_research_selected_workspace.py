@@ -651,17 +651,29 @@ def test_tampered_projection_and_manifest_are_rejected_and_force_keeps_authored_
     prepared = prepare(tmp_path)
     file = prepared.workspace / "domain-inputs.yaml"
     original = file.read_bytes()
-    file.write_text("modified: true\n")
+    inputs = yaml.safe_load(original)
+    assert inputs["analysis_source"]["schema_version"] == 1
+    inputs["analysis_source"]["schema_version"] = True
+    file.write_text(yaml.safe_dump(inputs))
     with pytest.raises(ResearchWorkspaceConflictError, match="fixed snapshot"):
         compute_status(prepared.workspace, db_path=tmp_path / "app", now=NOW)
-    resume_selected_workspace(
+    with pytest.raises(ResearchWorkspaceConflictError, match="generated input drift"):
+        resume_selected_workspace(
+            operation_id=prepared.operation_id,
+            db_path=tmp_path / "app",
+            workspace=prepared.workspace,
+            now=NOW,
+        )
+    repaired = resume_selected_workspace(
         operation_id=prepared.operation_id,
         db_path=tmp_path / "app",
         workspace=prepared.workspace,
         now=NOW,
         force=True,
     )
+    assert repaired.selection_sha256 == prepared.selection_sha256
     assert file.read_bytes() == original
+    assert compute_status(prepared.workspace, db_path=tmp_path / "app", now=NOW)["cases"]
     manifest = prepared.workspace / "manifest.yaml"
     raw = yaml.safe_load(manifest.read_text())
     raw["purpose"] = "position_review"
