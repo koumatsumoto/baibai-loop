@@ -1,4 +1,4 @@
-"""Financing cash details are observations, never a common-equity FCF rewrite."""
+"""Reported cash details are observations, never a common-equity FCF rewrite."""
 
 import zipfile
 from dataclasses import asdict
@@ -255,6 +255,46 @@ def test_ifrs_interim_financing_flows_preserve_units_sign_and_unchanged_core(kin
     assert {k: v for k, v in asdict(actual).items() if k not in FIELDS} == {
         k: v for k, v in asdict(before).items() if k not in FIELDS
     }
+
+
+@pytest.mark.parametrize(
+    ("ticker", "doc", "basis", "contribution", "ocf", "fcf"),
+    [
+        ("3773", "S100ZEXP", "consolidated", 642_263_000, 2_146_754_000, 1_702_143_000),
+        ("436A", "S100ZLS0", "non_consolidated", 13_526_000, 476_937_000, 345_288_000),
+    ],
+)
+def test_interim_contract_liability_contribution_is_inside_ocf(
+    ticker, doc, basis, contribution, ocf, fcf
+):
+    fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / f"{doc}.tsv"
+    record = parse_csv_zip_metric_record(
+        ticker=ticker, doc_id=doc, doc_type_code="160", content=zipped(fixture.read_text())
+    )
+    assert record.consolidation_basis == basis
+    flows = _reported_flows(record)
+    assert flows["period_kind"] == "interim"
+    assert flows["amounts"]["ocf_contract_liabilities_cash_effect"] == contribution
+    assert (flows["amounts"]["operating_cash_flow"], flows["amounts"]["free_cash_flow"]) == (
+        ocf,
+        fcf,
+    )
+    assert flows["amounts"]["ocf_receivables_cash_effect"] is None
+
+
+def test_interim_contract_liability_requires_its_own_period_operating_cash_flow():
+    tag = "jpigp_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS"
+    # A valid BS can anchor a financing detail, not the breakdown of a missing OCF.
+    rows = [
+        (IFRS_ASSETS, "InterimInstant", "JPY", "1000"),
+        (IFRS_OCF, "Prior1InterimDuration", "JPY", "100"),
+        (tag, "InterimDuration", "JPY", "-22"),
+        IFRS_AMOUNT,
+    ]
+    record = parse_ifrs(rows)
+    assert record.ocf_contract_liabilities_cash_effect is None
+    assert record.financing_lease_repayments_cash_effect == -61
+    assert parse_ifrs([*rows, IFRS_CORE]).ocf_contract_liabilities_cash_effect == -22
 
 
 def test_native_ifrs_standalone_interim_lease_preserves_reported_fcf():

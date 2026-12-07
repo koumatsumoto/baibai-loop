@@ -18,7 +18,8 @@ concept、context、連単、単位、値を変えずに抜粋した。表の「
 | S100YV6Y | 1605 | 2026-10-18保存、INPEX半期 | `5ee8099cf5109a7ca9972fe97956c4c4182943a2c8fc7c312a5805179576b6f0` |
 | S100YTCC | 2914 | 2026-10-18保存、JT半期 | `35e43cfbdf31e855d6f7ecdf4435e9745540acbe42bbd3518bdd190029d7ea43` |
 | S100XU9L | 1605 | 2026-10-20 23:33 UTC取得、INPEX年次 | `886881db589ca476a39bdbe300b00c7e38ff4e9c2e934562a0d94bd2f632eac0` |
-| [S100ZLS0](S100ZLS0.tsv) | 436A | 2026-12-04提出の[半期報告書](https://disclosure2.edinet-fsa.go.jp/WZEK0040.aspx?S100ZLS0)、公開ミラーのtype=5から8行。IFRS単体の当期・前年リース、基準別営業CFを[会社短信p.8](https://fs2.magicalir.net/tdnet/2026/436A/20261204591905.pdf#page=10)とも照合。本番受領の証拠ではない | `c1609240644380eb2afbbe4af5bdacb2188134fbdc9d76a3330b53ef0e15d5bc` |
+| [S100ZEXP](S100ZEXP.tsv) | 3773 | 2026-11-13提出の[半期報告書](https://disclosure2.edinet-fsa.go.jp/WZEK0040.aspx?S100ZEXP)、公開ミラーのtype=5から8行。IFRS連結の当期営業CF・契約負債増減・取得支出を[会社短信](https://www2.jpx.co.jp/disc/37730/140120261111573007.pdf)とも照合。本番受領の証拠ではない | `8ed3cd7de97d662dc3efbc18d65ea03b2656b795883ebac2146515eba3ab264c` |
+| [S100ZLS0](S100ZLS0.tsv) | 436A | 2026-12-04提出の[半期報告書](https://disclosure2.edinet-fsa.go.jp/WZEK0040.aspx?S100ZLS0)、公開ミラーのtype=5から10行。IFRS単体の当期・前年のリースと契約負債増減、基準別営業CFを[会社短信p.8](https://fs2.magicalir.net/tdnet/2026/436A/20261204591905.pdf#page=10)とも照合。本番受領の証拠ではない | `c1609240644380eb2afbbe4af5bdacb2188134fbdc9d76a3330b53ef0e15d5bc` |
 | S100YRSR | 436A | 固定L1、IFRS・日本基準併記 | `8236f27fc5a7d178598f00ffda09fecb0b207f5ff90d94bb757dd7f281888cc0` |
 | S100Y6VZ | 4494 | 固定L1、同上 | `ed8351c1dbbdb15c3498614b328563d09a53e8d28ac1aa93349f2133f5ebbd47` |
 | S100YG7Z | 6803 | 2026-10-29保存、合算取得支出・IFRS債務 | `a53ce3f3f8c357b27325782c3ad7748fa4e97858363b5ccaba656973bee2ed4f` |
