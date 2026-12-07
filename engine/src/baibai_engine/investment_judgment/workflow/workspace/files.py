@@ -8,6 +8,7 @@ from pathlib import Path
 
 import yaml
 
+from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.yaml import strict_safe_load
 from baibai_engine.storage.filesystem import write_text_atomic
 
@@ -50,6 +51,15 @@ def _load_mapping(path: Path, *, label: str) -> dict[str, object]:
     if not isinstance(raw, Mapping):
         raise ResearchWorkspaceDataError(f"{label} root must be a mapping: {path}")
     return dict(raw)
+
+
+def _matches_domain_inputs(path: Path, expected: object) -> bool:
+    actual = _load_mapping(path, label="domain inputs")
+    try:
+        content = canonical_json(actual)
+    except (TypeError, ValueError):
+        return False  # A YAML-only value cannot be the JSON projection.
+    return content == canonical_json(expected)
 
 
 def _nonempty_string(value: object, *, label: str) -> str:

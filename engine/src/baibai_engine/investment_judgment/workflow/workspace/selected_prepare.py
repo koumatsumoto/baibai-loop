@@ -45,6 +45,7 @@ from baibai_engine.investment_judgment.workflow.workspace.files import (
     ResearchWorkspaceConflictError,
     ResearchWorkspaceError,
     _load_mapping,
+    _matches_domain_inputs,
     _write_workspace_file,
 )
 from baibai_engine.machine_analysis.generation.query import (
@@ -330,11 +331,12 @@ def _materialize(
     try:
         workspace.mkdir(parents=True, exist_ok=True)
         inputs_path = workspace / "domain-inputs.yaml"
-        if force or not inputs_path.exists():
+        regenerate = force or not inputs_path.exists()
+        if regenerate:
             _write_workspace_file(inputs_path, projection)
-            if _load_mapping(inputs_path, label="domain inputs") != projection:
+        if not _matches_domain_inputs(inputs_path, projection):
+            if regenerate:
                 raise OSError("workspace projection readback failed")
-        elif _load_mapping(inputs_path, label="domain inputs") != projection:
             raise ResearchWorkspaceConflictError(
                 "generated input drift; use --force to repair the projection"
             )
