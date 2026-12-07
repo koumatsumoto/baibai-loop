@@ -191,12 +191,15 @@ def _relative_block(
 ) -> dict[str, object] | None:
     if not bars:
         return None
-    prices = [bar.price for bar in bars]
     versus_benchmark = {}
     comparison_windows = {}
     for window in _RETURN_WINDOWS_BARS:
         endpoints = _window_endpoints(bars, window)
-        own = trailing_return(prices, window)
+        own = (
+            price_return(bars[-(window + 1)].price, bars[-1].price)
+            if endpoints is not None
+            else None
+        )
         bench = _endpoint_return(benchmark_prices, endpoints)
         name = f"relative_{window}d"
         versus_benchmark[name] = own - bench if own is not None and bench is not None else None
@@ -230,7 +233,9 @@ def _sector_block(
     if endpoints is None or not peer_returns:
         return None
     peer_median = statistics.median(peer_returns)
-    own_return = _endpoint_return({bar.traded_at: bar.price for bar in bars}, endpoints)
+    # The start is within the final 21 bars. Keep the last price for that date.
+    start_price = next(bar.price for bar in reversed(bars) if bar.traded_at == endpoints[0])
+    own_return = price_return(start_price, bars[-1].price)
     return {
         "sector_33": sector,
         "peer_count": len(peer_returns),
