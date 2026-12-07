@@ -168,12 +168,12 @@ def build_financial_snapshot(
     if pdf_selection is not None and (
         pdf_selection.current is not None or pdf_selection.blocks_summary_ttm_fallback
     ):
-        profit_ttm = pdf_selection.amounts_yen.get("parent_profit")
+        profit_ttm: float | None = pdf_selection.amounts_yen.get("parent_profit")
         profit_quality = (
             TTMQuality.APPROXIMATED if profit_ttm is not None else TTMQuality.UNAVAILABLE
         )
-        operating_profit_ttm = pdf_selection.amounts_yen.get("operating_profit")
-        sales_ttm = pdf_selection.amounts_yen.get("sales")
+        operating_profit_ttm: float | None = pdf_selection.amounts_yen.get("operating_profit")
+        sales_ttm: float | None = pdf_selection.amounts_yen.get("sales")
         sales_quality = TTMQuality.APPROXIMATED if sales_ttm is not None else TTMQuality.UNAVAILABLE
     else:
         profit_ttm, profit_quality = _ttm_value(summaries, "profit", ttm_rules)
