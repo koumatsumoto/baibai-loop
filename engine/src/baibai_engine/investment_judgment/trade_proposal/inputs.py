@@ -38,7 +38,7 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
 from baibai_engine.investment_judgment.trade_proposal.discovery_context import (
     saved_discovery_context,
 )
-from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
+from baibai_engine.investment_judgment.trade_proposal.query import load_proposal_with_assessments
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.operation.progress import (
     fixed_proposal_scope,
@@ -136,7 +136,7 @@ def _original_assessment(
             raise ProposalError("recorded initial buy binding ticker differs from holding")
         if row is not None and row[1] == "proposal" and row[2] is not None:
             try:
-                proposal = load_investment_proposal(connection, str(row[2]))
+                proposal, pairs = load_proposal_with_assessments(connection, str(row[2]))
             except (
                 FileNotFoundError,
                 ProposalConflictError,
@@ -156,11 +156,7 @@ def _original_assessment(
             )
             if item is None:
                 raise ProposalError("initial buy reference has no matching saved buy item")
-            published = connection.execute(
-                "SELECT published_at FROM stock_assessment WHERE assessment_id=?",
-                (item.assessment_ref.assessment_id,),
-            ).fetchone()
-            if follows_reported_buy(datetime.fromisoformat(str(published[0]))):
+            if follows_reported_buy(pairs[item.assessment_ref.assessment_id].published_at):
                 return (
                     None,
                     (
