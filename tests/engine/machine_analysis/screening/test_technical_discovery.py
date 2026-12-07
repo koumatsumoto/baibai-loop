@@ -2,7 +2,9 @@
 
 import pytest
 from tests.engine.machine_analysis.screening.test_technical_strategy import _evaluate, _example
-from tests.helpers.technical_discovery import _DAY, _models
+from tests.helpers.technical_discovery import _DAY, _metadata, _models
+
+from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
 
 
 @pytest.mark.parametrize(
@@ -42,21 +44,23 @@ def test_future_price_is_rejected_even_when_observed_and_expected_agree():
 
 
 def test_absent_models_do_not_supply_price_or_claim_a_negative_discovery():
-    result = _evaluate(())
-    assert result.expected_price_date is None
-    assert not result.price_ready
-    assert result.state == "unavailable"
+    row = project_discovery_row("1234", models=(), metadata=_metadata())
+    assert row["expected_price_date"] is None
+    assert not row["price_ready"]
+    assert row["technical_state"] == "unavailable"
 
 
 @pytest.mark.parametrize("invalid", ["foreign_subject", "duplicate_model"])
 def test_pure_api_rejects_mixed_subjects_and_duplicate_inputs(invalid):
     models = _models()
     if invalid == "foreign_subject":
-        models = (models[0].model_copy(update={"subject": "5678"}), models[1])
+        extra = models[0].model_copy(update={"model_id": "external_assessment", "subject": "5678"})
+        models = (*models, extra)
     else:
-        models = (*models, models[0])
-    with pytest.raises(ValueError, match="technical discovery requires"):
-        _evaluate(models)
+        extra = models[0].model_copy(update={"model_id": "external_assessment"})
+        models = (*models, extra, extra)
+    with pytest.raises(ValueError, match="discovery requires"):
+        project_discovery_row("1234", models=models, metadata=_metadata())
 
 
 @pytest.mark.parametrize(

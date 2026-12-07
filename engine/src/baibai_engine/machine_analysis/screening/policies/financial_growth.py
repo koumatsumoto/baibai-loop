@@ -9,7 +9,6 @@ from typing import Literal
 
 from pydantic import JsonValue
 
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
 from baibai_engine.machine_analysis.models.company_growth.models import (
     FINANCIAL_SECTOR_INAPPLICABLE,
     Metric,
@@ -60,16 +59,8 @@ _ROUTES = {
 
 
 def read_growth_discovery(
-    ticker: str, *, models: tuple[GeneratedModel, ...], metadata: GenerationMetadata
+    ticker: str, growth: dict[str, JsonValue] | None, *, as_of: date
 ) -> tuple[GrowthDiscovery, CompanyGrowthReader]:
-    if any(model.subject != ticker for model in models):
-        raise ValueError("growth discovery requires one matching subject")
-    relevant = [
-        model for model in models if model.model_id in {"company_financials", "company_growth"}
-    ]
-    if len({model.model_id for model in relevant}) != len(relevant):
-        raise ValueError("growth discovery requires unique saved models")
-    growth = next((model for model in relevant if model.model_id == "company_growth"), None)
     # F/G share the source's exact saved keys. An unrelated old operand is not a
     # normal discovery input; explicit full-company reads retain their own contract.
     reader = read_policy_growth(growth)
@@ -90,12 +81,12 @@ def read_growth_discovery(
         value is not None and value <= 0
         for observation in (quarter, reported)
         for metric in _INCOME_METRICS
-        for value in (metric_value(observation, metric, disclosed_by=metadata.as_of),)
+        for value in (metric_value(observation, metric, disclosed_by=as_of),)
     )
     checks: dict[str, GrowthCheck] = {
         "positive_net_assets": _metric_check(balance, "net_assets"),
         "positive_annual_operating_profit": _metric_check(
-            annual, "operating_profit", disclosed_by=metadata.as_of if uses_fy else None
+            annual, "operating_profit", disclosed_by=as_of if uses_fy else None
         ),
         "positive_quarter_operating_profit": _metric_check(quarter, "operating_profit"),
         "quarter_sales_increase": _change_check(sales),

@@ -278,12 +278,11 @@ def test_exact_benchmark_ties_do_not_create_a_technical_match(tmp_path, close, e
             as_of=ASOF, companies=[(ticker, "Test", "プライム", "食料品", "011")]
         ),
     )
-    models = tuple(model for model in result.models if model.subject == ticker)
     market = result.result("market_context", ticker).payload
     comparison = market["price_path_relative"]["comparisons"]["R20"]
     assert comparison["status"] == "available"
-    metadata = GenerationMetadata.model_validate(result.model_dump(exclude={"models"}))
-    decision = evaluate_technical_strategy(ticker, models=models, metadata=metadata)
+    technical = result.result("technical_analysis", ticker).payload
+    decision = evaluate_technical_strategy(technical, market, as_of=ASOF)
     assert decision.price_ready
     assert (decision.state == "matched") is match
     assert comparison["relative_return"] == pytest.approx(excess, abs=0 if excess == 0 else 1e-14)

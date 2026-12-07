@@ -108,7 +108,8 @@ def _example(route=None):
 
 
 def _evaluate(models):
-    return evaluate_technical_strategy("1234", models=models, metadata=_metadata())
+    ta, market = (model.payload for model in models)
+    return evaluate_technical_strategy(ta, market, as_of=_metadata().as_of)
 
 
 @pytest.mark.parametrize(
@@ -128,9 +129,8 @@ def test_each_source_can_alone_change_a_known_nonmatch_to_a_match(route):
 def test_absorbed_activity_confirmation_cannot_change_any_of_162_states():
     # Turnover alone is sufficient. Vary the three former confirmation inputs independently
     # without letting R1 create a rebound or SMA200 create a momentum match.
-    metadata = _metadata()
-    models = _example()
-    ta, market = (m.payload for m in models)
+    ta, market = (m.payload for m in _example())
+    as_of = _metadata().as_of
     path, moving = ta["price_path"], ta["moving_averages"]
     path["observations"]["R20"]["value"] = 0
     activity = market["price"]["turnover_activity_20d"]
@@ -142,7 +142,7 @@ def test_absorbed_activity_confirmation_cannot_change_any_of_162_states():
         path["observations"]["R1"]["value"] = r1
         moving["sma_75bar"]["gap_ratio"] = sma75
         moving["sma_200bar"]["gap_ratio"] = sma200
-        result = evaluate_technical_strategy("1234", models=models, metadata=metadata)
+        result = evaluate_technical_strategy(ta, market, as_of=as_of)
         assert result.state == (
             {None: "unavailable", 0: "not_matched", 2: "matched"}[ratio]
             if priced

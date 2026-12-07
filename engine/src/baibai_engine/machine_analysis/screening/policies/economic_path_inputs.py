@@ -8,7 +8,6 @@ from typing import cast
 
 from pydantic import JsonValue
 
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.models.company_financials.earnings import read_earnings_price
 from baibai_engine.machine_analysis.models.company_growth.models import (
     Change,
@@ -44,8 +43,8 @@ _UNRESOLVED_REVISIONS = (
 )
 
 
-def read_policy_growth(model: GeneratedModel | None) -> CompanyGrowthReader:
-    return CompanyGrowthReader(_growth_policy_inputs(model.payload if model is not None else None))
+def read_policy_growth(payload: dict[str, JsonValue] | None) -> CompanyGrowthReader:
+    return CompanyGrowthReader(_growth_policy_inputs(payload))
 
 
 def project_economic_coordinates(
