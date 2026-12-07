@@ -8,20 +8,15 @@ from datetime import UTC, date, datetime
 import pytest
 from tests.helpers.lake_release import market_store
 from tests.helpers.r2_store import MemoryR2Store
-from tests.helpers.screening_sqlite import make_master_records
 
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
     CalendarAttempt,
     CalendarL1,
 )
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
-from baibai_engine.data_collection.providers.jquants.master_native import MasterAttempt, MasterL1
 from baibai_engine.data_collection.providers.jquants.price_native import PriceAttempt, PriceL1
-from baibai_engine.machine_analysis.observations.stocks.storage_contracts import (
-    JQUANTS_MASTER_SNAPSHOTS_DDL,
-)
 from baibai_engine.storage.objects.r2 import LakePublishError
-from baibai_jobs.integration import calendar_native, master_native, price_native
+from baibai_jobs.integration import calendar_native, price_native
 
 DAY = date(2026, 11, 5)
 AT = datetime(2026, 11, 5, 7, tzinfo=UTC)  # 16:00 JST, after the close for price fixtures.
@@ -46,16 +41,6 @@ def _prepare(tmp_path, source):
         )
         attempt = CalendarAttempt("calendar", DAY, DAY, None, (page,))
         table, count = "jquants_market_calendar", 1
-    elif source == "master":
-        # Explicit historical projection tests own their private old table.
-        with closing(sqlite3.connect(market)) as connection:
-            connection.executescript(JQUANTS_MASTER_SNAPSHOTS_DDL)
-        module, owner = master_native, MasterL1(store, tmp_path / "native")
-        page = JQuantsPage(
-            "master", query, AT, json.dumps({"data": make_master_records(DAY)}).encode()
-        )
-        attempt = MasterAttempt("master", DAY, AT, (page,))
-        table, count = "jquants_master_snapshots", 2500
     else:
         module, owner = price_native, PriceL1(store, tmp_path / "native")
         page = JQuantsPage(
@@ -76,7 +61,7 @@ def _prepare(tmp_path, source):
     return store, market, project, table, count
 
 
-@pytest.mark.parametrize("source", ["calendar", "master", "price"])
+@pytest.mark.parametrize("source", ["calendar", "price"])
 @pytest.mark.parametrize("failure", [None, sqlite3.OperationalError, KeyboardInterrupt])
 def test_projection_closes_after_commit_or_rollback(tmp_path, monkeypatch, source, failure):
     store, market, project, table, count = _prepare(tmp_path, source)
@@ -130,7 +115,7 @@ def test_projection_closes_after_commit_or_rollback(tmp_path, monkeypatch, sourc
             sqlite3.Connection.close(connection)
 
 
-@pytest.mark.parametrize("source", ["calendar", "master", "price"])
+@pytest.mark.parametrize("source", ["calendar", "price"])
 @pytest.mark.parametrize("failure", ["missing-pack", "connect"])
 def test_projection_rejection_does_not_change_execution_store(
     tmp_path, monkeypatch, source, failure
@@ -153,7 +138,6 @@ def test_projection_rejection_does_not_change_execution_store(
     error = LakePublishError if failure == "missing-pack" else sqlite3.OperationalError
     with pytest.raises(error):
         project()
-    # Market master and price use the disposable working store as their transaction,
-    # even if a later pack is missing. Raw rejection must leave its bytes untouched.
-    assert opened == ([market] if failure == "connect" or source in {"master", "price"} else [])
+    # Price uses the disposable working store as its transaction, even if a pack is missing.
+    assert opened == ([market] if failure == "connect" or source == "price" else [])
     assert market.read_bytes() == before

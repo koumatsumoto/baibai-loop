@@ -24,7 +24,7 @@ from baibai_engine.machine_analysis.generation.calendar_inputs import (
     read_calendar_input,
 )
 from baibai_engine.machine_analysis.observations.prices.calendar_context import (
-    observation_calendar_context,
+    read_price_calendar,
 )
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.sqlite.source_cache.coverage import covered_intervals
@@ -135,8 +135,7 @@ def test_new_bad_day_removes_stale_holiday_without_touching_other_sources(tmp_pa
             == other_coverage
         )
         assert covered_intervals(connection, "jquants_market_calendar") == ()
-        with pytest.raises(ValueError, match="unavailable"):
-            observation_calendar_context(connection, DAY)
+        assert read_price_calendar(connection, as_of=DAY) == {}
     assert saved.descriptor["summary"]["coverage_status"] == "partial"
     if problem == "unknown":
         assert saved.descriptor["summary"]["raw_coverage_status"] == "complete"

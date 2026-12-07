@@ -17,8 +17,6 @@ from tests.helpers.edinet_native import empty_edinet_input
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing
-from tests.jobs.integration.test_master_native_models import attempt as master_attempt
-from tests.jobs.integration.test_master_native_models import records
 
 from baibai_engine.data_collection.providers.jquants.calendar_native import HEAD_KEY
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
@@ -26,7 +24,6 @@ from baibai_engine.data_collection.providers.jquants.financial_native import (
     FinancialAttempt,
     FinancialL1,
 )
-from baibai_engine.data_collection.providers.jquants.master_native import MasterL1
 from baibai_engine.data_collection.providers.jquants.price_native import PriceAttempt, PriceL1
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
@@ -39,14 +36,6 @@ from baibai_jobs.publication.policy import release_policy_for_profile
 
 
 def native_dependencies(store, tmp_path, *, day=DAY, holiday=None, request_closed=True):
-    master = MasterL1(store, tmp_path / "master")
-    master.initialize()
-    master.commit([master_attempt("master", day=day, at=AT)])
-    if holiday is not None:
-        holiday_rows = records(holiday)
-        for row in holiday_rows:
-            row["S33Nm"] = "銀行業"
-        master.commit([master_attempt("holiday", day=holiday, at=AT, rows=holiday_rows)])
     price = PriceL1(store, tmp_path / "price")
     price.initialize()
     body = json.dumps({"data": [{"Code": "13010", "Date": day.isoformat(), "C": 100}]}).encode()
@@ -153,7 +142,7 @@ def test_month_objects_reuse_equal_and_correct_only_changed_month_from_same_seal
     assert sum(len(pq.read_table(path)) for path in paths) == 4
 
 
-def test_generation_uses_pinned_master_basis_and_preserves_native_calendar_identity(
+def test_generation_uses_current_listing_and_preserves_native_calendar_identity(
     tmp_path, monkeypatch
 ):
     import baibai_jobs.integration.models as job

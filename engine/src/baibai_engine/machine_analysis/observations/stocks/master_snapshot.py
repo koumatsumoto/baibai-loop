@@ -1,41 +1,19 @@
-"""Native J-Quants master snapshots and their current security projection."""
+"""J-Quantsの現行銘柄一覧を、株価モデルが使う分類に変換する。"""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Final
 
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQuantsProviderError,
     parse_jquants_code_parts,
-    provider_record_payload,
 )
 from baibai_engine.machine_analysis.observations.stocks.models import SecurityMaster
 
-MASTER_SOURCE: Final = "jquants_master_snapshots"
-MASTER_OPERATION: Final = "get_eq_master"
-MASTER_VALIDATION_ERROR_PREFIX: Final = "invalid master snapshot: "
 MIN_COMMON_STOCK_MASTER_ROWS: Final = 2500
 _REQUIRED_FIELDS: Final = ("Date", "Code", "CoName", "MktNm", "S33Nm", "ProdCat")
-
-
-@dataclass(frozen=True, slots=True)
-class ValidatedMasterSnapshot:
-    """Native records for one requested date, including non-common issue classes."""
-
-    requested_asof: date
-    rows: tuple[tuple[str, str, str], ...]
-
-    @property
-    def persisted_count(self) -> int:
-        return len(self.rows)
-
-
-def master_coverage_key(asof: date) -> str:
-    iso = asof.isoformat()
-    return f"{MASTER_OPERATION}:{iso}..{iso}"
 
 
 def normalize_sector_name(value: Any) -> str:
@@ -61,21 +39,6 @@ def project_primary_security(
         market_segment=str(market_segment or "").strip(),
         sector_33=normalize_sector_name(sector_33).strip(),
         is_common_stock=product_category == "011",
-    )
-
-
-def validate_master_snapshot(
-    records: Sequence[Mapping[str, Any]], requested_asof: date
-) -> ValidatedMasterSnapshot:
-    """Validate native identities/date before atomically replacing the snapshot."""
-    codes = validate_master_codes(records, requested_asof)
-    day = requested_asof.isoformat()
-    return ValidatedMasterSnapshot(
-        requested_asof,
-        tuple(
-            (day, code, provider_record_payload(record))
-            for code, record in zip(codes, records, strict=True)
-        ),
     )
 
 

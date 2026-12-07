@@ -15,8 +15,6 @@ from baibai_engine.machine_analysis.generation.calendar_inputs import (
 )
 from baibai_engine.machine_analysis.observations.prices.calendar import JQuantsMarketCalendarDay
 from baibai_engine.machine_analysis.observations.prices.calendar_context import (
-    confirmed_closed_master_bases,
-    observation_calendar_context,
     read_price_calendar,
 )
 from baibai_engine.machine_analysis.observations.prices.calendar_reader import (
@@ -66,18 +64,7 @@ def test_calendar_categories_survive_sqlite_and_lake_without_becoming_booleans(t
         assert connection.execute(
             "SELECT holiday_division FROM jquants_market_calendar ORDER BY day"
         ).fetchall() == [(division,) for division in divisions]
-        half_day = days[2]
-        assert [observation_calendar_context(connection, day) for day in days] == [
-            (start, True),
-            (start, False),
-            (half_day, True),
-            (half_day, False),
-        ]
         assert read_price_calendar(connection, as_of=end) == expected_sessions
-    assert confirmed_closed_master_bases(raw_by_day, coverage=[(start, end)]) == {
-        days[1]: start,
-        end: half_day,
-    }
     report_days = read_market_calendar(database, start, end)
     assert report_days is not None
     assert [day.is_business_day for day in report_days] == [True, False, True, False]
@@ -141,10 +128,6 @@ def test_unknown_calendar_category_is_not_treated_as_a_closed_day(tmp_path):
         calendar = read_price_calendar(connection, as_of=end)
         assert unknown not in calendar
         assert price_calendar(calendar, as_of=end).expected_price_date is None
-        with pytest.raises(ValueError, match="Exact-date"):
-            observation_calendar_context(connection, unknown)
-        with pytest.raises(ValueError, match="Continuous"):
-            observation_calendar_context(connection, end)
 
 
 @pytest.mark.parametrize("missing_offset", range(4))

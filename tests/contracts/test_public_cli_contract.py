@@ -139,7 +139,7 @@ def test_calendar_context_read_does_not_load_judgment_or_screening():
             "-c",
             (
                 "import sys; import baibai_engine.machine_analysis.observations.prices.calendar_context as api; "
-                "assert callable(api.observation_calendar_context); "
+                "assert callable(api.read_price_calendar); "
                 "assert not any(name.startswith('baibai_engine.investment_judgment') "
                 "or name.startswith('baibai_engine.machine_analysis.screening') "
                 "for name in sys.modules)"

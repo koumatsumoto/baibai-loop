@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
-from collections.abc import Iterable
-
 
 def master_record(
     day: str, ticker: str, name: str | None, market: str, sector: str | None, product_category: str
@@ -18,22 +14,6 @@ def master_record(
         "S33Nm": sector,
         "ProdCat": product_category,
     }
-
-
-def insert_master_rows(
-    connection: sqlite3.Connection,
-    rows: Iterable[tuple[str, str, str | None, str, str | None, str]],
-) -> None:
-    """Seed native records from date, ticker, name, market, sector and explicit ProdCat."""
-    records = []
-    for row in rows:
-        record = master_record(*row)
-        records.append((record["Date"], record["Code"], json.dumps(record, ensure_ascii=False)))
-    connection.executemany(
-        "INSERT OR REPLACE INTO jquants_master_snapshots "
-        "(snapshot_date, security_code, record_json) VALUES (?, ?, ?)",
-        records,
-    )
 
 
 TSE_33_SECTORS = frozenset(
