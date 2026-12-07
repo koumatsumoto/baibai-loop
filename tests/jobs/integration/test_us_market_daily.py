@@ -323,8 +323,24 @@ def _raw_reply(quoted, *, without_usable_volume):
 
 @pytest.mark.parametrize("reports_zero_volume", [False, True])
 def test_monday_saves_friday_short_close_for_current_targets_without_reacquiring(
-    run, reports_zero_volume
+    run, reports_zero_volume, monkeypatch
 ):
+    from baibai_jobs.integration import us_market_daily
+
+    project = us_market_daily.prepare_alpaca_sip_day
+
+    visits = []
+
+    class Targets(tuple):
+        def __iter__(self):
+            visits.append(len(self))
+            return super().__iter__()
+
+    def check_one_roster(collection):
+        plan = replace(collection.plan, targets=Targets(collection.plan.targets))
+        return project(replace(collection, plan=plan))
+
+    monkeypatch.setattr(us_market_daily, "prepare_alpaca_sip_day", check_one_roster)
     no_volume = ("ETF",) if reports_zero_volume else ()
     result, report, calls, store = run(
         bars_reply=_raw_reply(("AAPL", *no_volume), without_usable_volume=no_volume),
@@ -332,6 +348,7 @@ def test_monday_saves_friday_short_close_for_current_targets_without_reacquiring
         outgoing_assets=[_asset(101, "AAPL", "NYSE"), _asset(102, "NEXT")],
     )
     assert result == 0
+    assert visits == [2]
     assert calls == ["/v2/calendar", "/v2/assets", "/v2/stocks/bars"]
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
