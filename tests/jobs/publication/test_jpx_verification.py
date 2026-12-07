@@ -2,8 +2,10 @@
 
 import json
 import shutil
+from collections import Counter
 from contextlib import closing
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from tests.helpers.edinet_native import empty_edinet_input
@@ -218,6 +220,37 @@ def test_applied_bundle_readback_does_not_require_unrelated_monthly_history(tmp_
     )
     assert counts["jpx.source_bundles"] == 1
     assert counts["jpx.source_responses"] == 2
+
+
+def test_jpx_reads_each_object_once_and_refuses_altered_remote_bytes(
+    tmp_path, publication, monkeypatch
+):
+    store, database, publish, bundle, _ = publication
+    expected = verification.capture_publication(database, [bundle])
+    generations = publish()
+    directory = tmp_path / "read"
+    arguments = {"expected": expected, "directory": directory, "generations": generations}
+    opened = Counter()
+    path_open = Path.open
+
+    def traced(path, mode="r", *args, **kwargs):
+        if mode == "rb" and path.suffix == ".parquet" and path.is_relative_to(directory):
+            opened[path.name] += 1
+        return path_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", traced)
+    for _ in range(2):  # First download, then same fixed objects from the local mirror.
+        opened.clear()
+        assert verification.verify_publication(store, **arguments)["jpx.earnings_calendar"] == 1
+        assert set(opened.values()) == {1}
+
+    key = next(key for key in store.get_keys if key.endswith(".parquet"))
+    (directory / key).unlink()
+    body = store.values[key].body
+    store.values[key].body = bytes([body[0] ^ 1]) + body[1:]
+    with pytest.raises(LakePublishError, match="digest mismatch"):
+        verification.verify_publication(store, **arguments)
+    assert not (directory / key).exists()
 
 
 def test_explicit_recovery_keeps_the_original_failure_marker(tmp_path, monkeypatch, publication):
