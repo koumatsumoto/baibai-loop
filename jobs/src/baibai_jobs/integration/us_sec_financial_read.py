@@ -18,6 +18,7 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarReceipt,
     read_sec_observed_annual_amendment_ends,
     read_sec_periodic_submission,
+    read_sec_periodic_submissions,
     read_sec_ticker_exchange,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
@@ -78,6 +79,7 @@ from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError, R2OperationStopped
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_source import (
+    _bootstrap_accession,
     _WindowCheckedStore,
     read_saved_sec_directory,
     read_saved_sec_json,
@@ -254,14 +256,36 @@ def _read_native_periods(
     if refs.companyfacts is None:
         return None
     cik = submissions.request.cik
+    # Submissions selects what to open. The public index still independently verifies
+    # each selected end; a failed current filing or baseline must never fall back.
+    native = {
+        accession: source
+        for accession, source in read_sec_periodic_submissions(submissions, cutoff=cutoff).items()
+        if accession in refs.filings
+        and refs.filings[accession].index is not None
+        and source.form != "10-K/A"
+    }
+    latest = _bootstrap_accession(native.values())
+    if latest is None:
+        return None
+    selected = [latest]
+    current = native[latest]
+    if current.form != "10-K":
+        prior = _bootstrap_accession(
+            row
+            for row in native.values()
+            if row.form == "10-K"
+            and row.report_end < current.report_end
+            and row.accepted_at < current.accepted_at
+        )
+        if prior is None:
+            return None
+        selected.append(prior)
     evidence: list[SecPeriodicFiling] = []
-    filenames = {}
-    for accession, original in refs.filings.items():
-        if original.index is None:
-            continue
-        source = read_sec_periodic_submission(submissions, accession, cutoff=cutoff)
-        if source is None:
-            continue
+    for accession in selected:
+        source, original = native[accession], refs.filings[accession].index
+        assert source.form != "10-K/A"
+        assert original is not None
         filing = SecFilingWitness(
             issuer_cik=cik,
             accession=accession,
@@ -272,19 +296,16 @@ def _read_native_periods(
             publication_ref=None,
             received_at=submissions.received_at,
         )
-        index = _read_public_index(body, original.index, filing, cutoff=cutoff)
+        index = _read_public_index(body, original, filing, cutoff=cutoff)
         if index is None or index.report_end != source.report_end:
             raise ValueError("SEC Submissions and public index disagree on the report period")
         evidence.append((filing, index))
-        filenames[accession] = source.primary_document
-    if not evidence:
-        return None
     facts = read_json(refs.companyfacts, SecEdgarQuery("companyfacts", cik))
     capture = SecCompanyFactsCapture(
         facts.receipt_id, facts.received_at, facts.body_sha256, facts.body
     )
     result = select_sec_fiscal_periods(capture, evidence, expected_cik=cik, cutoff=cutoff)
-    return (result, filenames[result.periodic.filing.accession]) if result is not None else None
+    return (result, current.primary_document) if result is not None else None
 
 
 def _confirm_period(
