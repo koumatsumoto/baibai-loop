@@ -277,7 +277,10 @@ def _result_jobs(
         if (
             run.in_flight
             and attempt == run.run_attempt
-            and (not jobs or any(job.get("name") != "us-market" for job in jobs))
+            and (
+                not jobs
+                or any(job.get("name") not in ("us-market", "us-market / acquire") for job in jobs)
+            )
         ):
             break
     return []

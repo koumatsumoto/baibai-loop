@@ -39,8 +39,10 @@ def test_independent_writers_keep_their_non_cancelling_fifo_queues() -> None:
     assert "concurrency" not in us  # Standalone recovery does not enter the JP integration queue.
     fifo = {"queue": "max", "cancel-in-progress": "false"}
     assert daily["concurrency"] == {"group": "common-source-integration", **fifo}
-    for job in (daily["jobs"]["us-market"], us["jobs"]["acquire"]):
-        assert job["concurrency"] == {"group": "us-market-input-writer", **fifo}
+    caller = daily["jobs"]["us-market"]
+    assert caller["uses"] == "./.github/workflows/cloud-us-market-inputs.yml"
+    assert "concurrency" not in caller  # Never acquire the same queue twice.
+    assert us["jobs"]["acquire"]["concurrency"] == {"group": "us-market-input-writer", **fifo}
     assert daily["jobs"]["daily"]["concurrency"] == {"group": "cloud-publish", **fifo}
     assert materialize["concurrency"] == daily["jobs"]["daily"]["concurrency"]
 

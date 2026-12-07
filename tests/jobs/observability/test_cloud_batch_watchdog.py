@@ -1561,6 +1561,7 @@ def test_us_still_running_does_not_mask_jp_terminal_result_at_the_check_time(
     [
         ([], STATE_IN_FLIGHT, [2]),
         (["us-market"], STATE_HEALTHY, [2, 1]),
+        (["us-market / acquire"], STATE_HEALTHY, [2, 1]),
         (["us-market", "retirement / check"], STATE_IN_FLIGHT, [2]),
     ],
 )

@@ -329,45 +329,15 @@ jobs:
   # The JP publication still runs and reports its own outcome if the US job fails.
   us-market:
     if: >-
-      ${{ github.ref == 'refs/heads/main'
+      ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main'
       && (github.event_name == 'schedule'
       || (github.event_name == 'workflow_dispatch' && inputs.scope == 'daily')) }}
-    # Share this lock with US recovery so the input writer is never duplicated.
-    concurrency:
-      group: us-market-input-writer
-      queue: max
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    uses: ./.github/workflows/cloud-us-market-inputs.yml
     permissions:
       contents: read
       actions: read
-    env:
-      UV_NO_DEV: "true"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: .python-version
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-      - run: uv sync --locked
-      - name: Pin the original US run clock
-        id: clock
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash jobs/scripts/original-run-clock.sh
-      - name: Save closed NY session SIP prices and refresh the current US listing master
-        id: us-market-inputs
-        env:
-          RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
-          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
-        run: bash jobs/scripts/acquire-us-market-inputs.sh
+    secrets:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+      APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}

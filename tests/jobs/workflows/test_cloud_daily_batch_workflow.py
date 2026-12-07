@@ -393,12 +393,19 @@ def test_economic_l1_follows_machine_admission_but_is_independent_of_hydration(s
     assert "--economic-l1-outcome" in by_id["notify"]["run"]
 
 
-def _admits(condition, *, event, ref, scope="", repository="koumatsumoto/baibai-loop"):
+def _admits(condition, *, event, ref, scope="", repository="koumatsumoto/baibai-loop", caller=""):
     # These routing guards only use string equality, AND, OR and parentheses.
     # Bind context as values; a changed or unknown expression must not silently pass.
     predicate = condition.removeprefix("${{").removesuffix("}}")
     values = {"repository": repository, "ref": ref, "event_name": event, "scope": scope}
-    for field in ("github.repository", "github.ref", "github.event_name", "inputs.scope"):
+    values["workflow_ref"] = f"{repository}/.github/workflows/{caller}@{ref}"
+    for field in (
+        "github.repository",
+        "github.ref",
+        "github.event_name",
+        "github.workflow_ref",
+        "inputs.scope",
+    ):
         name = field.split(".")[1]
         predicate = predicate.replace(field, f"(:{name} COLLATE NOCASE)")
     predicate = predicate.replace("&&", " AND ").replace("||", " OR ")
@@ -451,35 +458,45 @@ def test_economic_plan_starts_only_for_the_current_main_entry(event, ref, reposi
     assert _admits(plan["if"], event=event, ref=ref, repository=repository) is allowed
 
 
-def test_standalone_us_recovery_runs_the_ordinary_job_without_custom_inputs(us_workflow):
-    assert us_workflow["on"] == {"workflow_dispatch": ""}
-    assert set(us_workflow["jobs"]) == {"acquire"}
+def test_us_writer_only_accepts_ordinary_current_callers(us_workflow):
     guard = us_workflow["jobs"]["acquire"]["if"]
-    assert _admits(guard, event="workflow_dispatch", ref="refs/heads/main")
-    assert not _admits(guard, event="workflow_dispatch", ref="refs/heads/topic")
-    assert not _admits(
-        guard, event="workflow_dispatch", ref="refs/heads/main", repository="fork/example"
-    )
+    daily, recovery = "cloud-daily-batch-current.yml", "cloud-us-market-inputs.yml"
+
+    def allows(caller, event, *, ref="refs/heads/main", repo="koumatsumoto/baibai-loop"):
+        return _admits(guard, caller=caller, event=event, ref=ref, repository=repo)
+
+    assert allows(daily, "schedule")
+    assert allows(daily, "workflow_dispatch")
+    assert allows(recovery, "workflow_dispatch")
+    assert not allows(recovery, "schedule")
+    assert not allows("other.yml", "workflow_dispatch")
+    assert not allows(daily, "schedule", ref="refs/heads/topic")
+    assert not allows(recovery, "workflow_dispatch", repo="fork/example")
 
 
-@pytest.mark.parametrize("entry", ["daily", "standalone"])
-def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_workflow, entry):
-    containing, job = (
-        (workflow, workflow["jobs"]["us-market"])
-        if entry == "daily"
-        else (us_workflow, us_workflow["jobs"]["acquire"])
-    )
-    assert job["permissions"] == {"contents": "read", "actions": "read"}
+def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_workflow):
+    caller = workflow["jobs"]["us-market"]
+    job = us_workflow["jobs"]["acquire"]
+    assert set(us_workflow["on"]) == {"workflow_dispatch", "workflow_call"}
+    assert not us_workflow["on"]["workflow_dispatch"]
+    assert set(us_workflow["jobs"]) == {"acquire"}
+    assert "with" not in caller
+    assert job["permissions"] == caller["permissions"] == {"contents": "read", "actions": "read"}
+    assert job["timeout-minutes"] == "90"
     assert "continue-on-error" not in job
     assert all("continue-on-error" not in step for step in job["steps"])
     assert "APCA_" not in str(workflow["jobs"]["daily"])
-    assert "SEC_CONTACT_EMAIL" not in str(containing)
-    assert "secrets." not in str([containing.get("env", {}), job.get("env", {})])
+    assert "SEC_CONTACT_EMAIL" not in str([workflow, us_workflow])
+    assert "secrets." not in str([us_workflow.get("env", {}), job.get("env", {})])
     expected = {
         "APCA_API_KEY_ID",
         "APCA_API_SECRET_KEY",
         "R2_ACCESS_KEY_ID",
         "R2_SECRET_ACCESS_KEY",
+    }
+    assert caller["secrets"] == {key: "${{ secrets." + key + " }}" for key in expected}
+    assert us_workflow["on"]["workflow_call"] == {
+        "secrets": {key: {"required": "true"} for key in expected}
     }
     for step in job["steps"]:
         if step.get("id") == "us-market-inputs":
@@ -493,14 +510,11 @@ def test_only_the_us_acquisition_step_receives_provider_secrets(workflow, us_wor
 
 
 @pytest.mark.parametrize("exit_code", [0, 1])
-@pytest.mark.parametrize(
-    ("entry", "event"),
-    [("daily", "schedule"), ("daily", "workflow_dispatch"), ("standalone", "workflow_dispatch")],
-)
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
 def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
-    tmp_path, workflow, us_workflow, entry, exit_code, event
+    tmp_path, us_workflow, event, exit_code
 ):
-    job = workflow["jobs"]["us-market"] if entry == "daily" else us_workflow["jobs"]["acquire"]
+    job = us_workflow["jobs"]["acquire"]
     steps = {step["id"]: step for step in job["steps"] if "id" in step}
     assert steps["clock"]["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert steps["clock"]["run"] == "bash jobs/scripts/original-run-clock.sh"

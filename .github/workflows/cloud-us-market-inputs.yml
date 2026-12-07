@@ -3,6 +3,16 @@ name: cloud-us-market-inputs
 # Standalone recovery shares the ordinary US acquisition code and writer queue.
 on:
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      R2_ACCESS_KEY_ID:
+        required: true
+      R2_SECRET_ACCESS_KEY:
+        required: true
+      APCA_API_KEY_ID:
+        required: true
+      APCA_API_SECRET_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -10,8 +20,10 @@ permissions:
 jobs:
   acquire:
     if: >-
-      ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main'
-      && github.event_name == 'workflow_dispatch' }}
+      ${{ (github.workflow_ref == 'koumatsumoto/baibai-loop/.github/workflows/cloud-us-market-inputs.yml@refs/heads/main'
+      && github.event_name == 'workflow_dispatch')
+      || (github.workflow_ref == 'koumatsumoto/baibai-loop/.github/workflows/cloud-daily-batch-current.yml@refs/heads/main'
+      && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')) }}
     # Both the daily batch and standalone recovery use this single writer queue.
     concurrency:
       group: us-market-input-writer
