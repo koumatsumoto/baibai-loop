@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import pairwise
 from typing import Literal
@@ -140,10 +140,12 @@ def plan_us_sip_history(
         )
         if not days:
             raise ValueError("historical SIP requires regular sessions in each planned half")
-        for group in plan_alpaca_sip_daily_batches(
-            roster.listing_keys, session_dates=days, adjustment=adjustment
+        for batch in plan_alpaca_sip_daily_batches(
+            roster.listing_keys,
+            session_dates=days,
+            adjustment=adjustment,
+            page_limit=US_HISTORY_PAGE_LIMIT,
         ):
-            batch = replace(group, query=replace(group.query, page_limit=US_HISTORY_PAGE_LIMIT))
             if _dense_pages(batch) > MAX_PAGES:
                 raise ValueError("historical SIP query cannot fit its fixed page budget")
             batch_list.append(batch)

@@ -169,6 +169,7 @@ def test_historical_scope_matches_daily_eligibility_but_does_not_backdate_roster
         adjustment=adjustment,
     )
     assert daily is not None
+    assert {batch.query.page_limit for batch in daily.batches} == {10_000}
     assert roster.listing_keys == tuple(target.listing_key for target in daily.targets)
     assert year.roster.received_at > last.close_at
     assert year.roster.received_count == 6
