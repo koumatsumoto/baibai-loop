@@ -251,8 +251,15 @@ def test_unverified_balance_is_missing_not_zero(bad_equity):
     assert not result.admits_research
 
 
-def test_known_decline_is_not_a_missing_value():
-    values = _inputs(_issuer(sales=(100, 95), income=(10, 7)))
+@pytest.mark.parametrize(
+    ("sales", "income"),
+    [
+        ((100, 95), (10, 7)),
+        ((21_415, 22_853), (1_804, 1_744)),  # UPS Q3 2026 vs Q3 2025 (USD millions).
+    ],
+)
+def test_known_decline_is_not_a_missing_value(sales, income):
+    values = _inputs(_issuer(sales=sales, income=income))
     result = evaluate_us_financial_discovery("GOOGL", **values)
     assert result.growth.state == "not_selected"
     assert result.growth.missing == ()
