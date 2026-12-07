@@ -17,7 +17,7 @@ from baibai_engine.investment_judgment.workflow.operation.progress import (
     selection_binding,
 )
 from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelectionRecord as ResearchSelection,
+    GeneratedResearchSelectionV5,
 )
 
 
@@ -36,7 +36,7 @@ def require_proposal_research_scope(
     scope: ProposalResearchScope,
     request_scope: RequestScope,
     published_at: datetime,
-) -> ResearchSelection:
+) -> GeneratedResearchSelectionV5:
     """通常の保存read/previewはこの現在progress照合を呼ばない。"""
     operation = load_scope_operation(connection, scope.operation_id)
     if operation.status != "active":
