@@ -1081,6 +1081,10 @@ def _published_key(when: datetime) -> str:
     return when.astimezone(UTC).isoformat(timespec="microseconds")
 
 
+class USProposalIdInUse(ValueError):
+    """The App already has this ID; the existing decision may differ."""
+
+
 def save_us_proposal(
     path: Path,
     draft: USProposalDraft,
@@ -1106,10 +1110,13 @@ def save_us_proposal(
             decision=draft, analysis=analysis, review=review, published_at=published_at
         )
         payload = canonical_json(proposal.model_dump(mode="json"))
-        connection.execute(
-            "INSERT INTO us_equity_proposal(proposal_id, published_at, payload) VALUES (?, ?, ?)",
+        inserted = connection.execute(
+            "INSERT INTO us_equity_proposal(proposal_id, published_at, payload) VALUES (?, ?, ?) "
+            "ON CONFLICT(proposal_id) DO NOTHING",
             (draft.proposal_id, _published_key(proposal.published_at), payload),
         )
+        if inserted.rowcount == 0:
+            raise USProposalIdInUse("US proposal ID already exists")
     return proposal
 
 

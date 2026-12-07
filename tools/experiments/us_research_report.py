@@ -43,6 +43,7 @@ from baibai_engine.investment_judgment.us_proposal import (
     SipCloseProof,
     SIPRetainedCloseUnavailable,
     USProposalDraft,
+    USProposalIdInUse,
     USProposalPriceUnverified,
     USProposalReview,
     admit_new_us_report,
@@ -564,6 +565,13 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         return 2
     except USProposalPriceUnverified:
         print("FAIL US proposal price unverified", file=sys.stderr)
+        return 2
+    except USProposalIdInUse:
+        print(
+            "FAIL US proposal save: ID already exists; "
+            "read it with proposal-show --db <same App> --proposal-id <requested ID>",
+            file=sys.stderr,
+        )
         return 2
     except (OSError, ValueError, TypeError, ArithmeticError, RuntimeError, sqlite3.Error):
         print(f"FAIL {stage}", file=sys.stderr)

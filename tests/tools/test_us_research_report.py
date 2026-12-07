@@ -566,9 +566,23 @@ def test_isolated_us_formal_decision_save_and_exact_readback(tmp_path, capsys, c
     assert capsys.readouterr().out == "null\n"
     assert Path(db).read_bytes() == before_read
 
+    # Even a separately reviewed change using this ID is not another receipt.
+    if comparable:
+        _write(Path(decision_path), {**decision, "reason": "別の理由で現金を選ぶ。"})
+        _write(Path(review_path), _review_decision(analysis, decision_path, capsys))
     assert main(["proposal-save", analysis, decision_path, review_path, "--db", db]) == 2
-    assert capsys.readouterr().err == "FAIL US proposal save\n"
+    duplicate = capsys.readouterr()
+    assert duplicate.out == ""
+    assert duplicate.err == (
+        "FAIL US proposal save: ID already exists; "
+        "read it with proposal-show --db <same App> --proposal-id <requested ID>\n"
+    )
     assert Path(db).read_bytes() == before_read
+    # A non-proposal App cannot verify that an ID exists: keep the generic failure.
+    other = tmp_path / "empty.sqlite"
+    other.touch()
+    assert main(["proposal-save", analysis, decision_path, review_path, "--db", str(other)]) == 2
+    assert capsys.readouterr().err == "FAIL US proposal save\n"
     with closing(sqlite3.connect(db)) as connection:
         for table in ("investment_proposal", "operation_session", "ledger_event"):
             assert connection.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
