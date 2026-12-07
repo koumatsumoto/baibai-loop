@@ -70,7 +70,8 @@ def test_correction_report_serving_and_preview_preserve_originals_and_ledger(rec
     assert snapshot(case.app) == before
 
 
-def test_correction_retry_still_requires_both_bodies(records_case):
+@pytest.mark.parametrize("archived", ["withdrawn", "replacement"])
+def test_correction_retry_still_requires_both_bodies(records_case, archived):
     case, a, b, service, draft = records_case
     corrected = service.correct(draft, expected_latest_ref=ref(b))
     with closing(sqlite3.connect(case.app)) as connection, connection:
@@ -78,11 +79,15 @@ def test_correction_retry_still_requires_both_bodies(records_case):
         connection.execute(
             "UPDATE investment_proposal SET payload=json_set(payload,'$.schema_version',2) "
             "WHERE proposal_id=?",
-            (b.proposal_id,),
+            (b.proposal_id if archived == "withdrawn" else a.proposal_id,),
         )
     with pytest.raises(ValidationError, match="schema_version"):
         service.correct(draft, expected_latest_ref=ref(b))
-    assert service.read(a.proposal_id)["corrections"] == [corrected.model_dump(mode="json")]
+    if archived == "withdrawn":
+        assert service.read(a.proposal_id)["corrections"] == [corrected.model_dump(mode="json")]
+    else:
+        # A is the selected current candidate here; never skip to an older proposal.
+        assert read_latest_proposal(case.app).status == "unavailable"
 
 
 @pytest.mark.parametrize(
@@ -195,15 +200,16 @@ def test_report_retry_reads_only_its_receipt_while_full_read_checks_all_reports(
     assert service.read(b.proposal_id)["human_reports"] == []
 
 
-def test_later_unrelated_proposal_remains_latest(records_case):
-    case, _a, b, service, draft = records_case
-    # Add an otherwise exact immutable synthetic header/payload at a later instant;
+@pytest.mark.parametrize("delay", [30, 180], ids=["between", "after"])
+def test_unrelated_proposal_remains_latest_when_old_replacement_is_archived(records_case, delay):
+    case, a, b, service, draft = records_case
+    # Add an otherwise exact immutable synthetic proposal between A/B or after B;
     # normal proposal publication of the closed Operation must remain forbidden.
     from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 
     raw = b.model_dump(mode="json")
     raw["proposal_id"] = C
-    raw["published_at"] = (PUBLISHED + timedelta(minutes=3)).isoformat()
+    raw["published_at"] = (PUBLISHED + timedelta(seconds=delay)).isoformat()
     from baibai_engine.investment_judgment.trade_proposal.contracts import load_proposal_draft
 
     raw["review"]["draft_sha256"] = proposal_draft_sha256(load_proposal_draft(raw))
@@ -226,10 +232,20 @@ def test_later_unrelated_proposal_remains_latest(records_case):
                 "INSERT INTO investment_proposal_item VALUES (?,?,?,?,?)",
                 (C, index, item.ticker, item.action, item.assessment_ref.assessment_id),
             )
-    with pytest.raises(ProposalConflictError, match="latest changed"):
-        service.correct(draft, expected_latest_ref=ref(b))
-    service.correct(draft, expected_latest_ref=ref(p))
-    assert read_latest_proposal(case.app).proposal.proposal_id == C
+    if p.published_at > b.published_at:
+        with pytest.raises(ProposalConflictError, match="latest changed"):
+            service.correct(draft, expected_latest_ref=ref(b))
+    service.correct(draft, expected_latest_ref=ref(max((p, b), key=lambda item: item.published_at)))
+    with closing(sqlite3.connect(case.app)) as connection, connection:
+        connection.execute("DROP TRIGGER investment_proposal_immutable")
+        connection.execute(
+            "UPDATE investment_proposal SET payload=json_set(payload,'$.schema_version',2) "
+            "WHERE proposal_id=?",
+            (a.proposal_id,),
+        )
+    result = read_latest_proposal(case.app)
+    assert result.status == "ready"
+    assert result.proposal.proposal_id == C
 
 
 def test_exact_refs_duplicates_cycles_chains_and_immutable(records_case):
