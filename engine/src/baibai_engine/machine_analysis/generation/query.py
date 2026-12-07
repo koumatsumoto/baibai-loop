@@ -158,14 +158,15 @@ def _subject_models(
             yield subject, (model,)
         return
     # 複数種類では並べ替えるのはキーだけ。データの大きな本文を一時表に集めない。
-    model_scope = None if model_ids is None else canonical_json(tuple(model_ids))
-    keys = connection.execute(
+    sql = (
         "SELECT subject,model_id FROM generated_model WHERE generation_id=? "
-        "AND subject IN (SELECT value FROM json_each(?)) "
-        "AND (? IS NULL OR model_id IN (SELECT value FROM json_each(?))) "
-        "ORDER BY subject,model_id",
-        (generation_id, subject_scope, model_scope, model_scope),
+        "AND subject IN (SELECT value FROM json_each(?))"
     )
+    parameters = [generation_id, subject_scope]
+    if model_ids is not None:
+        sql += " AND model_id IN (SELECT value FROM json_each(?))"
+        parameters.append(canonical_json(tuple(model_ids)))
+    keys = connection.execute(sql + " ORDER BY subject,model_id", parameters)
     for subject, group in groupby(keys, key=lambda item: item[0]):
         models: list[GeneratedModel] = []
         for _, model_id in group:
