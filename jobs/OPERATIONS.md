@@ -483,7 +483,7 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 
 [数値の取得枠](../.github/workflows/cloud-external-assessment.yml)はMonexと株マップ。個社TradingViewは[必要時のL3調査](#tradingview-expectations)だけに使う。楽天・みんかぶの数値は[廃止判断](https://github.com/koumatsumoto/baibai-loop/issues/1820#issuecomment-6856119813)により新規取得・新しい評価への旧値採用をしない。旧原本や保持済みの隔離copyは読めるが、旧planから未試行pairを取得し直さない。ニュースやトウシル[記事](#article-acquisition)の扱いとは別。
 
-通常TLS/proxyで有限銘柄を直列取得し、試行別private captureをcurrent-schemaの隔離marketへimportする。`legacy_stage_unsupported` は原応答を含まない正規化済みstageの拒否で、原本captureを指定し直す。parse失敗でも原本は保ち、L2を部分追記しない。再投入0件を確認する。
+通常TLS/proxyで有限銘柄を直列取得し、試行別private captureをcurrent-schemaの隔離marketへimportする。`legacy_stage_unsupported` は原応答を含まない正規化済みstageの拒否で、原本captureを指定し直す。
 
 手元で新たに2銘柄を取得する例。`PRIVATE_CAPTURE` は未使用の保存先を指定する。
 
@@ -491,7 +491,7 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 uv run baibai-jobs external-assessment collect --source monex --tickers 7203 4436 --output "${PRIVATE_CAPTURE:?}"
 ```
 
-取得済みのcapture（直前に作ったものを含む）は、同じファイルを指定して隔離DBに取り込む。再取得は不要。
+`collect` が非0でも `status: captured` なら、全件成功ではないがcaptureは保存済みなので、再取得せず同じファイルを取り込む。`import` は受領した原本を残し、取得時に解析できた観測だけを一括で追加する（再現できなければ観測を追加せず失敗、取り込み済みなら追加0件で正常）。
 
 ```bash
 uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --db "${LOCAL_MARKET_COPY:?}"
@@ -507,7 +507,7 @@ uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --d
 
 lease外でacquire→inspect→ready --cumulative、共通統合で固定集合を公開/readbackしてackする。通常の探索は、同じplanにreadyが一つだけでその本文SHAへ正式ackがあるとき、採用済みstageを再監査しない。別のreadyがあれば固定集合の包含を確認し、後着小集合で後退させない。確定分で明示終了するときだけworkflowの-f operation=stage_confirmed_partialを使う。401/403/429/未完を自動closeしない。pointer後terminal失敗は現状態を読み、未sealならfresh hydrateから再適用する。再開は確定済みstageだけを使い、stage確定前の試行を別の監査台帳に保存しない。中断時の未確定試行・期限切れ原本の復元は保証しない。history_digestsは保存後baselineで、更新前の全履歴保全を証明しない。
 
-保存原本の再解析が必要なときは、現行の隔離copyへ対象attemptだけを `external-assessment rebuild-raw` で再解析する。元の受領日、対象L2の差分、直前/直後cutoffの値を確かめて[共通公開](#machine-publication)へ進む。HTTPを再試行せず、未公開の旧copyは本番へ戻さない。
+保存原本の再解析が必要なときは、対象の試行を `uv run baibai-engine external-assessment rebuild-raw --db "${LOCAL_MARKET_COPY:?}" --attempt-id "${ATTEMPT_ID:?}"` で再解析する。元の受領日、対象L2の差分、直前/直後cutoffの値を確かめて[共通公開](#machine-publication)へ進む。HTTPを再試行せず、未公開の旧copyは本番へ戻さない。
 
 <a id="tradingview-expectations"></a>
 ### 個社TradingView
