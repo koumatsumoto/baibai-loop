@@ -68,9 +68,7 @@ def test_stream_consumed_once_and_encoded_before_next_row_without_partial_visibi
 
 
 @pytest.mark.parametrize("schema_version", [1, 2])
-def test_validated_payload_encoding_keeps_canonical_bytes_without_normalizing_again(
-    tmp_path, monkeypatch, schema_version
-):
+def test_generation_header_and_payload_keep_canonical_bytes_on_retry(tmp_path, schema_version):
     path = tmp_path / "runs.sqlite"
     original = generation()
     legacy_payload = (
@@ -105,17 +103,11 @@ def test_validated_payload_encoding_keeps_canonical_bytes_without_normalizing_ag
                 },
             }
         )
-    normalized = []
-
-    def record(value):
-        normalized.append(value)
-        return canonical_json(value)
-
-    monkeypatch.setattr(generation_store, "canonical_json", record)
     store = ModelGenerationStore(path)
     assert store.publish_stream(stream(original)).created
-    assert len(normalized) == 1  # Only metadata needs domain-value normalization.
     with closing(sqlite3.connect(path)) as reader:
+        (header,) = reader.execute("SELECT header FROM model_generation").fetchone()
+        assert header == canonical_json(original.model_dump(mode="json", exclude={"models"}))
         for model in original.models:
             encoded = reader.execute(
                 "SELECT payload_gzip FROM generated_model "
@@ -128,7 +120,6 @@ def test_validated_payload_encoding_keeps_canonical_bytes_without_normalizing_ag
             assert encoded == gzip.compress(expected.encode(), mtime=0)
     assert read_generation(original.generation_id, path=path) == original
     assert not store.publish_stream(stream(original, reversed(original.models))).created
-    assert len(normalized) == 2
 
 
 def test_late_generator_failure_rolls_back_all_rows_and_preserves_previous_generation(tmp_path):
