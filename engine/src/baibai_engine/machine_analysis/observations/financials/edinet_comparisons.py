@@ -42,7 +42,11 @@ _ROLES = {
         # EDINET 520010 includes P/L; 522010 is the separate OCI statement.
         "rol_ConsolidatedStatementOfComprehensiveIncomeSingleStatementIFRS",
     ),
-    ("interim", True): ("rol_CondensedSemiAnnualConsolidatedStatementOfProfitOrLossIFRS",),
+    ("interim", True): (
+        "rol_CondensedSemiAnnualConsolidatedStatementOfProfitOrLossIFRS",
+        # EDINET 520020 includes P/L; 522020 is the separate OCI statement.
+        "rol_CondensedSemiAnnualConsolidatedStatementOfComprehensiveIncomeSingleStatementIFRS",
+    ),
 }
 _CONCEPTS: dict[ComparativeMetric, tuple[str, ...]] = {
     "sales": ("RevenueIFRS", "NetSalesIFRS"),
@@ -50,7 +54,7 @@ _CONCEPTS: dict[ComparativeMetric, tuple[str, ...]] = {
     "parent_profit": ("ProfitLossAttributableToOwnersOfParentIFRS",),
 }
 CONFIRMED_NON_IFRS = "comparison_accounting_standard_non_ifrs"
-_PREVIOUS_REVISION = "edinet-ifrs-statement-comparisons-v5-column-evidence"
+_PREVIOUS_REVISION = "edinet-ifrs-statement-comparisons-v6-annual-single-statement"
 
 
 def _parse_finite_amount(value: str) -> Decimal | None:
@@ -78,7 +82,7 @@ def reusable_comparison_seed(value: dict[str, JsonValue]) -> FilingComparisons |
     """成功または既知の非IFRSだけ。不完全形式や未確定の失敗を補わない。"""
     revision = value.get("extractor_revision")
     reason = value.get("reason")
-    # v5の非IFRS確定は変更した表示リンク判定より前。金額付きの旧結果は読み直す。
+    # 非IFRS確定は変更した表示リンク判定より前。金額付きの旧結果は読み直す。
     unchanged_exclusion = revision == _PREVIOUS_REVISION and reason == CONFIRMED_NON_IFRS
     if reason not in (None, CONFIRMED_NON_IFRS) or (
         revision != REVISION and not unchanged_exclusion
