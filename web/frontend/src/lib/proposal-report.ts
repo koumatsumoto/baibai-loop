@@ -8,6 +8,13 @@ export const ACTION_LABEL: Record<SavedProposalView['items'][number]['action'], 
   defer: '判断保留',
 }
 
+export function conditionalRecoveryLabel(item: SavedProposalView['items'][number]) {
+  if (item.action !== 'sell') return null
+  if (item.reason_code === 'consider_full_recovery') return '全量回収の条件案'
+  if (item.reason_code === 'consider_partial_recovery') return '一部回収の条件案'
+  return null
+}
+
 export function proposalActionLabel(item: SavedProposalView['items'][number]) {
   if (item.action === 'buy' && item.terms === null) {
     return item.economic_decision === 'price_conditional_allocation'
@@ -15,9 +22,7 @@ export function proposalActionLabel(item: SavedProposalView['items'][number]) {
       : '買付案（保存時の具体条件なし）'
   }
   if (item.action === 'buy' && item.timing === 'wait_limit') return '保存時の提案：値下がりを待つ買付（指値）'
-  if (item.action === 'sell' && item.reason_code === 'consider_full_recovery') return '全量回収の条件案'
-  if (item.action === 'sell' && item.reason_code === 'consider_partial_recovery') return '一部回収の条件案'
-  return ACTION_LABEL[item.action]
+  return conditionalRecoveryLabel(item) ?? ACTION_LABEL[item.action]
 }
 
 export interface ReportEntry {
@@ -49,11 +54,11 @@ export function reportListSummary({ proposal, item }: ReportEntry): string {
       return '保存時の判断は新規購入の見送り。理由は個別レポートで確認できます。'
     case 'hold':
       return item.holding_basis === 'investment_case_intact' ? '今回の保有仮説を点検し、保有を継続。' : '今後の見返りが十分と判断し、保有を継続。'
-    case 'sell':
-      if (item.reason_code === 'consider_partial_recovery' || item.reason_code === 'consider_full_recovery') {
-        return `${proposalActionLabel(item)}。保有継続との比較で、注文条件は提示していない。`
-      }
+    case 'sell': {
+      const recovery = conditionalRecoveryLabel(item)
+      if (recovery !== null) return `${recovery}。保有継続との比較で、注文条件は提示していない。`
       return item.reason_code === 'economic_invalidation' ? '重要な投資仮説が成立しなくなったため、全量売却を提案。' : '保有を続ける見返りが足りないため、全量売却を提案。'
+    }
   }
 }
 
