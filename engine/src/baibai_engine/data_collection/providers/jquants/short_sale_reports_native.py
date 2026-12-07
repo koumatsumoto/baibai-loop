@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -67,13 +67,6 @@ def plan_short_sale_days(
     a market calendar nor L2 row quality enters this plan. An explicit start
     permits finite backfill.
     """
-    if start is None:
-        start = min(
-            [
-                asof - timedelta(days=MARKET_REVISION_OVERLAP_DAYS),
-                *(date.fromisoformat(day) for day in fixed.value()["scopes"]),
-            ]
-        )
     return fixed.plan(start=start, end=asof, revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS)
 
 
