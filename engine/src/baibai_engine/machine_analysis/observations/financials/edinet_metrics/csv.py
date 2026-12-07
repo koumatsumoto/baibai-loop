@@ -87,8 +87,10 @@ def parse_csv_zip_metric_record(
     financing: dict[str, float | None] = {}
     if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}:
         if accounting_standard == "IFRS":
-            if interim and consolidation_dei == "true" and basis == "consolidated":
-                financing = _ifrs_interim_financing_cash_flow_details(native_rows, rows)
+            if interim and consolidation_dei in {"true", "false"} and basis is not None:
+                financing = _ifrs_interim_financing_cash_flow_details(
+                    native_rows, rows, standalone=basis == "non_consolidated"
+                )
         elif not has_ifrs_core:
             # With no declaration, domestic notes do not belong to an IFRS core statement.
             financing = _financing_cash_flow_details(statement_rows, doc_type_code, basis)
@@ -310,23 +312,29 @@ def _financing_cash_flow_details(
 
 
 def _ifrs_interim_financing_cash_flow_details(
-    native_rows: Sequence[Mapping[str, str]], core_rows: Sequence[Mapping[str, str]]
+    native_rows: Sequence[Mapping[str, str]],
+    core_rows: Sequence[Mapping[str, str]],
+    *,
+    standalone: bool,
 ) -> dict[str, float | None]:
+    suffix = "_NonConsolidatedMember" if standalone else ""
     # Financing lines cannot establish their own scope, or borrow a
     # point-in-time amount to stand in for an operating cash flow.
     core_amounts = (
         _single_metric(
-            [row for row in core_rows if _row_context(row) == context],
+            [row for row in core_rows if _row_context(row) == context + suffix],
             _TAGS[metric],
         )
         for context, metric in (("InterimDuration", "ocf"), ("InterimInstant", "total_assets"))
     )
     if not any(value is not None and isfinite(value) for value in core_amounts):
         return {}
-    current = [row for row in native_rows if _row_context(row) == "InterimDuration"]
+    current = [row for row in native_rows if _row_context(row) == "InterimDuration" + suffix]
     amounts = _metric_values(current, tuple(_IFRS_INTERIM_FINANCING_CASH_TAGS.values()))
     result = {}
     for name, tag in _IFRS_INTERIM_FINANCING_CASH_TAGS.items():
+        if standalone and name == "financing_noncontrolling_dividends_cash_effect":
+            continue
         value = amounts.get(tag)
         result[name] = value if value is not None and isfinite(value) else None
     return result
