@@ -26,8 +26,13 @@ description: 人間の明示開始から市場入力を固定し、重要な環�
 `publish --check` の `context_id` はこれから発行する判断（`NEW_CONTEXT_ID`）。`head` の `context_id` は置き換える前の判断（`PREVIOUS_CONTEXT_ID`）。原稿の確認だけでは発行も独立査読も済んでいない。
 
 ```bash
-uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --check
-uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" head
+uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --check &&
+  uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" head
+```
+
+確認だけならここで終了する。発行する場合だけ、確認した原稿と直前に読んだheadを指定する。
+
+```bash
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --expected-head "${PREVIOUS_CONTEXT_ID:?}"
 ```
 
