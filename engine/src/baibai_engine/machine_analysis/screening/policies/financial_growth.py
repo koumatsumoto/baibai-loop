@@ -22,6 +22,7 @@ from baibai_engine.machine_analysis.models.company_growth.reading import (
 from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
     _can_use_full_fy,
     _change,
+    has_disclosed_income_reversal,
     read_policy_growth,
 )
 
@@ -77,12 +78,7 @@ def read_growth_discovery(
     sales = _change(reader, quarter, "sales")
     profit = _change(reader, quarter, "operating_profit")
     margin = _change(reader, quarter, "operating_margin")
-    adverse = uses_fy and any(
-        value is not None and value <= 0
-        for observation in (quarter, reported)
-        for metric in _INCOME_METRICS
-        for value in (metric_value(observation, metric, disclosed_by=as_of),)
-    )
+    adverse = uses_fy and has_disclosed_income_reversal(quarter, reported, as_of=as_of)
     checks: dict[str, GrowthCheck] = {
         "positive_net_assets": _metric_check(balance, "net_assets"),
         "positive_annual_operating_profit": _metric_check(
@@ -124,9 +120,6 @@ def growth_discovery_from_checks(checks: Mapping[str, GrowthCheck]) -> GrowthDis
     # already-failed route. A sector N/A is not a failed data acquisition.
     missing = tuple(sorted(name for name, state in checks.items() if state == "missing"))
     return GrowthDiscovery("input_unresolved", (), missing)
-
-
-_INCOME_METRICS: tuple[Metric, ...] = ("operating_profit", "operating_margin", "parent_profit")
 
 
 def _metric_check(
