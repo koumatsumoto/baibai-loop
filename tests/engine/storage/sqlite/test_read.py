@@ -153,7 +153,7 @@ def test_interrupted_schema_check_closes_connection(tmp_path, monkeypatch, owner
 
 def test_optional_reads_do_not_hide_an_existing_non_database_path(tmp_path):
     absent = tmp_path / "missing.sqlite"
-    assert PortfolioOutcomeStore(absent).list() == ()
+    assert PortfolioOutcomeStore(absent).list() is None
     assert read.read_store_if_written(absent, lambda: pytest.fail("missing store was read")) is None
     assert not absent.exists()
 

@@ -17,7 +17,7 @@ from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.paths import database_path
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.application.write import connect_existing, initialize_database
-from baibai_engine.storage.sqlite.read import read_rows
+from baibai_engine.storage.sqlite.read import read_rows, read_store_if_written
 
 _OUTCOME_COORDINATES = ("horizon", "period_start_date", "period_end_date", "status")
 _OUTCOME_SELECT = (
@@ -116,13 +116,18 @@ class PortfolioOutcomeStore:
         row = rows[0]
         return SavedPortfolioOutcome(_saved_payload(row), _payload_sha256(row["payload"]))
 
-    def list(self) -> tuple[Mapping[str, object], ...]:
-        rows = read_rows(
-            database_path(self._db_path),
-            _OUTCOME_SELECT + "ORDER BY period_end_date DESC, outcome_id DESC",
-            connector=connect_read_only,
-        )
-        return tuple(_saved_payload(row) for row in rows)
+    def list(self) -> tuple[Mapping[str, object], ...] | None:
+        """None means no published App; an empty tuple is a published list with no outcomes."""
+        path = database_path(self._db_path)
+
+        def load() -> tuple[Mapping[str, object], ...]:
+            with closing(connect_read_only(path)) as connection:
+                rows = connection.execute(
+                    _OUTCOME_SELECT + "ORDER BY period_end_date DESC, outcome_id DESC"
+                )
+                return tuple(_saved_payload(row) for row in rows)
+
+        return read_store_if_written(path, load)
 
 
 def _payload_sha256(encoded: str) -> str:
