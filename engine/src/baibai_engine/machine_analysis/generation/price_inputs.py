@@ -176,7 +176,8 @@ def rehydrate_price_input(
     if summary.get("projection_revision") != PRICE_PROJECTION_REVISION:
         raise SavedPriceProjectionRevisionMismatch(
             "Saved J-Quants price projection revision is absent or differs from this code; "
-            "use the recorded producer commit to rebuild or read the exact published release."
+            "read the current published values instead; "
+            "a projection from current inputs is a new result."
         )
     start, end = summary.get("selection_start"), summary.get("selection_end")
     if not isinstance(start, str) or not isinstance(end, str):

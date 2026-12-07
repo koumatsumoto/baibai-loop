@@ -210,7 +210,7 @@ def test_finalized_financial_replay_rejects_other_recipes_before_io(
             )
             == 1
         )
-        assert "verified producer commit" in capsys.readouterr().err
+        assert "read the current published Generation instead" in capsys.readouterr().err
         assert store.get_keys == store.head_keys == store.put_keys == []
         assert not output.exists()
 
