@@ -24,16 +24,16 @@ description: 人間の明示開始から市場入力を固定し、重要な環�
 3. Review PASSまたは人間のdraft承認後、known_atを保ち、初回発行直前の実時刻を本文のpublished_atに記録する。check→head確認→CAS発行。checkは本文の構造確認だけで、headや独立検証の代わりではない。
 
 ```bash
-uv run baibai-engine investment-judgment market-context --db <APP_DB> publish <DRAFT> --check
-uv run baibai-engine investment-judgment market-context --db <APP_DB> head
-uv run baibai-engine investment-judgment market-context --db <APP_DB> publish <DRAFT> --expected-head <CONTEXT_ID>
+uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --check
+uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" head
+uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --expected-head "${CONTEXT_ID:?}"
 ```
 
 expected-head省略はheadがnullの場合だけ。再送は同ID/内容/published_atを保つ。結果不明はIDで読戻し、CAS競合でheadだけ差替えない。発行後は本文を読戻して反映する。
 
 ```bash
-uv run baibai-engine investment-judgment market-context --db <APP_DB> show --context-id <CONTEXT_ID>
-uv run baibai-engine investment-judgment market-context --db <APP_DB> latest --asof <YYYY-MM-DD> --known-at <AWARE_DATETIME>
+uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" show --context-id "${CONTEXT_ID:?}"
+uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" latest --asof "${ASOF:?}" --known-at "${AWARE_DATETIME:?}"
 ```
 
 ## 選択と履歴

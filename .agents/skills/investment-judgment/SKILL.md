@@ -17,8 +17,8 @@ description: 人間の依頼に合わせて調査対象を選び、普通株一�
 
 ```bash
 uv run baibai-engine investment-judgment selection-context \
-  --request '<USER_START_REQUEST>' --scope discover_new \
-  --db <APP_DB> --runs-path stores/screening/runs.sqlite
+  --request "${USER_START_REQUEST:?}" --scope discover_new \
+  --db "${APP_DB:?}" --runs-path stores/screening/runs.sqlite
 ```
 
 新規発見では、今買う一株の価値が価格を上回り得る理由から[探索の問い](../../../docs/reference/screening-runtime.md#candidate-discovery)を選ぶ。利益成長が再投資後も一株の稼ぎに残るかと、帳簿資産が負債等を差し引いて株主に返るかは別の問い。同じ問いでは前提をそろえて会社を比べるが、異なる問いを共通の点数に換算しない。ページの先頭、該当する問いの数、調べやすさだけで対象を選ばない。
@@ -41,9 +41,9 @@ uv run baibai-engine investment-judgment selection-context \
 
 ```bash
 uv run baibai-engine technical-analysis saved \
-  --generation-id <GENERATION_ID> --all-stocks \
+  --generation-id "${GENERATION_ID:?}" --all-stocks \
   --section market_context.price_path_relative --section market_context.relative \
-  --runs-path stores/screening/runs.sqlite > <PRIVATE_JSONL>
+  --runs-path stores/screening/runs.sqlite > "${PRIVATE_JSONL:?}"
 ```
 
 `--all-stocks`は当世代のstock plan、個社は繰返しの`--ticker`を使う。`--section MODEL.SECTION`で問いに必要な観測を選ぶ。上の例は指数・同業との比較。自社の移動平均・モメンタムなら `technical_analysis.moving_averages`・`technical_analysis.price_momentum`、変動・流動性やタイミングなら `market_context.price`、BB・RSI・価格経路など、[期間・価格基準と限界](../../../docs/reference/model-observations.md#technical-analysis)の合う欄を読む。
@@ -56,8 +56,8 @@ uv run baibai-engine technical-analysis saved \
 
 ```bash
 uv run baibai-engine investment-judgment prepare \
-  --selection-file <SELECTION_JSON> --db <APP_DB> \
-  --workspace .cache/research/<ASOF> --runs-path stores/screening/runs.sqlite
+  --selection-file "${SELECTION_JSON:?}" --db "${APP_DB:?}" \
+  --workspace ".cache/research/${ASOF:?}" --runs-path stores/screening/runs.sqlite
 ```
 
 prepareはResearch Selectionと開始材料をapplicationへ保存しdomain-inputs.yamlへ投影する。後発根拠はAssessment/Reviewへ追加しSelectionを変えない。完全結果は`operation --db <APP_DB> --format json show <ID>`のresearch_selection artifactが指すfull_result_refで読む。書込CLIの応答は操作ID・状態などのヘッダだけを返す。IDなしの`show`も履歴ヘッダのみ。固定証拠・進捗・結果の全文はIDを指定して読む。作業メモは `operation --db <APP_DB> checkpoint <ID> --note <NOTE>`。次手も更新する場合だけ `--next <NEXT>` を付ける。メモで固定入力・既存outcome・正式提案参照は変更できない。
@@ -74,10 +74,10 @@ nativeは保存descriptorから[固定reader](../../../jobs/OPERATIONS.md#jquant
 
 ```bash
 uv run baibai-engine investment-judgment shared-context \
-  --generation-id <GENERATION_ID> --runs-path stores/screening/runs.sqlite
+  --generation-id "${GENERATION_ID:?}" --runs-path stores/screening/runs.sqlite
 uv run baibai-engine investment-judgment shared-context \
-  --generation-id <GENERATION_ID> --subject <SHARED_SUBJECT> \
-  --runs-path stores/screening/runs.sqlite > <PRIVATE_JSON>
+  --generation-id "${GENERATION_ID:?}" --subject "${SHARED_SUBJECT:?}" \
+  --runs-path stores/screening/runs.sqlite > "${PRIVATE_JSON:?}"
 ```
 
 これは指定runsからの追加探索で、applicationに固定した入力の[再開](#完了と再開)とは別である。元runsが不在・不読でも保存Selectionの断面はOperationから読めるが、未選定の共有材料まで保存されたとは限らない。追加探索の失敗を材料なしとせず、別Generationやlatestへ差し替えない。
@@ -132,8 +132,8 @@ as_ofは情報境界で全内容の再検証日でない。元source/fact時刻�
 判断に必要な資料の取得・検証が失敗し、代替経路でも回復できない対象は、Operationに取得失敗を明記する。実在する無取引・完全受領後の未返却、開示前の事業不確実性、判断を変えない補助資料の不足は取得失敗ではない。選定を勝手に補充しない。
 
 ```bash
-uv run baibai-engine operation --db <APP_DB> --format json record-unfinished \
-  <OPERATION_ID> --ticker <TICKER> --acquisition-failed --reason '<REASON>' --ref <REF>
+uv run baibai-engine operation --db "${APP_DB:?}" --format json record-unfinished \
+  "${OPERATION_ID:?}" --ticker "${TICKER:?}" --acquisition-failed --reason "${REASON:?}" --ref "${REF:?}"
 ```
 
 取得失敗を「保留」や「見送り」に置き換えない。他の銘柄の調査・査読は続ける。必要な資料を取り直すか、独立に確認した代替資料で判断できたら、その査読済み評価を同じOperationに `record-assessment` で結び、元の比較を続ける。
@@ -145,8 +145,8 @@ uv run baibai-engine operation --db <APP_DB> --format json record-unfinished \
 
 ```bash
 uv run baibai-engine investment-judgment trade-proposal-context \
-  --operation-id <OPERATION_ID> --proposal-id <NEW_PROPOSAL_ID> --out <DRAFT> \
-  --db <APP_DB> --sqlite-path <MARKET_DB>
+  --operation-id "${OPERATION_ID:?}" --proposal-id "${NEW_PROPOSAL_ID:?}" --out "${DRAFT:?}" \
+  --db "${APP_DB:?}" --sqlite-path "${MARKET_DB:?}"
 ```
 
 標準出力のcontextと任意の新規作業ファイルは同じ時点・IDの投影である。新規発行では、固定元にある流動性の期間を省略しない。旧い未発行原稿がこれを欠く場合は新しい作業ファイルにcontextを出し直し、本文を移して再査読する。既発行の本文・hashは直さない。contextは今の判断に使う根拠を示す。前回の提案や本人報告は自動で調べ直さない。現在の監理指定と関連届出は、確認できた出典で読む。作者は固定全対象の行動・理由・再調査条件を[Trade Proposal](../../../docs/reference/trade-proposal.md)に沿って書く。相対強弱を理由にするなら[反対の読み](../../../docs/reference/trade-proposal.md#fixed-price-comparison)で価値・採否・次の確認のどれが変わるかを残す。
@@ -167,7 +167,7 @@ uv run baibai-engine investment-judgment trade-proposal-context \
 
 ```bash
 uv run baibai-engine investment-judgment judgment-retrospective changes \
-  --after '<PREVIOUS_CHECK_WITH_TIMEZONE>' --known-at '<THIS_CHECK_WITH_TIMEZONE>' --db <APP_DB>
+  --after "${PREVIOUS_CHECK_WITH_TIMEZONE:?}" --known-at "${THIS_CHECK_WITH_TIMEZONE:?}" --db "${APP_DB:?}"
 ```
 
 Appの読取時点で見える保存記録を、指定した保存時刻の窓で返す。開示日や新事実ではない。`next_after`は窓の終端で、確定順のカーソルではない。保存・発行が並行すると、前の窓に属する記録が読取後に確定して、次の窓から漏れることがある。
@@ -182,7 +182,7 @@ Appの読取時点で見える保存記録を、指定した保存時刻の窓�
 
 ```bash
 uv run baibai-engine investment-judgment judgment-retrospective coverage \
-  --proposal-id <PROPOSAL_ID> --known-at '<CUTOFF_WITH_TIMEZONE>' --db <APP_DB>
+  --proposal-id "${PROPOSAL_ID:?}" --known-at "${CUTOFF_WITH_TIMEZONE:?}" --db "${APP_DB:?}"
 ```
 
 記録なし、教訓だけ、比較しても未解決、作者が結論を書いた状態を分ける。どれも勝率・約定・新事実取得の証明ではない。たとえば元の資料を読み直して学んだことは有用でも、後日の企業実績を確かめたことにはならない。訂正された元提案を別の有効判断に数えず、同社でも別提案・評価だけの比較を付け替えない。確かめるべき項目は下のscaffoldへ、書かれた比較は返されたID/hashでgetし根拠を読む。次回変える点（または変えない理由）を定め、新しい根拠と価格で通常の調査・評価に戻る。未選定企業・未発行の調査や対照損益をここからは測れない。
@@ -199,8 +199,8 @@ uv run baibai-engine investment-judgment judgment-retrospective coverage \
 
 ```bash
 uv run baibai-engine investment-judgment judgment-retrospective scaffold \
-  --proposal-id <PROPOSAL_ID> --ticker <TICKER> --asof <ASOF> --db <APP_DB> --out <DRAFT>
-uv run baibai-engine investment-judgment judgment-retrospective save <DRAFT> --db <APP_DB>
+  --proposal-id "${PROPOSAL_ID:?}" --ticker "${TICKER:?}" --asof "${ASOF:?}" --db "${APP_DB:?}" --out "${DRAFT:?}"
+uv run baibai-engine investment-judgment judgment-retrospective save "${DRAFT:?}" --db "${APP_DB:?}"
 ```
 
 Assessment-onlyはproposal-id/tickerを`--assessment-id`へ替える。返されたexact原判断/Review/固定台帳を読み、節目理由・比較・lessonを書く。action/hash/eventを手転記せず、Assessment-onlyへ採否/注文を補わない。
@@ -218,9 +218,9 @@ as_ofは元発行日以降のJST情報境界で保存時計ではない。後日
 ## 完了と再開
 
 ```bash
-uv run baibai-engine operation --db <APP_DB> --format json complete <OPERATION_ID> --proposal-id <ID> --result '<RESULT>' --next '<NEXT>'
+uv run baibai-engine operation --db "${APP_DB:?}" --format json complete "${OPERATION_ID:?}" --proposal-id "${PROPOSAL_ID:?}" --result "${RESULT:?}" --next "${NEXT:?}"
 uv run baibai-engine investment-judgment prepare \
-  --operation-id <OPERATION_ID> --db <APP_DB> --workspace .cache/research/<ASOF> --force
+  --operation-id "${OPERATION_ID:?}" --db "${APP_DB:?}" --workspace ".cache/research/${ASOF:?}" --force
 ```
 
 完了時は現在の全対象・成果に一致する正式提案IDを明示する。既に訂正されたIDは使わず、最新への自動置換もしない。空選定または未発行で全対象未完の場合だけIDを省き、理由と次手を記す。同じID・結果・次手での再試行は元の完了を返す。具体的なbuyには注文条件が必要。価格上限を伴う[条件付きの経済判断](../../../docs/reference/trade-proposal.md#price-grid)は、注文・数量を確定せずに調査を完了できる。sellの条件不足のままの終了も注文条件を確定しない。completedは有限作業終了で、評価/提案完成・採否・注文・約定とは限らない。正本は`operation --db <APP_DB> --format json show <ID>`で読み、workspaceのincompleteと区別する。
@@ -236,10 +236,10 @@ prepareの再開先はOperationの親workspaceとし、保有銘柄の`holdings/
 [訂正と本人報告](../../../docs/reference/trade-proposal.md#提案の訂正と人間の報告)に従いexact Proposalを読む。
 
 ```bash
-uv run baibai-engine investment-judgment proposal-records --db <APP_DB> correct <CORRECTION_DRAFT> \
-  --expected-latest-id <ID> --expected-latest-sha256 <SHA256>
-uv run baibai-engine investment-judgment proposal-records --db <APP_DB> report <HUMAN_REPORT_DRAFT>
-uv run baibai-engine investment-judgment proposal-records --db <APP_DB> show <PROPOSAL_ID>
+uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" correct "${CORRECTION_DRAFT:?}" \
+  --expected-latest-id "${EXPECTED_LATEST_ID:?}" --expected-latest-sha256 "${SHA256:?}"
+uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" report "${HUMAN_REPORT_DRAFT:?}"
+uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" show "${PROPOSAL_ID:?}"
 ```
 
 競合は読直しblind retryしない。同ID同内容だけ冪等で、保存時計はエンジンが付ける。別記録を読戻す。
