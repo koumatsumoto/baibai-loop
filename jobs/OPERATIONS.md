@@ -581,18 +581,18 @@ uv run baibai-jobs rebuild-calendar-native --saved-input <SAVED_INPUT_JSON> --ou
 **日々公表銘柄/空売り報告。** 取得窓と保持範囲の不足はplanで確認する。固定selection/sealを公開lineageまで渡し、正常空の全履歴0行と観測行を要求する公開policyを分ける。架空行で公開条件を通さない。
 
 <a id="margin-interest-native-l1"></a>
-**週次/全銘柄日次信用残。** 取得・公表確認に必要なnative暦を先に保持する。planの暦不足を確認し、unknown_calendar_days/unknown_incomplete_requestsを休場にしない。週次は2026-09-18残高まで、日次は2026-09-25からを扱い、9月19〜24日の系列を作らない。
+**週次/全銘柄日次信用残。** 日次取得はL1に残すが、通常のモデルや選抜は残高を使わないためMachineへの投影・公開はしない。個別の需給調査では必要な期間だけ下記のコマンドで読み出す。信用規制・空売り報告は別系列。取得・公表確認に必要なnative暦を先に保持する。planの暦不足を確認し、unknown_calendar_days/unknown_incomplete_requestsを休場にしない。週次は2026-09-18残高まで、日次は2026-09-25からを扱い、9月19〜24日の系列を作らない。
 
 週次の空充足には実確認JST日より前の後続2営業日、日次には後続1営業日の暦を使い、日次空は不足のままにする。最終週は公表日後に再確認し、未充足を残す。有限backfillへ今日までの全暦を要求しない。
 
 ```bash
-uv run baibai-jobs jquants-margin-interest-native acquire \
-  --directory <NEW_WORK> --asof <DATE> --start <DATE> --end <DATE>
 uv run baibai-jobs rebuild-margin-interest-native --work-directory <NEW_READ_WORK> \
-  --calendar-head <NEW_WORK>/calendar-fixed.json --start <DATE> --end <DATE> --output <NEW_OUTPUT>
+  --start <DATE> --end <DATE> --output <NEW_OUTPUT>
 ```
 
-plan・固定calendar・実受領時計を保つ。`--saved-input`はそのmargin/calendarからの再計算で、過去の判断・PITの完全な復元ではない。
+通常は保存済みの信用残と暦を使い、提供元には再照会しない。新しく期間を固定すると、原本は変えず、未保存の入力記述子をR2に書く。特定の暦での調査には `--calendar-head <calendar-fixed.json>` を指定できる。同じ入力で再調査するには、上のコマンドに `--saved-input <NEW_OUTPUT>/input.json` を加え、別の新規出力先を指定する。この場合、R2は読み取りだけでよい。信用残の入力は通常のGenerationには含まれない。
+
+調査に必要な原本の欠落を確認した場合だけ、該当期間を `jquants-margin-interest-native acquire --directory <NEW_WORK> --asof <DATE> --start <DATE> --end <DATE>` で取得する。
 
 <a id="edinet-list-native-l1"></a>
 ## EDINETの独立L1

@@ -1,4 +1,3 @@
-import hashlib
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
@@ -11,7 +10,7 @@ from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing
 from tests.helpers.model_generation import materialize_generation
 
 import baibai_engine.machine_analysis.generation.inputs as generation_reader
-from baibai_engine.machine_analysis.generation.contracts import InputSnapshot, ModelGeneration
+from baibai_engine.machine_analysis.generation.contracts import ModelGeneration
 from baibai_engine.machine_analysis.generation.runners.technical_analysis import technical_analysis
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
     DEFAULT_TTM_RULES,
@@ -28,20 +27,7 @@ from baibai_engine.machine_analysis.observations.prices.price_observation import
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 
 
-@pytest.mark.parametrize("native_margin", [False, True])
-def test_generation_reads_shared_snapshots_and_uses_new_release_not_old_origin(
-    tmp_path, mocker, native_margin
-):
-    margin_identity = (
-        InputSnapshot(
-            kind="native_l1",
-            reference="fixed-margin",
-            descriptor={},
-            sha256=hashlib.sha256(b"{}").hexdigest(),
-        )
-        if native_margin
-        else None
-    )
+def test_generation_reads_shared_snapshots_and_uses_new_release_not_old_origin(tmp_path, mocker):
     path = market_store(tmp_path / "market.sqlite", daily_bars=(("1234", "2026-01-05", 10.0, 1.0),))
     seed_listing_session(path, date(2026, 1, 5))
     spies = [
@@ -67,7 +53,6 @@ def test_generation_reads_shared_snapshots_and_uses_new_release_not_old_origin(
             generation_id="generated-from-new-release",
             current_master=pinned_jp_listing(as_of=date(2026, 1, 5), tickers=("1234", "5678")),
             financial_input=financial,
-            margin_interest_identity=margin_identity,
             market_snapshot=snapshot,
             market_release=InputRelease(release_id="new-release", manifest_sha256="a" * 64),
             economic_input=None,
@@ -83,7 +68,7 @@ def test_generation_reads_shared_snapshots_and_uses_new_release_not_old_origin(
         )
         assert result.subjects == ("1234", "5678")
         result = materialize_generation(result)
-    assert result.inputs.get("margin_interest") == margin_identity
+    assert "margin_interest" not in result.inputs
     restored = ModelGeneration.model_validate_json(result.model_dump_json())
     assert restored.inputs == result.inputs
     assert result.inputs["market_snapshot"].sha256 == snapshot.ref.sha256

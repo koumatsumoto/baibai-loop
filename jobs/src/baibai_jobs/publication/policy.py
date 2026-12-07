@@ -93,7 +93,7 @@ PRODUCTION_RELEASE_POLICY = ReleasePolicy(
         ),
         ReleaseDatasetPolicy(
             dataset="jquants.weekly_margin",
-            required=True,
+            required=False,
             require_complete_coverage=False,
         ),
         ReleaseDatasetPolicy(

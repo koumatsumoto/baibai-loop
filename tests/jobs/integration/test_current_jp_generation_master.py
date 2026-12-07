@@ -388,7 +388,6 @@ def cli_case(tmp_path, run_inputs, monkeypatch):
         price_identity=None,
         calendar_identity=None,
         margin_alerts_identity=None,
-        margin_interest_identity=None,
         short_sale_reports_identity=None,
     )
     calls = []
