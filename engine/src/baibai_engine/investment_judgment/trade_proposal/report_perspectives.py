@@ -419,7 +419,7 @@ def _technical(t: Row, sec: Row, limit: date) -> Reading | None:
     d, end = _day(ma.get("window_end_date"), limit), _day(mo.get("end_date"), limit)
     pairs = []
     if ma.get("status") == "available" and d and gap is not None:
-        pairs.append((gap, f"20立会平均からの乖離 {gap:+.1%}（{d}終点）"))
+        pairs.append((gap, f"終値20本の移動平均からの乖離 {gap:+.1%}（{d}終点）"))
     if mo.get("status") == "available" and end and mom is not None:
         pairs.append((mom, f"直近1か月を除く12か月モメンタム {mom:+.1%}（{end}終点）"))
     if pairs:
@@ -441,7 +441,7 @@ def _technical(t: Row, sec: Row, limit: date) -> Reading | None:
     if not day:
         return None
     pairs = [
-        (v, f"自社株・{n}立会 {v:+.1%}")
+        (v, f"自社株の終値・{n}本前比 {v:+.1%}")
         for n in (20, 60)
         if (v := _num(p.get(f"return_{n}d"))) is not None
     ]
