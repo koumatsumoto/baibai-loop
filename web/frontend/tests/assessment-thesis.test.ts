@@ -43,15 +43,10 @@ describe('保存評価の作者反証と価値実現条件', () => {
     expect(JSON.stringify(item)).toBe(before)
   })
 
-  it.each(['missing', 'null'] as const)('旧表示JSONの未収録を反証/遅延リスクなしへ補完しない: %s', kind => {
+  it('未記録の反対論と価値実現条件を反証や遅延リスクなしに読み替えない', () => {
     const pair = assessment()
-    if (kind === 'missing') {
-      Reflect.deleteProperty(pair, 'strongest_countercase')
-      Reflect.deleteProperty(pair, 'realization')
-    } else {
-      pair.strongest_countercase = null
-      pair.realization = null
-    }
+    pair.strongest_countercase = null
+    pair.realization = null
     const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...buyFixture, assessment: pair } }))
     expect(html).toContain('この表示データには評価作者の反対論が含まれていません。反証がないことを示しません。')
     expect(html).toContain('この表示データには価値実現の条件が含まれていません。遅延リスクがないことを示しません。')

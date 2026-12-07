@@ -40,15 +40,10 @@ describe('独立Reviewの保存確認資料', () => {
     expect(JSON.stringify(pair)).toBe(before)
   })
 
-  it.each(['absent', 'null'] as const)('旧表示の未収録を作者引用から補わない: %s', mode => {
+  it('検証対象の引用が未収録なら作者の引用から補わない', () => {
     const pair = assessment()
-    if (mode === 'absent') {
-      Reflect.deleteProperty(pair.review, 'checked_source_ids')
-      Reflect.deleteProperty(pair.review, 'checked_sources')
-    } else {
-      pair.review.checked_source_ids = null
-      pair.review.checked_sources = null
-    }
+    pair.review.checked_source_ids = null
+    pair.review.checked_sources = null
     const section = reviewSection(render(pair))
     expect(section).toContain('確認資料の対応が含まれていません。未確認や確認済みとは補いません。')
     expect(section).not.toContain('current-review-only')

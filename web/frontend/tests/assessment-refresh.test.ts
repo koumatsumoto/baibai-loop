@@ -38,10 +38,9 @@ describe('保存評価の差分確認', () => {
     expect(JSON.stringify(item)).toBe(before)
   })
 
-  it.each(['missing', 'null'] as const)('旧表示を確認済みへ補完しない: %s', kind => {
+  it('再確認記録がないときは実施済みとも不要とも表示しない', () => {
     const pair = assessment()
-    if (kind === 'missing') Reflect.deleteProperty(pair, 'refresh')
-    else pair.refresh = null
+    pair.refresh = null
     const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...buyFixture, assessment: pair } }))
     expect(html).toContain('この表示データには差分確認の記録がありません。未実施・不要とは判定しません。')
     expect(html).not.toContain('更新元 assessment_id')

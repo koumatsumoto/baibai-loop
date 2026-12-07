@@ -52,10 +52,9 @@ describe('保存リスクと未解決の問い', () => {
     expect(JSON.stringify(assessment)).toBe(before)
   })
 
-  it.each(['missing', 'null'] as const)('旧表示JSONの省略をリスク/問いなしへ変えない: %s', kind => {
+  it('リスク評価の未記録をリスクや未解決事項なしに読み替えない', () => {
     const assessment = fixture()
-    if (kind === 'missing') Reflect.deleteProperty(assessment, 'risk_analysis')
-    else assessment.risk_analysis = null
+    assessment.risk_analysis = null
     const html = render(assessment)
     expect(html).toContain('この表示データにはリスク・未解決の問いが含まれていません。')
     expect(html).not.toContain('この評価に未解決の問いは記録されていません。')

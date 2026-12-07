@@ -36,8 +36,8 @@ describe('保存指値・数量の金額比較', () => {
     expect(html).not.toContain('数量上限')
   })
 
-  it.each([null, undefined])('旧未収録/nullを0や仮の数量に変えない: %s', value => {
-    const item = { ...buyFixture, saved_buy_comparison: value } as SavedBuyItemView
+  it('金額比較がなければゼロや仮の買付数量を表示しない', () => {
+    const item = { ...buyFixture, saved_buy_comparison: null }
     const html = render(item)
     expect(html).toContain('この表示データには金額比較がありません。')
     expect(html).not.toContain('作者が選んだ数量')

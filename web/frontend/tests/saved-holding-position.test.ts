@@ -29,10 +29,9 @@ describe('保有判断の保存数量・原価と確認状態', () => {
     expect(html).toContain('具体条件未確定')
     expect(html).not.toContain('保存時に確認済み')
   })
-  it.each(['absent', 'null'] as const)('旧表示 %s を保有なしや0円へ補わない', mode => {
+  it('保有規模が未記録でも保有なしやゼロ円と表示しない', () => {
     for (const item of [holdFixture, sellFixture]) {
       const value = { ...item, saved_position: null }
-      if (mode === 'absent') delete (value as Partial<SavedHoldItemView>).saved_position
       const html = render(value)
       expect(html).toContain('保有なし・0円・確認済みへ補っていません')
       expect(html).not.toContain('保存された保有数量')

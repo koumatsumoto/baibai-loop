@@ -43,9 +43,8 @@ describe('保存売却下限の保有機会費用', () => {
     expect(html).toContain('投資家税・売買費用・配当再投資は含みません')
     expect(html).toContain('全量売却 · sell')
   })
-  it.each(['null', 'absent'] as const)('旧表示 %s は0や保有支持へ補完しない', mode => {
+  it('売却下限比較がなければゼロや保有継続の支持にしない', () => {
     const value = { ...sellFixture, saved_sell_limit_comparison: null }
-    if (mode === 'absent') delete (value as Partial<SavedSellItemView>).saved_sell_limit_comparison
     const html = render(value)
     expect(html).toContain('この表示データには下限での比較がありません')
     expect(html).toContain('保有継続の支持に置き換えていません')

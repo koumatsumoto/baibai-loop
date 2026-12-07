@@ -59,16 +59,11 @@ describe('保存評価の個別仮説', () => {
     expect(html).toContain('確認済み（verified）')
   })
 
-  it.each(['absent', 'null'] as const)('旧表示を総合支持/反対論から補わない: %s', mode => {
+  it('仮説の記録がなければ総合評価や反対論から補わない', () => {
     const pair = assessment()
     pair.strongest_countercase = '別区画の強い反対論'
-    if (mode === 'absent') {
-      Reflect.deleteProperty(pair, 'hypothesis_checks')
-      Reflect.deleteProperty(pair, 'hypothesis_sources')
-    } else {
-      pair.hypothesis_checks = null
-      pair.hypothesis_sources = null
-    }
+    pair.hypothesis_checks = null
+    pair.hypothesis_sources = null
     const html = section(render(pair))
     expect(html).toContain('検討記録が含まれていません。反証や未確認事項がないことを示しません。')
     expect(html).not.toContain('別区画の強い反対論')

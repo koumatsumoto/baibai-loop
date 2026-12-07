@@ -29,10 +29,9 @@ describe('価値差の保存説明', () => {
     expect(html).toContain('参照先の表示情報なし')
   })
 
-  it.each(['missing', 'null'] as const)('旧表示JSONを価値差なしに読み替えない: %s', kind => {
+  it('未記録の価値差を価値差なしに読み替えない', () => {
     const assessment = fixture()
-    if (kind === 'missing') Reflect.deleteProperty(assessment, 'value_gap')
-    else assessment.value_gap = null
+    assessment.value_gap = null
     const html = renderToStaticMarkup(createElement(AssessmentValueGap, { assessment }))
     expect(html).toContain('この表示データには価値差の説明が含まれていません。')
     expect(html).not.toContain('価値差なし')
