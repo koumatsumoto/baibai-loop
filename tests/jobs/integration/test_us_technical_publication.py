@@ -371,13 +371,14 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
 
 
 @pytest.mark.parametrize("prepared_financial", [False, True])
-def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent(
-    us_daily, integration, tmp_path, monkeypatch, capsys, prepared_financial
+def test_daily_jobs_retain_exact_prior_when_current_split_is_unusable(
+    us_daily, integration, tmp_path, monkeypatch, capsys, caplog, prepared_financial
 ):
     import json
     import sqlite3
     from contextlib import closing
 
+    from botocore.exceptions import EndpointConnectionError
     from tests.jobs.integration.test_us_market_daily import (
         _FRI,
         _MON,
@@ -387,6 +388,7 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
     from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance
 
     from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
+    from baibai_engine.storage.objects.r2 import R2Error
     from baibai_engine.storage.snapshots.keys import (
         current_release_pointer_key,
         release_manifest_key,
@@ -443,6 +445,7 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
 
     us_reads = []
     archive_reads = []
+    split_read_interrupted = False
 
     class OptionalReader:
         def head(self, key):
@@ -453,6 +456,10 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         def get_checked_object(self, key, *, max_bytes):
             assert key in {SPLIT_CURRENT_KEY, CURRENT_PREPARED_US_FINANCIAL_KEY}
             us_reads.append(key)
+            if split_read_interrupted and key == SPLIT_CURRENT_KEY:
+                raise R2Error("current split read interrupted") from EndpointConnectionError(
+                    endpoint_url="https://r2.test.invalid"
+                )
             return store.get_checked_object(key, max_bytes=max_bytes)
 
         def close(self):
@@ -646,19 +653,30 @@ def test_daily_jobs_share_one_mixed_runs_then_retain_exact_prior_if_split_absent
         assert read_publication(path=kwargs["runs"]) == jp
         expected["US"] = published_notice["screening_publications"]["US"]
         retained = _us_wire(kwargs["runs"])
+
+    def verify_retained():
+        fix_base("new-release", "a" * 64)
+        us_reads.clear()
+        assert job.main(args) == 0
+        assert us_reads == expected_us_reads
+        retained_notice = json.loads(notice.read_text())
+        assert retained_notice["us_technical_publication"] == "retained"
+        assert retained_notice["screening_publications"]["US"] == expected["US"]
+        assert _us_wire(kwargs["runs"]) == retained
+        assert read_publication(path=kwargs["runs"], market="US") == result
+        assert read_publication(path=kwargs["runs"]) == jp
+
+    if prepared_financial:
+        # This is a failed optional read with the split still present, not a missing input.
+        caplog.clear()
+        split_read_interrupted = True
+        verify_retained()
+        assert "current US split input could not be read or admitted" in caplog.text
+        split_read_interrupted = False
     store.values.pop(SPLIT_CURRENT_KEY)
     if prepared_financial:
         store.values.pop(CURRENT_PREPARED_US_FINANCIAL_KEY)
-    fix_base("new-release", "a" * 64)
-    us_reads.clear()
-    assert job.main(args) == 0
-    assert us_reads == expected_us_reads
-    retained_notice = json.loads(notice.read_text())
-    assert retained_notice["us_technical_publication"] == "retained"
-    assert retained_notice["screening_publications"]["US"] == expected["US"]
-    assert _us_wire(kwargs["runs"]) == retained
-    assert read_publication(path=kwargs["runs"], market="US") == result
-    assert read_publication(path=kwargs["runs"]) == jp
+    verify_retained()
 
     if prepared_financial:
         # The base can physically contain an unreadable optional US row without
