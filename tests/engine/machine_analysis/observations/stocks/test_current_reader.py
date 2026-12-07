@@ -246,7 +246,7 @@ def test_current_jp_master_reads_the_published_section_with_its_actual_product_t
     )
     new = refresh_listing_slice(
         None, market="JP", session=_FRI, observations=capture.observations, complete=True
-    ).slice
+    )
     entry = CurrentListingMarket(new, "jquants", capture.received_at, len(capture.observations))
     pinned = decode_current_listing_master(encode_current_listing_master({"JP": entry}))
     actual = read_current_jp_master(pinned["JP"], as_of=_FRI, evaluation_time=_RECEIVED)

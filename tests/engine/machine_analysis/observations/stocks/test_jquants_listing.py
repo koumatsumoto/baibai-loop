@@ -124,29 +124,27 @@ def test_a_metadata_correction_is_current_state_not_a_new_listing_event():
     rows[0].update(S33="7200", S33Nm="その他金融業", Mkt="0111", MktNm="プライム")
     after = normalize_jp_listings([_page(rows)], session=_DAY).observations
     updated = refresh_listing_slice(
-        base.slice, market="JP", session=_DAY, observations=after, complete=True
+        base, market="JP", session=_DAY, observations=after, complete=True
     )
-    assert updated.slice != base.slice
-    assert updated.changes == ()
-    old = base.slice.rows[0]
-    new = updated.slice.rows[0]
+    assert updated != base
+    old = base.rows[0]
+    new = updated.rows[0]
     assert new.instrument_id is None
     assert old.instrument_id is None
     assert new.listing_state == "listed"
     assert new.effective_session is None
     assert new.japan == JapanListingAttributes("011", "プライム", "その他金融業", "0111", "7200")
     codec = TypeAdapter(ListingSlice)
-    assert codec.validate_json(codec.dump_json(updated.slice)) == updated.slice
+    assert codec.validate_json(codec.dump_json(updated)) == updated
 
     absent = refresh_listing_slice(
-        updated.slice,
+        updated,
         market="JP",
         session=_DAY + timedelta(days=3),
         observations=after[1:],
         complete=True,
     )
-    assert new.key not in {row.key for row in absent.slice.rows}
-    assert absent.changes == ()  # Absence is not a verified delisting.
+    assert new.key not in {row.key for row in absent.rows}
 
 
 @pytest.mark.parametrize(

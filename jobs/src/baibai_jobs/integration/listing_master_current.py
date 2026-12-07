@@ -220,7 +220,7 @@ def prepare_listing_market_update(
         ):
             return None
 
-        refresh = refresh_listing_slice(
+        updated_slice = refresh_listing_slice(
             prior.slice if prior is not None else None,
             market=market,
             session=session,
@@ -229,16 +229,16 @@ def prepare_listing_market_update(
             verified_events=events,
         )
         if prior is None:
-            return CurrentListingMarket(refresh.slice, source, received_at, len(rows), versions)
+            return CurrentListingMarket(updated_slice, source, received_at, len(rows), versions)
         if (
             versions is not None
             and versions == prior.nasdaq_directories
-            and refresh.slice == prior.slice
+            and updated_slice == prior.slice
         ):
             return prior  # A transport retry of the same files/evidence is not a new capture.
         replacement = replace(
             prior,
-            slice=refresh.slice,
+            slice=updated_slice,
             source=source,
             received_at=received_at,
             received_count=len(rows),

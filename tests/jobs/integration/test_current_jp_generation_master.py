@@ -86,7 +86,7 @@ def _populate_listing(path, *, day=_DAY, received_at=_RECEIVED, rename=None, com
     )
     listing = refresh_listing_slice(
         None, market="JP", session=day, observations=observations, complete=True
-    ).slice
+    )
     section = CurrentListingMarket(listing, "jquants-jpx", received_at, len(observations))
     path.write_bytes(encode_current_listing_master({"JP": section}))
 
@@ -676,12 +676,12 @@ def test_latest_native_roster_changes_research_targets_without_changing_current_
     )
     previous = refresh_listing_slice(
         None, market="JP", session=_PRIOR, observations=previous_rows, complete=True
-    ).slice
+    )
     generated = []
     for prior in (previous, None):
         latest = refresh_listing_slice(
             prior, market="JP", session=_DAY, observations=observations, complete=True
-        ).slice
+        )
         section = CurrentListingMarket(
             latest, "jquants-equities-master", _RECEIVED, len(observations)
         )
