@@ -57,27 +57,35 @@ _JPX_COLLECTION = {
 }
 
 
+def _workflow_output(*lines: str) -> None:
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with Path(output).open("a", encoding="utf-8") as stream:
+            print(*lines, sep="\n", file=stream)
+
+
 def _export(
     source: str,
     asof: date,
     since: datetime,
     database: Path,
     directory: Path,
-) -> None:
+) -> bool:
     if source not in _JPX_COLLECTION:
         raise ValueError("unsupported market handoff source")
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / "receipts.sqlite"
+    bundles = export_jpx_handoff(
+        database, directory / "receipts.sqlite", since=since, collection=_JPX_COLLECTION[source]
+    )
     report: dict[str, object] = {
         "source": source,
         "asof": asof.isoformat(),
         "started_at": since.isoformat(),
+        "bundle_ids": bundles,
     }
-    report["bundle_ids"] = export_jpx_handoff(
-        database, path, since=since, collection=_JPX_COLLECTION[source]
-    )
-
+    if bundles:
+        report["acquisition"] = {"status": "received"}
     write_json_atomic(directory / "result.json", report)
+    return bool(bundles)
 
 
 def _jpx_bundle_ids(report: object) -> tuple[str, ...]:
@@ -120,11 +128,8 @@ def _acquire_edinet_lists(asof: date, directory: Path) -> bool:
         except Exception:
             from baibai_jobs.integration.edinet_list_native import export_pending_handoff
 
-            if export_pending_handoff(owner, asof=asof, started_at=started) and (
-                output := os.environ.get("GITHUB_OUTPUT")
-            ):
-                with Path(output).open("a", encoding="utf-8") as stream:
-                    print("stage_ready=true", file=stream)
+            if export_pending_handoff(owner, asof=asof, started_at=started):
+                _workflow_output("stage_ready=true")
             raise
     print(json.dumps(report, sort_keys=True))
     return not bool(report["failed"])
@@ -158,11 +163,8 @@ def _acquire_edinet_archives(source: str, asof: date, directory: Path) -> bool:
             )
             owner.require_clean_work()
         except Exception:
-            if export_pending_handoff(owner, source=source, asof=asof, started_at=started) and (
-                output := os.environ.get("GITHUB_OUTPUT")
-            ):
-                with Path(output).open("a", encoding="utf-8") as stream:
-                    print("stage_ready=true", file=stream)
+            if export_pending_handoff(owner, source=source, asof=asof, started_at=started):
+                _workflow_output("stage_ready=true")
             raise
     print(json.dumps(report, sort_keys=True))
     return report["status"] != "failed"
@@ -579,9 +581,7 @@ def main(argv: list[str] | None = None) -> int:
                         market=True,
                         expected_market_source=args.source,
                     )
-                    if output := os.environ.get("GITHUB_OUTPUT"):
-                        with Path(output).open("a", encoding="utf-8") as stream:
-                            print(f"handoff={args.stage_id}", file=stream)
+                    _workflow_output(f"handoff={args.stage_id}")
                 else:
                     load_handoff(store, args.stage_id, directory, market=True)
         elif args.command in {"acquire", "export"}:
@@ -593,9 +593,7 @@ def main(argv: list[str] | None = None) -> int:
                     if args.source == "edinet-list"
                     else _acquire_edinet_archives(args.source, args.asof, directory)
                 )
-                if output := os.environ.get("GITHUB_OUTPUT"):
-                    with Path(output).open("a", encoding="utf-8") as stream:
-                        print("stage_ready=false\nnative_l1=true", file=stream)
+                _workflow_output("stage_ready=false", "native_l1=true")
                 return int(not ok)
             if args.command == "acquire" and args.source in NATIVE_JQUANTS_MARKET_SOURCES:
                 acquire = (
@@ -604,9 +602,7 @@ def main(argv: list[str] | None = None) -> int:
                     else _acquire_market_l1
                 )
                 ok = acquire(args.asof, directory)
-                if output := os.environ.get("GITHUB_OUTPUT"):
-                    with Path(output).open("a", encoding="utf-8") as stream:
-                        print("stage_ready=false\nnative_l1=true", file=stream)
+                _workflow_output("stage_ready=false", "native_l1=true")
                 return int(not ok)
             if args.command == "acquire" and args.source in {"jpx-earnings", "jpx-regulations"}:
                 from baibai_engine.data_collection.providers.jpx.http import JPXHTTP
@@ -614,24 +610,14 @@ def main(argv: list[str] | None = None) -> int:
 
                 with closing(JPXHTTP()) as client:
                     ok = acquire_jpx(args.source, args.asof, directory, client)
-                if output := os.environ.get("GITHUB_OUTPUT"):
-                    with Path(output).open("a", encoding="utf-8") as stream:
-                        print("stage_ready=true", file=stream)
+                _workflow_output("stage_ready=true")
                 return int(not ok)
-            since = args.since or datetime.now(UTC)
             if args.command == "acquire":
                 raise ValueError(
                     "Use the source's explicit original receipt import; no live client here"
                 )
-            _export(args.source, args.asof, since, database, directory)
-            report = json.loads((directory / "result.json").read_text(encoding="utf-8"))
-            stage_ready = bool(_jpx_bundle_ids(report))
-            if stage_ready:
-                report["acquisition"] = {"status": "received"}
-                write_json_atomic(directory / "result.json", report)
-            if output := os.environ.get("GITHUB_OUTPUT"):
-                with Path(output).open("a", encoding="utf-8") as stream:
-                    print(f"stage_ready={str(stage_ready).lower()}", file=stream)
+            stage_ready = _export(args.source, args.asof, args.since, database, directory)
+            _workflow_output(f"stage_ready={str(stage_ready).lower()}")
             return 0
     except Exception as error:
         # Raw provider payload and credentials must not enter cross-job output.
