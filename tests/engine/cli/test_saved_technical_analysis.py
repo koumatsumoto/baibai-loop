@@ -242,8 +242,24 @@ def test_saved_command_rejects_scope_and_section_misuse(tmp_path, flags):
     assert result.value.code == 2
 
 
-@pytest.mark.parametrize("price_payload", [{}, {"price": None}, {"price": {}}])
-def test_older_unrecorded_and_null_price_context_are_not_filled(tmp_path, capsys, price_payload):
+@pytest.mark.parametrize(
+    "price_payload",
+    [
+        {},
+        {"price": None},
+        {"price": {}},
+        {"price": {"high_52w": 120, "low_52w": 100, "resolved_date": "2026-11-02"}},
+        {
+            "price": {
+                "high_52w": 120,
+                "low_52w": 100,
+                "resolved_date": "2026-11-02",
+                "high_low_window": {"start_date": "2026-10-23", "bar_count": 7},
+            }
+        },
+    ],
+)
+def test_saved_price_section_only_returns_its_recorded_fields(tmp_path, capsys, price_payload):
     path = tmp_path / "runs.sqlite"
     original = generation()
     fixed = original.model_copy(
@@ -263,7 +279,10 @@ def test_older_unrecorded_and_null_price_context_are_not_filled(tmp_path, capsys
     assert main(_args(path, "--ticker", "1234", "--section", "market_context.price")) == 0
     row = json.loads(capsys.readouterr().out)
     assert row["price_context"]["technical_analysis"] == {}
-    assert row["price_context"]["market_context"] == price_payload
+    if price_payload.get("price"):
+        assert row["price_context"]["market_context"] == {"price": {"resolved_date": "2026-11-02"}}
+    else:
+        assert row["price_context"]["market_context"] == price_payload
     if "price" in price_payload:
         assert row["sections"]["market_context.price"] == price_payload["price"]
         assert row["not_recorded_sections"] == []

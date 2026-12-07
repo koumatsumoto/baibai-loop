@@ -78,7 +78,7 @@ def test_common_benchmark_keeps_missingness_dates_and_its_own_lookback(tmp_path,
     assert shared.calculation_revision == "shared-market-context-v24-sector-member-observation-date"
     assert (
         result.result("market_context", TICKERS[0]).calculation_revision
-        == "shared-market-context-v20-classified-sector-peers"
+        == "shared-market-context-v21-observed-high-low-window"
     )
     if not benchmark_count:
         assert benchmark is None

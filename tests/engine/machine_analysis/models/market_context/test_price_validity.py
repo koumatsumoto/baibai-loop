@@ -36,6 +36,8 @@ def test_a_52_week_price_extreme_uses_252_observed_closes_not_252_calendar_days(
         peer_returns=(),
     )["price"]
     assert (result["low_52w"], result["high_52w"], result["bar_count"]) == (50.0, 120.0, 253)
+    assert result["high_low_window"] == {"start_date": days[1].isoformat(), "bar_count": 252}
+    assert result["resolved_date"] == days[-1].isoformat()
     assert result["return_60d"] == pytest.approx(0.2)
     assert result["realized_vol_20d"] is None
 

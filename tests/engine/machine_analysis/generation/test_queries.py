@@ -239,6 +239,11 @@ def test_null_close_split_factor_adjusts_past_prices_without_future_events(tmp_p
     )
     price = security(path, ticker="1321")["price"]
     assert price["gap_from_52w_high"] == 0
+    assert price["high_low_window"] == {
+        "start_date": series[0].traded_at.isoformat(),
+        "bar_count": 20,
+    }
+    assert price["resolved_date"] == ASOF.isoformat()
     assert technical_analysis(path, ticker="1321", as_of=ASOF)["bollinger_20bar"] == {
         "status": "zero_variance",
         "middle_band": 100.0,
