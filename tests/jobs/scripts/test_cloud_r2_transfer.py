@@ -676,7 +676,10 @@ def test_credential_fallback_resolves_one_r2_target(tmp_path, profile):
     assert set(checks) == {f"verify {prefix}-stores"}
     assert any(line.startswith("s3api put-object ") for line in calls)
     assert any(line.startswith("s3 cp ") for line in calls)
-    assert all(f"--bucket {prefix}-stores " in line for line in calls if line.startswith("s3api "))
+    for line in calls:
+        if line.startswith("s3api "):
+            bucket = f"{prefix}-serving" if "--key views/" in line else f"{prefix}-stores"
+            assert f"--bucket {bucket} " in line
     assert all(f"s3://{prefix}-serving/views/" in line for line in calls if line.startswith("s3 "))
     assert all(
         f"--endpoint-url https://{account}.r2.cloudflarestorage.com" in line for line in calls
@@ -739,13 +742,12 @@ def test_serving_transfer_outside_actions_stops_before_helpers_or_credentials(tm
     ],
 )
 def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
-    tmp_path, invalid, shape, monkeypatch
+    tmp_path, invalid, shape
 ):
-    monkeypatch.setenv("R2_SERVING_BUCKET", "operator-selected-serving")
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
     environment = _environment(bin_dir, log)
-    environment["GITHUB_ACTIONS"] = "true"
+    environment.update(GITHUB_ACTIONS="true", R2_SERVING_BUCKET="operator-selected-serving")
     export = tmp_path / "export"
     views = export / "views"
     views.mkdir(parents=True)
@@ -780,7 +782,7 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
     if invalid is not None:
         assert f"missing portfolio view: {invalid}" in completed.stderr
     expected_names = [name for name in _SERVING_VIEW_ORDER if name != invalid]
-    expected_urls = [f"s3://baibai-serving/views/{name}.json" for name in expected_names]
+    expected_urls = [f"s3://operator-selected-serving/views/{name}.json" for name in expected_names]
     assert [command.split()[3] for command in uploads] == expected_urls
     assert all(
         "--content-type application/json --cache-control no-store " in cmd for cmd in uploads
@@ -789,8 +791,12 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
     assert not any("views/tasks.json" in command for command in commands)
     assert not any("views/proposal-history.json" in command for command in commands)
     assert not any("delete-object" in command or "s3 rm" in command for command in commands)
-    downloads = [command for command in commands if command.startswith("s3 cp s3://")]
-    assert [command.split()[2] for command in downloads] == expected_urls
+    downloads = [command for command in commands if command.startswith("s3api get-object ")]
+    assert [command.split()[5] for command in downloads] == [
+        f"views/{n}.json" for n in expected_names
+    ]
+    assert all("--bucket operator-selected-serving " in cmd for cmd in downloads)
+    assert not any(cmd.startswith("s3api head-object ") for cmd in commands)
     assert (
         completed.stdout
         == f"portfolio views verified from remote readback: {len(expected_names)}\n"
@@ -807,7 +813,9 @@ def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, fai
     environment = _environment(bin_dir, log)
     environment["GITHUB_ACTIONS"] = "true"
     if failure == "RELEASE":
-        environment["LEASE_FAKE_RELEASE_ON"] = f"s3 cp s3://baibai-serving/views/{name}.json "
+        environment["LEASE_FAKE_RELEASE_ON"] = (
+            f"s3api get-object --bucket baibai-serving --key views/{name}.json "
+        )
     elif failure == "UPLOAD":
         environment["AWS_FAKE_FAIL_UPLOAD_KEY"] = f"views/{name}.json"
     else:
@@ -847,7 +855,7 @@ def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, fai
     if failure == "UPLOAD":
         assert f"portfolio view upload failed: {name}" in completed.stderr
         assert not any(
-            command.startswith(f"s3 cp s3://baibai-serving/views/{name}.json ")
+            command.startswith(f"s3api get-object --bucket baibai-serving --key views/{name}.json ")
             for command in commands
         )
 
