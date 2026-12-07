@@ -22,10 +22,11 @@ repository rootのBashで、依頼された対象だけを操作する。[archit
 非公開の`baibai-stores`の秘密・endpoint・原文・DB・原稿はGit・Issue・公開log/artifactに載せない。writer secretは取得/公開step、`DISCORD_WEBHOOK_URL`は通知stepだけに渡す。ローカルCLI・setupが`.env`を自動で読むとは限らない。必要な場合だけ、認可済みの値を[設定例](../.env.sample)に従ってBash用に引用し、repository rootで読み込む。`set -x`は使わない。
 
 ```bash
-set -a
-source .env
-set +a
+load_project_env() { local -; set -a; source ./.env; }
+load_project_env
 ```
+
+作業中のリポジトリの `.env` だけを読み込む。失敗したときは途中まで反映された設定で続けず、ファイルを直して新しいシェルでやり直す。
 
 Actionsの手動起動は、読み込んだ `GH_ACTIONS_TOKEN` をその `gh workflow run` または `publish.sh` にだけ `GH_TOKEN` として渡す。`.env` を読み込むだけでは `gh` の保存済みログインは切り替わらない。PR・pushの認証とは分け、常時exportやログイン変更はしない。
 
@@ -316,7 +317,12 @@ FRED確認state自体の欠落は[通常recheck-source](#経済原本)へ。他s
 3. **本番反映（日米共通）**: App保存が返した `proposal_id` を `PROPOSAL_ID` に設定する。任意の `--check` は読み取り鍵で対象バケット・R2の版・一時Appスナップショット中の提案IDを確認し、PUTもActions起動もしない。実反映は版を改めて照合し、R2書き込み鍵と[実行前に読み込んだActions専用キー](#actions-write-boundary)を使う。
 
 ```bash
-jobs/scripts/publish.sh --bucket baibai-stores --proposal-id "$PROPOSAL_ID" --check
+jobs/scripts/publish.sh --bucket baibai-stores --proposal-id "${PROPOSAL_ID:?}" --check
+```
+
+確認だけならここで終了する。確認に失敗した場合は原因を解消し、実反映には進まない。本番へ反映する場合だけ次を実行する。
+
+```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?GH_ACTIONS_TOKENを設定してください}" \
   jobs/scripts/publish.sh --bucket baibai-stores --proposal-id "$PROPOSAL_ID"
 ```
