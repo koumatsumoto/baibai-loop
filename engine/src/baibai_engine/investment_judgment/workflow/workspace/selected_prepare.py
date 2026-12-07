@@ -38,8 +38,8 @@ from baibai_engine.investment_judgment.workflow.selection_policy import (
 )
 from baibai_engine.investment_judgment.workflow.workspace.admission import (
     WORKSPACE_SCHEMA_VERSION,
+    read_workspace_operation,
     validate_workspace_selection,
-    workspace_selection,
 )
 from baibai_engine.investment_judgment.workflow.workspace.files import (
     ResearchWorkspaceConflictError,
@@ -164,13 +164,10 @@ def prepare_selected_workspace(
     manifest_path = workspace / "manifest.yaml"
     if manifest_path.exists():
         manifest = _load_mapping(manifest_path, label="workspace manifest")
-        manifest_selection = workspace_selection(manifest, db_path=db_path)
-        if not _same_draft(manifest_selection, draft):
-            raise ResearchWorkspaceConflictError("workspace has a different fixed selection")
-        del manifest_selection
-        return resume_selected_workspace(
-            operation_id=str(manifest["operation_id"]),
-            db_path=db_path,
+        return _resume_saved(
+            read_workspace_operation(manifest, db_path=db_path),
+            manifest,
+            draft=draft,
             workspace=workspace,
             now=now,
             force=force,
@@ -252,15 +249,36 @@ def resume_selected_workspace(
     company_growth_periods: int | EllipsisType | None = ...,
 ) -> SelectedResearchPreparation:
     operation = OperationService(db_path).get(operation_id)
+    manifest_path = workspace / "manifest.yaml"
+    return _resume_saved(
+        operation,
+        _load_mapping(manifest_path, label="workspace manifest")
+        if manifest_path.exists()
+        else None,
+        workspace=workspace,
+        now=now,
+        force=force,
+        company_growth_periods=company_growth_periods,
+    )
+
+
+def _resume_saved(
+    operation: OperationSession,
+    manifest: dict[str, object] | None,
+    *,
+    workspace: Path,
+    now: datetime,
+    force: bool,
+    company_growth_periods: int | EllipsisType | None,
+    draft: GeneratedResearchSelectionDraft | None = None,
+) -> SelectedResearchPreparation:
+    # 両入口とも、束縛確認から生成ファイルの修復まで同じ固定Operationを使う。
     selection: GeneratedResearchSelectionV5 | None
     _require_resume_time(operation, now=now)
-    manifest_path = workspace / "manifest.yaml"
-    if manifest_path.exists():
-        manifest = _load_mapping(manifest_path, label="workspace manifest")
-        if manifest.get("operation_id") != operation_id:
-            raise ResearchWorkspaceConflictError("workspace belongs to another Operation")
-        # Force repairs generated projection, never changes binding or authored drafts.
+    if manifest is not None:
         selection = validate_workspace_selection(manifest, operation=operation)
+        if draft is not None and not _same_draft(selection, draft):
+            raise ResearchWorkspaceConflictError("workspace has a different fixed selection")
         if manifest.get("holding_ticker") is not None:
             raise ResearchWorkspaceConflictError(
                 "prepare requires the Operation's root workspace, not a holdings/<ticker> child"
@@ -312,15 +330,14 @@ def _materialize(
     try:
         workspace.mkdir(parents=True, exist_ok=True)
         inputs_path = workspace / "domain-inputs.yaml"
-        if (
-            inputs_path.exists()
-            and not force
-            and _load_mapping(inputs_path, label="domain inputs") != projection
-        ):
+        if force or not inputs_path.exists():
+            _write_workspace_file(inputs_path, projection)
+            if _load_mapping(inputs_path, label="domain inputs") != projection:
+                raise OSError("workspace projection readback failed")
+        elif _load_mapping(inputs_path, label="domain inputs") != projection:
             raise ResearchWorkspaceConflictError(
                 "generated input drift; use --force to repair the projection"
             )
-        _write_workspace_file(inputs_path, projection)
         _write_workspace_file(workspace / "manifest.yaml", manifest)
         for target in selection.targets:
             if target.purpose == "holding":
@@ -334,10 +351,7 @@ def _materialize(
                         "domain_inputs_ref": "../../domain-inputs.yaml",
                     },
                 )
-        if (
-            _load_mapping(workspace / "manifest.yaml", label="manifest") != manifest
-            or _load_mapping(inputs_path, label="domain inputs") != projection
-        ):
+        if _load_mapping(workspace / "manifest.yaml", label="manifest") != manifest:
             raise OSError("workspace projection readback failed")
     except (OSError, ValueError, ResearchWorkspaceError) as error:
         raise ResearchWorkspaceConflictError(
