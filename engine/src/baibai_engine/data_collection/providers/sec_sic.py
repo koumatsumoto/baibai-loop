@@ -64,6 +64,7 @@ _NON_FINANCIAL = frozenset(
         "3711",
         "3721",
         "3841",
+        "4512",  # Scheduled air transportation.
         "4813",
         "4911",
         "5311",
