@@ -77,3 +77,21 @@ it('keeps a material late caveat in detail, instead of truncating it into a misl
   expect(rendered).toContain(item.rationale)
   expect(currentProposalHref('/proposal', 'example/one', 'JP:1234')).toBe('/proposal?proposal=example%2Fone&ticker=JP%3A1234')
 })
+
+it('distinguishes the saved cash comparison from a long authored reason or a missing decision', () => {
+  const saved = usProposalFixture.proposal!
+  const reason = '条件を会社資料と照合した。'.repeat(20) + 'ただし次の開示で判断が変わる。'
+  const view = { ...usProposalFixture, proposal: { ...saved, reason } }
+  const list = renderUS(view)
+  expect(list).toContain('見送り')
+  expect(list).toContain('2027-02-15までの試算。無利息のUSD現金との差（1株当たり、税・費用・為替を除く）：基本 +6.50 USD、下方 -20.50 USD。')
+  expect(list).not.toContain('条件を会社資料と照合した。')
+  expect(renderUS(view, new URLSearchParams({ proposal: saved.proposal_id, ticker: saved.ticker }).toString())).toContain(reason)
+
+  // Even when a comparison is present, it is not the reason for an unresolved judgment.
+  const wait = renderUS({ ...view, proposal: { ...view.proposal, action: 'defer' } })
+  expect(wait).toContain('判断保留')
+  expect(wait).toContain('見直し条件：' + saved.revisit_when)
+  expect(wait).not.toContain('基本 +6.50 USD')
+  expect(renderUS(usProposalFixture)).toContain(saved.reason)
+})
