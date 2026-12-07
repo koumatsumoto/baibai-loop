@@ -224,3 +224,26 @@ def test_create_only_objects_use_one_get_while_current_markers_are_rechecked(
     assert Counter(key for key in checked if key in fixed_keys) == Counter(fixed_keys)
     assert fixed_keys.isdisjoint(store.head_keys)
     assert not store.put_keys
+
+
+def test_selecting_overlapping_stages_does_not_rewalk_accounted_rows(publication, monkeypatch):
+    import baibai_jobs.integration.external_assessment_ready as ready
+    from baibai_jobs.acquisition.external_assessments.cohorts import CohortResult
+
+    store, _, _, latest = cumulative_pair(publication)
+    visits = Counter()
+    observations, require_extension = CohortResult.observations, ready.require_extension
+
+    def observed(result):
+        visits["typed_rows"] += len(result.entries)
+        return observations.__get__(result)
+
+    def compare(previous, candidate):
+        if previous is candidate:
+            visits["identical_rows"] += len(previous.result.entries)
+        return require_extension(previous, candidate)
+
+    monkeypatch.setattr(CohortResult, "observations", property(observed))
+    monkeypatch.setattr(ready, "require_extension", compare)
+    assert available_ready(store) == ([latest], [])
+    assert visits == {}
