@@ -26,31 +26,19 @@ _GROUPS = {
     "jquants_flows": "jquants",
     "jquants_indices": "jquants",
 }
-_BULK = frozenset(
-    {"boj", "ecb_fx", "fred_csv", "estat", "estat_dashboard", "mof_jgb", "umich_sca", "multpl"}
-)
 
 
 @dataclass(frozen=True, slots=True)
 class RefreshPolicy:
     acquisition_group: str
-    mode: str
+    current_only: bool
     lookback_days: int
 
 
 def source_policy(source: SourceDefinition) -> RefreshPolicy:
-    mode = "range"
-    if source.provider in _BULK:
-        mode = "bulk_then_filter"
-    elif source.provider == "matsui_margin":
-        mode = "current_only"
-    elif source.provider in {"spglobal_pmi", "tsr_bankruptcies"}:
-        mode = "documents"
-    elif source.provider == "jquants_options":
-        mode = "day_requests"
     return RefreshPolicy(
         acquisition_group=_GROUPS.get(source.provider, source.provider),
-        mode=mode,
+        current_only=source.provider == "matsui_margin",
         lookback_days=LATEST_FETCH_LOOKBACK_DAYS.get(
             source.frequency, DEFAULT_LATEST_LOOKBACK_DAYS
         ),
@@ -66,7 +54,7 @@ def acquisition_groups() -> tuple[str, ...]:
 def recent_start(source: SourceDefinition, end: date) -> date:
     """The revision-check window never implicitly resumes a failed history rebuild."""
     policy = source_policy(source)
-    if policy.mode == "current_only":
+    if policy.current_only:
         return end
     return end - timedelta(days=policy.lookback_days)
 
@@ -83,21 +71,10 @@ def recovery_ranges(
     so a failed range does not imply that all its originals are missing.
     """
     policy = source_policy(source)
-    if policy.mode == "current_only":
+    if policy.current_only:
         return ()
-    recent = recent_start(source, end)
-    last = recent - timedelta(days=1)
-    rows = connection.execute(
-        "SELECT range_start, range_end, status FROM economic_source_runs "
-        "WHERE source_id = ? AND range_start <= ? ORDER BY range_start, range_end",
-        (source.source_id, end.isoformat()),
-    ).fetchall()
-    anchors: list[date] = []
-    for start_raw, end_raw, status in rows:
-        start, finish = date.fromisoformat(start_raw), date.fromisoformat(end_raw)
-        if status == "ok" or (finish - start).days <= policy.lookback_days:
-            anchors.append(start)
-    first = min(anchors, default=None)
+    last = end - timedelta(days=policy.lookback_days + 1)
+    first = _ongoing_start(connection, source.source_id, end, policy.lookback_days)
     return () if first is None or first > last else _missing_ranges(connection, source, first, last)
 
 
@@ -108,19 +85,15 @@ def explicit_recovery_ranges(
     if source.provider == "fred_csv":
         return ()
     pending: list[tuple[date, date]] = []
-    anchor_row = connection.execute(
-        "SELECT MIN(range_start) FROM economic_source_runs WHERE source_id = ? "
-        "AND (status = 'ok' OR julianday(range_end) - julianday(range_start) <= ?)",
-        (source.source_id, source_policy(source).lookback_days),
-    ).fetchone()
-    anchor = date.fromisoformat(anchor_row[0]) if anchor_row and anchor_row[0] else None
+    window = source_policy(source).lookback_days
+    anchor = _ongoing_start(connection, source.source_id, end, window)
     for start_raw, end_raw in connection.execute(
         "SELECT DISTINCT range_start, range_end FROM economic_source_runs "
         "WHERE source_id = ? AND status = 'failed' AND range_start <= ?",
         (source.source_id, end.isoformat()),
     ):
         first, finish = date.fromisoformat(start_raw), date.fromisoformat(end_raw)
-        if (finish - first).days <= source_policy(source).lookback_days:
+        if (finish - first).days <= window:
             continue
         last = min(end, finish)
         if anchor is not None:
@@ -128,6 +101,19 @@ def explicit_recovery_ranges(
         if first <= last:
             pending.extend(_missing_ranges(connection, source, first, last))
     return tuple(sorted(set(pending)))
+
+
+def _ongoing_start(
+    connection: sqlite3.Connection, source_id: str, end: date, lookback_days: int
+) -> date | None:
+    """Earliest success or ordinary-sized attempt on or before the requested date."""
+    (first,) = connection.execute(
+        "SELECT MIN(range_start) FROM economic_source_runs "
+        "WHERE source_id = ? AND range_start <= ? "
+        "AND (status = 'ok' OR julianday(range_end) - julianday(range_start) <= ?)",
+        (source_id, end.isoformat(), lookback_days),
+    ).fetchone()
+    return date.fromisoformat(first) if first is not None else None
 
 
 def _missing_ranges(
