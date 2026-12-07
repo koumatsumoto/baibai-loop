@@ -35,6 +35,38 @@ from .selection_query import find_publication_header, parse_publication_header, 
 _CODEC = TypeAdapter(ScreeningSelection)
 
 
+def _require_us_model_evidence(
+    connection: sqlite3.Connection, metadata: GenerationMetadata, result: USDiscoverySelection
+) -> None:
+    """US の研究候補が依拠する保存モデルを確認する。候補は再選定しない。"""
+
+    def subjects(model_id: str) -> set[str]:
+        return {
+            subject
+            for (subject,) in connection.execute(
+                "SELECT subject FROM generated_model WHERE generation_id=? AND model_id=?",
+                (metadata.generation_id, model_id),
+            )
+        }
+
+    if subjects("technical_analysis") != {
+        row.instrument_id for row in result.rows if not row.missing_current
+    }:
+        raise ValueError("US selection differs from saved technical models")
+    if result.includes_financial_screening:
+        financial_subjects = subjects("company_financials")
+        if (
+            any(
+                row.financial
+                and row.financial.admits_research
+                and row.instrument_id not in financial_subjects
+                for row in result.rows
+            )
+            or "financial" not in metadata.inputs
+        ):
+            raise ValueError("US financial selection lacks its fixed model evidence")
+
+
 class ScreeningSelectionStore:
     def __init__(self, path: Path | None = None) -> None:
         self._path = path
@@ -62,82 +94,42 @@ class ScreeningSelectionStore:
         )
         payload = encode_json(_CODEC.dump_python(selection, mode="json")).encode()
         initialize_run_store(self._path)
-        with closing(connect_rw(self._path)) as connection:
+        with closing(connect_rw(self._path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            try:
-                header = connection.execute(
-                    "SELECT header FROM model_generation WHERE generation_id=?",
-                    (selection.generation_id,),
-                ).fetchone()
-                metadata = GenerationMetadata.model_validate_json(header[0]) if header else None
-                if metadata is not None:
-                    validate_selection_generation(
-                        selection, generation_id=metadata.generation_id, market=metadata.market
-                    )
-                existing = connection.execute(
-                    "SELECT payload_gzip FROM screening_selection WHERE selection_id=?",
-                    (selection_id,),
-                ).fetchone()
-                if existing is not None:
-                    if gzip.decompress(existing[0]) != payload:
-                        raise ValueError("selection identity has different content")
-                    connection.commit()
-                    return False
-                if metadata is not None and isinstance(
-                    selection.result, (DiscoverySelection, USDiscoverySelection)
-                ):
-                    # Use the saved plan, not model availability or a new universe.
-                    require_discovery_stock_plan(metadata, selection.universe_tickers)
-                    if isinstance(selection.result, USDiscoverySelection):
-                        measured = {
-                            row[0]
-                            for row in connection.execute(
-                                "SELECT subject FROM generated_model "
-                                "WHERE generation_id=? AND model_id='technical_analysis'",
-                                (selection.generation_id,),
-                            )
-                        }
-                        if measured != {
-                            row.instrument_id
-                            for row in selection.result.rows
-                            if not row.missing_current
-                        }:
-                            raise ValueError("US selection differs from saved technical models")
-                        if selection.result.includes_financial_screening:
-                            financial_subjects = {
-                                r[0]
-                                for r in connection.execute(
-                                    "SELECT subject FROM generated_model "
-                                    "WHERE generation_id=? AND model_id='company_financials'",
-                                    (selection.generation_id,),
-                                )
-                            }
-                            if (
-                                any(
-                                    row.financial
-                                    and row.financial.admits_research
-                                    and row.instrument_id not in financial_subjects
-                                    for row in selection.result.rows
-                                )
-                                or "financial" not in metadata.inputs
-                            ):
-                                raise ValueError(
-                                    "US financial selection lacks its fixed model evidence"
-                                )
-                connection.execute(
-                    "INSERT INTO screening_selection VALUES (?,?,?,?)",
-                    (
-                        selection_id,
-                        selection.generation_id,
-                        datetime.now(UTC).isoformat(timespec="microseconds"),
-                        gzip.compress(payload, mtime=0),
-                    ),
+            header = connection.execute(
+                "SELECT header FROM model_generation WHERE generation_id=?",
+                (selection.generation_id,),
+            ).fetchone()
+            metadata = GenerationMetadata.model_validate_json(header[0]) if header else None
+            if metadata is not None:
+                validate_selection_generation(
+                    selection, generation_id=metadata.generation_id, market=metadata.market
                 )
-                connection.commit()
-                return True
-            except BaseException:
-                connection.rollback()
-                raise
+            existing = connection.execute(
+                "SELECT payload_gzip FROM screening_selection WHERE selection_id=?",
+                (selection_id,),
+            ).fetchone()
+            if existing is not None:
+                if gzip.decompress(existing[0]) != payload:
+                    raise ValueError("selection identity has different content")
+                return False
+            if metadata is not None and isinstance(
+                selection.result, (DiscoverySelection, USDiscoverySelection)
+            ):
+                # Use the saved plan, not model availability or a new universe.
+                require_discovery_stock_plan(metadata, selection.universe_tickers)
+                if isinstance(selection.result, USDiscoverySelection):
+                    _require_us_model_evidence(connection, metadata, selection.result)
+            connection.execute(
+                "INSERT INTO screening_selection VALUES (?,?,?,?)",
+                (
+                    selection_id,
+                    selection.generation_id,
+                    datetime.now(UTC).isoformat(timespec="microseconds"),
+                    gzip.compress(payload, mtime=0),
+                ),
+            )
+            return True
 
     def retain_latest_us(
         self, previous: Path, *, unless_newer: tuple[date, datetime] | None = None
