@@ -15,6 +15,7 @@ from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
     USDiscoverySelection,
     USSelectionRow,
+    validate_selection_generation,
     validate_selection_source,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import (
@@ -67,11 +68,8 @@ class ScreeningSelectionStore:
                 ).fetchone()
                 metadata = GenerationMetadata.model_validate_json(header[0]) if header else None
                 if metadata is not None:
-                    validate_selection_source(
-                        selection,
-                        selection_id=selection_id,
-                        generation_id=metadata.generation_id,
-                        market=metadata.market,
+                    validate_selection_generation(
+                        selection, generation_id=metadata.generation_id, market=metadata.market
                     )
                 existing = connection.execute(
                     "SELECT payload_gzip FROM screening_selection WHERE selection_id=?",

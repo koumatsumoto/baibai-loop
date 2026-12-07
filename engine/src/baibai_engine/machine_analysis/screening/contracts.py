@@ -134,6 +134,16 @@ class ScreeningSelection:
     ] = None
 
 
+def validate_selection_generation(
+    selection: ScreeningSelection, *, generation_id: str, market: GenerationMarket | None
+) -> None:
+    if selection.generation_id != generation_id:
+        raise ValueError("screening selection differs from the chosen generation")
+    us = isinstance(selection.result, USDiscoverySelection)
+    if market is not None and us != (market == "US"):
+        raise ValueError("screening selection differs from the generation market")
+
+
 def validate_selection_source(
     selection: ScreeningSelection,
     *,
@@ -141,12 +151,8 @@ def validate_selection_source(
     generation_id: str,
     market: GenerationMarket | None = None,
 ) -> None:
-    if selection.generation_id != generation_id:
-        raise ValueError("screening selection differs from the chosen generation")
+    validate_selection_generation(selection, generation_id=generation_id, market=market)
     result = selection.result
-    us = isinstance(result, USDiscoverySelection)
-    if market is not None and us != (market == "US"):
-        raise ValueError("screening selection differs from the generation market")
     us_id = us_technical_publication_id(generation_id)
     multi_id = f"selection-{generation_id}-{US_MULTI_PATH_METHOD}"
     if isinstance(result, USDiscoverySelection):
