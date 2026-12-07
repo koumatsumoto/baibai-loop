@@ -92,7 +92,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v19"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v20"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -584,13 +584,15 @@ def _read_fixed(
             cutoff=cutoff,
         )
         observed_issuer = replace(replayed, symbols=initial.symbols)
+        balance_only = isinstance(period, SecFiscalYearInput) and period.prior_year is None
+        issuer_without_cover = None if balance_only else observed_issuer
         cover = refs.filings[period.filing.accession].cover
         if cover is None:
-            return observed_issuer, {}
+            return issuer_without_cover, {}
         try:
             cover_bytes = body(cover)
         except (OSError, ValueError, LakePublishError):
-            return observed_issuer, {}  # Periods are verified without guessing a security class.
+            return issuer_without_cover, {}
         original_cover = SecFilingCoverCapture(
             cover.url,
             cover.url,
@@ -620,6 +622,11 @@ def _read_fixed(
         elif isinstance(replayed.periodic, tuple):
             # Year-end equity is a reported balance, not a reconstructed fourth quarter.
             eq = observe_sec_year_end_equity(period, expected_cik=cik, cutoff=cutoff)
+        equity = (
+            USQuarterEndEquity(eq.issuer_cik, eq.accession, eq.period_end, eq.amount_usd)
+            if isinstance(eq, SecParentEquity)
+            else None
+        )
         actual_clocks = [
             original_cover.received_at,
             period.capture.received_at,
@@ -648,13 +655,14 @@ def _read_fixed(
                 available_at=max(actual_clocks),
                 common_stock=observed.common_stock,
                 operating_margin_applicable=margin_applicable,
-                equity=USQuarterEndEquity(eq.issuer_cik, eq.accession, eq.period_end, eq.amount_usd)
-                if isinstance(eq, SecParentEquity)
-                else None,
+                equity=equity if not balance_only or observed.common_stock is True else None,
                 annual=USTTMOperatingIncome(ttm.issuer_cik, ttm.period, ttm.amount_usd)
                 if isinstance(ttm, SecTTMOperatingIncome)
                 else None,
             )
+        if balance_only and not any(stock.equity is not None for stock in operands.values()):
+            # No comparable statements or usable balance independently worth publishing.
+            return None, {}
         return observed_issuer, operands
 
     work = (

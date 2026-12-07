@@ -54,7 +54,7 @@ class SecFiscalYearInput:
     capture: SecCompanyFactsCapture
     filing: SecFilingWitness
     current_year: SecReportedDuration
-    prior_year: SecReportedDuration
+    prior_year: SecReportedDuration | None
     publicly_observed_by: SecPublicFilingObservation | None = None
 
     @property
