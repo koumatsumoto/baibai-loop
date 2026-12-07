@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import MockTransport
+from tests.engine.storage.test_r2_verified_read import Body, bind, make_store, response
 from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.jobs.integration.test_alpaca_research_scope import _CLOSE, _asset, _receipt
 from tests.jobs.integration.test_us_split_starter import _raw
@@ -33,6 +34,39 @@ NY = ZoneInfo("America/New_York")
 
 
 @pytest.mark.parametrize(
+    ("kind", "reads_body"),
+    [("other_generation", False), ("no_etag", False), ("no_size", False), ("wrong_body", True)],
+)
+def test_industry_read_checks_the_admitted_digest_before_consuming_body(
+    monkeypatch, kind, reads_body
+):
+    payload = b"other current generation"
+    actual = sha256(payload).hexdigest()
+    admitted = actual if kind in {"no_etag", "no_size"} else "0" * 64
+    body = Body(payload)
+    headers = response(
+        body,
+        ContentLength=len(payload),
+        Metadata={"sha256": admitted if kind == "wrong_body" else actual},
+    )
+    if kind == "no_etag":
+        del headers["ETag"]
+    if kind == "no_size":
+        del headers["ContentLength"]
+    store = make_store()
+    calls = bind(monkeypatch, store, headers)
+    assert (
+        read_retained_us_industry(
+            store, us_session=_CLOSE.date(), cutoff=_CUTOFF, admitted_sha256=admitted
+        )
+        is None
+    )
+    assert calls == [{"Bucket": "fixture", "Key": SPLIT_CURRENT_KEY}]
+    assert body.reads == ([len(payload) + 1] if reads_body else [])
+    assert body.closed
+
+
+@pytest.mark.parametrize(
     "case",
     [
         "complete",
@@ -48,7 +82,7 @@ NY = ZoneInfo("America/New_York")
         "unrelated_raw_missing",
     ],
 )
-def test_real_closed_split_replay_exposes_opt_in_context(case):
+def test_real_closed_split_replay_exposes_opt_in_context(case, monkeypatch):
     prior = [_asset(1, "AAPL"), _asset(2, "SPY", "ARCA"), _asset(3, "SOXX")]
     listings = prior[:]
     if case == "unsupported":
@@ -149,6 +183,22 @@ def test_real_closed_split_replay_exposes_opt_in_context(case):
 
     assert retained() == result.us_industry
     if case == "complete":
+        adapter, body = make_store(), Body(wire)
+        calls = bind(
+            monkeypatch,
+            adapter,
+            response(body, ContentLength=len(wire), Metadata={"sha256": digest}),
+        )
+        with adapter.fixed_get_worker_scope(lambda: None):
+            assert (
+                read_retained_us_industry(
+                    adapter, us_session=us_session, cutoff=source.cutoff_at, admitted_sha256=digest
+                )
+                == result.us_industry
+            )
+        assert len(calls) == 1
+        assert body.reads == [len(wire) + 1]
+        assert body.closed
         assert retained(day=us_session - timedelta(days=1)) is None
         assert retained(day=us_session + timedelta(days=1)) is None
         assert retained(cutoff=source.cutoff_at - timedelta(microseconds=1)) is None

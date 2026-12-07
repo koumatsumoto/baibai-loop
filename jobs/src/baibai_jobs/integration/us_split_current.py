@@ -71,17 +71,26 @@ type SaveDisposition = Literal[
 ]
 
 
-def _checked(
-    store: CheckedObjectMetadataReader, key: str, *, max_bytes: int
+def _current(
+    store: CheckedObjectMetadataReader, *, admitted_sha256: str | None = None
 ) -> tuple[bytes, RemoteObject] | None:
-    # Only the object observed in a single response matters, not whether it stays current.
+    # Read a single generation; a known digest can exclude other bodies before transfer.
     if isinstance(store, Boto3R2Store):
-        return store.get_checked_object(key, max_bytes=max_bytes, single_attempt=True)
-    return store.get_checked_object(key, max_bytes=max_bytes)
-
-
-def _current(store: CheckedObjectMetadataReader) -> tuple[bytes, RemoteObject] | None:
-    return _checked(store, SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
+        if admitted_sha256 is not None:
+            try:
+                return store.get_verified_object(
+                    SPLIT_CURRENT_KEY,
+                    sha256=admitted_sha256,
+                    max_bytes=WIRE_LIMIT,
+                    single_attempt=True,
+                )
+            except KeyError as error:
+                # Both retained and unpinned current inputs are optional on incomplete headers.
+                raise LakePublishError("current split response is missing metadata") from error
+        return store.get_checked_object(
+            SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT, single_attempt=True
+        )
+    return store.get_checked_object(SPLIT_CURRENT_KEY, max_bytes=WIRE_LIMIT)
 
 
 def read_current_us_split_wire(
@@ -326,7 +335,7 @@ def read_retained_us_industry(
 ) -> USIndustryMarketObservation | None:
     """Reuse the admitted US session and exact split without contacting Alpaca."""
     try:
-        found = _current(store)
+        found = _current(store, admitted_sha256=admitted_sha256)
         if found is None:
             return None
         data, metadata = found
