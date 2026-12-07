@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from decimal import Decimal
 from functools import cache
+from typing import NamedTuple
 from urllib.parse import parse_qsl, urlsplit
 
 from baibai_engine.investment_judgment.stock_assessment.scenario import (
@@ -68,6 +69,14 @@ from baibai_web.readmodel.proposal_models import (
     SavedValueRealizationView,
     UnfinishedResearchView,
 )
+
+
+class SavedProposalProjection(NamedTuple):
+    """The verified source and the read-only representation built from it."""
+
+    source: TradeProposal
+    view: SavedProposalView
+
 
 _SourceViews = Callable[[Iterable[str]], list[SavedAssessmentSourceView]]
 

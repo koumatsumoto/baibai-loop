@@ -8,7 +8,6 @@ from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.query import (
     ProposalRecordReader,
     load_proposal_with_assessments,
@@ -17,6 +16,7 @@ from baibai_engine.investment_judgment.trade_proposal.query import (
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_web.readmodel.builders.proposal import (
+    SavedProposalProjection,
     project_saved_market_context,
     project_saved_proposal,
 )
@@ -60,9 +60,11 @@ def _read_latest(
     try:
         records = ProposalRecordReader(connection)
         proposal_id = records.latest_id()
-        proposal = None
-        if proposal_id is not None:
-            _, proposal = read_saved_proposal_with_view(connection, proposal_id, records)
+        proposal = (
+            None
+            if proposal_id is None
+            else read_saved_proposal_with_view(connection, proposal_id, records).view
+        )
     except _READ_ERRORS:
         return _view(generated_at, unavailable=True)
     return _view(generated_at, proposal=proposal)
@@ -85,7 +87,7 @@ def _view(
 
 def read_saved_proposal_with_view(
     connection: sqlite3.Connection, proposal_id: str, records: ProposalRecordReader
-) -> tuple[TradeProposal, SavedProposalView]:
+) -> SavedProposalProjection:
     """Keep the verified source with its projection for same-snapshot acceptance."""
     proposal, pairs = load_proposal_with_assessments(connection, proposal_id)
     view = project_saved_proposal(proposal, pairs)
@@ -102,4 +104,4 @@ def read_saved_proposal_with_view(
                     ),
                 }
             )
-    return proposal, view
+    return SavedProposalProjection(proposal, view)
