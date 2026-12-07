@@ -353,10 +353,13 @@ def collect_proposal_inputs(
 def proposal_liquidity_context(
     selection: GeneratedResearchSelectionV5,
 ) -> tuple[GeneratedLiquidityContext, ...]:
+    if not selection.targets:
+        return ()
     generation = selection.inputs.generation
+    by_subject = {m.subject: m for m in generation.models if m.model_id == "market_context"}
     generated: list[GeneratedLiquidityContext] = []
     for target in selection.targets:
-        model = generation.result("market_context", target.ticker)
+        model = by_subject.get(target.ticker)
         price = None if model is None else model.payload.get("price")
         try:
             adv = (
