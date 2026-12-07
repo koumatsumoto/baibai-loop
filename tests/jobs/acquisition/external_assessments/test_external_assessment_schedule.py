@@ -258,7 +258,7 @@ def test_workflow_pins_original_clock_and_passes_inputs_through_env(tmp_path, ev
     job = workflow["jobs"]["plan"]
     assert job["permissions"] == {"contents": "read", "actions": "read"}
     steps = {step.get("id"): step for step in job["steps"] if step.get("id")}
-    assert "actions/runs/$GITHUB_RUN_ID" in steps["clock"]["run"]
+    assert steps["clock"]["run"] == "bash jobs/scripts/original-run-clock.sh"
     fake_uv = tmp_path / "uv"
     fake_uv.write_text('#!/bin/sh\nprintf \'%s\\n\' "$@" >> "$ARGUMENTS"\n')
     fake_uv.chmod(0o700)

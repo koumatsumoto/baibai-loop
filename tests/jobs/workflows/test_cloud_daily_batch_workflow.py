@@ -503,7 +503,7 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
     job = workflow["jobs"]["us-market"] if entry == "daily" else us_workflow["jobs"]["acquire"]
     steps = {step["id"]: step for step in job["steps"] if "id" in step}
     assert steps["clock"]["env"] == {"GH_TOKEN": "${{ github.token }}"}
-    assert ".created_at" in steps["clock"]["run"]
+    assert steps["clock"]["run"] == "bash jobs/scripts/original-run-clock.sh"
     step = steps["us-market-inputs"]
     assert step["env"]["RUN_CREATED_AT"] == "${{ steps.clock.outputs.created_at }}"
     assert "ASOF" not in str(step)

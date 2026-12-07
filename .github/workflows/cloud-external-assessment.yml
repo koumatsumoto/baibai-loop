@@ -52,9 +52,7 @@ jobs:
         if: ${{ github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          created_at="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.created_at')"
-          printf 'created_at=%s\n' "$created_at" >> "$GITHUB_OUTPUT"
+        run: bash jobs/scripts/original-run-clock.sh
       - name: Resolve source cycle candidates before credentials
         id: plan
         env:

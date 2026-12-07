@@ -77,6 +77,7 @@ def _run_plan(
     }
     subprocess.run(
         ["bash", "-euo", "pipefail", "-c", steps["clock"]["run"]],
+        cwd=ROOT,
         env=env,
         check=True,
         capture_output=True,
