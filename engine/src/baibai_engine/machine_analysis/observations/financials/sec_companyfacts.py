@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, Inexact, localcontext
+from functools import cached_property
 from hashlib import sha256
 from typing import Literal
 
@@ -26,7 +27,7 @@ _REVENUE_CONCEPTS: tuple[SecRevenueConcept, ...] = (
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class SecCompanyFactsCapture:
     """Original bytes and a source-qualified immutable receipt reference."""
 
@@ -34,6 +35,11 @@ class SecCompanyFactsCapture:
     received_at: datetime
     body_sha256: str
     body: bytes = field(repr=False)
+
+    @cached_property
+    def _document(self) -> dict[str, object]:
+        """Decode immutable bytes once per capture; filing and cutoff checks stay per use."""
+        return _read_companyfacts(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -445,7 +451,7 @@ def _pin_companyfacts(
     # CompanyFacts can carry prior-year columns under the current accession.
     if observed is not None and observed.report_end != current_period_end:
         return "filing_period_mismatch"
-    document = _read_companyfacts(capture)
+    document = capture._document
     if _cik(document.get("cik"), allow_integer=True) != issuer:
         raise ValueError("CompanyFacts CIK does not match the expected issuer")
     facts = _object(document.get("facts"), "facts")
