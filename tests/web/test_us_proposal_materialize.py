@@ -808,6 +808,31 @@ def test_unrepresentable_exchange_date_does_not_promote_older_us_decision(tmp_pa
     assert us.status == "unavailable"
 
 
+def test_latest_us_tie_uses_proposal_id_without_order_of_insertion(tmp_path):
+    app = tmp_path / "isolated.sqlite"
+    initialize_database(app)
+    latest = _save_us(
+        app,
+        "us-proposal-z",
+        published_at=PUBLISHED_US + timedelta(microseconds=1),
+    )
+    # A later insert does not win a tie, or beat a later instant with a larger ID.
+    _save_us(
+        app,
+        "us-proposal-a",
+        published_at=PUBLISHED_US + timedelta(microseconds=1),
+    )
+    _save_us(app, "us-proposal-zz", published_at=PUBLISHED_US)
+    before = app.read_bytes()
+    _, view = proposal_source.read_serving_proposal_views(app, generated_at=STAMP)
+    assert view.status == "ready"
+    assert view.proposal is not None
+    assert view.proposal.proposal_id == latest.decision.proposal_id
+    assert view.proposal.draft_sha256 == latest.review.draft_sha256
+    assert view.proposal.published_at == latest.published_at
+    assert app.read_bytes() == before
+
+
 def test_invalid_old_us_body_is_never_read_in_current_projection(tmp_path):
     app = tmp_path / "isolated.sqlite"
     initialize_database(app)

@@ -1140,10 +1140,11 @@ def load_us_proposal(connection: sqlite3.Connection, proposal_id: str) -> USProp
 
 
 def load_latest_us_proposal(connection: sqlite3.Connection) -> USProposal | None:
-    """Read the latest US decision by UTC publication, without falling back if unreadable."""
+    """Rank headers and read just the winning body, without a second statement or fallback."""
     return _load_row(
         connection.execute(
             "SELECT proposal_id, published_at, payload FROM us_equity_proposal "
-            "ORDER BY published_at DESC, proposal_id DESC LIMIT 1"
+            "WHERE proposal_id = (SELECT proposal_id FROM us_equity_proposal "
+            "ORDER BY published_at DESC, proposal_id DESC LIMIT 1)"
         ).fetchone()
     )
