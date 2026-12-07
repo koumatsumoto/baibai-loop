@@ -27,6 +27,7 @@ from baibai_engine.storage.objects.r2 import (
     ObjectMetadataReader,
     ObjectStore,
     R2Error,
+    RemoteObject,
 )
 from baibai_jobs.acquisition.external_assessments.identity import (
     RAW_BUNDLE_FORMAT,
@@ -213,34 +214,40 @@ class RawBundle:
             raise LakePublishError("external assessment raw bundle write receipt mismatch")
 
 
-def _read_bundle_bytes(store: ObjectStore, key: str, *, require_http_404: bool) -> bytes | None:
-    retained = retained_key(key)
-    strict_r2 = store if require_http_404 and isinstance(store, Boto3R2Store) else None
+def _head(store: ObjectStore, key: str, *, require_http_404: bool) -> RemoteObject | None:
+    if require_http_404 and isinstance(store, Boto3R2Store):
+        return store.head(key, require_http_404=True)
+    return store.head(key)
 
-    def present(target: str) -> bool:
-        if strict_r2 is not None:
-            return strict_r2.head(target, require_http_404=True) is not None
-        return store.head(target) is not None
 
-    if retained == key and isinstance(store, ObjectMetadataReader):
+def _read_retained(
+    store: ObjectStore, key: str, *, require_http_404: bool
+) -> tuple[bytes, RemoteObject] | None:
+    if isinstance(store, ObjectMetadataReader):
         saved = (
-            strict_r2.get_bytes_with_metadata(key, require_http_404=True)
-            if strict_r2 is not None
+            store.get_bytes_with_metadata(key, require_http_404=True)
+            if require_http_404 and isinstance(store, Boto3R2Store)
             else store.get_bytes_with_metadata(key)
         )
         if saved is not None:
-            return saved[0]
-        # A missing reference is source-local; contradictory/unavailable storage
-        # must abort common integration. Do not retry GET or choose another key.
-        if present(key):
+            return saved
+        if _head(store, key, require_http_404=require_http_404) is not None:
             raise R2Error("retained external original GET missing despite present HEAD")
         return None
+    metadata = _head(store, key, require_http_404=require_http_404)
+    return (store.get_bytes(key), metadata) if metadata is not None else None
+
+
+def _read_bundle_bytes(store: ObjectStore, key: str, *, require_http_404: bool) -> bytes | None:
+    retained = retained_key(key)
+    if retained == key:
+        saved = _read_retained(store, key, require_http_404=require_http_404)
+        return None if saved is None else saved[0]
     # A legacy reference has two locations. Once HEAD chooses one, a failed
     # body read must not silently switch locations.
-    if present(retained):
-        return store.get_bytes(retained)
-    if retained != key and present(key):
-        return store.get_bytes(key)
+    for target in (retained, key):
+        if _head(store, target, require_http_404=require_http_404) is not None:
+            return store.get_bytes(target)
     return None
 
 
@@ -270,12 +277,12 @@ def retained_key(key: str) -> str:
 def verify_retained_raw_bundle(store: ObjectStore, key: str) -> None:
     """参照が旧keyでも、retainedの同じ原本が既にあることだけを検証する。"""
     target = retained_key(key)
-    existing = store.head(target)
-    if existing is None:
+    saved = _read_retained(store, target, require_http_404=True)
+    if saved is None:
         raise ValueError("retained external original is missing")
-    payload = store.get_bytes(target)
+    payload, metadata = saved
     digest = hashlib.sha256(payload).hexdigest()
-    if digest != existing.metadata.get("sha256"):
+    if len(payload) != metadata.size or digest != metadata.metadata.get("sha256"):
         raise ValueError("retained external original failed integrity")
     _decode_raw_bundle(payload, key)
     if (

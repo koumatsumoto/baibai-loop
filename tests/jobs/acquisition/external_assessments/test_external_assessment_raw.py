@@ -705,3 +705,11 @@ def test_missing_bundle_can_be_recovered_only_after_explicit_absence(
         if get_status == 404:
             expected.append(("HEAD", key))
     assert calls == expected
+
+    # Freezing a new stage uses the very same retained read; no fallback to
+    # legacy bytes or extra HEAD on an intact GET.
+    calls.clear()
+    error = ValueError if get_status == 200 or (get_status == head_status == 404) else R2Error
+    with pytest.raises(error):
+        external_assessment_raw.verify_retained_raw_bundle(store, key)
+    assert calls == [("GET", retained)] + ([("HEAD", retained)] if get_status == 404 else [])
