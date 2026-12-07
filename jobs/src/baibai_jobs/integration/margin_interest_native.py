@@ -26,6 +26,7 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
 from baibai_engine.data_collection.providers.jquants.margin_interest_native import (
     FixedMarginInterestL1,
     MarginInterestL1,
+    balance_calendar_end,
     balance_days,
     read_margin_interest_requests,
 )
@@ -69,12 +70,6 @@ def _days(start: date, end: date) -> tuple[date, ...]:
     return tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
 
 
-def _calendar_end(end: date) -> date:
-    if end <= WEEKLY_SERIES_LAST_BALANCE_DATE and end.weekday() < 4:
-        return min(end + timedelta(days=4 - end.weekday()), WEEKLY_SERIES_LAST_BALANCE_DATE)
-    return end
-
-
 def fixed_input(
     store: ObjectStore,
     fixed: FixedMarginInterestL1,
@@ -91,7 +86,11 @@ def fixed_input(
     require_visible_full_day_scopes(scopes.values(), evaluated_at)
     # The existing Friday proof excludes a false midweek weekly balance.
     prepared_calendar = prepare_calendar_input(
-        store, calendar, as_of=end, evaluated_at=evaluated_at, days=_days(start, _calendar_end(end))
+        store,
+        calendar,
+        as_of=end,
+        evaluated_at=evaluated_at,
+        days=_days(start, balance_calendar_end(end)),
     )
     expected, unknown, incomplete = balance_days(
         calendar_index(prepared_calendar.scopes), start=start, end=end
@@ -190,7 +189,7 @@ def materialize_saved_input(
             calendar,
             market=output,
             days=days,
-            additional_evidence_days=_days(end, _calendar_end(end)),
+            additional_evidence_days=_days(end, balance_calendar_end(end)),
         )
         with closing(open_connection(output)) as connection, connection:
             result = _project_selection(
@@ -248,7 +247,7 @@ def _project_selection(
     raw_unknown = summary.get("unknown_calendar_days", [])
     if not isinstance(raw_unknown, list) or not all(isinstance(day, str) for day in raw_unknown):
         raise ValueError("invalid unknown margin calendar dates")
-    calendar_end = _calendar_end(end)
+    calendar_end = balance_calendar_end(end)
     later_unknown = sum(
         end < date.fromisoformat(day) <= calendar_end for day in cast(list[str], raw_unknown)
     )
