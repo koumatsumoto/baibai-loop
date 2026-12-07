@@ -202,74 +202,18 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
         else None
     )
     us_lines = [] if us_adoption is None else [f"米国株選抜（Runs）: {us_adoption}"]
-    integrated = notice.get("selection_method") in {
-        "technical-financial-discovery-v1",
-        "technical-financial-discovery-v2",
-        "technical-financial-discovery-v3",
-        "technical-financial-discovery-v4",
-        "technical-financial-discovery-v5",
-        "technical-financial-discovery-v6",
-        "technical-financial-discovery-v7",
-        "technical-financial-discovery-v8",
-        "technical-financial-discovery-v9",
-        "technical-financial-discovery-v10",
-        "technical-financial-discovery-v11",
-        "technical-financial-discovery-v12",
-        "technical-financial-discovery-v13",
-        "technical-financial-discovery-v14",
-        "technical-financial-discovery-v15",
-        "technical-financial-discovery-v16",
-        "technical-financial-discovery-v17",
-        "technical-financial-discovery-v18",
-        "technical-financial-discovery-v19",
-        "technical-financial-discovery-v20",
-        "technical-financial-discovery-v21",
-        "technical-financial-discovery-v22",
-        "technical-financial-discovery-v23",
-        "technical-financial-discovery-v24",
-        "technical-financial-discovery-v25",
-        "technical-financial-discovery-v26",
-    }
-    discovery_index = notice.get("selection_method") in (
-        "opportunity-discovery-v1",
-        "opportunity-discovery-v3",
-    )
     summary = notice.get("screening_summary")
-    pool_count = (
-        (summary.get("planned_stocks") if isinstance(summary, dict) else None)
-        if discovery_index
-        else notice.get("candidate_count")
-    )
-    counts = (notice.get("company_count"), notice.get("model_count"), pool_count)
+    pool = summary.get("planned_stocks") if isinstance(summary, dict) else None
+    counts = (notice.get("company_count"), notice.get("model_count"), pool)
     if any(type(value) is not int or value < 0 for value in counts):
         return ["モデル生成: 完了 / 件数未確認", *us_lines]
     companies, models, pool = counts
-    pool_label = (
-        "探索母集団" if discovery_index else "探索閲覧（予備・代替含む）" if integrated else "候補"
-    )
-    lines = [f"モデル生成: {companies}社 / {models}件 / {pool_label}{pool}社"]
-    gate = summary.get("financial_gate") if isinstance(summary, dict) else None
-    if integrated and isinstance(gate, dict):
-        states = [
-            gate.get(key) for key in ("research_candidate", "input_unresolved", "not_selected")
-        ]
-        if all(type(value) is int and value >= 0 for value in states):
-            accepted, unresolved, unmatched = states
-            lines.append(f"財務成長: 仮説合致{accepted} / 未確定{unresolved} / 非合致{unmatched}社")
+    lines = [f"モデル生成: {companies}社 / {models}件 / 探索母集団{pool}社"]
     coverage = notice.get("screening_price_inputs")
     if isinstance(coverage, dict):
         valid, universe = coverage.get("valid_count"), coverage.get("universe_count")
         if type(valid) is int and type(universe) is int and 0 <= valid <= universe:
-            price_label = (
-                "同日価格観測"
-                if discovery_index
-                else "TA価格経路入力"
-                if integrated
-                else "候補抽出の価格入力"
-            )
-            lines.append(f"{price_label}: 適格{valid}/{universe}社")
-            if not integrated and not discovery_index and pool == 0 and universe > 0 and valid == 0:
-                lines.append("候補0の要因: 適格な価格入力なし（投資機会なしの判定ではない）")
+            lines.append(f"同日価格観測: 適格{valid}/{universe}社")
     return [*lines, *us_lines]
 
 
