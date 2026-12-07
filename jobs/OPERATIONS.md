@@ -1,6 +1,6 @@
 # 運用手順
 
-repository rootのBashで、依頼された対象だけを操作する。[architecture](../docs/architecture.md#store-authority)は正本と責務、[development](../docs/development.md)は環境、CLIのhelpはoptionを扱う。本書は開始・到達点・復旧を扱う。
+repository rootのBashで、依頼された対象だけを操作する。[architecture](../docs/architecture.md#store-authority)は正本と責務、[development](../docs/development.md)は環境、CLIのhelpはoptionを扱う。本書は開始・到達点・復旧を扱う。コマンド例は一括実行せず、目的の操作だけを選ぶ。`${名前:?}` は手元で指定する値で、未設定のまま実行しない。
 
 | 目的 | 実行・確認する箇所 |
 | --- | --- |
@@ -27,6 +27,8 @@ source .env
 set +a
 ```
 
+Actionsの手動起動は、読み込んだ `GH_ACTIONS_TOKEN` をその `gh workflow run` または `publish.sh` にだけ `GH_TOKEN` として渡す。`.env` を読み込むだけでは `gh` の保存済みログインは切り替わらない。PR・pushの認証とは分け、常時exportやログイン変更はしない。
+
 `r2_transfer.sh` 自身が `.env` を読むのはR2の認証3項目のいずれかが不足するときだけ。この補完では指定済みのR2設定を優先し、未指定のアカウント・鍵・バケット等だけを同ファイルから使う。認証3項目が揃っている環境で隔離バケットを使う場合は、上記のように先に読み込むか、実行環境に対象バケットを明示する。
 
 - **結果不明:** 固定plan・receipt・ID/hash・原bytes・実受領時計を保ち、現objectと照合する。正常空・partial・未試行・失敗を区別し、新UUID・日付変更・marker手修正・再送で埋めない。
@@ -39,14 +41,14 @@ set +a
 
 [共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期起動枠は毎日22:43 JST（13:43 UTC）。手動の既定も同じく日米を動かす。日本株の `daily` は共有公開leaseを取得して[Machineを公開](#machine-publication)し、米国株の `us-market` は[日次入力](#米国株の日次入力)を準備する。両者は互いの完了や各[取得枠](#sources)を待たず、遅着は次の統合に回す。GitHubが実際にrunを作成する時刻は定刻と別。
 
-手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認して、目的に合う入口を一つ選ぶ。通常の日次は `gh workflow run cloud-daily-batch-current.yml --ref main -f scope=daily`。`asof` は日本株モデルの基準日で、米国株の立会日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
+手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認して、目的に合う入口を一つ選ぶ。通常の日次は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml --ref main -f scope=daily`。`asof` は日本株モデルの基準日で、米国株の立会日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
 
 手動日次の入力は、対象日（`asof`）と米国入力を取り直すか（`scope`）が基本。調査・診断は公開後の固定版を読んで行い、公開バッチの入力に足さない。例外は、公開前の確認を同一実行で止められる必要があるEDINETの抽出切替受入だけ。通常実行は過去に同じ抽出版を公開したか照合せず、今回の取得・抽出結果を使う。
 
 米国入力を取り直さず、到着済みの入力で共通統合・公開だけをやり直す場合は、次のように `scope=saved-inputs` を明示する。これは米国入力の**取得**を省く指定で、保存済み米国入力の採用や保持を無効にはしない。米国入力だけの復旧なら、共通公開は起動せず[専用入口](#米国株の日次入力)を使う。
 
 ```bash
-gh workflow run cloud-daily-batch-current.yml --ref main -f scope=saved-inputs
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml --ref main -f scope=saved-inputs
 gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5
 gh run watch "${RUN_ID:?対象の日次run IDを指定}" --exit-status --interval 60
 ```
@@ -58,7 +60,7 @@ gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対�
   --jq '.jobs[] | {name, status, conclusion}'
 ```
 
-手動の[モデル基準日](src/baibai_jobs/schedule.py)は、`asof` を省くと元の実行を作成した日（日本時間）になる。寄り前・取引中も前日指定は不要。日本株の価格判定が対象とするのは、モデル基準日を上限に、評価と入力固定の両時点で既に引けた直近の取引日。別のモデル基準日を指定したいときだけ `-f asof=YYYY-MM-DD` を加える。定期実行は元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。ローカルのActions起動には[コマンド単位で `GH_ACTIONS_TOKEN` を渡す](../docs/development.md#3-運用する端末に-env-を用意する)。
+手動の[モデル基準日](src/baibai_jobs/schedule.py)は、`asof` を省くと元の実行を作成した日（日本時間）になる。寄り前・取引中も前日指定は不要。日本株の価格判定が対象とするのは、モデル基準日を上限に、評価と入力固定の両時点で既に引けた直近の取引日。別のモデル基準日を指定したいときだけ `-f asof=YYYY-MM-DD` を加える。定期実行は元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。
 
 ### 起動先と公開の排他
 
@@ -89,7 +91,7 @@ EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-
 `check_date` を省くと実際の監視時刻、指定するとそのUTC日付の定時（12:00または16:00 UTC）までの履歴で判定する。
 
 ```bash
-gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対象日をYYYY-MM-DDで指定}"
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対象日をYYYY-MM-DDで指定}"
 ```
 
 ### 米国株の日次入力
@@ -118,32 +120,35 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 <a id="us-sip-history"></a>
 ### 米国株の年別SIP資料を取得する
 
-通常の日次入力とは別の手動作業。Alpacaの分割調整済みSIP日足を、固定の7銘柄（SPY・RSP・SOXX・XLF・XLI・NVDA・KO）について、完了したNY暦年を一つ指定して取得する。過去の上場銘柄集合を再現するものではなく、日次正本・L2選抜・提案・Webは更新しない。
-
-```bash
-gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
-  -f feed=sip-history -f history_year=2025
-```
-
-年は省略しない。既存の実行名 `Alpaca SIP annual history <YYYY>` を確認し、同じ年を重ねて起動しない。
-
-私有R2の年別資料を新規保存して読戻した `saved`、または既存資料を取得し直さず読戻した `already_saved` が完了。公開Actionsの状態と合計件数を確認する。銘柄別の観測範囲と保存内容の同一性は、許可された私有R2の読戻しでのみ照合する。全立会の価格が揃ったとはみなさない。失敗や照合結果不明時は、同じ年の状態を確かめるまで次年へ進めない。価格データはGit・Actionsのログやartifactに出さない。
+通常の日次とは別に、Alpacaの分割調整済みSIP日足を年単位で保存する。**日次の全対象には `sip-history-full`**、固定7銘柄の診断だけなら `sip-history` を使う。どちらも取得だけではL2・提案・Webを更新しない。銘柄別の価格・保存先・原本は私有R2で確認し、Git・Actionsログ・artifactには出さない。
 
 #### 日次の全対象銘柄を取得・再開する
 
-`sip-history-full` は検証用7銘柄とは別。最初の有効な実行で現行Alpaca一覧を照会記号の範囲として固定し、未取得区画だけ再開する。取引あり・価格あり出来高ゼロ・確認済み未返却・未確認は別。過去の銘柄同一性や当時の利用可能性の証明ではない。取得済みの同じ記号・分割調整SIPの受領は、別の採用処理から再利用できる。取得だけでは日次・L2・表示を更新しない。年途中の終了日はNYの暦日が終わってから指定する。
+最初の有効な実行で現在のAlpaca一覧から照会対象を決める。過去の上場一覧は再現しない。**通年と年途中のどちらか一方**を選び、別期間を含めて全件取得が進行中なら重ねて起動しない。通年は完了したNY暦年、年途中は現地の暦日が終わった対象年内の立会日までを指定する。
 
 ```bash
-gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
-  -f feed=sip-history-full -f history_year=2025
-# 年途中は、NYで暦日が終わった対象年の立会日を一つ固定する。通年は history_through を省略する。
-gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
-  -f feed=sip-history-full -f history_year=2026 -f history_through=2026-11-27
+# 通年
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+  -f feed=sip-history-full -f "history_year=${HISTORY_YEAR:?}"
+# 年途中
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+  -f feed=sip-history-full -f "history_year=${HISTORY_YEAR:?}" -f "history_through=${HISTORY_THROUGH:?}"
 ```
 
-`history_max_shards` は未完了期間の**計画全体**の区画数を制限する任意指定。超過時は `shard_limit_exceeded` で終了し、日足の取得も新たな保存も行わない。完了済みの読戻しには適用しない。R2の料金や残り無料枠を保証するものではない。
+時間切れなら同じ年・終了日で未取得区画から再開する。受領のエラーや結果不明時は元のrunと保存状況を確かめ、期間を変えて起こし直さない。任意の `history_max_shards` は未完了期間の**計画全体**の区画数を制限し、超過時は `shard_limit_exceeded` で日足取得・新規保存前に止まる。完了済みの読取りには適用しない。料金の上限ではない。
 
-実行一覧で同じ期間と、別期間を含む全件取得の進行中がないことを確かめる。時間上限に達したら同じ年・終了日を指定して再開する。受領エラー・不明時は原因と既存runを先に照合する。完了は `saved`／`already_saved` と全区画照合・未確認ゼロ・取引足ありを合わせて確認する。終了マニフェストのSHA-256や個別の受領は、許可された私有R2の読戻しでのみ照合する。公開Actionsには個別銘柄、保存先キー、原本、ダイジェスト、例外の本文を出さない。完了後は再取得しない。年途中の完了は通年の完了ではない。価格や個別銘柄の資料は私有ストアの外へ出さない。
+新規完了は全対象区画の受領を照合し、未確認がなく取引足がある場合に確定する。取引あり・価格あり出来高ゼロ・確認済み未返却は別で、完了しても全銘柄・全立会に取引があったとは限らない。すでに完了マニフェストがある期間は、[保存時の集計を読み戻して](src/baibai_jobs/integration/us_history_full.py) `already_saved` を返す。今回の再取得や全区画の再検証ではない。L2が実際に採用した窓は[現行Runsの選抜](../docs/reference/screening-runtime.md#発行物を固定して読む)で確認する。年途中の完了を通年の完了に数えない。
+
+#### 固定7銘柄だけを確かめる
+
+SPY・RSP・SOXX・XLF・XLI・NVDA・KOの検証用。全対象の代わりにはならない。同年の実行（`Alpaca SIP annual history <YYYY>`）を先に確認し、失敗や結果不明のまま次年へ進めない。
+
+```bash
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+  -f feed=sip-history -f "history_year=${HISTORY_YEAR:?完了したNY暦年を指定}"
+```
+
+私有R2への保存・読戻しは `saved`、保存済み資料の再利用は `already_saved`。公開Actionsで確認できるのは状態と集計であり、銘柄別の観測範囲や内容は私有の資料を使う。
 
 <a id="fixed-release-read"></a>
 ## 固定releaseを読む
@@ -304,7 +309,7 @@ FRED確認state自体の欠落は[通常recheck-source](#経済原本)へ。他s
    | App保存 | `trade-proposal-publish` | `proposal-save`。出力されたIDは `proposal-show` の `--proposal-id` に指定して読戻す。 |
 
    日本株は準備済みのOperationから始め、3コマンドには同じApp・Market（`--db`、`--sqlite-path`）を指定する。現在の取扱銘柄一覧を使う場合は3コマンドに同じ `--current-listing-master` を渡す。未取得なら省略できる。どちらのApp保存もR2への反映や発注は行わない。
-3. **本番反映（日米共通）**: App保存が返した `proposal_id` を `PROPOSAL_ID` に設定する。任意の `--check` は読み取り鍵で対象バケット・R2の版・一時Appスナップショット中の提案IDを確認し、PUTもActions起動もしない。実反映は版を改めて照合し、R2書き込み鍵と[開発手順で読み込んだActions専用キー](../docs/development.md#3-運用する端末に-env-を用意する)を使う。
+3. **本番反映（日米共通）**: App保存が返した `proposal_id` を `PROPOSAL_ID` に設定する。任意の `--check` は読み取り鍵で対象バケット・R2の版・一時Appスナップショット中の提案IDを確認し、PUTもActions起動もしない。実反映は版を改めて照合し、R2書き込み鍵と[実行前に読み込んだActions専用キー](#actions-write-boundary)を使う。
 
 ```bash
 jobs/scripts/publish.sh --bucket baibai-stores --proposal-id "$PROPOSAL_ID" --check
@@ -365,8 +370,8 @@ schemaが合わない・台帳を読めない場合に初期化や変換はし�
 
 ```bash
 uv run baibai-jobs acquire-economic groups
-gh workflow run cloud-economic-sources-current.yml --ref main -f group=fred_csv -f source_id=fred-payems
-uv run baibai-jobs acquire-economic refresh <SOURCE_ID> --all-history --end <YYYY-MM-DD>
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-economic-sources-current.yml --ref main -f group=fred_csv -f source_id=fred-payems
+uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}"
 ```
 
 H.15はBoardの自動取得用パッケージを1回読み、必要な観測日だけ保存する。空・HTML・拒否を別経路で埋めない。現行パッケージの終了予定（2027-03-31）までに後継の出所・単位・観測日・受領時刻を確認する。
@@ -376,7 +381,7 @@ H.15はBoardの自動取得用パッケージを1回読み、必要な観測日�
 FRED成功時のL1は従来のnative行とし、同値は原本を複写せず実確認時計を進め、本文変更・公表時計と分ける。完全応答の期間集合/hashを保ち、headerだけ/短い行を成功としない。GET後のdecode/CSV解析失敗でnative行を作れない場合だけ、requestsのresponse entity bodyを既存economic_source_documentsへ保全し、runは失敗のままにする。HTTP header/圧縮wireや成功応答全文のarchiveではなく、旧原文/時計も復元しない。確認欠落/遅着で通常pushを拒否されたときだけ、fresh正本を基点に実GETする。
 
 ```bash
-with_publication_lease jobs/scripts/r2_transfer.sh push-indicators --recheck-source <FRED_SOURCE_ID>
+with_publication_lease jobs/scripts/r2_transfer.sh push-indicators --recheck-source "${FRED_SOURCE_ID:?}"
 ```
 
 失敗時は両copyを保つ。このrecheckを他sourceへ広げず、現値/完全応答/実確認/保持原本から過去の採用順を作らない。他のrecord sourceの確認は取得range内だけの証拠で、source全体の置換や明示nullを証明しない。旧rawの実時計を使い、捨てた時計をrun終了時刻で補わない。
@@ -385,10 +390,10 @@ with_publication_lease jobs/scripts/r2_transfer.sh push-indicators --recheck-sou
 
 ```bash
 uv run python -m tools.diagnostics.inspect_economic_confirmation_gaps \
-  --canonical <LOCAL_CANONICAL> --canonical-sha256 <FIXED_SHA256> \
-  --stage <STAGE_ID> <MANIFEST_SHA256> <LOCAL_PACKET_DIRECTORY> \
-  --source-id nikkei-pbr --start <OBSERVED_DATE> --end <OBSERVED_DATE> \
-  --received-since <RECEIVED_AT_WITH_ZONE> --received-until <CUTOFF_WITH_ZONE>
+  --canonical "${LOCAL_CANONICAL:?}" --canonical-sha256 "${FIXED_SHA256:?}" \
+  --stage "${STAGE_ID:?}" "${MANIFEST_SHA256:?}" "${LOCAL_PACKET_DIRECTORY:?}" \
+  --source-id nikkei-pbr --start "${OBSERVED_DATE:?}" --end "${OBSERVED_DATE:?}" \
+  --received-since "${RECEIVED_AT_WITH_ZONE:?}" --received-until "${CUTOFF_WITH_ZONE:?}"
 ```
 
 stage指定は必要分を繰り返す。終了0は固定copyの診断完了だけで、全stage網羅・remote headの現在性・保存済みL2への影響や回復を証明しない。canonicalのfetched_atは確認時計がなければ既知の下限にすぎない。欠落を空応答へ変えず、同時計衝突は要確認とする。
@@ -405,7 +410,7 @@ PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activ
 
 ```bash
 uv run baibai-jobs acquire-economic list
-uv run baibai-engine market-context reading --asof <YYYY-MM-DD>
+uv run baibai-engine market-context reading --asof "${ASOF:?}"
 uv run baibai-jobs validate-market-context-stores
 uv run python -m tools.pmi_manifest --dry-run
 uv run python -m tools.pmi_manifest
@@ -423,8 +428,8 @@ TSRデータインサイト・日銀新着の定期収集と、その他の媒�
 公表済み提案は保存した根拠で読み、Lakeに記録した出典は指定の固定releaseで同じID・hashを照合する。stageだけが分かる場合は、元のstage ID・manifest SHA・receipt ID・receipt SHAを指定し、原本を私有ディレクトリにコピーする。304の原本は同じ内容の別受領ではなく、その304が指定する元200。
 
 ```bash
-uv run baibai-jobs article-evidence --source <SOURCE> --stage-id <STAGE_ID> --manifest-sha256 <HASH> \
-  --receipt <RECEIPT_ID> <RECEIPT_SHA256> --directory <PRIVATE_OUTPUT>
+uv run baibai-jobs article-evidence --source "${SOURCE:?}" --stage-id "${STAGE_ID:?}" --manifest-sha256 "${MANIFEST_SHA256:?}" \
+  --receipt "${RECEIPT_ID:?}" "${RECEIPT_SHA256:?}" --directory "${PRIVATE_OUTPUT:?}"
 ```
 
 固定stageの読取は、Lakeへの所属や抽出成功の証明ではない。原本が照合できない場合は出典を未確認とし、現在のWeb本文で置き換えない。
@@ -438,8 +443,8 @@ JPX決算予定/規制は `uv run python -m baibai_jobs.integration.source_hando
 失敗seal済みのJPX stageを限定回復する場合は、原本とmarkerをread-onlyで照合してからexact source・stage ID・manifest hashを指定する。複数件はoptionを繰り返す。
 
 ```bash
-uv run python -m baibai_jobs.integration.sources plan --directory <PRIVATE_RECOVERY_DIRECTORY> \
-  --recover-jpx-stage <SOURCE> <EXACT_STAGE_ID> <EXACT_MANIFEST_SHA256>
+uv run python -m baibai_jobs.integration.sources plan --directory "${PRIVATE_RECOVERY_DIRECTORY:?}" \
+  --recover-jpx-stage "${SOURCE:?}" "${EXACT_STAGE_ID:?}" "${EXACT_MANIFEST_SHA256:?}"
 ```
 
 他のpending stageや外部評価readyは混ぜず、元ID/hash/受領時計を保つ。fresh canonicalと同じpublication leaseでapply→model-integration→readback→sealへ進める。成功は同stageのrecovered-<hash>.jsonに記録し、元の失敗markerを削除/上書きしない。通常plan/resumeは失敗stageを自動で再選択しない。
@@ -456,9 +461,9 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 通常TLS/proxyで有限銘柄を直列取得し、試行別private captureをcurrent-schemaの隔離marketへimportする。`legacy_stage_unsupported` は原応答を含まない正規化済みstageの拒否で、原本captureを指定し直す。parse失敗でも原本は保ち、L2を部分追記しない。再投入0件を確認する。
 
 ```bash
-uv run baibai-jobs external-assessment collect --source monex --tickers 7203 4436 --output <NEW_PRIVATE_CAPTURE>
-uv run baibai-jobs external-assessment import --input <PRIVATE_CAPTURE> --db <LOCAL_MARKET_COPY>
-gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f batch_id=<LABEL>
+uv run baibai-jobs external-assessment collect --source monex --tickers 7203 4436 --output "${NEW_PRIVATE_CAPTURE:?}"
+uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --db "${LOCAL_MARKET_COPY:?}"
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f "batch_id=${BATCH_ID:?}"
 ```
 
 新規取得はその時点で利用できる日本株の取扱銘柄一覧で照会先だけを決める。中断した取得は、同じ照会で未試行だった対象と使用する抽出方式だけを引き継ぐ。過去の一覧や取引暦の復元は行わない。依存不足を全market再取得で迂回しない。同sourceを重ねずqueue後cycleを確認し、plan再作成/hash手修正をせず期限内未試行pairだけを進める。保存失敗pairの再取得は別labelとする。HTTP 401/403はそのsourceの当該passを止め、次の通常slotでは未試行pairだけを進める。
@@ -484,7 +489,7 @@ lease外でacquire→inspect→ready --cumulative、共通統合で固定集合�
 
 ```bash
 uv run python -m baibai_jobs.integration.tradingview_receipts \
-  --sqlite <LOCAL_RECEIPTS_SQLITE> --asof <CYCLE_DATE> --diagnose-receipt <ID>
+  --sqlite "${LOCAL_RECEIPTS_SQLITE:?}" --asof "${CYCLE_DATE:?}" --diagnose-receipt "${RECEIPT_ID:?}"
 ```
 
 旧個社TradingViewの再投影・コピーへの再取込は廃止。必要時は固定receiptの読取診断だけを使い、現在の取扱銘柄一覧で過去観測を作り直さない。
@@ -522,7 +527,7 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 クラウドから原本に直接接続できない場合は、既存の市場取得workflowを読取専用で手動起動できる。対象日を必ず明示し、前6日を含む7日分の投影行数・受領状態だけをJob summaryまたはActionsのjob logで確認する。
 
 ```bash
-gh workflow run cloud-market-sources.yml --ref main -f source=jquants-price-probe -f "asof=${ASOF:?確認日をYYYY-MM-DDで指定}"
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-price-probe -f "asof=${ASOF:?確認日をYYYY-MM-DDで指定}"
 ```
 
 対象日の採用済み日足が非空で、投影・受領に未解決がない場合にのみprobeが成功する。空や未確認を欠損と断定せず、日次で必要な全収録窓の充足は通常の日次で別途確認する。provider取得・R2書込み・DBダウンロードは行わない。
@@ -536,7 +541,7 @@ gh workflow run cloud-market-sources.yml --ref main -f source=jquants-price-prob
 定期財務取得は平日18:13 JSTの `financial-edinet-facts` 枠。Standard等の[公式更新目安](https://jpx-jquants.com/ja/spec/data-update)は18:00速報・翌00:30確報で、取得・統合への到着は保証されない。下の手動取得も同じ[通常計画](src/baibai_jobs/integration/source_handoff.py)を使い、`asof` の7日前から当日までの8暦日と、取得範囲内の欠落・失敗・保留日を再照会する。特定の一日だけを指定するコマンドではない。早期更新が必要な場合だけ実行する。
 
 ```bash
-gh workflow run cloud-market-sources.yml --ref main -f source=jquants-financial -f "asof=${ASOF:?基準日をYYYY-MM-DDで指定}"
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-financial -f "asof=${ASOF:?基準日をYYYY-MM-DDで指定}"
 gh run list --workflow cloud-market-sources.yml --branch main --event workflow_dispatch --limit 5
 gh run watch "${SOURCE_RUN_ID:?対象の財務run IDを指定}" --exit-status --interval 60
 ```
@@ -563,8 +568,8 @@ masterは明示した日付を取得し、過去L2を使わない。`jquants-mas
 新しく固定する暦の投影は、採用rangeの同じ読取で対象日・内容SHA・区分・受領時計を照合する。不一致は元の受領を保ち、休場ではなく不明とする。日次の価格証明・信用残の対象日判定は同じ検証結果を使い、信用残は週内の金曜まで必要な場合だけ参照する。版記録のない既存の固定暦は明示再生で当時の採用値を保つ。
 
 ```bash
-uv run baibai-jobs jquants-master-native acquire --asof <DATE> --asof <DATE>
-uv run baibai-jobs rebuild-calendar-native --saved-input <SAVED_INPUT_JSON> --output <NEW_OUTPUT>
+uv run baibai-jobs jquants-master-native acquire --asof "${FIRST_SESSION:?}" --asof "${SECOND_SESSION:?}"
+uv run baibai-jobs rebuild-calendar-native --saved-input "${SAVED_INPUT_JSON:?}" --output "${NEW_OUTPUT:?}"
 ```
 
 この明示日指定は成功時だけ一時workを整理する。失敗/未充足時に表示されるworkの日付directoryを保持し、受領済みattemptの公開結果を解決するには`jquants-master-native commit-work --directory <WORK>/<DATE>`を使う。元受領の時計/UUIDを変えず、公開結果が不明なまま再取得しない。machine自体が失われた場合のlocal work保持までは保証しない。
@@ -579,8 +584,8 @@ uv run baibai-jobs rebuild-calendar-native --saved-input <SAVED_INPUT_JSON> --ou
 週次の空充足には実確認JST日より前の後続2営業日、日次には後続1営業日の暦を使い、日次空は不足のままにする。最終週は公表日後に再確認し、未充足を残す。有限backfillへ今日までの全暦を要求しない。
 
 ```bash
-uv run baibai-jobs rebuild-margin-interest-native --work-directory <NEW_READ_WORK> \
-  --start <DATE> --end <DATE> --output <NEW_OUTPUT>
+uv run baibai-jobs rebuild-margin-interest-native --work-directory "${NEW_READ_WORK:?}" \
+  --start "${START_DATE:?}" --end "${END_DATE:?}" --output "${NEW_OUTPUT:?}"
 ```
 
 通常は保存済みの信用残と暦を使い、提供元には再照会しない。新しく期間を固定すると、原本は変えず、未保存の入力記述子をR2に書く。特定の暦での調査には `--calendar-head <calendar-fixed.json>` を指定できる。同じ入力で再調査するには、上のコマンドに `--saved-input <NEW_OUTPUT>/input.json` を加え、別の新規出力先を指定する。この場合、R2は読み取りだけでよい。信用残の入力は通常のGenerationには含まれない。
@@ -595,15 +600,15 @@ uv run baibai-jobs rebuild-margin-interest-native --work-directory <NEW_READ_WOR
 head欠落を空initializeで埋めない。原本のない隔離環境だけで新規取得を始める。以下は一覧とarchiveを同じ隔離bucketに作る例で、一覧CLIだけは環境変数でbucketを指定する。
 
 ```bash
-R2_STORES_BUCKET=<ISOLATED_BUCKET> uv run baibai-jobs edinet-list-native initialize --directory <NEW_LIST_INIT_WORK>
-R2_STORES_BUCKET=<ISOLATED_BUCKET> uv run baibai-jobs edinet-list-native acquire \
-  --start <DATE> --asof <DATE> --directory <NEW_LIST_WORK>
-uv run baibai-jobs edinet-archives-native initialize --bucket <ISOLATED_BUCKET> --directory <NEW_ARCHIVE_INIT_WORK>
-uv run baibai-jobs edinet-archives-native acquire --bucket <ISOLATED_BUCKET> --directory <NEW_METRICS_WORK> \
-  --group edinet-metrics --asof <DATE> --lookback-days 540
-uv run baibai-jobs edinet-archives-native acquire --bucket <ISOLATED_BUCKET> --directory <NEW_FACTS_WORK> \
-  --group edinet-facts --asof <DATE> --initialize-facts
-uv run baibai-jobs edinet-archives-native freeze --bucket <ISOLATED_BUCKET> --directory <READ_DIR>
+R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native initialize --directory "${NEW_LIST_INIT_WORK:?}"
+R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native acquire \
+  --start "${START_DATE:?}" --asof "${ASOF:?}" --directory "${NEW_LIST_WORK:?}"
+uv run baibai-jobs edinet-archives-native initialize --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_ARCHIVE_INIT_WORK:?}"
+uv run baibai-jobs edinet-archives-native acquire --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_METRICS_WORK:?}" \
+  --group edinet-metrics --asof "${ASOF:?}" --lookback-days 540
+uv run baibai-jobs edinet-archives-native acquire --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_FACTS_WORK:?}" \
+  --group edinet-facts --asof "${ASOF:?}" --initialize-facts
+uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}" --directory "${READ_DIR:?}"
 ```
 
 手動source=allは一覧/stage成功後にarchiveへ進む。一覧失敗時はall内archiveを止め、有効一覧を確認できる場合だけ同asofのarchiveを再実行する。metricsは取得窓の一覧に未受領日があっても、固定一覧で判明した許可CSVを先に保持する。未受領日はlist_unavailable_days、失敗受領日はlist_failed_daysへ残し、取得全体は失敗のままにする。明示refresh-edinet-metricsも既知CSVを先に保存する。要求窓内に未受領日または最新一覧の失敗日が残る場合は、先着の有効一覧があっても既存metrics/coverageを変えず失敗終了する。窓外の失敗は停止理由にしない。L2の完全window条件を緩めず、一覧回復後は保存済みZIPを再利用する。保持docID/typeを再GETせず、L2成否/revisionを取得条件にしない。年次訂正の未保存分は同じ年次取得で扱う。CSV/XBRLともHTTP 401/403と、HTTP 200本文のStatusCode 401で当該passを止め、保存済みの部分原本を保ち、次の通常取得は未保存docID/typeだけを進める。
@@ -620,7 +625,7 @@ uv run baibai-jobs edinet-archives-native freeze --bucket <ISOLATED_BUCKET> --di
 facts scopeはL1取得範囲。L2品質でglobal開始日/docID集合を狭めず、failed/未提供/交代のfamilyも出所と共に保つ。初回annual取得は明示initialize成功後だけ有効化する。途中失敗は同じrefreshで再開し、ticker限定で他社/globalを置換しない。offline extractのinitializeは将来GETを有効にしない。
 
 ```bash
-uv run baibai-jobs maintain-market refresh-edinet-facts --asof <YYYY-MM-DD> --initialize --sqlite-path <STAGED_MARKET_SQLITE>
+uv run baibai-jobs maintain-market refresh-edinet-facts --asof "${ASOF:?}" --initialize --sqlite-path "${STAGED_MARKET_SQLITE:?}"
 ```
 
 手動refreshのSQLには年次scopeの保存済みXBRLを残すので、再抽出だけなら同じSQLでextract-edinet-factsを使う。大量保有報告のXBRLや財務指標CSVを新規に複写しない。全原本が必要なら[明示cold再構築](#zipscopeの通常取得と固定consumer)を使う。stored_onは初回保存UTC日で公表時刻でない。未対応0行/failedと鮮度を分ける。
@@ -633,8 +638,8 @@ metric revisionは抽出/選択の意味変更だけで更新し、配置/import
 一覧/ZIPとも保存attemptは同workのcommit-workで公開/readbackする。pendingがあれば新HTTPを止める。workflowがprivate failure stageを残した場合は元stage IDで回復する。
 
 ```bash
-uv run baibai-jobs edinet-list-native commit-stage --stage-id <ID> --directory <NEW_WORK>
-uv run baibai-jobs edinet-archives-native commit-stage --bucket <BUCKET> --directory <NEW_WORK> --stage-id <ID>
+uv run baibai-jobs edinet-list-native commit-stage --stage-id "${STAGE_ID:?}" --directory "${NEW_WORK:?}"
+uv run baibai-jobs edinet-archives-native commit-stage --bucket "${BUCKET:?}" --directory "${NEW_WORK:?}" --stage-id "${STAGE_ID:?}"
 ```
 
 同UUID・実UTC・初回bytes/stored_on/scopeを保持し、CASは最新headとのunionで明示再試行する。部分workで失ったheadを再作成せず、旧stageは保全して調査する。killやlocal/private両保存失敗まで回復を保証しない。
@@ -645,7 +650,7 @@ uv run baibai-jobs edinet-archives-native commit-stage --bucket <BUCKET> --direc
 [SQL adapter](src/baibai_jobs/integration/edinet_archive_native.py)のrebuild_fixed_edinet_inputは保存pairから全ZIP/stored_on/scopeを再構成するため、plannerには使わない。必要CSVだけの比較は次を使う。候補の完成/partialと延期/parse失敗を分け、生成を通常公開への採用としない。
 
 ```bash
-uv run baibai-jobs rebuild-edinet-metrics --saved-input <INPUT.json> --output <NEW.sqlite> --asof <DATE> --lookback-days <N>
+uv run baibai-jobs rebuild-edinet-metrics --saved-input "${SAVED_INPUT_JSON:?}" --output "${NEW_SQLITE:?}" --asof "${ASOF:?}" --lookback-days "${LOOKBACK_DAYS:?}"
 ```
 
 手動TOB退出値の再計算には `maintain-market build-tender-offer-exits --saved-input <INPUT.json> --asof <DATE> --sqlite-path <MARKET.sqlite>` を使う。EDINETは保存pairの一覧と必要なtype=5だけを読み、別の一覧・SQL ZIP・最新headで補わない。JPX上場廃止一覧は指定のSQLiteから読むため、当時の結果を再計算するには同じJPX投影も用意する。EDINET原本の欠損・破損・decode失敗や、JPX一覧が未投影なら停止し、既存の退出値を保つ。投影済み一覧に対象が0件なら正常に0件へ置換する。`--asof`は提出日と上場廃止日のcutoffで、受領時点の再現ではない。`--saved-input`なしの旧SQL読取と明示refreshは別経路として残す。
@@ -666,7 +671,7 @@ rootはlocal currentだけで、保存run/Researchが参照する旧releaseを�
 ```bash
 uv run baibai-jobs snapshots inventory --root stores
 uv run baibai-jobs snapshots gc --mirror stores
-uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash <HASH>
+uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH:?}"
 ```
 
 問題releaseは正しいstoreから前向き発行し、immutable Bucket Lockとmutable pointer/stagingを混同しない。
@@ -717,8 +722,8 @@ uv run python -m tools.diagnostics.check_served_proposal --market US \
 ただし、読める最新提案を「読めない」で上書きしない。保存形式を変えるときは、公開中のAppの作業コピーで日米それぞれの最新提案を新版で投影し、実際のIDと本文を確認する。現行の判断が読めなくなる市場だけ、最新の実価格・原典に基づく新しい判断を独立査読して用意する。古い判断の再現・履歴全件の変換・査読の付け替えはしない。旧コードの発行処理が残っていないことを確かめ、Appを条件付きで更新し、同じ版から配信された最新提案を読み戻す。
 
 ```bash
-gh run list --workflow web.yml --branch main --event push --commit <TARGET_SHA> --limit 5
-gh run watch <WEB_RUN_ID> --exit-status --interval 60
+gh run list --workflow web.yml --branch main --event push --commit "${TARGET_SHA:?}" --limit 5
+gh run watch "${WEB_RUN_ID:?}" --exit-status --interval 60
 ```
 
 自動配備の復旧や現行mainの再配備には `gh workflow run web.yml --ref main` を使う。自動・手動の本番配備は同じキューで直列実行する。

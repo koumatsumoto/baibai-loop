@@ -45,13 +45,13 @@ IDを省略した開始では、新規発見・銘柄指定・保有点検のい
 <a id="case-evidence"></a>
 ## 保存された判断を確認する
 
-索引を使って調査を始めると、[調査案件（Operation）に保存する選定原本](../../engine/src/baibai_engine/investment_judgment/workflow/case_screening.py)には、対象・明示した比較相手について発行時にあった行が残る。元の[GenerationとScreeningSelection](../architecture.md#store-authority)は別IDで、読取時に選び直さない。案件の情報締切や同世代のモデルを、再開時の最新値に差し替えない。
+日本株の索引を使って調査を始めると、[調査案件（Operation）に保存する選定原本](../../engine/src/baibai_engine/investment_judgment/workflow/case_screening.py)には、対象・明示した比較相手について発行時にあった行が残る。元の[GenerationとScreeningSelection](../architecture.md#store-authority)は別IDで、読取時に選び直さない。案件の情報締切や同世代のモデルを、再開時の最新値に差し替えない。
 
-私有application DBのコピーでOperationをID指定して開き、保存選定・進捗・正式提案をたどる。対象0件、未完、査読後の見送りは異なる結果で、後日の取引・振返りは当時の判断の根拠ではない。
+日本株は私有Appのコピーで対象のOperationをID指定して開き、保存選定・進捗・正式提案をたどる。対象0件、未完、査読後の見送りは異なる結果で、後日の取引・振返りは当時の判断の根拠ではない。
 
 ```bash
-uv run baibai-engine operation --db <PRIVATE_APPLICATION_COPY> --format json show
-uv run baibai-engine operation --db <PRIVATE_APPLICATION_COPY> --format json show <OPERATION_ID>
+uv run baibai-engine operation --db "${APP_COPY:?固定Appの私有コピーを指定}" --format json \
+  show "${OPERATION_ID:?日本株の調査案件IDを指定}"
 ```
 
-現在の案件の選定根拠は `show <OPERATION_ID>` の保存内容を読む。正式提案はAppの保存IDで読戻す。過去形式・移行前のhash・失われた本文を復元して照合する手順は使わない。私有本文や出力を公開しない。
+米国株は日本株のOperationでなく、[隔離Appに保存した米国株提案](us-research-mvp.md#隔離appに米国株の判断を保存する)から選定根拠と査読済み判断を読む。どちらも旧形式や失われた本文は復元せず、私有の出力を公開しない。
