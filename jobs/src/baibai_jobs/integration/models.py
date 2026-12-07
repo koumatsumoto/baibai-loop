@@ -333,7 +333,7 @@ def integrate_models(
         store, fixed, as_of=as_of, evaluated_at=evaluated_at
     )
     # The execution copy must not carry the old projection into the new transfer.
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute("DELETE FROM jquants_fin_summaries")
         connection.execute("DELETE FROM source_coverage WHERE source='jquants_fin_summaries'")
     _phase_progress("native_financial", phase_started)
