@@ -3,11 +3,13 @@
 import gzip
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 from tests.helpers.model_generation import generation, publish_generation
 
 from baibai_engine.cli.app import main
+from baibai_engine.machine_analysis.generation import query
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
     GenerationSubject,
@@ -144,10 +146,19 @@ def test_all_stock_sections_preserve_values_dates_missingness_and_fixed_source(t
 
 @pytest.mark.parametrize("schema_version", [1, 2])
 def test_explicit_tickers_are_finite_normalized_and_can_read_full_original_sections(
-    tmp_path, capsys, schema_version
+    tmp_path, capsys, monkeypatch, schema_version
 ):
     path = tmp_path / "runs.sqlite"
     fixed = _seed(path, schema_version=schema_version)
+    statements = []
+    connect = query.connect_read_only
+
+    def traced(source):
+        connection = connect(source)
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr(query, "connect_read_only", traced)
     assert (
         main(
             _args(
@@ -166,6 +177,12 @@ def test_explicit_tickers_are_finite_normalized_and_can_read_full_original_secti
         )
         == 0
     )
+    # ティッカー指定は全社の計画を読み直さず、指定されたモデルと銘柄のキーに直接到達する。
+    assert sum("SELECT header FROM model_generation" in sql for sql in statements) == 1
+    keys = next(sql for sql in statements if sql.startswith("SELECT subject,model_id"))
+    with closing(sqlite3.connect(path)) as connection:
+        plan = [row[3] for row in connection.execute("EXPLAIN QUERY PLAN " + keys)]
+    assert any("generation_id=? AND model_id=? AND subject=?" in step for step in plan)
     before, first, absent = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert before["subject"] == "0000"
     assert before["sections"] == {}

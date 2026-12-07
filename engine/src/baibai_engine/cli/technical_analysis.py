@@ -85,13 +85,14 @@ def _price_context(model: GeneratedModel) -> dict[str, JsonValue]:
 
 
 def _saved(args: argparse.Namespace) -> None:
-    # The immutable generation ID is retained across both reads; do not resolve
-    # latest again or load every company's payload merely to discover its scope.
-    with stream_generation_subjects(args.generation_id, subjects=(), path=args.runs_path) as header:
-        if header is None:
-            raise ValueError("unknown model generation")
-        metadata = header[0]
     if args.all_stocks:
+        # Only whole-market discovery requires the plan before selecting subjects.
+        with stream_generation_subjects(
+            args.generation_id, subjects=(), path=args.runs_path
+        ) as header:
+            if header is None:
+                raise ValueError("unknown model generation")
+            metadata = header[0]
         if metadata.subject_plan is None:
             raise ValueError("--all-stocks requires a saved subject plan; use --ticker for V1")
         subjects = tuple(
