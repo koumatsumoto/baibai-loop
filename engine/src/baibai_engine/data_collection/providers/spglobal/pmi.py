@@ -50,9 +50,7 @@ class SpGlobalPmiSource:
         end: date,
         session: HttpSession,
         context: FetchContext | None,
-        existing: Mapping[str, SourceDocumentMetadata],
-        force: bool,
-        recheck_existing: bool = True,
+        reusable: Mapping[str, SourceDocumentMetadata],
     ) -> Iterator[SourceDocument]:
         manifest = load_manifest(MANIFEST_PATH)
         releases = manifest.get(source.provider_series_id)
@@ -69,11 +67,9 @@ class SpGlobalPmiSource:
                 "observed_at": key,
                 "release_observed_at": entry.release_observed_at.isoformat(),
             }
-            stored = existing.get(key)
+            stored = reusable.get(key)
             if (
-                not recheck_existing
-                and not force
-                and stored is not None
+                stored is not None
                 and stored.source_url == entry.url
                 and stored.metadata == metadata
                 and stored.content_type == "application/pdf"

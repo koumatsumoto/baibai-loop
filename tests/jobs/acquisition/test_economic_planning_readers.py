@@ -363,9 +363,8 @@ def test_acquisition_exports_only_actual_receipts_from_planning_seed(tmp_path, m
     monkeypatch.setattr("baibai_jobs.integration.economic_handoff.datetime", Clock)
     monkeypatch.setattr(acquisition, "datetime", Clock)
 
-    def documents(definition, *, existing, **kwargs):
-        seen.extend(existing.values())
-        assert all(not hasattr(item, "payload") for item in existing.values())
+    def documents(definition, *, reusable, **kwargs):
+        seen.append(tuple(reusable))
         yield _document(source, DAY.replace(day=1), WHEN + timedelta(hours=1))
 
     monkeypatch.setattr(acquisition, "fetch_source_documents", documents)
@@ -386,7 +385,7 @@ def test_acquisition_exports_only_actual_receipts_from_planning_seed(tmp_path, m
         )
         assert connection.execute(f"SELECT COUNT(*) FROM {original_table}").fetchone()[0] > 0
     if source.startswith("spglobal-"):
-        assert seen
+        assert seen[0] == ()  # The ordinary recheck always fetches the selected releases.
 
 
 def test_only_registered_groups_publish_planning_envelopes(tmp_path):

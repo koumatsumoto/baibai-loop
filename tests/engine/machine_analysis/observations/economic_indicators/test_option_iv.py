@@ -707,6 +707,7 @@ class OptionAcquisitionTest(unittest.TestCase):
             return rows
 
         with (
+            mock.patch.object(acquisition, "stored_days", side_effect=AssertionError("not needed")),
             mock.patch.object(OptionChainSource, "fetch", side_effect=source),
             mock.patch.object(OptionChainSource, "__init__", return_value=None),
             mock.patch.object(OptionChainSource, "close"),

@@ -20,9 +20,7 @@ def fetch_source_documents(
     start: date,
     end: date,
     context: FetchContext,
-    existing: Mapping[str, SourceDocumentMetadata],
-    force: bool,
-    recheck_existing: bool = True,
+    reusable: Mapping[str, SourceDocumentMetadata],
 ) -> Iterator[SourceDocument]:
     if source.provider == "spglobal_pmi":
         yield from SpGlobalPmiSource().fetch_documents(
@@ -31,9 +29,7 @@ def fetch_source_documents(
             end=end,
             session=context.session,
             context=context,
-            existing=existing,
-            force=force,
-            recheck_existing=recheck_existing,
+            reusable=reusable,
         )
     elif source.provider == "tsr_bankruptcies":
         yield TsrBankruptciesSource().fetch_document(
