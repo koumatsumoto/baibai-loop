@@ -67,11 +67,11 @@ def available_handoffs(
     """Freeze available receipts and source ordering; isolate malformed handoffs."""
     ready: list[dict[str, object]] = []
     watermarks: dict[str, datetime] = {}
-    blocked_sources: set[str] = set()
+    disputed_through: dict[str, datetime] = {}
 
     def inspect(
         item: tuple[bool, str, str],
-    ) -> tuple[dict[str, object] | None, tuple[str, datetime] | None, str | None]:
+    ) -> tuple[dict[str, object] | None, tuple[str, datetime] | None, tuple[str, datetime] | None]:
         market, namespace, key = item
         fred = namespace == FRED_HANDOFF_NAMESPACE
         scope = {"namespace": namespace} if fred else {}
@@ -139,7 +139,7 @@ def available_handoffs(
                             "invalid": "ValueError",
                         },
                         None,
-                        source_name,
+                        (source_name, started),
                     )
                 if status == "integrated":
                     watermark = (source_name, started)
@@ -206,14 +206,17 @@ def available_handoffs(
                 name, started = mark
                 watermarks[name] = max(watermarks.get(name, started), started)
             if blocked is not None:
-                blocked_sources.add(blocked)
+                name, started = blocked
+                disputed_through[name] = max(disputed_through.get(name, started), started)
     for entry in ready:
         if entry.get("invalid"):
             continue
         name = str(entry["source"])
-        if entry["integration"] is None and name in blocked_sources:
-            # Ordering is unknown, not proven late. Keep siblings unsealed for
-            # another attempt after the bad marker has been investigated.
+        started = datetime.fromisoformat(str(entry["started_at"]))
+        cutoff = disputed_through.get(name)
+        if entry["integration"] is None and cutoff is not None and started <= cutoff:
+            # Only strictly newer work is independent of the disputed receipt.
+            # The cutoff comes from its fixed manifest, never the invalid marker.
             entry["invalid"] = "unverified_source_marker"
             continue
         watermark = watermarks.get(name)
@@ -224,7 +227,7 @@ def available_handoffs(
             name != "economic-" + MARKET_GROUP
             and entry["integration"] is None
             and watermark
-            and datetime.fromisoformat(str(entry["started_at"])) < watermark
+            and started < watermark
         )
     return sorted(
         ready,

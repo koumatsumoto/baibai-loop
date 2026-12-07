@@ -252,16 +252,18 @@ def test_invalid_terminal_cannot_consume_or_mark_another_handoff_late(market, da
     source = "jpx-earnings" if market else "boj"
     other = "jpx-regulations" if market else "estat"
 
-    def handoff(owner, suffix):
+    def handoff(owner, suffix, minute=None):
         key = f"coordination/{namespace}/{owner}-{suffix}/handoff.json"
         body = {"source" if market else "group": owner, "asof": "2026-11-20"}
-        body["started_at"] = f"2026-11-20T08:{suffix}:00Z"
+        body["started_at"] = f"2026-11-20T08:{minute or suffix}:00Z"
         store.store_object(key, json.dumps({"result": body}).encode())
         return key
 
     handoff(source, "01")
     key = handoff(source, "02")
+    handoff(source, "equal", minute="02")
     handoff(other, "03")
+    handoff(source, "04")
     fixed = {item["stage_id"]: item for item in available_handoffs(store, market=market)}
     entry = fixed[f"{source}-02"]
     seal_integrated(store, entry, generations={}, recovery=False)
@@ -275,6 +277,10 @@ def test_invalid_terminal_cannot_consume_or_mark_another_handoff_late(market, da
     sibling = observed[f"{source}-01"]
     assert sibling["invalid"] == "unverified_source_marker"
     assert not sibling.get("late_before_integrated")
+    assert observed[f"{source}-equal"]["invalid"] == "unverified_source_marker"
+    successor = observed[f"{source}-04"]
+    assert not successor.get("invalid")
+    assert not successor["late_before_integrated"]
     assert not observed[f"{other}-03"].get("invalid")
     assert not observed[f"{other}-03"]["late_before_integrated"]
     with pytest.raises(LakePublishError):

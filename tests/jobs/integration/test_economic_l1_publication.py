@@ -406,6 +406,29 @@ def test_next_input_transient_cannot_hide_lost_canonical_ownership(tmp_path, set
     assert "inputs_publication_deferred" not in (tmp_path / "run" / "applied.json").read_text()
 
 
+def test_newer_handoff_for_same_source_publishes_despite_old_invalid_marker(tmp_path, setup):
+    store, _, _ = setup
+    stage(tmp_path, store, name="old")
+    run(tmp_path, setup, "first")
+    marker = next(key for key in store.values if key.endswith("/integrated.json"))
+    old = json.loads(store.values[marker].body)
+    damaged = json.dumps({**old, "manifest_sha256": "0" * 64}).encode()
+    store.store_object(marker, damaged)
+    stage(tmp_path, store, name="next", value="B", clock=AT + timedelta(hours=1))
+
+    report = run(tmp_path, setup, "next-run")
+    assert report["l1_sealed"]
+    assert report["l1_published"]
+    assert [(row["applied"], row["failed"]) for row in report["handoffs"]] == [
+        (False, True),
+        (True, False),
+    ]
+    assert store.values[marker].body == damaged
+    assert len(available_handoffs(store, market=False)) == 1
+    with closing(sqlite3.connect(tmp_path / "next-run.sqlite")) as db:
+        assert next(read_snapshots(db, DAY, DAY, source_id=SOURCE)).records == ({"value": "B"},)
+
+
 def test_wrong_group_source_isolated_from_valid_handoff(tmp_path, setup):
     store, _, _ = setup
     stage(tmp_path, store, group="boj", name="wrong")
