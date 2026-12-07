@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -63,6 +63,12 @@ class MasterL1(FullDayL1[MasterAttempt, FixedMasterL1]):
         )
 
 
+def master_date_range(start: date, end: date) -> tuple[date, ...]:
+    if start > end:
+        raise ValueError("invalid master snapshot interval")
+    return tuple(start + timedelta(days=offset) for offset in range((end - start).days + 1))
+
+
 def plan_master_days(
     store: ObjectStore, fixed: FixedMasterL1, *, start: date, end: date
 ) -> tuple[date, ...]:
@@ -72,40 +78,31 @@ def plan_master_days(
     existing acquisition criterion; date/population/field validation belongs to
     the observation consumer and never discards received raw bytes.
     """
-    if start > end:
-        raise ValueError("invalid master snapshot interval")
-    return unfulfilled_master_days(
-        store,
-        fixed,
-        days=(start + timedelta(days=offset) for offset in range((end - start).days + 1)),
-    )
+    missing, _ = inspect_master_days(store, fixed, days=master_date_range(start, end))
+    return missing
 
 
-def unfulfilled_master_days(
+def inspect_master_days(
     store: ObjectStore, fixed: FixedMasterL1, *, days: Iterable[date]
-) -> tuple[date, ...]:
-    """Verify only requested master dates, sharing immutable packs within this read."""
-    requested = tuple(sorted(set(days)))
-    complete = {day for day, _ in resolved_master_requests(store, fixed, days=requested)}
-    return tuple(day for day in requested if day not in complete)
-
-
-def resolved_master_requests(
-    store: ObjectStore, fixed: FixedMasterL1, *, days: Sequence[date]
-) -> Iterator[tuple[date, RetainedRequest]]:
-    """Yield the actual adopted members for resolved dates in one pack walk."""
+) -> tuple[tuple[date, ...], ExactMasterReceipt | None]:
+    """Leave missing or empty dates open; a single-date handoff also needs its original."""
     scopes = fixed.value()["scopes"]
-    requested = frozenset(days)
-    for item in fixed.requests(store, days=days):
+    requested = tuple(sorted(set(days)))
+    missing = set(requested)
+    exact = None
+    for item in fixed.requests(store, days=requested):
         if (request := item.request) is None:
             continue
         day = date.fromisoformat(request.params["date"])
         scope = scopes.get(day.isoformat(), {})
         # A verified pack cannot make one date's member satisfy a different date.
         if (
-            day in requested
+            day in missing
             and scope.get("adopted") == item.request_id
             and not (scope.get("failure") or scope.get("held"))
             and request.records()
         ):
-            yield day, item
+            missing.remove(day)
+            if len(requested) == 1:
+                exact = ExactMasterReceipt(fixed, item)
+    return tuple(day for day in requested if day in missing), exact

@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from baibai_engine.cli.environment import load_project_env
@@ -21,9 +21,9 @@ from baibai_engine.data_collection.providers.jquants.master_native import (
     ExactMasterReceipt,
     MasterAttempt,
     MasterL1,
+    inspect_master_days,
+    master_date_range,
     plan_master_days,
-    resolved_master_requests,
-    unfulfilled_master_days,
 )
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.objects.r2 import Boto3R2Store
@@ -53,29 +53,26 @@ def acquire_master_native(
     sleep: Callable[[float], None] = time.sleep,
 ) -> MasterNativeAcquisition:
     """Keep full raw empty receipts, while leaving their requested dates unfulfilled."""
-    days = plan_master_days(owner.store, owner.resume(), start=start, end=end)
-    if force:
-        days = tuple(start + timedelta(days=offset) for offset in range((end - start).days + 1))
+    requested = master_date_range(start, end)
+    initial = owner.resume()
+    missing, exact = (
+        (requested, None) if force else inspect_master_days(owner.store, initial, days=requested)
+    )
     result = acquire_full_day_native(
         owner,
         start=start,
         end=end,
         revision_overlap_days=0,
-        planned_days=days,
+        planned_days=missing,
         client=client,
         clock=clock,
         sleep=sleep,
     )
-    fixed = owner.fixed()
-    requested = tuple(start + timedelta(days=offset) for offset in range((end - start).days + 1))
-    resolved: set[date] = set()
-    exact_receipt = None
-    for day, receipt in resolved_master_requests(owner.store, fixed, days=requested):
-        resolved.add(day)
-        if start == end:
-            exact_receipt = ExactMasterReceipt(fixed, receipt)
-    result["incomplete"] = len(requested) - len(resolved)
-    return MasterNativeAcquisition(result, exact_receipt)
+    latest = owner.fixed()
+    if force or latest.payload != initial.payload:
+        missing, exact = inspect_master_days(owner.store, latest, days=requested)
+    result["incomplete"] = len(missing)
+    return MasterNativeAcquisition(result, exact)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -180,12 +177,10 @@ def main(argv: list[str] | None = None) -> int:
                     key=lambda item: (item.attempted_at or item.order_time, item.request_id)
                 )
                 replayed = owner.commit(attempts)
-                unresolved = {
-                    day.isoformat(): ["nonempty_master_required"]
-                    for day in unfulfilled_master_days(
-                        store, owner.fixed(), days=(item.day for item in attempts)
-                    )
-                }
+                missing, _ = inspect_master_days(
+                    store, owner.fixed(), days=(item.day for item in attempts)
+                )
+                unresolved = {day.isoformat(): ["nonempty_master_required"] for day in missing}
                 print(json.dumps({**replayed, "unresolved": unresolved}, sort_keys=True))
                 return int(bool(unresolved))
             if args.command == "plan":

@@ -228,7 +228,9 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
                 return (_RECEIVED + timedelta(seconds=1)).astimezone(tz)
 
         monkeypatch.setattr(jquants_price_native, "datetime", RetryClock)
+        store.get_keys.clear()
         assert run(second) == 0
+        assert len([key for key in store.get_keys if key.startswith(PREFIX + "packs/")]) == 1
         assert json.loads((second / "result.json").read_bytes())["listing_master_current"] == {
             "status": "unchanged"
         }

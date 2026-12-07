@@ -55,9 +55,8 @@ def acquire_full_day_native(
     current_target_first: bool = False,
 ) -> dict[str, int]:
     """Commit bounded groups; preserve a partial response and stop on provider failure."""
-    fixed = owner.resume()
     days = (
-        fixed.plan(start=start, end=end, revision_overlap_days=revision_overlap_days)
+        owner.resume().plan(start=start, end=end, revision_overlap_days=revision_overlap_days)
         if planned_days is None
         else planned_days
     )
