@@ -475,8 +475,33 @@ type USSecOriginalStatus = Literal[
 ]
 
 type USSecIndexDiscoveryStatus = Literal[
-    "directory_not_verified", "index_not_verified", "provider_paused", "request_window_closed"
+    "directory_transport_error",
+    "directory_http_not_found",
+    "directory_http_server_error",
+    "directory_http_other",
+    "directory_transfer_error",
+    "invalid_directory",
+    "directory_not_yet_received",
+    "index_not_verified",
+    "provider_paused",
+    "request_window_closed",
 ]
+
+
+def _directory_discovery_failure(
+    status: int, transfer_failure: str | None, result: str
+) -> USSecIndexDiscoveryStatus:
+    if result == "invalid_directory":
+        return "invalid_directory"
+    if result == "not_yet_received":
+        return "directory_not_yet_received"
+    if transfer_failure != "http_status":
+        return "directory_transfer_error"
+    if status == 404:
+        return "directory_http_not_found"
+    if 500 <= status < 600:
+        return "directory_http_server_error"
+    return "directory_http_other"
 
 
 @dataclass(frozen=True, slots=True)
@@ -987,11 +1012,14 @@ class USSecDailySource:
                 yield "request_window_closed"
                 return
             if isinstance(receipt, str):
-                yield self._discovery_failure("directory_not_verified")
+                yield self._discovery_failure("directory_transport_error")
                 return
             observed = read_sec_daily_directory(receipt, cutoff=observed_at)
             if isinstance(observed, str):
-                yield self._discovery_failure("directory_not_verified")
+                failure = _directory_discovery_failure(
+                    receipt.status_code, receipt.transfer_failure, observed
+                )
+                yield self._discovery_failure(failure)
                 return  # A missing quarter is not empty and cannot be skipped.
             directories[quarter] = observed
             days = select_sec_index_days(
