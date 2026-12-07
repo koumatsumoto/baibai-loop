@@ -21,18 +21,25 @@ description: 人間の明示開始から市場入力を固定し、重要な環�
 
 1. 対象日as_ofと入力確定時刻known_atを固定し、保存Reading・市場/業種/個社状態と一次資料を読む。[補助観測](../../../jobs/OPERATIONS.md#判断直前の多市場補助観測)も時点/用途を守り、同じsource-handoffをreviewerへ渡す。
 2. 個社への含意を記し、別sessionのreviewerがsource・因果・反証を確認する。数値/単位/日付/限定を保ち、新根拠/判断は再Review。最大3巡で未解決なら発行せず人間へ上げる。
-3. Review PASSまたは人間のdraft承認後、known_atを保ち、初回発行直前の実時刻を本文のpublished_atに記録する。check→head確認→CAS発行。checkは本文の構造確認だけで、headや独立検証の代わりではない。
+3. Review PASSまたは人間のdraft承認後、known_atを保ち、初回発行直前の実時刻を本文のpublished_atに記録する。原稿を確認し、現在のheadを読んでから発行する。
+
+`publish --check` の `context_id` はこれから発行する判断（`NEW_CONTEXT_ID`）。`head` の `context_id` は置き換える前の判断（`PREVIOUS_CONTEXT_ID`）。原稿の確認だけでは発行も独立査読も済んでいない。
 
 ```bash
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --check
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" head
-uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --expected-head "${CONTEXT_ID:?}"
+uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publish "${DRAFT:?}" --expected-head "${PREVIOUS_CONTEXT_ID:?}"
 ```
 
-expected-head省略はheadがnullの場合だけ。再送は同ID/内容/published_atを保つ。結果不明はIDで読戻し、CAS競合でheadだけ差替えない。発行後は本文を読戻して反映する。
+初回（headが `null`）だけは `--expected-head` とその値を省く。発行の成否が不明なら、`show` で新しいIDを読んで原稿と照合する。競合時にheadだけを差し替えない。再送する場合も同じID・本文・発行時刻を保つ。
 
 ```bash
-uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" show --context-id "${CONTEXT_ID:?}"
+uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" show --context-id "${NEW_CONTEXT_ID:?}"
+```
+
+特定の情報締切で個社調査に渡る判断は、発行の読戻しではなく `latest --asof` と `--known-at` で別に確認する。
+
+```bash
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" latest --asof "${ASOF:?}" --known-at "${AWARE_DATETIME:?}"
 ```
 
