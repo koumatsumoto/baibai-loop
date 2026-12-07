@@ -64,7 +64,7 @@ from baibai_jobs.integration.us_daily_prices import (
     collect_planned_us_daily_prices,
     latest_closed_us_session,
     native_sip_scope,
-    require_native_sip_scope,
+    unverified_sip_symbols,
 )
 from baibai_jobs.integration.us_history_current import retain_current_us_split_prices
 from baibai_jobs.integration.us_sec_daily import (
@@ -160,15 +160,21 @@ def _save_previous_prices(
         basis["listing_warning"] = "older_master"
     # An unchanged query can resume missing groups. Changed targets are an independent
     # capture: never relabel old observations or let a past roster veto the new GET.
-    fresh = saved is not None and native_sip_scope(plan)[1] != saved.day.scope_sha256
-    if saved is not None and not fresh:
-        try:
-            require_native_sip_scope(saved.day, plan, closed_at=session.close_at)
-        except ValueError:
-            return {
-                **_receipts("partial", saved.day),
-                "retry_status": "request_scope_changed",
-            }, saved
+    fresh = False
+    retry_symbols = None
+    if saved is not None:
+        scope = native_sip_scope(plan)
+        fresh = scope[1] != saved.day.scope_sha256
+        if not fresh:
+            try:
+                retry_symbols = unverified_sip_symbols(
+                    saved.day, plan, scope, closed_at=session.close_at
+                )
+            except ValueError:
+                return {
+                    **_receipts("partial", saved.day),
+                    "retry_status": "request_scope_changed",
+                }, saved
 
     try:
         request_end_at = sip_daily_request_end(day, close_at=session.close_at, checked_at=cutoff)
@@ -187,7 +193,7 @@ def _save_previous_prices(
         attempt_id=uuid4(),
         clock=clock,
         transport=read,
-        previous_day=saved.day if saved is not None and not fresh else None,
+        retry_symbols=retry_symbols,
         wait_and_retry=should_retry,
     )
     http_failures = [
