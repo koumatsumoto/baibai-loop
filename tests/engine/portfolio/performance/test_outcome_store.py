@@ -148,7 +148,7 @@ def test_outcome_rejects_invalid_embedded_benchmark_without_write(tmp_path: Path
     with pytest.raises(ValueError, match=r"period|horizon"):
         PortfolioOutcomeStore(path).publish(invalid)
 
-    assert PortfolioOutcomeStore(path).list() == ()
+    assert PortfolioOutcomeStore(path).list() is None
     assert not path.exists()
 
 
@@ -158,7 +158,7 @@ def test_outcome_list_does_not_initialize_an_absent_or_unwritten_store(tmp_path,
     if unwritten:
         path.touch()
     store = PortfolioOutcomeStore(path)
-    assert store.list() == ()
+    assert store.list() is None
     assert store.get("not-saved") is None
     assert path.exists() == unwritten
     if unwritten:

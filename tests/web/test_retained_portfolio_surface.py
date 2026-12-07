@@ -470,6 +470,26 @@ def test_outcomes_distinguish_absent_store_and_valid_empty_store(tmp_path):
     assert build_outcomes(app).model_dump() == {"error": None, "outcomes": []}
 
 
+def test_outcomes_belong_to_one_opened_app(tmp_path, monkeypatch):
+    from baibai_web.readmodel.builders.outcomes import build_outcomes
+
+    app, next_app = tmp_path / "app.sqlite", tmp_path / "next.sqlite"
+    publication = _publication()
+    PortfolioOutcomeStore(app).publish(publication)
+    next_app.touch()
+    # Emulate a local snapshot replacement between opens without replacing an open file.
+    connect, first = sqlite3.connect, iter([app])
+    monkeypatch.setattr(
+        sqlite3,
+        "connect",
+        lambda *_, **kw: connect(f"{next(first, next_app).as_uri()}?mode=ro", **kw),
+    )
+
+    result = build_outcomes(app)
+    assert result.error is None
+    assert [row.outcome_id for row in result.outcomes] == [publication.outcome_id]
+
+
 @pytest.mark.parametrize("problem", ["directory", "ancestor_file", "denied", "wrong_schema"])
 def test_materialize_unreadable_app_is_not_an_unwritten_store(tmp_path, monkeypatch, problem):
     app = tmp_path / APPLICATION_DB_PATH
