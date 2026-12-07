@@ -85,6 +85,17 @@ if [[ "$1 $2" == "s3api get-object" ]]; then
   done
   slug="$(printf '%s' "$key" | tr / _)"
   stored="${AWS_FAKE_STATE}/put-${slug}"
+  if [[ "$key" == views/*.json ]]; then
+    if [[ "$key" == "${AWS_FAKE_FAIL_DOWNLOAD_KEY:-}" ]]; then
+      printf 'synthetic-private-value' >&2
+      exit 254
+    elif [[ "$key" == "${AWS_FAKE_CORRUPT_DOWNLOAD_KEY:-}" ]]; then
+      printf 'corrupted-private-payload' > "$destination"
+    else
+      cp "$stored" "$destination" || exit 97
+    fi
+    exit 0
+  fi
   if [[ "$key" == baibai.sqlite && -n "$wants_store_metadata" ]]; then
     if [[ -n "${AWS_FAKE_APP_GET_ERROR:-}" ]]; then
       printf 'synthetic-private-value' >&2
@@ -160,27 +171,6 @@ if [[ "$1 $2" == "s3api put-object" ]]; then
     printf '%s\\n' "$AWS_FAKE_PUT_ETAG_OVERRIDE"
   elif [[ -n "$wants_etag" && -z "${AWS_FAKE_MISSING_PUT_ETAG:-}" ]]; then
     object_etag "$slug"
-  fi
-  exit 0
-fi
-if [[ "$1 $2" == "s3 cp" && "$3" == s3://* ]]; then
-  key="${3#s3://}"
-  key="${key#*/}"
-  slug="$(printf '%s' "$key" | tr / _)"
-  stored="${AWS_FAKE_STATE}/put-${slug}"
-  # The unpinned legacy read can see B even when both HEADs report A.
-  if [[ "$key" == indicators.sqlite && -f "${AWS_FAKE_STATE}/transient-${slug}" ]]; then
-    stored="${AWS_FAKE_STATE}/transient-${slug}"
-  fi
-  if [[ "$key" == "${AWS_FAKE_FAIL_DOWNLOAD_KEY:-}" ]]; then
-    printf 'synthetic-private-value' >&2
-    exit 254
-  elif [[ "$key" == "${AWS_FAKE_CORRUPT_DOWNLOAD_KEY:-}" ]]; then
-    printf 'corrupted-private-payload' > "$4"
-  elif [[ -f "$stored" ]]; then
-    cp "$stored" "$4"
-  else
-    printf 'x' > "$4"
   fi
   exit 0
 fi

@@ -42,10 +42,6 @@ load_credentials() {
   endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 }
 
-aws_s3() {
-  aws s3 "$@" --endpoint-url "${endpoint}" --only-show-errors --no-progress
-}
-
 store_path() {
   case "$1" in
     market.sqlite) printf '%s/stores/market/market.sqlite\n' "${repo_root}" ;;
@@ -330,21 +326,22 @@ pull_app() {
 
 # Only refresh the current views; a serving upload does not clean up other keys.
 upload_portfolio_views() {
-  local directory="$1" name view_file remote verified=0 result=0
+  local directory="$1" bucket="${R2_SERVING_BUCKET:-baibai-serving}" name key view_file verified=0 result=0
   transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
   for name in latest-proposal latest-us-proposal portfolio-dashboard outcomes; do
     view_file="${directory}/views/${name}.json"
-    remote="s3://${R2_SERVING_BUCKET:-baibai-serving}/views/${name}.json"
+    key="views/${name}.json"
     verify_publication_lease || return 1
     if [[ ! -f "${view_file}" || ! -s "${view_file}" ]]; then
       printf 'missing portfolio view: %s\n' "${name}" >&2
       result=2
-    elif ! aws_s3 cp "${view_file}" "${remote}" --content-type application/json --cache-control no-store \
-        >> "${transfer_staging}/transfer.log" 2>&1; then
+    elif ! aws s3 cp "${view_file}" "s3://${bucket}/${key}" --content-type application/json --cache-control no-store \
+        --endpoint-url "${endpoint}" --only-show-errors --no-progress >> "${transfer_staging}/transfer.log" 2>&1; then
       printf 'portfolio view upload failed: %s\n' "${name}" >&2
       # Transfer failure may be authentication rejection or an ambiguous PUT; stop.
       return 1
-    elif ! aws_s3 cp "${remote}" "${transfer_staging}/${name}.json" >> "${transfer_staging}/transfer.log" 2>&1; then
+    elif ! aws s3api get-object --bucket "${bucket}" --key "${key}" --endpoint-url "${endpoint}" \
+        "${transfer_staging}/${name}.json" >/dev/null 2>> "${transfer_staging}/transfer.log"; then
       printf 'portfolio view readback failed: %s\n' "${name}" >&2
       return 1
     elif ! cmp -s "${view_file}" "${transfer_staging}/${name}.json"; then
