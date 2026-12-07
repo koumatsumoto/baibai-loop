@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { KeyRound } from 'lucide-react'
 
 import { setViewPassword, subscribeAuthRequired } from '../api/auth'
@@ -50,10 +50,9 @@ interface PasswordGateProps {
   children: ReactNode
 }
 
-// Remount children after authentication so their requests use the new password.
+// Showing the form unmounts the protected pages; unlocking mounts them with the new password.
 export function PasswordGate({ children }: PasswordGateProps) {
   const [locked, setLocked] = useState(false)
-  const [reloadKey, setReloadKey] = useState(0)
   const [value, setValue] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -78,12 +77,11 @@ export function PasswordGate({ children }: PasswordGateProps) {
     setValue('')
     setNotice(null)
     setLocked(false)
-    setReloadKey((key) => key + 1)
   }
 
   if (locked) {
     return <PasswordForm notice={notice} onSubmit={handleSubmit} onValueChange={setValue} value={value} />
   }
 
-  return <Fragment key={reloadKey}>{children}</Fragment>
+  return children
 }

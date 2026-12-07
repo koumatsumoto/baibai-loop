@@ -72,6 +72,24 @@ describe('fetchJson headers', () => {
 })
 
 describe('fetchJson 401 handling', () => {
+  it.each([
+    ['/manifest.webmanifest', 401, null],
+    ['/api/proposal/latest', 403, 'Bearer stored-view-secret'],
+  ] as const)('does not clear or reopen the gate for %s returning %d', async (path, status, authorization) => {
+    setViewPassword('stored-view-secret')
+    const listener = vi.fn()
+    const unsubscribe = subscribeAuthRequired(listener)
+    fetchMock.mockResolvedValue(jsonResponse({}, status))
+    try {
+      await expect(fetchJson(path)).rejects.toMatchObject({ status })
+      expect(requestHeaders().get('Authorization')).toBe(authorization)
+      expect(getViewPassword()).toBe('stored-view-secret')
+      expect(listener).not.toHaveBeenCalled()
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it.each(['/api/dashboard', '/api/proposal/latest'])('clears the rejected password and reopens the gate for %s', async path => {
     setViewPassword('rejected-secret')
     const listener = vi.fn()

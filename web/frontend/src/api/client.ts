@@ -17,37 +17,29 @@ export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T>
   const headers = new Headers(init?.headers)
   headers.set('Accept', 'application/json')
 
-  const password = path.startsWith(API_PREFIX) ? getViewPassword() : null
+  const isApiRequest = path.startsWith(API_PREFIX)
+  const password = isApiRequest ? getViewPassword() : null
   const clearRejectedCredential = () => {
     if (getViewPassword() === password) clearViewPassword()
   }
 
-  if (path.startsWith(API_PREFIX)) {
-    if (password !== null && password !== '') {
-      try {
-        headers.set('Authorization', `Bearer ${password}`)
-      } catch {
-        // A stored value that is not a valid Latin-1 header throws here, before the
-        // request. Drop it and hand control to the gate so it self-recovers instead of
-        // dead-ending every request with a pre-flight error.
-        clearRejectedCredential()
-        notifyAuthRequired('rejected')
-        throw new ApiError(401, 'Stored view password is not a valid header value')
-      }
+  if (password) {
+    try {
+      headers.set('Authorization', `Bearer ${password}`)
+    } catch {
+      // Invalid stored values fail before fetch; let the form recover.
+      clearRejectedCredential()
+      notifyAuthRequired('rejected')
+      throw new ApiError(401, 'Stored view password is not a valid header value')
     }
   }
 
   const response = await fetch(path, { ...init, headers })
-  // A 401 clears only the credential used by this request and hands control to
-  // the password gate.
-  if (response.status === 401 && path.startsWith(API_PREFIX)) {
-    if (password === getViewPassword()) {
+  if (!response.ok) {
+    if (response.status === 401 && isApiRequest && password === getViewPassword()) {
       clearRejectedCredential()
       notifyAuthRequired(password !== null ? 'rejected' : 'required')
     }
-    throw new ApiError(response.status, response.statusText)
-  }
-  if (!response.ok) {
     throw new ApiError(response.status, response.statusText)
   }
   return (await response.json()) as T
