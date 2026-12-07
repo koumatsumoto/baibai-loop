@@ -42,6 +42,7 @@ def _submissions(cik="0000021344", **fields):
     [
         ("0000021344", "2080", "non_financial"),  # Official example: beverages.
         ("0000277948", "4011", "non_financial"),  # CSX, SEC 10-Q 2026-09-30.
+        ("0001090727", "4210", "non_financial"),  # UPS, SEC 10-Q 2026-09-30.
         ("0000878927", "4213", "non_financial"),  # ODFL, SEC 10-Q 2026-09-30.
         ("0001492691", "4213", "non_financial"),  # KNX, SEC 10-Q 2026-09-30.
         ("0001166003", "4700", "unknown"),  # XPO is not in the SEC 4213 group.
