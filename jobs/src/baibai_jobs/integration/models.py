@@ -50,7 +50,7 @@ from baibai_engine.machine_analysis.models.market_context.us_industry import (
 )
 from baibai_engine.machine_analysis.observations.prices.calendar_reader import read_market_calendar
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    read_local_listing_master,
+    read_local_listing_market,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import (
     DiscoveryRow,
@@ -127,7 +127,7 @@ class ModelIntegrationStore(FinancialObjectStore, MachineWriteStore, Protocol):
 def pin_current_jp_generation_master(path: Path | None) -> PinnedGenerationMaster | None:
     """Pin the JP section from one local artifact without rereading the remote head."""
     try:
-        section = read_local_listing_master(path).get("JP") if path is not None else None
+        section = read_local_listing_market(path, "JP") if path is not None else None
     except (OSError, ValueError):
         section = None
     return (

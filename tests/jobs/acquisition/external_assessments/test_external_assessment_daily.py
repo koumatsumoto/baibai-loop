@@ -35,8 +35,11 @@ from baibai_jobs.acquisition.external_assessments.collection import (
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 
 
-def test_initial_current_plan_and_resume_after_removing_live_listing():
+def test_initial_jp_plan_ignores_the_us_section_and_resumes_without_live_listings():
     store = build_current_listings()
+    listings = json.loads(store.values[LISTING_MASTER_CURRENT_KEY].body)
+    listings["US"] = {"source": "unrecognized_us_shape"}
+    store.store_object(LISTING_MASTER_CURRENT_KEY, json.dumps(listings).encode())
     p = daily.initialize(store, run_id="new-current-targets", source="monex")
     assert p.tickers == tuple(sorted((*map(str, range(1000, 3500)), "130A", "8306")))
     binding = json.loads(p.universe_binding)

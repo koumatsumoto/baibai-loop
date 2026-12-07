@@ -10,7 +10,7 @@ from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     CurrentListingSection,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    read_local_listing_master,
+    read_local_listing_market,
 )
 from baibai_engine.storage.filesystem import write_text_atomic
 from baibai_engine.storage.paths import (
@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     listing: CurrentListingSection | None = None
     if args.current_listing_master is not None:
         try:
-            listing = read_local_listing_master(args.current_listing_master).get("JP")
+            listing = read_local_listing_market(args.current_listing_master, "JP")
         except (OSError, ValueError) as error:
             _LOGGER.warning(
                 "現行の銘柄マスターを読み取れないためtickerで表示します (%s)",

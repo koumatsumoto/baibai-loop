@@ -132,13 +132,14 @@ def test_each_command_pins_once_and_saved_retry_never_decodes_current_file(
     )
     flags = ["--db", str(case.app), "--sqlite-path", str(case.market), *case.listing_args]
     seen = []
-    load = listing_master_file.read_local_listing_master
+    load = listing_master_file.read_local_listing_market
 
-    def read_once(path: Path):
+    def read_once(path: Path, market):
+        assert market == "JP"
         seen.append(path)
-        return load(path)
+        return load(path, market)
 
-    monkeypatch.setattr(listing_master_file, "read_local_listing_master", read_once)
+    monkeypatch.setattr(listing_master_file, "read_local_listing_market", read_once)
     assert (
         main(
             [

@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -291,7 +291,41 @@ def read_bound_rakuten_scope(
     return scope
 
 
+class _Sections[J, U](TypedDict, total=False):
+    JP: J
+    US: U
+
+
 _FILE = TypeAdapter(dict[ListingMarket, CurrentListingMarket])
+_JP_VIEW = TypeAdapter(_Sections[CurrentListingMarket, object])
+_US_VIEW = TypeAdapter(_Sections[object, CurrentListingMarket])
+_ENVELOPE = TypeAdapter(dict[ListingMarket, object])
+
+
+def _decode[T](schema: TypeAdapter[T], body: bytes) -> T:
+    if len(body) > LISTING_MASTER_MAX_BYTES:
+        raise ValueError("current listing master exceeds its byte limit")
+    value = schema.validate_json(body, strict=True, extra="forbid")
+    if not value:
+        raise ValueError("current listing master does not match its market sections")
+    return value
+
+
+def check_listing_envelope(body: bytes) -> None:
+    """A private pin copies the shared file; its consumers select their own market."""
+    _decode(_ENVELOPE, body)
+
+
+def decode_current_listing_market(
+    body: bytes, market: ListingMarket
+) -> CurrentListingMarket | None:
+    """Read only the requested market's contract, never the peer's listing or broker rules."""
+    current = (
+        _decode(_JP_VIEW, body).get("JP") if market == "JP" else _decode(_US_VIEW, body).get("US")
+    )
+    if current is not None and current.slice.market != market:
+        raise ValueError("current listing master does not match its market sections")
+    return current
 
 
 def _require_matching_sections(
@@ -309,19 +343,25 @@ def encode_current_listing_master(entries: Mapping[ListingMarket, CurrentListing
 
 def decode_current_listing_master(body: bytes) -> dict[ListingMarket, CurrentListingMarket]:
     """Read the current object; unknown fields must not be lost by an older writer."""
-    if len(body) > LISTING_MASTER_MAX_BYTES:
-        raise ValueError("current listing master exceeds its byte limit")
-    current = _FILE.validate_json(body, strict=True, extra="forbid")
+    current = _decode(_FILE, body)
     _require_matching_sections(current)
     return current
+
+
+def _read_pin(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        return stream.read(LISTING_MASTER_MAX_BYTES + 1)
+
+
+def read_local_listing_market(path: Path, market: ListingMarket) -> CurrentListingMarket | None:
+    return decode_current_listing_market(_read_pin(path), market)
 
 
 def read_local_listing_master(
     path: Path, *, expected_sha256: str | None = None
 ) -> dict[ListingMarket, CurrentListingMarket]:
     """Read one pin; optionally bind the decoded bytes to an acquisition receipt."""
-    with path.open("rb") as stream:
-        body = stream.read(LISTING_MASTER_MAX_BYTES + 1)
+    body = _read_pin(path)
     if expected_sha256 is not None and sha256(body).hexdigest() != expected_sha256:
         raise ValueError("listing master pin differs from the acquisition handoff")
     return decode_current_listing_master(body)

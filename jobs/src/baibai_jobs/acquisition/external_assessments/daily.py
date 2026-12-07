@@ -58,7 +58,7 @@ from baibai_jobs.acquisition.external_assessments.staging import (
 from baibai_jobs.acquisition.external_assessments.universe import current_listing_universe
 from baibai_jobs.integration.listing_master_current import (
     ListingMasterStore,
-    read_current_listing_master,
+    read_current_listing_market,
 )
 
 SOFT_BUDGET_SECONDS = 4 * 60 * 60
@@ -90,7 +90,7 @@ def initialize(
         return existing
     if require_existing:
         raise ValueError("external assessment replay requires an existing fixed plan")
-    current = read_current_listing_master(store).get("JP")
+    current = read_current_listing_market(store, "JP")
     if current is None or current.received_at > datetime.now(UTC):
         raise ValueError("current JP listing targets are unavailable")
     tickers = current_listing_universe(current.slice.rows)
