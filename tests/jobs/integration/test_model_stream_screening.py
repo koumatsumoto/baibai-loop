@@ -5,6 +5,7 @@ import json
 import sqlite3
 import weakref
 from collections import Counter
+from contextlib import closing
 from dataclasses import replace
 from itertools import groupby
 
@@ -30,7 +31,7 @@ from baibai_engine.machine_analysis.screening.selection_query import read_public
 
 
 def rows(path):
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         return (
             connection.execute("SELECT * FROM model_generation ORDER BY generation_id").fetchall(),
             connection.execute(
@@ -106,7 +107,7 @@ def test_normal_stream_matches_fixed_expectations_without_decoding_models_again(
         visited.append(ticker)
         if ticker != "9999":
             assert candidate_paths[0] != arguments["runs"]
-            with sqlite3.connect(candidate_paths[0]) as connection:
+            with closing(sqlite3.connect(candidate_paths[0])) as connection:
                 assert (
                     connection.execute("SELECT count(*) FROM model_generation").fetchone()[0] == 0
                 )
@@ -114,7 +115,7 @@ def test_normal_stream_matches_fixed_expectations_without_decoding_models_again(
 
     def after_commit(metadata, **kwargs):
         assert not arguments["runs"].exists()
-        with sqlite3.connect(candidate_paths[0]) as connection:
+        with closing(sqlite3.connect(candidate_paths[0])) as connection:
             assert connection.execute("SELECT count(*) FROM model_generation").fetchone()[0] == 1
             assert connection.execute("SELECT count(*) FROM generated_model").fetchone()[0] == len(
                 expected[0].models
@@ -149,7 +150,7 @@ def test_normal_stream_matches_fixed_expectations_without_decoding_models_again(
     # 保存モデルの原bytesは不変だが、今回の新候補政策の意味は別identityで固定する。
     publication = read_publication(path=arguments["runs"])
     assert publication.selection.generation_id == "models-new-release"
-    with sqlite3.connect(arguments["runs"]) as connection:
+    with closing(sqlite3.connect(arguments["runs"])) as connection:
         payload = connection.execute(
             "SELECT payload_gzip FROM screening_selection WHERE selection_id=?",
             (result["selection_id"],),
