@@ -63,7 +63,7 @@ uv run baibai-engine portfolio sell-execution-draft --db "${APP_DB:?}" \
 
 ## 確認と反映
 
-draftのpayloadとcash・予約・保有の差分を人間に確認し、`portfolio apply-draft "${DRAFT:?}" --db "${APP_DB:?}" --confirmed`で適用する。staleは再作成/再確認し、矛盾時は書かない。記帳は報告の整合を検証し現在の購入適格性を再審査しない。Operation開始・無関係なmarket更新/充足は不要。
+`DRAFT`には今回の報告専用の未使用パスを指定する。結果が`no_change`なら記帳済みなので、適用せず終了する。`draft_created`のときだけ、今回の草案を使う。`output`が返ったら`DRAFT`と同じパスか確かめる。草案の内容と現金・予約・保有の差分を人間が確認してから、`portfolio apply-draft "${DRAFT:?}" --db "${APP_DB:?}" --confirmed`で適用する。staleは再作成/再確認し、矛盾時は書かない。記帳は報告の整合を検証し現在の購入適格性を再審査しない。Operation開始・無関係なmarket更新/充足は不要。
 
 未作成/未登録と破損を分け、不正storeを空保有にしない。現在条件で過去取引を変えず、必要なら[ローカルcheckpointを確認する](../../../jobs/OPERATIONS.md#inspect-local-application-db)。
 
