@@ -186,7 +186,7 @@ def mark_financial_margin_inapplicable(data, *, missing_op=False):
 
 
 def read(data):
-    return read_growth_discovery("1234", models=models(data), metadata=metadata())
+    return read_growth_discovery("1234", data.get("company_growth"), as_of=metadata().as_of)
 
 
 def evaluate(data):
@@ -218,19 +218,23 @@ def test_growing_profits_and_operating_recovery_are_independent(
 
 def test_financial_hypothesis_does_not_require_a_market_price_technical_signal_or_forecast():
     data = payloads()
-    assert not project_discovery_row("1234", models=models(data), metadata=metadata())[
-        "coordinates"
-    ]
-    original = evaluate(data)
-    data["company_financials"].update(
-        expected_price_date=None, earnings_price={"invalid": "unused"}
-    )
+
+    def project():
+        return project_discovery_row("1234", models=models(data), metadata=metadata())
+
+    original = project()
+    assert not original["coordinates"]
+    assert original["financial_state"] == "research_candidate"
+    assert original["matched_paths"]["growth"]
+    data["company_financials"]["expected_price_date"] = None
     data["company_financials"]["financial"]["forecast_profit_yen"] = 9999999
     data["market_context"] = {"master": {"sector_33": "その他"}}
     data["technical_analysis"] = {"arbitrary_score": -999999}
-    assert evaluate(data) == original
+    with_others = project()
     del data["company_financials"]
-    assert evaluate(data) == original
+    for row in (with_others, project()):
+        assert row["financial_state"] == original["financial_state"]
+        assert row["matched_paths"]["growth"] == original["matched_paths"]["growth"]
 
 
 @pytest.mark.parametrize(
@@ -558,9 +562,9 @@ def test_disclosed_prior_does_not_backfill_the_missing_comparable_operand():
 def test_rejects_mixed_subjects_duplicate_growth_models_and_misattributed_payload():
     saved = models(payloads())
     with pytest.raises(ValueError, match="matching subject"):
-        read_growth_discovery("9999", models=saved, metadata=metadata())
+        project_discovery_row("9999", models=saved, metadata=metadata())
     with pytest.raises(ValueError, match="unique"):
-        read_growth_discovery("1234", models=(*saved, saved[0]), metadata=metadata())
+        project_discovery_row("1234", models=(*saved, saved[0]), metadata=metadata())
     data = payloads()
     data["company_growth"]["ticker"] = "9999"
     with pytest.raises(ValueError, match="different subject"):

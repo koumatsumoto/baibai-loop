@@ -43,18 +43,24 @@ def _text(value: JsonValue | None) -> str | None:
 def project_discovery_row(
     ticker: str, *, models: tuple[GeneratedModel, ...], metadata: GenerationMetadata
 ) -> DiscoveryRow:
-    technical = evaluate_technical_strategy(ticker, models=models, metadata=metadata)
-    # 財務による独立発見をTAの合否・欠測で止めない。
-    gate, path_growth = read_growth_discovery(
-        ticker,
-        models=tuple(
-            model for model in models if model.model_id in {"company_financials", "company_growth"}
-        ),
-        metadata=metadata,
-    )
-    source = {model.model_id: model.payload for model in models}
+    ticker = normalize_ticker(ticker)
+    source: dict[str, dict[str, JsonValue]] = {}
+    for model in models:
+        if model.subject != ticker:
+            raise ValueError("discovery requires models for one matching subject")
+        if model.model_id in source:
+            raise ValueError("discovery requires unique model IDs")
+        source[model.model_id] = model.payload
+
     market = source.get("market_context", {})
     financial = source.get("company_financials", {})
+    technical = evaluate_technical_strategy(
+        source.get("technical_analysis", {}), market, as_of=metadata.as_of
+    )
+    # 財務による独立発見をTAの合否・欠測で止めない。
+    gate, path_growth = read_growth_discovery(
+        ticker, source.get("company_growth"), as_of=metadata.as_of
+    )
     master = _object(market.get("master"))
     sector = sector_33_peer_key(master.get("sector_33"))
     coordinates, review_reason = project_economic_coordinates(

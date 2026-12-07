@@ -7,7 +7,6 @@ from tests.engine.machine_analysis.screening.test_financial_input_review import 
     case,
     change,
     current,
-    models,
     project_unchanged,
 )
 from tests.engine.machine_analysis.screening.test_stale_price_input_review import stale_case
@@ -61,15 +60,7 @@ def test_unresolved_preserves_supported_input_reason_and_all_other_states(
     no_reason = deepcopy(data)
     no_reason["company_financials"]["earnings_price"]["unavailable_reason"] = "other"
     row, control = project_unchanged(data), project_unchanged(no_reason)
-    gate, _ = read_growth_discovery(
-        "1234",
-        models=tuple(
-            model
-            for model in models(data)
-            if model.model_id in {"company_financials", "company_growth"}
-        ),
-        metadata=_metadata(),
-    )
+    gate, _ = read_growth_discovery("1234", data["company_growth"], as_of=_metadata().as_of)
     assert row["financial_state"] == control["financial_state"] == "input_unresolved"
     assert row["technical_state"] == control["technical_state"]
     assert row["screening_lane"] == "input_review"

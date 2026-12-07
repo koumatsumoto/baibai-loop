@@ -9,8 +9,7 @@ from typing import Literal
 
 from pydantic import JsonValue
 
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
-from baibai_engine.primitives.stocks import normalize_ticker
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,26 +203,13 @@ def _ready_result(expected: str, routes: tuple[bool | None, ...]) -> TechnicalDi
 
 
 def evaluate_technical_strategy(
-    ticker: str, *, models: tuple[GeneratedModel, ...], metadata: GenerationMetadata
+    ta: dict[str, JsonValue], market: dict[str, JsonValue], *, as_of: date
 ) -> TechnicalDiscovery:
-    ticker = normalize_ticker(ticker)
-    if any(model.subject != ticker for model in models):
-        raise ValueError("technical discovery requires models for one subject")
-    by_id = {model.model_id: model.payload for model in models}
-    if len(by_id) != len(models):
-        raise ValueError("technical discovery requires unique model IDs")
-
-    ta, market = by_id.get("technical_analysis", {}), by_id.get("market_context", {})
     path = _section(ta, "price_path")
     raw_expected = path.get("expected_price_date")
     expected = raw_expected if isinstance(raw_expected, str) else None
     day = _date(expected)
-    if (
-        expected is None
-        or day is None
-        or day > metadata.as_of
-        or not _has_current_price(ta, path, expected)
-    ):
+    if expected is None or day is None or day > as_of or not _has_current_price(ta, path, expected):
         return TechnicalDiscovery("unavailable", expected, False)
 
     common = _section(market, "master").get("is_common_stock")
