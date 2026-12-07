@@ -14,6 +14,7 @@ export function proposalActionLabel(item: SavedProposalView['items'][number]) {
       ? '価格条件付きの買付方針（注文条件未確認）'
       : '買付案（保存時の具体条件なし）'
   }
+  if (item.action === 'buy' && item.timing === 'wait_limit') return '保存時の提案：値下がりを待つ買付（指値）'
   if (item.action === 'sell' && item.reason_code === 'consider_full_recovery') return '全量回収の条件案'
   if (item.action === 'sell' && item.reason_code === 'consider_partial_recovery') return '一部回収の条件案'
   return ACTION_LABEL[item.action]
