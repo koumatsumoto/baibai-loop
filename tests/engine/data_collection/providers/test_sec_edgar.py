@@ -545,13 +545,12 @@ def test_native_annual_amendment_metadata_does_not_qualify_for_annual_calculatio
         received,
         receipt.receipt_id,
     )
-    assert sec_edgar.read_sec_periodic_submission(receipt, accession, cutoff=received) is None
-    assert not sec_edgar.read_sec_observed_annual_amendment_ends(
+    at_receipt = sec_edgar.read_sec_financial_filings(receipt, cutoff=received)
+    assert accession not in at_receipt.periodic
+    assert not sec_edgar.read_sec_financial_filings(
         receipt, cutoff=received - timedelta(microseconds=1)
-    )
-    assert sec_edgar.read_sec_observed_annual_amendment_ends(receipt, cutoff=received) == {
-        date(2025, 12, 31)
-    }
+    ).amended_annual_ends
+    assert at_receipt.amended_annual_ends == {date(2025, 12, 31)}
 
 
 def test_same_year_amendment_warning_needs_no_cover_or_primary_document() -> None:
@@ -573,9 +572,9 @@ def test_same_year_amendment_warning_needs_no_cover_or_primary_document() -> Non
         query, lambda _: _response(json.dumps(payload).encode()), clock=lambda: observed_at
     )
     assert isinstance(receipt, SecEdgarReceipt)
-    assert sec_edgar.read_sec_observed_annual_amendment_ends(receipt, cutoff=observed_at) == {
-        date(2025, 12, 31)
-    }
+    assert sec_edgar.read_sec_financial_filings(
+        receipt, cutoff=observed_at
+    ).amended_annual_ends == {date(2025, 12, 31)}
     assert (
         sec_edgar.read_sec_periodic_submission_metadata(
             receipt, "0001477932-26-007323", cutoff=observed_at

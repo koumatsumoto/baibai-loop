@@ -14,6 +14,7 @@ from tests.engine.machine_analysis.observations.financials import test_us_sec_in
 from tests.jobs.integration.test_us_sec_source import _source
 from tests.jobs.integration.test_us_sec_source import target as target
 
+from baibai_engine.data_collection.providers import sec_edgar
 from baibai_engine.data_collection.providers.sec_edgar import (
     SEC_TICKER_EXCHANGE_URL,
     SecEdgarQuery,
@@ -248,8 +249,13 @@ def originals(target, annual_columns):
     )
 
 
-def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(target, originals):
+def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(
+    target, originals, monkeypatch
+):
     store, period, cover, cutoff = originals
+
+    parsed = Mock(wraps=sec_edgar._admitted_recent_submissions)
+    monkeypatch.setattr(sec_edgar, "_admitted_recent_submissions", parsed)
 
     def confirmed(cik, refs, *, cutoff):
         assert cik == sec._CIK
@@ -274,6 +280,7 @@ def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(targ
     assert stock.available_at == cover.received_at
     assert stock.equity.amount_usd == 80
     assert stock.annual is None
+    assert parsed.call_count == 1
     before_cover = read_fixed_us_sec_financial(
         store,
         target,
@@ -300,6 +307,8 @@ def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_g
     target, originals, monkeypatch
 ):
     store, _, _, cutoff = originals
+    parsed = Mock(wraps=sec_edgar._admitted_recent_submissions)
+    monkeypatch.setattr(sec_edgar, "_admitted_recent_submissions", parsed)
     parse = Mock(wraps=sec_filing_cover._parse_xhtml)
     monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
@@ -307,7 +316,7 @@ def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_g
     assert set(result.sec.by_instrument) == {"us:alpaca:class-a", "us:alpaca:class-c"}
     assert set(result.operands_by_instrument) == {"us:alpaca:class-c"}
     assert result.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
-    assert parse.call_count == 1
+    assert parse.call_count == parsed.call_count == 1
 
 
 def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, originals):

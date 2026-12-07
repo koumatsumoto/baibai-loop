@@ -311,14 +311,6 @@ def restore_sec_edgar_receipt(
 
 
 @dataclass(frozen=True, slots=True)
-class SecPeriodicSubmission:
-    form: Literal["10-K", "10-Q", "10-Q/A"]
-    accepted_at: datetime
-    report_end: date
-    primary_document: str
-
-
-@dataclass(frozen=True, slots=True)
 class SecPeriodicSubmissionMetadata:
     """An observed filing row, not proof of publication or of amended financial statements."""
 
@@ -330,18 +322,6 @@ class SecPeriodicSubmissionMetadata:
     primary_document: str
     received_at: datetime
     receipt_id: str
-
-
-def read_sec_periodic_submission(
-    receipt: SecEdgarReceipt, accession: str, *, cutoff: datetime
-) -> SecPeriodicSubmission | None:
-    """Read declared metadata for supported period consumers, not annual amendments."""
-    declared = read_sec_periodic_submission_metadata(receipt, accession, cutoff=cutoff)
-    if declared is None or declared.form == "10-K/A":
-        return None
-    return SecPeriodicSubmission(
-        declared.form, declared.accepted_at, declared.report_end, declared.primary_document
-    )
 
 
 def read_sec_periodic_submission_metadata(
@@ -365,7 +345,12 @@ def read_sec_periodic_submissions(
     receipt: SecEdgarReceipt, *, cutoff: datetime
 ) -> dict[str, SecPeriodicSubmissionMetadata]:
     """Read unique periodic rows from this fixed recent response, never its linked files."""
-    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    return _periodic_rows(receipt, _admitted_recent_submissions(receipt, cutoff=cutoff))
+
+
+def _periodic_rows(
+    receipt: SecEdgarReceipt, recent: dict[str, list[object]] | None
+) -> dict[str, SecPeriodicSubmissionMetadata]:
     if recent is None or not recent.keys() >= set(_PERIODIC_COLUMNS):
         return {}
     counts = Counter(value for value in recent["accessionNumber"] if isinstance(value, str))
@@ -391,14 +376,14 @@ def _periodic_submission(
     end: object,
     document: object,
 ) -> SecPeriodicSubmissionMetadata | None:
-    if (
-        not _ACCESSION.fullmatch(accession)
-        or not isinstance(document, str)
-        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.html?", document) is None
-    ):
-        return None
     match form:
         case "10-K" | "10-K/A" | "10-Q" | "10-Q/A" as periodic:
+            if (
+                not _ACCESSION.fullmatch(accession)
+                or not isinstance(document, str)
+                or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\.html?", document) is None
+            ):
+                return None
             period = _native_period_times(accepted, end, received_at=receipt.received_at)
             if period is None:
                 return None
@@ -417,15 +402,32 @@ def _periodic_submission(
             return None
 
 
-def read_sec_observed_annual_amendment_ends(
-    receipt: SecEdgarReceipt, *, cutoff: datetime
-) -> frozenset[date]:
-    """Find explicitly dated amendments in recent Submissions, including unacquired originals.
+@dataclass(frozen=True, slots=True)
+class SecFinancialFilings:
+    periodic: dict[str, SecPeriodicSubmissionMetadata]
+    amended_annual_ends: frozenset[date]
 
-    A valid row warns that the old year's numbers may have changed. It does not
-    prove any revision, determine that it was cover-only, or supply restated facts.
+
+def read_sec_financial_filings(
+    receipt: SecEdgarReceipt, *, cutoff: datetime
+) -> SecFinancialFilings:
+    """Decode one current Submissions original for the financial evaluation.
+
+    An unacquired or documentless 10-K/A can question its dated old year but cannot
+    supply a usable annual statement. Keep that warning distinct from selectable rows.
     """
     recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    filings = {
+        accession: row
+        for accession, row in _periodic_rows(receipt, recent).items()
+        if row.form != "10-K/A"
+    }
+    return SecFinancialFilings(filings, _amended_annual_ends(receipt, recent))
+
+
+def _amended_annual_ends(
+    receipt: SecEdgarReceipt, recent: dict[str, list[object]] | None
+) -> frozenset[date]:
     columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate")
     if recent is None or not recent.keys() >= set(columns):
         return frozenset()

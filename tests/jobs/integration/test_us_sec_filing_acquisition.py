@@ -18,7 +18,7 @@ from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_in
 from baibai_engine.data_collection.providers.sec_edgar import (
     SEC_TICKER_EXCHANGE_URL,
     SecEdgarQuery,
-    read_sec_periodic_submission,
+    read_sec_financial_filings,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_INTAKE_CURRENT_KEY,
@@ -620,7 +620,7 @@ def test_native_annual_amendment_originals_do_not_claim_fiscal_inputs(target):
     raw = read_saved_sec_json(
         store, saved.issuers[_CIK].submissions, SecEdgarQuery("submissions", _CIK)
     )
-    assert read_sec_periodic_submission(raw, _ACC_A, cutoff=wire.clock) is None
+    assert _ACC_A not in read_sec_financial_filings(raw, cutoff=wire.clock).periodic
 
 
 @pytest.mark.parametrize("change", ["wrong_report_end", "wrong_cover", "unavailable_cover"])

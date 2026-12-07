@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from hashlib import sha256
 from heapq import heappop_max, heappush_max
@@ -17,9 +17,8 @@ from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VE
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarQuery,
     SecEdgarReceipt,
-    read_sec_observed_annual_amendment_ends,
-    read_sec_periodic_submission,
-    read_sec_periodic_submissions,
+    SecFinancialFilings,
+    read_sec_financial_filings,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SecCurrentIdentity,
@@ -256,18 +255,17 @@ def _read_native_periods(
     submissions: SecEdgarReceipt,
     *,
     cutoff: datetime,
-) -> tuple[USSecIssuerPeriods, str] | None:
+) -> tuple[USSecIssuerPeriods, str, frozenset[date]] | None:
     if refs.companyfacts is None:
         return None
     cik = submissions.request.cik
+    filings = read_sec_financial_filings(submissions, cutoff=cutoff)
     # Submissions selects what to open. The public index still independently verifies
     # each selected end; a failed current filing or baseline must never fall back.
     native = {
         accession: source
-        for accession, source in read_sec_periodic_submissions(submissions, cutoff=cutoff).items()
-        if accession in refs.filings
-        and refs.filings[accession].index is not None
-        and source.form != "10-K/A"
+        for accession, source in filings.periodic.items()
+        if accession in refs.filings and refs.filings[accession].index is not None
     }
     latest = _bootstrap_accession(native.values())
     if latest is None:
@@ -309,7 +307,11 @@ def _read_native_periods(
         facts.receipt_id, facts.received_at, facts.body_sha256, facts.body
     )
     result = select_sec_fiscal_periods(capture, evidence, expected_cik=cik, cutoff=cutoff)
-    return (result, current.primary_document) if result is not None else None
+    return (
+        (result, current.primary_document, filings.amended_annual_ends)
+        if result is not None
+        else None
+    )
 
 
 def _confirm_period(
@@ -319,7 +321,7 @@ def _confirm_period(
     issuer_cik: str,
     refs: SecIssuerReceipts,
     cutoff: datetime,
-    submissions: SecEdgarReceipt,
+    filings: SecFinancialFilings,
 ) -> str:
     filing = period.filing
     facts = refs.companyfacts
@@ -336,7 +338,7 @@ def _confirm_period(
         or (filing.receipt_id, filing.received_at) != (recent.receipt_id, recent.received_at)
     ):
         raise ValueError("SEC period owner returned a different original")
-    declared = read_sec_periodic_submission(submissions, filing.accession, cutoff=cutoff)
+    declared = filings.periodic.get(filing.accession)
     if (
         declared is None
         or (declared.form, declared.accepted_at, declared.report_end)
@@ -557,19 +559,21 @@ def _read_fixed(
                 return None, {}
             if native is None:
                 return None, {}
-            selected, primary = native
+            selected, primary, amended_years = native
         else:
             explicit = read_periods(cik, refs, cutoff=cutoff)
             if explicit is None:
                 return None, {}
             selected = explicit
+            filings = read_sec_financial_filings(recent, cutoff=cutoff)
+            amended_years = filings.amended_annual_ends
             primary = _confirm_period(
                 body,
                 selected.periodic,
                 issuer_cik=cik,
                 refs=refs,
                 cutoff=cutoff,
-                submissions=recent,
+                filings=filings,
             )
             if selected.preceding_year is not None:
                 _confirm_period(
@@ -578,10 +582,9 @@ def _read_fixed(
                     issuer_cik=cik,
                     refs=refs,
                     cutoff=cutoff,
-                    submissions=recent,
+                    filings=filings,
                 )
         period, year = selected.periodic, selected.preceding_year
-        amended_years = read_sec_observed_annual_amendment_ends(recent, cutoff=cutoff)
         if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:
             # Publish a deliberate unavailable year so a saved, now-questioned value cannot survive.
             return replace(initial, periodic="annual_amendment_unresolved"), {}
