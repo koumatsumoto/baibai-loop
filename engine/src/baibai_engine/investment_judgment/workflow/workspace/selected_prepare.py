@@ -275,9 +275,11 @@ def _resume_saved(
 ) -> SelectedResearchPreparation:
     # 両入口とも、束縛確認から生成ファイルの修復まで同じ固定Operationを使う。
     selection: GeneratedResearchSelectionV5 | None
+    verified_digest = None
     _require_resume_time(operation, now=now)
     if manifest is not None:
         selection = validate_workspace_selection(manifest, operation=operation)
+        verified_digest = cast("str", manifest["selection_sha256"])
         if draft is not None and not _same_draft(selection, draft):
             raise ResearchWorkspaceConflictError("workspace has a different fixed selection")
         if manifest.get("holding_ticker") is not None:
@@ -294,6 +296,7 @@ def _resume_saved(
         operation,
         selection,
         workspace,
+        verified_digest=verified_digest,
         status="already_completed" if operation.status == "completed" else "resumed",
         force=force,
         company_growth_periods=company_growth_periods,
@@ -306,6 +309,7 @@ def _materialize(
     workspace: Path,
     *,
     status: Literal["prepared", "resumed", "already_completed"],
+    verified_digest: str | None = None,
     force: bool,
     company_growth_periods: int | EllipsisType | None,
 ) -> SelectedResearchPreparation:
@@ -313,7 +317,7 @@ def _materialize(
     # Noneは保存済み全期間の明示指定として区別する。
     if isinstance(company_growth_periods, EllipsisType):
         company_growth_periods = 12
-    digest = selection_sha256(selection)
+    digest = selection_sha256(selection) if verified_digest is None else verified_digest
     projection = project_research_inputs(
         selection,
         company_growth_periods=company_growth_periods,
