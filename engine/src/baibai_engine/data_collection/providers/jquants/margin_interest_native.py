@@ -87,51 +87,42 @@ class MarginInterestL1(FullDayL1[MarginInterestAttempt, FixedMarginInterestL1]):
         )
 
 
+def balance_calendar_end(end: date) -> date:
+    """A weekly balance may need the rest of its business week for evidence."""
+    if end <= WEEKLY_SERIES_LAST_BALANCE_DATE and end.weekday() < 4:
+        return min(end + timedelta(days=4 - end.weekday()), WEEKLY_SERIES_LAST_BALANCE_DATE)
+    return end
+
+
 def balance_days(
     calendar: NativeMarketIndex, *, start: date, end: date
 ) -> tuple[tuple[date, ...], tuple[date, ...], tuple[str, ...]]:
     """Finite backfill includes its last balance day, unlike a live publication plan."""
     if start > end:
         raise ValueError("invalid margin balance interval")
-    sessions, unknown = calendar_sessions(calendar, start=start, end=end)
+    sessions, unknown = calendar_sessions(calendar, start=start, end=balance_calendar_end(end))
+    missing = {day for day, opened in sessions.items() if day <= end and opened is None}
     weeks: dict[tuple[int, int], list[date]] = {}
     daily = []
     for day, opened in sessions.items():
         if day <= WEEKLY_SERIES_LAST_BALANCE_DATE:
             weeks.setdefault(day.isocalendar()[:2], []).append(day)
-        elif day >= ALL_ISSUES_DAILY_FIRST_BALANCE_DATE and opened is True:
+        elif ALL_ISSUES_DAILY_FIRST_BALANCE_DATE <= day <= end and opened is True:
             daily.append(day)
     weekly = []
-    extra_unknown: set[date] = set()
-    extra_requests = set(unknown)
     for days in weeks.values():
-        if any(sessions[day] is None for day in days):
+        if any(day <= end and sessions[day] is None for day in days):
             continue
         opened_days = [day for day in days if sessions[day] is True]
-        if opened_days:
-            candidate = opened_days[-1]
-            # A selection ending midweek must not turn its final trading day
-            # into the week's balance day. Check the rest of the business week.
-            friday = min(
-                candidate + timedelta(days=4 - candidate.weekday()), WEEKLY_SERIES_LAST_BALANCE_DATE
-            )
-            if candidate < friday:
-                later, incomplete = calendar_sessions(
-                    calendar, start=candidate + timedelta(days=1), end=friday
-                )
-                if any(state is True for state in later.values()):
-                    continue
-                missing = {day for day, state in later.items() if state is None}
-                if missing:
-                    extra_unknown.update(missing)
-                    extra_requests.update(incomplete)
-                    continue
-            weekly.append(candidate)
-    return (
-        tuple(sorted(weekly + daily)),
-        tuple(sorted({day for day, opened in sessions.items() if opened is None} | extra_unknown)),
-        tuple(sorted(extra_requests)),
-    )
+        if not opened_days or opened_days[-1] > end:
+            continue
+        # Unknown later weekdays can matter only if no later open day already
+        # rules out the in-range candidate.
+        if gaps := {day for day in days if day > end and sessions[day] is None}:
+            missing.update(gaps)
+        else:
+            weekly.append(opened_days[-1])
+    return tuple(sorted(weekly + daily)), tuple(sorted(missing)), unknown
 
 
 def _weekly_empty_rechecks(

@@ -257,10 +257,26 @@ def test_weekly_backfill_reports_missing_later_calendar_days(tmp_path):
     assert result["weekly_coverage_status"] == "partial"
 
 
-def test_weekly_backfill_keeps_thursday_when_friday_is_closed(tmp_path):
-    thursday, friday = date(2026, 9, 17), date(2026, 9, 18)
-    _, _, cal = setup(tmp_path, start=thursday, end=friday, closed=(friday,))
-    assert balance_days(cal.index(), start=thursday, end=thursday) == ((thursday,), (), ())
+def test_weekly_backfill_reads_each_weeks_friday_in_one_calendar_window(tmp_path, monkeypatch):
+    from baibai_engine.data_collection.providers.jquants import margin_interest_native as source
+
+    first, thursday, friday = date(2026, 9, 7), date(2026, 9, 17), date(2026, 9, 18)
+    other_friday = date(2026, 9, 11)
+    _, _, cal = setup(tmp_path, start=first, end=friday, closed=(other_friday, friday))
+    reads = []
+    read_sessions = source.calendar_sessions
+
+    def read(index, *, start, end):
+        reads.append((start, end))
+        return read_sessions(index, start=start, end=end)
+
+    monkeypatch.setattr(source, "calendar_sessions", read)
+    assert balance_days(cal.index(), start=first, end=thursday) == (
+        (date(2026, 9, 10), thursday),
+        (),
+        (),
+    )
+    assert reads == [(first, friday)]
 
 
 def test_fixed_input_retains_the_calendar_evidence_after_selection_end(tmp_path):
