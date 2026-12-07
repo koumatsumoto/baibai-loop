@@ -8,14 +8,18 @@ import os
 import re
 import sqlite3
 import sys
+from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Never
 from urllib.parse import parse_qsl, urlsplit
+from zoneinfo import ZoneInfo
 
+from httpx2 import HTTPTransport
 from tools.experiments.us_research_mvp import _adjacent_loader, _fixed_alpaca_capture
 
 from baibai_engine.data_collection.providers.alpaca import BarsCapture
@@ -28,6 +32,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarResponse,
     read_paper_us_calendar,
 )
+from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
 from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_proposal import (
@@ -53,6 +58,7 @@ from baibai_engine.investment_judgment.us_proposal import (
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationStopped
 from baibai_engine.storage.sqlite.application.read import connect_read_only
+from baibai_jobs.integration.us_daily_handoff import receive_us_daily_calendar, write_calendar_proof
 from baibai_jobs.integration.us_sec_source import read_retained_sec_filing
 from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
 
@@ -307,6 +313,34 @@ def _write_private(path: Path, content: bytes) -> None:
         stream.write(content)
 
 
+def _capture_calendar(output: Path, clock: Callable[[], datetime]) -> None:
+    if os.path.lexists(output):
+        raise FileExistsError("use a new private output")
+    credentials = AlpacaCredentials(
+        os.environ.get("APCA_API_KEY_ID", ""), os.environ.get("APCA_API_SECRET_KEY", "")
+    )
+    with HTTPTransport(trust_env=False, retries=0) as transport:
+        reading, wire = receive_us_daily_calendar(
+            credentials=credentials, transport=transport, clock=clock
+        )
+    checked_at = clock()
+    if (
+        wire is None
+        or reading.problem is not None
+        or reading.received_at is None
+        or reading.received_at > checked_at
+        or reading.is_open(checked_at.astimezone(ZoneInfo("America/New_York")).date()) is None
+    ):
+        raise ValueError("no current verified US trading calendar")
+    with TemporaryDirectory() as directory:
+        receipt = Path(directory) / "calendar.json"
+        write_calendar_proof(receipt, wire=wire, start=reading.start, end=reading.end)
+        payload = receipt.read_bytes()
+        if calendar_proof_from_bytes(payload) != reading:
+            raise ValueError("US trading calendar receipt differs")
+        _write_private(output, payload)
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
         self.exit(2, "FAIL arguments\n")
@@ -315,6 +349,10 @@ class _Parser(argparse.ArgumentParser):
 def build_parser() -> _Parser:
     parser = _Parser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    calendar = commands.add_parser(
+        "calendar-proof", help="fetch only the current Paper US calendar"
+    )
+    calendar.add_argument("--output", type=Path, required=True, help="new private calendar JSON")
     filing = commands.add_parser(
         "sec-filing", help="read one retained SEC primary filing into a private file"
     )
@@ -396,7 +434,10 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         return now if now is not None else datetime.now(UTC)
 
     try:
-        if args.command == "sec-filing":
+        if args.command == "calendar-proof":
+            stage = "US calendar proof"
+            _capture_calendar(args.output, checked_time)
+        elif args.command == "sec-filing":
             stage = "retained SEC filing"
             cutoff = _transfer_time(args.cutoff)
             if cutoff > checked_time():
