@@ -234,17 +234,26 @@ def parse_ifrs(rows, **scope):
     return parse(rows, core=False, **{"standard": "IFRS", **scope})
 
 
-@pytest.mark.parametrize("kind", ["160", "170"])
-def test_ifrs_interim_financing_flows_preserve_units_sign_and_unchanged_core(kind):
-    core = [IFRS_CORE, (IFRS_CAPEX, "InterimDuration", "JPY", "-20")]
+@pytest.mark.parametrize(
+    ("kind", "duration"),
+    [
+        ("120", "CurrentYearDuration"),
+        ("130", "CurrentYearDuration"),
+        ("160", "InterimDuration"),
+        ("170", "InterimDuration"),
+    ],
+)
+def test_ifrs_financing_flows_preserve_units_sign_and_unchanged_core(kind, duration):
+    core = [(IFRS_OCF, duration, "JPY", "100"), (IFRS_CAPEX, duration, "JPY", "-20")]
     before = parse_ifrs(core, kind=kind)
     actual = parse_ifrs(
         [
             *core,
-            IFRS_AMOUNT,
-            (IFRS_NCI, "InterimDuration", "JPY", "-38"),
+            (IFRS_LEASE, duration, "JPY", "-61"),
+            (IFRS_NCI, duration, "JPY", "-38"),
+            (IFRS_LEASE, "Prior1YearDuration", "JPY", "-999"),
             (IFRS_LEASE, "Prior1InterimDuration", "JPY", "-999"),
-            (NCI, "InterimDuration", "JPY", "-999"),
+            (NCI, duration, "JPY", "-999"),
         ],
         kind=kind,
     )
@@ -288,11 +297,12 @@ def test_ifrs_financing_cash_cannot_anchor_its_own_statement(core_rows):
         ({"consolidated": None}, "InterimDuration", []),
         ({}, "InterimDuration", [(CONSOLIDATED, "FilingDateInstant", "－", "false")]),
         ({"consolidated": "false"}, "InterimDuration_NonConsolidatedMember", []),
-        ({"kind": "120"}, "CurrentYearDuration", []),
+        ({"kind": "120", "consolidated": "false"}, "CurrentYearDuration_NonConsolidatedMember", []),
+        ({"kind": "120"}, "InterimDuration", []),
         ({"kind": "140"}, "CurrentYTDDuration", []),
     ],
 )
-def test_ifrs_financing_does_not_expand_beyond_declared_consolidated_interim(scope, context, extra):
+def test_ifrs_financing_does_not_expand_beyond_declared_consolidated_period(scope, context, extra):
     actual = parse_ifrs(
         [(IFRS_OCF, context, "JPY", "100"), (IFRS_LEASE, context, "JPY", "-61"), *extra],
         **scope,

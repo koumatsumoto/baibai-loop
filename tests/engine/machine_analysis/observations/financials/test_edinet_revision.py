@@ -65,7 +65,7 @@ def test_existing_baseline_reuse_and_failure_contract(tmp_path, change, expected
         elif change == "old_scope_revision":
             connection.execute(
                 "UPDATE edinet_metrics SET extractor_revision=?",
-                ("edinet-metrics-v6-capex-total-presence",),
+                ("edinet-metrics-v19-ifrs-interim-financing-cash",),
             )
         elif change in {"other_revision", "null_revision"}:
             connection.execute(
