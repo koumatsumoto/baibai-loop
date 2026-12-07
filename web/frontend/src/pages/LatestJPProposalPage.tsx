@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, Clock3 } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 
-import { ApiError, fetchJson } from '../api/client'
+import { ApiError } from '../api/client'
+import { pageReads } from '../api/page-reads'
 import type { LatestProposalView, SavedProposalView } from '../api/types'
 import { LoadingPage } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
@@ -90,15 +91,11 @@ export function ProposalPage() {
   const [error, setError] = useState<Error | null>(null)
   const [search] = useSearchParams()
   useEffect(() => {
-    const controller = new AbortController()
-    fetchJson<unknown>('/api/proposal/latest', { signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) setData(value) })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) {
-          setError(reason instanceof Error ? reason : new Error('売買提案を読み込めませんでした。'))
-        }
-      })
-    return () => controller.abort()
+    const { read, cancel } = pageReads()
+    read<unknown>('/api/proposal/latest', setData,
+      reason => setError(reason instanceof Error ? reason : new Error('売買提案を読み込めませんでした。')),
+    )
+    return cancel
   }, [])
   // A report chosen near the bottom of a long list must open at its summary.
   useEffect(() => { window.scrollTo(0, 0) }, [search])

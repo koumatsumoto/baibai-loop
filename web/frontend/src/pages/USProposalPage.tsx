@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 
-import { ApiError, fetchJson } from '../api/client'
+import { ApiError } from '../api/client'
+import { pageReads } from '../api/page-reads'
 import type { LatestUSProposalView, USProposalComparisonScenarioView, USProposalComparisonView, USProposalPerspectiveView, USProposalView } from '../api/types'
 import { LoadingPage } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
@@ -337,15 +338,12 @@ export function USProposalPage() {
   const [state, setState] = useState<ViewState<LatestUSProposalView>>({ kind: 'loading' })
   const [search] = useSearchParams()
   useEffect(() => {
-    const controller = new AbortController()
-    fetchJson<LatestUSProposalView>('/api/us-proposal/latest', { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setState({ kind: 'loaded', data }) })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setState({ kind: error instanceof ApiError && error.status === 404 ? 'pending' : 'unavailable' })
-        }
-      })
-    return () => controller.abort()
+    const { read, cancel } = pageReads()
+    read<LatestUSProposalView>('/api/us-proposal/latest',
+      data => setState({ kind: 'loaded', data }),
+      error => setState({ kind: error instanceof ApiError && error.status === 404 ? 'pending' : 'unavailable' }),
+    )
+    return cancel
   }, [])
   useEffect(() => { window.scrollTo(0, 0) }, [search])
   return <CurrentUSProposal state={state} search={search} />
