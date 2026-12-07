@@ -109,7 +109,9 @@ sys.exit(0 if status else 28)
         assert [status for path, status in requests if path == route] == [401, 401, 200]
     # Every current surface is covered; retired private data is probed without replaying old URLs.
     assert [status for path, status in requests if path == "/api/investment-proposals"] == [
-        401, 401, 404
+        401,
+        401,
+        404,
     ]
     assert [status for path, status in requests if path == "/api/lake/current"] == [404]
     assert len(requests) == 3 * len(routes) + 5
