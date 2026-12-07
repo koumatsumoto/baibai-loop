@@ -664,11 +664,20 @@ metric revisionは抽出/選択の意味変更だけで更新し、配置/import
 
 ### 公開失敗の再開
 
-一覧/ZIPとも保存attemptは同workのcommit-workで公開/readbackする。pendingがあれば新HTTPを止める。workflowがprivate failure stageを残した場合は元stage IDで回復する。
+元のworkがあれば、一覧・ZIPとも同じworkの `commit-work` で公開して読み戻す。pending中は再取得しない。workflowがprivate failure stageを残した場合は、元のbucket・stage ID・sourceを確認し、下のどちらか一方だけを新しい作業先で実行する。
+
+一覧（`edinet-list`）:
 
 ```bash
-uv run baibai-jobs edinet-list-native commit-stage --stage-id "${STAGE_ID:?}" --directory "${NEW_WORK:?}"
-uv run baibai-jobs edinet-archives-native commit-stage --bucket "${BUCKET:?}" --directory "${NEW_WORK:?}" --stage-id "${STAGE_ID:?}"
+R2_STORES_BUCKET="${BUCKET:?元stageのbucketを指定}" uv run baibai-jobs edinet-list-native commit-stage \
+  --stage-id "${STAGE_ID:?}" --directory "${NEW_WORK:?}"
+```
+
+ZIP（`edinet-metrics` または `edinet-facts`）:
+
+```bash
+uv run baibai-jobs edinet-archives-native commit-stage --bucket "${BUCKET:?元stageのbucketを指定}" \
+  --stage-id "${STAGE_ID:?}" --directory "${NEW_WORK:?}"
 ```
 
 同UUID・実UTC・初回bytes/stored_on/scopeを保持し、CASは最新headとのunionで明示再試行する。部分workで失ったheadを再作成せず、旧stageは保全して調査する。killやlocal/private両保存失敗まで回復を保証しない。
