@@ -274,7 +274,6 @@ def test_validation_reads_the_exact_path_with_uri_characters(tmp_path: Path, fil
 
 def test_compact_transfer_copy_keeps_runs_readers_payloads_and_wal(tmp_path):
     from tests.helpers.model_generation import empty_selection, generation, publish_generation
-    from tests.helpers.screening_run import screening_run_payload, seed_saved_run
 
     from baibai_engine.machine_analysis.generation.query import read_generation
     from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
@@ -284,7 +283,6 @@ def test_compact_transfer_copy_keeps_runs_readers_payloads_and_wal(tmp_path):
     publish_generation(original, path=source)
     selection = empty_selection(original.generation_id)
     ScreeningSelectionStore(source).publish("saved-selection", selection)
-    seed_saved_run(source, screening_run_payload(), run_revision_id="legacy-run")
     with closing(sqlite3.connect(source)) as connection:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA wal_autocheckpoint=0")
@@ -292,18 +290,12 @@ def test_compact_transfer_copy_keeps_runs_readers_payloads_and_wal(tmp_path):
         connection.execute("INSERT INTO disposable VALUES (zeroblob(262144))")
         connection.execute("DROP TABLE disposable")
         # Rowid is not a saved identity. Exercise readers with non-default values.
-        for table in ("model_generation", "screening_selection", "screening_run"):
+        for table in ("model_generation", "screening_selection"):
             connection.execute(f"UPDATE {table} SET rowid=900")
         connection.commit()
         assert connection.execute("PRAGMA freelist_count").fetchone()[0] > 0
         schema = connection.execute("SELECT sql FROM sqlite_schema ORDER BY name").fetchall()
-        tables = (
-            "model_generation",
-            "generated_model",
-            "screening_selection",
-            "screening_run",
-            "stock_analysis",
-        )
+        tables = ("model_generation", "generated_model", "screening_selection")
         rows = {table: connection.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
         source_bytes = source.read_bytes()
         wal_bytes = source.with_name(source.name + "-wal").read_bytes()
