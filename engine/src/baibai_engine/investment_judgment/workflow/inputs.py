@@ -35,7 +35,6 @@ def project_research_inputs(
     selection: ResearchSelectionRecord,
     *,
     company_growth_periods: int | None = 12,
-    include_saved_tradingview: bool = False,
 ) -> dict[str, JsonValue]:
     selection_context: dict[str, JsonValue] = {
         "research_targets": [
@@ -53,7 +52,6 @@ def project_research_inputs(
             **project_generated_inputs(
                 selection.inputs.generation,
                 company_growth_periods=company_growth_periods,
-                include_saved_tradingview=include_saved_tradingview,
             ),
             "saved_company_context": selection.inputs.model_dump(
                 mode="json", include={"saved_company_context"}
