@@ -112,7 +112,7 @@ def test_verified_price_rows_publish_without_claiming_missing_sessions(
     assert price_inputs["valid_count"] == (0 if current_missing else 1)
     summary = selection.generation.inputs["price"].descriptor["summary"]
     assert {"start": str(hole), "end": str(hole)} in summary["unresolved_ranges"]
-    # L3 must read the same saved selection and each share’s observed window, not promote
+    # L3 must read the same saved selection and each observed price window, not promote
     # the older 1302 close to the newer one just because both were in this publication.
     detail = load_generated_selection_context(
         request=ResearchRequest(scope="discover_new", text="価格日の照合"),
