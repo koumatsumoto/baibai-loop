@@ -249,7 +249,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                     end=asof,
                     revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS,
                     client=price_client,
-                    report_end_receipt=True,
+                    current_target_first=True,
                 )
             native_result: dict[str, object] = dict(result)
             stage = L1PriceStage(

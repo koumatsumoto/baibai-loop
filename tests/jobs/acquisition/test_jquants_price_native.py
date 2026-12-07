@@ -372,7 +372,8 @@ def test_price_commits_before_an_independent_source_failure(
         ("wrong_day", "failed", None, 1),
         ("partial", "failed", None, 1),
         ("held", "held", None, 1),
-        ("earlier_failure", "unattempted", None, 1),
+        ("historical_failure", "changed", 2, 1),
+        ("historical_quota_stop", "changed", 2, 1),
         ("calendar_halted", "unattempted", None, 1),
     ],
 )
@@ -436,7 +437,14 @@ def test_market_handoff_reports_only_target_price_receipt(
             assert source == "daily_bars"
             day = date.fromisoformat(params["date"])
             requested.append(day)
-            if day == prior and case == "earlier_failure":
+            if day == prior and case in {"historical_failure", "historical_quota_stop"}:
+                assert owner.fixed().value()["scopes"][DAY.isoformat()]["adopted"]
+                if case == "historical_quota_stop":
+                    from baibai_engine.data_collection.providers.jquants.contracts import (
+                        JQuantsRateLimitError,
+                    )
+
+                    raise JQuantsRateLimitError("private source detail")
                 raise JQuantsAcquisitionError("private source detail")
             if day != DAY:
                 data = [{"Code": "13010", "Date": day.isoformat(), "C": 50}]
@@ -476,17 +484,55 @@ def test_market_handoff_reports_only_target_price_receipt(
         expected["received_raw_rows"] = rows
     assert json.loads(captured.out) == expected
     assert "private source detail" not in captured.err
-    before = [DAY - timedelta(days=2), prior]
+    historical = [DAY - timedelta(days=2), prior]
     if case == "calendar_halted":
         assert not requested
-    elif case == "earlier_failure":
-        assert requested == before
+    elif case == "partial":
+        assert requested == [DAY]
     else:
-        assert requested == [*before, DAY]
+        assert requested == [DAY, *historical]
+    if case in {"historical_failure", "historical_quota_stop"}:
+        head = owner.fixed().value()["scopes"]
+        assert head[DAY.isoformat()]["adopted"]
+        assert not head[DAY.isoformat()]["failure"]
+        assert head[prior.isoformat()]["failure"]
     # The native writer already reads back each pack it writes. Logging reads no more.
     assert [key for key in store.get_keys if key.startswith(PREFIX + "packs/")] == [
         key for key in store.put_keys if key.startswith(PREFIX + "packs/")
     ]
+
+
+def test_current_price_is_committed_and_reported_before_interrupted_revision(tmp_path, capsys):
+    store = MemoryR2Store()
+    owner = PriceL1(store, tmp_path / "live")
+    owner.initialize()
+    prior = DAY - timedelta(days=1)
+
+    class InterruptedClient(Client):
+        def pages(self, source, params):
+            if date.fromisoformat(params["date"]) == prior:
+                assert json.loads(capsys.readouterr().out) == {
+                    "asof": DAY.isoformat(),
+                    "source": "daily_bars",
+                    "target_receipt": "changed",
+                    "received_raw_rows": 1,
+                }
+                raise KeyboardInterrupt
+            yield from super().pages(source, params)
+
+    with pytest.raises(KeyboardInterrupt):
+        acquire_price_native(
+            owner,
+            start=prior,
+            end=DAY,
+            revision_overlap_days=7,
+            client=InterruptedClient(),
+            clock=lambda: AT,
+            current_target_first=True,
+        )
+    fixed = owner.fixed()
+    assert set(fixed.value()["scopes"]) == {DAY.isoformat()}
+    assert next(fixed.requests(store, days=[DAY])).request.records()[0]["C"] == 100
 
 
 def test_final_rate_limit_halts_shared_quota_after_preserving_price_failure(tmp_path):
