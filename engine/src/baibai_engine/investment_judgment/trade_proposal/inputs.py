@@ -641,9 +641,7 @@ def build_proposal_context(
                 market_connection=market_connection,
             ),
             saved_context,
-            project_generated_inputs(selection.inputs.generation, proposal_view=True)
-            if isinstance(selection, GeneratedSelection)
-            else None,
+            project_generated_inputs(selection.inputs.generation, proposal_view=True),
             {
                 "role": "selection_time_rationale_not_final_judgment",
                 "selection_sha256": scope.selection_sha256,

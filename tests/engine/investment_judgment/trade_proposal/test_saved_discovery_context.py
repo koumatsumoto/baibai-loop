@@ -166,6 +166,9 @@ def test_final_context_keeps_selected_row_and_counterevidence_without_source(
     view = payload["saved_discovery_context"]
     assert view["role"] == "selection_time_discovery_evidence_not_final_judgment"
     assert view["selection_sha256"] == selection_sha256(saved)
+    assert view["source_sha256"] == saved.inputs.screening_selection.source_sha256
+    assert view["detail_scope"] == "finite_case_not_full_screening_publication"
+    assert "full_result_ref" not in view
     assert view["screening_selection_id"] == saved.inputs.screening_selection_id
     assert view["generation_id"] == saved.inputs.generation.generation_id
     assert view["input_known_at"] == saved.input_known_at.isoformat()
