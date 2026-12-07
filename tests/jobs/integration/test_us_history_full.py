@@ -223,7 +223,7 @@ def test_terminal_missing_zero_and_unverified_stay_separate_across_actual_resume
     assert len(resumed) == done["source_requests"] == 1
     assert code == 0
     assert done["status"] == "saved"
-    assert not done["historical_listing_identity_verified"]
+    assert done["scope"] == "current_alpaca_roster"
     assert done["missing"] == 22
     assert done["unverified"] == 0
     assert done["zero_volume"] == done["priced"] == 1

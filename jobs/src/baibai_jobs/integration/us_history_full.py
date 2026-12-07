@@ -276,7 +276,7 @@ def run_history_full(
     wait: Callable[[float], None] = wait_for_read_retry,
     max_shards: int | None = None,
 ) -> tuple[int, dict[str, object]]:
-    """Save/reuse terminal shards; a complete plan does not prove historic listing identity."""
+    """Save or reuse the requested period's terminal shards for the current roster."""
     _validate_shard_limit(max_shards)
     deadline = monotonic_clock() + _RUN_BUDGET_SECONDS
     started = clock()
@@ -289,7 +289,6 @@ def run_history_full(
 
     report: dict[str, object] = {
         "scope": "current_alpaca_roster",
-        "historical_listing_identity_verified": False,
         "year": year,
         "through": through.isoformat() if through is not None else None,
         "adjustment": "split",

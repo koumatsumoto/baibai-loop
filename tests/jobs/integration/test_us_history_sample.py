@@ -97,7 +97,6 @@ def test_actual_cli_uses_exact_scope_and_preserves_native_pages(monkeypatch, cap
         )
         for symbol in job.SYMBOLS
     }
-    assert not msg["historical_availability_proven"]
     assert all(item not in out for item in ("body_b64", "request_url", "test-secret"))
     assert store.put_keys == [_KEY]
     assert store.get_bytes("l1/alpaca/sip-split-window/v1/current.json.zst") == b"unrelated current"
