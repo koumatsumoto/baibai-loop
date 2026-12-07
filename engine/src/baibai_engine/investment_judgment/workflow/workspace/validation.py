@@ -22,9 +22,6 @@ from baibai_engine.investment_judgment.workflow.inputs import project_research_i
 from baibai_engine.investment_judgment.workflow.selection import (
     ResearchSelectionRecord as ResearchSelection,
 )
-from baibai_engine.investment_judgment.workflow.workspace.admission import (
-    LEGACY_WORKSPACE_SCHEMA_VERSION,
-)
 from baibai_engine.investment_judgment.workflow.workspace.files import (
     ResearchWorkspaceConflictError,
     ResearchWorkspaceDataError,
@@ -48,7 +45,6 @@ def _validate_editable_drafts(
         project_research_inputs(
             gate,
             company_growth_periods=periods,
-            include_saved_tradingview=manifest["schema_version"] == LEGACY_WORKSPACE_SCHEMA_VERSION,
         )
     ):
         raise ResearchWorkspaceConflictError(

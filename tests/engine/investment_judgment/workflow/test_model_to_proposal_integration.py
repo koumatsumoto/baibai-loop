@@ -1462,8 +1462,8 @@ def test_sealed_monex_eps_reaches_formal_web_without_bodies_in_authoring_copy(
         )
         assert yaml.safe_load(manifest.read_text())["schema_version"] == 3
 
-        # Reproduce the file a pre-cutover v2 workspace left for this same exact
-        # selection, and check its actual status and missing-projection recovery.
+        # Do not rewrite a retired workspace, even with --force. The same saved
+        # Operation can start a clean current workspace in a different directory.
         old_manifest = {**yaml.safe_load(manifest.read_text()), "schema_version": 2}
         old_domain = deepcopy(domain)
         old_domain["securities"]["1234"]["models"]["external_assessment"] = fixed.payload
@@ -1474,20 +1474,26 @@ def test_sealed_monex_eps_reaches_formal_web_without_bodies_in_authoring_copy(
         )
         old_output = old / "domain-inputs.yaml"
         old_output.write_text(yaml.safe_dump(old_domain, sort_keys=False, allow_unicode=True))
-        assert compute_status(old, db_path=case.app, now=START)["selection_summary"] == (
-            case.selected.selection_summary
-        )
-        old_output.unlink()
-        rebuilt = resume_selected_workspace(
-            operation_id=case.prepared.operation_id,
-            db_path=case.app,
-            workspace=old,
-            now=START,
-            force=True,
-        )
-        assert rebuilt.selection_sha256 == saved_identity
-        assert yaml.safe_load(old_output.read_text()) == old_domain
+        old_bytes = old_output.read_bytes()
+        with pytest.raises(ResearchWorkspaceConflictError, match="new directory"):
+            compute_status(old, db_path=case.app, now=START)
+        with pytest.raises(ResearchWorkspaceConflictError, match="new directory"):
+            resume_selected_workspace(
+                operation_id=case.prepared.operation_id,
+                db_path=case.app,
+                workspace=old,
+                now=START,
+                force=True,
+            )
+        assert old_output.read_bytes() == old_bytes
         assert yaml.safe_load((old / "manifest.yaml").read_text()) == old_manifest
+        fresh = tmp_path / "fresh-workspace"
+        resumed = resume_selected_workspace(
+            operation_id=case.prepared.operation_id, db_path=case.app, workspace=fresh, now=START
+        )
+        assert resumed.selection_sha256 == saved_identity
+        assert (fresh / "domain-inputs.yaml").read_bytes() == output.read_bytes()
+        assert yaml.safe_load((fresh / "manifest.yaml").read_text())["schema_version"] == 3
 
         # New cases do not accept a put-back of the retired section, even when
         # the value exactly matches the old fixed Generation.
