@@ -62,7 +62,7 @@ from baibai_engine.portfolio.holdings.market_observations import (
     OrderSessionBounds,
     read_order_session_bounds,
 )
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.paths import MARKET_DB_PATH
 from baibai_engine.storage.sqlite.application.read import connect_read_only
@@ -533,9 +533,9 @@ class TradeProposalService:
                 ).fetchone()
                 if existing is not None:
                     stored = load_investment_proposal(connection, proposal.proposal_id)
-                    if canonical_json(
+                    if encode_json(
                         stored.model_dump(mode="json", exclude={"published_at"})
-                    ) != canonical_json(proposal.model_dump(mode="json", exclude={"published_at"})):
+                    ) != encode_json(proposal.model_dump(mode="json", exclude={"published_at"})):
                         raise ProposalConflictError(
                             "immutable investment proposal differs from its existing publication"
                         )
@@ -564,7 +564,7 @@ class TradeProposalService:
                         published.prepared_at.isoformat(),
                         published.published_at.isoformat(),
                         published.request_scope,
-                        canonical_json(published.payload()),
+                        encode_json(published.payload()),
                         validation.draft_sha256,
                     ),
                 )
