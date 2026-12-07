@@ -134,10 +134,12 @@ def label_reported_cash(
         }
 
 
-GENERATED_YIELDS = {
+GENERATED_CASH_FLOW_RATIOS = {
     "reported_annual_fcf_yield": "reported_annual_fcf_yield",
     "fcf_yield": "reported_cfo_less_capex_to_market_cap",
     "ttm_quality_fcf_yield": "reported_fcf_period_quality",
     "ocf_yield": "reported_cfo_to_market_cap",
     "ttm_quality_ocf_yield": "reported_ocf_period_quality",
+    "pcfr": "reported_market_cap_to_cfo",
+    "ttm_quality_pcfr": "reported_pcfr_period_quality",
 }
