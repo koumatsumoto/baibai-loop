@@ -36,8 +36,6 @@ fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}"
-uv run baibai-engine portfolio ledger \
-  --db "${repo_root}/stores/application/baibai.sqlite" >/dev/null
 args=(push-app --expect-bucket "$bucket")
 if [[ -n "$proposal_id" ]]; then args+=(--proposal-id "$proposal_id"); fi
 if [[ "$check_only" == true ]]; then args+=(--check); fi

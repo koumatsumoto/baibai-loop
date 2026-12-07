@@ -186,6 +186,10 @@ def test_application_push_records_its_own_put_generation(tmp_path: Path) -> None
         ["s3api", "head-object"],
         ["s3api", "put-object"],
     ]
+    stored = tmp_path / "aws-state"
+    assert (stored / "ledger-checked-body").read_bytes() == (
+        stored / "put-baibai.sqlite"
+    ).read_bytes()
     head, put = commands
     assert "--key baibai.sqlite " in head
     assert "--key baibai.sqlite " in put
@@ -1136,7 +1140,7 @@ def test_explicit_fred_recovery_is_bound_to_the_fresh_download_and_conditional_p
 
 
 @pytest.mark.parametrize(
-    "failure", ["no", "dotenv", "inherited", "misassigned", "id", "stale", "raced-put"]
+    "failure", ["no", "dotenv", "inherited", "misassigned", "ledger", "id", "stale", "raced-put"]
 )
 def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
     tmp_path: Path, failure: str
@@ -1156,6 +1160,8 @@ def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
         env["R2_STORES_BUCKET"] = "baibai-serving"
     if failure == "misassigned":
         env["R2_STORES_BUCKET"] = "sensitive-test-value"
+    if failure == "ledger":
+        env["FAKE_LEDGER_REJECT"] = "1"
     if failure == "id":
         env["FAKE_PROPOSAL_REJECT"] = "1"
     if failure == "stale":
@@ -1177,6 +1183,13 @@ def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
     )
     calls = _transfer_commands(log)
     checked = Path(env["AWS_FAKE_STATE"]) / "proposal-id-checked"
+    ledger_checked = Path(env["AWS_FAKE_STATE"]) / "ledger-checked-body"
+    if failure in {"no", "ledger", "id", "raced-put"}:
+        assert ledger_checked.is_file()
+    else:
+        assert not ledger_checked.exists()
+    if failure == "ledger":
+        assert not checked.exists()
     assert marker.read_text().strip() == '"etag-stable"'
     if failure == "no":
         assert result.returncode == 0, result.stderr
