@@ -122,16 +122,6 @@ def build_financial_snapshot(
     # 期中累計は円額でTTM合成する。株数の異なるEPSは足せない。
     sales_row = _latest_actual_row(summaries, field_names=("sales",))
     cfo_row = _latest_actual_row(summaries, field_names=("cfo",))
-    profit_ttm, profit_quality = _ttm_value(summaries, "profit", ttm_rules)
-    selected_pdf = pdf_selection is not None and (
-        pdf_selection.current is not None or pdf_selection.blocks_summary_ttm_fallback
-    )
-    if selected_pdf:
-        assert pdf_selection is not None
-        profit_ttm = pdf_selection.amounts_yen.get("parent_profit")
-        profit_quality = (
-            TTMQuality.APPROXIMATED if profit_ttm is not None else TTMQuality.UNAVAILABLE
-        )
     # 予想通知や遅れて届いた旧期の訂正は、当期BSの繰越基準を進めない。
     latest_actual = _latest_actual_row(reporting_basis_rows(summaries))
     cash_eq, cash_eq_lag = _carry_forward(summaries, "cash_eq", latest_actual)
@@ -175,13 +165,20 @@ def build_financial_snapshot(
     shares_outstanding = capital_basis.issued
     # 自己株式が不明なとき、発行済株数で代用すると時価総額を過大評価する。
     shares_ex_treasury = capital_basis.shares_ex_treasury
-    operating_profit_ttm, _ = _ttm_value(summaries, "operating_profit", ttm_rules)
-    sales_ttm, sales_quality = _ttm_value(summaries, "sales", ttm_rules)
-    if selected_pdf:
-        assert pdf_selection is not None
-        operating_profit_ttm = pdf_selection.amounts_yen.get("operating_profit")
-        sales_ttm = pdf_selection.amounts_yen.get("sales")
+    if pdf_selection is not None and (
+        pdf_selection.current is not None or pdf_selection.blocks_summary_ttm_fallback
+    ):
+        profit_ttm: float | None = pdf_selection.amounts_yen.get("parent_profit")
+        profit_quality = (
+            TTMQuality.APPROXIMATED if profit_ttm is not None else TTMQuality.UNAVAILABLE
+        )
+        operating_profit_ttm: float | None = pdf_selection.amounts_yen.get("operating_profit")
+        sales_ttm: float | None = pdf_selection.amounts_yen.get("sales")
         sales_quality = TTMQuality.APPROXIMATED if sales_ttm is not None else TTMQuality.UNAVAILABLE
+    else:
+        profit_ttm, profit_quality = _ttm_value(summaries, "profit", ttm_rules)
+        operating_profit_ttm, _ = _ttm_value(summaries, "operating_profit", ttm_rules)
+        sales_ttm, sales_quality = _ttm_value(summaries, "sales", ttm_rules)
     reported_ocf_ttm = _reported_ttm(summaries, "cfo", ttm_rules)
     ocf_ttm, ocf_quality = reported_ocf_ttm.value_and_quality()
     # EDINETと短信の大きな規模差を検出する。通過しても同一時点・範囲の証明にはならない。
