@@ -67,7 +67,7 @@
 
 共有するのは順序・進行条件・証拠の照合。J-Quantsは日付で市場全体を照会でき、Alpacaは要求に記号の一覧を使う。米国株で現在の一覧を使うのは要求対象を決めるためで、過去の同一証券性の証明にしない（[米国株の価格入力方針](reference/model-observations.md#us-current-price-policy)）。価格の照合とSECの発行体・開示の照合は別にする。原本の読取失敗は確認済み欠測に変えない。
 
-L1の日次遷移は[日米共通の進行](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)、選抜の版・時計は[共通ヘッダー読取](../engine/src/baibai_engine/machine_analysis/screening/selection_query.py)、査読順序は[共通の時刻判定](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)に置く。各市場の正規入口から呼び出し、入口独自の同じ条件を増やさない。米国価格への新方針の適用は各入口の切替を別に確認する。
+L1の日次遷移は[日米共通の進行](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)、選抜の版・時計は[共通ヘッダー読取](../engine/src/baibai_engine/machine_analysis/screening/selection_query.py)、査読順序は[共通の時刻判定](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)に置く。各市場の正規入口から呼び出し、入口独自の同じ条件を増やさない。
 
 取得済み原本の同一性、原本の採用・計算に使ったルールの版、今回の読戻しの成否は別に扱う。ルールだけを変えたら同じ原本を再評価するが、再評価中の一時的な読取失敗で、その原本から採用済みの完全な結果を置き換えない。別の原本や正式な訂正、または根拠を読めたうえでの正当な欠測は、新しい入力として判定する。
 
