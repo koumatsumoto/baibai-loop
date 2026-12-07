@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from dataclasses import asdict, dataclass
@@ -14,7 +14,6 @@ from functools import partial
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
-from sqlite3 import Connection
 
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
 from baibai_engine.machine_analysis.generation.comparison_evidence import SavedComparisonEvidence
@@ -362,42 +361,48 @@ def _us_industry_input(context: dict[str, object]) -> InputSnapshot:
     )
 
 
-def _priced_company_subjects(
-    connection: Connection,
+def _priced_unlisted_issuers(
+    path: Path,
     *,
     as_of: date,
     price_through: date,
-    documents: Sequence[JQuantsFinancialSummary],
-) -> tuple[str, ...]:
-    """Use positive current issuer evidence; this is not a product classification."""
-    issuers = {
-        doc.ticker
-        for doc in documents
-        if doc.disclosed_at <= as_of
-        and accounting_standard(doc) is not None
-        and statement_basis(doc) in {"consolidated", "nonconsolidated"}
-    }
-    if (
-        not issuers
-        or (day := read_latest_daily_bar_date(connection, date.min, price_through)) is None
-    ):
-        return ()
-    return tuple(
-        sorted(
+    documents: Mapping[str, Sequence[JQuantsFinancialSummary]],
+    classified: Collection[str],
+) -> set[str]:
+    """Use independent company reports and current prices only for unclassified issuers."""
+    issuers = sorted(
+        ticker
+        for ticker, rows in documents.items()
+        if ticker not in classified
+        and any(
+            doc.disclosed_at <= as_of
+            and accounting_standard(doc) is not None
+            and statement_basis(doc) in {"consolidated", "nonconsolidated"}
+            for doc in rows
+        )
+    )
+    if not issuers:
+        return set()
+    with closing(connect_read_only(path)) as connection:
+        connection.execute("BEGIN")
+        # Use the market's common price date, not each candidate's latest date.
+        day = read_latest_daily_bar_date(connection, date.min, price_through)
+        if day is None:
+            return set()
+        return {
             ticker
             for ticker, close, high, low, volume, turnover in connection.execute(
                 "SELECT ticker,close,high,low,volume,turnover_value "
-                "FROM jquants_daily_bars WHERE traded_at=? AND close>0",
-                (day.isoformat(),),
+                "FROM jquants_daily_bars WHERE traded_at=? AND close>0 "
+                "AND ticker IN (SELECT value FROM json_each(?))",
+                (day.isoformat(), canonical_json(issuers)),
             )
-            if ticker in issuers
-            and isinstance(close, int | float)
+            if isinstance(close, int | float)
             and isfinite(close)
             and not close_conflicts_with_jquants_row(
                 close, high=high, low=low, volume=volume, turnover_value=turnover
             )
-        )
-    )
+        }
 
 
 def read_and_generate_models(
@@ -463,17 +468,12 @@ def read_and_generate_models(
     ):
         with closing(connect_read_only(path)) as connection:
             price_through = available_price_through(connection, through=price_through, at=cutoff)
+    documents: dict[str, list[JQuantsFinancialSummary]] = defaultdict(list)
+    for row in financial_input.documents:
+        documents[row.ticker].append(row)
     if tickers is not None:
         subjects = tuple(sorted({normalize_ticker(ticker) for ticker in tickers}))
     else:
-        with closing(connect_read_only(path)) as connection:
-            connection.execute("BEGIN")
-            observed = _priced_company_subjects(
-                connection,
-                as_of=as_of,
-                price_through=price_through,
-                documents=financial_input.documents,
-            )
         classifications = master.securities if master is not None else {}
         # An absent listing is not negative issuer evidence; a known ETF is not a company.
         eligible = {
@@ -481,10 +481,14 @@ def read_and_generate_models(
             for ticker, security in classifications.items()
             if security.is_common_stock and security.market_segment.upper() in ELIGIBLE_MARKETS
         }
-        subjects = tuple(sorted(eligible | (set(observed) - classifications.keys())))
-    documents: dict[str, list[JQuantsFinancialSummary]] = defaultdict(list)
-    for row in financial_input.documents:
-        documents[row.ticker].append(row)
+        observed = _priced_unlisted_issuers(
+            path,
+            as_of=as_of,
+            price_through=price_through,
+            documents=documents,
+            classified=classifications.keys(),
+        )
+        subjects = tuple(sorted(eligible | observed))
     read_prices = partial(
         _read_market_price_inputs, path, as_of=price_through, subjects=subjects, master=master
     )
