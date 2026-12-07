@@ -15,8 +15,6 @@ from baibai_engine.investment_judgment.workflow.company_growth_projection import
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionV5,
-    GeneratedSelection,
-    GeneratedSelectionWithContext,
     ResearchSelectionRecord,
     selection_targets,
 )
@@ -50,50 +48,20 @@ def project_research_inputs(
             "targets": [target.model_dump(mode="json") for target in selection.targets],
         },
     }
-    if isinstance(selection, GeneratedSelection):
+    if isinstance(selection, GeneratedResearchSelectionV5):
         return {
             **project_generated_inputs(
                 selection.inputs.generation,
                 company_growth_periods=company_growth_periods,
                 include_saved_tradingview=include_saved_tradingview,
             ),
-            **(
-                {
-                    "saved_company_context": selection.inputs.model_dump(
-                        mode="json", include={"saved_company_context"}
-                    )["saved_company_context"]
-                }
-                if isinstance(selection, GeneratedSelectionWithContext)
-                else {}
-            ),
+            "saved_company_context": selection.inputs.model_dump(
+                mode="json", include={"saved_company_context"}
+            )["saved_company_context"],
             "research_as_of": selection.research_as_of.isoformat(),
             "known_at": selection.input_known_at.isoformat(),
             "saved_market_context_assessment": selection.inputs.saved_market_context_assessment,
-            "screening_selection": _case_screening_context(selection)
-            if isinstance(selection, GeneratedResearchSelectionV5)
-            else None
-            if selection.inputs.screening_selection is None
-            else {
-                "selection_id": selection.inputs.screening_selection_id,
-                "published_at": selection.inputs.screening_published_at.isoformat()
-                if selection.inputs.screening_published_at is not None
-                else None,
-                "generation_id": selection.inputs.generation.generation_id,
-                "universe_count": len(selection.inputs.screening_selection.universe_tickers),
-                **(
-                    {"price_inputs": deepcopy(selection.inputs.screening_selection.price_inputs)}
-                    if selection.inputs.screening_selection.price_inputs is not None
-                    else {}
-                ),
-                # 全社分の旧レーンはOperationの原文を参照し、候補一覧を再構成しない。
-                "result": {"full_result_ref": "/inputs/screening_selection/result"}
-                if isinstance(
-                    selection.inputs.screening_selection.result, TechnicalFinancialSelection
-                )
-                else selection.inputs.model_dump(
-                    mode="json", include={"screening_selection": {"result"}}
-                )["screening_selection"]["result"],
-            },
+            "screening_selection": _case_screening_context(selection),
             **selection_context,
         }
     snapshot = selection.inputs.analysis
