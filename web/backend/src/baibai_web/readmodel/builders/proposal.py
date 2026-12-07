@@ -14,7 +14,6 @@ from baibai_engine.investment_judgment.stock_assessment.scenario import (
     ReturnProjection,
     project_buy_capital,
     project_return,
-    valuation_conditions,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import ReviewedAssessment
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
@@ -96,20 +95,15 @@ def project_saved_market_context(data: Mapping[str, object]) -> SavedMarketConte
         return view
     # Current inputs use reference; older projections used url. Local dataset
     # labels and the rest of the saved assessment are not citation URLs.
-    projected = [
-        {
-            key: _serving_source_ref(value)
-            if key in {"reference", "url"}
-            and isinstance(value, str)
-            and value.strip().lower().startswith(("http://", "https://"))
-            else value
-            for key, value in source.items()
-        }
-        if isinstance(source, dict)
-        else source
-        for source in sources
-    ]
-    return view.model_copy(update={"assessment": {**assessment, "sources": projected}})
+    # Validation made an owned JSON projection; never edit the saved input mapping.
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for key in ("reference", "url"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip().lower().startswith(("http://", "https://")):
+                source[key] = _serving_source_ref(value)
+    return view
 
 
 def _holding_origin(
@@ -216,30 +210,25 @@ def _buy_time_sensitivity(
     *,
     price_yen: Decimal,
     horizon_months: int,
-    required_annual_return_pct: Decimal,
 ) -> SavedBuyTimeSensitivityView:
-    cases = []
-    for projection in (base, downside):
-        value = valuation_conditions(
-            projection,
-            price_yen=price_yen,
-            horizon_months=horizon_months,
-            required_annual_return_pct=required_annual_return_pct,
+    delayed_months = horizon_months + FIXED_VALUE_DELAY_MONTHS
+
+    def scenario(projection: Projection) -> SavedScenarioTimeSensitivityView:
+        original, delayed = (
+            project_return(projection, price_yen=price_yen, horizon_months=months)
+            for months in (horizon_months, delayed_months)
         )
-        cases.append(
-            SavedScenarioTimeSensitivityView(
-                annualized_return_pct=str(round(value.returns.annualized_return_pct, 4)),
-                delayed_annualized_return_pct=str(
-                    round(value.delayed_returns.annualized_return_pct, 4)
-                ),
-            )
+        return SavedScenarioTimeSensitivityView(
+            annualized_return_pct=str(round(original.annualized_return_pct, 4)),
+            delayed_annualized_return_pct=str(round(delayed.annualized_return_pct, 4)),
         )
+
     return SavedBuyTimeSensitivityView(
         assumption="terminal_and_cumulative_cash_unchanged",
         additional_months=FIXED_VALUE_DELAY_MONTHS,
-        horizon_months=horizon_months + FIXED_VALUE_DELAY_MONTHS,
-        base=cases[0],
-        downside=cases[1],
+        horizon_months=delayed_months,
+        base=scenario(base),
+        downside=scenario(downside),
     )
 
 
@@ -520,13 +509,11 @@ def _item(
                     author_selected=True,
                 )
             )
-            assert valuation.required_annual_return_pct is not None
             comparison.time_sensitivity = _buy_time_sensitivity(
                 valuation.base,
                 valuation.downside,
                 price_yen=item.terms.limit_price_yen,
                 horizon_months=valuation.horizon_months,
-                required_annual_return_pct=valuation.required_annual_return_pct,
             )
         return SavedBuyItemView.model_validate(
             {
