@@ -116,6 +116,26 @@ def test_sparse_issuer_report_names_observed_closes_not_exchange_sessions():
     assert "終値20本の移動平均からの乖離 +23.5%" in primary["summary"]
 
 
+def test_only_one_missing_perspective_reads_its_model_once(monkeypatch):
+    from baibai_engine.investment_judgment.trade_proposal import report_perspectives
+
+    fixed = _sel()
+    _put(fixed, "external_assessment", _external())
+    reads = []
+    model = report_perspectives._FixedTarget.model
+
+    def observe(target, key, subject):
+        reads.append((key, subject))
+        return model(target, key, subject)
+
+    monkeypatch.setattr(report_perspectives._FixedTarget, "model", observe)
+    rows = _estimate(fixed, recorded=set(MODELS) - {"external_assessment"})
+    assert set(rows) == {"external_assessment"}
+    assert rows["external_assessment"]["assessment"] == "context_only"
+    # The optional EPS note and the missing perspective share this one fixed input.
+    assert reads == [("external_assessment", "1234")]
+
+
 def test_exact_scope_clock_and_author_priority_without_a_latest_fallback():
     s = _sel()
     _put(s, "external_assessment", _external())
