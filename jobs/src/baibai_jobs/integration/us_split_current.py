@@ -21,7 +21,7 @@ from baibai_engine.machine_analysis.models.market_context.us_industry import (
     USIndustryMarketObservation,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    decode_current_listing_master,
+    decode_current_listing_market,
 )
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
@@ -287,7 +287,7 @@ def read_current_us_technical(
             ) and sec.cutoff >= wire.cutoff:
                 financial = paired_finance
         if read_financial is not None:
-            listing = decode_current_listing_master(wire.listing.encode()).get("US")
+            listing = decode_current_listing_market(wire.listing.encode(), "US")
             if listing is not None:
                 target = USSecDailyTarget(listing, wire.raw_closed_at)
                 # Provider traffic does not run during the fixed-input replay.

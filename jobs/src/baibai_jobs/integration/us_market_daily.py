@@ -39,14 +39,14 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     CurrentListingMarket,
-    decode_current_listing_master,
+    decode_current_listing_market,
     encode_current_listing_master,
 )
 from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError, R2OperationStopped
 from baibai_jobs.integration.listing_master_current import (
     ListingMasterStore,
     apply_listing_market_update,
-    read_current_listing_master,
+    read_current_listing_market,
     read_current_listing_master_bytes,
 )
 from baibai_jobs.integration.market_l1_cycle import L1PriceStage, run_market_l1_cycle
@@ -365,7 +365,7 @@ def _capture_sec_identity(
     deadline = min(deadline, day_ends)
     if clock() >= deadline:
         return "capture_window_closed"
-    latest = read_current_listing_master(store).get("US")
+    latest = read_current_listing_market(store, "US")
     if (
         latest is None
         or not matches_alpaca_listing_receipt(latest, session=session.trading_date)
@@ -546,7 +546,7 @@ def run_us_market_daily(
         return 1, {"status": "calendar_unavailable", "reason": calendar.problem, **denied}
     try:
         pin = read_current_listing_master_bytes(store)
-        previous = decode_current_listing_master(pin).get("US") if pin is not None else None
+        previous = decode_current_listing_market(pin, "US") if pin is not None else None
     except (LakePublishError, OSError, ValueError) as error:
         _LOG.warning("US current target list could not be read: %s", type(error).__name__)
         previous = None

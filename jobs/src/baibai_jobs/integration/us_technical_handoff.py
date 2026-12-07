@@ -36,7 +36,7 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
-    decode_current_listing_master,
+    decode_current_listing_market,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.json import write_json_atomic
@@ -195,7 +195,7 @@ def acquire_us_technical(
         raise FileExistsError("US technical handoff requires a new private directory")
     with listing_master.open("rb") as stream:
         listing_bytes = stream.read(LISTING_MASTER_MAX_BYTES + 1)
-    current = decode_current_listing_master(listing_bytes).get("US")
+    current = decode_current_listing_market(listing_bytes, "US")
     if not has_us_price_scope(current):
         return {"source": SOURCE, "status": "scope_unavailable"}
     now = clock()

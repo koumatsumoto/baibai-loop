@@ -95,11 +95,11 @@ def _proposal_listing_reader(path: Path | None) -> ProposalListingReader | None:
 
     def read() -> CurrentListingSection | None:
         from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-            read_local_listing_master,
+            read_local_listing_market,
         )
 
         try:
-            return read_local_listing_master(path).get("JP")
+            return read_local_listing_market(path, "JP")
         except (OSError, ValueError):
             # The file can be private: don't print its path or validation payload.
             print(

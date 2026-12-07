@@ -23,7 +23,7 @@ from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     read_current_jp_master,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    read_local_listing_master,
+    read_local_listing_market,
 )
 from baibai_engine.primitives.dates import parse_iso_date as _parse_iso_date
 from baibai_engine.primitives.time import JST
@@ -58,7 +58,7 @@ def market_snapshot_command(
 
     if current_listing_master is not None:
         try:
-            listing = read_local_listing_master(current_listing_master).get("JP")
+            listing = read_local_listing_market(current_listing_master, "JP")
         except (OSError, ValueError):
             unconfirmed_master()
 

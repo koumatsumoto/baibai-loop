@@ -36,7 +36,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
     active_us_listing_ids,
-    decode_current_listing_master,
+    decode_current_listing_market,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_jobs.integration.us_daily_handoff import paced_sip_bar_reader
@@ -206,7 +206,7 @@ def acquire_us_split_starter(
     monotonic_clock: Callable[[], float] = monotonic,
 ) -> USSplitStarterSource | None:
     """Use native Paper calendar and explicitly split SIP pages; no full-year price backfill."""
-    current = decode_current_listing_master(listing_bytes).get("US")
+    current = decode_current_listing_market(listing_bytes, "US")
     now = clock()
     if now.utcoffset() is None:
         raise ValueError("US split starter needs a timezone-aware clock")
@@ -331,7 +331,7 @@ def replay_us_split_starter(
             return None
         readings.append(replay)
     pin = source.listing_bytes
-    listing = decode_current_listing_master(pin).get("US")
+    listing = decode_current_listing_market(pin, "US")
     scope = _bound_scope(
         listing,
         tuple(readings),

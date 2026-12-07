@@ -30,7 +30,9 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     RakutenBrokerState,
     active_us_listing_ids,
     active_us_listing_sha256,
+    check_listing_envelope,
     checked_nasdaq_directory_versions,
+    decode_current_listing_market,
     decode_current_listing_master,
     encode_current_listing_master,
     read_bound_rakuten_scope,
@@ -127,6 +129,13 @@ def read_current_listing_master(
     return _read(store)[0]
 
 
+def read_current_listing_market(
+    store: CheckedObjectMetadataReader, market: ListingMarket
+) -> CurrentListingMarket | None:
+    body = read_current_listing_master_bytes(store)
+    return decode_current_listing_market(body, market) if body is not None else None
+
+
 def read_current_listing_master_bytes(
     store: CheckedObjectMetadataReader, *, single_attempt: bool = False
 ) -> bytes | None:
@@ -148,7 +157,7 @@ def pin_current_listing_master(store: CheckedObjectMetadataReader, *, output: Pa
 def write_private_listing_master_pin(output: Path, payload: bytes) -> None:
     """Materialize a complete current file locally, without replacing any file."""
     try:
-        decode_current_listing_master(payload)
+        check_listing_envelope(payload)
     except ValueError as error:
         raise ListingPinUnavailable("current listing does not match its schema") from error
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -40,7 +40,7 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
-    decode_current_listing_master,
+    decode_current_listing_market,
 )
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
     TechnicalDiscovery,
@@ -305,7 +305,7 @@ def _admit_models(
         raise ValueError("US technical cutoff requires a timezone")
     if sha256(listing_bytes).hexdigest() != captured_listing_sha256:
         return None
-    current = decode_current_listing_master(listing_bytes).get("US")
+    current = decode_current_listing_market(listing_bytes, "US")
     scope = starter_scope or plan_us_technical_scope(
         current,
         calendars,

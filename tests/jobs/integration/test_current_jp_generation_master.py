@@ -93,13 +93,14 @@ def _populate_listing(path, *, day=_DAY, received_at=_RECEIVED, rename=None, com
 
 def _observe_listing_reads(monkeypatch):
     calls = []
-    read = job.read_local_listing_master
+    read = job.read_local_listing_market
 
-    def tracked(path):
+    def tracked(path, market):
+        assert market == "JP"
         calls.append(path)
-        return read(path)
+        return read(path, market)
 
-    monkeypatch.setattr(job, "read_local_listing_master", tracked)
+    monkeypatch.setattr(job, "read_local_listing_market", tracked)
     return calls
 
 

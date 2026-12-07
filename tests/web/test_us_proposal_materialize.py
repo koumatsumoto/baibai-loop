@@ -551,7 +551,7 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
     (tmp_path / "pyproject.toml").touch()
     (tmp_path / "engine/src/baibai_engine").mkdir(parents=True)
     output = tmp_path / "current"
-    read_file = mocker.spy(materialize, "read_local_listing_master")
+    read_file = mocker.spy(materialize, "read_local_listing_market")
     argv = ["--root", str(tmp_path), "--output-dir", str(output)]
     if state != "unprovided":
         argv.extend(("--current-listing-master", str(path)))
@@ -559,7 +559,7 @@ def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
     if state == "unprovided":
         read_file.assert_not_called()
     else:
-        read_file.assert_called_once_with(path)
+        read_file.assert_called_once_with(path, "JP")
     current = {view.name: view.read_bytes() for view in (output / "views").glob("*.json")}
     assert "SYNTHETIC_PRIVATE" not in caplog.text
     assert ("older JP listing master used" in caplog.text) == (state in {"stale", "closed_jst"})

@@ -32,7 +32,7 @@ from baibai_engine.data_collection.transport.http import (
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
     LISTING_MASTER_MAX_BYTES,
-    decode_current_listing_master,
+    decode_current_listing_market,
 )
 from baibai_engine.storage.filesystem import write_bytes_atomic
 from baibai_engine.storage.json import canonical_json, write_json_atomic
@@ -330,7 +330,7 @@ def acquire_us_daily(
         raise FileExistsError("US price handoff must use a new run-private directory")
     with listing_master.open("rb") as stream:
         listing_bytes = stream.read(LISTING_MASTER_MAX_BYTES + 1)
-    current = decode_current_listing_master(listing_bytes).get("US")
+    current = decode_current_listing_market(listing_bytes, "US")
     if current is None or not has_us_price_scope(current):
         return {"source": _SOURCE, "status": "scope_unavailable"}
     calendar, calendar_wire = receive_us_daily_calendar(

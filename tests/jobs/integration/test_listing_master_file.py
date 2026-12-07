@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from tests.jobs.integration.test_listing_master_current import _JP, _US, _refresh
 from tests.jobs.integration.test_listing_master_rakuten import (
     _CATALOG_VENUE_COUNTS,
     _CUTOFF,
@@ -19,12 +20,16 @@ from tests.jobs.integration.test_listing_master_rakuten import (
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     LISTING_MASTER_MAX_BYTES,
     CurrentListingMarket,
+    decode_current_listing_market,
     decode_current_listing_master,
     encode_current_listing_master,
+    read_local_listing_market,
     read_local_listing_master,
 )
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
+    pin_current_listing_master,
+    read_current_listing_market,
     read_current_listing_master,
     refresh_current_us_rakuten_scope,
 )
@@ -128,3 +133,28 @@ def test_local_read_is_bounded_before_json_validation(tmp_path: Path) -> None:
         stream.truncate(LISTING_MASTER_MAX_BYTES + 1)
     with pytest.raises(ValueError, match="byte limit"):
         read_local_listing_master(target)
+
+
+@pytest.mark.parametrize(("market", "peer"), [("JP", "US"), ("US", "JP")])
+def test_market_reads_are_independent_but_shared_writers_still_validate_both(
+    tmp_path, market, peer
+):
+    store = _mixed()
+    expected = read_current_listing_master(store)[market]
+    wire = json.loads(store.values[LISTING_MASTER_CURRENT_KEY].body)
+    wire[peer] = {"unreadable_peer_schema": True}
+    body = json.dumps(wire, ensure_ascii=False).encode()
+    store.store_object(LISTING_MASTER_CURRENT_KEY, body)
+    store.put_keys.clear()
+    assert read_current_listing_market(store, market) == expected
+    pin = tmp_path / "current.json"
+    pin_current_listing_master(store, output=pin)
+    assert pin.read_bytes() == body
+    assert read_local_listing_market(pin, market) == expected
+    with pytest.raises(ValueError, match="unreadable_peer_schema"):
+        decode_current_listing_market(body, peer)
+    with pytest.raises(ValueError, match="unreadable_peer_schema"):
+        read_current_listing_master(store)
+    with pytest.raises(ValueError, match="unreadable_peer_schema"):
+        _refresh(store, market, (_JP if market == "JP" else _US,))
+    assert not store.put_keys

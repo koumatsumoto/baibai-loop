@@ -16,7 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
-    decode_current_listing_master,
+    decode_current_listing_market,
 )
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
@@ -57,7 +57,7 @@ class PreparedUSFinancialPin:
 
     @classmethod
     def from_split(cls, split: SplitWire, *, sha256: str, body: bytes) -> Self:
-        listing = decode_current_listing_master(split.listing.encode()).get("US")
+        listing = decode_current_listing_market(split.listing.encode(), "US")
         if (
             listing is None
             or listing.source != ALPACA_ASSETS_SOURCE
