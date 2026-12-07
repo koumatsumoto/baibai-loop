@@ -29,6 +29,7 @@ from baibai_engine.storage.snapshots.objects import (
     LakeObjectError,
     LakeObjectSource,
     open_lake,
+    open_lake_source,
 )
 from baibai_engine.storage.snapshots.prefetch import prefetching_hydration_cache
 from baibai_engine.storage.snapshots.reader import (
@@ -337,8 +338,8 @@ def _dehydrate(args: argparse.Namespace) -> int:
     """Empty a market SQLite copy of every row the named release already publishes."""
 
     try:
-        with open_lake(mirror=args.mirror, bucket=args.bucket) as (_, cache):
-            release, still_current = _resolve_write_target(args, cache.source)
+        with open_lake_source(mirror=args.mirror, bucket=args.bucket) as source:
+            release, still_current = _resolve_write_target(args, source)
             if args.source is None:
                 _clear_independent_list_cache(
                     release, path=args.store, mirror=args.mirror, bucket=args.bucket, timed=False

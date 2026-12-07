@@ -3,7 +3,7 @@
 import hashlib
 import json
 import sqlite3
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -32,14 +32,13 @@ from baibai_engine.storage.objects.r2 import (
     R2OperationStopped,
     R2PinnedObjectMismatch,
 )
-from baibai_engine.storage.snapshots.duck import lake_session
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key, release_manifest_key
 from baibai_engine.storage.snapshots.models import (
     ReleaseManifest,
     canonical_lake_model_bytes,
     load_lake_model_json,
 )
-from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
+from baibai_engine.storage.snapshots.objects import LocalMirrorSource
 from baibai_engine.storage.snapshots.reader import LakeReadError
 from baibai_engine.storage.snapshots.release import LakeReleasePointer, create_release
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
@@ -783,14 +782,12 @@ def test_ordinary_publish_only_retires_exact_proven_noncurrent_keys(
 
 
 def _patch_machine_pull_transport(monkeypatch, store):
-    @contextmanager
     def open_local(*, mirror, bucket):
         assert bucket == "fake-stores"
-        with lake_session() as session:
-            yield session, LakeObjectCache(root=mirror, source=LocalMirrorSource(mirror))
+        return nullcontext(LocalMirrorSource(mirror))
 
     monkeypatch.setattr(machine_pull, "Boto3R2Store", lambda **_: store)
-    monkeypatch.setattr(machine_pull, "open_lake", open_local)
+    monkeypatch.setattr(machine_pull, "open_lake_source", open_local)
     monkeypatch.setattr(
         snapshot_write_cli,
         "prefetching_hydration_cache",
@@ -823,11 +820,20 @@ def test_daily_cli_pins_old_origin_during_the_later_hydrate(
         "--lease-handle",
         str(tmp_path / "lease"),
     ]
-    assert machine_pull.main(["pull", "--mode", "daily", "--runs", str(runs), *common]) == 0
+    # Preflight is SQLite and manifest I/O. Economic collection must not depend on DuckDB.
+    with monkeypatch.context() as unavailable:
+        unavailable.setenv("BAIBAI_LAKE_QUERY_PROFILE", "unavailable")
+        assert machine_pull.main(["pull", "--mode", "daily", "--runs", str(runs), *common]) == 0
     chosen = json.loads(capsys.readouterr().out)
     assert chosen["hydrated_datasets"] == 0
     assert (chosen["generation_id"], chosen["selection_id"]) == machine.machine_publication_ids(old)
     assert read_lake_store_origin(market) == LakeStoreOrigin(old.release_id, old.manifest_sha256)
+    with monkeypatch.context() as unavailable:
+        unavailable.setenv("BAIBAI_LAKE_QUERY_PROFILE", "unavailable")
+        before = market.read_bytes()
+        assert machine_pull.main(["hydrate-daily", *common]) == 1
+        assert "ValueError" in capsys.readouterr().err
+        assert market.read_bytes() == before
     _activate(store, new)
     store.get_keys.clear()
     store.head_keys.clear()

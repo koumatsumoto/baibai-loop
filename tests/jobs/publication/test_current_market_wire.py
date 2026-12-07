@@ -139,6 +139,8 @@ def test_implicit_market_requires_current_wire_before_mutation(
     working = _target(tmp_path / "market.sqlite", pointer)
     if mode == "dehydrate":
         assert _command("hydrate", mirror, working, *_pinned(pointer)) == 0
+        # Stripping published SQLite rows requires the manifest, not a DuckDB session.
+        monkeypatch.setenv("BAIBAI_LAKE_QUERY_PROFILE", "unavailable")
     target = working
     options = ()
     if transfer:
