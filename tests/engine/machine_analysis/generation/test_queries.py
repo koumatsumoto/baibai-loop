@@ -383,11 +383,13 @@ def test_domain_reads_have_no_network_or_writes_and_missing_stores_stay_absent(
     original = sqlite3.connect
 
     def connect(database, *args, **kwargs):
-        assert "mode=ro" in database
+        memory = database == ":memory:"  # First use builds the schema reference in memory.
+        assert memory or "mode=ro" in database
         connection = original(database, *args, **kwargs)
 
         def authorize(action, _a, _b, _db, _trigger):
-            assert action not in {
+            assert action != sqlite3.SQLITE_ATTACH
+            assert memory or action not in {
                 sqlite3.SQLITE_INSERT,
                 sqlite3.SQLITE_UPDATE,
                 sqlite3.SQLITE_DELETE,
