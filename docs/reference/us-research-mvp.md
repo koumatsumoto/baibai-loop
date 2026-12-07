@@ -196,11 +196,9 @@ uv run --offline python -m tools.experiments.us_research_report proposal-save \
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main --json <<<'{}'
 ```
 
-価格の接続確認では、NY立会日を明示して `feed=iex` か `feed=sip` を選ぶ。日付だけを渡すと、銘柄一覧の確認に切り替わらずエラーになる。IEXは[IEX暦](https://www.iex.io/resources/trading/trading-hours-holidays)で対象日を確認し、NY翌日以降。SIPはそのNY立会日の19:15以降に実施するサンプル診断。
+価格の接続確認では、NY立会日を明示して `feed=iex` か `feed=sip` を選ぶ。日付だけを渡すと、銘柄一覧の確認に切り替わらずエラーになる。IEXは[IEX暦](https://www.iex.io/resources/trading/trading-hours-holidays)で対象日を確認し、NY翌日以降。SIPはそのNY立会日の19:15以降に実施するサンプル診断。次はSIPの例。IEXを確認する場合は `feed=sip` を `feed=iex` に替えて1回だけ起動する。
 
 ```bash
-GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
-  -f feed=iex -f "expected_date=${NY_PRICE_SESSION:?NY立会日をYYYY-MM-DDで指定}"
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
   -f feed=sip -f "expected_date=${NY_PRICE_SESSION:?NY立会日をYYYY-MM-DDで指定}"
 ```
