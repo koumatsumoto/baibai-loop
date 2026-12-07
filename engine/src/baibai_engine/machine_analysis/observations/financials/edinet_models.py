@@ -2,6 +2,7 @@
 
 from datetime import date
 from math import isfinite
+from typing import Literal, NamedTuple
 
 from pydantic import ConfigDict, field_validator
 from pydantic.dataclasses import dataclass
@@ -10,6 +11,30 @@ from baibai_engine.machine_analysis.observations.financials.metric_quality impor
 from baibai_engine.primitives.stocks import normalize_ticker
 
 _MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
+
+
+class EdinetStatementPeriod(NamedTuple):
+    kind: Literal["annual", "interim", "year_to_date"]
+    instant: str
+    duration: str
+
+
+_ANNUAL = EdinetStatementPeriod("annual", "CurrentYearInstant", "CurrentYearDuration")
+_INTERIM = EdinetStatementPeriod("interim", "InterimInstant", "InterimDuration")
+_YEAR_TO_DATE = EdinetStatementPeriod("year_to_date", "CurrentQuarterInstant", "CurrentYTDDuration")
+_STATEMENT_PERIODS = {
+    "120": _ANNUAL,
+    "130": _ANNUAL,
+    "140": _YEAR_TO_DATE,
+    "150": _YEAR_TO_DATE,
+    "160": _INTERIM,
+    "170": _INTERIM,
+}
+
+
+def edinet_statement_period(doc_type_code: str | None) -> EdinetStatementPeriod | None:
+    """Return the current statement period used for extraction and model reporting."""
+    return _STATEMENT_PERIODS.get(doc_type_code or "")
 
 
 def _validate_finite(value: float | None) -> float | None:

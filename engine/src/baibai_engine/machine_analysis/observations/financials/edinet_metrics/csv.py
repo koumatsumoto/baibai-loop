@@ -19,6 +19,8 @@ from baibai_engine.data_collection.providers.edinet.models import EDINETProvider
 from baibai_engine.machine_analysis.observations.financials.edinet_decode import to_float
 from baibai_engine.machine_analysis.observations.financials.edinet_models import (
     EdinetMetricRecord,
+    EdinetStatementPeriod,
+    edinet_statement_period,
 )
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 from baibai_engine.primitives.dates import add_months_clamped
@@ -47,10 +49,13 @@ def parse_csv_zip_metric_record(
             failure_reasons=("csv_parse_failed",),
         )
 
-    quality = _flow_period_quality(doc_type_code, period_start, period_end, submit_datetime)
+    period = edinet_statement_period(doc_type_code)
+    if period is None:
+        raise EDINETProviderError(f"unsupported financial statement type: {doc_type_code}")
+    quality = _flow_period_quality(period, period_start, period_end, submit_datetime)
     consolidation_dei = _consolidation_dei_status(native_rows)
     statement_rows, accounting_standard, accounting_failure = _accounting_standard_rows(native_rows)
-    rows, basis = _select_statement_rows(statement_rows, doc_type_code, consolidation_dei)
+    rows, basis = _select_statement_rows(statement_rows, period, consolidation_dei)
     has_ifrs_core = any(_row_element(row) in _IFRS_ELEMENTS for row in rows)
     if has_ifrs_core and any(_row_element(row) not in _IFRS_ELEMENTS for row in rows):
         rows, basis = [], None
@@ -77,24 +82,24 @@ def parse_csv_zip_metric_record(
     depreciation = _depreciation_metric(rows)
     capex = _capex_metric(rows)
     capex_abs = abs(capex) if capex is not None else None
-    annual = doc_type_code in {"120", "130"}
-    interim = doc_type_code in {"160", "170"}
-    if annual:
+    if period.kind == "annual":
         details = _cash_flow_details(rows)
-    elif interim:
+    elif period.kind == "interim":
         details = _capex_details(rows)
     else:
         details = {}
     financing: dict[str, float | None] = {}
-    if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}:
+    if (
+        period.kind != "year_to_date"
+        and accounting_failure is None
+        and consolidation_dei not in {"conflict", "invalid"}
+    ):
         if accounting_standard == "IFRS":
-            if (annual or interim) and consolidation_dei == "true" and basis == "consolidated":
-                financing = _ifrs_financing_cash_flow_details(
-                    native_rows, rows, "CurrentYear" if annual else "Interim"
-                )
+            if consolidation_dei == "true" and basis == "consolidated":
+                financing = _ifrs_financing_cash_flow_details(native_rows, rows, period)
         elif not has_ifrs_core:
             # With no declaration, domestic notes do not belong to an IFRS core statement.
-            financing = _financing_cash_flow_details(statement_rows, doc_type_code, basis)
+            financing = _financing_cash_flow_details(statement_rows, period.duration, basis)
     ebitda = (
         operating_profit + depreciation
         if operating_profit is not None and depreciation is not None
@@ -296,11 +301,10 @@ _IFRS_FINANCING_CASH_TAGS = {
 
 
 def _financing_cash_flow_details(
-    rows: Sequence[Mapping[str, str]], doc_type_code: str, basis: str | None
+    rows: Sequence[Mapping[str, str]], context: str, basis: str | None
 ) -> dict[str, float | None]:
-    if basis is None or doc_type_code not in {"120", "130", "160", "170"}:
+    if basis is None:
         return {}
-    context = "CurrentYearDuration" if doc_type_code in {"120", "130"} else "InterimDuration"
     if basis == "non_consolidated":
         context += "_NonConsolidatedMember"
     selected = [row for row in rows if _row_context(row) == context]
@@ -315,21 +319,20 @@ def _financing_cash_flow_details(
 def _ifrs_financing_cash_flow_details(
     native_rows: Sequence[Mapping[str, str]],
     core_rows: Sequence[Mapping[str, str]],
-    period: Literal["CurrentYear", "Interim"],
+    period: EdinetStatementPeriod,
 ) -> dict[str, float | None]:
     # Financing lines cannot establish their own scope, or borrow a
     # point-in-time amount to stand in for an operating cash flow.
-    duration = f"{period}Duration"
     core_amounts = (
         _single_metric(
             [row for row in core_rows if _row_context(row) == context],
             _TAGS[metric],
         )
-        for context, metric in ((duration, "ocf"), (f"{period}Instant", "total_assets"))
+        for context, metric in ((period.duration, "ocf"), (period.instant, "total_assets"))
     )
     if not any(value is not None and isfinite(value) for value in core_amounts):
         return {}
-    current = [row for row in native_rows if _row_context(row) == duration]
+    current = [row for row in native_rows if _row_context(row) == period.duration]
     amounts = _metric_values(current, tuple(_IFRS_FINANCING_CASH_TAGS.values()))
     result = {}
     for name, tag in _IFRS_FINANCING_CASH_TAGS.items():
@@ -339,7 +342,7 @@ def _ifrs_financing_cash_flow_details(
 
 
 def _flow_period_quality(
-    doc_type_code: str,
+    period: EdinetStatementPeriod,
     period_start: date | None,
     period_end: date | None,
     submit_datetime: str | None,
@@ -347,7 +350,7 @@ def _flow_period_quality(
     # A short fiscal year is still an annual filing, not a twelve-month flow.
     # Interim document metadata can describe the full fiscal year, so it never
     # upgrades an InterimDuration fact to exact TTM.
-    if doc_type_code not in {"120", "130"} or period_start is None or period_end is None:
+    if period.kind != "annual" or period_start is None or period_end is None:
         return TTMQuality.APPROXIMATED
     if period_end <= period_start or period_end.year <= 1:
         return TTMQuality.APPROXIMATED
@@ -391,20 +394,13 @@ def _consolidation_dei_status(rows: Sequence[Mapping[str, str]]) -> _Consolidati
 
 def _select_statement_rows(
     rows: Sequence[Mapping[str, str]],
-    doc_type_code: str,
+    period: EdinetStatementPeriod,
     consolidation_dei: _ConsolidationDEIStatus,
 ) -> tuple[list[Mapping[str, str]], str | None]:
     # Financial-statement contexts, not arbitrary current-looking IDs. Quarterly
     # flow values use YTD, not the standalone quarter. Extra dimensions are not
     # company totals; prior periods never fill missing current facts.
-    if doc_type_code in {"120", "130"}:
-        contexts = {"CurrentYearInstant", "CurrentYearDuration"}
-    elif doc_type_code in {"160", "170"}:
-        contexts = {"InterimInstant", "InterimDuration"}
-    elif doc_type_code in {"140", "150"}:
-        contexts = {"CurrentQuarterInstant", "CurrentYTDDuration"}
-    else:
-        raise EDINETProviderError(f"unsupported financial statement type: {doc_type_code}")
+    contexts = {period.instant, period.duration}
     tags = tuple(tag for group in _TAGS.values() for tag in group)
     financial = [row for row in rows if _element_matches(_row_element(row), tags)]
     # Unqualified contexts can occur outside the individual financial statements.

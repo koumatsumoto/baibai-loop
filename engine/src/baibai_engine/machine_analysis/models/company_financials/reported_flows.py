@@ -7,7 +7,10 @@ from dataclasses import asdict
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
     FinancialSnapshot,
 )
-from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetMetricRecord,
+    edinet_statement_period,
+)
 from baibai_engine.machine_analysis.observations.financials.metric_quality import TTMQuality
 
 
@@ -56,16 +59,9 @@ def _reported_balances(
 def _reported_flows(record: EdinetMetricRecord | None) -> dict[str, object] | None:
     if record is None:
         return None
-    kind = {
-        "120": "annual",
-        "130": "annual",
-        "140": "year_to_date",
-        "150": "year_to_date",
-        "160": "interim",
-        "170": "interim",
-    }.get(record.document_type or "", "unknown")
+    period = edinet_statement_period(record.document_type)
     return {
-        "period_kind": kind,
+        "period_kind": period.kind if period is not None else "unknown",
         "amount_unit": "JPY",
         "amounts": {
             "sales": record.sales_ttm,
