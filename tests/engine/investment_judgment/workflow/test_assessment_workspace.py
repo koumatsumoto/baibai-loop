@@ -1009,7 +1009,7 @@ def test_required_acquisition_preserves_progress_for_other_tickers_and_read_only
     assert closed["next_action"] is None
 
 
-@pytest.mark.parametrize("failure", ["saved_pair", "app_io"])
+@pytest.mark.parametrize("failure", ["saved_pair", "changed_content", "app_io"])
 def test_status_keeps_independent_cases_except_on_app_read_failure(
     tmp_path, capsys, monkeypatch, failure
 ):
@@ -1047,6 +1047,15 @@ def test_status_keeps_independent_cases_except_on_app_read_failure(
                 "UPDATE stock_assessment_review SET payload='{}' WHERE assessment_id=?",
                 (assessment_id(),),
             )
+    elif failure == "changed_content":
+        # The review and stored hash still agree with the local draft, not the changed App body.
+        with closing(sqlite3.connect(db)) as connection, connection:
+            connection.execute("DROP TRIGGER stock_assessment_immutable")
+            connection.execute(
+                "UPDATE stock_assessment SET payload=json_set(payload, "
+                "'$.findings.business_understanding', 'Changed') WHERE assessment_id=?",
+                (assessment_id(),),
+            )
     else:
         from baibai_engine.investment_judgment.workflow.workspace import status
 
@@ -1069,6 +1078,10 @@ def test_status_keeps_independent_cases_except_on_app_read_failure(
     unreadable, unaffected = emitted["cases"]
     assert unreadable["ticker"] == "1234"
     assert unreadable["status"] == "publication_unreadable"
+    if failure == "changed_content":
+        assert (
+            "identity differs from stored content" in unreadable["assessment_validation_errors"][0]
+        )
     assert unreadable["recorded_outcome"] == healthy["cases"][0]["recorded_outcome"]
     assert unreadable["assessment_id"] is None
     assert "verify" in unreadable["next_action"]

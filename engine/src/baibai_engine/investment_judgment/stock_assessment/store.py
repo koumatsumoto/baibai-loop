@@ -27,7 +27,7 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
 from baibai_engine.investment_judgment.stock_assessment.document import (
     ReviewedAssessment as ReviewedAssessment,
 )
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.write import connect_existing, initialize_database
 
@@ -191,8 +191,8 @@ def publish_reviewed_assessment(
     TypeAdapter(AssessmentId).validate_python(assessment_id)
     assessment = StockAssessmentDocument.model_validate(assessment_payload)
     review = AssessmentReview.model_validate(review_payload)
-    assessment_json = canonical_json(assessment.model_dump(mode="json"))
-    review_json = canonical_json(review.model_dump(mode="json"))
+    assessment_json = encode_json(assessment.model_dump(mode="json"))
+    review_json = encode_json(review.model_dump(mode="json"))
     # Mapping inputs may contain copied child models; validate the exact stored form.
     assessment = StockAssessmentDocument.model_validate_json(assessment_json)
     review = AssessmentReview.model_validate_json(review_json)
@@ -208,7 +208,7 @@ def publish_reviewed_assessment(
             str(existing[0]) != assessment_json
             or existing[1] != supersedes_id
             or len(reviews) != 1
-            or canonical_json(
+            or encode_json(
                 AssessmentReview.model_validate_json(str(reviews[0][0])).model_dump(mode="json")
             )
             != review_json

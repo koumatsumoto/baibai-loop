@@ -57,7 +57,7 @@ from baibai_engine.investment_judgment.stock_assessment.scenario import (
     valuation_conditions,
 )
 from baibai_engine.investment_judgment.stock_assessment.valuation import Valuation
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.numbers import decimal_to_number, finite_decimal
 from baibai_engine.primitives.time import JST
 
@@ -431,7 +431,7 @@ class ReviewedAssessment:
 
 
 def assessment_core_hash(document: StockAssessmentDocument) -> str:
-    encoded = canonical_json(document.model_dump(mode="json"))
+    encoded = encode_json(document.model_dump(mode="json"))
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 

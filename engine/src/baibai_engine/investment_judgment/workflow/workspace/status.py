@@ -12,7 +12,6 @@ from baibai_engine.investment_judgment.independent_review.contracts import (
 )
 from baibai_engine.investment_judgment.stock_assessment.document import (
     StockAssessmentDocument,
-    assessment_core_hash,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import (
     ResearchValidationError,
@@ -242,17 +241,16 @@ def _published_case(
     connection: sqlite3.Connection, assessment: StockAssessmentDocument, review: AssessmentReview
 ) -> str | None:
     """Show Research publication only for this exact assessment core and authored review."""
-    rows = connection.execute(
+    row = connection.execute(
         "SELECT t.assessment_id FROM stock_assessment t "
         "JOIN stock_assessment_review r ON r.assessment_id=t.assessment_id "
         "WHERE t.core_sha256=? AND r.review_id=?",
-        (assessment_core_hash(assessment), review.review_id),
-    ).fetchall()
-    for row in rows:
-        pair = load_reviewed_assessment(connection, str(row["assessment_id"]))
-        if pair.document == assessment and pair.review == review:
-            return pair.assessment_id
-    return None
+        (review.reviewed_assessment_sha256, review.review_id),
+    ).fetchone()
+    if row is None:
+        return None
+    pair = load_reviewed_assessment(connection, str(row["assessment_id"]))
+    return pair.assessment_id if pair.document == assessment and pair.review == review else None
 
 
 def _next_action(workspace_status: str, ticker: str) -> str:
