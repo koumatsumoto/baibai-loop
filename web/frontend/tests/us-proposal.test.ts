@@ -128,9 +128,35 @@ it.each([
   const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
   expect(html).toContain(title + '</h3>')
   expect(html).toContain(text)
-  expect(html).toContain(comparable ? '無利息のUSD現金' : '比較未確定。')
+  if (comparable) {
+    expect(html).toContain('無利息のUSD現金')
+  } else {
+    expect(html).toContain('投資仮説に基づく判断で、同期間のUSD現金との比較は含まれていません。')
+    expect(html).not.toContain('比較未確定。')
+    expect(html).toMatch(/比較の基準価格<\/dt><dd[^>]*>未確認<\/dd>/)
+  }
   expect(html.includes('下方ケースは最大損失を示しません。')).toBe(comparable)
   expect(html).not.toMatch(/<button|<form|JPY/)
+})
+
+it.each([
+  ['hold', 'thesis_intact'],
+  ['sell', 'thesis_invalidated'],
+] as const)('keeps verified prices and any signed comparison distinct for %s / %s', (action, kind) => {
+  const saved = fixture.proposal!
+  const render = (proposal: USProposalView) =>
+    renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data: { ...fixture, proposal } } }))
+  const withComparison = { ...saved, action, action_basis: { kind } }
+  const html = render({ ...withComparison, comparison: null, comparison_horizon_et: null })
+  expect(html).toContain('取引所の無調整終値')
+  expect(html).toContain('USD 100.50 / 株')
+  expect(html).toContain('投資仮説に基づく判断で、同期間のUSD現金との比較は含まれていません。')
+  expect(html).not.toContain('比較未確定。')
+
+  const compared = render(withComparison)
+  expect(compared).toContain('無利息のUSD現金')
+  expect(compared).toContain('USD +6.50')
+  expect(compared).not.toContain('比較は含まれていません')
 })
 
 it.each([
@@ -302,6 +328,7 @@ it('does not copy the IEX price into the official-close slot for a deferred deci
   expect(html).not.toContain('見送り')
   expect(html).not.toContain('USD 100.50')
   expect(html).toContain('比較未確定')
+  expect(html).not.toContain('比較は含まれていません')
   expect(html).not.toContain('現金との差')
 })
 

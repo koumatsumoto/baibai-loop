@@ -201,6 +201,7 @@ export function USProposal({ state, above }: {
   const view = state.kind === 'loaded' ? state.data : null
   const proposal = view?.status === 'ready' && view.error === null && hasZonedClock(view.generated_at)
     ? renderableProposal(view.proposal) : null
+  const basis = proposal?.action_basis?.kind
   const price = proposal?.comparison_price
   const daily = price?.origin === 'alpaca_sip_daily_close'
   const relayed = price?.origin === 'alpaca_sip_nasdaq_official_close'
@@ -255,11 +256,13 @@ export function USProposal({ state, above }: {
               <h4 className="font-medium">同期間のUSD現金との比較</h4>
               {proposal.comparison !== null && proposal.comparison_horizon_et !== null && price
                 ? <CashComparison comparison={proposal.comparison} horizon={proposal.comparison_horizon_et} cash={price.price_usd} />
-                : <p className="text-muted-foreground">
-                    比較未確定。{price
-                      ? '比較の基準価格は確認済みです。基本・下方ケースとUSD現金を同じ終期で比べた結果は、この判断にはありません。'
-                      : '比較の基準価格は未確認です。IEXの観測値では代用していません。'}
-                  </p>}
+                : basis === 'thesis_intact' || basis === 'thesis_invalidated'
+                  ? <p className="text-muted-foreground">投資仮説に基づく判断で、同期間のUSD現金との比較は含まれていません。</p>
+                  : <p className="text-muted-foreground">
+                      比較未確定。{price
+                        ? '比較の基準価格は確認済みです。基本・下方ケースとUSD現金を同じ終期で比べた結果は、この判断にはありません。'
+                        : '比較の基準価格は未確認です。IEXの観測値では代用していません。'}
+                    </p>}
             </section>
             <USReportPerspectives perspectives={readablePerspectives(proposal.model_perspectives) ? proposal.model_perspectives : null} />
             <section className="grid min-w-0 gap-2 border-t pt-4">
