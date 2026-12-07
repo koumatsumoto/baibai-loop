@@ -596,12 +596,19 @@ masterは明示した日付を取得し、過去L2を使わない。`jquants-mas
 
 新しく固定する暦の投影は、採用rangeの同じ読取で対象日・内容SHA・区分・受領時計を照合する。不一致は元の受領を保ち、休場ではなく不明とする。日次の価格証明・信用残の対象日判定は同じ検証結果を使い、信用残は週内の金曜まで必要な場合だけ参照する。版記録のない既存の固定暦は明示再生で当時の採用値を保つ。
 
+保存済み入力で指定した取引暦を、新しい出力先に再構成する。銘柄一覧の取得は不要。
+
 ```bash
-uv run baibai-jobs jquants-master-native acquire --asof "${FIRST_SESSION:?}" --asof "${SECOND_SESSION:?}"
 uv run baibai-jobs rebuild-calendar-native --saved-input "${SAVED_INPUT_JSON:?}" --output "${NEW_OUTPUT:?}"
 ```
 
-この明示日指定は成功時だけ一時workを整理する。失敗/未充足時に表示されるworkの日付directoryを保持し、受領済みattemptの公開結果を解決するには`jquants-master-native commit-work --directory <WORK>/<DATE>`を使う。元受領の時計/UUIDを変えず、公開結果が不明なまま再取得しない。machine自体が失われた場合のlocal work保持までは保証しない。
+取扱銘柄一覧そのものが必要な場合だけ、取得する日付を指定する。
+
+```bash
+uv run baibai-jobs jquants-master-native acquire --asof "${FIRST_SESSION:?}" --asof "${SECOND_SESSION:?}"
+```
+
+一覧の明示取得は成功時だけ一時workを整理する。失敗/未充足時に表示されるworkの日付directoryを保持し、受領済みattemptの公開結果を解決するには`jquants-master-native commit-work --directory <WORK>/<DATE>`を使う。元受領の時計/UUIDを変えず、公開結果が不明なまま再取得しない。machine自体が失われた場合のlocal work保持までは保証しない。
 
 <a id="margin-alerts-native-l1"></a>
 <a id="short-sale-reports-native-l1"></a>
@@ -626,17 +633,17 @@ uv run baibai-jobs rebuild-margin-interest-native --work-directory "${NEW_READ_W
 
 一覧→ZIP/scope→L2を分け、通常source/手動refresh/TOBはnativeへ原本を先に確定する。通常のnative archive取得はmarket DBを読まず、固定一覧原本とsource scopeからZIP候補を決める。明示の `maintain-market refresh-edinet-metrics` は固定一覧をmarket SQLiteへ投影し、その一覧行からCSV ZIP候補を選ぶ。どちらも抽出済みmetricsに依存しない。共通統合・モデル・publisherはplan/applied.jsonの同じ固定一覧/archive pairを使い、欠落を現在headや旧stageで埋めない。旧固定release readerと明示cold再構築は残す。
 
-head欠落を空initializeで埋めない。原本のない隔離環境だけで新規取得を始める。以下は一覧とarchiveを同じ隔離bucketに作る例で、一覧CLIだけは環境変数でbucketを指定する。
+head欠落を空initializeで埋めない。原本のない隔離環境だけで新規取得を始める。一覧とZIPを同じ隔離bucketに初期構築するときだけ、次の順に実行する。一覧CLIのbucketは環境変数で指定する。失敗時はそこで止め、保存済みの原本から必要な工程だけ再開する。
 
 ```bash
-R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native initialize --directory "${NEW_LIST_INIT_WORK:?}"
+R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native initialize --directory "${NEW_LIST_INIT_WORK:?}" &&
 R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native acquire \
-  --start "${START_DATE:?}" --asof "${ASOF:?}" --directory "${NEW_LIST_WORK:?}"
-uv run baibai-jobs edinet-archives-native initialize --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_ARCHIVE_INIT_WORK:?}"
+  --start "${START_DATE:?}" --asof "${ASOF:?}" --directory "${NEW_LIST_WORK:?}" &&
+uv run baibai-jobs edinet-archives-native initialize --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_ARCHIVE_INIT_WORK:?}" &&
 uv run baibai-jobs edinet-archives-native acquire --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_METRICS_WORK:?}" \
-  --group edinet-metrics --asof "${ASOF:?}" --lookback-days 540
+  --group edinet-metrics --asof "${ASOF:?}" --lookback-days 540 &&
 uv run baibai-jobs edinet-archives-native acquire --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_FACTS_WORK:?}" \
-  --group edinet-facts --asof "${ASOF:?}" --initialize-facts
+  --group edinet-facts --asof "${ASOF:?}" --initialize-facts &&
 uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}" --directory "${READ_DIR:?}"
 ```
 
