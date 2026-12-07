@@ -58,6 +58,7 @@ class ProposalRecordService:
                     ):
                         raise ProposalConflictError("immutable proposal correction differs")
                     _require_ref(connection, draft.erroneous_ref)
+                    _require_ref(connection, draft.replacement_ref)
                     connection.rollback()
                     return saved
                 latest = load_latest_investment_proposal(connection)
@@ -70,6 +71,7 @@ class ProposalRecordService:
                 ):
                     raise ProposalConflictError("proposal latest changed; reload before correction")
                 _require_ref(connection, draft.erroneous_ref)
+                _require_ref(connection, draft.replacement_ref)
                 record = ProposalCorrection(**draft.model_dump(), recorded_at=self._clock())
                 connection.execute(
                     "INSERT INTO proposal_correction VALUES (?,?,?,?,?)",
