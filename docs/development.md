@@ -41,8 +41,6 @@ cd ~/baibai-loop &&
 
 認証情報の読み込み、接続先、実行権限は[運用の実行前確認](../jobs/OPERATIONS.md#actions-write-boundary)へ。Appだけを読む場合は[空の作業領域へ `pull-app`](../jobs/OPERATIONS.md#application-db-を反映する)（AWS CLIが必要）。セットアップのために全DB取得・公開・本番バッチは実行しない。
 
-Actionsを手動起動するときは、上の運用手順に従って `.env` を読み込み、対象コマンドにだけ `GH_TOKEN="${GH_ACTIONS_TOKEN:?GH_ACTIONS_TOKENを設定してください}"` を付ける。Actionsを呼ぶ `publish.sh` も同じ。PR作成・pushの認証とは分け、`GH_TOKEN` を常時exportしない。
-
 ## 変更を検証する
 
 [責務と変更先](architecture.md#変更する場所)を確認し、変更したdomainと呼び出すCLI/Jobsを一時DBやfixtureで確かめる。

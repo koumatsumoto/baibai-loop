@@ -154,7 +154,7 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 
 ### 隔離Appを用意する
 
-`PRICE_EVIDENCE` は分析時のまま、`CALENDAR_PROOF` は提案の確認時点をカバーする受領を指すようにする。未使用の私有ファイルに `baibai-engine db init --db "$APP_COPY"`。本番データからの隔離受入を依頼された場合の既存Appコピーは[運用手順](../../jobs/OPERATIONS.md#production-proposal-acceptance)に従う。
+`PRICE_EVIDENCE` は分析時のまま、`CALENDAR_PROOF` は提案の確認時点をカバーする受領を指すようにする。新規Appで単独試行する場合だけ、未使用の私有パスを指定して `baibai-engine db init --db "$APP_COPY"` を実行する。本番データの受入には、初期化せず[現在の公開Appから取得した作業コピー](../../jobs/OPERATIONS.md#application-db-を反映する)を使う。
 
 ```bash
 uv run --offline python -m tools.experiments.us_research_report proposal-digest \
@@ -164,8 +164,9 @@ uv run --offline python -m tools.experiments.us_research_report proposal-digest 
 uv run --offline python -m tools.experiments.us_research_report proposal-save \
   "$REVIEWED" "$DECISION" "$DECISION_REVIEW" --db "$APP_COPY" \
   "${PRICE_EVIDENCE[@]}" --calendar-proof "$CALENDAR_PROOF"
+# 直前の proposal-save が返した proposal_id を指定する（ID省略時の latest で代用しない）。
 uv run --offline python -m tools.experiments.us_research_report proposal-show \
-  --db "$APP_COPY" --proposal-id "$PROPOSAL_ID"
+  --db "$APP_COPY" --proposal-id "${PROPOSAL_ID:?今回保存した米国株の提案IDを指定}"
 ```
 
 分析査読と提案査読を使い回さない。提案ID・原稿SHAと元の査読済み分析を結び付け、保存時にも対象銘柄の価格と直近完了立会を確認する。休場日の再取得でも同一銘柄・同一立会なら同じ査読を使えるが、異なれば見直す。原本は保存済みの読戻しに不要。ID省略時は最新1件、該当なしは `null`（終了1）、DBや保存行の異常はエラー（終了2）。異常時に旧判断を代用しない。隔離Appの成功は本番配信・発注を意味しない。
@@ -177,18 +178,18 @@ uv run --offline python -m tools.experiments.us_research_report proposal-show \
 <a id="us-iex-live-acceptance"></a>
 ## Alpaca Paperの実接続を確認する
 
-手動画面を空欄のまま起動すると、既定の `assets` でAlpaca Paperの現行銘柄一覧を読み、件数だけを出す。価格は照会せず、原本・R2・App・Webを更新しない。鍵はGitHub ActionsのSecretsに登録し、引数には渡さない。
+手動画面を空欄のまま起動すると、既定の `assets` でAlpaca Paperの現行銘柄一覧を読み、件数だけを出す。価格は照会せず、原本・R2・App・Webを更新しない。Alpacaの鍵はGitHub ActionsのSecretsに登録し、引数には渡さない。起動する端末では[Actions用の認証](../../jobs/OPERATIONS.md#actions-write-boundary)を使う。
 
 ```bash
-gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main --json <<<'{}'
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main --json <<<'{}'
 ```
 
 価格の接続確認では、NY立会日を明示して `feed=iex` か `feed=sip` を選ぶ。日付だけを渡すと、銘柄一覧の確認に切り替わらずエラーになる。IEXは[IEX暦](https://www.iex.io/resources/trading/trading-hours-holidays)で対象日を確認し、NY翌日以降。SIPはそのNY立会日の19:15以降に実施するサンプル診断。
 
 ```bash
-gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
   -f feed=iex -f "expected_date=${NY_PRICE_SESSION:?NY立会日をYYYY-MM-DDで指定}"
-gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
   -f feed=sip -f "expected_date=${NY_PRICE_SESSION:?NY立会日をYYYY-MM-DDで指定}"
 ```
 
