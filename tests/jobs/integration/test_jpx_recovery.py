@@ -240,9 +240,9 @@ def test_jpx_recovery_keeps_full_fixed_edinet_withdrawal_projection(tmp_path, fa
     assert tuple(corrected.iter_receipts()) == (original, withdrawal)
 
 
-def _empty_export(tmp_path, monkeypatch):
+def _export_earnings(tmp_path, monkeypatch, *, since=STAMP + timedelta(hours=1)):
     database = tmp_path / "source-market.sqlite"
-    packet = tmp_path / "empty-export"
+    packet = tmp_path / "export"
     github_output = tmp_path / "github-output"
     earnings(database, STAMP, "2026-10-20", "130A")
     monkeypatch.setenv("GITHUB_OUTPUT", str(github_output))
@@ -255,7 +255,7 @@ def _empty_export(tmp_path, monkeypatch):
                 "--asof",
                 str(DAY),
                 "--since",
-                (STAMP + timedelta(hours=1)).isoformat(),
+                since.isoformat(),
                 "--database",
                 str(database),
                 "--directory",
@@ -267,8 +267,35 @@ def _empty_export(tmp_path, monkeypatch):
     return packet, github_output
 
 
+def test_selected_jpx_export_is_ready_and_replays_its_original(tmp_path, monkeypatch):
+    packet, output = _export_earnings(tmp_path, monkeypatch, since=STAMP)
+    assert output.read_text() == "stage_ready=true\n"
+    report = json.loads((packet / "result.json").read_bytes())
+    assert report["acquisition"] == {"status": "received"}
+    assert len(report["bundle_ids"]) == 1
+    market = tmp_path / "replayed.sqlite"
+    assert (
+        source_handoff.main(
+            [
+                "replay-copy",
+                "--source",
+                "jpx-earnings",
+                "--database",
+                str(market),
+                "--directory",
+                str(packet),
+            ]
+        )
+        == 0
+    )
+    with closing(open_connection(market)) as connection:
+        assert connection.execute("SELECT ticker FROM jpx_earnings_calendar").fetchall() == [
+            ("130A",)
+        ]
+
+
 def test_empty_jpx_export_is_not_ready_to_stage(tmp_path, monkeypatch):
-    packet, github_output = _empty_export(tmp_path, monkeypatch)
+    packet, github_output = _export_earnings(tmp_path, monkeypatch)
     store = MemoryR2Store()
     monkeypatch.setattr(source_handoff, "Boto3R2Store", lambda **_: store)
     result = source_handoff.main(
@@ -289,7 +316,7 @@ def test_empty_jpx_export_is_not_ready_to_stage(tmp_path, monkeypatch):
 def test_preexisting_empty_jpx_stage_cannot_advance_source_watermark(
     tmp_path, monkeypatch, stale_seal_report
 ):
-    packet, _ = _empty_export(tmp_path, monkeypatch)
+    packet, _ = _export_earnings(tmp_path, monkeypatch)
     store = MemoryR2Store()
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: store)
     edinet_input = empty_edinet_input(store, tmp_path)
