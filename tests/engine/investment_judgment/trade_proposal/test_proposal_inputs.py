@@ -322,10 +322,11 @@ def test_same_day_sufficient_reward_is_verified_for_each_hold_basis(tmp_path, ho
     assert service.publish(proposal).items[0].holding_basis == holding_basis
 
 
-def test_inputs_reject_future_ledger_meta_or_events(tmp_path):
+def test_inputs_accept_ledger_at_its_cutoff_but_not_before_it(tmp_path):
     case = backend_case(tmp_path)
+    assert _collect(case, now=case.ledger.as_of).available_cash_yen == 300000
     with pytest.raises(ProposalError, match="ledger contains facts after"):
-        _collect(case, now=PREPARED - timedelta(hours=2))
+        _collect(case, now=case.ledger.as_of - timedelta(microseconds=1))
 
 
 def test_expired_active_sell_reservation_is_retained(tmp_path):
