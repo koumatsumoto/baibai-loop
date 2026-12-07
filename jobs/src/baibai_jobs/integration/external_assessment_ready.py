@@ -90,7 +90,7 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
         payload = stage_bytes(plan, stage)
         digest = hashlib.sha256(payload).hexdigest()
         key = prefix(plan.run_id) + f"/confirmed-stages/{digest}.json"
-        saved = read_private(store, key)
+        saved = read_write_once_private(store, key)
         if saved is None:
             put_private(store, key, payload, previous_etag=None)
         elif saved.payload != payload:
@@ -107,7 +107,7 @@ def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
         value["mode"] = "cumulative-v1"
     identity = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
     key = prefix(plan.run_id) + f"/ready-{identity}.json"
-    saved = read_private(store, key)
+    saved = read_write_once_private(store, key)
     if saved is None:
         value["created_at"] = datetime.now(UTC).isoformat()
         saved = put_private(
@@ -323,7 +323,7 @@ def acknowledged_bundles(
     confirmed_stages: dict[str, tuple[CohortStage, str]] = {}
     saved_plan: RunPlan | None = None
     for key, _ in store.iter_objects(prefix(plan.run_id) + "/ack-"):
-        saved = read_private(store, key)
+        saved = read_write_once_private(store, key)
         if saved is None:
             raise ValueError("external acknowledgement disappeared")
         value = json.loads(saved.payload)
