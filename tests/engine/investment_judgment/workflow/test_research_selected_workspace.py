@@ -127,33 +127,47 @@ def test_commit_file_failure_recovers_same_operation_without_reading_source(tmp_
 
 
 @pytest.mark.parametrize("force", [False, True])
-def test_resume_validates_and_projects_one_saved_operation(tmp_path, monkeypatch, force):
-    prepared = prepare(tmp_path)
+@pytest.mark.parametrize("entry", ["prepare", "resume"])
+def test_retry_projects_one_saved_operation_without_rewriting_unchanged_inputs(
+    tmp_path, monkeypatch, force, entry
+):
+    value = seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",))
+    prepared = prepare(tmp_path, value=value)
+    (tmp_path / "runs").unlink()
     app = tmp_path / "app"
     original_app = app.read_bytes()
-    original_inputs = (prepared.workspace / "domain-inputs.yaml").read_bytes()
+    inputs = prepared.workspace / "domain-inputs.yaml"
+    original_inputs = inputs.read_bytes()
     original_get = OperationService.get
-    reads = []
+    original_write = selected_prepare._write_workspace_file
+    reads, writes = [], []
 
-    def read_once(service, operation_id):
+    def read_once(service, operation_id, **kwargs):
         reads.append(operation_id)
-        assert len(reads) == 1, "resume expanded the full fixed input tree again"
-        return original_get(service, operation_id)
+        return original_get(service, operation_id, **kwargs)
+
+    def track_write(path, payload):
+        writes.append(path)
+        return original_write(path, payload)
 
     monkeypatch.setattr(OperationService, "get", read_once)
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=app,
-        workspace=prepared.workspace,
-        now=NOW + timedelta(days=1),
-        force=force,
+    monkeypatch.setattr(selected_prepare, "_write_workspace_file", track_write)
+    common = dict(
+        db_path=app, workspace=prepared.workspace, now=NOW + timedelta(days=1), force=force
     )
+    if entry == "prepare":
+        resumed = prepare_selected_workspace(
+            draft=generated_draft_for(value), runs_path=tmp_path / "absent", **common
+        )
+    else:
+        resumed = resume_selected_workspace(operation_id=prepared.operation_id, **common)
     assert reads == [prepared.operation_id]
+    assert writes.count(inputs) == int(force)
     assert resumed.operation_id == prepared.operation_id
     assert resumed.selection_sha256 == prepared.selection_sha256
     assert resumed.status == "resumed"
     assert app.read_bytes() == original_app
-    assert (prepared.workspace / "domain-inputs.yaml").read_bytes() == original_inputs
+    assert inputs.read_bytes() == original_inputs
 
 
 def test_workspace_binding_rejects_a_different_preloaded_operation(tmp_path):
@@ -743,34 +757,6 @@ def test_legacy_draft_cli_cannot_start_new_operation(tmp_path, capsys):
     assert not (tmp_path / "app").exists()
     assert not (tmp_path / "workspace").exists()
     assert not (tmp_path / "absent-runs").exists()
-
-
-def test_prepare_retry_releases_manifest_selection_before_resume(tmp_path, monkeypatch):
-    import gc
-    import weakref
-
-    value = seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",))
-    first = prepare(tmp_path, value=value)
-    original = selected_prepare.workspace_selection
-    resume = selected_prepare.resume_selected_workspace
-    selections = []
-
-    def observe(*args, **kwargs):
-        result = original(*args, **kwargs)
-        selections.append(weakref.ref(result))
-        return result
-
-    def resume_after_release(*args, **kwargs):
-        gc.collect()
-        assert selections[0]() is None
-        return resume(*args, **kwargs)
-
-    monkeypatch.setattr(selected_prepare, "workspace_selection", observe)
-    monkeypatch.setattr(selected_prepare, "resume_selected_workspace", resume_after_release)
-    retried = prepare(tmp_path, value=value)
-    assert retried.status == "resumed"
-    assert retried.operation_id == first.operation_id
-    assert retried.selection_sha256 == first.selection_sha256
 
 
 def test_wider_coverage_only_for_recorded_holdings(tmp_path, holding_case):
