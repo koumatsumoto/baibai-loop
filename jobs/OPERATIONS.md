@@ -719,12 +719,13 @@ READBACK_DIR="$(mktemp -d)"
 AUTH_LATEST_JSON="$READBACK_DIR/proposal.json"; AUTH_US_JSON="$READBACK_DIR/us-proposal.json"
 (
   set +x
-  set -eu
+  set -euo pipefail
   umask 077
   : "${READBACK_DIR:?}" "${VIEW_PASSWORD:?}"
   for route in proposal us-proposal; do
     status="$(printf 'Authorization: Bearer %s\n' "$VIEW_PASSWORD" |
-      curl -q --silent --show-error --fail --header @- --output "$READBACK_DIR/response.part" \
+      curl -q --silent --show-error --fail --connect-timeout 10 --max-time 30 --header @- \
+        --output "$READBACK_DIR/response.part" \
         --write-out '%{http_code}' "https://baibai-loop.koumatsumoto.workers.dev/api/$route/latest")"
     [[ "$status" == 200 && -s "$READBACK_DIR/response.part" ]] || exit 1
     mv -- "$READBACK_DIR/response.part" "$READBACK_DIR/$route.json"
