@@ -633,17 +633,17 @@ uv run baibai-jobs rebuild-margin-interest-native --work-directory "${NEW_READ_W
 
 一覧→ZIP/scope→L2を分け、通常source/手動refresh/TOBはnativeへ原本を先に確定する。通常のnative archive取得はmarket DBを読まず、固定一覧原本とsource scopeからZIP候補を決める。明示の `maintain-market refresh-edinet-metrics` は固定一覧をmarket SQLiteへ投影し、その一覧行からCSV ZIP候補を選ぶ。どちらも抽出済みmetricsに依存しない。共通統合・モデル・publisherはplan/applied.jsonの同じ固定一覧/archive pairを使い、欠落を現在headや旧stageで埋めない。旧固定release readerと明示cold再構築は残す。
 
-head欠落を空initializeで埋めない。原本のない隔離環境だけで新規取得を始める。以下は一覧とarchiveを同じ隔離bucketに作る例で、一覧CLIだけは環境変数でbucketを指定する。
+head欠落を空initializeで埋めない。原本のない隔離環境だけで新規取得を始める。一覧とZIPを同じ隔離bucketに初期構築するときだけ、次の順に実行する。一覧CLIのbucketは環境変数で指定する。失敗時はそこで止め、保存済みの原本から必要な工程だけ再開する。
 
 ```bash
-R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native initialize --directory "${NEW_LIST_INIT_WORK:?}"
+R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native initialize --directory "${NEW_LIST_INIT_WORK:?}" &&
 R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native acquire \
-  --start "${START_DATE:?}" --asof "${ASOF:?}" --directory "${NEW_LIST_WORK:?}"
-uv run baibai-jobs edinet-archives-native initialize --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_ARCHIVE_INIT_WORK:?}"
+  --start "${START_DATE:?}" --asof "${ASOF:?}" --directory "${NEW_LIST_WORK:?}" &&
+uv run baibai-jobs edinet-archives-native initialize --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_ARCHIVE_INIT_WORK:?}" &&
 uv run baibai-jobs edinet-archives-native acquire --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_METRICS_WORK:?}" \
-  --group edinet-metrics --asof "${ASOF:?}" --lookback-days 540
+  --group edinet-metrics --asof "${ASOF:?}" --lookback-days 540 &&
 uv run baibai-jobs edinet-archives-native acquire --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_FACTS_WORK:?}" \
-  --group edinet-facts --asof "${ASOF:?}" --initialize-facts
+  --group edinet-facts --asof "${ASOF:?}" --initialize-facts &&
 uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}" --directory "${READ_DIR:?}"
 ```
 
