@@ -956,7 +956,7 @@ def test_committed_predecessor_is_recovered_before_any_further_publication(
     section = CurrentListingMarket(
         refresh_listing_slice(
             None, market="JP", session=session, observations=(observation,), complete=True
-        ).slice,
+        ),
         "jquants-equities-master",
         datetime(2026, 10, 24, tzinfo=UTC),
         1,
