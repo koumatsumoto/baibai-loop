@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from hashlib import sha256
+from typing import NamedTuple
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -65,24 +66,25 @@ class USDailyPriceCollection:
     @property
     def observations(self) -> tuple[tuple[USPriceTarget, AlpacaDailyObservation], ...]:
         """Use the pinned listing identity, not the provider's symbol as an instrument ID."""
-        return self._by_target(False)
-
-    @property
-    def zero_volume(self) -> tuple[tuple[USPriceTarget, AlpacaDailyObservation], ...]:
-        return self._by_target(True)
-
-    def _by_target(self, zero: bool) -> tuple[tuple[USPriceTarget, AlpacaDailyObservation], ...]:
         targets = {target.listing_key[1]: target for target in self.plan.targets}
         return tuple(
             (targets[row.returned_symbol], row)
             for receipt in self.receipts
-            for row in (receipt.coverage.zero_volume if zero else receipt.coverage.observations)
+            for row in receipt.coverage.observations
         )
 
 
-def native_sip_scope(plan: USDailyPricePlan) -> tuple[dict[str, UUID], str]:
+class _NativeListing(NamedTuple):
+    asset_id: UUID
+    mic: str
+
+
+type _SIPScope = tuple[dict[str, _NativeListing], str]
+
+
+def native_sip_scope(plan: USDailyPricePlan) -> _SIPScope:
     """Full immutable scope shared by new-day writes and partial-day retries."""
-    by_symbol: dict[str, UUID] = {}
+    by_symbol: dict[str, _NativeListing] = {}
     scope: list[tuple[str, str, str]] = []
     for target in plan.targets:
         mic, symbol = target.listing_key
@@ -90,7 +92,7 @@ def native_sip_scope(plan: USDailyPricePlan) -> tuple[dict[str, UUID], str]:
         if not identity.startswith(_INSTRUMENT_PREFIX):
             raise ValueError("native SIP history requires Alpaca asset UUIDs")
         asset = UUID(identity.removeprefix(_INSTRUMENT_PREFIX))
-        by_symbol[symbol] = asset
+        by_symbol[symbol] = _NativeListing(asset, mic)
         scope.append((str(asset), mic, symbol))
     return by_symbol, sha256(canonical_json(sorted(scope))).hexdigest()
 
@@ -98,22 +100,21 @@ def native_sip_scope(plan: USDailyPricePlan) -> tuple[dict[str, UUID], str]:
 def unverified_sip_symbols(
     day: AlpacaSIPDay,
     plan: USDailyPricePlan,
-    scope: tuple[dict[str, UUID], str],
+    scope: _SIPScope,
     *,
     closed_at: datetime,
 ) -> set[str]:
     """Return pending symbols only after checking the saved membership against this plan."""
     by_symbol, digest = scope
     day.require_scope(plan.price_session, closed_at, len(plan.targets), digest)
-    by_id = {by_symbol[target.listing_key[1]]: target.listing_key for target in plan.targets}
     observed = day.bars + day.zero_volume
     actual = {bar.asset_id for bar in observed} | set(day.missing) | set(day.unverified)
-    if actual != by_id.keys() or any(
-        by_id[bar.asset_id] != (bar.mic, bar.symbol) for bar in observed
+    if actual != {entry.asset_id for entry in by_symbol.values()} or any(
+        by_symbol.get(bar.symbol) != (bar.asset_id, bar.mic) for bar in observed
     ):
         raise ValueError("saved SIP membership differs from the pinned listing")
     pending = set(day.unverified)
-    return {symbol for symbol, asset in by_symbol.items() if asset in pending}
+    return {symbol for symbol, entry in by_symbol.items() if entry.asset_id in pending}
 
 
 def latest_closed_us_session(
