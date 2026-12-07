@@ -8,7 +8,7 @@ import sqlite3
 import sys
 import tempfile
 from collections.abc import Iterator
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -174,6 +174,7 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
     with (
         closing(Boto3R2Store(bucket=args.bucket)) as store,
         open_lake_source(mirror=args.mirror, bucket=args.bucket) as source,
+        nullcontext(None) if args.mode == "daily" else lake_session() as session,
     ):
         if handle is not None:
             verify_held(store, handle)
@@ -184,18 +185,17 @@ def _pull(args: argparse.Namespace) -> dict[str, object]:
             portfolio_only=args.mode == "portfolio",
         ) as pulled:
             hydrated_datasets = 0
-            if args.mode != "daily":
+            if session is not None:
                 # In the daily workflow economic L1 is allowed after preflight even
                 # if heavier Market hydration fails later.
-                with lake_session() as session:
-                    report = hydrate_release(
-                        session,
-                        LakeObjectCache(root=args.mirror, source=source),
-                        store=pulled.market,
-                        release=pulled.release,
-                        bucket=args.bucket,
-                        mode=args.mode,
-                    )
+                report = hydrate_release(
+                    session,
+                    LakeObjectCache(root=args.mirror, source=source),
+                    store=pulled.market,
+                    release=pulled.release,
+                    bucket=args.bucket,
+                    mode=args.mode,
+                )
                 hydrated_datasets = len(report.rows)
             if handle is not None:
                 verify_held(store, handle)
@@ -227,6 +227,7 @@ def _hydrate_daily(args: argparse.Namespace) -> dict[str, object]:
     with (
         closing(Boto3R2Store(bucket=args.bucket)) as store,
         open_lake_source(mirror=args.mirror, bucket=args.bucket) as source,
+        lake_session() as session,
     ):
         verify_held(store, handle)
         release = resolve_machine_lake(source, pointer)
@@ -236,16 +237,15 @@ def _hydrate_daily(args: argparse.Namespace) -> dict[str, object]:
             require_market_origin(pointer, args.market)
             return origin.release_id, origin.release_manifest_sha256
 
-        with lake_session() as session:
-            return hydrate_release(
-                session,
-                LakeObjectCache(root=args.mirror, source=source),
-                store=args.market,
-                release=release,
-                bucket=args.bucket,
-                mode="daily",
-                still_current=still_working_origin,
-            ).as_dict()
+        return hydrate_release(
+            session,
+            LakeObjectCache(root=args.mirror, source=source),
+            store=args.market,
+            release=release,
+            bucket=args.bucket,
+            mode="daily",
+            still_current=still_working_origin,
+        ).as_dict()
 
 
 def main(argv: list[str] | None = None) -> int:

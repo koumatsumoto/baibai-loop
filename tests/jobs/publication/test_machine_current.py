@@ -847,6 +847,32 @@ def test_daily_cli_pins_old_origin_during_the_later_hydrate(
     assert all(item is handle for item in checks)
 
 
+@pytest.mark.parametrize("mode", ["full", "portfolio"])
+def test_hydrating_pull_checks_query_environment_before_any_snapshot_download(
+    incumbent, tmp_path, monkeypatch, mode
+):
+    store, _, _ = incumbent
+    _patch_machine_pull_transport(monkeypatch, store)
+    store.downloads.clear()
+    monkeypatch.setenv("BAIBAI_LAKE_QUERY_PROFILE", "unavailable")
+    args = [
+        "pull",
+        "--mode",
+        mode,
+        "--market",
+        str(tmp_path / "work/market.sqlite"),
+        "--mirror",
+        str(tmp_path / "mirror"),
+        "--bucket",
+        "fake-stores",
+    ]
+    if mode == "full":
+        args += ["--runs", str(tmp_path / "work/runs.sqlite")]
+    assert machine_pull.main(args) == 1
+    assert store.downloads == []
+    assert not (tmp_path / "work").exists()
+
+
 def test_working_pair_install_preserves_both_old_files_if_second_replace_fails(
     incumbent,
     tmp_path,
