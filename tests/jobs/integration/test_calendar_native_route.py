@@ -3,13 +3,17 @@
 import json
 from datetime import timedelta
 
-from tests.engine.data_collection.providers.jquants.test_calendar_native import AT, DAY
+from tests.engine.data_collection.providers.jquants.test_calendar_native import AT, DAY, attempt
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.providers.jquants.http as http
 import baibai_engine.storage.snapshots.objects as objects
 import baibai_jobs.integration.source_handoff as handoff
-from baibai_engine.data_collection.providers.jquants.calendar_native import CalendarL1, interval
+from baibai_engine.data_collection.providers.jquants.calendar_native import (
+    HEAD_KEY,
+    CalendarL1,
+    interval,
+)
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsPage,
     JQuantsRateLimitError,
@@ -99,6 +103,34 @@ def test_calendar_commit_is_not_dependent_on_old_release_or_l2(tmp_path, monkeyp
     assert (
         json.loads((tmp_path / "acquire/calendar-native-result.json").read_text())["changed"] == 1
     )
+
+
+def test_schedule_uses_the_same_calendar_snapshot_as_its_acquisition_result(tmp_path, monkeypatch):
+    from baibai_jobs.acquisition import jquants_calendar_native as calendar
+
+    client = Client()
+    store = setup(tmp_path, monkeypatch, client)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    acquire = calendar.acquire_calendar_native
+
+    def correct_after_acquisition(owner, **kwargs):
+        result = acquire(owner, **kwargs)
+        # An independent writer opens the session after this batch has already fixed its calendar.
+        owner.commit([attempt("later-open", hour=1)])
+        return result
+
+    monkeypatch.setattr(calendar, "acquire_calendar_native", correct_after_acquisition)
+    assert handoff._acquire_market_l1(DAY, tmp_path / "first")
+    first = json.loads((tmp_path / "first/result.json").read_bytes())
+    assert first["acquisition"]["status"] == "skipped_non_business_day"
+
+    monkeypatch.setattr(calendar, "acquire_calendar_native", acquire)
+    store.get_keys.clear()
+    assert handoff._acquire_market_l1(DAY, tmp_path / "second")
+    second = json.loads((tmp_path / "second/result.json").read_bytes())
+    assert second["acquisition"]["status"] == "native_l1"
+    assert store.get_keys.count(HEAD_KEY) == 2  # window + final handoff; no caller rereads
+    assert len(client.calls) == 1  # the correction was already present for the next cycle
 
 
 def test_final_calendar_quota_halts_price_master_and_remaining_market_gets(tmp_path, monkeypatch):

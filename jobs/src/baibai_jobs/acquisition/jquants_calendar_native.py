@@ -52,20 +52,20 @@ def calendar_ranges(days: Iterable[date]) -> tuple[tuple[date, date], ...]:
 def acquire_calendar_native(
     owner: CalendarL1,
     *,
-    start: date,
-    end: date,
+    window: date | tuple[date, date],
     client: JQuantsHTTP,
     force: bool = False,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
-) -> dict[str, int]:
+) -> tuple[dict[str, int], FixedCalendarL1]:
+    """A daily as-of uses the owner's normal window; explicit acquisition uses its exact range."""
     fixed = owner.fixed()
+    start, end = calendar_window(fixed, window) if isinstance(window, date) else window
     if start > end:
         raise ValueError("calendar acquisition range is reversed")
     if any(owner.directory.glob("attempt-*.json")):
         raise ValueError("use a fresh directory or commit-work for saved calendar attempts")
-    days = fixed.plan(start=start, end=end)
-    ranges = ((start, end),) if force else calendar_ranges(days)
+    ranges = ((start, end),) if force else calendar_ranges(fixed.plan(start=start, end=end))
     totals = dict.fromkeys(("changed", "equal", "failed", "held", "retried", "halted"), 0)
     for index, (first, last) in enumerate(ranges):
         if index and index % 31 == 0:
@@ -94,8 +94,9 @@ def acquire_calendar_native(
             totals[key] += len(ids)
         if failure:
             break
-    totals["incomplete"] = len(owner.fixed().plan(start=start, end=end))
-    return totals
+    fixed = owner.fixed()
+    totals["incomplete"] = len(fixed.plan(start=start, end=end))
+    return totals, fixed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -157,8 +158,8 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 else:
                     with closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as client:
-                        report = acquire_calendar_native(
-                            owner, start=args.start, end=args.end, client=client, force=args.force
+                        report, _ = acquire_calendar_native(
+                            owner, window=(args.start, args.end), client=client, force=args.force
                         )
                     print(json.dumps(report, sort_keys=True))
                     return int(bool(report["failed"] or report["held"] or report["incomplete"]))

@@ -44,7 +44,7 @@ def test_initial_window_and_retained_ancient_gap_keep_53_day_scope(tmp_path):
     assert last == DAY + timedelta(days=45)
     assert len(interval(first, last)) == 53
     client = Client()
-    result = acquire_calendar_native(owner, start=first, end=last, client=client, clock=lambda: AT)
+    result, _ = acquire_calendar_native(owner, window=DAY, client=client, clock=lambda: AT)
     assert result["changed"] == 1
     assert result["incomplete"] == 0
     assert client.calls == [
@@ -55,7 +55,7 @@ def test_initial_window_and_retained_ancient_gap_keep_53_day_scope(tmp_path):
     first2, last2 = calendar_window(next_owner.fixed(), DAY + timedelta(days=1))
     assert first2 == first
     assert last2 == last + timedelta(days=1)
-    acquire_calendar_native(next_owner, start=first2, end=last2, client=second)
+    acquire_calendar_native(next_owner, window=DAY + timedelta(days=1), client=second)
     assert second.calls == [
         ("market_calendar", {"from": last2.strftime("%Y%m%d"), "to": last2.strftime("%Y%m%d")})
     ]
@@ -72,10 +72,11 @@ def test_missing_dates_become_bounded_ranges_not_refetch_of_fulfilled_overlap(tm
     end = DAY + timedelta(days=4)
     gaps = (DAY + timedelta(days=1), DAY + timedelta(days=3))
     first = Client(omit=gaps)
-    assert acquire_calendar_native(owner, start=DAY, end=end, client=first)["incomplete"] == 2
+    result, _ = acquire_calendar_native(owner, window=(DAY, end), client=first)
+    assert result["incomplete"] == 2
     second = Client(at=AT + timedelta(hours=1))
-    result = acquire_calendar_native(
-        CalendarL1(store, tmp_path / "retry"), start=DAY, end=end, client=second
+    result, _ = acquire_calendar_native(
+        CalendarL1(store, tmp_path / "retry"), window=(DAY, end), client=second
     )
     assert result["incomplete"] == 0
     assert [query for _, query in second.calls] == [
@@ -92,14 +93,13 @@ def test_partial_429_is_durable_and_stops_all_later_ranges(tmp_path):
     received_at = AT + timedelta(hours=1)
     last = DAY + timedelta(days=2)
     client = Client(at=received_at, error=JQuantsRateLimitError("stop"))
-    result = acquire_calendar_native(
-        owner, start=DAY, end=last, client=client, clock=lambda: attempted_at
+    result, fixed = acquire_calendar_native(
+        owner, window=(DAY, last), client=client, clock=lambda: attempted_at
     )
     assert result["halted"] == result["failed"] == 1
     query = dict.fromkeys(("from", "to"), DAY.strftime("%Y%m%d"))
     assert client.calls == [("market_calendar", query)]
 
-    fixed = owner.fixed()
     (partial,) = fixed.requests(store, days=(DAY,))
     assert (partial.start, partial.end, partial.failure) == (DAY, DAY, "JQuantsRateLimitError")
     assert len(partial.pages) == 1

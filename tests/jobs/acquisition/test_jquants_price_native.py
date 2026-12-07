@@ -275,7 +275,6 @@ def native_market_dependencies(store, tmp_path, monkeypatch):
     calendar(store, tmp_path / "calendar", DAY, DAY)
     monkeypatch.setattr(jquants_calendar_native, "calendar_window", lambda *a: (DAY, DAY))
     report = {"failed": 0, "held": 0, "incomplete": 0}
-    monkeypatch.setattr(jquants_calendar_native, "acquire_calendar_native", lambda *a, **kw: report)
     monkeypatch.setattr(
         jquants_master_native,
         "acquire_master_native",
@@ -400,7 +399,10 @@ def test_market_handoff_reports_only_target_price_receipt(
         monkeypatch.setattr(
             jquants_calendar_native,
             "acquire_calendar_native",
-            lambda *_, **__: {"failed": 1, "held": 0, "incomplete": 0, "halted": 1},
+            lambda owner, **_: (
+                {"failed": 1, "held": 0, "incomplete": 0, "halted": 1},
+                owner.fixed(),
+            ),
         )
     ready = {
         "failed": 0,

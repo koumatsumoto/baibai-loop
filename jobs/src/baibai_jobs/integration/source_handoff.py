@@ -208,22 +208,20 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
 
     bucket = os.environ.get("R2_STORES_BUCKET") or "baibai-stores"
     from baibai_engine.data_collection.providers.jquants.calendar_native import CalendarL1
-    from baibai_jobs.acquisition.jquants_calendar_native import (
-        acquire_calendar_native,
-        calendar_window,
-    )
+    from baibai_jobs.acquisition.jquants_calendar_native import acquire_calendar_native
 
     with (
         closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as calendar_store,
         closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as calendar_client,
     ):
         owner = CalendarL1(calendar_store, directory / "calendar-native")
-        start, end = calendar_window(owner.fixed(), asof)
-        result = acquire_calendar_native(owner, start=start, end=end, client=calendar_client)
-        calendar_fixed = owner.fixed()
-    calendar_result = dict(result)
-    calendar_ok = not bool(result["failed"] or result["held"] or result["incomplete"])
-    calendar_halted = bool(result.get("halted"))
+        calendar_result, calendar_fixed = acquire_calendar_native(
+            owner, window=asof, client=calendar_client
+        )
+    calendar_ok = not bool(
+        calendar_result["failed"] or calendar_result["held"] or calendar_result["incomplete"]
+    )
+    calendar_halted = bool(calendar_result.get("halted"))
     write_json_atomic(directory / "calendar-native-result.json", calendar_result)
 
     def acquire_prices() -> L1PriceStage[dict[str, object]]:
