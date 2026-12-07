@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from compression import zstd
+from httpx2 import Request
 from tests.jobs.integration import test_us_sec_filing_acquisition as filing_fixture
 from tests.jobs.integration.test_alpaca_research_scope import _asset
 from tests.jobs.integration.test_us_daily_handoff import _whole
@@ -143,7 +144,14 @@ def test_sec_cli_counts_companyfacts_gaps_without_identifiers(run, configured, m
     [
         (200, None, None),  # Valid empty catalog, not a failed attempt.
         (403, None, "provider_paused"),
-        (503, None, "directory_not_verified"),
+        (404, None, "directory_http_not_found"),
+        (503, None, "directory_http_server_error"),
+        (401, None, "directory_http_other"),
+        (206, None, "directory_transfer_error"),
+        ("short_body", None, "directory_transfer_error"),
+        ("wrong_scope_503", None, "directory_transfer_error"),
+        ("invalid_payload", None, "invalid_directory"),
+        ("transport", None, "directory_transport_error"),
         (200, 429, "provider_paused"),
         (200, 503, "index_not_verified"),
     ],
@@ -159,11 +167,17 @@ def test_sec_filing_report_distinguishes_unverified_discovery_from_empty_catalog
     def request(wire, outgoing):
         url = str(outgoing.url)
         if url == quarter.directory_url and index_status is None:
-            return _whole(
-                outgoing,
-                {"directory": {"name": quarter.path, "item": []}},
-                status=catalog_status,
-            )
+            if catalog_status == "transport":
+                raise OSError("fixture-private")
+            if catalog_status == "invalid_payload":
+                return _whole(outgoing, {})
+            catalog = {"directory": {"name": quarter.path, "item": []}}
+            if catalog_status == "short_body":
+                return _whole(outgoing, catalog, fields={"Content-Length": "9000"})
+            if catalog_status == "wrong_scope_503":
+                other = Request("GET", quarter.directory_url + "/fixture-private")
+                return _whole(outgoing, catalog, status=503, reported_request=other)
+            return _whole(outgoing, catalog, status=catalog_status)
         if url == sec_daily_index_url(day):
             assert index_status is not None
             return _whole(outgoing, {}, status=index_status)
@@ -183,7 +197,8 @@ def test_sec_filing_report_distinguishes_unverified_discovery_from_empty_catalog
         expected_report["discovery_status"] = expected
     assert report == expected_report
     assert read_sec_intake_current(store).checkpoint.scanned_through is None
-    assert all(x not in json.dumps(report) for x in (_CIK, str(day), quarter.directory_url))
+    private = (_CIK, str(day), quarter.directory_url, "fixture-private")
+    assert all(x not in json.dumps(report) for x in private)
 
 
 def test_sec_cli_shares_the_remaining_three_minutes_between_filings_and_next_identity(
