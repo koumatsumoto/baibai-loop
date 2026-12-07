@@ -476,7 +476,6 @@ case "${1:-}" in
     push_key_if_version baibai.sqlite "${app_version}" "${proposal_id}" "${check_only}"
     ;;
   upload-portfolio-views)
-    verify_publication_lease
     upload_portfolio_views "$2"
     ;;
   *)

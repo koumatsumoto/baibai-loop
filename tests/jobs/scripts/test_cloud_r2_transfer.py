@@ -766,6 +766,9 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
     ]
     required_missing = invalid is not None
     assert completed.returncode == (2 if required_missing else 0), completed.stderr
+    # Each view and the terminal readback have distinct lease boundaries.
+    checks = (Path(environment["AWS_FAKE_STATE"]) / "lease-checks").read_text().splitlines()
+    assert len(checks) == len(_SERVING_VIEW_ORDER) + 1
     if invalid is not None:
         assert f"missing portfolio view: {invalid}" in completed.stderr
     expected_names = [name for name in _SERVING_VIEW_ORDER if name != invalid]
