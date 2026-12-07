@@ -7,8 +7,19 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+    EdinetStatementPeriod,
+    edinet_statement_period,
+)
+
 REVISION = "edinet-ifrs-statement-comparisons-v8-reported-revenue"
 type ComparativeMetric = Literal["sales", "operating_profit", "parent_profit"]
+
+
+def edinet_comparison_period(document_type: str | None) -> EdinetStatementPeriod | None:
+    """IFRS comparisons use annual and interim filings, never quarterly YTD."""
+    period = edinet_statement_period(document_type)
+    return period if period is not None and period.kind != "year_to_date" else None
 
 
 class Contract(BaseModel):

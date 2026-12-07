@@ -75,6 +75,7 @@ gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対�
 
 Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採用する入力がなければ、現に公表されている結果を新しい結果として出さない。最新の提案・進行中案件・台帳はAppを読む。古いコピーから旧Generation・Selection・判断を復元しない。
 
+<a id="edinet-metric-acceptance"></a>
 EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。通常は空欄。同じ明示 `asof` を指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
@@ -633,7 +634,7 @@ uv run baibai-jobs maintain-market refresh-edinet-facts --asof <YYYY-MM-DD> --in
 手動refreshのSQLには年次scopeの保存済みXBRLを残すので、再抽出だけなら同じSQLでextract-edinet-factsを使う。大量保有報告のXBRLや財務指標CSVを新規に複写しない。全原本が必要なら[明示cold再構築](#zipscopeの通常取得と固定consumer)を使う。stored_onは初回保存UTC日で公表時刻でない。未対応0行/failedと鮮度を分ける。
 
 <a id="edinet-metrics-revision"></a>
-metric revisionは抽出/選択の意味変更だけで更新し、配置/import/retryやfacts revisionと分ける。隔離copyで保存CSVを再抽出・比較後、同じleaseでfresh pull/hydrate→extract-edinet-metrics→共通公開→固定readback。期待外差/失敗は止め、変更後hydrateや旧copyの本番復元はしない。
+指標の抽出版を更新するのは、原本の選び方や値の取り出し方が変わるときだけ。コードの配置・再試行や、別管理のfacts抽出版の変更では更新しない。固定した一覧とアーカイブから[比較用のSQLiteを新規に作成](#zipscopeの通常取得と固定consumer)し、比較結果を[日次の公開前受入](#edinet-metric-acceptance)に渡す。古いMarketを本番に書き戻さない。
 
 ### 公開失敗の再開
 
@@ -649,7 +650,7 @@ uv run baibai-jobs edinet-archives-native commit-stage --bucket <BUCKET> --direc
 <a id="zipscopeの通常取得と固定consumer"></a>
 ### 固定consumerと旧copy
 
-[SQL adapter](src/baibai_jobs/integration/edinet_archive_native.py)のrebuild_fixed_edinet_inputは保存pairから全ZIP/stored_on/scopeを再構成するため、plannerには使わない。必要CSVだけの比較は次を使う。候補の完成/partialと延期/parse失敗を分け、生成を通常公開への採用としない。
+[SQL adapter](src/baibai_jobs/integration/edinet_archive_native.py)のrebuild_fixed_edinet_inputは保存pairから全ZIP/stored_on/scopeを再構成するため、plannerには使わない。必要CSVだけの比較は次を使う。抽出が部分的でも、比較用SQLiteを生成できれば終了コードは0になる。全件の受入に成功した意味ではない。
 
 ```bash
 uv run baibai-jobs rebuild-edinet-metrics --saved-input <INPUT.json> --output <NEW.sqlite> --asof <DATE> --lookback-days <N>

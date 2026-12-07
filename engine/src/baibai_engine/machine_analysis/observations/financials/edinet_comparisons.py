@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_comparison_mo
     ComparativeOperands,
     FilingComparisons,
     NativeAmount,
+    edinet_comparison_period,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_facts.models import (
     filing_identity,
@@ -284,11 +285,10 @@ def extract_comparisons(
         source_sha256=hashlib.sha256(content).hexdigest(),
     )
     try:
-        kind = {"120": "annual", "130": "annual", "160": "interim", "170": "interim"}.get(
-            document_type
-        )
-        if kind is None:
+        period = edinet_comparison_period(document_type)
+        if period is None:
             raise SourceFormatError("comparison_document_type_unsupported")
+        kind = period.kind
         instance = read_instance(content, include_labels=False)
         if _dei(instance, "SecurityCodeDEI") != ticker + "0":
             raise SourceFormatError("comparison_security_mismatch")
@@ -307,9 +307,7 @@ def extract_comparisons(
                 "statement_basis": "consolidated" if consolidated else "nonconsolidated",
             }
         )
-        current = _context(
-            instance, "CurrentYearDuration" if kind == "annual" else "InterimDuration", consolidated
-        )
+        current = _context(instance, period.duration, consolidated)
         prior = _context(
             instance,
             "Prior1YearDuration" if kind == "annual" else "Prior1InterimDuration",

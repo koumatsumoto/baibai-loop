@@ -30,6 +30,7 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_document_sto
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_comparison_models import (
     FilingComparisons,
+    edinet_comparison_period,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_comparisons import (
     CONFIRMED_NON_IFRS,
@@ -102,7 +103,7 @@ def read_comparison_population(
     blocked_tickers = {
         event.ticker
         for event in quarantined
-        if event.ticker is not None and event.document_type in {"120", "130", "160", "170"}
+        if event.ticker is not None and edinet_comparison_period(event.document_type) is not None
     }
     blocked_ids = {value for event in quarantined for value in (event.doc_id, event.target_doc_id)}
     observations: dict[str, FilingComparisons] = {}
@@ -110,7 +111,7 @@ def read_comparison_population(
     by_id = {str(doc["docID"]): doc for doc in documents}
     for doc in documents:
         kind = str(doc.get("docTypeCode"))
-        if kind not in {"120", "130", "160", "170"}:
+        if edinet_comparison_period(kind) is None:
             continue
         doc_id = str(doc["docID"])
         ticker: str | None

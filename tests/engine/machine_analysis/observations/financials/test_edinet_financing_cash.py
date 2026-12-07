@@ -340,8 +340,21 @@ def test_explicit_ifrs_zero_core_and_financing_cash_stay_distinct_from_missing(
     assert tuple(getattr(actual, name) for name in FIELDS) == (expected, None)
 
 
-def test_ifrs_financing_uses_the_same_interim_balance_when_operating_cash_is_unavailable():
-    actual = parse_ifrs([(IFRS_ASSETS, "InterimInstant", "JPY", "100"), IFRS_AMOUNT])
+@pytest.mark.parametrize(
+    ("kind", "instant", "duration"),
+    [
+        ("120", "CurrentYearInstant", "CurrentYearDuration"),
+        ("130", "CurrentYearInstant", "CurrentYearDuration"),
+        ("160", "InterimInstant", "InterimDuration"),
+    ],
+)
+def test_ifrs_financing_uses_the_same_period_balance_when_operating_cash_is_unavailable(
+    kind, instant, duration
+):
+    actual = parse_ifrs(
+        [(IFRS_ASSETS, instant, "JPY", "100"), (IFRS_LEASE, duration, "JPY", "-61")],
+        kind=kind,
+    )
     assert actual.total_assets == 100
     assert actual.ocf_ttm is None
     assert actual.financing_lease_repayments_cash_effect == -61
