@@ -424,6 +424,13 @@ def render_message(
         and isinstance(machine, dict)
         and machine.get("superseded_members_removed") is False
     )
+    economic_deferred = (integration_report or {}).get("economic_inputs_publication_deferred")
+    if isinstance(economic_deferred, Mapping) and economic_deferred:
+        group = sanitize_one_line(economic_deferred.get("unconfirmed_group", ""))
+        reason = sanitize_one_line(economic_deferred.get("reason", ""))
+        details.append(f"次回の経済取得入力: 発行未確認 / {group} / {reason}")
+        if outcome == OUTCOME_OK:
+            outcome = OUTCOME_DEGRADED
     if outcome == OUTCOME_OK and (source_failures or retirement_failed):
         outcome = OUTCOME_DEGRADED
     if retirement_failed:
@@ -481,7 +488,12 @@ def combined_integration_report(
         entries = report.get("handoffs")
         if isinstance(entries, list):
             handoffs.extend(entries)
-    return {**market, "handoffs": handoffs, "economic_l1_published": economic.get("l1_published")}
+    return {
+        **market,
+        "handoffs": handoffs,
+        "economic_l1_published": economic.get("l1_published"),
+        "economic_inputs_publication_deferred": economic.get("inputs_publication_deferred"),
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
