@@ -17,7 +17,6 @@ from baibai_engine.machine_analysis.generation.store import (
 )
 from baibai_engine.storage.sqlite import machine_analysis as machine_store
 from baibai_engine.storage.sqlite.machine_analysis import (
-    GENERATION_SCHEMA_SQL,
     RUN_STORE_SCHEMA_VERSION,
     SCHEMA_SQL,
     connect_read_only,
@@ -117,27 +116,19 @@ def test_initialization_failure_rolls_back_schema_and_can_retry(tmp_path, monkey
         assert connection.execute("SELECT name FROM sqlite_schema").fetchall() == []
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 0
     assert initialize_run_store(path) == RUN_STORE_SCHEMA_VERSION
+    with closing(sqlite3.connect(path)) as connection:
+        assert {
+            name
+            for (name,) in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")
+        } == {"model_generation", "generated_model", "screening_selection"}
 
 
-def test_schema6_is_rejected_without_changing_existing_data(tmp_path):
+def test_noncurrent_version_is_rejected_without_changing_existing_data(tmp_path):
     path = tmp_path / "runs.sqlite"
     with closing(sqlite3.connect(path)) as connection:
-        connection.executescript(SCHEMA_SQL.removesuffix(GENERATION_SCHEMA_SQL))
         connection.execute("PRAGMA user_version=6")
-        connection.execute(
-            "INSERT INTO screening_run VALUES (?,?,?,?,?,?,?,?,?)",
-            (
-                "old",
-                "old",
-                "2026-10-23",
-                "2026-10-23",
-                "2026-10-23T00:00:00Z",
-                0,
-                None,
-                "old",
-                "{}",
-            ),
-        )
+        connection.execute("CREATE TABLE kept (value TEXT)")
+        connection.execute("INSERT INTO kept VALUES ('original')")
         connection.commit()
     before = path.read_bytes()
     with pytest.raises(RuntimeError, match="explicit migration"):
@@ -145,15 +136,6 @@ def test_schema6_is_rejected_without_changing_existing_data(tmp_path):
     with pytest.raises(RuntimeError, match="schema is not current"):
         connect_read_only(path)
     assert path.read_bytes() == before
-    with closing(sqlite3.connect(path)) as connection:
-        assert connection.execute("SELECT payload FROM screening_run").fetchone()[0] == "{}"
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
-        assert (
-            connection.execute(
-                "SELECT name FROM sqlite_schema WHERE name = 'model_generation'"
-            ).fetchone()
-            is None
-        )
 
 
 def test_streamed_subject_plan_rejects_unplanned_model_without_partial_publication(tmp_path):

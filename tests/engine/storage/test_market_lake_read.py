@@ -20,6 +20,7 @@ import pyarrow.parquet as pq
 import pytest
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
+from tests.helpers.model_generation import generation, publish_generation
 
 from baibai_engine.machine_analysis.observations.prices.snapshot_contracts import (
     JQUANTS_DAILY_BARS,
@@ -1909,18 +1910,14 @@ class TestHydrate:
     ) -> None:
         """A readable SQLite is the mistyped path that a file-type check would miss.
 
-        `research.sqlite` and the application store open cleanly and pass every integrity
+        A Runs database and the application store open cleanly and pass every integrity
         check, so what refuses them is the contract comparison: the release's tables are
         not there. Preflight refuses before copying; the named file must still hold
         its own bytes afterwards.
         """
 
-        store = tmp_path / "research.sqlite"
-        connection = sqlite3.connect(store)
-        connection.execute("CREATE TABLE screening_run(run_revision_id TEXT PRIMARY KEY)")
-        connection.execute("INSERT INTO screening_run VALUES ('r1')")
-        connection.commit()
-        connection.close()
+        store = tmp_path / "runs.sqlite"
+        publish_generation(generation(), path=store)
         before = store.read_bytes()
 
         with pytest.raises(LakeHydrateError, match="does not carry"):
