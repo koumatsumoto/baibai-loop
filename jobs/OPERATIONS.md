@@ -210,23 +210,28 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 縮小転送されたMarket作業コピーに日足・立会暦が未展開なら、コピーのoriginと同じ固定releaseからこの2種だけを展開する。取扱銘柄一覧はこの展開に不要。別release・旧Market表・別の取得元で欠損を補わない。
 
 ```bash
-uv run baibai-jobs snapshots hydrate-portfolio \
-  --mirror .cache/proposal-acceptance/lake --store stores/market/market.sqlite \
-  --release "${RELEASE_ID:?同じMarketのrelease IDを指定}" \
-  --manifest-sha256 "${MANIFEST_SHA256:?同じrelease manifestのSHA-256を指定}"
+(
+  cd "${WORK_ROOT:?検証用の隔離checkoutを指定}" || exit
+  uv run baibai-jobs snapshots hydrate-portfolio \
+    --mirror .cache/proposal-acceptance/lake --store stores/market/market.sqlite \
+    --release "${RELEASE_ID:?同じMarketのrelease IDを指定}" \
+    --manifest-sha256 "${MANIFEST_SHA256:?同じrelease manifestのSHA-256を指定}"
+)
 ```
 
-`WORK_ROOT` で実行する。取得済みのmirrorを使うならその場所を指定し、認可済みR2から不足分を読む場合に限り `--bucket baibai-stores` を追加する。
+取得済みのmirrorを使うならその場所を指定し、認可済みR2から不足分を読む場合に限り `--bucket baibai-stores` を追加する。
 
 表示名などの補助に最新の取扱銘柄一覧を使う場合だけ、同じ隔離checkoutで固定する。未取得ならこの手順を省ける。既に固定したファイルは `CURRENT_LISTING_MASTER` に絶対パスを指定し、旧一覧を探して補わない。提案の根拠原本と取引しない検証範囲は変えない。
 
 ```bash
-cd "${WORK_ROOT:?検証用の隔離checkoutを指定}"
-umask 077
-mkdir -p .cache/proposal-acceptance
-pin_dir="$(mktemp -d "$PWD/.cache/proposal-acceptance/listing.XXXXXX")"
-CURRENT_LISTING_MASTER="$pin_dir/current.json"
-uv run python -m baibai_jobs.integration.listing_master_current --output "$CURRENT_LISTING_MASTER"
+CURRENT_LISTING_MASTER="$(
+  umask 077
+  cd -- "${WORK_ROOT:?検証用の隔離checkoutを指定}" >&2 || exit
+  mkdir -p .cache/proposal-acceptance &&
+    pin="$(mktemp -d "$PWD/.cache/proposal-acceptance/listing.XXXXXX")/current.json" &&
+    uv run python -m baibai_jobs.integration.listing_master_current --output "$pin" >&2 &&
+    printf '%s\n' "$pin"
+)"
 ```
 
 ```bash
