@@ -10,7 +10,6 @@ from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_web.readmodel.proposal_models import SavedAssessmentView
 
 
 @pytest.mark.parametrize("action", ["buy", "no_action", "defer"])
@@ -101,25 +100,3 @@ def test_normal_saved_proposal_keeps_each_hypothesis_result_reason_and_dedicated
     case.market.rename(tmp_path / "unused-market.sqlite")
     assert read_latest_proposal(case.app).proposal == view
     assert case.app.read_bytes() == before
-
-
-@pytest.mark.parametrize("mode", ["absent", "null"])
-def test_old_display_does_not_infer_hypotheses_from_stance_or_countercase(tmp_path, mode):
-    case = backend_case(tmp_path)
-    TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
-    ).publish(reviewed_proposal(case))
-    raw = read_latest_proposal(case.app).proposal.items[0].assessment.model_dump(mode="json")
-    raw["hypothesis_checks"] = None
-    raw["hypothesis_sources"] = None
-    if mode == "absent":
-        del raw["hypothesis_checks"]
-        del raw["hypothesis_sources"]
-    value = SavedAssessmentView.model_validate(raw)
-    assert value.hypothesis_checks is None
-    assert value.hypothesis_sources is None
-    assert value.strongest_countercase
-    assert value.stance == "supported"

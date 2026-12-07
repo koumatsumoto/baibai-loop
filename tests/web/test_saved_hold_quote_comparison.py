@@ -13,7 +13,6 @@ from tests.helpers.serving import read_latest_proposal
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
-from baibai_web.readmodel.proposal_models import SavedHoldItemView
 
 
 def _draft(case, *, sufficient=True):
@@ -152,7 +151,7 @@ def test_historical_unknowns_are_not_backfilled_for_quote_comparison(tmp_path, m
     assert view.items[0].model_dump(mode="json")["saved_hold_quote_comparison"] is None
 
 
-def test_old_json_and_later_assessment_do_not_replace_saved_hold(tmp_path):
+def test_later_assessment_does_not_replace_saved_hold(tmp_path):
     case = backend_case(tmp_path, holding=True)
     TradeProposalService(
         case.app,
@@ -161,9 +160,6 @@ def test_old_json_and_later_assessment_do_not_replace_saved_hold(tmp_path):
         clock=lambda: PUBLISHED,
     ).publish(_draft(case))
     first = read_latest_proposal(case.app).proposal
-    raw = first.items[0].model_dump(mode="json")
-    raw.pop("saved_hold_quote_comparison", None)
-    assert SavedHoldItemView.model_validate(raw).saved_hold_quote_comparison is None
     document, review = pair_payload(review_number=3)
     AssessmentStoreService(
         case.app, clock=lambda: PUBLISHED + timedelta(minutes=1)

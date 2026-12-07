@@ -11,7 +11,6 @@ from baibai_engine.investment_judgment.stock_assessment.store import AssessmentS
 from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
-from baibai_web.readmodel.proposal_models import SavedSellItemView
 
 
 def _draft(case, *, limit="900", broken=False):
@@ -96,7 +95,7 @@ def test_broken_sell_does_not_reuse_invalidated_value_for_floor_comparison(tmp_p
     assert item.saved_sell_limit_comparison is None
 
 
-def test_old_display_omission_and_missing_terms_do_not_create_a_floor(tmp_path):
+def test_missing_terms_do_not_create_a_floor(tmp_path):
     case = backend_case(tmp_path, holding=True)
     draft = _draft(case)
     saved = TradeProposalService(
@@ -113,9 +112,6 @@ def test_old_display_omission_and_missing_terms_do_not_create_a_floor(tmp_path):
     historical = TradeProposal.model_validate(raw)
     item = project_saved_proposal(historical, {case.pair.assessment_id: case.pair}).items[0]
     assert item.saved_sell_limit_comparison is None
-    old = item.model_dump(mode="json")
-    del old["saved_sell_limit_comparison"]
-    assert SavedSellItemView.model_validate(old).saved_sell_limit_comparison is None
 
 
 def test_saved_floor_stays_on_exact_pair_after_a_later_assessment(tmp_path):

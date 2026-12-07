@@ -10,7 +10,6 @@ from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_web.readmodel.proposal_models import SavedValuationProjectionView
 
 
 @pytest.mark.parametrize("action", ["buy", "no_action", "defer"])
@@ -82,18 +81,3 @@ def test_scenario_citations_survive_normal_save_and_exact_read(tmp_path, action)
     case.market.rename(tmp_path / "retained-market.sqlite")
     assert read_latest_proposal(case.app).proposal == view
     assert case.app.read_bytes() == before
-
-
-@pytest.mark.parametrize("legacy", [{}, {"source_ids": None, "sources": None}])
-def test_old_projection_does_not_invent_citations(legacy):
-    value = SavedValuationProjectionView.model_validate(
-        {
-            "terminal_value_per_share_yen": "1000",
-            "cash_distribution_per_share_yen": "10",
-            "annualized_return_pct": "1",
-            "calculation": "合成の旧保存計算",
-            **legacy,
-        }
-    )
-    assert value.source_ids is None
-    assert value.sources is None

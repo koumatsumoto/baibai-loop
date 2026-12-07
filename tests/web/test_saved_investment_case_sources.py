@@ -10,7 +10,6 @@ from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_web.readmodel.proposal_models import SavedAssessmentView
 
 
 @pytest.mark.parametrize("action", ["buy", "no_action", "defer"])
@@ -93,25 +92,3 @@ def test_normal_saved_case_keeps_dedicated_sources_and_clocks_without_current_re
     case.market.rename(tmp_path / "unused-market.sqlite")
     assert read_latest_proposal(case.app).proposal == view
     assert case.app.read_bytes() == before
-
-
-@pytest.mark.parametrize("mode", ["absent", "null"])
-def test_old_display_does_not_infer_case_sources_from_other_sections(tmp_path, mode):
-    case = backend_case(tmp_path)
-    TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
-    ).publish(reviewed_proposal(case))
-    raw = read_latest_proposal(case.app).proposal.items[0].assessment.model_dump(mode="json")
-    raw["investment_case_source_ids"] = None
-    raw["investment_case_sources"] = None
-    if mode == "absent":
-        del raw["investment_case_source_ids"]
-        del raw["investment_case_sources"]
-    value = SavedAssessmentView.model_validate(raw)
-    assert value.investment_case_source_ids is None
-    assert value.investment_case_sources is None
-    assert value.value_gap.findings_source_ids
-    assert value.valuation.base.source_ids

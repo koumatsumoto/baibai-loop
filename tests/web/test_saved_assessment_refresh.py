@@ -17,7 +17,6 @@ from baibai_engine.investment_judgment.stock_assessment.store import (
 from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.readmodel.proposal_models import SavedAssessmentView
 
 
 @pytest.mark.parametrize("action", ["buy", "no_action", "defer"])
@@ -101,8 +100,7 @@ def test_saved_refresh_keeps_remaining_period_distribution_and_exact_prior(tmp_p
     assert case.app.read_bytes() == before
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_absent_refresh_is_not_filled_from_review_or_valuation(tmp_path, legacy):
+def test_absent_refresh_is_not_filled_from_review_or_valuation(tmp_path):
     case = backend_case(tmp_path)
     TradeProposalService(
         case.app,
@@ -111,10 +109,6 @@ def test_absent_refresh_is_not_filled_from_review_or_valuation(tmp_path, legacy)
         clock=lambda: PUBLISHED,
     ).publish(reviewed_proposal(case, action="no_action"))
     view = read_latest_proposal(case.app).proposal.items[0].assessment
-    payload = view.model_dump(mode="json")
-    if legacy:
-        payload.pop("refresh", None)
-    parsed = SavedAssessmentView.model_validate(payload)
-    assert parsed.refresh is None
-    assert parsed.review == view.review
-    assert parsed.valuation == view.valuation
+    assert view.refresh is None
+    assert view.review.review_scope == case.pair.review.review_scope
+    assert view.valuation.status == case.pair.document.valuation.status

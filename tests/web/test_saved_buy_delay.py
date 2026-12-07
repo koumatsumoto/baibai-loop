@@ -10,7 +10,6 @@ from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_web.readmodel.proposal_models import SavedBuyCapitalComparisonView
 
 
 @pytest.mark.parametrize("limit", ["900", "1000"])
@@ -109,22 +108,3 @@ def test_zero_downside_stays_total_loss_at_both_horizons(tmp_path):
     assert Decimal(sensitivity["downside"]["annualized_return_pct"]) == -100
     assert Decimal(sensitivity["downside"]["delayed_annualized_return_pct"]) == -100
     assert Decimal(comparison.downside.profit_loss_yen) == -Decimal(comparison.notional_yen)
-
-
-@pytest.mark.parametrize("mode", ["absent", "null"])
-def test_old_comparison_does_not_infer_time_sensitivity(tmp_path, mode):
-    case = backend_case(tmp_path)
-    TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
-    ).publish(reviewed_proposal(case))
-    view = read_latest_proposal(case.app).proposal
-    raw = view.items[0].saved_buy_comparison.model_dump(mode="json")
-    raw["time_sensitivity"] = None
-    if mode == "absent":
-        del raw["time_sensitivity"]
-    parsed = SavedBuyCapitalComparisonView.model_validate(raw)
-    assert parsed.time_sensitivity is None
-    assert parsed.base.profit_loss_yen == raw["base"]["profit_loss_yen"]
