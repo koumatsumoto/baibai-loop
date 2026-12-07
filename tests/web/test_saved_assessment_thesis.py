@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
 from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.document import AssessmentRef
 from baibai_engine.investment_judgment.stock_assessment.store import (
@@ -16,7 +17,6 @@ from baibai_engine.investment_judgment.trade_proposal.query import load_investme
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_web.readmodel.proposal_models import SavedAssessmentView
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.mark.parametrize("action", ["buy", "no_action", "defer"])

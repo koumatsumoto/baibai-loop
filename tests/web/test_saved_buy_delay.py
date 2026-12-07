@@ -6,11 +6,11 @@ from decimal import Decimal, localcontext
 import pytest
 from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
 from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, bind_review, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.proposal_models import SavedBuyCapitalComparisonView
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.mark.parametrize("limit", ["900", "1000"])

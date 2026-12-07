@@ -15,13 +15,13 @@ from tests.helpers.proposal import (
     bind_review,
     reviewed_proposal,
 )
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.contracts import ProposalError
 from baibai_engine.investment_judgment.trade_proposal.inputs import build_proposal_context
 from baibai_engine.investment_judgment.trade_proposal.preview import preview_current_terms
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 def bind_finding(case, status, *, condition=None, last_acquisition="not_time_limited"):

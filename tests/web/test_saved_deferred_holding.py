@@ -2,12 +2,12 @@
 
 import pytest
 from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
 from baibai_web.readmodel.proposal_models import SavedDeferItemView
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 def _saved(case, *, unreviewed=False):

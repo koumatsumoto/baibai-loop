@@ -40,17 +40,6 @@ def _proposal_snapshot(db_path: Path) -> Iterator[sqlite3.Connection]:
         yield connection
 
 
-def read_latest_proposal(
-    db_path: Path, *, generated_at: datetime | None = None
-) -> LatestProposalView:
-    """Project the current reviewed Japan proposal only."""
-    try:
-        with _proposal_snapshot(db_path) as connection:
-            return _read_latest(connection, generated_at)
-    except _READ_ERRORS:
-        return _view(generated_at, unavailable=True)
-
-
 def read_serving_proposal_views(
     db_path: Path, *, generated_at: datetime | None = None
 ) -> tuple[LatestProposalView, LatestUSProposalView]:

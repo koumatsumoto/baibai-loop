@@ -16,13 +16,13 @@ from tests.helpers.proposal import (
     bind_review,
     read_saved_proposal,
 )
+from tests.helpers.serving import read_latest_proposal
 from tests.web.test_saved_deferred_holding import _saved
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
-from baibai_web.sources.proposal import read_latest_proposal
 
 DEFER_ID = "investment-proposal-00000000-0000-4000-8000-000000000021"
 

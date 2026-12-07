@@ -17,6 +17,7 @@ from tests.helpers.proposal import (
     read_saved_proposal,
     reviewed_proposal,
 )
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
@@ -31,7 +32,6 @@ from baibai_engine.investment_judgment.workflow.operation.models import Operatio
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.portfolio.ledger.events import ExecutionEvent, ReservationEvent
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
-from baibai_web.sources.proposal import read_latest_proposal
 
 START = PUBLISHED + timedelta(minutes=20)
 RECEIPT = PUBLISHED + timedelta(hours=1)

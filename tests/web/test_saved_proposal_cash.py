@@ -4,13 +4,13 @@ from decimal import Decimal
 
 import pytest
 from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
 from baibai_web.readmodel.proposal_models import SavedProposalView
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 def _publish(case, *, action="no_action"):

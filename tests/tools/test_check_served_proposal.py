@@ -7,6 +7,7 @@ from datetime import timedelta
 
 import pytest
 from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 from tools.diagnostics.check_served_proposal import main
 
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
@@ -16,7 +17,6 @@ from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
 )
 from baibai_engine.investment_judgment.trade_proposal.records import ProposalRecordService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 def _publish(case, *, at=PUBLISHED, **draft):

@@ -23,6 +23,7 @@ from tests.helpers.proposal import (
     reviewed_proposal,
 )
 from tests.helpers.screening_sqlite import seed_daily_bars
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.cli import investment_judgment as judgment_cli
 from baibai_engine.cli.investment_judgment import main
@@ -55,7 +56,6 @@ from baibai_engine.investment_judgment.workflow.operation.service import Operati
 from baibai_engine.investment_judgment.workflow.selection import selection_sha256
 from baibai_engine.portfolio.holdings.market_observations import read_order_session_bounds
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.fixture

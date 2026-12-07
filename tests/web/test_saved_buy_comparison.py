@@ -4,11 +4,11 @@ from decimal import Decimal
 
 import pytest
 from tests.helpers.proposal import PUBLISHED, backend_case, bind_review, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
 from baibai_web.readmodel.proposal_models import SavedProposalView
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.mark.parametrize("limit", ["900", "1000"])
