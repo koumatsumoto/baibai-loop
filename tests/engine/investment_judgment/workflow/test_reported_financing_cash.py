@@ -125,6 +125,11 @@ def test_author_inputs_use_current_sector_for_both_directions_of_the_operating_c
     projected = project_research_inputs(current)["securities"]["1234"]["company_financials"][
         "financial"
     ]
+    # Generation as of Oct 23, sector received Oct 24, author evaluates Oct 25.
+    assert (
+        project_generated_inputs(saved)["securities"]["1234"]["company_financials"]["financial"]
+        == projected
+    )
     assert current.model_dump_json() == before
     if reason is None:
         assert projected == payload["financial"]
