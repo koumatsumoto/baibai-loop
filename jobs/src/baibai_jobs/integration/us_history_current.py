@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from base64 import b64encode
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from functools import partial
-from hashlib import file_digest, md5
+from hashlib import file_digest
 from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
@@ -16,6 +15,7 @@ from tempfile import TemporaryDirectory
 from compression import zstd
 
 from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError, RemoteObject
+from baibai_engine.storage.snapshots.sources import upload_checksums
 from baibai_engine.storage.sqlite.read import connect_read_only
 from baibai_jobs.integration.us_daily_plan import _verified_window
 from baibai_jobs.integration.us_history_projection import (
@@ -138,12 +138,7 @@ def publish_current_us_split_prices(
             copyfileobj(source, compressed, length=1024 * 1024)
         if not 0 < target.stat().st_size <= _MAX_COMPRESSED:
             raise ValueError("compressed current split-price archive exceeds its size bound")
-        with target.open("rb") as stream:
-            digest = file_digest(stream, "sha256").hexdigest()
-        with target.open("rb") as stream:
-            content_md5 = b64encode(
-                file_digest(stream, lambda: md5(usedforsecurity=False)).digest()
-            ).decode()
+        digest, content_md5, _ = upload_checksums(target)
         if may_start is not None and not may_start():
             return
         store.put_file(

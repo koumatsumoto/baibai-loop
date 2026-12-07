@@ -2,12 +2,16 @@ from datetime import date
 from decimal import Decimal
 from hashlib import sha256
 
+import pytest
 from compression import zstd
+from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.storage.objects.r2 import RemoteObject
+from baibai_jobs.integration import us_history_current
 from baibai_jobs.integration.us_history_current import (
     CURRENT_US_SPLIT_HISTORY,
     open_current_us_split_archive,
+    publish_current_us_split_prices,
 )
 from baibai_jobs.integration.us_history_projection import (
     ArchiveActivity,
@@ -65,3 +69,29 @@ def test_no_current_archive_keeps_the_daily_window():
     with open_current_us_split_archive(store) as read:
         assert read is None
     assert store.calls == [("head", CURRENT_US_SPLIT_HISTORY)]
+
+
+def test_publish_checks_the_compressed_object_then_writes_conditionally(tmp_path, monkeypatch):
+    class Store(MemoryR2Store):
+        def put_file(self, key, path, *, single_attempt, **options):
+            assert single_attempt
+            conditions.append((options["if_match"], options["if_none_match"]))
+            return super().put_file(key, path, **options)  # checks SHA-256 and Content-MD5
+
+    store = Store()
+    conditions = []
+    database = tmp_path / "prices.sqlite"
+    _write_projection(database, [(2026, "abc", [])])
+    publish_current_us_split_prices(store, database)
+    key = CURRENT_US_SPLIT_HISTORY
+    original = store.head(key)
+    assert original is not None
+    assert zstd.decompress(store.get_bytes(key)) == database.read_bytes()
+
+    publish_current_us_split_prices(store, database, expected=original)
+    publish_current_us_split_prices(store, database, expected=original, may_start=lambda: False)
+    monkeypatch.setattr(us_history_current, "_MAX_COMPRESSED", 1)
+    with pytest.raises(ValueError, match="compressed current"):
+        publish_current_us_split_prices(store, database, expected=original)
+    assert conditions == [(None, True), (original.etag, False)]
+    assert store.put_keys == [key, key]
