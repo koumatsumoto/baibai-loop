@@ -344,7 +344,7 @@ def _materialize(
             raise ResearchWorkspaceConflictError(
                 "generated input drift; use --force to repair the projection"
             )
-        _write_workspace_file(workspace / "manifest.yaml", manifest)
+        _write_workspace_file(workspace / "manifest.yaml", manifest, keep_identical=not force)
         for target in selection.targets:
             if target.purpose == "holding":
                 child = workspace / "holdings" / target.ticker
@@ -356,6 +356,7 @@ def _materialize(
                         "holding_ticker": target.ticker,
                         "domain_inputs_ref": "../../domain-inputs.yaml",
                     },
+                    keep_identical=not force,
                 )
         if _load_mapping(workspace / "manifest.yaml", label="manifest") != manifest:
             raise OSError("workspace projection readback failed")

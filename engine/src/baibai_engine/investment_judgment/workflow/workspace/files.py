@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
+from stat import S_ISREG
 
 import yaml
 
@@ -35,8 +36,18 @@ def _dump_yaml(payload: object) -> str:
     return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True, default_flow_style=False)
 
 
-def _write_workspace_file(path: Path, payload: object) -> None:
+def _write_workspace_file(path: Path, payload: object, *, keep_identical: bool = False) -> None:
     text = _dump_yaml(payload)
+    if keep_identical:
+        expected = text.encode("utf-8")
+        try:
+            info = path.lstat()
+            if S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == len(expected):
+                with path.open("rb") as stream:
+                    if stream.read(len(expected) + 1) == expected:
+                        return
+        except OSError:
+            pass  # 読めない生成物は従来どおり原子的に置き換える。
     write_text_atomic(path, text)
 
 

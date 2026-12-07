@@ -153,9 +153,9 @@ def test_retry_projects_one_saved_operation_without_rewriting_unchanged_inputs(
         reads.append(operation_id)
         return original_get(service, operation_id, **kwargs)
 
-    def track_write(path, payload):
+    def track_write(path, payload, **kwargs):
         writes.append(path)
-        return original_write(path, payload)
+        return original_write(path, payload, **kwargs)
 
     monkeypatch.setattr(selection_contract, "selection_payload_and_sha256", track_hash)
     monkeypatch.setattr(OperationService, "get", read_once)
@@ -811,3 +811,39 @@ def test_wider_coverage_only_for_recorded_holdings(tmp_path, holding_case):
             now=NOW,
         )
     assert OperationService(db).active() is None
+
+
+def test_holding_resume_only_restores_changed_workspace_files(tmp_path, holding_case, monkeypatch):
+    from baibai_engine.investment_judgment.workflow.workspace import files
+
+    db, _, _ = holding_case
+    value = seed_generated_selection(
+        runs=tmp_path / "runs", now=NOW, tickers=("2331",), scope="review_positions"
+    )
+    prepared = prepare(tmp_path, value=value, db=db)
+    workspace = prepared.workspace
+    root = workspace / "manifest.yaml"
+    child = workspace / "holdings" / "2331" / "manifest.yaml"
+    root_before, child_before = root.read_bytes(), child.read_bytes()
+    (tmp_path / "runs").unlink()
+    writes = []
+    write = files.write_text_atomic
+
+    def record(path, text):
+        writes.append(path)
+        write(path, text)
+
+    monkeypatch.setattr(files, "write_text_atomic", record)
+    kwargs = dict(operation_id=prepared.operation_id, db_path=db, workspace=workspace, now=NOW)
+    assert resume_selected_workspace(**kwargs).status == "resumed"
+    assert writes == []
+    child.unlink()
+    assert resume_selected_workspace(**kwargs).selection_sha256 == prepared.selection_sha256
+    assert writes == [child]
+    writes.clear()
+    assert (
+        resume_selected_workspace(**kwargs, force=True).selection_sha256
+        == prepared.selection_sha256
+    )
+    assert writes == [workspace / "domain-inputs.yaml", root, child]
+    assert (root.read_bytes(), child.read_bytes()) == (root_before, child_before)
