@@ -134,6 +134,10 @@ def test_a_short_cold_capture_window_seals_partial_identity_and_keeps_progress_n
         ("forbidden", 7),
         ("quota", 7),
         ("unknown", 7),
+        ("readback_401", 7),
+        ("readback_403", 7),
+        ("readback_429", 7),
+        ("committed", 7),
         ("deadline", 7),
         ("checkpoint", 7),
         ("race", 7),
@@ -149,6 +153,11 @@ def test_identity_source_resumes_after_confirmed_issuer_prefix_only(failure, fir
     writes = []
 
     class Store(_Store):
+        def get_verified_object(self, key, **kwargs):
+            if failure.startswith("readback_") and key == writes[-1]:
+                raise R2Error("readback rejected", http_status=int(failure.split("_")[1]))
+            return super().get_verified_object(key, **kwargs)
+
         def put_file(self, key, path, **kwargs):
             writes.append(key)
             if key.startswith(SEC_ORIGINAL_OBJECT_PREFIX) and calls[-1].endswith(
@@ -162,6 +171,8 @@ def test_identity_source_resumes_after_confirmed_issuer_prefix_only(failure, fir
                     raise R2Error("no identified transport failure")
                 if failure == "deadline":
                     clock[0] = deadline
+                if failure == "committed":
+                    super().put_file(key, path, **kwargs)
                 raise R2Error("unconfirmed") from ReadTimeoutError(
                     endpoint_url="https://test.invalid"
                 )
@@ -174,6 +185,12 @@ def test_identity_source_resumes_after_confirmed_issuer_prefix_only(failure, fir
 
     store = Store()
     run, calls = _capture_runs(symbols, store, clock)
+    if failure == "committed":  # The same stored bytes prove the lost acknowledgement.
+        status, checkpoint, attempted = run(listing, deadline, fixture._CLOSE)
+        assert (status, attempted) == ("updated", 13)
+        assert len(checkpoint.checkpoint.identity.submissions) == len(symbols)
+        assert len(writes) == len(set(writes))
+        return
     if failure == "deadline":
         status, checkpoint, _ = run(listing, deadline, fixture._CLOSE)
         assert (status, checkpoint) == ("unavailable", None)
@@ -181,8 +198,11 @@ def test_identity_source_resumes_after_confirmed_issuer_prefix_only(failure, fir
         return
     if failure != "lost" or first_failed == 1:
         error = {"quota": R2OperationStopped, "race": LakeCASConflict}.get(failure, R2Error)
-        with pytest.raises(error):
+        with pytest.raises(error) as raised:
             run(listing, deadline, fixture._CLOSE)
+        if failure.startswith("readback_"):
+            assert raised.value.http_status == int(failure.split("_")[1])
+            assert len(calls) == first_failed + 1  # Do not start another provider request.
         assert read_sec_intake_current(store) is None
         assert writes.count(SEC_INTAKE_CURRENT_KEY) == int(failure in {"checkpoint", "race"})
         return
