@@ -52,7 +52,7 @@ def acquire_full_day_native(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
     planned_days: Sequence[date] | None = None,
-    report_end_receipt: bool = False,
+    current_target_first: bool = False,
 ) -> dict[str, int]:
     """Commit bounded groups; preserve a partial response and stop on provider failure."""
     fixed = owner.resume()
@@ -61,31 +61,31 @@ def acquire_full_day_native(
         if planned_days is None
         else planned_days
     )
+    # A live market cycle must secure its target before spending quota or time
+    # on revisions. Explicit ranges and the other sources retain their order.
+    if current_target_first and end in days:
+        days = (end, *(day for day in days if day != end))
     if any(owner.directory.glob("attempt-*.json")):
         raise ValueError("use a fresh work directory or commit-work for saved attempts")
     totals = dict.fromkeys(("changed", "equal", "failed", "held", "retried"), 0)
     totals["halted"] = 0
     attempts: list[FullDayAttempt] = []
-    receipt_status = "unattempted"
-    receipt_rows: int | None = None
 
-    def commit() -> None:
-        nonlocal receipt_status, receipt_rows
+    def commit(target: FullDayAttempt | None = None) -> None:
         report = owner.commit(attempts)
         for key, values in report.items():
             totals[key] += len(values)
-        if report_end_receipt:
-            target = next((item for item in attempts if item.day == end), None)
-            if target is not None:
-                receipt_status = next(
-                    key for key, identities in report.items() if target.request_id in identities
-                )
-                # Count only the committed target in memory, without a source or store read.
-                receipt_rows = (
-                    sum(len(page_records(page)) for page in target.pages)
-                    if receipt_status in {"changed", "equal"}
-                    else None
-                )
+        if target is not None:
+            receipt_status = next(
+                key for key, identities in report.items() if target.request_id in identities
+            )
+            # Count only the committed target in memory, without a source or store read.
+            receipt_rows = (
+                sum(len(page_records(page)) for page in target.pages)
+                if receipt_status in {"changed", "equal"}
+                else None
+            )
+            log_target_receipt(owner.contract.source, end, receipt_status, receipt_rows)
         attempts.clear()
 
     for index, day in enumerate(days):
@@ -115,12 +115,15 @@ def acquire_full_day_native(
         item = owner.attempt_type(identity, day, started, tuple(pages), failure)
         write_json_atomic(path, item.value())
         attempts.append(item)
+        if current_target_first and day == end:
+            # A later failure or runner timeout must not discard today's native receipt.
+            commit(item)
         if failure:
             break
     if attempts:
         commit()
-    if report_end_receipt:
-        log_target_receipt(owner.contract.source, end, receipt_status, receipt_rows)
+    if current_target_first and end not in days:
+        log_target_receipt(owner.contract.source, end, "unattempted")
     return totals
 
 
