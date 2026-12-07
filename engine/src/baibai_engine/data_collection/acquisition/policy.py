@@ -59,6 +59,13 @@ def recent_start(source: SourceDefinition, end: date) -> date:
     return end - timedelta(days=policy.lookback_days)
 
 
+def retains_all_returned_periods(source: SourceDefinition) -> bool:
+    """A single request retains every returned period; date-gap retries cannot select others."""
+    return source.provider in {"fred_csv", "tsr_bankruptcies"} or (
+        source.provider == "boj_timeseries" and source.frequency == "quarterly"
+    )
+
+
 def recovery_ranges(
     connection: sqlite3.Connection, source: SourceDefinition, end: date
 ) -> tuple[tuple[date, date], ...]:
@@ -71,7 +78,7 @@ def recovery_ranges(
     so a failed range does not imply that all its originals are missing.
     """
     policy = source_policy(source)
-    if policy.current_only:
+    if policy.current_only or retains_all_returned_periods(source):
         return ()
     last = end - timedelta(days=policy.lookback_days + 1)
     first = _ongoing_start(connection, source.source_id, end, policy.lookback_days)
@@ -82,7 +89,7 @@ def explicit_recovery_ranges(
     connection: sqlite3.Connection, source: SourceDefinition, end: date
 ) -> tuple[tuple[date, date], ...]:
     """Expose unfinished broad acquisitions without restarting them in a daily run."""
-    if source.provider == "fred_csv":
+    if retains_all_returned_periods(source):
         return ()
     pending: list[tuple[date, date]] = []
     window = source_policy(source).lookback_days

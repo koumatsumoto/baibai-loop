@@ -178,7 +178,7 @@ def test_recent_gap_does_not_replay_the_same_response_with_a_later_receipt_clock
             status="ok",
             record_count=0,
         )
-        assert recovery_ranges(conn, source, END)
+        assert recovery_ranges(conn, source, END) == ()
     with retain_rechecks():
         result = acquisition.refresh_sources(
             [source.source_id], db_path=path, start=None, end=END, recent=True
@@ -195,7 +195,7 @@ def test_recent_gap_does_not_replay_the_same_response_with_a_later_receipt_clock
             ("2026-09-01", (STAMP + timedelta(seconds=1)).isoformat(timespec="microseconds")),
         ]
         assert conn.execute("SELECT COUNT(*) FROM economic_source_runs").fetchone()[0] == 2
-        assert recovery_ranges(conn, source, END)
+        assert recovery_ranges(conn, source, END) == ()
 
 
 @pytest.mark.parametrize(
