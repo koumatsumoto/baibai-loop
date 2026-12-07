@@ -11,7 +11,6 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -24,7 +23,6 @@ from pydantic import JsonValue
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
     FixedCalendarL1,
     interval,
-    validate_calendar_scope_clock,
     verify_calendar_selection,
 )
 from baibai_engine.machine_analysis.generation.calendar_inputs import (
@@ -118,49 +116,6 @@ def _receipt_ids(scopes: Mapping[str, Mapping[str, Any]]) -> set[str]:
         for field in ("adopted", "failure", "held", "confirmation_id")
         if (identity := scope.get(field))
     }
-
-
-@dataclass(frozen=True, slots=True)
-class CurrentCalendarHead:
-    """Frozen acquisition authority for one apply; its scoped raw proof is still pending."""
-
-    scopes: dict[str, Any]
-    receipts: dict[str, Any]
-    evaluated_at: datetime
-    first: date
-    last: date
-
-    def materialize(
-        self, store: ObjectStore, *, market: Path, days: Sequence[date]
-    ) -> dict[str, Any]:
-        if any(not self.first <= day <= self.last for day in days):
-            raise ValueError("requested interval is outside the saved full-day selection")
-        scopes = {
-            day: self.scopes.get(day, {}) for day in (selected.isoformat() for selected in days)
-        }
-        projected = verify_calendar_selection(
-            store, scopes=scopes, receipts=self.receipts, evaluated_at=self.evaluated_at
-        )
-        return _materialize(
-            market, projected, clock=self.evaluated_at.isoformat(), replace_all=False
-        )
-
-
-def current_calendar_head(fixed: FixedCalendarL1, *, evaluated_at: datetime) -> CurrentCalendarHead:
-    """Validate the global head shape, not the unrequested packs of a later local handoff."""
-    scopes, receipts = _head_scopes(fixed)
-    if not scopes:
-        raise EmptyFullDayInput("native calendar L1 has no retained days")
-    validate_calendar_scope_clock(scopes, evaluated_at)
-    if not _receipt_ids(scopes).issubset(receipts):
-        raise ValueError("native calendar head lacks its receipt identities")
-    return CurrentCalendarHead(
-        scopes,
-        receipts,
-        evaluated_at,
-        date.fromisoformat(min(scopes)),
-        date.fromisoformat(max(scopes)),
-    )
 
 
 def prepare_input(
@@ -286,7 +241,6 @@ def materialize_saved_input(
     *,
     market: Path,
     days: Sequence[date] | None = None,
-    replace_all: bool = True,
     additional_evidence_days: Sequence[date] = (),
 ) -> dict[str, Any]:
     """Read only the saved edition and its original packs, never a current head."""
@@ -321,25 +275,7 @@ def materialize_saved_input(
         market,
         {day.isoformat(): scopes[day.isoformat()] for day in requested},
         clock=clock,
-        replace_all=replace_all,
     )
-
-
-def materialize_prepared_input(
-    prepared: VerifiedCalendarInput,
-    *,
-    market: Path,
-    days: Sequence[date] | None = None,
-    replace_all: bool = True,
-) -> dict[str, Any]:
-    """Use this operation's checked scopes without repeating pack reads."""
-    clock = _verification_clock(_descriptor(prepared.snapshot))
-    scopes = (
-        prepared.scopes
-        if days is None
-        else {day.isoformat(): prepared.scopes[day.isoformat()] for day in days}
-    )
-    return _materialize(market, scopes, clock=clock, replace_all=replace_all)
 
 
 def _materialize(
@@ -347,7 +283,6 @@ def _materialize(
     scopes: Mapping[str, Mapping[str, Any]],
     *,
     clock: str,
-    replace_all: bool,
 ) -> dict[str, Any]:
     with closing(sqlite3.connect(market)) as connection, connection:
         # This is a disposable execution copy. The migrated raw authority lives
@@ -356,17 +291,8 @@ def _materialize(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jquants_source_pages'"
         ).fetchone():
             connection.execute("DELETE FROM jquants_source_pages WHERE source='market_calendar'")
-        if replace_all:
-            connection.execute("DELETE FROM jquants_market_calendar")
-            connection.execute("DELETE FROM source_coverage WHERE source=?", (CALENDAR_SOURCE,))
-        else:
-            for day in scopes:
-                connection.execute("DELETE FROM jquants_market_calendar WHERE day=?", (day,))
-                connection.execute(
-                    "DELETE FROM source_coverage WHERE source=? "
-                    "AND coverage_start<=? AND coverage_end>=?",
-                    (CALENDAR_SOURCE, day, day),
-                )
+        connection.execute("DELETE FROM jquants_market_calendar")
+        connection.execute("DELETE FROM source_coverage WHERE source=?", (CALENDAR_SOURCE,))
         for day, scope in sorted(scopes.items()):
             usable = calendar_day_usable(scope)
             if usable:
@@ -409,7 +335,7 @@ def prepare_model_input(
     market: Path,
 ) -> VerifiedCalendarInput:
     prepared = prepare_input(store, fixed, as_of=as_of, evaluated_at=evaluated_at)
-    materialize_prepared_input(prepared, market=market)
+    _materialize(market, prepared.scopes, clock=_verification_clock(_descriptor(prepared.snapshot)))
     return prepared
 
 

@@ -64,6 +64,12 @@ def test_saved_input_preserves_all_history_and_future_days_without_latest(tmp_pa
     assert HEAD_KEY not in store.get_keys
     assert rows(market) == expected
 
+    # A smaller selection replaces the working calendar, not just the rows it contains.
+    materialize_saved_input(store, saved, market=market, days=(DAY,))
+    assert rows(market) == [(DAY.isoformat(), "1")]
+    with sqlite3.connect(market) as connection:
+        assert covered_intervals(connection, "jquants_market_calendar") == ((DAY, DAY),)
+
 
 def test_partial_overlap_recovery_does_not_reapply_full_range_failure(tmp_path):
     store, source = owner(tmp_path / "native")
