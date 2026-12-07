@@ -118,6 +118,7 @@ class _Client:
         ("open", "updated", 0),
         ("half", "updated", 0),
         ("closed", "closed", 0),
+        ("manual-closed", "closed", 0),
         ("wrong-day", "unavailable", 0),
         ("partial", "unavailable", 0),
         ("ambiguous-calendar", "unavailable", 0),
@@ -140,8 +141,10 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     MasterL1(store, tmp_path / "init-master").initialize()
     PriceL1(store, tmp_path / "init-price").initialize()
     store.store_object("lake/pointers/market/current.json", b"untouched")
-    client = _Client(session, case)
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    client = _Client(session, "closed" if case == "manual-closed" else case)
+    monkeypatch.setenv(
+        "GITHUB_EVENT_NAME", "workflow_dispatch" if case == "manual-closed" else "schedule"
+    )
     monkeypatch.setattr(source_handoff, "FINANCIAL_HISTORY_DAYS", 0)
     monkeypatch.setattr(source_handoff, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(http, "JQuantsHTTP", lambda *_: client)
@@ -197,6 +200,10 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert run(directory) == code
     report = json.loads((directory / "result.json").read_bytes())
     assert report["listing_master_current"]["status"] == status
+    native_master = report["independent_l1"]["master"]
+    assert (native_master.get("status") == "not_required_non_business_day") == (case == "closed")
+    if status == "closed":
+        assert native_master["incomplete"] == 1  # raw empty is not a received trading roster
     assert client.calls == ["market_calendar", "daily_bars", "master"]
     assert len(examined) == int(case not in {"quota", "historical"})
     assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
@@ -209,7 +216,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert len(retained) == 1
     assert retained[0].request is not None
     assert retained[0].request.records() == (
-        [] if case == "closed" else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
+        [] if status == "closed" else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
     )
     if case == "quota":
         assert report["independent_l1"]["master"]["halted"] == 1

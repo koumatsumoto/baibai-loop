@@ -12,7 +12,6 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
-from baibai_engine.primitives.jquants_calendar import cash_equity_open
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import (
@@ -409,8 +408,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
     write_json_atomic(directory / "margin-interest-native-result.json", interest_result)
     from baibai_engine.data_collection.providers.jquants.native_index import calendar_sessions
 
-    calendar = calendar_fixed.index()
-    sessions, unknown = calendar_sessions(calendar, start=asof, end=asof)
+    sessions, unknown = calendar_sessions(calendar_fixed.index(), start=asof, end=asof)
     skipped = (
         os.environ.get("GITHUB_EVENT_NAME") == "schedule"
         and sessions[asof] is False
@@ -423,21 +421,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
     ):
         # Raw empty stays unfulfilled, but a proven closed cycle does not
         # require that date's nonempty universe.
-        receipts = [
-            item
-            for item in calendar.receipts
-            if any(day == asof for day, _ in item.calendar_divisions)
-        ]
-        latest = max((item.received_at for item in receipts), default=None)
-        divisions = {
-            division
-            for item in receipts
-            if item.received_at == latest
-            for day, division in item.calendar_divisions
-            if day == asof
-        }
-        if divisions and all(cash_equity_open(division) is False for division in divisions):
-            master_result = {**master_result, "status": "not_required_non_business_day"}
+        master_result = {**master_result, "status": "not_required_non_business_day"}
     write_json_atomic(
         directory / "result.json",
         {
