@@ -49,7 +49,7 @@ from baibai_engine.investment_judgment.us_research_admission import require_us_p
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
 )
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.numbers import finite_decimal
 from baibai_engine.storage.sqlite.application.write import connect_existing
 
@@ -632,7 +632,7 @@ def _digest(value: bytes) -> str:
 
 
 def draft_digest(draft: ReportDraft) -> str:
-    return _digest(canonical_json(draft.model_dump(mode="json")).encode())
+    return _digest(encode_json(draft.model_dump(mode="json")).encode())
 
 
 def _one_line(text: str) -> str:
@@ -991,7 +991,7 @@ def _require_future_horizon(
 
 def _decision_digest(draft: USProposalDraft, analysis: ReviewedReport) -> str:
     return _digest(
-        canonical_json(
+        encode_json(
             {
                 "decision": draft.model_dump(mode="json"),
                 "analysis": analysis.model_dump(mode="json"),
@@ -1109,7 +1109,7 @@ def save_us_proposal(
         proposal = USProposal(
             decision=draft, analysis=analysis, review=review, published_at=published_at
         )
-        payload = canonical_json(proposal.model_dump(mode="json"))
+        payload = encode_json(proposal.model_dump(mode="json"))
         inserted = connection.execute(
             "INSERT INTO us_equity_proposal(proposal_id, published_at, payload) VALUES (?, ?, ?) "
             "ON CONFLICT(proposal_id) DO NOTHING",
