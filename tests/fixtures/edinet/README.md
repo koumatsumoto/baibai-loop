@@ -49,7 +49,7 @@ concept、context、連単、単位、値を変えずに抜粋した。表の「
 | S100YV6Y / 1605 | 2026-08-10 13:34 | `7c2911799a7e0f152e82e1ccc68c79671b7fe47f5f1f9f91c6bfa70effd0e988` | IFRS連結半期。2026・2025各01-01〜06-30の3項目 |
 | S100XU9L / 1605 | 2026-03-26 15:17 | `e21ee069a6bedc845df4ef6fd37288e736d43e199f95fb5731200e62e06af114` | 2025連結年次の3項目 |
 | S100YG7Z / 6803 | 2026-06-25 13:08 | `b0c8ba935536d64dd82037d63581938e58dd6e9bbe85baefa9e164ddc969094d` | 2026年3月期の3項目。同値の重複factあり |
-| S100Z3FV / 6030 | 2026-09-24 15:56 | `875a32fb76289d7f9988852489fa7a34aac9af1458a6447e1ed37a9d3f2f4ee9` | 2026年6月期の営業利益・親利益。`Revenue2IFRS` は未対応 |
+| S100Z3FV / 6030 | 2026-09-24 15:56 | `875a32fb76289d7f9988852489fa7a34aac9af1458a6447e1ed37a9d3f2f4ee9` | 2026年6月期の3項目。[連結損益計算書](https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z3FV.pdf#page=50)の先頭行「収益」（`Revenue2IFRS`）を確認した。他の収益・金融収益は含めない |
 
 最初の2件は2026-10-31のAPI取得。JSONは同じdocIDの一覧原本行で、売上・営業利益を上記CSVとも照合した。後の3件は11-12に固定原本（1605は既存bundle、他は固定入力のZIP）を再読してhash照合。JSONは一覧の必要項目のみ。連結年次の3件には標準 `rol_ConsolidatedStatementOfProfitOrLossIFRS` のlocを残し、単体・包括利益のroleに替えない。欠測を別科目で補わず、比較元が赤字なら成長率を作らない。Q1/Q3の可用性、9268 Q1の組替、J-Quants文書対応・現在TTM・候補順位は検証範囲外。認証付きJ-Quants応答は含まない。
 
