@@ -110,7 +110,7 @@ def refresh_sources(
                     )
                     continue
                 source_end = end
-                if policy.mode == "current_only":
+                if policy.current_only:
                     today = datetime.now(ZoneInfo("Asia/Tokyo")).date()
                     # A scheduled wake-up may be late. Only a current-page source
                     # moves to the actual fetch day; archive/range inputs stay fixed.

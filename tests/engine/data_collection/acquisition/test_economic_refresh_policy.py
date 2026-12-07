@@ -44,8 +44,8 @@ def test_windows_preserve_revision_and_publication_lag_without_expanding_daily_o
         assert END - timedelta(days=policy.lookback_days) < date(2026, 7, 1)
     assert source_policy(catalog["jquants-options-n225"]).lookback_days == 14
     assert source_policy(catalog["jquants-trades-spec"]).lookback_days == 60
-    assert source_policy(catalog["fred-payems"]).mode == "bulk_then_filter"
-    assert source_policy(catalog["matsui-margin"]).mode == "current_only"
+    assert recent_start(catalog["fred-payems"], END) == END - timedelta(days=370)
+    assert recent_start(catalog["matsui-margin"], END) == END
     assert {
         source_policy(s).acquisition_group
         for s in catalog.values()
