@@ -201,3 +201,44 @@ def test_selection_questions_do_not_change_reviewed_action_or_exact_retry(tmp_pa
     assert service.publish(draft) == saved
     assert helper.read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app) == saved
     assert case.app.read_bytes() == before
+
+
+def test_proposal_scope_uses_the_callers_app_snapshot(tmp_path):
+    from contextlib import closing
+
+    from baibai_engine.investment_judgment.trade_proposal.contracts import ProposalError
+    from baibai_engine.investment_judgment.workflow.operation.research_binding import (
+        require_proposal_research_scope,
+    )
+    from baibai_engine.storage.sqlite.application.write import connect_existing
+
+    case = helper.backend_case(tmp_path)
+    draft = helper.reviewed_proposal(case)
+    context_args = dict(
+        proposal_id=PROPOSAL_ID,
+        db_path=case.app,
+        sqlite_path=case.market,
+        now=helper.PREPARED,
+        listing_reader=case.listing_reader,
+    )
+    scope = draft.research_scope
+    with closing(connect_existing(case.app)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("DELETE FROM operation_session WHERE operation_id=?", (scope.operation_id,))
+        # The open writer and the independent authoring reader see different snapshots.
+        with pytest.raises(ValueError, match=r"^Proposal requires its current Research Operation$"):
+            require_proposal_research_scope(
+                writer,
+                scope=scope,
+                request_scope=draft.request_scope,
+                published_at=helper.PUBLISHED,
+            )
+        assert (
+            build_proposal_context(operation_id=scope.operation_id, **context_args).research_scope
+            == scope
+        )
+        writer.commit()
+    with pytest.raises(
+        ProposalError, match=rf"^Research Operation is unavailable: {scope.operation_id}$"
+    ):
+        build_proposal_context(operation_id=scope.operation_id, **context_args)
