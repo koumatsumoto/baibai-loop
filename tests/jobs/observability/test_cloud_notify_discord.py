@@ -3,13 +3,9 @@ from __future__ import annotations
 import json
 import urllib.error
 from pathlib import Path
-from typing import get_args
 
 import pytest
 
-from baibai_engine.machine_analysis.screening.policies.technical_financial import (
-    TechnicalFinancialPolicy,
-)
 from baibai_jobs.observability import discord
 from baibai_jobs.observability.discord import (
     DeliveryError,
@@ -51,7 +47,7 @@ def _notice(path: Path, **overrides: object) -> Path:
         "models_ready": True,
         "company_count": 3686,
         "model_count": 18431,
-        "candidate_count": 35,
+        "screening_summary": {"planned_stocks": 3686},
     }
     payload.update(overrides)
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -216,7 +212,7 @@ def test_render_message_is_one_headline_generation_counts_and_the_run(tmp_path: 
         "対象日: 2026-08-26",
         "Executor: Local",
         "",
-        "- モデル生成: 3686社 / 18431件 / 候補35社",
+        "- モデル生成: 3686社 / 18431件 / 探索母集団3686社",
         "",
         f"Run: <{RUN_URL}>",
     ]
@@ -377,7 +373,7 @@ def test_main_delivers_the_ok_message_with_generation_counts(
     assert message.startswith("**[OK] 共通統合（cloud-daily-batch）**")
     assert "対象日: 2026-08-26" in message
     assert "- 工程結果: Machine・Lake公開 成功" in message
-    assert "- モデル生成: 3686社 / 18431件 / 候補35社" in message
+    assert "- モデル生成: 3686社 / 18431件 / 探索母集団3686社" in message
     assert message.endswith(f"Run: <{RUN_URL}>")
     # The message is also printed so the run log carries it.
     assert message in capsys.readouterr().out
@@ -470,7 +466,12 @@ def test_next_economic_acquisition_input_defer_preserves_current_publication():
         outcome=discord.OUTCOME_OK,
         asof="2026-12-07",
         failed_steps=[],
-        notice={"models_ready": True, "company_count": 2, "model_count": 11, "candidate_count": 0},
+        notice={
+            "models_ready": True,
+            "company_count": 2,
+            "model_count": 11,
+            "screening_summary": {"planned_stocks": 2},
+        },
         url=RUN_URL,
         integration_report=report,
         step_outcomes={"machine-publication": "success", "portfolio-views": "success"},
@@ -479,7 +480,7 @@ def test_next_economic_acquisition_input_defer_preserves_current_publication():
     assert "経済L1: 公開・読戻し済み" in message
     assert "次回の経済取得入力: 発行未確認 / economic-fred_csv / http_503" in message
     assert "Machine・Lake公開 成功" in message
-    assert "モデル生成: 2社 / 11件 / 候補0社" in message
+    assert "モデル生成: 2社 / 11件 / 探索母集団2社" in message
 
 
 def test_successful_integration_notice_keeps_deferred_input_and_real_source_day():
@@ -487,7 +488,12 @@ def test_successful_integration_notice_keeps_deferred_input_and_real_source_day(
         outcome=discord.OUTCOME_OK,
         asof="2026-10-24",
         failed_steps=[],
-        notice={"models_ready": True, "company_count": 2, "model_count": 11, "candidate_count": 0},
+        notice={
+            "models_ready": True,
+            "company_count": 2,
+            "model_count": 11,
+            "screening_summary": {"planned_stocks": 2},
+        },
         url=RUN_URL,
         integration_report={
             "extractions": {
@@ -501,7 +507,7 @@ def test_successful_integration_notice_keeps_deferred_input_and_real_source_day(
     assert "[OK]" in message
     assert "入力延期: edinet-metrics" in message
     assert "保存一覧日=2026-10-23" in message
-    assert "モデル生成: 2社 / 11件 / 候補0社" in message
+    assert "モデル生成: 2社 / 11件 / 探索母集団2社" in message
 
 
 @pytest.mark.parametrize(
@@ -534,7 +540,7 @@ def test_main_reports_all_post_publication_failures_without_losing_core_success(
     assert f"- 要確認工程: {failed_steps}" in message.splitlines()
     assert "工程結果: Machine・Lake公開 成功" in message
     assert f"保有・運用画面更新 {discord.step_label(view_outcome)}" in message
-    assert "モデル生成: 3686社 / 18431件 / 候補35社" in message
+    assert "モデル生成: 3686社 / 18431件 / 探索母集団3686社" in message
 
 
 def test_main_names_the_failed_explicit_gate_before_model_generation(tmp_path, monkeypatch):
@@ -588,7 +594,7 @@ def test_explicit_readback_outcome_does_not_erase_completed_core_publication(
         assert "要確認工程" not in message
     else:
         assert f"- 要確認工程: {failed}" in message.splitlines()
-    assert ("モデル生成: 3686社 / 18431件 / 候補35社" in message) == (cancelled == "false")
+    assert ("モデル生成: 3686社 / 18431件 / 探索母集団3686社" in message) == (cancelled == "false")
 
 
 def test_long_details_keep_a_complete_preview_suppressed_run_link() -> None:
@@ -609,14 +615,14 @@ def test_local_execution_without_run_identity_does_not_invent_a_github_url() -> 
     assert "local/local" not in message
 
 
-@pytest.mark.parametrize("field", ["company_count", "model_count", "candidate_count"])
+@pytest.mark.parametrize("field", ["company_count", "model_count", "screening_summary"])
 @pytest.mark.parametrize("value", [None, True, -1, "35", 35.0, [], {}])
 def test_invalid_generation_count_is_unknown_not_zero(field, value):
     notice = {
         "models_ready": True,
         "company_count": 3686,
         "model_count": 18431,
-        "candidate_count": 35,
+        "screening_summary": {"planned_stocks": 3686},
     }
     notice[field] = value
     assert discord.render_generation(notice) == ["モデル生成: 完了 / 件数未確認"]
@@ -636,7 +642,7 @@ def test_retirement_failure_leaves_confirmed_publication_and_shows_cleanup_pendi
         "models_ready": True,
         "company_count": 2,
         "model_count": 11,
-        "candidate_count": 0,
+        "screening_summary": {"planned_stocks": 2},
         "machine": {"superseded_members_removed": False},
     }
     message = render_message(
@@ -650,7 +656,7 @@ def test_retirement_failure_leaves_confirmed_publication_and_shows_cleanup_pendi
     assert "[DEGRADED]" in message
     assert "Machine・Lake公開 成功" in message
     assert "旧Machine転送ファイル: 削除未完了" in message
-    assert "モデル生成: 2社 / 11件 / 候補0社" in message
+    assert "モデル生成: 2社 / 11件 / 探索母集団2社" in message
 
 
 def test_unrecognized_nonzero_batch_exit_is_failure_not_legacy_degraded(tmp_path, monkeypatch):
@@ -724,7 +730,12 @@ def test_failed_lake_stage_suppresses_stale_success_count():
         asof="2026-10-25",
         failed_steps=["machine-publication"],
         url=RUN_URL,
-        notice={"models_ready": True, "company_count": 2, "model_count": 11, "candidate_count": 0},
+        notice={
+            "models_ready": True,
+            "company_count": 2,
+            "model_count": 11,
+            "screening_summary": {"planned_stocks": 2},
+        },
         step_outcomes={"machine-publication": "failure"},
     )
     assert "モデル統合: 未完了" in message
@@ -755,18 +766,18 @@ def test_deferred_input_text_is_single_line_and_keeps_the_run_link():
 
 
 @pytest.mark.parametrize("valid", [0, 1])
-def test_zero_candidates_distinguishes_price_input_absence(valid):
+def test_price_observations_do_not_decide_the_discovery_population(valid):
     notice = {
         "models_ready": True,
         "company_count": 2,
         "model_count": 10,
-        "candidate_count": 0,
+        "screening_summary": {"planned_stocks": 2},
         "screening_price_inputs": {"valid_count": valid, "universe_count": 2},
     }
     lines = discord.render_generation(notice)
-    assert lines[0] == "モデル生成: 2社 / 10件 / 候補0社"
-    assert lines[1] == f"候補抽出の価格入力: 適格{valid}/2社"
-    assert any("投資機会なしの判定ではない" in line for line in lines) is (valid == 0)
+    assert lines[0] == "モデル生成: 2社 / 10件 / 探索母集団2社"
+    assert lines[1] == f"同日価格観測: 適格{valid}/2社"
+    assert len(lines) == 2
 
 
 @pytest.mark.parametrize(("valid", "universe"), [(True, 2), (3, 2), (-1, 2), (0, "2")])
@@ -775,10 +786,10 @@ def test_invalid_price_diagnostics_are_not_reported_as_verified(valid, universe)
         "models_ready": True,
         "company_count": 2,
         "model_count": 10,
-        "candidate_count": 0,
+        "screening_summary": {"planned_stocks": 2},
         "screening_price_inputs": {"valid_count": valid, "universe_count": universe},
     }
-    assert discord.render_generation(notice) == ["モデル生成: 2社 / 10件 / 候補0社"]
+    assert discord.render_generation(notice) == ["モデル生成: 2社 / 10件 / 探索母集団2社"]
 
 
 def test_source_failure_notice_separates_acquisition_projection_and_extraction():
@@ -814,7 +825,12 @@ def test_successful_integration_with_retained_http_failures_is_degraded_not_clea
         outcome=discord.OUTCOME_OK,
         asof="2026-11-02",
         failed_steps=[],
-        notice={"models_ready": True, "company_count": 2, "model_count": 10, "candidate_count": 0},
+        notice={
+            "models_ready": True,
+            "company_count": 2,
+            "model_count": 10,
+            "screening_summary": {"planned_stocks": 2},
+        },
         url="https://github.com/example/repo/actions/runs/1",
         integration_report={
             "handoffs": [
@@ -927,46 +943,6 @@ def test_daily_resolves_unattempted_pmi_siblings_to_the_actual_refusal(blocking_
 )
 def test_unresolved_or_contradictory_pmi_stop_is_not_quieted(failures):
     assert not discord.is_expected_pmi_refusal("economic-spglobal_pmi", failures)
-
-
-@pytest.mark.parametrize(
-    "method", get_args(TechnicalFinancialPolicy.model_fields["method"].annotation)
-)
-def test_technical_financial_notice_does_not_call_unresolved_approved(method):
-    notice = {
-        "models_ready": True,
-        "company_count": 6,
-        "model_count": 25,
-        "candidate_count": 3,
-        "selection_method": method,
-        "screening_summary": {
-            "financial_gate": {
-                "research_candidate": 1,
-                "input_unresolved": 2,
-                "not_selected": 1,
-                "not_evaluated": 2,
-            }
-        },
-    }
-    assert discord.render_generation(notice) == [
-        "モデル生成: 6社 / 25件 / 探索閲覧（予備・代替含む）3社",
-        "財務成長: 仮説合致1 / 未確定2 / 非合致1社",
-    ]
-
-
-@pytest.mark.parametrize("method", ["opportunity-discovery-v1", "opportunity-discovery-v3"])
-def test_discovery_labels_population_not_candidates(method):
-    assert discord.render_generation(
-        {
-            "models_ready": True,
-            "company_count": 2,
-            "model_count": 5,
-            "candidate_count": 1,  # An old/mislabelled candidate count is not this population.
-            "screening_summary": {"planned_stocks": 2},
-            "selection_method": method,
-            "screening_price_inputs": {"valid_count": 1, "universe_count": 2},
-        }
-    ) == ["モデル生成: 2社 / 5件 / 探索母集団2社", "同日価格観測: 適格1/2社"]
 
 
 @pytest.mark.parametrize("summary", [None, {}, {"planned_stocks": False}])
