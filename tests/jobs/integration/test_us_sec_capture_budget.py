@@ -1,6 +1,5 @@
 """A bounded old-pointer retry must record captured originals, not acquire them every day."""
 
-from dataclasses import replace
 from datetime import timedelta
 
 from httpx2 import MockTransport
@@ -20,11 +19,11 @@ from baibai_jobs.integration.us_sec_source import USSecDailySource, USSecSourceC
 def test_a_short_cold_capture_window_seals_partial_identity_and_keeps_progress_next_day():
     count = 279
     symbols = {idx: f"S{idx:04d}" for idx in range(1, count + 1)}
-    listing = fixture._master(
-        listings=tuple(
-            ("XNAS", symbol, f"us:alpaca:fixture-{idx}") for idx, symbol in symbols.items()
-        )
-    )
+    listings = {
+        idx: ("XNAS", symbol, f"us:alpaca:fixture-{idx}") for idx, symbol in symbols.items()
+    }
+    # On Monday the new CIKs sort before Friday's retained originals.
+    listing = fixture._master(listings=tuple(row for idx, row in listings.items() if idx >= 151))
     clock = [fixture._CLOSE - timedelta(minutes=8)]
     all_calls = []
 
@@ -89,10 +88,10 @@ def test_a_short_cold_capture_window_seals_partial_identity_and_keeps_progress_n
     offset = timedelta(days=3)
     later = fixture._CLOSE + offset
     clock[0] = later - timedelta(minutes=8)
-    monday = replace(
-        listing,
-        slice=replace(listing.slice, session=listing.slice.session + offset),
-        received_at=clock[0] - timedelta(minutes=1),
+    monday = fixture._master(
+        listings=tuple(row for idx, row in listings.items() if idx != 151),
+        session=listing.slice.session + offset,
+        received=clock[0] - timedelta(minutes=1),
     )
     second = run(monday, clock[0] + timedelta(seconds=90), later)
     assert first[0] == "partial"
@@ -102,8 +101,16 @@ def test_a_short_cold_capture_window_seals_partial_identity_and_keeps_progress_n
     prior_refs = first[1].checkpoint.identity.submissions
     reused_refs = second[1].checkpoint.identity.submissions
     assert 1 < len(prior_refs) < len(reused_refs) < count
-    assert {cik: reused_refs[cik] for cik in prior_refs} == prior_refs
+    removed = "0000000151"
+    assert removed in prior_refs
+    assert removed not in reused_refs
+    assert all(reused_refs.get(cik) == ref for cik, ref in prior_refs.items() if cik != removed)
     assert second[2] + len(prior_refs) < count
     assert second[1].checkpoint.identity.listing_session == monday.slice.session
     assert second[1].checkpoint.identity != first[1].checkpoint.identity
-    assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == 2
+    third = run(monday, clock[0] + timedelta(seconds=90), later)
+    assert third[1].checkpoint.identity.submissions.keys() > reused_refs.keys()
+    assert all_calls.count(SEC_TICKER_EXCHANGE_URL) == 2
+    submissions = [url for url in all_calls if url != SEC_TICKER_EXCHANGE_URL]
+    assert len(submissions) == len(set(submissions))
+    assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == 3
