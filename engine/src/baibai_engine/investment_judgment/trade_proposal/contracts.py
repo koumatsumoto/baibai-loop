@@ -24,7 +24,7 @@ from baibai_engine.portfolio.holdings.price_grid import (
     common_stock_limit_is_valid,
     floor_common_stock_limit,
 )
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.numbers import finite_decimal
 from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.primitives.time import JST
@@ -662,7 +662,7 @@ def proposal_draft_sha256(proposal: TradeProposalDraft) -> str:
     """Reviewと発行時刻以外の、入力/条件/warning/固定scope全体をhashする。"""
 
     payload = proposal.model_dump(mode="json", exclude={"review", "published_at"})
-    return sha256(canonical_json(payload).encode()).hexdigest()
+    return sha256(encode_json(payload).encode()).hexdigest()
 
 
 def order_readiness(item: ProposalItem) -> Literal["ready", "needs_terms", "not_applicable"]:
