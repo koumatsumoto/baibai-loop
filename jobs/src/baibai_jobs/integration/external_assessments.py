@@ -353,29 +353,22 @@ class _SealReadback(LakeObjectCache):
         super().__init__(root=directory, source=LocalMirrorSource(directory))
         self.store = store
         self.retained = retained
-        self._matched: dict[str, Path] = {}
 
-    def _fetch(self, lake_object: LakeObject) -> None:
-        _fetch(self.store, self.root, lake_object.key, expected_sha256=lake_object.sha256)
-
-    def prepare(self, lake_object: LakeObject) -> None:
+    def materialize(self, lake_object: LakeObject) -> Path:
+        # Check the optional publisher copy when the reader needs it, not in an earlier scan.
         if self.retained is not None:
             with suppress(LakeObjectError):
                 path = mirror_path(self.retained, lake_object.key)
                 if _local_readback_matches(path, lake_object):
-                    self._matched[lake_object.key] = path
-                    return
-        self._fetch(lake_object)
-
-    def materialize(self, lake_object: LakeObject) -> Path:
-        if (path := self._matched.get(lake_object.key)) is not None:
-            if _local_readback_matches(path, lake_object):
-                self.transfers.reused_objects += 1
-                self.transfers.reused_bytes += lake_object.bytes
-                return path
-            self._fetch(lake_object)
-            self._matched.pop(lake_object.key)
-        return super().materialize(lake_object)
+                    self.transfers.reused_objects += 1
+                    self.transfers.reused_bytes += lake_object.bytes
+                    return path
+        path = _fetch(self.store, self.root, lake_object.key, expected_sha256=lake_object.sha256)
+        if path.stat().st_size != lake_object.bytes:
+            raise LakeObjectError(f"cached lake object differs: {lake_object.key}")
+        self.transfers.reused_objects += 1
+        self.transfers.reused_bytes += lake_object.bytes
+        return path
 
 
 def verify_and_seal(
@@ -425,14 +418,6 @@ def verify_and_seal(
         else None
     )
     cache = _SealReadback(store, directory, retained)
-    readback_datasets = {name for name, _, _ in changed}
-    for name, manifest in after.dataset_manifests.items():
-        if name not in readback_datasets:
-            continue
-        for part in manifest.partitions:
-            if (name, part.values["year"], part.values["month"]) in changed:
-                for obj in part.objects:
-                    cache.prepare(obj)
     with lake_session() as session:
         equity_web_verify_release_history(
             session,
