@@ -50,6 +50,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
     SecParentEquity,
     SecTTMOperatingIncome,
     observe_sec_quarter_inputs,
+    observe_sec_year_end_equity,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
     SecFiscalSelection as USSecIssuerPeriods,
@@ -91,7 +92,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v11"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v12"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -606,7 +607,6 @@ def _read_fixed(
             if industry is None or industry.category == "unknown"
             else industry.category == "non_financial"
         )
-        # A verified 10-K cover identifies a security even without a supported Q4 comparison.
         eq, ttm = None, None
         if isinstance(period, SecFiscalQuarterInput):
             derived, margin_applicable = observe_sec_quarter_inputs(
@@ -617,6 +617,9 @@ def _read_fixed(
                 operating_margin_applicable=margin_applicable,
             )
             eq, ttm = derived.equity, derived.ttm_operating_income
+        elif isinstance(replayed.periodic, tuple):
+            # Year-end equity is a reported balance, not a reconstructed fourth quarter.
+            eq = observe_sec_year_end_equity(period, expected_cik=cik, cutoff=cutoff)
         actual_clocks = [
             original_cover.received_at,
             period.capture.received_at,

@@ -498,7 +498,7 @@ def read_and_generate_models(
             known_at=evaluation_time,
             archives=edinet_input.archives if edinet_input is not None else None,
             prior_observations=comparison_evidence.observations(
-                tickers=subjects, as_of=as_of, known_at=evaluation_time
+                tickers=subjects, known_at=evaluation_time
             )
             if comparison_evidence is not None
             else (),
