@@ -215,8 +215,7 @@ pull_indicators() {
   local key=indicators.sqlite target version
   target="$(store_path "${key}")"
   transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
-  version="$(remote_version "${key}")"
-  download_snapshot "${key}" "${transfer_staging}/${key}" "${version}" >/dev/null
+  version="$(download_snapshot "${key}" "${transfer_staging}/${key}")"
   check_sqlite "${transfer_staging}/${key}"
   if [[ "$(remote_version "${key}")" != "${version}" ]]; then
     printf 'refusing to replace local stores: %s changed on R2 during the pull. ' "${key}" >&2

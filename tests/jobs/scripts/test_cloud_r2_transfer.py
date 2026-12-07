@@ -284,7 +284,13 @@ def test_indicator_download_refuses_unproven_body(tmp_path, operation, failure):
     commands = _transfer_commands(log)
     downloads = [command for command in commands if command.startswith(_INDICATOR_GET)]
     assert len(downloads) == 1
-    assert '--if-match "etag-stable"' in downloads[0]
+    if operation == "push-indicators":
+        assert '--if-match "etag-stable"' in downloads[0]
+    else:
+        assert "--if-match" not in downloads[0]
+        # Bad lengths fail on receipt; a different returned generation fails before installation.
+        heads = [c for c in commands if c.startswith("s3api head-object ")]
+        assert len(heads) == (0 if failure == "wrong_length" else 1)
     assert not any(command.startswith("merge ") for command in commands)
     assert _remote_writes(log) == []
     assert "synthetic-private-value" not in completed.stderr
@@ -292,11 +298,11 @@ def test_indicator_download_refuses_unproven_body(tmp_path, operation, failure):
     assert not list(root.glob(".r2-transfer.*"))
 
 
-def test_indicator_pull_installs_the_single_pinned_get(tmp_path, monkeypatch):
-    monkeypatch.setenv("R2_STORES_BUCKET", "operator-selected-stores")
+def test_indicator_pull_installs_the_get_response_still_current_at_install(tmp_path):
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
     env = _environment(bin_dir, log)
+    env["R2_STORES_BUCKET"] = "operator-selected-stores"
     # Indicator pushes merge a fresh remote copy; only the App needs a local origin.
     unavailable_origin_dir = tmp_path / "not-a-directory"
     unavailable_origin_dir.write_text("untouched")
@@ -314,10 +320,12 @@ def test_indicator_pull_installs_the_single_pinned_get(tmp_path, monkeypatch):
 
     assert completed.returncode == 0, completed.stderr
     commands = _transfer_commands(log)
-    downloads = [command for command in commands if command.startswith(_INDICATOR_GET)]
-    assert len(downloads) == 1
-    assert '--if-match "etag-stable"' in downloads[0]
-    assert sum(command.startswith("s3api head-object ") for command in commands) == 2
+    assert [command.split()[:2] for command in commands] == [
+        ["s3api", "get-object"],
+        ["s3api", "head-object"],
+    ]
+    assert all("--bucket operator-selected-stores --key indicators.sqlite " in c for c in commands)
+    assert "--if-match" not in commands[0]
     assert _remote_writes(log) == []
     assert (root / "stores/market_context/indicators.sqlite").read_bytes() == canonical
     assert unavailable_origin_dir.read_text() == "untouched"
