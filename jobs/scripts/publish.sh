@@ -48,6 +48,7 @@ if gh workflow run cloud-materialize.yml --repo koumatsumoto/baibai-loop --ref m
   printf 'cloud-materialize dispatch requested\n'
 else
   printf 'application DB is already uploaded; cloud-materialize dispatch failed or is uncertain.\n' >&2
-  printf 'Do not repeat publish.sh. Check Actions, then retry only gh workflow run cloud-materialize.yml --repo koumatsumoto/baibai-loop --ref main if no run was created.\n' >&2
+  printf '%s\n' 'Do not repeat publish.sh. Check Actions; retry only if no run was created:' \
+    'GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-materialize.yml --repo koumatsumoto/baibai-loop --ref main' >&2
   exit 1
 fi

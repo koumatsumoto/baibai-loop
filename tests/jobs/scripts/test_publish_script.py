@@ -206,6 +206,10 @@ def test_failed_dispatch_reports_committed_application_without_reupload(tmp_path
     assert "Do not repeat publish.sh" in result.stderr
     assert "Check Actions" in result.stderr
     assert "if no run was created" in result.stderr
+    assert result.stderr.splitlines()[-1] == (
+        'GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-materialize.yml '
+        "--repo koumatsumoto/baibai-loop --ref main"
+    )
     assert call_log.read_text().splitlines().count("r2:push-app --expect-bucket baibai-stores") == 1
 
 
