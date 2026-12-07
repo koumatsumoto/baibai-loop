@@ -34,7 +34,8 @@ def require_current_projection_revision(summary: dict[str, JsonValue]) -> str:
     if summary.get("projection_revision") != JQUANTS_NUMERIC_PROJECTION_REVISION:
         raise SavedProjectionRevisionMismatch(
             "Saved J-Quants projection revision is missing or differs from this code; "
-            "use the recorded producer commit to rebuild or read the exact published release."
+            "read the current published values instead; "
+            "a projection from current inputs is a new result."
         )
     return JQUANTS_NUMERIC_PROJECTION_REVISION
 

@@ -277,7 +277,7 @@ def test_old_text_coercion_cache_rebuilds_same_fixed_report_without_changing_ori
 
     store.get_keys.clear()
     old_output = tmp_path / "explicit-v2.sqlite"
-    with pytest.raises(ValueError, match="use the recorded producer commit"):
+    with pytest.raises(ValueError, match="read the current published values instead"):
         materialize_saved_input(store, before, output=old_output)
     assert not old_output.exists()
     assert store.get_keys == []

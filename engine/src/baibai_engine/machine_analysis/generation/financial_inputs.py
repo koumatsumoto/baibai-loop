@@ -49,7 +49,8 @@ def rehydrate_financial_input(saved: InputSnapshot | bytes) -> VerifiedNativeInp
     ):
         raise SavedFinancialProjectionRevisionMismatch(
             "Saved J-Quants financial projection revision is absent or differs from this code; "
-            "read the saved Generation or rebuild using its verified producer commit."
+            "read the current published Generation instead; "
+            "a projection from current inputs is a new result."
         )
     return fixed
 

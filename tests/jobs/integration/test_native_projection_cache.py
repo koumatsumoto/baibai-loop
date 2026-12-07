@@ -196,7 +196,7 @@ def test_rebuild_cli_reports_old_projection_revision_before_reading_originals(
         )
         == 1
     )
-    assert "use the recorded producer commit" in capsys.readouterr().err
+    assert "read the current published values instead" in capsys.readouterr().err
     assert not output.exists() or not tuple(output.iterdir())
     assert store.get_keys == store.put_keys == store.head_keys == []
 
