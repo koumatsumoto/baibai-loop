@@ -8,7 +8,6 @@ import logging
 import os
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
-from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from time import monotonic_ns
 from uuid import uuid4
@@ -177,18 +176,12 @@ def _save_previous_prices(
         return {**basis, "status": "pending_historical_sip"}, saved
     if request_end_at is not None:
         basis["sip_request_end_at"] = request_end_at.isoformat()
-        plan = replace(
-            plan,
-            batches=tuple(
-                replace(batch, query=replace(batch.query, end_at=request_end_at))
-                for batch in plan.batches
-            ),
-        )
     read, should_retry = paced_sip_bar_reader(
         credentials=credentials, transport=transport, clock=clock
     )
     received = collect_planned_us_daily_prices(
         plan,
+        request_end_at=request_end_at,
         closed_at=session.close_at,
         cutoff=cutoff,
         attempt_id=uuid4(),

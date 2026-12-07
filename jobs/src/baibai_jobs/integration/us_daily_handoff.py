@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from logging import getLogger
@@ -377,16 +376,9 @@ def acquire_us_daily(
         )
         if plan is None:
             return {"source": _SOURCE, "status": "session_or_scope_unavailable"}
-        if request_end_at is not None:
-            plan = replace(
-                plan,
-                batches=tuple(
-                    replace(batch, query=replace(batch.query, end_at=request_end_at))
-                    for batch in plan.batches
-                ),
-            )
         collection = collect_planned_us_daily_prices(
             plan,
+            request_end_at=request_end_at,
             closed_at=session.close_at,
             cutoff=cutoff,
             attempt_id=uuid4(),
