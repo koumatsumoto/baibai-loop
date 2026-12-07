@@ -348,13 +348,15 @@ def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input
                     assert {call[0] for call in source.calls} == {
                         item.source_id for item in SOURCES
                     }
-                    assert all(row["history_recovery_required"] for row in report["sources"])
+                    assert {
+                        row["source_id"]
+                        for row in report["sources"]
+                        if row["history_recovery_required"]
+                    } == {item.source_id for item in SOURCES if item.frequency != "quarterly"}
                     plans = _plans(canonical)
                     for item in SOURCES:
                         old = initial[item.source_id]
-                        gap_remains = item.frequency == "quarterly" or (
-                            phase == 1 and item.source_id == FAILED
-                        )
+                        gap_remains = phase == 1 and item.source_id == FAILED
                         assert plans[item.source_id] == (old[0] if gap_remains else (), old[1])
                         if item.frequency == "quarterly":
                             assert [plan for plan in source.plans if plan[0] == item.source_id] == [

@@ -130,16 +130,7 @@ def refresh_sources(
                 received = _refresh_source(
                     connection, source, start=first, end=source_end, context=context
                 )
-                # These unbounded requests already processed their returned periods.
-                # Replaying calendar gaps would give the same cached HTTP receipt
-                # a later clock, not obtain evidence about any missing period.
-                if (
-                    recent
-                    and source.provider != "fred_csv"
-                    and not (
-                        source.provider == "boj_timeseries" and source.frequency == "quarterly"
-                    )
-                ):
+                if recent:
                     for missing_start, missing_end in recovery_ranges(connection, source, end):
                         received += _refresh_source(
                             connection,

@@ -24,10 +24,10 @@ from baibai_engine.data_collection.receipts.native_sources.store import (
 END = date(2026, 10, 23)
 
 
-def attempt(conn, start, end, status="ok"):
+def attempt(conn, start, end, status="ok", *, source_id="estat-cpi"):
     record_source_run(
         conn,
-        source_id="fred-payems",
+        source_id=source_id,
         start=start,
         end=end,
         started_at=datetime(2026, 10, 23, tzinfo=UTC),
@@ -54,7 +54,7 @@ def test_windows_preserve_revision_and_publication_lag_without_expanding_daily_o
 
 
 def test_recovery_does_not_hide_a_failed_old_range_behind_a_narrow_new_success(tmp_path):
-    source = load_sources()["fred-payems"]
+    source = load_sources()["estat-cpi"]
     with closing(initialize_database(tmp_path / "source.sqlite")) as conn, conn:
         attempt(conn, date(2024, 1, 1), date(2024, 2, 1), "failed")
         attempt(conn, date(2026, 9, 1), END)
@@ -62,7 +62,7 @@ def test_recovery_does_not_hide_a_failed_old_range_behind_a_narrow_new_success(t
 
 
 def test_recovery_uses_contiguous_success_ranges_and_finds_internal_gaps(tmp_path):
-    source = load_sources()["fred-payems"]
+    source = load_sources()["estat-cpi"]
     with closing(initialize_database(tmp_path / "source.sqlite")) as conn, conn:
         attempt(conn, date(2024, 1, 1), date(2024, 2, 1))
         attempt(conn, date(2024, 3, 1), END)
@@ -161,7 +161,7 @@ def test_failed_all_history_attempt_does_not_reopen_itself_during_recent_refresh
 
     source = load_sources()["fred-payems"]
     with closing(initialize_database(tmp_path / "source.sqlite")) as conn, conn:
-        attempt(conn, date(1900, 1, 1), END, "failed")
+        attempt(conn, date(1900, 1, 1), END, "failed", source_id=source.source_id)
         store_snapshot(
             conn,
             source_id=source.source_id,
@@ -180,7 +180,7 @@ def test_failed_all_history_attempt_does_not_reopen_itself_during_recent_refresh
 def test_partially_received_native_days_are_not_reacquired_as_missing_history(tmp_path):
     from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 
-    source = load_sources()["fred-payems"]
+    source = load_sources()["estat-cpi"]
     with closing(initialize_database(tmp_path / "source.sqlite")) as conn, conn:
         attempt(conn, date(2024, 1, 1), date(2024, 1, 31))
         attempt(conn, date(2024, 3, 1), END)

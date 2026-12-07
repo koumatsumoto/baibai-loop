@@ -13,11 +13,11 @@ from typing import Any, cast
 from baibai_engine.data_collection.acquisition.policy import (
     acquisition_groups as economic_acquisition_groups,
 )
+from baibai_engine.data_collection.acquisition.policy import retains_all_returned_periods
 from baibai_engine.data_collection.acquisition.policy import source_policy as economic_source_policy
 from baibai_engine.data_collection.catalog import load_sources as load_economic_sources
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     export_pmi_input,
-    export_tsr_input,
 )
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     export_receipts as export_economic_receipts,
@@ -160,9 +160,7 @@ def publish_input(
         directory = Path(temporary)
         path = directory / "receipts.sqlite"
         report: dict[str, object] = {"group": group, "asof": asof.isoformat()}
-        if group == "economic-tsr_bankruptcies":
-            export_tsr_input(economic, path)
-        elif group in {
+        if group in {
             "economic-boj",
             "economic-umich_sca",
             "economic-ecb_fx",
@@ -182,12 +180,10 @@ def publish_input(
                 for source in load_economic_sources().values()
                 if economic_source_policy(source).acquisition_group
                 == group.removeprefix("economic-")
+                # Neither a complete archive nor a current page needs old seed rows.
+                and not retains_all_returned_periods(source)
+                and not economic_source_policy(source).current_only
             )
-            if group in {"economic-matsui_margin", "economic-fred_csv"}:
-                # Current-page and complete FRED requests need no prior bodies.
-                # Keep the generation binding; fresh canonical acceptance owns
-                # same-body, disappearance and late-response comparisons.
-                source_ids = []
             if group == "economic-spglobal_pmi":
                 export_pmi_input(economic, path, source_ids=source_ids)
             else:

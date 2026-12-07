@@ -1,7 +1,6 @@
-"""TSR metadata-only acquisition seeds, using synthetic receipts and object stores."""
+"""TSR complete archive: a fresh receipt, an empty seed and local month selection."""
 
 import json
-import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 
@@ -15,11 +14,7 @@ import baibai_engine.data_collection.providers.tsr.bankruptcies as tsr
 import baibai_engine.data_collection.receipts.native_sources.store as native_store
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
-from baibai_engine.data_collection.acquisition.policy import (
-    explicit_recovery_ranges,
-    recent_start,
-    recovery_ranges,
-)
+from baibai_engine.data_collection.acquisition.policy import recent_start
 from baibai_engine.data_collection.catalog import require_source
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
@@ -28,13 +23,10 @@ from baibai_engine.data_collection.receipts.native_sources.documents import (
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     accept_rechecks,
     export_receipts,
-    export_tsr_input,
 )
-from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
 )
-from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.acquisition.economic_staging import load_handoff
 from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
@@ -100,17 +92,15 @@ def rows(path, table):
         return sorted(tuple(row) for row in conn.execute(f"SELECT * FROM {table}"))  # nosec B608
 
 
-def publish(remote, path, identity, monkeypatch, *, legacy=False):
+def publish(remote, path, identity, monkeypatch, *, full_seed=False):
     with monkeypatch.context() as patch:
-        if legacy:
+        if full_seed:
+            # Equivalence control only: read a complete fixture through the same public entry.
             patch.setattr(
                 inputs,
-                "export_tsr_input",
-                lambda source, target: export_receipts(
-                    source,
-                    target,
-                    source_ids=[SOURCE],
-                    since=datetime.min.replace(tzinfo=UTC),
+                "export_economic_receipts",
+                lambda source, target, **kwargs: export_receipts(
+                    source, target, source_ids=[SOURCE], since=kwargs["since"]
                 ),
             )
         result = inputs.publish_inputs(
@@ -125,90 +115,28 @@ def publish(remote, path, identity, monkeypatch, *, legacy=False):
     assert result == {"updated": [GROUP], "failed": []}
 
 
-@pytest.mark.parametrize("scenario", ["fresh", "covered", "gap", "outage", "partial", "broad"])
-def test_export_keeps_exact_planner_state_without_document_pages(tmp_path, scenario):
+def test_seed_is_empty_and_reusable_but_still_bound_to_current_canonical(tmp_path, monkeypatch):
     canonical = tmp_path / "canonical.sqlite"
-    with closing(native_store.initialize_database(canonical)) as conn, conn:
-        store_document(conn, document(payload=body(padding=32768)))
-        if scenario != "fresh":
-            run(conn, date(2020, 3, 1), DAY)
-        if scenario in {"covered", "gap", "partial"}:
-            run(conn, date(2020, 1, 1), DAY if scenario == "covered" else date(2020, 1, 31))
-        if scenario == "outage":
-            run(conn, date(2020, 2, 1), date(2020, 2, 10), status="failed")
-        if scenario == "broad":
-            run(conn, date(2003, 1, 1), date(2010, 1, 1), status="failed")
-        if scenario == "partial":
-            store_snapshot(
-                conn,
-                source_id=SOURCE,
-                observed_at=date(2020, 2, 5),
-                fetched_at=WHEN,
-                records=[],
-            )
+    save(canonical, document())
     original = canonical.read_bytes()
-    target = tmp_path / "input.sqlite"
-    export_tsr_input(canonical, target)
-    assert rows(target, "economic_source_documents") == []
-    assert b"synthetic TSR original body" not in target.read_bytes()
-    for table in (*native_store.RECEIPT_KEYS, *native_store.CONFIRMATION_TABLES):
-        if table != "economic_source_documents":
-            assert rows(target, table) == rows(canonical, table)
-    plans = []
-    for path in (canonical, target):
-        with closing(native_store.open_read_only_connection(path)) as conn:
-            plans.append(
-                (
-                    recovery_ranges(conn, require_source(SOURCE), DAY),
-                    explicit_recovery_ranges(conn, require_source(SOURCE), DAY),
-                )
-            )
-    assert plans[0] == plans[1]
-    if scenario in {"gap", "outage", "partial"}:
-        assert plans[1][0]
-    if scenario == "broad":
-        assert plans[1][1]
-    assert canonical.read_bytes() == original
-
-
-def test_legacy_fixed_input_and_reused_metadata_remain_generation_bound(tmp_path, monkeypatch):
-    path = tmp_path / "canonical.sqlite"
-    save(path, document())
     remote = MemoryR2Store()
-    publish(remote, path, "legacy", monkeypatch, legacy=True)
-    old = tmp_path / "old.sqlite"
-    inputs.load_input(remote, GROUP, old, tmp_path / "old-input")
-    assert rows(old, "economic_source_documents") == rows(path, "economic_source_documents")
-    for identity in ("small1", "small2"):
-        publish(remote, path, identity, monkeypatch)
+    for identity in ("one", "two"):
+        publish(remote, canonical, identity, monkeypatch)
         target = tmp_path / f"{identity}.sqlite"
         result = inputs.load_input(remote, GROUP, target, tmp_path / identity)
         assert result["canonical_generations"] == {"economic_etag": identity}
-        assert rows(target, "economic_source_documents") == []
-        assert rows(target, "economic_source_runs") == rows(path, "economic_source_runs")
-    assert len([key for key in remote.values if key.endswith(".sqlite")]) == 2
-    load_handoff(
-        remote, GROUP + "-legacy", tmp_path / "fixed", namespace="source-inputs", input_group=GROUP
-    )
-    assert (tmp_path / "fixed/receipts.sqlite").read_bytes() == old.read_bytes()
-    pointer = json.loads(remote.values[inputs.input_key(GROUP)].body)
-    pointer["canonical_generations"] = {"economic_etag": "wrong"}
-    remote.store_object(inputs.input_key(GROUP), json.dumps(pointer).encode())
-    with pytest.raises(LakePublishError, match="generation binding"):
-        inputs.load_input(remote, GROUP, tmp_path / "wrong.sqlite", tmp_path / "wrong")
-    with pytest.raises(LakePublishError, match="missing"):
-        inputs.load_input(MemoryR2Store(), GROUP, tmp_path / "missing", tmp_path / "no-input")
-    with pytest.raises(sqlite3.OperationalError):
-        export_tsr_input(tmp_path / "no-canonical", tmp_path / "no-seed")
-    assert not (tmp_path / "no-canonical").exists()
-    with closing(native_store.open_connection(path)) as conn, conn:
+        for table in (*native_store.RECEIPT_KEYS, *native_store.CONFIRMATION_TABLES):
+            assert rows(target, table) == []
+    assert len([key for key in remote.values if key.endswith(".sqlite")]) == 1
+    assert canonical.read_bytes() == original
+    with closing(native_store.open_connection(canonical)) as conn, conn:
         conn.execute("PRAGMA user_version=12")
     with pytest.raises(native_store.EconomicSchemaError, match="expected 13"):
-        export_tsr_input(path, tmp_path / "old-schema")
+        publish(remote, canonical, "invalid", monkeypatch)
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_original_get_corrections_failures_and_l2_are_unchanged(tmp_path, monkeypatch, legacy):
+@pytest.mark.parametrize("full_seed", [False, True])
+def test_original_get_corrections_failures_and_l2_are_unchanged(tmp_path, monkeypatch, full_seed):
     canonical = tmp_path / "canonical.sqlite"
     save(canonical, document())
     remote = MemoryR2Store()
@@ -260,7 +188,7 @@ def test_original_get_corrections_failures_and_l2_are_unchanged(tmp_path, monkey
             )
             database.write_bytes((fixed / "receipts.sqlite").read_bytes())
         else:
-            publish(remote, canonical, f"cycle{index}", monkeypatch, legacy=legacy)
+            publish(remote, canonical, f"cycle{index}", monkeypatch, full_seed=full_seed)
             inputs.load_input(remote, GROUP, database, tmp_path / f"input{index}")
         failed = payload is None or payload == b"not JSON"
         assert handoff.acquire("tsr_bankruptcies", "", DAY, packet, database) == int(failed)
@@ -295,56 +223,26 @@ def test_original_get_corrections_failures_and_l2_are_unchanged(tmp_path, monkey
     assert [row[6] for row in rows(canonical, "economic_source_runs")].count("failed") == 2
 
 
-def test_synthetic_transfer_reduction_keeps_run_updates(tmp_path, monkeypatch, capsys):
-    comparisons = {}
-    for legacy in (True, False):
-        root = tmp_path / ("legacy" if legacy else "metadata")
-        canonical = root / "canonical.sqlite"
-        for index in range(60):
-            save(canonical, document(WHEN - timedelta(days=60 - index), body(index, padding=32768)))
-        remote = MemoryR2Store()
-        cycles = []
-        for index in range(3):
-            if index:
-                save(
-                    canonical,
-                    document(WHEN + timedelta(days=index), body(100 + index, padding=32768)),
-                )
-            remote.get_keys.clear()
-            remote.put_keys.clear()
-            remote.head_keys.clear()
-            publish(remote, canonical, f"cycle{index}", monkeypatch, legacy=legacy)
-            published = {
-                "get_count": len(remote.get_keys),
-                "put_count": len(remote.put_keys),
-                "put_bytes": sum(len(remote.values[key].body) for key in remote.put_keys),
-                "head_count": len(remote.head_keys),
-            }
-            remote.get_keys.clear()
-            remote.head_keys.clear()
-            database = root / f"copy{index}.sqlite"
-            inputs.load_input(remote, GROUP, database, root / f"input{index}")
-            assert len(rows(database, "economic_source_runs")) == 60 + index
-            cycles.append(
-                {
-                    "publish": published,
-                    "load_get_count": len(remote.get_keys),
-                    "load_get_bytes": sum(len(remote.values[key].body) for key in remote.get_keys),
-                    "load_head_count": len(remote.head_keys),
-                }
-            )
-        comparisons["legacy" if legacy else "metadata"] = {
-            "cycles": cycles,
-            "retained_bytes": sum(len(value.body) for value in remote.values.values()),
-        }
-    old, new = comparisons["legacy"], comparisons["metadata"]
-    assert new["retained_bytes"] < old["retained_bytes"] / 10
-    for before, after in zip(old["cycles"], new["cycles"], strict=True):
-        assert before["load_get_count"] == after["load_get_count"] == 3
-        assert before["load_head_count"] == after["load_head_count"]
-        assert before["publish"]["get_count"] == after["publish"]["get_count"]
-        assert before["publish"]["put_count"] == after["publish"]["put_count"] == 3
-        assert after["load_get_bytes"] < before["load_get_bytes"] / 10
-        assert after["publish"]["put_bytes"] < before["publish"]["put_bytes"] / 10
-    with capsys.disabled():
-        print("Synthetic TSR input transfer comparison: " + json.dumps(comparisons, sort_keys=True))
+def test_daily_tsr_uses_one_complete_document_even_after_a_calendar_gap(tmp_path, monkeypatch):
+    canonical = tmp_path / "seed.sqlite"
+    with closing(native_store.initialize_database(canonical)) as conn, conn:
+        run(conn, date(2003, 1, 1), date(2010, 1, 1), status="failed")
+        run(conn, date(2020, 1, 1), date(2020, 1, 31))
+        run(conn, date(2020, 3, 1), DAY)
+    requests_seen = []
+
+    def wire(*args, **kwargs):
+        requests_seen.append(kwargs["params"])
+        return body().replace("2026年9月".encode(), "2020年2月".encode())
+
+    monkeypatch.setattr(tsr, "fetch_bytes", wire)
+    packet = tmp_path / "output"
+    assert handoff.acquire("tsr_bankruptcies", "", DAY, packet, canonical) == 0
+    [result] = json.loads((packet / "result.json").read_text())["sources"]
+    assert (result["record_count"], result["history_recovery_required"]) == (1, False)
+    assert requests_seen == [{"data": "data"}]
+    historic_month = date(2020, 2, 1)
+    values = IndicatorsService(canonical).get_range(
+        "jp.bankruptcies", start=historic_month, end=historic_month
+    )
+    assert [item.value for item in values.observations] == [100]

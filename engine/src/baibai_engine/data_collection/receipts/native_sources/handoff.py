@@ -37,22 +37,6 @@ def export_receipts(
     _export_receipts(source, output, source_ids=source_ids, since=since, documents=True)
 
 
-def export_tsr_input(source: Path, output: Path) -> None:
-    """TSR requests its complete JSON without using previous document bodies.
-
-    Keep the existing run ranges/status and any native coverage rows verbatim;
-    the collector's recovery plan must not change when its documents disappear.
-    Canonical acceptance, not this disposable seed, compares received bodies.
-    """
-    _export_receipts(
-        source,
-        output,
-        source_ids=("tsr-bankruptcies",),
-        since=datetime.min.replace(tzinfo=UTC),
-        documents=False,
-    )
-
-
 def export_pmi_input(source: Path, output: Path, *, source_ids: Sequence[str]) -> None:
     """Keep latest request identities for acquisition, not past document bodies."""
     _export_receipts(
