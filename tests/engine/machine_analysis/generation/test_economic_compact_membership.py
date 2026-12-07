@@ -130,11 +130,11 @@ def test_hybrid_cold_rebuild_keeps_exact_sources_and_bounds_each_billing_period(
     assert retain(new, path, next_month) == fixed
     assert not new.put_keys
 
-    with sqlite3.connect(path) as database:
+    with closing(sqlite3.connect(path)) as database, database:
         database.execute("UPDATE economic_source_records SET record_count=11")
     with pytest.raises(ValueError, match="original failed integrity"):
         inputs.rebuild_economic_input(new, path, fixed)
-    with sqlite3.connect(path) as database:
+    with closing(sqlite3.connect(path)) as database, database:
         database.execute("DELETE FROM economic_source_documents WHERE request_key='2020-01-01'")
     with pytest.raises(ValueError, match="original is unavailable"):
         inputs.rebuild_economic_input(new, path, fixed)

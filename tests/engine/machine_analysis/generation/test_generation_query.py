@@ -26,7 +26,7 @@ def test_pinned_research_read_does_not_treat_an_unreadable_store_as_a_missing_ge
         path.touch()
     elif state in ("old-schema", "no-table"):
         initialize_run_store(path)
-        with sqlite3.connect(path) as connection:
+        with closing(sqlite3.connect(path)) as connection, connection:
             if state == "old-schema":
                 connection.execute("PRAGMA user_version = 1")
             else:

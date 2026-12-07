@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
@@ -87,7 +88,7 @@ def test_publication_scope_clocks_values_and_old_body_is_never_opened(tmp_path, 
         )
     assert store.publish(identity, compact)
     assert not store.publish(identity, compact)
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         (wire,) = conn.execute(
             "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (identity,)
         ).fetchone()
@@ -195,7 +196,7 @@ def test_retained_discovery_scope_still_reads_and_retries_exactly(tmp_path):
         result=replace(compact.result, rows=compact.result.rows[:-1]),
     )
     payload = encode_json(TypeAdapter(ScreeningSelection).dump_python(historical, mode="json"))
-    with sqlite3.connect(runs) as connection:
+    with closing(sqlite3.connect(runs)) as connection, connection:
         connection.execute(
             "INSERT INTO screening_selection VALUES (?,?,?,?)",
             (
@@ -248,7 +249,7 @@ def test_missing_source_is_an_explicit_member_not_an_absent_or_duplicate_row(tmp
         store.publish("wrong", sparse)
     with pytest.raises(ValueError, match="version or identity"):
         store.publish(identity.removesuffix("v1") + "unknown", sparse)
-    with sqlite3.connect(path) as c:
+    with closing(sqlite3.connect(path)) as c, c:
         blob = c.execute(
             "select payload_gzip from screening_selection where selection_id=?", (identity,)
         ).fetchone()[0]
@@ -309,7 +310,7 @@ def test_non_numbers_and_nonfinite_amounts_never_become_observed_value(tmp_path,
     source = replace(source, result=replace(source.result, rows=(first, *source.result.rows[1:])))
     store = ScreeningSelectionStore(path)
     assert store.publish(identity, source)
-    with sqlite3.connect(path) as c:
+    with closing(sqlite3.connect(path)) as c, c:
         original = json.loads(
             gzip.decompress(c.execute("select payload_gzip from screening_selection").fetchone()[0])
         )
@@ -343,7 +344,7 @@ def test_saved_v1_and_new_v3_require_exact_policy_identity(tmp_path, monkeypatch
     meta, _, v1, old_id = fixed(runs)
     store = ScreeningSelectionStore(runs)
     assert store.publish(old_id, v1)
-    with sqlite3.connect(runs) as connection:
+    with closing(sqlite3.connect(runs)) as connection:
         (old_blob,) = connection.execute(
             "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (old_id,)
         ).fetchone()
@@ -372,7 +373,7 @@ def test_saved_v1_and_new_v3_require_exact_policy_identity(tmp_path, monkeypatch
     assert (
         discovery_index.read_discovery_index(path=runs, selection_id=new_id).rows == v3.result.rows
     )
-    with sqlite3.connect(runs) as connection:
+    with closing(sqlite3.connect(runs)) as connection:
         (retained_blob,) = connection.execute(
             "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (old_id,)
         ).fetchone()
@@ -385,7 +386,7 @@ def test_unknown_discovery_index_does_not_open_body(tmp_path, monkeypatch, pinne
     _, _, v1, old_id = fixed(runs)
     assert ScreeningSelectionStore(runs).publish(old_id, v1)
     reserved = old_id.removesuffix("v1") + "v2"
-    with sqlite3.connect(runs) as connection:
+    with closing(sqlite3.connect(runs)) as connection, connection:
         connection.execute("UPDATE screening_selection SET selection_id=?", (reserved,))
     before = runs.read_bytes()
     monkeypatch.setattr(gzip, "decompress", lambda *_: pytest.fail("unknown index body was opened"))
