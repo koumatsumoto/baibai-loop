@@ -10,9 +10,14 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecCompanyFactsCapture,
     SecFilingWitness,
     SecIssuerUsdObservation,
+    SecPublicFilingObservation,
     SecReportedDuration,
     SecRevenueAmbiguity,
     observe_sec_comparatives,
+    sec_filing_index_url,
+)
+from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
+    select_sec_fiscal_periods,
 )
 
 _CIK = "0000000042"
@@ -223,3 +228,47 @@ def test_fresh_comparison_does_not_bypass_bound_receipt_or_issuer():
         _observe(_capture(_sample(), cik=27))
     with pytest.raises(ValueError, match="SHA-256"):
         _observe(replace(source, body=source.body + b" "))
+
+
+@pytest.mark.parametrize("case", ["reported", "primary", "prior_mismatch"])
+def test_annual_statement_sales_use_the_same_paired_subtotals_as_quarters(case):
+    # Jacobs FY 2026 10-K R5: 53 weeks versus 52. Keep the reported basis, not organic sales.
+    cik, accession = "0000052988", "0001628280-26-075495"
+    current = SecReportedDuration(date(2025, 9, 27), date(2026, 10, 2))
+    prior = SecReportedDuration(date(2024, 9, 28), date(2025, 9, 26))
+    accepted = datetime.fromisoformat("2026-11-23T21:13:24Z")
+    cutoff = accepted + timedelta(days=1)
+    filing = SecFilingWitness(cik, accession, "10-K", "filing", accepted, None, None, cutoff)
+    index = SecPublicFilingObservation(
+        cik, accession, cutoff, "index", sec_filing_index_url(cik, accession), current.end
+    )
+    inclusive = "RevenueFromContractWithCustomerIncludingAssessedTax"
+    values = {
+        inclusive: (15_776_851_000, 12_029_783_000),
+        "CostOfGoodsAndServicesSold": (12_488_653_000, 9_044_849_000),
+        "GrossProfit": (3_288_198_000, 2_984_934_000 + (case == "prior_mismatch")),
+        _INCOME: (769_730_000, 863_634_000),
+    }
+    if case == "primary":
+        values[_REVENUE] = (111, 99)
+    facts = {
+        key: [
+            _fact(period, value, accn=accession, form="10-K", fp="FY")
+            for period, value in zip((current, prior), pair, strict=True)
+        ]
+        for key, pair in values.items()
+    }
+    capture = replace(_capture(facts, cik=int(cik)), received_at=cutoff)
+    selection = select_sec_fiscal_periods(
+        capture, ((filing, index),), expected_cik=cik, cutoff=cutoff
+    )
+    assert selection is not None
+    row = _by_metric(selection.periodic.observe(issuer_cik=cik, cutoff=cutoff))["revenue"]
+    assert (row.basis, row.current_period, row.prior_period) == ("annual", current, prior)
+    if case == "prior_mismatch":
+        assert row.current == row.prior == "unmapped_concept_or_unit"
+    else:
+        expected = _REVENUE if case == "primary" else inclusive
+        assert (row.current.amount, row.prior.amount) == values[expected]
+        assert row.current.concept == row.prior.concept == f"us-gaap:{expected}"
+        assert row.current.filing.accession == row.prior.filing.accession == accession

@@ -316,6 +316,7 @@ def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, or
         ":recipe:native-fiscal-v12",
         ":recipe:native-fiscal-v13",
         ":recipe:native-fiscal-v14",
+        ":recipe:native-fiscal-v15",
     ],
 )
 def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_caller_selector(
@@ -335,7 +336,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v15"
+    assert result.reference == bundle + ":recipe:native-fiscal-v16"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
