@@ -8,7 +8,7 @@ const labels: Record<SavedPriceValueView['status'], string> = {
   undetermined: '価値と価格の比較は未確定',
 }
 
-export function PriceValueFinding({ assessment }: { assessment: SavedAssessmentView | null }) {
+export function PriceValueFinding({ assessment, openedAt }: { assessment: SavedAssessmentView | null; openedAt?: string }) {
   const finding = assessment?.price_value_case
   if (assessment == null || finding == null) {
     return <section aria-label="一株の価値と価格" className="text-sm text-muted-foreground">
@@ -19,11 +19,18 @@ export function PriceValueFinding({ assessment }: { assessment: SavedAssessmentV
   }
   const quote = finding.observed_quote
   const condition = finding.price_only_condition
+  const lastTradeDay = finding.acquisition_limit?.last_eligible_trade_date
+  // Use the Tokyo date when the report was opened, not intraday market state.
+  const acquisitionDayPassed = lastTradeDay != null && openedAt !== undefined
+    && lastTradeDay < formatJstDateTime(openedAt).slice(0, 10)
   const sourceIds = [...new Set([...(quote?.source_ids ?? []), ...finding.value_facts.flatMap(fact => fact.source_ids)])]
   return <section aria-label="一株の価値と価格" className="grid min-w-0 gap-2 rounded-lg border p-4">
     <div>
       <p className="text-xs text-muted-foreground">一株の価値と価格 · 評価日 <time dateTime={assessment.as_of}>{assessment.as_of}</time></p>
-      <h4 className="mt-1 text-base font-semibold">{condition == null ? labels[finding.status] : 'この価格では支持せず、価格条件を待つ'}</h4>
+      <h4 className="mt-1 text-base font-semibold">{acquisitionDayPassed
+        ? `保存時の判断：${labels[finding.status]}`
+        : condition == null ? labels[finding.status] : 'この価格では支持せず、価格条件を待つ'}</h4>
+      {acquisitionDayPassed && <p className="text-sm">閲覧日には取得できる最終立会を過ぎています。この権利を前提とした保存評価・価格条件は、現在の買付には使えません。</p>}
     </div>
     {quote != null ? <p className="text-sm tabular-nums">
       評価の参照価格：{quote.price_yen} 円／株（<time dateTime={quote.as_of}>{quote.as_of}</time>・{quote.price_basis === 'last_close_unadjusted' ? '未調整終値' : quote.price_basis === 'realtime' ? '時点値' : quote.price_basis}）
@@ -32,8 +39,8 @@ export function PriceValueFinding({ assessment }: { assessment: SavedAssessmentV
     {finding.price_compatible_conditions != null && <p className="whitespace-pre-wrap break-words text-sm leading-6">この価格と両立する条件：{finding.price_compatible_conditions}</p>}
     <p className="whitespace-pre-wrap break-words text-sm leading-6">普通株主にとっての根拠：{assessment.investment_case_explanation}</p>
     {finding.acquisition_limit != null && <p className="text-sm leading-6">
-      評価に含めた権利を最後に取得できる立会：{finding.acquisition_limit.last_eligible_trade_date == null
-        ? '未確認' : <time dateTime={finding.acquisition_limit.last_eligible_trade_date}>{finding.acquisition_limit.last_eligible_trade_date}</time>}（入金日ではありません）
+      評価に含めた権利を最後に取得できる立会：{lastTradeDay == null
+        ? '未確認' : <time dateTime={lastTradeDay}>{lastTradeDay}</time>}（入金日ではありません）
     </p>}
     {condition != null && <p className="whitespace-pre-wrap break-words text-sm leading-6">
       同じ権利・事業前提での価格条件：{condition.explanation}

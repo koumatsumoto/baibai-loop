@@ -486,14 +486,14 @@ function HoldingReason({ item }: { item: SavedHoldItemView | SavedSellItemView }
   )
 }
 
-export function ProposalItemCard({ item }: { item: ProposalItem }) {
+export function ProposalItemCard({ item, openedAt }: { item: ProposalItem; openedAt?: string }) {
   return (
     <SectionCard headingLevel={3} meta={<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <Badge variant="secondary">資金の判断：{proposalActionLabel(item)} · {item.action}</Badge>
       <SavedBuySession item={item} />
     </div>} padded title={item.ticker}>
       <div className="grid min-w-0 gap-5">
-        <PriceValueFinding assessment={item.assessment} />
+        <PriceValueFinding assessment={item.assessment} openedAt={openedAt} />
         <div className="grid gap-2" data-report-summary>
           <p className="whitespace-pre-wrap break-words text-base leading-8">{item.rationale}</p>
         </div>
@@ -616,6 +616,8 @@ export function ProposalReport({ proposal, item, generatedAt, above }: {
   generatedAt: string
   above?: ReactNode
 }) {
+  // An already published report can outlast its quote or acquisition window.
+  const [openedAt] = useState(() => new Date().toISOString())
   const { corrections, human_reports: humanReports } = proposal
   const correctionNotice = isCorrectedProposal(proposal)
     ? '表示中は訂正で候補から外れた提案です。採用候補ではありません。'
@@ -649,7 +651,7 @@ export function ProposalReport({ proposal, item, generatedAt, above }: {
         </SectionCard>}
         <section aria-labelledby="proposal-items-heading" className="grid min-w-0 gap-4">
           <h2 className="text-lg font-semibold" id="proposal-items-heading">銘柄別の行動と条件</h2>
-          <ProposalItemCard item={item} />
+          <ProposalItemCard item={item} openedAt={openedAt} />
         </section>
       </div>
       <details className="rounded-lg border bg-card p-5 sm:p-6">
