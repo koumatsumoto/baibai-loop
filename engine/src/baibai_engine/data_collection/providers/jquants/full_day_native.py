@@ -237,12 +237,16 @@ class FixedFullDayL1:
             raise LakePublishError("legacy pending full-day L1 commit requires explicit recovery")
         return value
 
-    def plan(self, *, start: date, end: date, revision_overlap_days: int) -> tuple[date, ...]:
-        if start > end or revision_overlap_days < 0:
+    def plan(
+        self, *, start: date | None, end: date, revision_overlap_days: int
+    ) -> tuple[date, ...]:
+        if (start is not None and start > end) or revision_overlap_days < 0:
             raise ValueError("invalid full-day acquisition interval")
         value = self.value()
         scopes = value["scopes"]
         recent = end - timedelta(days=revision_overlap_days)
+        if start is None:
+            start = min(recent, min((date.fromisoformat(day) for day in scopes), default=recent))
         return tuple(
             day
             for offset in range((end - start).days + 1)
