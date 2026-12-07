@@ -28,6 +28,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarResponse,
     read_paper_us_calendar,
 )
+from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_proposal import (
     CloseProof,
@@ -35,6 +36,7 @@ from baibai_engine.investment_judgment.us_proposal import (
     ReportReview,
     ReviewedReport,
     SipCloseProof,
+    SIPRetainedCloseUnavailable,
     USProposalDraft,
     USProposalPriceUnverified,
     USProposalReview,
@@ -264,6 +266,18 @@ def _current_calendar(args: argparse.Namespace) -> AlpacaCalendarReading:
 
 
 def _proof(draft: ReportDraft, args: argparse.Namespace) -> CloseProof | None:
+    if args.native_daily_close:
+        if (
+            draft.daily_close is None
+            or draft.daily_close.basis != "retained_l1_daily_aggregate_unadjusted"
+        ):
+            raise ValueError("native daily close requires an L1 citation")
+        # Use one validated body for the operation, before opening any App write lock.
+        with closing(Boto3R2Store(bucket="baibai-stores")) as store:
+            day = read_alpaca_sip_day(store, session=draft.expected_session_et)
+        if day is None:
+            raise SIPRetainedCloseUnavailable("not_saved")
+        return day
     if args.daily_close_proof is not None:
         capture, committed = _daily_close_proof(draft, args.daily_close_proof)
         if draft.requires_daily_handoff and not committed:
@@ -365,6 +379,11 @@ def build_parser() -> _Parser:
             type=Path,
             metavar="CAPTURE",
             help="private fixed receipt manifest for the raw SIP daily close",
+        )
+        sources.add_argument(
+            "--native-daily-close",
+            action="store_true",
+            help="use the same selected current L1 SIP day",
         )
     return parser
 
@@ -498,6 +517,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             )
     except R2OperationStopped:
         print("FAIL R2 reads stopped", file=sys.stderr)
+        return 2
+    except SIPRetainedCloseUnavailable as error:
+        print(f"FAIL US native daily close: {error.reason}", file=sys.stderr)
         return 2
     except USProposalPriceUnverified:
         print("FAIL US proposal price unverified", file=sys.stderr)

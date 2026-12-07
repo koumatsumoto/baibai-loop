@@ -1,24 +1,34 @@
 """Bind a chosen US Runs candidate through independent reviews without pinning old reports."""
 
 import json
+import socket
 import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
 import pytest
+from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.helpers.us_research_admission import (
+    _synthetic_calendar,
     calendar_flags,
     write_calendar_capture,
     write_sip_daily_price,
 )
 from tests.helpers.us_research_admission import run_with_synthetic_current as main
 from tests.tools.test_us_research_report import _draft, _write
+from tools.experiments import us_research_report
 from tools.experiments.us_research_report import main as author
 
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
-from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
+from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX
+from baibai_engine.investment_judgment.us_proposal import (
+    ReportDraft,
+    admit_new_us_report,
+    sip_daily_close_fields,
+)
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
@@ -72,6 +82,7 @@ def screening(tmp_path, monkeypatch):
                     "primary_mic": venue,
                     "ticker": "GOOGL",
                     "price_source": "alpaca_sip_daily_split",
+                    "price_path": {"latest_close": "120.03"},
                 },
             )
         ]
@@ -245,6 +256,213 @@ def test_screened_report_and_proposal_are_signed_and_self_contained_after_save(
     ]
     assert (served["venue"], served["draft_sha256"]) == (venue, second_binding["draft_sha256"])
     assert "screening_basis" not in served
+
+
+def _retained_sip_fixture(screening):
+    runs, raw = screening()
+    instrument = UUID(int=1)
+    raw.update(
+        comparison=_draft()["comparison"],
+        unresolved=[],
+        daily_close={
+            "origin": "alpaca_sip_daily_close",
+            "basis": "retained_l1_daily_aggregate_unadjusted",
+            "symbol": "GOOGL",
+            "session_et": _DAY.isoformat(),
+            "price_usd": "119.94",
+            "observed_at": "2026-11-27T18:20:00Z",
+            "native_response_sha256": "a" * 64,
+            "venue": "XNAS",
+            "instrument_id": f"us:alpaca:{instrument}",
+        },
+    )
+    bar = {
+        "asset_id": str(instrument),
+        "mic": "XNAS",
+        "symbol": "GOOGL",
+        "open": "117",
+        "high": "121",
+        "low": "116",
+        "close": "119.94",
+        "volume": "200",
+        "received_at": "2026-11-27T18:20:00Z",
+        "receipt_sha256": "a" * 64,
+    }
+    day = {
+        "session": _DAY.isoformat(),
+        "closed_at": "2026-11-27T18:00:00Z",
+        "scope_sha256": "b" * 64,
+        "bars": [bar],
+        "missing": [],
+        "unverified": [],
+    }
+    return runs, raw, day, bar
+
+
+def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_alpaca(
+    tmp_path, capsys, monkeypatch, screening
+):
+    runs, raw, day, bar = _retained_sip_fixture(screening)
+    app = tmp_path / APPLICATION_DB_PATH
+
+    class InspectRead(CheckedMemoryR2Store):
+        def get_checked_object(self, key, *, max_bytes):
+            if app.exists():
+                with closing(sqlite3.connect(app, timeout=0)) as check:
+                    check.execute("BEGIN IMMEDIATE")
+            return super().get_checked_object(key, max_bytes=max_bytes)
+
+    def no_network(*_args, **_kwargs):
+        pytest.fail("using retained evidence attempted a provider connection")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    store = InspectRead()
+    monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
+    key = f"{PREFIX}{_DAY}.json"
+    store.store_object(key, canonical_json(day).encode())
+    flags = ["--runs-path", str(runs), "--native-daily-close"]
+    draft = _write(tmp_path / "native-draft.json", raw)
+    assert main(["draft-digest", draft, *flags]) == 0
+    analysis_binding = json.loads(capsys.readouterr().out)
+    report_review = _write(
+        tmp_path / "analysis-peer.json",
+        {
+            **analysis_binding,
+            "reviewer_identity": "independent synthetic researcher",
+            "reviewed_at": "2026-11-28T16:00:00Z",
+            "conclusion": "pass",
+            "notes": "同じ保存済み無調整値を確認。",
+        },
+    )
+    # A late receipt for another instrument does not change GOOGL's signed source.
+    day["bars"].append({**bar, "symbol": "GOOG", "asset_id": str(UUID(int=2))})
+    store.store_object(key, canonical_json(day).encode())
+    analysis = str(tmp_path / "native-analysis.json")
+    assert main(["save", draft, report_review, "--output", analysis, *flags]) == 0
+    assert main(["render", analysis]) == 0
+    rendered = capsys.readouterr().out
+    assert "Alpaca SIPの無調整日足終値: USD 119.94" in rendered
+    assert "保持L1" in rendered
+    assert "/bars/" not in rendered
+    decision = _write(
+        tmp_path / "native-decision.json",
+        {
+            "proposal_id": "us-proposal-native-synthetic",
+            "author_identity": "synthetic decision author",
+            "prepared_at": "2026-11-28T17:00:00Z",
+            "action": "no_action",
+            "reason": "合成の比較。",
+            "revisit_when": "比較の条件が変わったとき。",
+        },
+    )
+    assert main(["proposal-digest", analysis, decision, *flags]) == 0
+    proposal_binding = json.loads(capsys.readouterr().out)
+    review = _write(
+        tmp_path / "proposal-peer.json",
+        {
+            **proposal_binding,
+            "reviewer_identity": "independent synthetic decision reviewer",
+            "reviewed_at": "2026-11-28T18:00:00Z",
+            "conclusion": "pass",
+            "notes": "現金との比較と価格を確認。",
+        },
+    )
+    initialize_database(app)
+    publish = ["proposal-save", analysis, decision, review, "--db", str(app), *flags]
+    # A changed source or later receipt must not pass even at the same quoted price.
+    for edit in (
+        {"receipt_sha256": "c" * 64},
+        {"received_at": "2026-11-28T14:00:00.000001Z"},
+    ):
+        day["bars"][0] = {**bar, **edit}
+        store.store_object(key, canonical_json(day).encode())
+        assert main(publish) == 2
+        capsys.readouterr()
+        with closing(sqlite3.connect(app)) as check:
+            assert check.execute("SELECT count(*) FROM us_equity_proposal").fetchone() == (0,)
+    day["bars"][0] = bar
+    store.store_object(key, canonical_json(day).encode())
+    assert main(publish) == 0
+    assert json.loads(capsys.readouterr().out) == proposal_binding
+    assert store.get_keys == [key] * 6
+    assert not store.put_keys
+    export_read_models(tmp_path, tmp_path / "serving")
+    served = json.loads((tmp_path / "serving/views/latest-us-proposal.json").read_bytes())[
+        "proposal"
+    ]
+    assert served["draft_sha256"] == proposal_binding["draft_sha256"]
+    assert served["comparison_price"] == {
+        "origin": "alpaca_sip_daily_close",
+        "price_usd": "119.94",
+        "observed_at": "2026-11-27T18:20:00Z",
+    }
+
+
+@pytest.mark.parametrize(
+    ("fault", "result"),
+    [
+        ("zero volume", "zero_volume"),
+        ("not returned", "not_returned"),
+        ("fetch failed", "capture_unverified"),
+        ("wrong instrument", "outside_scope"),
+        ("not saved", "not_saved"),
+    ],
+)
+def test_native_daily_close_never_substitutes_for_a_missing_trade(
+    tmp_path, capsys, monkeypatch, screening, fault, result
+):
+    runs, raw, day, bar = _retained_sip_fixture(screening)
+    store = CheckedMemoryR2Store()
+    monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
+    day["bars"] = []
+    if fault == "zero volume":
+        day["zero_volume"] = [{**bar, "volume": "0"}]
+    elif fault == "not returned":
+        day["missing"] = [bar["asset_id"]]
+    elif fault == "fetch failed":
+        day["unverified"] = [bar["asset_id"]]
+    elif fault == "wrong instrument":
+        day["bars"] = [{**bar, "asset_id": str(UUID(int=2))}]
+    if fault != "not saved":
+        store.store_object(f"{PREFIX}{_DAY}.json", canonical_json(day).encode())
+    draft = _write(tmp_path / "native-draft.json", raw)
+    assert main(["draft-digest", draft, "--runs-path", str(runs), "--native-daily-close"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"FAIL US native daily close: {result}\n"
+
+
+@pytest.mark.parametrize("fault", ["wrong ticker", "wrong venue", "wrong session", "wrong SHA"])
+def test_native_daily_close_requires_the_exact_observed_listing_and_verified_day(
+    tmp_path, capsys, monkeypatch, screening, fault
+):
+    runs, raw, day, bar = _retained_sip_fixture(screening)
+    if fault == "wrong ticker":
+        bar["symbol"] = "GOOG"
+    elif fault == "wrong venue":
+        bar["mic"] = "XNYS"
+    elif fault == "wrong session":
+        day["closed_at"] = "2026-11-27T21:00:00Z"
+        bar["received_at"] = "2026-11-27T21:20:00Z"
+        raw["daily_close"]["observed_at"] = bar["received_at"]
+    store = CheckedMemoryR2Store()
+    monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
+    store.store_object(
+        f"{PREFIX}{_DAY}.json",
+        canonical_json(day).encode(),
+        sha256="c" * 64 if fault == "wrong SHA" else None,
+    )
+    draft = _write(tmp_path / "native-draft.json", raw)
+    assert main(["draft-digest", draft, "--runs-path", str(runs), "--native-daily-close"]) == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_typed_native_daily_report_cannot_bypass_candidate_admission(screening):
+    _, raw, _, _ = _retained_sip_fixture(screening)
+    draft = ReportDraft.model_validate(raw).model_copy(update={"screening_basis": None})
+    checked = draft.prepared_at
+    with pytest.raises(ValueError, match="retained daily price requires the selected US listing"):
+        admit_new_us_report(draft, _synthetic_calendar(draft, checked), checked_at=checked)
 
 
 @pytest.mark.parametrize(
