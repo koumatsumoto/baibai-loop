@@ -348,7 +348,7 @@ def test_tsr_all_history_collects_original_json_from_provider_floor(tmp_path, mo
     )[0]
     assert isinstance(outcome, acquisition.SourceRefreshSuccess)
     assert fetch.call_args.kwargs["start"] == date(2003, 1, 1)
-    assert fetch.call_args.kwargs["force"] is True
+    assert fetch.call_args.kwargs["reusable"] == {}
     result = IndicatorsService(database).get_range(
         series.series_id, start=date(2003, 1, 1), end=date(2026, 7, 20)
     )

@@ -147,7 +147,7 @@ def refresh_sources(
                             start=missing_start,
                             end=missing_end,
                             context=context,
-                            recheck_existing=False,
+                            reuse_pmi_releases=True,
                         )
                         first = min(first, missing_start)
                 outcomes.append(SourceRefreshSuccess(source_id, first, source_end, received))
@@ -212,31 +212,29 @@ def _refresh_source(
     start: date,
     end: date,
     context: FetchContext,
-    recheck_existing: bool = True,
+    reuse_pmi_releases: bool = False,
 ) -> int:
     started = datetime.now(UTC)
     received = 0
     try:
         context.check_deadline()
         if source.provider in DOCUMENT_PROVIDERS:
-            # Matsui always receives the current page once. Even an older scoped
-            # input need not enumerate its document history to plan that request.
-            existing = (
-                {}
-                if source.provider == "matsui_margin"
-                else {
+            # Only gap recovery can skip a matching PMI release. An ordinary
+            # recheck must fetch corrections, even at an unchanged URL.
+            reusable = (
+                {
                     item.request_key: item
                     for item in read_document_metadata(connection, source.source_id)
                 }
+                if reuse_pmi_releases and source.provider == "spglobal_pmi"
+                else {}
             )
             for document in fetch_source_documents(
                 source,
                 start=start,
                 end=end,
                 context=context,
-                existing=existing,
-                force=context.purpose == "rebuild",
-                recheck_existing=recheck_existing,
+                reusable=reusable,
             ):
                 if document.source_id != source.source_id:
                     raise ValueError(f"provider returned a document for {document.source_id}")
@@ -244,18 +242,18 @@ def _refresh_source(
                     store_document(connection, document)
                 received += 1
         elif source.provider == "jquants_options":
-            known = stored_days(connection, start, end, source_id=source.source_id)
+            # Only a rebuild skips already received days older than the 14-day
+            # correction window; normal requests never consult the day index.
+            skip_days = (
+                stored_days(connection, start, end - timedelta(days=15), source_id=source.source_id)
+                if context.purpose == "rebuild" and (end - start).days > 14
+                else set()
+            )
             with ExitStack() as resources:
                 client = None
                 for offset in range((end - start).days + 1):
                     day = start + timedelta(days=offset)
-                    if day.weekday() >= 5:
-                        continue
-                    if (
-                        context.purpose == "rebuild"
-                        and day in known
-                        and day < end - timedelta(days=14)
-                    ):
+                    if day.weekday() >= 5 or day in skip_days:
                         continue
                     if client is None:
                         client = resources.enter_context(closing(OptionChainSource(context)))

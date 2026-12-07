@@ -144,16 +144,16 @@ def test_pmi_keeps_received_pdf_when_manifest_has_a_later_gap(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize(
-    ("force", "changed_url", "changed_metadata", "expected"),
+    ("reuse", "changed_url", "changed_metadata", "expected"),
     [
         (False, False, False, 1),
-        (True, False, False, 1),
-        (False, True, False, 1),
-        (False, False, True, 1),
+        (True, False, False, 0),
+        (True, True, False, 1),
+        (True, False, True, 1),
     ],
 )
-def test_pmi_rechecks_received_urls_in_ordinary_selected_range_refresh(
-    monkeypatch, force, changed_url, changed_metadata, expected
+def test_pmi_recovery_reuses_only_the_same_release_metadata(
+    monkeypatch, reuse, changed_url, changed_metadata, expected
 ):
     source = require_source("spglobal-jp-pmi-mfg")
     url = "https://www.pmi.spglobal.com/Public/Home/PressRelease/" + "a" * 32
@@ -187,8 +187,7 @@ def test_pmi_rechecks_received_urls_in_ordinary_selected_range_refresh(
                 end=date(2026, 7, 5),
                 session=context.session,
                 context=context,
-                existing={old.request_key: old},
-                force=force,
+                reusable={old.request_key: old} if reuse else {},
             )
         )
     assert len(fetched) == len(documents) == expected

@@ -19,10 +19,16 @@ from baibai_engine.data_collection.transport.context import FetchContext, Provid
 DAY = date(2026, 7, 20)
 
 
-@pytest.mark.parametrize("provider", ["spglobal_pmi", "tsr_bankruptcies", "matsui_margin"])
-def test_document_refresh_passes_receipt_scope_without_loading_old_bodies(
-    tmp_path, monkeypatch, provider
-):
+@pytest.mark.parametrize(
+    ("provider", "recover"),
+    [
+        ("spglobal_pmi", True),
+        ("spglobal_pmi", False),
+        ("tsr_bankruptcies", False),
+        ("matsui_margin", False),
+    ],
+)
+def test_only_pmi_recovery_needs_prior_document_metadata(tmp_path, monkeypatch, provider, recover):
     source = replace(load_sources()["spglobal-jp-pmi-mfg"], provider=provider)
     old = SourceDocument(
         source_id=source.source_id,
@@ -43,14 +49,14 @@ def test_document_refresh_passes_receipt_scope_without_loading_old_bodies(
     )
     inspected = []
 
-    def fetch(definition, *, existing, **kwargs):
+    def fetch(definition, *, reusable, **kwargs):
         assert definition == source
-        if provider == "matsui_margin":
-            assert existing == {}
-            inspected.append(existing)
+        if not recover:
+            assert reusable == {}
+            inspected.append(reusable)
             return ()
-        assert list(existing) == [latest.request_key]
-        stored = existing[latest.request_key]
+        assert list(reusable) == [latest.request_key]
+        stored = reusable[latest.request_key]
         for field in (
             "source_id",
             "request_key",
@@ -78,11 +84,16 @@ def test_document_refresh_passes_receipt_scope_without_loading_old_bodies(
                 sqlite3.SQLITE_DENY
                 if action == sqlite3.SQLITE_READ
                 and table == "economic_source_documents"
-                and (provider == "matsui_margin" or column == "payload")
+                and (not recover or column == "payload")
                 else sqlite3.SQLITE_OK
             )
         )
-        assert acquisition._refresh_source(conn, source, start=DAY, end=DAY, context=ctx) == 0
+        assert (
+            acquisition._refresh_source(
+                conn, source, start=DAY, end=DAY, context=ctx, reuse_pmi_releases=recover
+            )
+            == 0
+        )
         assert len(inspected) == 1
 
 
