@@ -493,8 +493,6 @@ def test_handoff_validation_timer_counts_only_entered_checks_including_failure(
 
 
 def test_candidate_lease_expires_during_checksum_before_any_put(tmp_path, setup, monkeypatch):
-    from types import SimpleNamespace
-
     from baibai_jobs.integration import economic_sources
 
     store, _, handle = setup
@@ -503,20 +501,16 @@ def test_candidate_lease_expires_during_checksum_before_any_put(tmp_path, setup,
     put_keys = list(store.put_keys)
     moment = handle.acquired_at_utc
     verify_held = economic_sources.verify_held
-    digest = economic_sources.hashlib
+    checksum = economic_sources.upload_checksums
 
-    def finish_candidate_checksum(stream, method):
+    def finish_candidate_checksum(path):
         nonlocal moment
-        result = digest.file_digest(stream, method)
+        result = checksum(path)
         # The snapshot already exists, but its conditional upload has not started.
         moment = handle.expires_at_utc
         return result
 
-    monkeypatch.setattr(
-        economic_sources,
-        "hashlib",
-        SimpleNamespace(md5=digest.md5, file_digest=finish_candidate_checksum),
-    )
+    monkeypatch.setattr(economic_sources, "upload_checksums", finish_candidate_checksum)
     monkeypatch.setattr(
         economic_sources,
         "verify_held",

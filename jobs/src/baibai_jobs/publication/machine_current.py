@@ -37,6 +37,7 @@ from baibai_engine.storage.snapshots.release import (
     MachineRole,
     machine_member_key,
 )
+from baibai_engine.storage.snapshots.sources import upload_checksums
 from baibai_engine.storage.sqlite.source_cache.lake_origin import (
     LakeStoreOrigin,
     read_lake_store_origin,
@@ -178,20 +179,6 @@ def _require_sealed_body(path: Path) -> int:
     return size
 
 
-def _checksums(path: Path) -> tuple[str, str, int]:
-    sha = hashlib.sha256()
-    md5 = hashlib.md5(usedforsecurity=False)
-    size = 0
-    with path.open("rb") as source:
-        while chunk := source.read(8 * 1024 * 1024):
-            sha.update(chunk)
-            md5.update(chunk)
-            size += len(chunk)
-    if size == 0:
-        raise LakePublishError("cannot stage an empty machine member")
-    return sha.hexdigest(), base64.b64encode(md5.digest()).decode(), size
-
-
 def _stage_member(
     store: ObjectStore,
     key: str,
@@ -200,7 +187,9 @@ def _stage_member(
     expected_size: int,
     multipart_lease: Callable[[], None] | None = None,
 ) -> MachineMember:
-    sha256, md5, size = _checksums(path)
+    sha256, md5, size = upload_checksums(path)
+    if size == 0:
+        raise LakePublishError("cannot stage an empty machine member")
     if size != expected_size:
         raise LakePublishError("sealed machine member size changed before staging")
     if multipart_lease is None:
