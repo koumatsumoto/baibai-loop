@@ -20,12 +20,11 @@ from baibai_engine.investment_judgment.stock_assessment.store import (
     require_assessment_ref,
 )
 from baibai_engine.investment_judgment.trade_proposal.conditions import (
-    assessment_quote_basis,
     buy_evaluation_payload,
     buy_evaluator,
+    evaluate_holding_item,
     has_verified_business_rebuttal,
     no_action_blocker,
-    proposal_quote,
     terms_unavailable_reasons,
 )
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
@@ -41,9 +40,6 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
     proposal_draft_sha256,
 )
 from baibai_engine.investment_judgment.trade_proposal.fingerprint import proposal_inputs_fingerprint
-from baibai_engine.investment_judgment.trade_proposal.holding_policy import (
-    evaluate_holding_proposal,
-)
 from baibai_engine.investment_judgment.trade_proposal.inputs import (
     DEFAULT_BUDGET_MAX_YEN,
     DEFAULT_BUDGET_MIN_YEN,
@@ -66,7 +62,6 @@ from baibai_engine.portfolio.holdings.market_observations import (
     OrderSessionBounds,
     read_order_session_bounds,
 )
-from baibai_engine.portfolio.policy import PORTFOLIO_POLICY
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.paths import MARKET_DB_PATH
@@ -159,32 +154,15 @@ def _validate_action(
                 )
             )
     else:
-        quote = proposal_quote(inputs, item.ticker)
-        result_holding = evaluate_holding_proposal(
-            pair.document,
+        result_holding = evaluate_holding_item(
+            item,
+            pair,
             position=item.position,
-            as_of=now.astimezone(JST).date(),
-            quote=quote,
-            price_basis_confirmed=assessment_quote_basis(
-                pair.document,
-                quote,
-                sqlite_path=sqlite_path,
-                now=now,
-                market_connection=market_connection,
-            ),
-            remaining_reward=item.remaining_reward,
-            case_reassessment_reason=item.case_reassessment_reason,
-            primary_verified=pair.review.primary_source_check == "verified",
-            reviewed=True,
+            inputs=inputs,
             latest=latest,
-            max_quote_age_days=PORTFOLIO_POLICY["valuation"]["market_price_max_age_days"],
-            conditional_recovery=item.conditional_recovery if item.action == "sell" else None,
-            board_lot=inputs.board_lot,
-            proposed_sell_limit_yen=(
-                item.terms.limit_price_yen
-                if item.action == "sell" and item.terms is not None
-                else None
-            ),
+            sqlite_path=sqlite_path,
+            now=now,
+            market_connection=market_connection,
         )
         calculation = {
             "current_price_projection": result_holding.current_price_projection,
