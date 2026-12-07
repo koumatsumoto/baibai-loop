@@ -13,7 +13,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
     SecCoverSecurity,
     SecFilingCoverCapture,
-    observe_sec_cover_security,
+    SecFilingCoverReader,
 )
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import SecListingIssuer
 
@@ -92,13 +92,8 @@ def _observe(
         _ACCEPTED,
         "/tickers/0",
     )
-    return observe_sec_cover_security(
-        receipt,
-        filing=filing,
-        primary_document=_PRIMARY,
-        association=SecListingIssuer((venue, symbol), "/data/0", reported.symbol, reported),
-        cutoff=cutoff,
-    )
+    reader = SecFilingCoverReader(receipt, filing, _PRIMARY, cutoff)
+    return reader.observe(SecListingIssuer((venue, symbol), "/data/0", reported.symbol, reported))
 
 
 @pytest.mark.parametrize(

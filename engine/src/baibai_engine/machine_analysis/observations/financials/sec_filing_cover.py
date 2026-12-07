@@ -5,6 +5,7 @@ import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cached_property
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 from xml.etree import ElementTree as ET  # nosec B405
@@ -267,68 +268,78 @@ def is_sec_filing_cover_original(
     return issuer in _contexts(root).values()
 
 
-def observe_sec_cover_security(
-    capture: SecFilingCoverCapture,
-    *,
-    filing: SecFilingWitness,
-    primary_document: str,
-    association: SecListingIssuer,
-    cutoff: datetime,
-) -> SecCoverSecurity | SecCoverUnavailable:
-    """Verify one bound security class, returning the symbol as written on the cover."""
-    primary_mic = association.listing_key[0]
-    reported = association.reported_ticker.symbol
-    if primary_mic not in US_PRIMARY_VENUES or not reported or reported != reported.strip():
-        raise ValueError("SEC cover requires an exact primary venue and SEC symbol")
-    issuer = SecEdgarQuery("submissions", filing.issuer_cik).cik
-    candidates = association.filing_cover_symbols
-    if association.issuer_cik != issuer or not candidates:
-        return "no_matching_context"
-    parsed = _read_filing_cover(
-        capture,
-        filing=filing,
-        primary_document=primary_document,
-        cutoff=cutoff,
-    )
-    if isinstance(parsed, str):
-        return parsed
-    root, namespaces = parsed
-    matches = []
-    for context, fields in _cover_fields(root, namespaces, issuer).items():
-        symbols = fields.get("TradingSymbol", set())
-        exchanges = fields.get("SecurityExchangeName", set())
-        titles = fields.get("Security12bTitle", set())
-        if symbols.isdisjoint(candidates) or not any(
-            _venue(label) == primary_mic for label in exchanges
-        ):
-            continue
-        if any(len(values) > 1 for values in (symbols, exchanges, titles)):
-            return "ambiguous_context"
-        if titles:
-            matches.append(
-                (context, next(iter(symbols)), next(iter(exchanges)), next(iter(titles)))
-            )
-    if len(matches) != 1:
-        return "ambiguous_context" if matches else "no_matching_context"
-    context, symbol, exchange, title = matches[0]
-    common = _common_stock(title)
-    if symbol != reported and (
-        common is not True
-        or any(
-            share_class.upper() != symbol[-1] for share_class in _CLASSES_IN_TITLE.findall(title)
+@dataclass(frozen=True)
+class SecFilingCoverReader:
+    """Read one original at one cutoff; each security still needs its own exact context."""
+
+    capture: SecFilingCoverCapture
+    filing: SecFilingWitness
+    primary_document: str
+    cutoff: datetime
+
+    @cached_property
+    def _fields(self) -> dict[str, dict[str, set[str]]] | SecCoverUnavailable:
+        parsed = _read_filing_cover(
+            self.capture,
+            filing=self.filing,
+            primary_document=self.primary_document,
+            cutoff=self.cutoff,
         )
-    ):
-        return "no_matching_context"
-    return SecCoverSecurity(
-        issuer,
-        filing.accession,
-        context,
-        symbol,
-        primary_mic,
-        title,
-        exchange,
-        common,
-        capture.received_at.astimezone(UTC),
-        capture.request_url,
-        capture.body_sha256,
-    )
+        if isinstance(parsed, str):
+            return parsed
+        root, namespaces = parsed
+        issuer = SecEdgarQuery("submissions", self.filing.issuer_cik).cik
+        return _cover_fields(root, namespaces, issuer)
+
+    def observe(self, association: SecListingIssuer) -> SecCoverSecurity | SecCoverUnavailable:
+        primary_mic = association.listing_key[0]
+        reported = association.reported_ticker.symbol
+        if primary_mic not in US_PRIMARY_VENUES or not reported or reported != reported.strip():
+            raise ValueError("SEC cover requires an exact primary venue and SEC symbol")
+        issuer = SecEdgarQuery("submissions", self.filing.issuer_cik).cik
+        candidates = association.filing_cover_symbols
+        if association.issuer_cik != issuer or not candidates:
+            return "no_matching_context"
+        fields_by_context = self._fields
+        if isinstance(fields_by_context, str):
+            return fields_by_context
+        matches = []
+        for context, fields in fields_by_context.items():
+            symbols = fields.get("TradingSymbol", set())
+            exchanges = fields.get("SecurityExchangeName", set())
+            titles = fields.get("Security12bTitle", set())
+            if symbols.isdisjoint(candidates) or not any(
+                _venue(label) == primary_mic for label in exchanges
+            ):
+                continue
+            if any(len(values) > 1 for values in (symbols, exchanges, titles)):
+                return "ambiguous_context"
+            if titles:
+                matches.append(
+                    (context, next(iter(symbols)), next(iter(exchanges)), next(iter(titles)))
+                )
+        if len(matches) != 1:
+            return "ambiguous_context" if matches else "no_matching_context"
+        context, symbol, exchange, title = matches[0]
+        common = _common_stock(title)
+        if symbol != reported and (
+            common is not True
+            or any(
+                share_class.upper() != symbol[-1]
+                for share_class in _CLASSES_IN_TITLE.findall(title)
+            )
+        ):
+            return "no_matching_context"
+        return SecCoverSecurity(
+            issuer,
+            self.filing.accession,
+            context,
+            symbol,
+            primary_mic,
+            title,
+            exchange,
+            common,
+            self.capture.received_at.astimezone(UTC),
+            self.capture.request_url,
+            self.capture.body_sha256,
+        )

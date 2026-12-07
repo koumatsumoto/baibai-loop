@@ -37,7 +37,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
 from baibai_engine.machine_analysis.observations.financials.sec_filing_cover import (
     SecCoverSecurity,
     SecFilingCoverCapture,
-    observe_sec_cover_security,
+    SecFilingCoverReader,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
     SecFiscalQuarterInput,
@@ -632,16 +632,11 @@ def _read_fixed(
                 actual_clocks.append(witness.publicly_observed_by.observed_at)
 
         operands: dict[str, USFinancialOperands] = {}
+        cover_reader = SecFilingCoverReader(original_cover, period.filing, primary, cutoff)
         for instrument_id, association in stocks[cik]:
             if association.listing_key[0] not in US_PRIMARY_VENUES:
                 continue
-            observed = observe_sec_cover_security(
-                original_cover,
-                filing=period.filing,
-                primary_document=primary,
-                association=association,
-                cutoff=cutoff,
-            )
+            observed = cover_reader.observe(association)
             if not isinstance(observed, SecCoverSecurity):
                 continue
             operands[instrument_id] = USFinancialOperands(
