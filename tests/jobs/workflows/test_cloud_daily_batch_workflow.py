@@ -349,7 +349,7 @@ def test_invalid_date_never_emits_workflow_outputs(tmp_path, steps, by_id):
     assert not output.exists()
 
 
-def test_integration_date_uses_original_run_and_manual_clock():
+def test_integration_date_uses_original_run_and_manual_clock(by_id, tmp_path):
     from datetime import UTC, date, datetime
 
     from baibai_jobs.schedule import integration_target_date
@@ -359,6 +359,18 @@ def test_integration_date_uses_original_run_and_manual_clock():
     morning = datetime(2026, 10, 24, 0, 1, tzinfo=UTC)
     assert integration_target_date(morning, scheduled=False) == date(2026, 10, 24)
     assert integration_target_date(morning, scheduled=True) == date(2026, 10, 23)
+
+    # An explicit JP date does not consult run metadata or the machine clock.
+    assert by_id["clock"]["if"] == "${{ inputs.asof == '' }}"
+    plan = by_id["source-plan"]
+    assert plan["env"]["MANUAL_ASOF"] == "${{ inputs.asof }}"
+    output = tmp_path / "outputs"
+    subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", plan["run"]],
+        env={"MANUAL_ASOF": "2026-10-22", "GITHUB_OUTPUT": str(output)},
+        check=True,
+    )
+    assert output.read_text() == "asof=2026-10-22\n"
 
 
 def test_economic_l1_follows_machine_admission_but_is_independent_of_hydration(steps, by_id):
@@ -497,6 +509,7 @@ def test_us_job_uses_own_clock_without_jp_asof_and_preserves_exit(
 ):
     job = workflow["jobs"]["us-market"] if entry == "daily" else us_workflow["jobs"]["acquire"]
     steps = {step["id"]: step for step in job["steps"] if "id" in step}
+    assert "if" not in steps["clock"]  # A JP override cannot replace the US session clock.
     assert steps["clock"]["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert steps["clock"]["run"] == "bash jobs/scripts/original-run-clock.sh"
     step = steps["us-market-inputs"]
