@@ -159,16 +159,25 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 uv run --offline python -m tools.experiments.us_research_report proposal-digest \
   "$REVIEWED" "$DECISION" "${PRICE_EVIDENCE[@]}" \
   --calendar-proof "$CALENDAR_PROOF"
-# 提案本文を別に査読する。価格の出典は変えず、暦は保存時点をカバーするものを使う。
+```
+
+提案本文を別に査読してから保存する。価格の出典は変えず、暦は保存時点をカバーするものを使う。
+
+```bash
 uv run --offline python -m tools.experiments.us_research_report proposal-save \
   "$REVIEWED" "$DECISION" "$DECISION_REVIEW" --db "$APP_COPY" \
   "${PRICE_EVIDENCE[@]}" --calendar-proof "$CALENDAR_PROOF"
-# 直前の proposal-save が返した proposal_id を指定する（latestで代用しない）。
+```
+
+保存が成功したら、返された提案IDを同じAppから読む。IDが使用済みなら既存の提案を確認できるが、今回の保存成功や新規発行には数えない。
+
+```bash
 (
+  set +x
   umask 077; set -o noclobber
-  uv run --offline python -m tools.experiments.us_research_report proposal-show \
-    --db "${APP_COPY:?}" --proposal-id "${US_PROPOSAL_ID:?今回保存した米国株の提案IDを指定}" \
-    > "${PRIVATE_US_PROPOSAL_JSON:?未使用の私有ファイルを指定}"
+  proposal_json="$(uv run --offline python -m tools.experiments.us_research_report proposal-show \
+    --db "${APP_COPY:?}" --proposal-id "${US_PROPOSAL_ID:?読み戻す米国株の提案IDを指定}")" &&
+    printf '%s\n' "$proposal_json" > "${PRIVATE_US_PROPOSAL_JSON:?未使用の私有ファイルを指定}"
 )
 ```
 

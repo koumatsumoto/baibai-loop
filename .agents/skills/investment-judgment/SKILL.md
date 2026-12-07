@@ -54,10 +54,12 @@ uv run baibai-engine technical-analysis saved \
 
 調査へ進むときは、元依頼・情報締切・入力IDを保つResearch Selectionを作る。対象ごとに選定理由・最初の問い・主要リスクを記し、必要な対照は別に指定する。裏付けが見当たらず対象を選ばなければ、その理由を残し、件数を埋めない。不足時は必要な範囲だけ取得を検討し、資料がないだけで割高としない。新しい共通市場判断は[市場判断skill](../market-context-assessment/SKILL.md)へ。
 
+`WORKSPACE` には今回の依頼専用の作業先を指定する。同じ日に別の調査を始めるときも、完了済みの作業先を再利用しない。
+
 ```bash
 uv run baibai-engine investment-judgment prepare \
   --selection-file "${SELECTION_JSON:?}" --db "${APP_DB:?}" \
-  --workspace ".cache/research/${ASOF:?}" --runs-path stores/screening/runs.sqlite
+  --workspace "${WORKSPACE:?}" --runs-path stores/screening/runs.sqlite
 ```
 
 prepareはResearch Selectionと開始材料をapplicationへ保存しdomain-inputs.yamlへ投影する。後発根拠はAssessment/Reviewへ追加しSelectionを変えない。完全結果は`operation --db <APP_DB> --format json show <ID>`のresearch_selection artifactが指すfull_result_refで読む。書込CLIの応答は操作ID・状態などのヘッダだけを返す。IDなしの`show`も履歴ヘッダのみ。固定証拠・進捗・結果の全文はIDを指定して読む。作業メモは `operation --db <APP_DB> checkpoint <ID> --note <NOTE>`。次手も更新する場合だけ `--next <NEXT>` を付ける。メモで固定入力・既存outcome・正式提案参照は変更できない。
@@ -219,27 +221,42 @@ as_ofは元発行日以降のJST情報境界で保存時計ではない。後日
 
 ```bash
 uv run baibai-engine operation --db "${APP_DB:?}" --format json complete "${OPERATION_ID:?}" --proposal-id "${PROPOSAL_ID:?}" --result "${RESULT:?}" --next "${NEXT:?}"
-uv run baibai-engine investment-judgment prepare \
-  --operation-id "${OPERATION_ID:?}" --db "${APP_DB:?}" --workspace ".cache/research/${ASOF:?}" --force
 ```
 
 完了時は現在の全対象・成果に一致する正式提案IDを明示する。既に訂正されたIDは使わず、最新への自動置換もしない。空選定または未発行で全対象未完の場合だけIDを省き、理由と次手を記す。同じID・結果・次手での再試行は元の完了を返す。具体的なbuyには注文条件が必要。価格上限を伴う[条件付きの経済判断](../../../docs/reference/trade-proposal.md#price-grid)は、注文・数量を確定せずに調査を完了できる。sellの条件不足のままの終了も注文条件を確定しない。completedは有限作業終了で、評価/提案完成・採否・注文・約定とは限らない。正本は`operation --db <APP_DB> --format json show <ID>`で読み、workspaceのincompleteと区別する。
 
 進行中のV5だけをOperationに保存された[Research Selection](../../../docs/architecture.md#store-authority)から再開し、selection-contextで選び直さない。旧形式（V2–V4）の未発行作業は復元・変換しない。進行中の枠が空いていれば、最新Runsから `investment-judgment prepare` で新規に始める。保存済みの正式提案は書き換えない。
 
-prepareの再開先はOperationの親workspaceとし、保有銘柄の`holdings/<ticker>`を直接指定しない。子workspaceは状態確認・執筆・発行に使う。forceは表示を再投影し執筆draftを保持する。DB commit後のfile失敗も返されたIDで再開する。別active workspaceを上書きせず、already_completedは戻さず、再依頼には新workspace/Operationを使う。取引/資金の報告は[Ledger](../ledger-record/SKILL.md)へ。
+再開するときだけ、進行中のOperationの親workspaceを指定する。完了コマンドの続きとしては実行しない。
+
+```bash
+uv run baibai-engine investment-judgment prepare \
+  --operation-id "${OPERATION_ID:?}" --db "${APP_DB:?}" --workspace "${WORKSPACE:?}"
+```
+
+保有銘柄の `holdings/<ticker>` は状態確認・執筆・発行に使い、再開先にはしない。生成済みの表示を修復する場合だけ `--force` を付ける。執筆中の原稿は保持される。DB commit後のfile失敗も返されたIDで再開する。別active workspaceを上書きせず、already_completedは戻さず、再依頼には新workspace/Operationを使う。取引/資金の報告は[Ledger](../ledger-record/SKILL.md)へ。
 
 `company-research save`と`judgment-retrospective save`の`--out`は正本とは別の補助copy。保存後のexport失敗は終了codeを失敗のまま保ち、stdoutの`saved_output_failed`で保存済み参照と元記録時刻だけを返す。確認情報をprivateに保持し、同じcommand群の`get`へID/hashを渡して、新しい出力先に読み直す。新IDで保存し直したり、残った部分出力を完全な記録として使ったりしない。保存前の失敗では保存済みと報告しない。
 
 ## 提案訂正・人間の非購入報告
 
-[訂正と本人報告](../../../docs/reference/trade-proposal.md#提案の訂正と人間の報告)に従いexact Proposalを読む。
+[提案の訂正と本人報告](../../../docs/reference/trade-proposal.md#提案の訂正と人間の報告)は別々の操作。誤った提案を訂正するときだけ、対象を確認して次を実行する。
 
 ```bash
 uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" correct "${CORRECTION_DRAFT:?}" \
   --expected-latest-id "${EXPECTED_LATEST_ID:?}" --expected-latest-sha256 "${SHA256:?}"
+```
+
+本人から非購入の報告があったときは、提案を訂正せず、その報告だけを記録する。
+
+```bash
 uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" report "${HUMAN_REPORT_DRAFT:?}"
+```
+
+保存できた記録は元の提案IDで読み戻す。
+
+```bash
 uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" show "${PROPOSAL_ID:?}"
 ```
 
-競合は読直しblind retryしない。同ID同内容だけ冪等で、保存時計はエンジンが付ける。別記録を読戻す。
+訂正が競合したら自動で再送せず、現在の提案を読み直す。同じID・同じ内容の再送は元の記録を返す。保存時刻はエンジンが付ける。
