@@ -84,16 +84,17 @@ def parse_csv_zip_metric_record(
         details = _capex_details(rows)
     else:
         details = {}
-    financing: dict[str, float | None] = {}
     if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}:
         if accounting_standard == "IFRS":
             if interim and consolidation_dei in {"true", "false"} and basis is not None:
-                financing = _ifrs_interim_financing_cash_flow_details(
-                    native_rows, rows, standalone=basis == "non_consolidated"
+                details.update(
+                    _ifrs_interim_cash_details(
+                        native_rows, rows, standalone=basis == "non_consolidated"
+                    )
                 )
         elif not has_ifrs_core:
             # With no declaration, domestic notes do not belong to an IFRS core statement.
-            financing = _financing_cash_flow_details(statement_rows, doc_type_code, basis)
+            details.update(_financing_cash_flow_details(statement_rows, doc_type_code, basis))
     ebitda = (
         operating_profit + depreciation
         if operating_profit is not None and depreciation is not None
@@ -137,10 +138,10 @@ def parse_csv_zip_metric_record(
         ocf_other_payables_cash_effect=details.get("ocf_other_payables_cash_effect"),
         capex_ppe_reported=details.get("capex_ppe_reported"),
         capex_intangible_reported=details.get("capex_intangible_reported"),
-        financing_lease_repayments_cash_effect=financing.get(
+        financing_lease_repayments_cash_effect=details.get(
             "financing_lease_repayments_cash_effect"
         ),
-        financing_noncontrolling_dividends_cash_effect=financing.get(
+        financing_noncontrolling_dividends_cash_effect=details.get(
             "financing_noncontrolling_dividends_cash_effect"
         ),
         fcf_ttm=fcf,
@@ -286,7 +287,10 @@ _FINANCING_CASH_TAGS = {
         "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
     ),
 }
-_IFRS_INTERIM_FINANCING_CASH_TAGS = {
+_IFRS_INTERIM_CASH_TAGS = {
+    "ocf_contract_liabilities_cash_effect": (
+        "jpigp_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS"
+    ),
     "financing_lease_repayments_cash_effect": "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS",
     "financing_noncontrolling_dividends_cash_effect": (
         "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
@@ -311,28 +315,29 @@ def _financing_cash_flow_details(
     }
 
 
-def _ifrs_interim_financing_cash_flow_details(
+def _ifrs_interim_cash_details(
     native_rows: Sequence[Mapping[str, str]],
     core_rows: Sequence[Mapping[str, str]],
     *,
     standalone: bool,
 ) -> dict[str, float | None]:
     suffix = "_NonConsolidatedMember" if standalone else ""
-    # Financing lines cannot establish their own scope, or borrow a
-    # point-in-time amount to stand in for an operating cash flow.
-    core_amounts = (
-        _single_metric(
-            [row for row in core_rows if _row_context(row) == context + suffix],
-            _TAGS[metric],
+
+    def core(context: str, metric: str) -> bool:
+        value = _single_metric(
+            [row for row in core_rows if _row_context(row) == context + suffix], _TAGS[metric]
         )
-        for context, metric in (("InterimDuration", "ocf"), ("InterimInstant", "total_assets"))
-    )
-    if not any(value is not None and isfinite(value) for value in core_amounts):
+        return value is not None and isfinite(value)
+
+    has_ocf = core("InterimDuration", "ocf")
+    if not has_ocf and not core("InterimInstant", "total_assets"):
         return {}
     current = [row for row in native_rows if _row_context(row) == "InterimDuration" + suffix]
-    amounts = _metric_values(current, tuple(_IFRS_INTERIM_FINANCING_CASH_TAGS.values()))
+    amounts = _metric_values(current, tuple(_IFRS_INTERIM_CASH_TAGS.values()))
     result = {}
-    for name, tag in _IFRS_INTERIM_FINANCING_CASH_TAGS.items():
+    for name, tag in _IFRS_INTERIM_CASH_TAGS.items():
+        if not has_ocf and name == "ocf_contract_liabilities_cash_effect":
+            continue
         if standalone and name == "financing_noncontrolling_dividends_cash_effect":
             continue
         value = amounts.get(tag)
