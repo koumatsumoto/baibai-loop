@@ -403,9 +403,11 @@ def test_non_ifrs_seed_must_match_a_supported_revision_and_be_determinate(read, 
     assert serialized(result) == serialized(cold)
 
 
+@pytest.mark.parametrize("doc", ["S100YG7Z", "S100YV6Y"])
 @pytest.mark.parametrize("standard", ["IFRS", "Japan GAAP"])
-def test_previous_revision_only_reuses_determinate_non_ifrs_without_reading_zip(read, standard):
-    doc = "S100YG7Z"
+def test_previous_revision_only_reuses_determinate_non_ifrs_without_reading_zip(
+    read, standard, doc
+):
     body = archive(doc, replace={b">IFRS<": f">{standard}<".encode()})
     documents = [
         {
@@ -424,13 +426,40 @@ def test_previous_revision_only_reuses_determinate_non_ifrs_without_reading_zip(
     assert item.reason == (None if standard == "IFRS" else extraction.CONFIRMED_NON_IFRS)
     seed = {
         **item.model_dump(mode="json"),
-        "extractor_revision": "edinet-ifrs-statement-comparisons-v5-column-evidence",
+        "extractor_revision": "edinet-ifrs-statement-comparisons-v6-annual-single-statement",
     }
     warm, counts, gets = read(documents, bodies, seeds=[seed])
     expected_reads = int(standard == "IFRS")
     assert counts == {"extract": expected_reads, "xml": expected_reads}
     assert len(gets) == expected_reads
     assert serialized(warm) == serialized(cold)
+
+
+def test_interim_combined_statement_recovers_then_reuses_the_same_zip(read):
+    doc = "S100YV6Y"
+    original = b"rol_CondensedSemiAnnualConsolidatedStatementOfProfitOrLossIFRS"
+    combined = (
+        b"rol_CondensedSemiAnnualConsolidatedStatementOfComprehensiveIncomeSingleStatementIFRS"
+    )
+    bodies = [(doc, archive(doc, replace={original: combined}))]
+    documents = [metadata(doc)]
+    cold, _, _ = read(documents, bodies)
+    (filing,) = cold["1605"]
+    assert filing.reason is None
+    prior = filing.model_copy(
+        update={
+            "extractor_revision": "edinet-ifrs-statement-comparisons-v6-annual-single-statement",
+            "reason": "comparison_main_statement_unknown",
+            "current_period_start": None,
+            "current_period_end": None,
+            "pairs": (),
+        }
+    )
+    for seed, expected_parses in ((prior, 1), (filing, 0)):
+        result, counts, gets = read(documents, bodies, seeds=[seed.model_dump(mode="json")])
+        assert serialized(result) == serialized(cold)
+        assert counts == {"extract": expected_parses, "xml": expected_parses}
+        assert len(gets) == 1
 
 
 def test_new_correction_and_changed_fixed_body_are_reparsed_without_mutating_old_seed(read):

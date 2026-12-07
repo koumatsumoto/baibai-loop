@@ -544,6 +544,59 @@ _ANNUAL_PL = b"rol_ConsolidatedStatementOfProfitOrLossIFRS"
 _ANNUAL_PL_OCI = b"rol_ConsolidatedStatementOfComprehensiveIncomeSingleStatementIFRS"
 
 
+_INTERIM_PL = b"rol_CondensedSemiAnnualConsolidatedStatementOfProfitOrLossIFRS"
+_INTERIM_OCI = b"rol_CondensedSemiAnnualConsolidatedStatementOfComprehensiveIncomeIFRS"
+_INTERIM_PL_OCI = (
+    b"rol_CondensedSemiAnnualConsolidatedStatementOfComprehensiveIncomeSingleStatementIFRS"
+)
+
+
+@pytest.mark.parametrize("document_type", ["160", "170"])
+def test_interim_single_statement_keeps_same_reported_pairs_as_profit_or_loss(document_type):
+    doc = "S100YV6Y"
+    row = metadata(doc)
+    result = extract_comparisons(
+        content=archive(doc, replace={_INTERIM_PL: _INTERIM_PL_OCI}),
+        ticker=row["secCode"][:-1],
+        doc_id=doc,
+        submitted=row["submitDateTime"],
+        document_type=document_type,
+    )
+    reference = extract(doc)
+    assert reference.reason is None
+    assert result.reason is None
+    assert [pair.metric for pair in result.pairs] == ["sales", "operating_profit", "parent_profit"]
+    for actual, separate in zip(result.pairs, reference.pairs, strict=True):
+        assert actual.reason is None
+        for amount, original in (
+            (actual.current, separate.current),
+            (actual.comparative, separate.comparative),
+        ):
+            assert amount.presentation_role == original.presentation_role.replace(
+                _INTERIM_PL.decode(), _INTERIM_PL_OCI.decode()
+            )
+            assert (
+                amount.model_copy(update={"presentation_role": original.presentation_role})
+                == original
+            )
+
+
+def test_interim_oci_only_or_both_profit_statements_do_not_supply_operands():
+    doc = "S100YV6Y"
+    # The combined layout is an alternative to the separate P/L, not a second source of operands.
+    for replacement in (
+        {_INTERIM_PL: _INTERIM_OCI},
+        {
+            b"</link:linkbase>": b'<link:presentationLink xlink:role="http://disclosure.edinet-fsa.go.jp/role/jpigp/'
+            + _INTERIM_PL_OCI
+            + b'" /></link:linkbase>'
+        },
+    ):
+        result = extract(doc, replace=replacement)
+        assert result.reason == "comparison_main_statement_unknown"
+        assert not result.pairs
+
+
 @pytest.mark.parametrize("document_type", ["120", "130"])
 def test_consolidated_annual_combined_statement_keeps_three_pairs_in_same_document(document_type):
     # Standard EDINET role 520010 is a combined P/L + OCI statement, not the OCI-only 522010.
