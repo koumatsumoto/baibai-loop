@@ -10,7 +10,7 @@ from typing import cast
 from pydantic import JsonValue
 
 from baibai_engine.investment_judgment.cash_flow_use import (
-    GENERATED_CASH_FLOW_RATIOS,
+    GENERATED_YIELDS,
     cash_flow_limit,
     label_reported_cash,
 )
@@ -163,10 +163,11 @@ def project_generated_inputs(
         models: dict[str, JsonValue] = {}
         revisions: dict[str, str] = {}
         financial_index = None
-        available = {model.model_id for model in saved.models if model.subject == ticker}
+        available: set[str] = set()
         for index, model in enumerate(saved.models):
             if model.subject != ticker:
                 continue
+            available.add(model.model_id)
             if model.model_id == "company_financials":
                 financial_index = index
             if proposal_view and model.model_id not in _PROPOSAL_MODELS:
@@ -231,7 +232,7 @@ def project_generated_inputs(
             if isinstance(financial, dict) and isinstance(values, dict):
                 _label_reported_annual_fcf(values)
                 if limit is not None:
-                    label_reported_cash(values, limit, GENERATED_CASH_FLOW_RATIOS)
+                    label_reported_cash(values, limit, GENERATED_YIELDS)
                     if "reported_cash_flow_basis" in values and financial_index is not None:
                         financial["full_result_ref"] = (
                             f"/inputs/generation/models/{financial_index}/payload"

@@ -81,12 +81,13 @@ def project_company_growth(
             }
         return row
 
-    rows = [
-        project_row(period, observation, _METRICS)
+    reported = tuple(
+        (period, observation)
         for period in shown
         for observation in period.observations
         if observation.measurement == "reported"
-    ]
+    )
+    rows = [project_row(period, observation, _METRICS) for period, observation in reported]
     # Only the newest saved period is summarized. Do not search backwards for a
     # non-null result, derive a new TTM, or promote old balances to the current date.
     latest = shown[-1] if shown else None
@@ -114,19 +115,10 @@ def project_company_growth(
             }
     cash_flow_rows = [
         project_row(period, observation, ("operating_cash_flow",))
-        for period in shown
-        for observation in period.observations
-        if observation.measurement == "reported"
+        for period, observation in reported
     ]
     if growth.cohort_bound:
-        comparisons = growth.comparisons_for(
-            tuple(
-                item
-                for period in shown
-                for item in period.observations
-                if item.measurement == "reported"
-            )
-        )
+        comparisons = growth.comparisons_for(tuple(observation for _, observation in reported))
     else:
         shown_periods = {(period.period_start, period.period_end) for period in shown}
         comparisons = tuple(

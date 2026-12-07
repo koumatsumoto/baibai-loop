@@ -29,7 +29,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 ### 現行対象の日足を作業用に取得する
 
-保存済みL1が使えないときだけ、同じ銘柄・立会の受領原本を使う。原本が手元にない場合は次の手順で取得する。
+同じ銘柄・直近完了立会の保存済みL1か受領原本を優先する。XNAS・XNYSの一銘柄の終値だけが足りない場合は、[一銘柄用の `sip-close-proof`](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)を使う。`research_request` には私有の依頼のSHA-256を渡し、原稿には実行ステータスではなく受領した暦・日足の原本を使う。他の市場は[通常の日次入力](../../jobs/OPERATIONS.md#米国株の日次入力)の保存済みL1か `result.json` 付きの原本を使う。[暦だけが足りない場合](#暦だけが足りない場合)は日足を取り直さない。以下は対象全体を取得するCLIで、一銘柄の欠測を理由に再実行しない。
 
 ```bash
 uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
@@ -140,7 +140,7 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 
 ### SIP根拠
 
-価格が未確認の新規保留は、`proposal-digest` / `proposal-save` が `FAIL US proposal price unverified` で止める。分析は私有保存し、まず同じ銘柄・直近完了立会の受領済み原本を探す。なければ[正規の日足取得](#現行対象の日足を作業用に取得する)か[本番の一銘柄用の取得経路](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)を使う。受領障害と、完全な受領に適格な足がないことは運用上区別するが、どちらも価格を想定して正式提案を発行しない。価格の根拠が得られた時点で分析と判断を作り直し、別査読する。
+価格が未確認の新規保留は、`proposal-digest` / `proposal-save` が `FAIL US proposal price unverified` で止める。分析は私有保存し、[不足した原本の取得手順](#現行対象の日足を作業用に取得する)に従う。取得に失敗した場合と、受領した応答に適格な足がない場合は区別する。いずれも価格を推定して公開せず、適格な終値が得られたら分析と判断を更新して別査読する。
 
 新規の価格に依存する `buy`・`hold`・`sell` と `price_watch` には、直近完了立会のAlpaca無調整SIP日足が必要。保存済みL1（`--native-daily-close`）か固定受領原本（`--daily-close-proof`）で照合し、取引所ページのURLを書いただけの終値、IEX、前立会値は代用しない。XNAS・XNYSで価格に依存しない保有仮説の判断は、本人確認・一次資料と別査読で扱い、値付けや執行条件を示さない。それ以外の対象市場ではこの判断にも検証済みSIP日足が必要。既存の見送り・保留の署名は変えない。
 
