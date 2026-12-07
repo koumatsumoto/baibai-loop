@@ -36,11 +36,6 @@ def _load_selection_json(wire: bytes) -> object:
     return json.loads(wire.decode("utf-8"))
 
 
-def _decode_selection(payload: bytes) -> ScreeningSelection:
-    # 全社結果の直接JSON型検証による一時メモリ増を避ける。検証schemaは同じ。
-    return _CODEC.validate_python(_load_selection_json(gzip.decompress(payload)))
-
-
 @dataclass(frozen=True, slots=True)
 class ScreeningPublicationHeader:
     """One stored Generation/Selection pair, without reading model or selection bodies."""
@@ -115,14 +110,7 @@ def read_selection(
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
         row = _publication_data(connection, selection_id=selection_id, market=market)
-    if row is None:
-        return None
-    identity, _, generation, compressed = row
-    selection = _decode_selection(compressed)
-    validate_selection_source(
-        selection, selection_id=identity, generation_id=generation.generation_id, market=market
-    )
-    return selection
+    return _decode_publication(row).selection if row is not None else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +119,30 @@ class ScreeningPublication:
     published_at: datetime
     generation: GenerationMetadata
     selection: ScreeningSelection
+
+
+def _decode_publication(
+    row: tuple[str, datetime, GenerationMetadata, bytes],
+) -> ScreeningPublication:
+    identity, published_at, generation, compressed = row
+    parsed = _load_selection_json(gzip.decompress(compressed))
+    return ScreeningPublication(
+        identity, published_at, generation, _checked_selection(parsed, identity, generation)
+    )
+
+
+def _checked_selection(
+    parsed: object, identity: str, generation: GenerationMetadata
+) -> ScreeningSelection:
+    # 全銘柄のJSONを先に展開し、保存ヘッダーとの整合をすべての本文読取で確認する。
+    selection = _CODEC.validate_python(parsed)
+    validate_selection_source(
+        selection,
+        selection_id=identity,
+        generation_id=generation.generation_id,
+        market=generation.market,
+    )
+    return selection
 
 
 def read_publication(
@@ -155,17 +167,7 @@ def read_publication(
             known_at=known_at,
             market=market,
         )
-    if row is None:
-        return None
-    identity, published_at, generation, compressed = row
-    selection = _decode_selection(compressed)
-    validate_selection_source(
-        selection,
-        selection_id=identity,
-        generation_id=generation.generation_id,
-        market=market,
-    )
-    return ScreeningPublication(identity, published_at, generation, selection)
+    return _decode_publication(row) if row is not None else None
 
 
 def read_case_publication(
@@ -202,19 +204,12 @@ def read_case_publication_from_connection(
     )
     if row is None:
         return None
-    _, actual_time, generation, compressed = row
+    identity, actual_time, generation, compressed = row
     wire = gzip.decompress(compressed)
     digest = sha256(wire).hexdigest()
     parsed = _load_selection_json(wire)
     del wire
-    selection = _CODEC.validate_python(parsed)
-    validate_selection_source(
-        selection,
-        selection_id=selection_id,
-        generation_id=generation.generation_id,
-        market=market,
-    )
-    return actual_time, digest, selection
+    return actual_time, digest, _checked_selection(parsed, identity, generation)
 
 
 def _publication_data(
