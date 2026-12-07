@@ -32,6 +32,19 @@ if [[ -z "${password}" ]]; then
   exit 2
 fi
 
+# A stalled Worker must return control to the operator. Do not load a user curl
+# config, trace credentials, follow redirects or print the response body.
+http_code() {
+  local stage="$1" status rc
+  shift
+  status="$(curl --disable --silent --max-time 30 --output /dev/null --write-out '%{http_code}' "$@")" || {
+    rc=$?
+    printf '%s: HTTP transfer failed (curl %s); no HTTP status verified\n' "${stage}" "${rc}" >&2
+    return "${rc}"
+  }
+  printf '%s' "${status}"
+}
+
 request() {
   local path="$1"
   local token="$2"
@@ -40,20 +53,9 @@ request() {
   local slug status headers
   slug="$(printf '%s' "${path}" | tr -c '[:alnum:]' '_')"
   headers="${verification_dir}/${label}-${slug}.headers"
-  if [[ -n "${token}" ]]; then
-    status="$(
-      printf 'Authorization: Bearer %s\n' "${token}" |
-        curl --header @- --silent --show-error \
-          --dump-header "${headers}" --output /dev/null \
-          --write-out '%{http_code}' "${base_url}${path}"
-    )"
-  else
-    status="$(
-      curl --silent --show-error \
-        --dump-header "${headers}" --output /dev/null \
-        --write-out '%{http_code}' "${base_url}${path}"
-    )"
-  fi
+  local -a auth=()
+  if [[ -n "${token}" ]]; then auth=(--header @-); fi
+  status="$(http_code "${label} ${path}" "${auth[@]}" --dump-header "${headers}" "${base_url}${path}" <<<"Authorization: Bearer ${token}")"
 
   if [[ "${status}" != "${expected_status}" ]]; then
     printf '%s %s: expected HTTP %s, got %s\n' \
@@ -85,7 +87,6 @@ print("\n".join([*contract["computed"], *contract["routes"]]))
 PYTHON
 )"
 mapfile -t paths <<< "${route_lines}"
-absent_key_paths=(/api/screening/latest /api/market-context /api/operations /api/lake/current /api/investment-proposals)
 
 for path in "${paths[@]}"; do
   request "${path}" '' missing 401
@@ -93,17 +94,17 @@ for path in "${paths[@]}"; do
   request "${path}" "${password}" correct 200
 done
 
-for path in "${absent_key_paths[@]}"; do
-  request "${path}" '' missing 401
-  request "${path}" 'definitely-not-the-view-password' wrong 401
-  request "${path}" "${password}" correct 404
-done
+# Keep a deployed negative check for private reports and raw storage. The Worker
+# suite owns the retired URL inventory; ordinary acceptance follows current routes.
+request /api/investment-proposals '' missing 401
+request /api/investment-proposals 'definitely-not-the-view-password' wrong 401
+request /api/investment-proposals "${password}" correct 404
+request /api/lake/current "${password}" correct 404
 
-http_status="$(curl --silent --show-error --max-redirs 0 --output /dev/null --write-out '%{http_code}' "${base_url/https:/http:}/")"
+http_status="$(http_code 'HTTP origin' --max-redirs 0 "${base_url/https:/http:}/")"
 if [[ "${http_status}" != 308 ]]; then
   printf 'HTTP origin: expected redirect 308, got %s\n' "${http_status}" >&2
   exit 1
 fi
 
-printf 'verified %s API routes with missing, wrong, and correct credentials\n' \
-  "$((${#paths[@]} + ${#absent_key_paths[@]}))"
+printf 'verified %s current API routes, protected negative probes, and HTTPS redirect\n' "${#paths[@]}"
