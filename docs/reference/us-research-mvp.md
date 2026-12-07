@@ -39,6 +39,15 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 **通常の日次でL1に保存済みなら、日足を取り直さない。** [`read_alpaca_sip_day(store, session=価格立会日)`](../../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py) の `day.bars` から、固定した選抜と同じ銘柄の行を確認する。`daily_close` は `origin: "alpaca_sip_daily_close"`・`basis: "retained_l1_daily_aggregate_unadjusted"` とし、行の `instrument_id`・`symbol`、`mic` → `venue`、`close` → `price_usd`、`received_at` → `observed_at`、`receipt_sha256` → `native_response_sha256`、立会日 → `session_et` を記す。原応答を直接開く方式ではないため `source_json_pointer` は書かない。
 作成・保存の四つの入口では `--daily-close-proof "$PRICE_PROOF"` の代わりに `--native-daily-close` を使い、同じ選抜の `--runs-path` と確認済みNY暦の `--calendar-proof` を渡す。出来高ゼロや原稿締切後に受領した足は比較に使わない。
 
+必要な日付を含む暦の受領が手元にあれば、そのまま使う。なければ、原稿の情報締切を決める前に、Alpaca Paperの鍵を設定した環境で次を実行する。NY当日までの暦だけを新規の私有ファイルに保存し、日足・銘柄一覧・R2にはアクセスしない。
+
+```bash
+uv run --offline --no-sync python -m tools.experiments.us_research_report calendar-proof \
+  --output "$CALENDAR_PROOF"
+```
+
+この受領を過去の原稿締切に後付けしない。確認時にNY日付が変わった場合は、原稿の暦を残し、必要な新しい暦を別ファイルに取得する（後述の `--checked-calendar-proof`）。
+
 ### 米国株テクニカルを隔離して計算する
 
 ```bash
