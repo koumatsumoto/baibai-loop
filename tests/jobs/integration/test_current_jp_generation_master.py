@@ -281,6 +281,42 @@ def test_fixed_price_and_corporate_receipts_supply_only_supported_subjects(
         assert saved.result("market_context", "market").payload["market"]["sectors"] == []
 
 
+def test_classified_issuers_do_not_need_independent_price_discovery(
+    tmp_path, run_inputs, monkeypatch
+):
+    path = tmp_path / "current.json"
+    _populate_listing(path)
+    pinned = job.pin_current_jp_generation_master(path)
+    store = CheckedMemoryR2Store()
+    financial = seed_financial(
+        store,
+        tmp_path / "company-evidence",
+        by_day={
+            _DAY: [
+                {
+                    "Code": "10010",
+                    "DiscDate": _DAY.isoformat(),
+                    "DiscNo": "1",
+                    "DocType": "FYFinancialStatements_Consolidated_JP",
+                    "Sales": 100,
+                }
+            ],
+        },
+        received_at=_RECEIVED,
+    )
+    run_inputs["financial_input"] = model_input(
+        store, financial.fixed(), as_of=_DAY, evaluated_at=run_inputs["evaluation_time"]
+    )
+    monkeypatch.setattr(
+        generation, "read_latest_daily_bar_date", lambda *_: pytest.fail("no unclassified issuer")
+    )
+    stream = generation.read_and_generate_models(**run_inputs, current_master=pinned)
+    assert stream.subjects == ("1001", "1002")
+    saved = materialize_generation(stream)
+    assert saved.result("market_context", "1001").payload["price"]["close"] == 118.0
+    assert saved.result("market_context", "1002").payload["price"]["close"] == 218.0
+
+
 def test_bare_snapshot_has_prices_without_classification(run_inputs):
     snapshot = market_snapshot.build_market_snapshot(
         sqlite_path=run_inputs["market_snapshot"].path, asof_date=_DAY
