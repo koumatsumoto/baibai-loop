@@ -145,7 +145,7 @@ def test_valid_policy_copy_revalidates_only_settings_and_preserves_saved_bytes(
 
     assert publish_fixed()
     first = read_publication(path=path)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         blob = connection.execute("SELECT payload_gzip FROM screening_selection").fetchone()[0]
     assert blob == gzip.compress(expected.encode(), mtime=0)
     before = path.read_bytes()
@@ -251,7 +251,7 @@ def test_reader_separates_json_decode_from_schema_validation_without_changing_by
     store = ScreeningSelectionStore(path)
     store.publish("fixed", selected)
     expected = canonical_json(TypeAdapter(ScreeningSelection).dump_python(selected, mode="json"))
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         blob = connection.execute("SELECT payload_gzip FROM screening_selection").fetchone()[0]
     assert gzip.decompress(blob) == expected.encode()
     before = path.read_bytes()
@@ -277,7 +277,7 @@ def test_decoded_selection_still_rejects_invalid_policy(tmp_path):
     publish_generation(source, path=path)
     store = ScreeningSelectionStore(path)
     store.publish("fixed", empty_selection(source.generation_id))
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         blob = connection.execute("SELECT payload_gzip FROM screening_selection").fetchone()[0]
         raw = json.loads(gzip.decompress(blob))
         raw["result"]["policy"]["method"] = "unknown-policy"
@@ -314,7 +314,7 @@ def test_decoded_selection_fails_closed_on_malformed_saved_json(tmp_path, payloa
     store = ScreeningSelectionStore(path)
     store.publish("fixed", empty_selection(source.generation_id))
     publication_time = read_publication(path=path, selection_id="fixed").published_at
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         if isinstance(payload, str):
             original = connection.execute(
                 "SELECT payload_gzip FROM screening_selection"
