@@ -40,6 +40,7 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     ALPACA_ASSETS_SOURCE,
+    CurrentListingMarket,
     decode_current_listing_market,
 )
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
@@ -299,20 +300,25 @@ def _admit_models(
     starter: bool = False,
     collect_industry: bool = False,
     read_archive: ReadUSSplitArchive | None = None,
-    starter_scope: USTechnicalScope | None = None,
+    bind_starter_scope: Callable[[CurrentListingMarket | None], USTechnicalScope | None]
+    | None = None,
 ) -> USTechnicalInput | USTechnicalTrial | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US technical cutoff requires a timezone")
     if sha256(listing_bytes).hexdigest() != captured_listing_sha256:
         return None
     current = decode_current_listing_market(listing_bytes, "US")
-    scope = starter_scope or plan_us_technical_scope(
-        current,
-        calendars,
-        cutoff=cutoff,
-        sample=sample,
-        closed_session_pin=closed_session_pin,
-        expected_price_session=expected_price_session,
+    scope = (
+        bind_starter_scope(current)
+        if bind_starter_scope is not None
+        else plan_us_technical_scope(
+            current,
+            calendars,
+            cutoff=cutoff,
+            sample=sample,
+            closed_session_pin=closed_session_pin,
+            expected_price_session=expected_price_session,
+        )
     )
     if scope is None or current is None:
         return None

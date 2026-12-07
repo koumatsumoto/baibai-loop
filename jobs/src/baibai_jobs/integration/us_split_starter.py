@@ -331,29 +331,31 @@ def replay_us_split_starter(
             return None
         readings.append(replay)
     pin = source.listing_bytes
-    listing = decode_current_listing_market(pin, "US")
-    scope = _bound_scope(
-        listing,
-        tuple(readings),
-        source.cutoff_at,
-        session=source.session,
-        closed_at=raw_closed_at,
-    )
-    if scope is None:
-        return None
-
     listing_sha = sha256(pin).hexdigest()
-    expected = _requests(
-        scope, listing_sha, source.raw_sha256, source.calendars, end_at=source.end_at
-    )
-    if any(
-        request is None
-        or capture is None
-        or capture.query != request[0].query
-        or capture.request_id not in (request[1], request[1] + "-retry")
-        for request, capture in zip_longest(expected, source.captures)
-    ):
-        return None
+
+    def request_scope(current: CurrentListingMarket | None) -> USTechnicalScope | None:
+        scope = _bound_scope(
+            current,
+            tuple(readings),
+            source.cutoff_at,
+            session=source.session,
+            closed_at=raw_closed_at,
+        )
+        if scope is None:
+            return None
+        expected = _requests(
+            scope, listing_sha, source.raw_sha256, source.calendars, end_at=source.end_at
+        )
+        if any(
+            request is None
+            or capture is None
+            or capture.query != request[0].query
+            or capture.request_id not in (request[1], request[1] + "-retry")
+            for request, capture in zip_longest(expected, source.captures)
+        ):
+            return None
+        return scope
+
     result = _admit_models(
         listing_bytes=pin,
         captured_listing_sha256=listing_sha,
@@ -363,7 +365,7 @@ def replay_us_split_starter(
         closed_session_pin=True,
         expected_price_session=source.session,
         starter=True,
-        starter_scope=scope,
+        bind_starter_scope=request_scope,
         read_archive=read_archive,
         # Adjusted returns cannot substitute for an unavailable same-session raw benchmark.
         collect_industry=raw_priced.issuperset(US_INDUSTRY_BENCHMARKS),

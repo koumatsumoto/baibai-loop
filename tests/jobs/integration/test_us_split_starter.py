@@ -109,14 +109,27 @@ def capture():
     return pin, raw, source, calendars, requests
 
 
-def test_bounded_history_leaves_long_windows_unavailable(capture):
+def test_bounded_history_leaves_long_windows_unavailable(capture, monkeypatch):
     pin, raw, source, calendars, requests = capture
     assert len(calendars) == 12
     assert requests == [(("AAPL", "BRK.B", "EXT"), _DAYS[-21], _FRI, True)]
     assert source.raw_sha256 == raw.sha256
     assert source.listing_bytes == pin
     assert source.end_at is None
-    admitted = admit_us_split_starter(source, raw_day=raw)
+    from baibai_jobs.integration import us_split_starter, us_technical_input
+
+    decoded = []
+    read = us_technical_input.decode_current_listing_market
+
+    def decode(body, market):
+        decoded.append(body)
+        return read(body, market)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(us_split_starter, "decode_current_listing_market", decode)
+        patch.setattr(us_technical_input, "decode_current_listing_market", decode)
+        admitted = admit_us_split_starter(source, raw_day=raw)
+    assert decoded == [pin]
     assert admitted is not None
     assert admitted.listing_sha256 == sha256(pin).hexdigest()
     assert len(admitted.rows) == 3
