@@ -9,6 +9,7 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
     ProposalResearchScope,
     RequestScope,
 )
+from baibai_engine.investment_judgment.workflow.operation.models import OperationSession
 from baibai_engine.investment_judgment.workflow.operation.progress import (
     fixed_proposal_scope,
     progress_binding,
@@ -23,6 +24,13 @@ from baibai_engine.investment_judgment.workflow.selection import (
 )
 
 
+def load_scope_operation(connection: sqlite3.Connection, operation_id: str) -> OperationSession:
+    try:
+        return OperationService().get(operation_id, connection=connection)
+    except OperationNotFoundError:
+        raise ValueError("Proposal requires its current Research Operation") from None
+
+
 def require_proposal_research_scope(
     connection: sqlite3.Connection,
     *,
@@ -31,10 +39,7 @@ def require_proposal_research_scope(
     published_at: datetime,
 ) -> GeneratedResearchSelectionV5:
     """通常の保存read/previewはこの現在progress照合を呼ばない。"""
-    try:
-        operation = OperationService().get(scope.operation_id, connection=connection)
-    except OperationNotFoundError:
-        raise ValueError("Proposal requires its current Research Operation") from None
+    operation = load_scope_operation(connection, scope.operation_id)
     if operation.status != "active":
         raise ValueError("Proposal publication requires an active Research Operation")
     selection = selection_binding(operation.payload)
