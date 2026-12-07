@@ -78,6 +78,14 @@ def assessment_quote_basis(
     )
 
 
+def has_verified_business_rebuttal(pair: ReviewedAssessment) -> bool:
+    return (
+        pair.document.investment_case.status == "broken"
+        and pair.review.primary_source_check == "verified"
+        and pair.document.has_primary_case_source()
+    )
+
+
 def no_action_blocker(
     pair: ReviewedAssessment,
     *,
@@ -91,11 +99,7 @@ def no_action_blocker(
     """新規見送りの根拠を確認。資本代替の内容は提案の独立Reviewに委ねる。"""
     assessment = pair.document
     thesis = assessment.investment_case
-    if (
-        thesis.status == "broken"
-        and pair.review.primary_source_check == "verified"
-        and assessment.has_primary_case_source()
-    ):
+    if has_verified_business_rebuttal(pair):
         return None  # 確認済みの事業反証は、株価や数値評価を必要としない。
     finding = assessment.price_value_case
     # A negative overall stance does not settle a thesis explicitly recorded as uncertain.

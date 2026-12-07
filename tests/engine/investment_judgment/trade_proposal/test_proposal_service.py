@@ -1247,6 +1247,9 @@ def test_concluded_no_action_does_not_require_all_buy_inputs(
         ("intraday_price", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
         ("unconfirmed_right", "not_supported_at_quote", "no_action_reviewed_quote_mismatch"),
         ("business_rebuttal", "undetermined", None),
+        ("superseded_rebuttal_restored", "undetermined", "latest_assessment_required"),
+        ("superseded_rebuttal_reconfirmed", "undetermined", None),
+        ("superseded_rebuttal_unverified", "undetermined", "latest_assessment_required"),
         ("cash_alternative", "supported_at_quote", None),
     ],
 )
@@ -1287,7 +1290,7 @@ def test_new_no_action_matches_the_authored_economic_finding(
     elif scenario == "uncompared":
         rationale = "維持投資が未確認で値段も現金・他案も比較していない。"
         comparison = "同額・同期間の比較は未着手。"
-    elif scenario == "business_rebuttal":
+    elif scenario == "business_rebuttal" or scenario.startswith("superseded_rebuttal_"):
         document["conclusion"]["stance"] = "unsupported"
         document["investment_case"].update(
             status="broken", status_reason="一次資料で主力契約終了と代替収益源の喪失を確認。"
@@ -1324,7 +1327,7 @@ def test_new_no_action_matches_the_authored_economic_finding(
     draft = bind_review(raw, {case.pair.assessment_id: case.pair.document})
     assert draft.research_scope.selection_sha256 == selection_sha256(case.selected)
     next_morning = scenario in {"unchanged_close_next_morning", "superseded_next_morning"}
-    superseded = scenario in {"superseded_same_day", "superseded_next_morning"}
+    superseded = scenario.startswith("superseded_")
     publish_at = PUBLISHED
     if next_morning:
         publish_at = (PUBLISHED + timedelta(days=1)).replace(hour=8, minute=0)
@@ -1332,6 +1335,13 @@ def test_new_no_action_matches_the_authored_economic_finding(
         publish_at += timedelta(minutes=5)
     if superseded:
         newer, verified = pair_payload(review_number=84, price_case="supported_at_quote")
+        if scenario in {"superseded_rebuttal_reconfirmed", "superseded_rebuttal_unverified"}:
+            newer, verified = document, {**review, "review_id": verified["review_id"]}
+            if scenario == "superseded_rebuttal_unverified":
+                verified["primary_source_check"] = "unverified"
+        elif scenario == "superseded_rebuttal_restored":
+            assert newer["investment_case"]["status"] == "intact"
+            assert newer["conclusion"]["stance"] == "supported"
         AssessmentStoreService(case.app, clock=lambda: PUBLISHED).publish_reviewed_assessment(
             assessment_id(84), newer, verified, supersedes_id=case.pair.assessment_id
         )
