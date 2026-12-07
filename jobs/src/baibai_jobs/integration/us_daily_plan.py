@@ -32,7 +32,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     read_bound_rakuten_scope,
 )
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
-    cover_current_rakuten_catalog_targets,
+    eligible_rakuten_listing_keys,
 )
 
 TECHNICAL_WINDOW_SESSIONS = 253
@@ -123,15 +123,12 @@ def plan_current_us_daily_prices(
 
     listed = {row.key: row for row in current.slice.rows}
     targets = {row.listing_key: row for row in scope.rows if row.state == "catalog_target"}
-    coverage = cover_current_rakuten_catalog_targets(
+    eligible_keys = eligible_rakuten_listing_keys(
         ((key, row.broker_symbol) for key, row in targets.items()),
         listings=listed.values(),
     )
     price_targets: list[USPriceTarget] = []
-    for row in coverage:
-        if row.state != "eligible" or row.venue is None or row.alpaca_symbol is None:
-            continue
-        key = (row.venue, row.alpaca_symbol)
+    for key in eligible_keys:
         listing = listed[key]
         if (
             listing.identity_since is None

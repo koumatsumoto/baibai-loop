@@ -13,15 +13,10 @@ from baibai_engine.data_collection.providers.alpaca import (
     DailyBarsQuery,
     capture_daily_bars,
 )
-from baibai_engine.data_collection.providers.nasdaq_symbols import read_us_symbol_directory
 from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
     AlpacaSIPDailyBatch,
     inspect_alpaca_sip_daily_batch,
     plan_alpaca_sip_daily_batches,
-)
-from baibai_engine.machine_analysis.observations.stocks.us_universe import (
-    RakutenOrdinaryRow,
-    cover_rakuten_us_ordinary_shares,
 )
 
 _WED = date(2026, 11, 25)
@@ -32,57 +27,11 @@ _NEW_YORK = ZoneInfo("America/New_York")
 
 
 def _universe(extra: int = 0) -> tuple[tuple[str, str], ...]:
-    names = {
-        "GOOG": "Class C Capital Stock",
-        "GOOGL": "Class A Common Stock",
-        "SELL": "Common Stock",
-        "UNKNOWN": "Common Stock",
-        "TESTETF": "ETF",
-        **{f"US{i:02}": "Common Stock" for i in range(extra)},
-    }
-    nasdaq = "\n".join(
-        [
-            (
-                "Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|"
-                "ETF|NextShares"
-            ),
-            *(
-                f"{symbol}|Test Co. - {name}|Q|N|N|100|{'Y' if name == 'ETF' else 'N'}|N"
-                for symbol, name in names.items()
-            ),
-            "File Creation Time: 1127202618:01|||||||",
-        ]
-    ).encode()
-    nyse = (
-        b"ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol\n"
-        b"BRK.B|Test Co. Class B|N|BRK.B|N|100|N|BRKB\n"
-        b"File Creation Time: 1127202618:01||||||\n"
-    )
-    rows = [
-        RakutenOrdinaryRow("BRK B", "NYSE", "buyable"),
-        RakutenOrdinaryRow("7203", "TSE", "buyable"),
-        RakutenOrdinaryRow("JPY", "TSE", "buyable"),
-        *(
-            RakutenOrdinaryRow(
-                symbol,
-                "NASDAQ",
-                {"SELL": "sell_only", "UNKNOWN": "unknown"}.get(symbol, "buyable"),
-            )
-            for symbol in names
-        ),
-    ]
-    coverage = cover_rakuten_us_ordinary_shares(
-        rows,
-        reported_count=len(rows),
-        directories=(
-            read_us_symbol_directory(nasdaq, file="nasdaqlisted.txt"),
-            read_us_symbol_directory(nyse, file="otherlisted.txt"),
-        ),
-    )
-    return tuple(
-        (row.venue, row.alpaca_symbol)
-        for row in coverage
-        if row.state == "eligible" and row.venue is not None and row.alpaca_symbol is not None
+    return (
+        ("XNYS", "BRK.B"),
+        ("XNAS", "GOOG"),
+        ("XNAS", "GOOGL"),
+        *(("XNAS", f"US{i:02}") for i in range(extra)),
     )
 
 
@@ -117,7 +66,7 @@ def _capture(query: DailyBarsQuery, *responses: BarsResponse) -> BarsCapture:
     )
 
 
-def test_batch_plan_covers_every_eligible_master_symbol_without_jp_or_ineligible_leaks():
+def test_batch_plan_preserves_each_qualified_symbol_and_session_across_batches():
     universe = _universe(extra=MAX_SYMBOLS * 2)
     plan = plan_alpaca_sip_daily_batches(
         reversed(universe), session_dates=(_FRI, _WED), adjustment="split"
