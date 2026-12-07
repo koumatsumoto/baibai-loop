@@ -252,7 +252,7 @@ def _save(
     pages: dict[str, AlpacaHTTPReceipt],
 ) -> dict[str, object]:
     plan = collection.plan
-    observations = len(collection.observations)
+    observations = sum(len(r.coverage.observations) for r in collection.receipts)
     zero_volume = sum(len(r.coverage.zero_volume) for r in collection.receipts)
     report: dict[str, object] = {
         "source": _SOURCE,
@@ -264,8 +264,8 @@ def _save(
         "expected": len(plan.targets),
         "received": observations,
         "zero_volume": zero_volume,
-        "missing": sum(len(r.coverage.missing) for r in collection.receipts),
-        "unverified": sum(len(r.coverage.unverified) for r in collection.receipts),
+        "missing": sum(r.coverage.missing_count for r in collection.receipts),
+        "unverified": sum(r.coverage.unverified_count for r in collection.receipts),
         "http_errors": sorted(
             {
                 receipt.capture.pages[-1].response.status_code
@@ -303,11 +303,11 @@ def _save(
             {
                 "proof": proof,
                 "proof_sha256": proof_sha,
-                "expected": len(coverage.batch.expected),
-                "received": len(coverage.received),
+                "expected": coverage.batch.expected_count,
+                "received": len(coverage.observations),
                 "zero_volume": len(coverage.zero_volume),
-                "missing": len(coverage.missing),
-                "unverified": len(coverage.unverified),
+                "missing": coverage.missing_count,
+                "unverified": coverage.unverified_count,
                 "failure": coverage.failure,
             }
         )
