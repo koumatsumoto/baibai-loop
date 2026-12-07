@@ -14,7 +14,6 @@ from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing
 
 from baibai_engine.machine_analysis.generation import inputs
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
-from baibai_engine.machine_analysis.generation.query import read_generation_ids
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
     DEFAULT_TTM_RULES,
@@ -98,7 +97,8 @@ def test_expired_seal_refuses_runs_publication_without_a_header(tmp_path):
     assert not seal.path.exists()
     with pytest.raises(sqlite3.OperationalError, match="unable to open database file"):
         ModelGenerationStore(runs).publish_stream(generation)
-    assert read_generation_ids(path=runs) == ()
+    with closing(sqlite3.connect(runs)) as db:
+        assert db.execute("SELECT count(*) FROM model_generation").fetchone() == (0,)
 
 
 def test_later_price_batch_failure_rolls_back_staged_generation(tmp_path, monkeypatch):
@@ -129,6 +129,6 @@ def test_later_price_batch_failure_rolls_back_staged_generation(tmp_path, monkey
         with pytest.raises(ValueError, match="synthetic later price read failure"):
             ModelGenerationStore(runs).publish_stream(replace(generation, models=observed()))
     assert set(seen) == set(_SUBJECTS[:64])
-    assert read_generation_ids(path=runs) == ()
     with closing(sqlite3.connect(runs)) as db:
+        assert db.execute("SELECT count(*) FROM model_generation").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM generated_model").fetchone() == (0,)

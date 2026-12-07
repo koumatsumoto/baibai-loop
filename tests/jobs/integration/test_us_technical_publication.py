@@ -1,5 +1,6 @@
 """Use the real admitted split models and missing rows with one shared Runs file."""
 
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -29,7 +30,6 @@ from baibai_engine.machine_analysis.generation.contracts import (
 )
 from baibai_engine.machine_analysis.generation.query import (
     read_generation,
-    read_generation_ids,
     read_model_inputs,
     read_research_model_inputs,
     stream_generation_subjects,
@@ -52,6 +52,7 @@ from baibai_engine.machine_analysis.screening.selection_query import (
 )
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 
 us_daily = daily_owner_tests.run
@@ -178,7 +179,7 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
 
     copy = tmp_path / "sealed-runs.sqlite"
     create_snapshot(runs, copy, compact=True)
-    assert read_generation_ids(path=copy) == tuple(sorted((_JP_ID, _US_ID)))
+    assert _persisted_generation_ids(copy) == {_JP_ID, _US_ID}
     assert read_publication(path=copy) == before_jp
     assert (
         read_case_publication(
@@ -280,11 +281,12 @@ def ready_us_split(capture, monkeypatch):
     return SPLIT_CURRENT_KEY, ready
 
 
+def _persisted_generation_ids(path):
+    with closing(connect_read_only(path)) as conn:
+        return {row[0] for row in conn.execute("SELECT generation_id FROM model_generation")}
+
+
 def _us_wire(path):
-    from contextlib import closing
-
-    from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
-
     with closing(connect_read_only(path)) as conn:
         return tuple(
             tuple(
@@ -370,7 +372,7 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
         latest = read_publication(path=next_runs, market="US")
         assert latest.selection.result.tickers == ()
         assert latest.generation.generation_id != prior_result.generation.generation_id
-        assert read_generation_ids(path=next_runs) == (latest.generation.generation_id,)
+        assert _persisted_generation_ids(next_runs) == {latest.generation.generation_id}
     else:
         assert disposition == "retained"
         assert _us_wire(next_runs) == before
@@ -390,9 +392,10 @@ def test_private_owner_replacement_keeps_exact_last_us_unless_valid_new_input(
     assert _us_wire(sealed) == _us_wire(next_runs)
     saved_us = read_publication(path=sealed, market="US")
     assert saved_us is not None
-    assert read_generation_ids(path=sealed) == tuple(
-        sorted(("models-next-jp", saved_us.generation.generation_id))
-    )
+    assert _persisted_generation_ids(sealed) == {
+        "models-next-jp",
+        saved_us.generation.generation_id,
+    }
 
 
 @pytest.mark.parametrize("prepared_financial", [False, True])
@@ -401,7 +404,6 @@ def test_daily_jobs_retain_exact_prior_when_current_split_is_unusable(
 ):
     import json
     import sqlite3
-    from contextlib import closing
 
     from botocore.exceptions import EndpointConnectionError
     from tests.jobs.integration.test_us_market_daily import (
@@ -730,7 +732,6 @@ def test_invalid_prior_us_does_not_block_the_actual_jp_owner_or_suppress_new_evi
     ready_us_split, tmp_path, damaged
 ):
     import sqlite3
-    from contextlib import closing
 
     from baibai_jobs.integration.us_technical_publication import (
         previous_source_sha256,
