@@ -11,13 +11,11 @@ from hashlib import sha256
 from heapq import heappop_max, heappush_max
 from threading import Lock
 from time import monotonic_ns
-from typing import Protocol
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarQuery,
     SecEdgarReceipt,
-    SecFinancialFilings,
     read_sec_financial_filings,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
@@ -55,9 +53,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
     observe_sec_year_end_equity,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
-    SecFiscalSelection as USSecIssuerPeriods,
-)
-from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
+    SecFiscalSelection,
     SecPeriodicFiling,
     select_sec_fiscal_periods,
 )
@@ -104,16 +100,6 @@ def incomplete_sec_replay_base(reference: str) -> str | None:
     """Map a partial reopen to its complete bundle; normal source absence is not partial."""
     complete, separator, _ = reference.partition(_INCOMPLETE_REPLAY)
     return complete if separator else None
-
-
-class ReadUSSecIssuerPeriods(Protocol):
-    def __call__(
-        self,
-        issuer_cik: str,
-        refs: SecIssuerReceipts,
-        *,
-        cutoff: datetime,
-    ) -> USSecIssuerPeriods | None: ...
 
 
 class _ReplayBudgetExhausted(Exception):
@@ -255,7 +241,7 @@ def _read_native_periods(
     submissions: SecEdgarReceipt,
     *,
     cutoff: datetime,
-) -> tuple[USSecIssuerPeriods, str, frozenset[date]] | None:
+) -> tuple[SecFiscalSelection, str, frozenset[date]] | None:
     if refs.companyfacts is None:
         return None
     cik = submissions.request.cik
@@ -314,55 +300,12 @@ def _read_native_periods(
     )
 
 
-def _confirm_period(
-    body: Callable[[SecRawReceipt], bytes],
-    period: SecFiscalQuarterInput | SecFiscalYearInput,
-    *,
-    issuer_cik: str,
-    refs: SecIssuerReceipts,
-    cutoff: datetime,
-    filings: SecFinancialFilings,
-) -> str:
-    filing = period.filing
-    facts = refs.companyfacts
-    recent = refs.submissions
-    filing_origins = refs.filings.get(filing.accession)
-    index = filing_origins.index if filing_origins else None
-    if (
-        filing.issuer_cik != issuer_cik
-        or facts is None
-        or recent is None
-        or index is None
-        or (period.capture.receipt_id, period.capture.received_at, period.capture.body_sha256)
-        != (facts.receipt_id, facts.received_at, facts.body_sha256)
-        or (filing.receipt_id, filing.received_at) != (recent.receipt_id, recent.received_at)
-    ):
-        raise ValueError("SEC period owner returned a different original")
-    declared = filings.periodic.get(filing.accession)
-    if (
-        declared is None
-        or (declared.form, declared.accepted_at, declared.report_end)
-        != (filing.form, filing.accepted_at, period.report_end)
-        or filing.published_at is not None
-    ):
-        raise ValueError("SEC period owner returned different native Submissions metadata")
-    public = _read_public_index(body, index, filing, cutoff=cutoff)
-    if (
-        public is None
-        or public.report_end != period.report_end
-        or period.publicly_observed_by != public
-    ):
-        raise ValueError("SEC period owner returned a different public filing observation")
-    return declared.primary_document
-
-
 def read_fixed_us_sec_financial(
     store: SecOriginalStore,
     target: USSecDailyTarget,
     *,
     cutoff: datetime,
     previous_reference: str | None,
-    read_periods: ReadUSSecIssuerPeriods | None = None,
     within_budget: Callable[[], bool] | None = None,
     parallel_window: timedelta | None = None,
 ) -> USFinancialPublicationInput | None:
@@ -382,9 +325,7 @@ def read_fixed_us_sec_financial(
     admission = _ReplayAdmission(within_budget, parallel_window)
     scope = (
         store.fixed_get_worker_scope(admission.before_request)
-        if parallel_window is not None
-        and read_periods is None
-        and type(store) is _WindowCheckedStore
+        if parallel_window is not None and type(store) is _WindowCheckedStore
         else nullcontext(False)
     )
     try:
@@ -395,7 +336,6 @@ def read_fixed_us_sec_financial(
                 target,
                 cutoff=cutoff,
                 previous_reference=previous_reference,
-                read_periods=read_periods,
                 admission=admission,
             )
             admission.check_budget()
@@ -410,7 +350,6 @@ def _read_fixed(
     *,
     cutoff: datetime,
     previous_reference: str | None,
-    read_periods: ReadUSSecIssuerPeriods | None,
     admission: _ReplayAdmission,
 ) -> USFinancialPublicationInput | None:
     unavailable: set[tuple[str, str]] = set()
@@ -459,14 +398,13 @@ def _read_fixed(
                 {
                     "identity": proof.model_dump(mode="json"),
                     "target_listing_sha256": target.listing_sha256,
-                    "selector": _NATIVE_BUNDLE_PROFILE if read_periods is None else "explicit-v4",
+                    "selector": _NATIVE_BUNDLE_PROFILE,
                     "filings": {cik: refs.model_dump(mode="json") for cik, refs in by_cik.items()},
                 }
             )
         ).hexdigest()
     )
-    if read_periods is None:
-        reference += _NATIVE_REPLAY_SUFFIX
+    reference += _NATIVE_REPLAY_SUFFIX
     if reference == previous_reference:
         return None
 
@@ -552,38 +490,13 @@ def _read_fixed(
                 recent = read_json(refs.submissions, SecEdgarQuery("submissions", cik))
             except (OSError, ValueError, LakePublishError):
                 return None, {}
-        if read_periods is None:
-            try:
-                native = _read_native_periods(read_json, body, refs, recent, cutoff=cutoff)
-            except (OSError, ValueError, LakePublishError):
-                return None, {}
-            if native is None:
-                return None, {}
-            selected, primary, amended_years = native
-        else:
-            explicit = read_periods(cik, refs, cutoff=cutoff)
-            if explicit is None:
-                return None, {}
-            selected = explicit
-            filings = read_sec_financial_filings(recent, cutoff=cutoff)
-            amended_years = filings.amended_annual_ends
-            primary = _confirm_period(
-                body,
-                selected.periodic,
-                issuer_cik=cik,
-                refs=refs,
-                cutoff=cutoff,
-                filings=filings,
-            )
-            if selected.preceding_year is not None:
-                _confirm_period(
-                    body,
-                    selected.preceding_year,
-                    issuer_cik=cik,
-                    refs=refs,
-                    cutoff=cutoff,
-                    filings=filings,
-                )
+        try:
+            native = _read_native_periods(read_json, body, refs, recent, cutoff=cutoff)
+        except (OSError, ValueError, LakePublishError):
+            return None, {}
+        if native is None:
+            return None, {}
+        selected, primary, amended_years = native
         period, year = selected.periodic, selected.preceding_year
         if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:
             # Publish a deliberate unavailable year so a saved, now-questioned value cannot survive.
