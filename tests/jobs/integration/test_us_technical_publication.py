@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import UUID
 
 import pytest
+from pydantic import TypeAdapter
 from tests.helpers.model_generation import empty_selection, publish_machine_generation
 from tests.jobs.integration import test_us_market_daily as daily_owner_tests
 from tests.jobs.integration.test_model_integration import integration as integration
@@ -36,6 +37,7 @@ from baibai_engine.machine_analysis.generation.query import (
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
 from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.machine_analysis.screening.contracts import (
+    SELECTION_CODECS,
     ScreeningSelection,
     USDiscoverySelection,
     USSelectionRow,
@@ -166,6 +168,11 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
             "tickers",
             property(lambda self: pytest.fail("storage recomputed candidates")),
         )
+        patch.setattr(
+            SELECTION_CODECS["JP"],
+            "dump_python",
+            lambda *_args, **_kwargs: pytest.fail("US serialization used the JP codec"),
+        )
         assert store.publish(us_publication_id, us_selection)
         assert not store.publish(us_publication_id, us_selection)
 
@@ -187,7 +194,14 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
     assert read_publication(path=copy, selection_id=jp_publication_id, market="US") is None
     assert ScreeningSelectionStore(copy).read(us_publication_id) is None
 
-    result = read_publication(path=copy, market="US")
+    # A pinned US publication never validates all listing rows against unrelated JP policies.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            SELECTION_CODECS["JP"],
+            "validate_python",
+            lambda *_args, **_kwargs: pytest.fail("US selection used the JP policy codec"),
+        )
+        result = read_publication(path=copy, market="US")
     assert result is not None
     assert result.generation == header
     assert result.selection == us_selection
@@ -206,6 +220,10 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
         path=copy, selection_id=us_publication_id, known_at=result.published_at, market="US"
     )
     assert us_case is not None
+    expected_wire = canonical_json(
+        TypeAdapter(ScreeningSelection).dump_python(us_selection, mode="json")
+    ).encode()
+    assert us_case[1] == sha256(expected_wire).hexdigest()
     assert us_case[0] == result.published_at
     assert us_case[2] == us_selection
     assert (

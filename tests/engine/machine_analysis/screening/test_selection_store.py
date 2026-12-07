@@ -12,7 +12,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 from tests.helpers.model_generation import empty_selection, generation, publish_generation
 
-from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
+from baibai_engine.machine_analysis.screening.contracts import SELECTION_CODECS, ScreeningSelection
 from baibai_engine.machine_analysis.screening.policies.economic_paths import (
     EconomicPathPolicy,
     EconomicPathSelection,
@@ -109,7 +109,6 @@ def test_invalid_policy_copy_is_rejected_before_any_store_write(
 def test_valid_policy_copy_revalidates_only_settings_and_preserves_saved_bytes(
     tmp_path, monkeypatch, policy
 ):
-    import baibai_engine.machine_analysis.screening.selection_store as storage
     from baibai_engine.machine_analysis.screening.selection_query import read_publication
 
     path = tmp_path / "runs.sqlite"
@@ -136,16 +135,21 @@ def test_valid_policy_copy_revalidates_only_settings_and_preserves_saved_bytes(
         pytest.fail("saving must not reconstruct the full company snapshot for policy validation")
 
     monkeypatch.setattr(type(policy), "model_validate", classmethod(validate_settings))
-    monkeypatch.setattr(storage._CODEC, "validate_python", forbidden)
-    monkeypatch.setattr(storage._CODEC, "validate_json", forbidden)
     store = ScreeningSelectionStore(path)
-    assert store.publish("fixed", selected)
+
+    def publish_fixed():
+        with monkeypatch.context() as patch:
+            patch.setattr(SELECTION_CODECS["JP"], "validate_python", forbidden)
+            patch.setattr(SELECTION_CODECS["JP"], "validate_json", forbidden)
+            return store.publish("fixed", selected)
+
+    assert publish_fixed()
     first = read_publication(path=path)
     with sqlite3.connect(path) as connection:
         blob = connection.execute("SELECT payload_gzip FROM screening_selection").fetchone()[0]
     assert blob == gzip.compress(expected.encode(), mtime=0)
     before = path.read_bytes()
-    assert not store.publish("fixed", selected)
+    assert not publish_fixed()
     assert validated == [settings, settings]
     assert path.read_bytes() == before
     assert read_publication(path=path) == first
@@ -255,7 +259,7 @@ def test_reader_separates_json_decode_from_schema_validation_without_changing_by
     def forbidden(*_args, **_kwargs):
         pytest.fail("full candidate result must not use the high-peak JSON validation path")
 
-    monkeypatch.setattr(query._CODEC, "validate_json", forbidden)
+    monkeypatch.setattr(SELECTION_CODECS["JP"], "validate_json", forbidden)
     assert store.read("fixed") == selected
     publication = query.read_publication(path=path, selection_id="fixed")
     assert publication.selection == selected

@@ -5,7 +5,6 @@ from __future__ import annotations
 import gzip
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
@@ -27,13 +26,7 @@ from baibai_engine.machine_analysis.screening.selection_query import (
 )
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
-
-@dataclass(frozen=True, slots=True)
-class _IndexedPublication(ScreeningSelection):
-    result: DiscoverySelection
-
-
-_CODEC = TypeAdapter(_IndexedPublication)
+_CODEC = TypeAdapter(ScreeningSelection[DiscoverySelection])
 
 
 def read_discovery_index(
