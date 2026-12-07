@@ -6,10 +6,7 @@ import sqlite3
 from contextlib import closing
 from datetime import timedelta
 
-from tests.helpers.external_assessment_universe import (
-    RECEIVED,
-    seed_database,
-)
+from tests.helpers.external_assessment_universe import RECEIVED
 
 from baibai_engine.machine_analysis.observations.external_assessments.contract import (
     ANALYST_FORECAST_TABLE,
@@ -25,6 +22,11 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
     read_observations,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
+from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+    LakeStoreOrigin,
+    write_lake_store_origin,
+)
+from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.publication.external_assessment_verification import (
     history_digests,
 )
@@ -75,6 +77,18 @@ def rating(at=RECEIVED, **kwargs):
     )
 
 
+def seed_unrelated_market_rows(path):
+    with closing(open_connection(path)) as connection, connection:
+        connection.execute(
+            "INSERT INTO jquants_market_calendar VALUES (?, 1)", (RECEIVED.date().isoformat(),)
+        )
+        write_lake_store_origin(connection, LakeStoreOrigin("synthetic-fixed-release", "a" * 64))
+        connection.execute(
+            "INSERT INTO source_coverage(source,coverage_key,fetched_at_utc,record_count,status) VALUES (?,?,?,?,?)",
+            ("synthetic", "saved", RECEIVED.isoformat(), 1, "ok"),
+        )
+
+
 def other_dataset_digest(path):
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as connection:
         rows = {
@@ -86,7 +100,7 @@ def other_dataset_digest(path):
 
 def test_actual_receipt_readback_preserves_latest_null_and_both_previous_histories(tmp_path):
     database = tmp_path / "market.sqlite"
-    seed_database(database, count=1)
+    seed_unrelated_market_rows(database)
     old_model, old_rating = model(), rating()
     latest_at = RECEIVED + timedelta(hours=1)
     missing_model = model(
@@ -105,7 +119,7 @@ def test_actual_receipt_readback_preserves_latest_null_and_both_previous_histori
 
 def test_history_digests_cover_all_tables_and_old_rows_without_mutating_other_tables(tmp_path):
     database = tmp_path / "market.sqlite"
-    seed_database(database, count=1)
+    seed_unrelated_market_rows(database)
     other_before = other_dataset_digest(database)
     empty = history_digests(database)
     assert set(empty) == {

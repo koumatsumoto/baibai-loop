@@ -1,57 +1,14 @@
-"""外部評価の固定universeと保存原本readbackを使う合成入力。"""
+"""外部評価の取得対象を確かめる、国内普通株・ETFなどの合成銘柄一覧。"""
 
 from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime
 
-from baibai_engine.storage.sqlite.source_cache.lake_origin import (
-    LakeStoreOrigin,
-    write_lake_store_origin,
-)
-from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from tests.helpers.master import TSE_33_SECTORS, master_record
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
 ASOF = date(2026, 10, 11)
 RECEIVED = datetime(2026, 10, 11, 0, 0, 1, 123456, tzinfo=UTC)
-ORIGIN = LakeStoreOrigin("synthetic-fixed-release", "a" * 64)
-
-
-def _ordinary_rows(snapshot, count):
-    day = snapshot.isoformat()
-    sectors = sorted(TSE_33_SECTORS)
-    markets = ("PRIME", "standard", "growth", "プライム", "スタンダード", "グロース")
-    return [
-        (
-            day,
-            str(1000 + i),
-            f"合成会社{i}",
-            markets[i % len(markets)],
-            sectors[i % len(sectors)],
-            "011",
-        )
-        for i in range(count)
-    ]
-
-
-def seed_database(path, *, count=2500, snapshot=ASOF, origin=True):
-    rows = _ordinary_rows(snapshot, count)
-    connection = open_connection(path)
-    try:
-        connection.execute(
-            "INSERT INTO jquants_market_calendar VALUES (?, 1)", (snapshot.isoformat(),)
-        )
-        if origin:
-            write_lake_store_origin(connection, ORIGIN)
-        connection.execute(
-            "INSERT INTO source_coverage(source,coverage_key,fetched_at_utc,record_count,status) VALUES (?,?,?,?,?)",
-            ("synthetic", "saved", RECEIVED.isoformat(), count, "ok"),
-        )
-        connection.commit()
-    finally:
-        connection.close()
-    return tuple(row[1] for row in rows)
 
 
 def build_current_listings(*, snapshot=ASOF, count=2500):
@@ -63,15 +20,32 @@ def build_current_listings(*, snapshot=ASOF, count=2500):
     from baibai_jobs.integration.listing_master_current import refresh_current_listing_master
 
     day = snapshot.isoformat()
-    inputs = [
-        *_ordinary_rows(snapshot, count),
-        (day, "130A", "合成英字会社", "PRIME", "電気機器", "011"),
-        (day, "8306", "合成銀行", "PRIME", "銀行業", "011"),
-        (day, "9401", "合成ETF", "PRIME", "その他", "014"),
-        (day, "9402", "合成PRO", "TOKYO PRO MARKET", "電気機器", "011"),
-        (day, "9403", "合成市場外", "RESIDUAL", "電気機器", "011"),
+    markets = ("PRIME", "standard", "growth", "プライム", "スタンダード", "グロース")
+    sectors = ("電気機器", "サービス業")
+
+    def row(ticker, name, market, sector, category="011"):
+        return {
+            "Date": day,
+            "Code": f"{ticker}0",
+            "CoName": name,
+            "MktNm": market,
+            "S33Nm": sector,
+            "ProdCat": category,
+        }
+
+    rows = [
+        row(str(1000 + i), f"合成会社{i}", markets[i % len(markets)], sectors[i % len(sectors)])
+        for i in range(count)
     ]
-    rows = [master_record(*row) for row in inputs]
+    rows.extend(
+        [
+            row("130A", "合成英字会社", "PRIME", "電気機器"),
+            row("8306", "合成銀行", "PRIME", "銀行業"),
+            row("9401", "合成ETF", "PRIME", "その他", "014"),
+            row("9402", "合成PRO", "TOKYO PRO MARKET", "電気機器"),
+            row("9403", "合成市場外", "RESIDUAL", "電気機器"),
+        ]
+    )
     received = RECEIVED.replace(year=snapshot.year, month=snapshot.month, day=snapshot.day)
     capture = normalize_jp_listings(
         (
