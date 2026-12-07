@@ -89,10 +89,10 @@ def test_shared_price_window_keeps_models_exact_on_same_held_source(
         def read(*, full_prepass):
             def inspect(path, *, start, end, tickers=None):
                 assert (path, end) == (seal.path, as_of)
-                starts.append((tickers is None, start))
-                actual_start = date.min if full_prepass and tickers is None else start
+                starts.append((start != date.min, start))
+                actual_start = date.min if full_prepass else start
                 for batch, prices in original(path, start=actual_start, end=end, tickers=tickers):
-                    if tickers is None:
+                    if start != date.min:
                         shared_prices.update(
                             (bar.traded_at, bar.price) for bar in prices.get("2000", ())
                         )

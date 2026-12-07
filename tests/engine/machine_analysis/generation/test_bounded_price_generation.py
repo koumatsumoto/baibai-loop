@@ -11,6 +11,7 @@ import pytest
 from tests.helpers.financial_native import fixed_empty_financial_input
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing_session
+from tests.helpers.model_generation import materialize_generation
 
 from baibai_engine.machine_analysis.generation import inputs
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
@@ -19,6 +20,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
     DEFAULT_TTM_RULES,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
+from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.prices import adjusted_prices
 from baibai_engine.storage.snapshots.writer import SealedSQLiteSnapshot, sealed_sqlite_snapshot
 
@@ -37,7 +39,9 @@ def _market(tmp_path: Path, subjects: tuple[str, ...]) -> Path:
     return path
 
 
-def _generation(tmp_path: Path, seal: SealedSQLiteSnapshot, subjects: tuple[str, ...]):
+def _generation(
+    tmp_path: Path, seal: SealedSQLiteSnapshot, subjects: tuple[str, ...], *, tickers=None
+):
     return inputs.read_and_generate_models(
         generation_id="bounded-price-proof",
         market_snapshot=seal,
@@ -45,6 +49,7 @@ def _generation(tmp_path: Path, seal: SealedSQLiteSnapshot, subjects: tuple[str,
         economic_input=None,
         financial_input=fixed_empty_financial_input(tmp_path / "finance", _DAY),
         current_master=pinned_jp_listing(as_of=_DAY, tickers=subjects),
+        tickers=tickers,
         as_of=_DAY,
         evaluation_time=_AT,
         ttm_rules=DEFAULT_TTM_RULES,
@@ -74,18 +79,56 @@ def test_batch_reader_delivers_ordered_full_series_and_no_open_connection(tmp_pa
             call.args[0].execute("SELECT 1")
 
 
-def test_corrupt_old_excluded_history_is_rejected_before_any_models(tmp_path):
+@pytest.mark.parametrize("factor", [1.0, 0.5], ids=["daily-close", "split"])
+def test_unrelated_old_history_does_not_block_current_generation(tmp_path, factor):
     market = _market(tmp_path, ("2000",))
+
+    def run():
+        with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as seal:
+            return materialize_generation(_generation(tmp_path, seal, ("2000",))).models
+
+    expected = run()
+    assert {model.subject for model in expected} == {"2000", "market"}
     with closing(sqlite3.connect(market)) as db, db:
         db.execute(
             "INSERT INTO jquants_daily_bars(ticker,traded_at,close,adjustment_factor) "
-            "VALUES ('9999','2024-02-30',90.0,1.0)"
+            "VALUES ('9999','2024-02-30',90.0,?)",
+            (factor,),
         )
+    assert run() == expected
+
+
+@pytest.mark.parametrize("ticker", ["2000", "3000", "1321", "1306"])
+def test_invalid_price_for_current_peer_selected_company_or_benchmark_is_still_rejected(
+    tmp_path, ticker
+):
+    market = _market(tmp_path, ("2000", "3000"))
+    with closing(sqlite3.connect(market)) as db, db:
+        db.execute(
+            "INSERT INTO jquants_daily_bars(ticker,traded_at,close,adjustment_factor) "
+            "VALUES (?,'2024-02-30',90.0,1.0)",
+            (ticker,),
+        )
+    # 2000 belongs to today's peer population; 3000 is an explicit subject outside the listing.
     with (
         sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as seal,
         pytest.raises(ValueError, match=r"day.*(out of range|must be in range)"),
     ):
-        _generation(tmp_path, seal, ("2000",))
+        materialize_generation(_generation(tmp_path, seal, ("2000",), tickers=("3000",)))
+
+
+def test_selected_issuer_keeps_share_adjustments_older_than_shared_price_window(tmp_path):
+    market = _market(tmp_path, ("2000",))
+    with closing(sqlite3.connect(market)) as db, db:
+        db.execute(
+            "INSERT INTO jquants_daily_bars(ticker,traded_at,close,adjustment_factor,ex_right_type) "
+            "VALUES ('2000','2016-02-01',NULL,NULL,'1')"
+        )
+    with (
+        sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as seal,
+        pytest.raises(JQuantsProviderError, match="corrupt adjustment factor row for 2000"),
+    ):
+        materialize_generation(_generation(tmp_path, seal, ("2000",)))
 
 
 def test_expired_seal_refuses_runs_publication_without_a_header(tmp_path):
@@ -109,7 +152,7 @@ def test_later_price_batch_failure_rolls_back_staged_generation(tmp_path, monkey
 
     def falling(path: Path, *, start: date, end: date, tickers=None):
         batches = original(path, start=start, end=end, tickers=tickers)
-        if tickers is None:
+        if start != date.min:
             yield from batches
         else:
             first = next(batches)
