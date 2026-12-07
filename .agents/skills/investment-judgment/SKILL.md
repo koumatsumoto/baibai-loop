@@ -40,10 +40,15 @@ uv run baibai-engine investment-judgment selection-context \
 たとえば相場全体の下げと個社だけの下げを区別したいときは、同じGenerationから必要な価格観測だけを私的JSONLに取り出せる。特定の問いに出ていない会社も比較できる。下落の大きさは買い順位ではなく、事業価値も一緒に落ちたか検証する手掛かりである。
 
 ```bash
-uv run baibai-engine technical-analysis saved \
-  --generation-id "${GENERATION_ID:?}" --all-stocks \
-  --section market_context.price_path_relative --section market_context.relative \
-  --runs-path stores/screening/runs.sqlite > "${PRIVATE_JSONL:?}"
+(
+  out="${PRIVATE_JSONL:?私有の出力先を指定}"
+  tmp="$(mktemp -- "$out.XXXXXX")" || exit
+  trap 'rm -f -- "$tmp"' EXIT
+  uv run baibai-engine technical-analysis saved \
+    --generation-id "${GENERATION_ID:?}" --all-stocks \
+    --section market_context.price_path_relative --section market_context.relative \
+    --runs-path stores/screening/runs.sqlite > "$tmp" && mv -T -- "$tmp" "$out"
+)
 ```
 
 `--all-stocks`は当世代のstock plan、個社は繰返しの`--ticker`を使う。`--section MODEL.SECTION`で問いに必要な観測を選ぶ。上の例は指数・同業との比較。自社の移動平均・モメンタムなら `technical_analysis.moving_averages`・`technical_analysis.price_momentum`、変動・流動性やタイミングなら `market_context.price`、BB・RSI・価格経路など、[期間・価格基準と限界](../../../docs/reference/model-observations.md#technical-analysis)の合う欄を読む。
@@ -77,10 +82,22 @@ nativeは保存descriptorから[固定reader](../../../jobs/OPERATIONS.md#jquant
 ```bash
 uv run baibai-engine investment-judgment shared-context \
   --generation-id "${GENERATION_ID:?}" --runs-path stores/screening/runs.sqlite
-uv run baibai-engine investment-judgment shared-context \
-  --generation-id "${GENERATION_ID:?}" --subject "${SHARED_SUBJECT:?}" \
-  --runs-path stores/screening/runs.sqlite > "${PRIVATE_JSON:?}"
 ```
+
+一覧から必要な対象を選んだときだけ、次の例で個別の内容を取り出す。
+
+```bash
+(
+  out="${PRIVATE_JSON:?私有の出力先を指定}"
+  tmp="$(mktemp -- "$out.XXXXXX")" || exit
+  trap 'rm -f -- "$tmp"' EXIT
+  uv run baibai-engine investment-judgment shared-context \
+    --generation-id "${GENERATION_ID:?}" --subject "${SHARED_SUBJECT:?}" \
+    --runs-path stores/screening/runs.sqlite > "$tmp" && mv -T -- "$tmp" "$out"
+)
+```
+
+いずれの出力も読取に成功してから置き換える。失敗時に残る前回分を今回の結果に数えない。
 
 これは指定runsからの追加探索で、applicationに固定した入力の[再開](#完了と再開)とは別である。元runsが不在・不読でも保存Selectionの断面はOperationから読めるが、未選定の共有材料まで保存されたとは限らない。追加探索の失敗を材料なしとせず、別Generationやlatestへ差し替えない。
 
