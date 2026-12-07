@@ -24,7 +24,7 @@ export function AssessmentRisks({ assessment }: { assessment: SavedAssessmentVie
       <h5 className="text-sm font-medium">永久損失の検討</h5>
       {analysis.risks.length === 0 ? <p className="text-sm text-muted-foreground">保存された項目はありません。安全という判定ではありません。</p> : <ul className="grid gap-4">
         {analysis.risks.map(risk => <li className="min-w-0 border-b pb-4 last:border-0 last:pb-0" key={risk.axis} data-risk-axis={risk.axis}>
-          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm"><span className="font-medium">{AXES[risk.axis]}</span><span>{JUDGMENTS[risk.assessment]}（{risk.assessment}）</span></p>
+          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm"><span className="font-medium">{AXES[risk.axis]}</span><span>{risk.evidence_status === 'unverified' && risk.assessment !== 'unknown' ? '未確認の見立て：' : ''}{JUDGMENTS[risk.assessment]}（{risk.assessment}）</span></p>
           <p className="mt-1 text-xs leading-6 text-muted-foreground">根拠の確認：{EVIDENCE[risk.evidence_status]} · 検討基準日 <time dateTime={risk.as_of}>{risk.as_of}</time></p>
           <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7">{risk.summary}</p>
           <AssessmentSources sourceIds={risk.source_ids} sources={analysis.sources} />
