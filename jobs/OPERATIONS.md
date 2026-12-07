@@ -124,15 +124,11 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 #### 日次の全対象銘柄を取得・再開する
 
-最初の有効な実行で現在のAlpaca一覧から照会対象を決める。過去の上場一覧は再現しない。**通年と年途中のどちらか一方**を選び、別期間を含めて全件取得が進行中なら重ねて起動しない。通年は完了したNY暦年、年途中は現地の暦日が終わった対象年内の立会日までを指定する。
+最初の有効な実行で現在のAlpaca一覧から照会対象を決める。過去の上場一覧は再現しない。通年なら完了したNY暦年を `HISTORY_YEAR` に指定し、`HISTORY_THROUGH` は空にする。年途中なら、その年内で現地の暦日が終わった最終対象立会日を `HISTORY_THROUGH` に指定する。ほかの期間も含め、全件取得が進行中なら重ねて起動しない。
 
 ```bash
-# 通年
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
-  -f feed=sip-history-full -f "history_year=${HISTORY_YEAR:?}"
-# 年途中
-GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo koumatsumoto/baibai-loop --ref main \
-  -f feed=sip-history-full -f "history_year=${HISTORY_YEAR:?}" -f "history_through=${HISTORY_THROUGH:?}"
+  -f feed=sip-history-full -f "history_year=${HISTORY_YEAR:?}" -f "history_through=${HISTORY_THROUGH:-}"
 ```
 
 時間切れなら同じ年・終了日で未取得区画から再開する。受領のエラーや結果不明時は元のrunと保存状況を確かめ、期間を変えて起こし直さない。任意の `history_max_shards` は未完了期間の**計画全体**の区画数を制限し、超過時は `shard_limit_exceeded` で日足取得・新規保存前に止まる。完了済みの読取りには適用しない。料金の上限ではない。
