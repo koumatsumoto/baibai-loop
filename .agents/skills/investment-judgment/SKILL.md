@@ -197,15 +197,19 @@ uv run baibai-engine investment-judgment judgment-retrospective coverage \
 
 上期の上振れと、それを反映した通期上方修正を、先行き改善の別々の根拠にしない。上期実績は提案時に既知の直近の上期予想と比べ、下期に必要な利益の変化は、各公表時点で更新・据置が確認できる通期計画と同じ範囲の上期を組にして比べる。上期だけ先に修正して通期は精査中なら、「旧通期－新上期」は旧目標に必要な残額で、会社が示した新しい下期予想ではない。
 
-旧判断と後日事実を照合する。企業知識の更新はResearch、現評価はrefreshへ分け、新Operation/Selection/Review/現在市場入力は不要。
+元の判断と後日の事実を照合するときは、新しいファイルに下書きを作る。企業知識の更新はResearch、現評価の更新はrefreshで扱う。振返りのために新しいOperationやSelectionを起こす必要はない。
 
 ```bash
 uv run baibai-engine investment-judgment judgment-retrospective scaffold \
-  --proposal-id "${PROPOSAL_ID:?}" --ticker "${TICKER:?}" --asof "${ASOF:?}" --db "${APP_DB:?}" --out "${DRAFT:?}"
-uv run baibai-engine investment-judgment judgment-retrospective save "${DRAFT:?}" --db "${APP_DB:?}"
+  --proposal-id "${PROPOSAL_ID:?}" --ticker "${TICKER:?}" --asof "${ASOF:?}" \
+  --db "${APP_DB:?}" --out "${DRAFT:?新規の下書き先を指定}"
 ```
 
-Assessment-onlyはproposal-id/tickerを`--assessment-id`へ替える。返されたexact原判断/Review/固定台帳を読み、節目理由・比較・lessonを書く。action/hash/eventを手転記せず、Assessment-onlyへ採否/注文を補わない。
+評価だけを振り返る場合は `--proposal-id` と `--ticker` の代わりに `--assessment-id` を指定する。下書きが作れなかったら既存ファイルを保存しない。作成できた下書きの元判断・査読・固定台帳を読み、今回取り上げる理由、比較、次回に生かす点を書く。行動・hash・eventは手転記せず、評価だけの記録に採否・注文を補わない。執筆した原稿を確認してから保存する。
+
+```bash
+uv run baibai-engine investment-judgment judgment-retrospective save "${DRAFT:?}" --db "${APP_DB:?}"
+```
 
 Proposal由来の市場補助は、元Selectionのhashに一致する当時の投影だけを読む。旧記録の未保存と参照不可を分け、現在headや未記録時計で補わない。当時の反証・未知・伝達条件を見送り/待機理由と照合する補助であり、現在の鮮度や原判断の妥当性を再認定しない。
 
