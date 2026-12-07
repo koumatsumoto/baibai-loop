@@ -109,7 +109,7 @@ if [[ "$1 $2" == "s3api get-object" ]]; then
       version='"etag-transient"'
       stored="${AWS_FAKE_STATE}/transient-${slug}"
     fi
-    if [[ "$if_match" != "$version" || "$key" == "${AWS_FAKE_FAIL_DOWNLOAD_KEY:-}" ]]; then
+    if [[ ( -n "$if_match" && "$if_match" != "$version" ) || "$key" == "${AWS_FAKE_FAIL_DOWNLOAD_KEY:-}" ]]; then
       printf 'synthetic-private-value\\n' >&2
       exit 254
     fi
