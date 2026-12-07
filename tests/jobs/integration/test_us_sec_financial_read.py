@@ -760,6 +760,7 @@ def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(targ
         ("Preferred Stock", "available", False, "not_selected", ()),
         ("Common Stock", "too_late", None, "input_unresolved", ("common_stock_unverified",)),
         ("Common Stock", "wrong_document", None, "input_unresolved", ("common_stock_unverified",)),
+        ("Common Stock", "mixed", True, "input_unresolved", ("quarter_comparatives_missing",)),
     ],
 )
 def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quarterly_growth(
@@ -772,10 +773,12 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
     (accession,) = refs.filings.keys() - {quarter.filing.accession}
     original = refs.filings[accession]
     document = "unrelated.htm" if cover_state == "wrong_document" else "example-10k.htm"
-    raw = cover._capture(
-        cover._row(title, symbol="GOOG", venue="Nasdaq"),
-        contexts=cover._context(cik=cik),
-    ).body
+    rows = cover._row(title, symbol="GOOG", venue="Nasdaq")
+    contexts = cover._context(cik=cik)
+    if cover_state == "mixed":
+        rows += cover._row("Preferred Stock", symbol="GOOGL", venue="Nasdaq", ref="b")
+        contexts += cover._context(ref="b", cik=cik)
+    raw = cover._capture(rows, contexts=contexts).body
     assert original.index is not None
     annual_cover = front_page.model_copy(
         update={
@@ -821,7 +824,14 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
         assert operands.equity.amount_usd == 137
         assert operands.annual is None
         assert operands.capitalization is None
-    assert "us:alpaca:class-a" not in result.operands_by_instrument
+    sibling = result.operands_by_instrument.get("us:alpaca:class-a")
+    if cover_state == "mixed":
+        assert sibling is not None
+        assert sibling.common_stock is False
+        if balance_only:
+            assert sibling.equity is None
+    else:
+        assert sibling is None
 
     projected = project_us_listing_financials(
         instrument,
