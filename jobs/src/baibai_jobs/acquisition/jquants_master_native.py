@@ -5,17 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import sys
-import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from pathlib import Path
 
-from baibai_engine.cli.environment import load_project_env
 from baibai_engine.data_collection.providers.jquants.http import JQuantsHTTP
 from baibai_engine.data_collection.providers.jquants.master_native import (
     ExactMasterReceipt,
@@ -25,7 +21,6 @@ from baibai_engine.data_collection.providers.jquants.master_native import (
     master_date_range,
     plan_master_days,
 )
-from baibai_engine.primitives.time import JST
 from baibai_engine.storage.objects.r2 import Boto3R2Store
 from baibai_jobs.acquisition.jquants_full_day_native import (
     acquire_full_day_native,
@@ -76,17 +71,9 @@ def acquire_master_native(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = build_full_day_parser(
-        __doc__ or "", prog="baibai-jobs jquants-master-native", directory_required=False
-    )
+    parser = build_full_day_parser(__doc__ or "", prog="baibai-jobs jquants-master-native")
     parser.set_defaults(revision_overlap_days=0)
     parser.add_argument("--force", action="store_true", help="recheck explicitly requested dates")
-    parser.add_argument(
-        "--asof",
-        type=date.fromisoformat,
-        action="append",
-        help="acquire one exact date, repeatable; excludes range and uses managed work",
-    )
     return parser
 
 
@@ -97,59 +84,9 @@ def _object_store() -> Boto3R2Store:
     )
 
 
-def _acquire_dates(asofs: Sequence[date]) -> int:
-    """Do not acquire intervening dates; preserve every failed day's resume input."""
-    days = sorted(set(asofs))
-    if any(day > datetime.now(JST).date() for day in days):
-        raise ValueError("master backfill requires explicit nonfuture snapshot dates")
-    load_project_env()
-    work = Path(tempfile.mkdtemp(prefix="master-native-backfill-"))
-    completed = False
-    try:
-        with (
-            closing(_object_store()) as store,
-            closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as client,
-        ):
-            reports = {}
-            for day in days:
-                result = acquire_master_native(
-                    MasterL1(store, work / day.isoformat()), start=day, end=day, client=client
-                ).report
-                reports[day.isoformat()] = result
-                if result["halted"] or result["failed"] or result["held"]:
-                    break
-        print(json.dumps({"independent_l1": reports}, sort_keys=True))
-        completed = len(reports) == len(days) and not any(
-            item["failed"] or item["held"] or item["incomplete"] for item in reports.values()
-        )
-        return int(not completed)
-    finally:
-        if completed:
-            shutil.rmtree(work, ignore_errors=True)
-        else:
-            print(f"native master backfill work retained: {work}", file=sys.stderr)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.asof is not None:
-        if (
-            args.command != "acquire"
-            or args.start is not None
-            or args.end is not None
-            or args.directory is not None
-            or args.force
-            or args.revision_overlap_days
-        ):
-            parser.error("--asof is for acquire and cannot be combined with range or work options")
-        try:
-            return _acquire_dates(args.asof)
-        except Exception as error:
-            print(f"master native L1 failed: {type(error).__name__}", file=sys.stderr)
-            return 1
-    if args.directory is None:
-        parser.error("--directory is required when --asof is not used")
     if args.command not in {"plan", "acquire", "commit-work"}:
         return native_main(
             argv,

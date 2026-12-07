@@ -7,6 +7,7 @@ from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
 from baibai_engine.data_collection.providers.jquants.master_native import HEAD_KEY, PREFIX, MasterL1
+from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.acquisition.jquants_master_native import acquire_master_native
 
 DAY = date(2026, 11, 5)
@@ -223,26 +224,42 @@ def test_commit_work_reads_selected_shared_pack_once(tmp_path, monkeypatch, caps
     assert owner.fixed().payload == fixed.payload
 
 
-def test_native_explicit_dates_do_not_refetch_fulfilled_cohort_dates(tmp_path, monkeypatch):
-    from baibai_jobs.acquisition import jquants_master_native
+def test_native_acquire_recovers_failed_publication_without_refetch(tmp_path, monkeypatch, capsys):
+    from baibai_jobs.acquisition import jquants_master_native as command
 
     store = MemoryR2Store()
-    owner = MasterL1(store, tmp_path / "native")
-    owner.initialize()
-    acquire_master_native(
-        owner, start=DAY, end=DAY, client=Client([{"Code": "13010"}]), clock=lambda: AT
-    )
     store.close = lambda: None
-    monkeypatch.setattr(jquants_master_native, "Boto3R2Store", lambda **_: store)
-    monkeypatch.chdir(tmp_path)
+    MasterL1(store, tmp_path / "init").initialize()
+    monkeypatch.setattr(command, "Boto3R2Store", lambda **_: store)
 
-    class NoRequest:
+    class ClosingClient(Client):
         def close(self):
             pass
 
-        def pages(self, *_):
-            raise AssertionError("fulfilled master must not be requested again")
+    client = ClosingClient([{"Code": "13010", "Date": DAY.isoformat()}], datetime.now(UTC))
+    monkeypatch.setattr(command, "JQuantsHTTP", lambda *_: client)
+    monkeypatch.chdir(tmp_path)
+    original_put = store.put_file
 
-    monkeypatch.setattr(jquants_master_native, "JQuantsHTTP", lambda *_: NoRequest())
-    assert jquants_master_native.main(["acquire", "--asof", DAY.isoformat()]) == 0
+    def refuse_head(key, path, **kwargs):
+        if key == HEAD_KEY:
+            raise LakePublishError("unpublished")
+        return original_put(key, path, **kwargs)
+
+    monkeypatch.setattr(store, "put_file", refuse_head)
+    work = tmp_path / "operator-work"
+    acquire_day = ["acquire", "--start", DAY.isoformat(), "--end", DAY.isoformat(), "--directory"]
+    assert command.main([*acquire_day, str(work)]) == 1
+    assert "LakePublishError" in capsys.readouterr().err
+    (attempt,) = work.glob("attempt-*.json")
+    saved = json.loads(attempt.read_bytes())
+    assert saved["day"] == DAY.isoformat()
+    monkeypatch.setattr(store, "put_file", original_put)
+    assert command.main(["commit-work", "--directory", str(work)]) == 0
+    assert json.loads(capsys.readouterr().out)["unresolved"] == {}
+    assert set(MasterL1(store, tmp_path / "reader").fixed().value()["receipts"]) == {
+        saved["request_id"]
+    }
+    assert command.main([*acquire_day, str(tmp_path / "next")]) == 0
+    assert len(client.calls) == 1
     assert not (tmp_path / "stores/market/market.sqlite").exists()

@@ -566,18 +566,24 @@ uv run baibai-jobs jquants-financial-native acquire --directory "${NEW_WORK:?新
 <a id="calendar-native-l1"></a>
 **取扱銘柄一覧と取引暦。** [外部評価](#external-assessment-acquisition)の照会対象と、価格・信用などが使う立会日は別に決める。取引暦が不明・一部受領なら、休場とはみなさない。
 
-masterは明示した日付を取得し、過去L2を使わない。`jquants-master-native acquire --asof`は指定日の間を埋めず、未来日を拒否する。calendarの明示取得は他source/L2/release不要で、必要範囲を指定する。空/partialを成功へ変えない。
+日本株の取扱銘柄一覧は通常の市場取得で更新する。今の照会先を決めるために、過去の一覧を取り直さない。対象日のJ-Quants原本だけを手動で取得する場合は、下のように開始日と終了日を同じ日にする。原本を取得するだけでは現行一覧を書き換えない。
 
 日付不正で利用できないcalendar原本も残す。新しい価格の休場証拠は対象日・日別内容SHA・区分を採用原本と照合し、旧Selectionの再生は休場判定の要件にしない。日付契約の切替時は、既存headを固定して有効な採用日をすべて原本と照合する。価格の休場候補だけでなく、取引日を使う信用・取扱銘柄一覧等の経路も同じ暦を参照するため。旧取得処理が残っていないこととhead同一性を確認し、不一致があれば該当期間だけ新しい受領として明示訂正する。通常dailyで全期間は再取得しない。
 
 新しく固定する暦の投影は、採用rangeの同じ読取で対象日・内容SHA・区分・受領時計を照合する。不一致は元の受領を保ち、休場ではなく不明とする。日次の価格証明・信用残の対象日判定は同じ検証結果を使い、信用残は週内の金曜まで必要な場合だけ参照する。版記録のない既存の固定暦は明示再生で当時の採用値を保つ。
 
 ```bash
-uv run baibai-jobs jquants-master-native acquire --asof "${FIRST_SESSION:?}" --asof "${SECOND_SESSION:?}"
-uv run baibai-jobs rebuild-calendar-native --saved-input "${SAVED_INPUT_JSON:?}" --output "${NEW_OUTPUT:?}"
+uv run baibai-jobs jquants-master-native acquire --directory "${MASTER_WORK:?新規作業先}" \
+  --start "${SESSION:?対象日}" --end "$SESSION"
 ```
 
-この明示日指定は成功時だけ一時workを整理する。失敗/未充足時に表示されるworkの日付directoryを保持し、受領済みattemptの公開結果を解決するには`jquants-master-native commit-work --directory <WORK>/<DATE>`を使う。元受領の時計/UUIDを変えず、公開結果が不明なまま再取得しない。machine自体が失われた場合のlocal work保持までは保証しない。
+結果が不明なら `MASTER_WORK` を保つ。そこに受領済みのattemptがあり、L1への保存を完了させる場合だけ、同じ作業先を指定して `jquants-master-native commit-work --directory "$MASTER_WORK"` を実行する。提供元への再照会や別日での補完はしない。
+
+取引暦を固定入力から再計算する場合は次を使う。銘柄一覧の取得は不要。
+
+```bash
+uv run baibai-jobs rebuild-calendar-native --saved-input "${SAVED_INPUT_JSON:?}" --output "${NEW_OUTPUT:?}"
+```
 
 <a id="margin-alerts-native-l1"></a>
 <a id="short-sale-reports-native-l1"></a>

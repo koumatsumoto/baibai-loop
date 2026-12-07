@@ -84,13 +84,6 @@ def test_jobs_help_names_the_invoked_command(command: str, capsys) -> None:
     assert capture.out.split()[:3] == ["usage:", "baibai-jobs", command]
 
 
-def test_master_acquisition_help_exposes_the_canonical_exact_date_option(capsys):
-    with pytest.raises(SystemExit) as result:
-        collection_main(["jquants-master-native", "acquire", "--help"])
-    assert result.value.code == 0
-    assert "--asof" in capsys.readouterr().out
-
-
 def test_market_snapshot_help_reaches_its_domain_owner():
     with pytest.raises(SystemExit) as result:
         main(["market-context", "snapshot", "--help"])
