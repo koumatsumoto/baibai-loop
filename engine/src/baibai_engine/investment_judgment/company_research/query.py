@@ -20,6 +20,7 @@ from baibai_engine.investment_judgment.company_research.context import (
 )
 from baibai_engine.investment_judgment.company_research.store import (
     ResearchReadError,
+    latest_known_revision,
     latest_research_id,
     load_research,
 )
@@ -39,17 +40,18 @@ def _assessment_context(
     # Select headers first: unreadable latest content must not expose an older stance.
     identity = None
     try:
-        headers: list[tuple[date, datetime, str]] = []
-        for row in connection.execute(
-            "SELECT assessment_id, as_of, published_at FROM stock_assessment WHERE ticker=?",
-            (ticker,),
-        ):
-            information_date, instant = date.fromisoformat(str(row[1])), _datetime(str(row[2]))
-            if information_date <= as_of and instant <= known_at:
-                headers.append((information_date, instant, str(row[0])))
-        if not headers:
+        latest = latest_known_revision(
+            connection.execute(
+                "SELECT assessment_id, as_of, published_at FROM stock_assessment "
+                "WHERE ticker=? ORDER BY as_of DESC",
+                (ticker,),
+            ),
+            as_of=as_of,
+            known_at=known_at,
+        )
+        if latest is None:
             return NotFound()
-        _, published_at, identity = max(headers)
+        published_at, identity = latest
         pair = load_reviewed_assessment(connection, identity)
         snapshot = pair.document.input_snapshot
         return AvailableAssessment(
