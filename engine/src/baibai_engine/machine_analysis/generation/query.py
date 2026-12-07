@@ -142,14 +142,29 @@ def _subject_models(
     *,
     metadata: GenerationMetadata,
 ) -> Generator[tuple[str, tuple[GeneratedModel, ...]]]:
-    # 並べ替えるのは対象のキーだけ。payloadは同じ読取断面から主キーで個別に読む。
+    # 一種類なら主キー順がそのまま銘柄順。全社比較でも本文をソートせず一度に読める。
+    subject_scope = canonical_json(tuple(subjects))
+    if model_ids is not None and len(model_ids) == 1:
+        model_id = model_ids[0]
+        rows = connection.execute(
+            "SELECT subject,calculation_revision,payload_gzip FROM generated_model "
+            "WHERE generation_id=? AND model_id=? AND subject IN (SELECT value FROM json_each(?)) "
+            "ORDER BY subject",
+            (generation_id, model_id, subject_scope),
+        )
+        for subject, revision, payload in rows:
+            model = _decode_model(model_id, subject, revision, payload)
+            validate_model_scope(metadata, model)
+            yield subject, (model,)
+        return
+    # 複数種類では並べ替えるのはキーだけ。データの大きな本文を一時表に集めない。
     model_scope = None if model_ids is None else canonical_json(tuple(model_ids))
     keys = connection.execute(
         "SELECT subject,model_id FROM generated_model WHERE generation_id=? "
         "AND subject IN (SELECT value FROM json_each(?)) "
         "AND (? IS NULL OR model_id IN (SELECT value FROM json_each(?))) "
         "ORDER BY subject,model_id",
-        (generation_id, canonical_json(tuple(subjects)), model_scope, model_scope),
+        (generation_id, subject_scope, model_scope, model_scope),
     )
     for subject, group in groupby(keys, key=lambda item: item[0]):
         models: list[GeneratedModel] = []
