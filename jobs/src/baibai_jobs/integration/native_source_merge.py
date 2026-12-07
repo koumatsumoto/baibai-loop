@@ -56,35 +56,32 @@ def verify_stores(source: Path, target: Path) -> None:
                 require_matching_payloads(conn, table, keys=keys)
                 if source_only_rows(conn, table, keys=keys):
                     raise MergeError("economic publication readback is missing received rows")
-            for row in conn.execute("SELECT * FROM source.economic_source_record_confirmations"):
-                actual = conn.execute(
-                    "SELECT * FROM economic_source_record_confirmations "
-                    "WHERE source_id=? AND observed_at=?",
-                    tuple(row[:2]),
-                ).fetchone()
-                if (
-                    actual is None
-                    or actual[2] < row[2]
-                    or (actual[2] == row[2] and tuple(actual) != tuple(row))
-                ):
-                    raise MergeError(
-                        "economic publication readback is missing its source confirmation"
-                    )
-            for row in conn.execute(
-                "SELECT * FROM source.economic_source_collection_confirmations"
-            ):
-                actual = conn.execute(
-                    "SELECT * FROM economic_source_collection_confirmations WHERE source_id=?",
-                    row[:1],
-                ).fetchone()
-                if (
-                    actual is None
-                    or actual[1] < row[1]
-                    or (actual[1] == row[1] and tuple(actual) != tuple(row))
-                ):
-                    raise MergeError(
-                        "economic publication readback is missing its complete confirmation"
-                    )
+            # A later confirmation supersedes the receipt. At the same clock its
+            # full identity must match. Check every period without a query per row.
+            if conn.execute(
+                """
+                SELECT 1 FROM source.economic_source_record_confirmations s
+                LEFT JOIN main.economic_source_record_confirmations c USING (source_id, observed_at)
+                WHERE c.checked_at IS NULL OR c.checked_at < s.checked_at
+                   OR (c.checked_at = s.checked_at AND
+                       (c.adopted_fetched_at, c.content_sha256) IS NOT
+                       (s.adopted_fetched_at, s.content_sha256))
+                LIMIT 1
+                """
+            ).fetchone():
+                raise MergeError("economic publication readback is missing its source confirmation")
+            if conn.execute(
+                """
+                SELECT 1 FROM source.economic_source_collection_confirmations s
+                LEFT JOIN main.economic_source_collection_confirmations c USING (source_id)
+                WHERE c.checked_at IS NULL OR c.checked_at < s.checked_at
+                   OR (c.checked_at = s.checked_at AND c.content_sha256 IS NOT s.content_sha256)
+                LIMIT 1
+                """
+            ).fetchone():
+                raise MergeError(
+                    "economic publication readback is missing its complete confirmation"
+                )
         finally:
             conn.execute("DETACH DATABASE source")
 
