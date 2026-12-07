@@ -7,7 +7,7 @@ description: 人間が確認した注文・約定・資金の事実をdraftで�
 
 確認済み事実をapplication DBへ追記し、cash・予約・保有をreplayする。提案/Reviewから採用・注文・約定を推測せず、broker残高を自動取得/推定/完全照合しない。価格はmarketで読み台帳に複製しない。
 
-DB更新は作業コピーへの保存で、クラウド反映とは別。[application手順](../../../jobs/OPERATIONS.md#application-db-を反映する)で開始/再開・保存後反映を行う。
+以下の `APP_DB` は、今回準備した作業用application DBのパス。DB更新はこのコピーへの保存で、クラウド反映とは別。[application手順](../../../jobs/OPERATIONS.md#application-db-を反映する)で開始/再開・保存後反映を行う。
 
 ## 事実からdraftを作る
 
@@ -32,10 +32,10 @@ eventはappend-onlyで、遅延報告でも既存ID/同時刻順を変えない�
 買付は具体buyの公開Proposal IDと確認済み実注文条件を使う。
 
 ```bash
-uv run baibai-engine portfolio broker-fact-draft --db stores/application/baibai.sqlite \
-  --decision-reference <INVESTMENT_PROPOSAL_ID> --status open \
-  --ticker <TICKER> --quantity <QTY> --price-guard-yen <GUARD> \
-  --occurred-on <YYYY-MM-DD> --sector <SECTOR> --out <DRAFT>
+uv run baibai-engine portfolio broker-fact-draft --db "${APP_DB:?}" \
+  --decision-reference "${INVESTMENT_PROPOSAL_ID:?}" --status open \
+  --ticker "${TICKER:?}" --quantity "${QTY:?}" --price-guard-yen "${GUARD:?}" \
+  --occurred-on "${ASOF:?}" --sector "${SECTOR:?}" --out "${DRAFT:?}"
 ```
 
 提案なしの実買付は`--direct-fact`へ替え、初回manual-fact参照を後続/再試行へ引継ぐ。記帳のために評価/提案を作らず、旧bindingを新規評価としない。
@@ -43,9 +43,9 @@ uv run baibai-engine portfolio broker-fact-draft --db stores/application/baibai.
 後続は同じ参照・reservation・orderへ結び、別のactive注文を推測しない。実売却の判断参照は任意。
 
 ```bash
-uv run baibai-engine portfolio sell-execution-draft --db stores/application/baibai.sqlite \
-  --ticker <TICKER> --quantity <QTY> --price-yen <PRICE> \
-  --occurred-on <YYYY-MM-DD> --execution-id <BROKER_EXECUTION_ID> --out <DRAFT>
+uv run baibai-engine portfolio sell-execution-draft --db "${APP_DB:?}" \
+  --ticker "${TICKER:?}" --quantity "${QTY:?}" --price-yen "${PRICE:?}" \
+  --occurred-on "${ASOF:?}" --execution-id "${BROKER_EXECUTION_ID:?}" --out "${DRAFT:?}"
 ```
 
 売却の`--execution-id`は初回記帳からbrokerの約定IDを使う。売予約の部分約定をすでに一方のコマンドで記帳した場合、もう一方から同じ明細を別約定として足さない。IDなしで記帳済みの同条件の売却を、後からIDや費用・税・参照の違いだけで別約定として追加しない。片方が日付のみなら日本時間の同日を照合し、明細で区別できない報告は保留する。
@@ -63,7 +63,7 @@ uv run baibai-engine portfolio sell-execution-draft --db stores/application/baib
 
 ## 確認と反映
 
-draftのpayloadとcash・予約・保有の差分を人間に確認し、`portfolio apply-draft <DRAFT> --db stores/application/baibai.sqlite --confirmed`で適用する。staleは再作成/再確認し、矛盾時は書かない。記帳は報告の整合を検証し現在の購入適格性を再審査しない。Operation開始・無関係なmarket更新/充足は不要。
+draftのpayloadとcash・予約・保有の差分を人間に確認し、`portfolio apply-draft "${DRAFT:?}" --db "${APP_DB:?}" --confirmed`で適用する。staleは再作成/再確認し、矛盾時は書かない。記帳は報告の整合を検証し現在の購入適格性を再審査しない。Operation開始・無関係なmarket更新/充足は不要。
 
 未作成/未登録と破損を分け、不正storeを空保有にしない。現在条件で過去取引を変えず、必要なら[ローカルcheckpointを確認する](../../../jobs/OPERATIONS.md#inspect-local-application-db)。
 
@@ -106,9 +106,9 @@ primary benchmarkは同期間のJPX TOPIX gross total return。ETF price-onlyを
 依頼時に確認したbenchmarkを[BenchmarkObservation](../../../engine/src/baibai_engine/machine_analysis/observations/prices/benchmark_observation.py) YAMLへ記す。期間/horizon・公表/受領時計・公式sourceを揃え、年率の要否/整合は同契約に従う。[fixture](../../../tests/fixtures/benchmark-observation/topix-1y.yaml)は形式例で実績へ流用しない。
 
 ```bash
-uv run baibai-engine portfolio outcome --db stores/application/baibai.sqlite \
-  --sqlite stores/market/market.sqlite --benchmark-observation <BENCHMARK_YAML> \
-  --out <NEW_OUTCOME_YAML>
+uv run baibai-engine portfolio outcome --db "${APP_DB:?}" \
+  --sqlite stores/market/market.sqlite --benchmark-observation "${BENCHMARK_YAML:?}" \
+  --out "${NEW_OUTCOME_YAML:?}"
 ```
 
 終了コード0でも、出力が `status: unresolved` なら実績は保存されない。`status: resolved` と `outcome_id` が保存の確認になる。`--out`は任意exportで既存pathを上書きしない。export失敗はDB保存の取消ではない。過去IDを現在値/新形式で書換えず、遅延報告等で再計測するなら`--outcome-id <NEW_OUTCOME_ID>`、同内容再送なら同じIDを使う。
@@ -116,6 +116,6 @@ uv run baibai-engine portfolio outcome --db stores/application/baibai.sqlite \
 保存後のexportだけが失敗した場合は終了code 2のまま、stdoutの`saved_output_failed`に保存IDとpayload SHAを返す。台帳・市場・benchmarkで再計算せず、保存した結果を新規pathへ出す。SHAは保存JSON本文のbytesの照合用で、YAMLファイルのSHAではない。
 
 ```bash
-uv run baibai-engine portfolio outcome-get <SAVED_ID> --db stores/application/baibai.sqlite \
-  --sha256 <PAYLOAD_SHA256> --out <NEW_OUTCOME_YAML>
+uv run baibai-engine portfolio outcome-get "${SAVED_ID:?}" --db "${APP_DB:?}" \
+  --sha256 "${PAYLOAD_SHA256:?}" --out "${NEW_OUTCOME_YAML:?}"
 ```
