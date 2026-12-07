@@ -693,14 +693,16 @@ uv run baibai-jobs rebuild-edinet-metrics --saved-input "${SAVED_INPUT_JSON:?}" 
 <a id="保持とgc"></a>
 ## ローカルmirrorの整理
 
-GCはlocal lake mirrorだけ。grace後の到達不能prefixをplanし、apply時の再plan hash一致で削除する。native L1/共有固定inputは別寿命で、R2は削除しない。
-
-rootはlocal currentだけで、保存run/Researchが参照する旧releaseを自動保護しない。必要な旧releaseを保持するmirrorではapplyしない。またlockはGC同士だけを直列化し、公開・hydrate等は共有しない。同じmirrorの読取・生成・公開を止めた状態でplan/applyし、再planの後も静止を保つ。R2のcurrentやpublication leaseをlocal mirrorの排他保証に読み替えない。
+容量を調べるだけなら、ローカルmirrorで `uv run baibai-jobs snapshots inventory --root stores` を実行する。削除候補の確認は次の読取だけでよい。猶予期間を過ぎた到達不能なobjectと `plan_hash` を返し、削除はしない。native L1・共有固定入力・R2はこのGCの対象外。
 
 ```bash
-uv run baibai-jobs snapshots inventory --root stores
 uv run baibai-jobs snapshots gc --mirror stores
-uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH:?}"
+```
+
+実際に削除するときだけ、同じmirrorの読取・生成・公開を止めてplanを取り直す。候補を確認し、その `plan_hash` を `PLAN_HASH` に指定する。基準は現在のreleaseだけで、過去の調査が使ったreleaseは保護しない。必要な旧releaseがあるmirrorでは実行しない。ロックが防ぐのはGC同士の競合だけなので、実行が終わるまでmirrorを静止させる。
+
+```bash
+uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH:?確認したplan_hashを指定}"
 ```
 
 問題releaseは正しいstoreから前向き発行し、immutable Bucket Lockとmutable pointer/stagingを混同しない。
@@ -736,7 +738,7 @@ LOCAL_VIEWS="$(mktemp -d)" && uv run python -m baibai_web.materialize --output-d
 | JP | `/api/proposal/latest` → `AUTH_LATEST_JSON` | 訂正・本人報告を含む最新提案。新規受入の `--require-completed` は、V5選定・対象・結果・査読済み提案が同じ完了案件に属することも確認する。表示だけの照合では省く。 |
 | US | `/api/us-proposal/latest` → `AUTH_US_JSON` | 最新のUSD提案と査読SHA・価格・立会日。JPの案件完了条件は使わない。 |
 
-取得済みの私有ファイルがあればそのまま照合する。これから取得する場合は、[同じシェルに読み込んだ設定](#actions-write-boundary)を使い、必要な市場だけを読む。次の例は日米両方。対話用の配備確認は本文を保存しないため、この取得の代わりにはならない。
+取得済みの私有ファイルがあればそのまま照合する。これから取得する場合は、[同じシェルに読み込んだ設定](#actions-write-boundary)を使い、必要な市場だけを読む。次の日米両方の例では、片方が未配信（404）でも他方の応答を保存する。両方揃わなければ終了は非0。認証・通信の失敗時は続けない。対話用の配備確認は本文を保存しないため、この取得の代わりにはならない。
 
 ```bash
 READBACK_DIR="$(mktemp -d)"
@@ -746,14 +748,20 @@ AUTH_LATEST_JSON="$READBACK_DIR/proposal.json"; AUTH_US_JSON="$READBACK_DIR/us-p
   set -euo pipefail
   umask 077
   : "${READBACK_DIR:?}" "${VIEW_PASSWORD:?}"
+  missing=0
   for route in proposal us-proposal; do
     status="$(printf 'Authorization: Bearer %s\n' "$VIEW_PASSWORD" |
       curl -q --silent --show-error --fail --connect-timeout 10 --max-time 30 --header @- \
         --output "$READBACK_DIR/response.part" \
-        --write-out '%{http_code}' "https://baibai-loop.koumatsumoto.workers.dev/api/$route/latest")"
+        --write-out '%{http_code}' "https://baibai-loop.koumatsumoto.workers.dev/api/$route/latest")" || {
+      [[ "$status" == 404 ]] || exit 1
+      missing=1
+      continue
+    }
     [[ "$status" == 200 && -s "$READBACK_DIR/response.part" ]] || exit 1
     mv -- "$READBACK_DIR/response.part" "$READBACK_DIR/$route.json"
   done
+  exit "$missing"
 )
 ```
 

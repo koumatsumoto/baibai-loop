@@ -51,12 +51,19 @@ uv run --offline --no-sync python -m tools.experiments.us_research_report calend
 
 ### 米国株テクニカルを隔離して計算する
 
+取得済みのpacketを同じ銘柄一覧で計算し直すだけなら、次の読取だけでよい。Alpacaには接続しない。
+
+```bash
+uv run --offline --no-sync python -m tools.experiments.us_technical_check \
+  --packet "${PRIVATE_TECHNICAL:?取得済みのpacketを指定}" --current-listing-master "${CURRENT_LISTING_MASTER:?取得時と同じ一覧を指定}"
+```
+
+必要な対象・立会日のpacketがない場合だけ、新しい保存先を指定して取得する。成功したら、そのpacketと同じ一覧で上の読取を実行する。
+
 ```bash
 uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
-  --source alpaca-us-technical --current-listing-master "$CURRENT_LISTING_MASTER" \
-  --directory "$PRIVATE_TECHNICAL"
-uv run --offline --no-sync python -m tools.experiments.us_technical_check \
-  --packet "$PRIVATE_TECHNICAL" --current-listing-master "$CURRENT_LISTING_MASTER"
+  --source alpaca-us-technical --current-listing-master "${CURRENT_LISTING_MASTER:?固定した一覧を指定}" \
+  --directory "${PRIVATE_TECHNICAL:?未使用の私有ディレクトリを指定}"
 ```
 
 手動で固定した分割調整済みのSIP系列は直近完了NY立会まで最大253立会を対象にできる。読む側は通信しない。全ページの受領が確定しないと採用しない。受領済みの一部に最新足がない場合は `missing_current` としてモデル・探索を保留し、取得できた銘柄は計算する。全件に最新足がなければ `no_current_prices`。履歴が足りない個別指標は未算出。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
@@ -105,9 +112,13 @@ PRICE_EVIDENCE=(--native-daily-close --runs-path "$PINNED_RUNS")
 uv run --offline python -m tools.experiments.us_research_report draft-digest \
   "$DRAFT" "${PRICE_EVIDENCE[@]}" \
   --calendar-proof "$CALENDAR_PROOF"
-# 別担当が出力を照合して "$ANALYSIS_REVIEW" を作成した後に保存する。
+```
+
+この時点では保存しない。別担当が原稿と出力を照合し、`ANALYSIS_REVIEW` を作成したら、同じBashで次を実行する。
+
+```bash
 uv run --offline python -m tools.experiments.us_research_report save \
-  "$DRAFT" "$ANALYSIS_REVIEW" --output "$REVIEWED" "${PRICE_EVIDENCE[@]}" \
+  "$DRAFT" "${ANALYSIS_REVIEW:?別担当の査読を指定}" --output "${REVIEWED:?査読済み分析の新規ファイルを指定}" "${PRICE_EVIDENCE[@]}" \
   --calendar-proof "$CALENDAR_PROOF"
 ```
 
