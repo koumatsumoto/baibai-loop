@@ -228,7 +228,7 @@ def test_publication_order_prefers_asof_then_real_publication_and_preserves_retr
     assert read_publication(path=path, known_at=cutoff).selection_id == "z-first"
     assert read_publication(path=path, selection_id="a-second", known_at=cutoff) is None
     assert latest.selection.result.policy.candidate_limit == 2
-    assert read_publication(path=path, before_as_of=current.as_of).selection_id == "late-backfill"
+    assert read_publication(path=path, as_of=older.as_of).selection_id == "late-backfill"
     first = read_publication(path=path, selection_id="z-first")
     store.publish("z-first", first.selection)
     assert read_publication(path=path, selection_id="z-first").published_at == first.published_at

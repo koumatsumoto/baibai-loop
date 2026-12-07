@@ -146,7 +146,6 @@ def read_publication(
     *,
     path: Path,
     selection_id: str | None = None,
-    before_as_of: date | None = None,
     as_of: date | None = None,
     known_at: datetime | None = None,
     market: GenerationMarket = "JP",
@@ -159,7 +158,6 @@ def read_publication(
         row = _publication_data(
             connection,
             selection_id=selection_id,
-            before_as_of=before_as_of,
             as_of=as_of,
             known_at=known_at,
             market=market,
@@ -213,7 +211,6 @@ def _publication_data(
     connection: sqlite3.Connection,
     *,
     selection_id: str | None = None,
-    before_as_of: date | None = None,
     as_of: date | None = None,
     known_at: datetime | None = None,
     market: GenerationMarket = "JP",
@@ -222,7 +219,6 @@ def _publication_data(
     header = find_publication_header(
         connection,
         selection_id=selection_id,
-        before_as_of=before_as_of,
         as_of=as_of,
         known_at=known_at,
         market=market,
@@ -251,7 +247,6 @@ def find_publication_header(
     connection: sqlite3.Connection,
     *,
     selection_id: str | None = None,
-    before_as_of: date | None = None,
     as_of: date | None = None,
     known_at: datetime | None = None,
     market: GenerationMarket = "JP",
@@ -260,20 +255,24 @@ def find_publication_header(
     """一覧と明示詳細で同じ時計・同じ発行物を選ぶ。本文は読まない。"""
     if known_at is not None and known_at.utcoffset() is None:
         raise ValueError("publication cutoff requires a UTC offset")
-    row = connection.execute(
+    sql = (
         "SELECT s.selection_id,s.published_at,g.generation_id,g.as_of,g.evaluation_time "
         "FROM screening_selection s JOIN model_generation g USING(generation_id) "
         "WHERE CASE WHEN json_valid(g.header) "
         "THEN coalesce(json_extract(g.header,'$.market'),'JP') END=:market "
-        "AND (:id IS NULL OR s.selection_id=:id) AND (:before IS NULL OR g.as_of<:before) "
         "AND (:as_of IS NULL OR g.as_of<=:as_of) "
         "AND (:cutoff IS NULL OR (run_clock(g.evaluation_time)<=run_clock(:cutoff) "
         "AND run_clock(s.published_at)<=run_clock(:cutoff))) "
-        "ORDER BY g.as_of DESC,run_clock(s.published_at) DESC,s.selection_id DESC LIMIT 1",
+    )
+    if selection_id is not None:
+        sql += "AND s.selection_id=:id"
+    else:
+        sql += "ORDER BY g.as_of DESC,run_clock(s.published_at) DESC,s.selection_id DESC LIMIT 1"
+    row = connection.execute(
+        sql,
         {
             "id": selection_id,
             "market": market,
-            "before": before_as_of.isoformat() if before_as_of else None,
             "as_of": as_of.isoformat() if as_of else None,
             "cutoff": known_at.isoformat() if known_at else None,
         },
