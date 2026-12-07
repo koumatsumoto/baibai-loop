@@ -697,10 +697,10 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 新しいrunはその時点の正本Appを取り直すため、途中でAppの版が進んでいれば、前の版を再配信したとはみなさない。新しいrunが読んだAppの版を固定し、対象の提案IDと査読SHA、および下記の認証済み配信を照合する。配信が成功しても、照合前は対象提案の表示確認済みとはしない。
 
 ```bash
-uv run python -m baibai_web.materialize --output-dir /tmp/baibai-serving
+LOCAL_VIEWS="$(mktemp -d)" && uv run python -m baibai_web.materialize --output-dir "$LOCAL_VIEWS"
 ```
 
-これはlocal生成だけ。[現在の取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。公開はworkflow内の`jobs/scripts/r2_transfer.sh upload-portfolio-views /tmp/baibai-serving`を使い、生成済みviewの全bytes読戻しを同lease内で確認する。
+これはローカルの新規ディレクトリに表示を生成するだけで、本番には送らない。[現在の取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。本番は[表示生成workflow](../.github/workflows/cloud-materialize.yml)が正本から生成し、同じlease内でアップロードと読戻しを行う。
 
 <a id="proposal-delivery-readback"></a>
 ### 配信された提案を正本と照合する
@@ -733,10 +733,14 @@ AUTH_LATEST_JSON="$READBACK_DIR/proposal.json"; AUTH_US_JSON="$READBACK_DIR/us-p
 ```
 
 ```bash
-uv run python -m tools.diagnostics.check_served_proposal \
-  --db "${APP_COPY:?}" --latest-json "${AUTH_LATEST_JSON:?}" --proposal-id "${JP_PROPOSAL_ID:?}" --require-completed
-uv run python -m tools.diagnostics.check_served_proposal --market US \
-  --db "${APP_COPY:?}" --latest-json "${AUTH_US_JSON:?}" --proposal-id "${US_PROPOSAL_ID:?}"
+(
+  failed=0
+  uv run python -m tools.diagnostics.check_served_proposal \
+    --db "${APP_COPY:?}" --latest-json "${AUTH_LATEST_JSON:?}" --proposal-id "${JP_PROPOSAL_ID:?}" --require-completed || failed=1
+  uv run python -m tools.diagnostics.check_served_proposal --market US \
+    --db "${APP_COPY:?}" --latest-json "${AUTH_US_JSON:?}" --proposal-id "${US_PROPOSAL_ID:?}" || failed=1
+  exit "$failed"
+)
 ```
 
 Appと対象の配信objectは、採取前後でETagが同じか確認する。WorkerはETagを返さないので、対象のbucket・routeを照合する。診断成功で分かるのは、そのID・本文が一致したこと。生成元も同じApp版だと言えるのは、該当する表示生成runの公開・読戻しまで確認できたときだけ。隔離生成、過去ID、配備の成功を実配信や新規発行、売買の証拠にしない。
