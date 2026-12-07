@@ -66,7 +66,6 @@ def test_native_prefetch_batches_bound_count_and_declared_bytes(
         owner._archive_contents(
             NativeOnlyConnection(),
             doc_ids=(*keys, "not-retained"),
-            tickers=None,
             archives=archives,
         )
     )
@@ -97,7 +96,6 @@ def test_immediate_failure_admits_no_later_read_or_next_batch():
             owner._archive_contents(
                 NativeOnlyConnection(),
                 doc_ids=tuple(archives.sizes),
-                tickers=None,
                 archives=archives,
             )
         )
@@ -126,7 +124,6 @@ def test_failed_batch_joins_in_flight_reads_and_does_not_start_next_batch():
             owner._archive_contents(
                 NativeOnlyConnection(),
                 doc_ids=tuple(archives.sizes),
-                tickers=None,
                 archives=archives,
             )
         )
@@ -168,7 +165,6 @@ def test_strict_store_still_stops_queued_batch_requests(tmp_path, monkeypatch, s
                 owner._archive_contents(
                     NativeOnlyConnection(),
                     doc_ids=ids,
-                    tickers=None,
                     archives=archives,
                 )
             )
