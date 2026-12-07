@@ -12,12 +12,18 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("extra_route", [False, True])
 @pytest.mark.parametrize(
-    "origin", ["https://synthetic.invalid", "https://synthetic.invalid:8443", "https://[::1]:8443"]
+    ("origin", "extra_route", "stall"),
+    [
+        ("https://synthetic.invalid", False, ""),
+        ("https://synthetic.invalid:8443", True, ""),
+        ("https://[::1]:8443", False, ""),
+        ("https://synthetic.invalid", False, "/api/dashboard"),
+        ("https://synthetic.invalid", False, "/"),
+    ],
 )
 def test_deployment_verifier_uses_the_route_contract_from_any_directory(
-    tmp_path, extra_route, origin
+    tmp_path, extra_route, origin, stall
 ):
     root = tmp_path / "web"
     scripts = root / "edge/scripts"
@@ -42,6 +48,8 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 args = sys.argv[1:]
+assert args[0] == '--disable'
+assert '--max-time' in args and 0 < int(args[args.index('--max-time') + 1]) <= 60
 url = urlsplit(args[-1])
 header = sys.stdin.read() if '--header' in args else ''
 if url.scheme == 'http':
@@ -50,13 +58,16 @@ elif header != 'Authorization: Bearer synthetic-valid\\n':
     status = 401
 else:
     status = 200 if url.path in json.loads(os.environ['VERIFIED_ROUTES']) else 404
+if status != 401 and url.path == os.environ['SIMULATED_STALL']:
+    status = 0
 if '--dump-header' in args:
     Path(args[args.index('--dump-header') + 1]).write_text(
         'Cache-Control: no-store\\nStrict-Transport-Security: max-age=31536000\\n'
     )
 with open(os.environ['VERIFY_LOG'], 'a') as log:
     log.write(json.dumps([url.path, status]) + '\\n')
-print(status, end='')
+print(status or '000', end='')
+sys.exit(0 if status else 28)
 """,
         encoding="utf-8",
     )
@@ -79,17 +90,32 @@ print(status, end='')
                 "WORKER_BASE_URL": origin,
                 "VERIFIED_ROUTES": json.dumps(routes),
                 "VERIFY_LOG": str(log),
+                "SIMULATED_STALL": stall,
             },
         )
     finally:
         os.close(master)
         os.close(slave)
-    assert result.returncode == 0, result.stderr
     requests = [json.loads(line) for line in log.read_text().splitlines()]
+    assert "synthetic-valid" not in result.stdout + result.stderr
+    if stall:
+        assert result.returncode == 28
+        assert requests[-1] == [stall, 0]
+        assert "HTTP transfer failed (curl 28); no HTTP status verified" in result.stderr
+        assert "verified " not in result.stdout
+        return
+    assert result.returncode == 0, result.stderr
     for route in routes:
         assert [status for path, status in requests if path == route] == [401, 401, 200]
+    # Every current surface is covered; retired private data is probed without replaying old URLs.
+    assert [status for path, status in requests if path == "/api/investment-proposals"] == [
+        401,
+        401,
+        404,
+    ]
+    assert [status for path, status in requests if path == "/api/lake/current"] == [404]
+    assert len(requests) == 3 * len(routes) + 5
     assert ["/", 308] in requests
-    assert "synthetic-valid" not in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
