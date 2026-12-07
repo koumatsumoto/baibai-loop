@@ -43,6 +43,7 @@ from baibai_engine.investment_judgment.workflow.workspace import (
     scaffold_review,
 )
 from baibai_engine.investment_judgment.workflow.workspace import scaffold as scaffold_module
+from baibai_engine.investment_judgment.workflow.workspace import status as status_module
 from baibai_engine.primitives.json import canonical_json
 
 NOW = datetime.fromisoformat("2026-10-14T17:00:00+09:00")
@@ -890,6 +891,31 @@ def test_legacy_price_clock_pair_remains_readable_and_retryable_but_not_newly_pu
         assert load_reviewed_assessment(connection, saved_id) == saved
         assert connection.execute("SELECT COUNT(*) FROM stock_assessment").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM ledger_event").fetchone()[0] == 0
+
+
+def test_status_reads_operation_and_publication_from_one_app_snapshot(case, monkeypatch):
+    db, workspace, _ = case
+    author(case)
+    with closing(sqlite3.connect(db)) as setup:
+        setup.execute("PRAGMA journal_mode=WAL")
+    read_operation = status_module.read_workspace_operation
+
+    def commit_after_operation(*args, **kwargs):
+        operation = read_operation(*args, **kwargs)
+        promote(workspace=workspace, ticker="1234", db_path=db, now=NOW)
+        return operation
+
+    with monkeypatch.context() as patch:
+        patch.setattr(status_module, "read_workspace_operation", commit_after_operation)
+        during = compute_status(workspace, db_path=db, now=NOW)
+    after = compute_status(workspace, db_path=db, now=NOW)
+    (before_binding,) = during["cases"]
+    (bound,) = after["cases"]
+    assert before_binding["status"] == "ready_for_promotion"
+    assert before_binding["assessment_id"] is before_binding["recorded_outcome"] is None
+    assert bound["status"] == "published"
+    assert bound["assessment_id"] == bound["recorded_outcome"]["assessment_ref"]["assessment_id"]
+    assert after["next_action"] is None
 
 
 def test_status_requires_exact_pair_and_no_stale_review_promotion(case):
