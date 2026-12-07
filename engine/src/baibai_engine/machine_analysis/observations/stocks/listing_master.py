@@ -17,9 +17,6 @@ type ListingMarket = Literal["JP", "US"]
 type ListingKey = tuple[str, str]  # Primary listing MIC and exact venue-local symbol.
 type ListingState = Literal["listed", "scheduled", "unverified"]
 type ListingEventKind = Literal["listed", "delisted", "moved", "reused"]
-type ListingChangeKind = Literal[
-    "listed", "scheduled", "unverified", "delisted", "moved", "identity_changed"
-]
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,22 +75,6 @@ class ListingSlice:
     session: date
     rows: tuple[ListingMasterRow, ...]
     input_fingerprint: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ListingChange:
-    kind: ListingChangeKind
-    key: ListingKey
-    instrument_id: str | None
-    official_event: VerifiedListingEvent | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ListingRefresh:
-    """Only the slice is current state; changes are a transient run result."""
-
-    slice: ListingSlice
-    changes: tuple[ListingChange, ...]
 
 
 def _current_listings(
@@ -260,7 +241,7 @@ def refresh_listing_slice(
     observations: Iterable[ObservedListing],
     complete: bool,
     verified_events: Iterable[VerifiedListingEvent] = (),
-) -> ListingRefresh:
+) -> ListingSlice:
     """Use an already verified, coherent capture for one local-market session.
 
     A partial or older capture cannot replace the current section. The JP list
@@ -280,14 +261,14 @@ def refresh_listing_slice(
             ListingMasterRow(key, row.security_name, row.issue_type, "listed", japan=row.japan)
             for key, row in sorted(native.items())
         )
-        return ListingRefresh(ListingSlice(market, session, rows), ())
+        return ListingSlice(market, session, rows)
     fingerprint = _input_fingerprint(native, events)
     if (
         previous is not None
         and previous.session == session
         and previous.input_fingerprint == fingerprint
     ):
-        return ListingRefresh(previous, ())
+        return previous
     prior = {row.key: row for row in previous.rows} if previous is not None else {}
     active, pending, blocked = _events_by_key(events, session, prior)
     positive_events = {key for key, event in active.items() if event.kind != "delisted"}
@@ -312,7 +293,7 @@ def refresh_listing_slice(
         if len(matches) > 1:
             blocked.update(matches)
 
-    retired: dict[ListingKey, VerifiedListingEvent] = {}
+    retired: set[ListingKey] = set()
     moved: dict[ListingKey, ListingMasterRow] = {}
     for key, notice in active.items():
         if notice.kind == "delisted":
@@ -322,19 +303,19 @@ def refresh_listing_slice(
                 if previous_issue_exists or notice.effective_session == session:
                     blocked.add(key)
             elif key not in blocked and previous_issue_exists:
-                retired[key] = notice
+                retired.add(key)
         old_key = notice.previous_key
         if old_key is None:
             continue
         if old_key in blocked or key in blocked or old_key in observed_active or key not in native:
             blocked.update((old_key, key))
         elif old_key in prior and prior[old_key].instrument_id is not None:
-            retired[old_key] = notice
+            retired.add(old_key)
             moved[key] = prior[old_key]
 
     keys = native.keys() | future_sessions.keys() | positive_events
     keys.update(prior)
-    current: dict[ListingKey, ListingMasterRow] = {}
+    current: list[ListingMasterRow] = []
     for key in sorted(keys):
         former, listing, event = prior.get(key), native.get(key), active.get(key)
         scheduled_for = future_sessions.get(key)
@@ -346,15 +327,13 @@ def refresh_listing_slice(
                 or (key in unlaunched and (former is None or former.instrument_id is None))
             )
         ):
-            current[key] = ListingMasterRow(
-                key, None, None, "scheduled", effective_session=scheduled_for
-            )
+            row = ListingMasterRow(key, None, None, "scheduled", effective_session=scheduled_for)
         elif key in retired:
             continue
         elif key not in blocked and key not in unlaunched and listing is not None:
             if event is not None and event.kind == "delisted":
                 event = None  # This is a newer independently observed instance of the key.
-            current[key] = _listed_row(
+            row = _listed_row(
                 key,
                 listing,
                 moved.get(key, former),
@@ -364,9 +343,9 @@ def refresh_listing_slice(
                 verified_continuity=key in moved,
             )
         elif former is not None:
-            current[key] = replace(former, listing_state="unverified")
+            row = replace(former, listing_state="unverified")
         else:
-            current[key] = ListingMasterRow(
+            row = ListingMasterRow(
                 key,
                 listing.security_name if listing is not None else None,
                 listing.issue_type if listing is not None else None,
@@ -376,30 +355,5 @@ def refresh_listing_slice(
                 else None,
                 japan=listing.japan if listing is not None else None,
             )
-
-    changes: list[ListingChange] = []
-    for key in sorted(set(prior) | set(current)):
-        former, row = prior.get(key), current.get(key)
-        event = active.get(key)
-        if former == row or (
-            former is not None and row is not None and replace(former, japan=row.japan) == row
-        ):
-            continue  # A sector/segment correction is not a listing event.
-        record = retired.get(key)
-        if record is not None and record.kind == "delisted" and former is not None:
-            changes.append(ListingChange("delisted", key, former.instrument_id, record))
-        if row is None:
-            continue
-        if row.listing_state == "scheduled":
-            changes.append(ListingChange("scheduled", key, None, pending.get(key)))
-        elif row.listing_state == "unverified":
-            changes.append(ListingChange("unverified", key, row.instrument_id))
-        elif key in moved and moved[key].instrument_id == row.instrument_id:
-            changes.append(ListingChange("moved", key, row.instrument_id, event))
-        elif former is not None and former.instrument_id not in (None, row.instrument_id):
-            changes.append(ListingChange("identity_changed", key, row.instrument_id, event))
-        else:
-            changes.append(ListingChange("listed", key, row.instrument_id, event))
-    return ListingRefresh(
-        ListingSlice(market, session, tuple(current.values()), fingerprint), tuple(changes)
-    )
+        current.append(row)
+    return ListingSlice(market, session, tuple(current), fingerprint)
