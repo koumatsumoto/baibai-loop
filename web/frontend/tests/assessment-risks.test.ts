@@ -40,6 +40,18 @@ describe('保存リスクと未解決の問い', () => {
     expect(html).toContain('問いの有無で自動判定せず')
   })
 
+  it.each([['adverse', '不利な要因（adverse）'], ['acceptable', '受容可能（acceptable）']] as const)('完全に未確認の方向性を確認済みの判断と混ぜない: %s', (judgment, label) => {
+    const assessment = fixture()
+    const risk = assessment.risk_analysis!.risks[2]
+    risk.assessment = judgment
+    const before = JSON.stringify(assessment)
+    const html = render(assessment)
+    expect(html).toContain('未確認の見立て：' + label)
+    expect(html).toContain(risk.summary)
+    expect(html).toContain('根拠の確認：未確認')
+    expect(JSON.stringify(assessment)).toBe(before)
+  })
+
   it.each(['missing', 'null'] as const)('旧表示JSONの省略をリスク/問いなしへ変えない: %s', kind => {
     const assessment = fixture()
     if (kind === 'missing') Reflect.deleteProperty(assessment, 'risk_analysis')
