@@ -178,6 +178,10 @@ def test_selection_round_trip_preserves_policy_universe_and_unrounded_result(tmp
     assert restored.result.views[1].companies == ()
     assert store.read("missing") is None
 
+    with pytest.raises(ValueError, match="selected companies must belong"):
+        store.publish("outside", replace(selected, universe_tickers=("5678",)))
+    assert store.read("outside") is None
+
 
 def test_selection_cannot_reference_an_unpublished_generation(tmp_path):
     selected = empty_selection(generation().generation_id)

@@ -159,8 +159,15 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
             us_publication_id, replace(us_selection, result=replace(us_result, rows=wrong_rows))
         )
     assert store.read(us_publication_id, market="US") is None
-    assert store.publish(us_publication_id, us_selection)
-    assert not store.publish(us_publication_id, us_selection)
+    # 保存は採用候補を再計算せず、全行をそのまま市場の母集団と照合する。
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            USDiscoverySelection,
+            "tickers",
+            property(lambda self: pytest.fail("storage recomputed candidates")),
+        )
+        assert store.publish(us_publication_id, us_selection)
+        assert not store.publish(us_publication_id, us_selection)
 
     copy = tmp_path / "sealed-runs.sqlite"
     create_snapshot(runs, copy, compact=True)
