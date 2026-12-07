@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterator, Sequence
-from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import groupby
@@ -403,7 +402,8 @@ def _market_context_from_selection(
         or assessment.get("context_id") != proposal.market_context_assessment_id
     ):
         return {**result, "reason": "market_context_reference_mismatch"}
-    return {**result, "status": "retained", "assessment": deepcopy(assessment)}
+    # The verified selection dump is freshly owned by this read. No second tree copy.
+    return {**result, "status": "retained", "assessment": assessment}
 
 
 def saved_proposal_market_context(
@@ -425,7 +425,6 @@ def saved_proposal_report_context(
 ) -> SavedProposalReportContext:
     """Read one fixed selection for all report context; never use another case."""
     selection, reason = _saved_proposal_selection(connection, proposal)
-    market = _market_context_from_selection(proposal, selection, reason)
     charts: dict[str, dict[str, object]] = {}
     if selection is not None:
         for item in proposal.items:
@@ -440,4 +439,6 @@ def saved_proposal_report_context(
             )
             if chart is not None:
                 charts[pair.assessment_id] = chart
-    return SavedProposalReportContext(market, charts)
+    return SavedProposalReportContext(
+        _market_context_from_selection(proposal, selection, reason), charts
+    )
