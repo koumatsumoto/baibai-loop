@@ -163,10 +163,11 @@ def project_generated_inputs(
         models: dict[str, JsonValue] = {}
         revisions: dict[str, str] = {}
         financial_index = None
-        available = {model.model_id for model in saved.models if model.subject == ticker}
+        available: set[str] = set()
         for index, model in enumerate(saved.models):
             if model.subject != ticker:
                 continue
+            available.add(model.model_id)
             if model.model_id == "company_financials":
                 financial_index = index
             if proposal_view and model.model_id not in _PROPOSAL_MODELS:
