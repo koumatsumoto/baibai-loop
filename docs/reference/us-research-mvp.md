@@ -12,11 +12,10 @@ Alpacaのactive US equity全件受領を起点にする。価格に使う現行U
 
 ```bash
 uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
-  --source alpaca-us-assets --directory "$PRIVATE_ASSETS" \
-  --current-listing-master "$PREVIOUS_PRIVATE_MASTER"
+  --source alpaca-us-assets --directory "${PRIVATE_ASSETS:?新しい私有ディレクトリを指定}"
 ```
 
-初回は `--current-listing-master` を省略できる。既存のJP区画は維持する。未使用の私有ディレクトリに `assets.json`（全件原本）、`listing-master.json`（現行射影）、`result.json`（集計・実受領時刻とハッシュ）を出す。これだけでは定期実行、DB保存、配信をしない。価格取得では現行の要求記号をそのまま使う。改名前の別記号の足をつながず、一覧の初回受領時刻で同じ記号の履歴を切らない。
+取得済みの現行一覧を引き継ぐ場合は `--current-listing-master "${CURRENT_LISTING_MASTER:?}"` を追加する。指定した一覧のJP区画はそのまま残る。初回に旧一覧を探す必要はない。未使用の私有ディレクトリに `assets.json`（全件原本）、`listing-master.json`（現行射影）、`result.json`（集計・実受領時刻とハッシュ）を出す。これだけでは定期実行、DB保存、配信をしない。価格取得では現行の要求記号をそのまま使う。改名前の別記号の足をつながず、一覧の初回受領時刻で同じ記号の履歴を切らない。
 
 ## Alpaca SIPの日足終値で比較する
 
@@ -164,9 +163,13 @@ uv run --offline python -m tools.experiments.us_research_report proposal-digest 
 uv run --offline python -m tools.experiments.us_research_report proposal-save \
   "$REVIEWED" "$DECISION" "$DECISION_REVIEW" --db "$APP_COPY" \
   "${PRICE_EVIDENCE[@]}" --calendar-proof "$CALENDAR_PROOF"
-# 直前の proposal-save が返した proposal_id を指定する（ID省略時の latest で代用しない）。
-uv run --offline python -m tools.experiments.us_research_report proposal-show \
-  --db "$APP_COPY" --proposal-id "${PROPOSAL_ID:?今回保存した米国株の提案IDを指定}"
+# 直前の proposal-save が返した proposal_id を指定する（latestで代用しない）。
+(
+  umask 077; set -o noclobber
+  uv run --offline python -m tools.experiments.us_research_report proposal-show \
+    --db "${APP_COPY:?}" --proposal-id "${US_PROPOSAL_ID:?今回保存した米国株の提案IDを指定}" \
+    > "${PRIVATE_US_PROPOSAL_JSON:?未使用の私有ファイルを指定}"
+)
 ```
 
 分析査読と提案査読を使い回さない。提案ID・原稿SHAと元の査読済み分析を結び付け、保存時にも対象銘柄の価格と直近完了立会を確認する。休場日の再取得でも同一銘柄・同一立会なら同じ査読を使えるが、異なれば見直す。原本は保存済みの読戻しに不要。ID省略時は最新1件、該当なしは `null`（終了1）、DBや保存行の異常はエラー（終了2）。異常時に旧判断を代用しない。隔離Appの成功は本番配信・発注を意味しない。

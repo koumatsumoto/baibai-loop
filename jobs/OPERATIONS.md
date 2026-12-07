@@ -724,7 +724,7 @@ uv run python -m tools.diagnostics.check_served_proposal --market US \
 
 Appと対象の配信objectは、採取前後でETagが同じか確認する。WorkerはETagを返さないので、対象のbucket・routeを照合する。診断成功で分かるのは、そのID・本文が一致したこと。生成元も同じApp版だと言えるのは、該当する表示生成runの公開・読戻しまで確認できたときだけ。隔離生成、過去ID、配備の成功を実配信や新規発行、売買の証拠にしない。
 
-米国株を**通常選抜からの提案**として受け入れるには、同じAppから `uv run --offline python -m tools.experiments.us_research_report proposal-show --db "${APP_COPY:?}" --proposal-id "${US_PROPOSAL_ID:?}"` で私有の場所に読み戻す。`analysis.draft.screening_basis` の世代ID・選抜ID・SHA、候補の市場・ティッカーを、[選定時に固定した `selection-context --market US` の出力](../docs/reference/us-research-mvp.md#usdの調査比較を査読して保存する正式提案は発行しない)と照合する。選抜の価格日と提案の評価立会は異なり得るので、それぞれ選抜と評価価格の原本に戻って確認する。選抜根拠がない銘柄指定の調査は、配信内容が正しくても通常選抜の受入には数えない。
+米国株を**通常選抜からの提案**として受け入れるには、[私有ファイルへの読戻し手順](../docs/reference/us-research-mvp.md#隔離appを用意する)で、同じAppから対象の提案IDを取り出す。`analysis.draft.screening_basis` の世代ID・選抜ID・SHA、候補の市場・ティッカーを、[選定時に固定した `selection-context --market US` の出力](../docs/reference/us-research-mvp.md#usdの調査比較を査読して保存する正式提案は発行しない)と照合する。選抜の価格日と提案の評価立会は異なり得るので、それぞれ選抜と評価価格の原本に戻って確認する。選抜根拠がない銘柄指定の調査は、配信内容が正しくても通常選抜の受入には数えない。
 
 [Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。これを理由に旧形式の互換実装を残さない。
 
