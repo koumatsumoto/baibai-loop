@@ -192,6 +192,10 @@ def test_shared_price_path_matches_single_query_and_keeps_old_mc_and_adv(
     assert market["price"]["avg_turnover_20d_oku"] == 1
     assert market["price"]["return_20d"] == -0.25
     assert market["price"]["high_52w"] == 100
+    assert market["price"]["high_low_window"] == {
+        "start_date": dates[1].isoformat(),
+        "bar_count": 252,
+    }
     comparison = market["price_path_relative"]["comparisons"]["G252"]
     if benchmark_mixed:
         assert comparison["relative_return"] is None

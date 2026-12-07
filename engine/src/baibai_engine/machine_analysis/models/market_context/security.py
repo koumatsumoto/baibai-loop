@@ -26,7 +26,8 @@ def _price_block(bars: Sequence[PriceBar], *, calendar: PriceCalendar) -> dict[s
     if not bars:
         return None
     # 高安・騰落率は実在bar。年率変動は別の共通営業日窓をすべて必要とする。
-    prices = [bar.price for bar in bars[-_WEEK_52_WINDOW_BARS:]]
+    high_low_bars = bars[-_WEEK_52_WINDOW_BARS:]
+    prices = [bar.price for bar in high_low_bars]
     current = prices[-1]
     returns = {
         f"return_{window}d": trailing_return(prices, window) for window in _RETURN_WINDOWS_BARS
@@ -52,6 +53,10 @@ def _price_block(bars: Sequence[PriceBar], *, calendar: PriceCalendar) -> dict[s
         "low_52w": low_52w,
         "gap_from_52w_low": (current / low_52w - 1) if low_52w is not None else None,
         "gap_from_52w_high": (current / high_52w - 1) if high_52w is not None else None,
+        "high_low_window": {
+            "start_date": high_low_bars[0].traded_at.isoformat(),
+            "bar_count": len(high_low_bars),
+        },
         "realized_vol_20d": volatility,
         "realized_vol_20d_context": volatility_context,
         "avg_turnover_20d_oku": (
