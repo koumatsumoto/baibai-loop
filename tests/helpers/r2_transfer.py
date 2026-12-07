@@ -209,6 +209,12 @@ if [[ -n "${UV_EXPECTED_CWD:-}" && "$PWD" != "$UV_EXPECTED_CWD" ]]; then
   printf 'unexpected uv cwd: %s\n' "$PWD" >&2
   exit 97
 fi
+if [[ "$1 $2 $3 $4 $5" == "run baibai-engine portfolio ledger --db" ]]; then
+  [[ "$#" == 6 && -f "$6" && "$6" == */.r2-transfer.*/baibai.sqlite ]] || exit 97
+  cp "$6" "$AWS_FAKE_STATE/ledger-checked-body"
+  [[ "${FAKE_LEDGER_REJECT:-0}" != "1" ]]
+  exit $?
+fi
 script=""
 for argument in "$@"; do
   case "${argument}" in
