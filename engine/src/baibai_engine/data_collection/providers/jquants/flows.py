@@ -28,6 +28,8 @@ def _read_api_key() -> str:
 
 
 class JQuantsFlowsSource:
+    spec = JQUANTS_FLOWS_SPEC
+
     def fetch_records(
         self,
         series: SourceDefinition,
