@@ -159,6 +159,14 @@ function CashComparison({ comparison, horizon, cash }: {
   </>
 }
 
+function detailActionLabel({ action, action_basis: basis }: USProposalView): string {
+  if (basis?.kind === 'price_conditional_entry' && !basis.condition_met_at_recorded_close) {
+    return '条件付き購入（保存時の価格条件は未達）'
+  }
+  if (basis?.kind === 'price_conditional_value') return '価格条件付きの評価（買付判断ではない）'
+  return ACTION_LABELS[action]
+}
+
 function ActionBasis({ basis }: { basis: NonNullable<USProposalView['action_basis']> }) {
   switch (basis.kind) {
     case 'price_conditional_entry':
@@ -217,7 +225,7 @@ export function USProposal({ state, above }: {
       ) : (
         <SectionCard padded title={`${proposal.ticker} · ${proposal.venue} · USD`} description={proposal.share_class}>
           <div className="grid min-w-0 gap-4 text-sm leading-6">
-            <h3 className="text-lg font-semibold">{ACTION_LABELS[proposal.action]}</h3>
+            <h3 className="text-lg font-semibold">{detailActionLabel(proposal)}</h3>
             <p className="whitespace-pre-wrap break-words">{proposal.reason}</p>
             {proposal.action_basis && <ActionBasis basis={proposal.action_basis} />}
             <div>

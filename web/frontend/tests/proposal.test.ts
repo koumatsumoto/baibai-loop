@@ -40,6 +40,20 @@ describe('保存提案レポート', () => {
     }
   })
 
+  it.each([
+    ['wait_limit', '保存時の提案：値下がりを待つ買付（指値）'],
+    ['at_current_limit', '保存時の買付（指値）'],
+    ['place_limit', '保存時の買付（指値）'],
+  ] as const)('保存済み買付案のタイミング %s を一覧と詳細の冒頭で区別する', (timing, label) => {
+    const item = { ...buyFixture, timing }
+    const proposal = { ...newProposalFixture, items: [item] }
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(CurrentJPProposal, {
+      data: { status: 'ready', error: null, generated_at: proposal.published_at, proposal }, search: new URLSearchParams(),
+    })))
+    expect(list).toContain('>' + label + '<')
+    expect(renderProposal(proposal, item)).toContain('資金の判断：' + label + ' · buy')
+  })
+
   it('保存本文・比較・再確認条件・warningsを再要約せず残す', () => {
     const html = renderProposal()
     expect(html).toContain(newProposalFixture.headline)
