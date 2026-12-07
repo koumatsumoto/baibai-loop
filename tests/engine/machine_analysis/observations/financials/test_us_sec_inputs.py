@@ -197,6 +197,7 @@ def _bind(*, master=None, cutoff=_CUTOFF, **values):
         ),
         price_session=_SESSION,
         price_close_at=_CLOSE,
+        submissions=options.pop("submissions").items(),
         **options,
     )
 

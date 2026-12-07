@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from hashlib import sha256
+from heapq import heappop_max, heappush_max
 from threading import Lock
 from time import monotonic_ns
 from typing import Protocol
@@ -28,7 +29,10 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     read_sec_intake_current,
     read_sec_original,
 )
-from baibai_engine.data_collection.providers.sec_sic import observe_sec_issuer_industry
+from baibai_engine.data_collection.providers.sec_sic import (
+    SecIssuerIndustry,
+    observe_sec_issuer_industry,
+)
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     SecFilingWitness,
@@ -484,43 +488,53 @@ def _read_fixed(
         except (OSError, ValueError, LakePublishError):
             return cik, None  # A missing issuer identity does not invalidate the other originals.
 
-    submitted = {
-        cik: receipt
-        for cik, receipt in _ordered_read_waves(
-            sorted(by_cik), submit_read, width=width, weight=lambda cik: proof.submissions[cik].size
-        )
-        if receipt is not None
-    }
+    industries: dict[str, SecIssuerIndustry | None] = {}
+    reusable: dict[str, SecEdgarReceipt] = {}
+    remaining = _MAX_REUSED_SUBMISSIONS_BYTES
+    retained: list[tuple[int, int, str]] = []
+
+    def keep_bound_issuer(cik: str, receipt: SecEdgarReceipt, position: int) -> None:
+        nonlocal remaining
+        industries[cik] = observe_sec_issuer_industry(receipt, expected_cik=cik, cutoff=cutoff)
+        ref = proof.submissions[cik]
+        financial = by_cik[cik].submissions
+        # Receipt IDs sign the clock's ISO representation; equal instants can sign differently.
+        if (
+            ref.size <= _MAX_REUSED_SUBMISSIONS_BYTES
+            and financial is not None
+            and ref.model_dump_json() == financial.model_dump_json()
+        ):
+            reusable[cik] = receipt
+            remaining -= ref.size
+            heappush_max(retained, (ref.size, position, cik))
+            if remaining < 0:
+                # Keep the smallest exact receipts; listing order breaks ties as before.
+                size, _, evicted = heappop_max(retained)
+                remaining += size
+                del reusable[evicted]
+
+    def submission_size(cik: str) -> int:
+        return proof.submissions[cik].size
+
+    # Bind issuer-sized originals as they arrive; retain the smallest exact financial matches,
+    # not every issuer's raw JSON. The read wave and reuse cache bound the live bodies.
     sec = bind_us_sec_inputs(
         matched,
         price_session=target.price_session,
         price_close_at=target.price_close_at,
-        submissions=submitted,
+        submissions=_ordered_read_waves(
+            sorted(by_cik),
+            submit_read,
+            width=width,
+            weight=submission_size,
+        ),
         filings={},
         deferred_period_ciks=proof.submissions.keys() - by_cik.keys(),
+        on_bound_issuer=keep_bound_issuer,
     )
-    industries = {
-        cik: observe_sec_issuer_industry(receipt, expected_cik=cik, cutoff=cutoff)
-        for cik, receipt in submitted.items()
-    }
     stocks: dict[str, list[tuple[str, SecListingIssuer]]] = defaultdict(list)
     for instrument_id, binding in sec.by_instrument.items():
         stocks[binding.issuer_cik].append((instrument_id, binding))
-
-    # The preclose and financial checkpoints may name the very same immutable receipt.
-    # Keep the smallest matches to avoid the most GETs without retaining all issuer bodies.
-    reusable = {}
-    remaining = _MAX_REUSED_SUBMISSIONS_BYTES
-    for cik in sorted(stocks, key=lambda key: proof.submissions[key].size):
-        ref = proof.submissions[cik]
-        if ref.size > remaining:
-            break
-        financial = by_cik[cik].submissions
-        # Receipt IDs sign the clock's ISO representation; equal instants can sign differently.
-        if financial is not None and ref.model_dump_json() == financial.model_dump_json():
-            reusable[cik] = submitted[cik]
-            remaining -= ref.size
-    del submitted
 
     type _Input = tuple[
         str, SecIssuerReceipts, SecIssuerFinancialObservations, SecEdgarReceipt | None

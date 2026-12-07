@@ -144,7 +144,7 @@ def _saved_finance(target, cutoff, *, symbol="BRK.B", venue="NYSE", available_at
         ),
         price_session=target.price_session,
         price_close_at=target.price_close_at,
-        submissions={cik: sec_fixture._submissions(symbol, venue=venue, at=identity)},
+        submissions=[(cik, sec_fixture._submissions(symbol, venue=venue, at=identity))],
         filings={cik: filing},
     )
     reference = f"fixture:fixed-receipt-set-{available_at <= cutoff}"

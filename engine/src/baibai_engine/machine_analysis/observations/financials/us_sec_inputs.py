@@ -1,8 +1,8 @@
 """Bind fixed SEC issuer evidence to exact Alpaca listing identities for US L2."""
 
 import re
-from collections import Counter
-from collections.abc import Iterable, Mapping, Set
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -215,9 +215,10 @@ def bind_us_sec_inputs(
     *,
     price_session: date,
     price_close_at: datetime,
-    submissions: Mapping[str, SecEdgarReceipt],
+    submissions: Iterable[tuple[str, SecEdgarReceipt | None]],
     filings: Mapping[str, SecFiscalQuarterInput | SecFiscalYearInput],
     deferred_period_ciks: Set[str] = frozenset(),
+    on_bound_issuer: Callable[[str, SecEdgarReceipt, int], None] | None = None,
 ) -> USSecInputs:
     """Use Submissions to corroborate directory candidates, keeping each share class distinct."""
     if price_close_at.utcoffset() is None:
@@ -240,25 +241,38 @@ def bind_us_sec_inputs(
         raise ValueError("US SEC inputs require unique listing and instrument IDs")
     bindings: dict[str, SecListingIssuer] = {}
     unbound: dict[str, str] = {}
-    for (key, instrument_id), candidate in directory.by_listing.items():
+    candidates: dict[str, list[tuple[int, ListingKey, str, SecTickerExchangeRow]]] = defaultdict(
+        list
+    )
+    for position, ((key, instrument_id), candidate) in enumerate(directory.by_listing.items()):
         if isinstance(candidate, str):
             unbound[instrument_id] = candidate
-            continue
-        submissions_receipt = submissions.get(candidate.issuer_cik)
-        if submissions_receipt is None:
+        else:
+            candidates[candidate.issuer_cik].append((position, key, instrument_id, candidate))
             unbound[instrument_id] = (
                 "periodic_source_missing"
                 if candidate.issuer_cik in deferred_period_ciks
                 else "submissions_missing"
             )
+    for cik, receipt in submissions:
+        if receipt is None:
             continue
-        ticker = _bound_reported_ticker(submissions_receipt, candidate, cutoff=cutoff)
-        if isinstance(ticker, str):
-            unbound[instrument_id] = ticker
-            continue
-        bindings[instrument_id] = SecListingIssuer(
-            key, candidate.json_pointer, candidate.ticker, ticker
-        )
+        first_position: int | None = None
+        for position, key, instrument_id, row in candidates.get(cik, ()):
+            ticker = _bound_reported_ticker(receipt, row, cutoff=cutoff)
+            if isinstance(ticker, str):
+                unbound[instrument_id] = ticker
+            else:
+                del unbound[instrument_id]
+                bindings[instrument_id] = SecListingIssuer(
+                    key, row.json_pointer, row.ticker, ticker
+                )
+                if first_position is None:
+                    first_position = position
+        if first_position is not None and on_bound_issuer is not None:
+            on_bound_issuer(cik, receipt, first_position)
+    # Receipt reads follow CIK order; the prepared market model follows the listing order.
+    bindings = {uid: bindings[uid] for _, uid in directory.by_listing if uid in bindings}
     alpaca_symbols: dict[str, list[str]] = {}
     for link in bindings.values():
         alpaca_symbols.setdefault(link.issuer_cik, []).append(link.listing_key[1])

@@ -1053,10 +1053,8 @@ def test_standalone_original_annual_is_replaced_by_a_typed_unavailable_year(targ
     assert not after.operands_by_instrument
 
 
-@pytest.mark.parametrize("failure", ["missing_identity", "unavailable_period", "stop"])
-def test_missing_original_of_one_issuer_does_not_hide_independent_verified_periods(
-    target, originals, monkeypatch, failure
-):
+@pytest.fixture
+def two_issuers(target, originals):
     store, _, _, cutoff = originals
     prior = read_sec_intake_current(store)
     old = prior.checkpoint.identity
@@ -1096,6 +1094,44 @@ def test_missing_original_of_one_issuer_does_not_hide_independent_verified_perio
     checkpoint = checkpoint.model_copy(update={"issuers": {sec._CIK: existing, other: stale}})
     write_sec_intake_current(store, checkpoint, previous=prior)
 
+    return target, store, cutoff, other_identity
+
+
+def test_identity_receipts_are_consumed_before_fetching_another_serial_issuer(
+    two_issuers, monkeypatch
+):
+    target, store, cutoff, _ = two_issuers
+    reads = []
+    observed = []
+    restore, industry = reader.read_saved_sec_json, reader.observe_sec_issuer_industry
+
+    def read(originals, ref, query):
+        if query.endpoint == "submissions" and query.cik not in reads:
+            reads.append(query.cik)
+            if len(reads) == 2:
+                assert reads[0] in observed, "do not accumulate the full identity corpus"
+        return restore(originals, ref, query)
+
+    def observe(receipt, **kwargs):
+        observed.append(receipt.request.cik)
+        return industry(receipt, **kwargs)
+
+    monkeypatch.setattr(reader, "read_saved_sec_json", read)
+    monkeypatch.setattr(reader, "observe_sec_issuer_industry", observe)
+    outcome = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert reads == sorted([sec._CIK, sec._OTHER])
+    assert tuple(outcome.sec.by_instrument) == tuple(
+        row.instrument_id for row in target.listing.slice.rows
+    )
+    assert outcome.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
+
+
+@pytest.mark.parametrize("failure", ["missing_identity", "unavailable_period", "stop"])
+def test_missing_original_of_one_issuer_does_not_hide_independent_verified_periods(
+    two_issuers, monkeypatch, failure
+):
+    target, store, cutoff, other_identity = two_issuers
+    other = sec._OTHER
     get_verified = store.get_verified_object
 
     def lost(key, **kwargs):
