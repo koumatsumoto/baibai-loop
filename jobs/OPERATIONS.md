@@ -28,7 +28,7 @@ load_project_env
 
 作業中のリポジトリの `.env` だけを読み込む。失敗したときは途中まで反映された設定で続けず、ファイルを直して新しいシェルでやり直す。
 
-Actionsの手動起動は、読み込んだ `GH_ACTIONS_TOKEN` をその `gh workflow run` または `publish.sh` にだけ `GH_TOKEN` として渡す。`.env` を読み込むだけでは `gh` の保存済みログインは切り替わらない。PR・pushの認証とは分け、常時exportやログイン変更はしない。
+Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOKEN` を対象の `gh` コマンドにだけ `GH_TOKEN` として渡す。`publish.sh` から起動するときも同じ。`.env` を読み込むだけでは `gh` の保存済みログインは切り替わらない。PR・pushの認証とは分け、常時exportやログイン変更はしない。
 
 `r2_transfer.sh` 自身が `.env` を読むのはR2の認証3項目のいずれかが不足するときだけ。この補完では指定済みのR2設定を優先し、未指定のアカウント・鍵・バケット等だけを同ファイルから使う。認証3項目が揃っている環境で隔離バケットを使う場合は、上記のように先に読み込むか、実行環境に対象バケットを明示する。
 
@@ -53,16 +53,17 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml -
 ```
 
 <a id="check-action-run"></a>
-**起動済みのrunを確認する。** 再起動は不要。Actions画面で対象runのIDを確認する。手動の日次なら `gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5` でも直近の候補を探せる。先頭のrunを決め打ちせず、対象のworkflow・起動時刻・SHAを確認して `RUN_ID` に指定する。
+**起動済みのrunを確認する。** 再起動は不要。Actions画面で対象runのIDを確認する。手動の日次なら `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5` でも直近の候補を探せる。先頭のrunを決め打ちせず、対象のworkflow・起動時刻・SHAを確認して `RUN_ID` に指定する。
 
 ```bash
-gh run watch "${RUN_ID:?対象のrun IDを指定}" --exit-status --interval 60
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}" \
+  --jq '{id, head_sha, run_attempt, status, conclusion}'
 ```
 
-watchの終了statusはrun全体の結果。下記のJobs APIで対象runの同じattemptを読み、共通日次の `daily` と `us-market` を別々に確認する。米国入力workflowだけを起動した場合は `acquire` を確認する。`scope=saved-inputs` で米国取得がスキップされるのは正常。
+GETの成功は読取成功であって、バッチの成功ではない。完了は `status: completed`、結果は `conclusion` を見る。表示された `run_attempt` を `ATTEMPT` に指定し、下記のJobs APIで共通日次の `daily` と `us-market` を別々に確認する。米国入力workflowだけを起動した場合は `acquire` を確認する。`scope=saved-inputs` で米国取得がスキップされるのは正常。
 
 ```bash
-gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象の日次run IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
   --jq '.jobs[] | {name, status, conclusion}'
 ```
 
@@ -573,7 +574,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref 
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-financial -f "asof=${ASOF:?基準日をYYYY-MM-DDで指定}"
 ```
 
-起動済みなら `gh run list --workflow cloud-market-sources.yml --branch main --event workflow_dispatch --limit 5` で対象を探し、[そのrunを確認する](#check-action-run)。日次や財務取得を重ねて起動しない。
+起動済みなら `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-market-sources.yml --branch main --event workflow_dispatch --limit 5` で対象を探し、[そのrunを確認する](#check-action-run)。日次や財務取得を重ねて起動しない。
 
 [J-Quantsの財務訂正](https://jpx-jquants.com/ja/spec/fin-summary)には通常、新しい開示番号（`DiscNo`）が付くが、2026-11-16以降は同じ番号の値がフラグなしで上書きされる場合がある。過去日の訂正は差分cursorに現れず、通常計画も窓外の取得済み正常日までは再確認しない。調査対象の数値に影響する訂正を把握したときだけ、元の開示日（`DiscDate`）を開始・終了の両方に指定して取り直す。認可された環境で他のJ-Quants取得と重ねない。
 
@@ -808,13 +809,12 @@ Appと対象の配信objectは、採取前後でETagが同じか確認する。W
 ただし、読める最新提案を「読めない」で上書きしない。保存形式を変えるときは、公開中のAppの作業コピーで日米それぞれの最新提案を新版で投影し、実際のIDと本文を確認する。現行の判断が読めなくなる市場だけ、最新の実価格・原典に基づく新しい判断を独立査読して用意する。古い判断の再現・履歴全件の変換・査読の付け替えはしない。旧コードの発行処理が残っていないことを確かめ、Appを条件付きで更新し、同じ版から配信された最新提案を読み戻す。
 
 ```bash
-gh run list --workflow web.yml --branch main --event push --commit "${TARGET_SHA:?}" --limit 5
-gh run watch "${WEB_RUN_ID:?}" --exit-status --interval 60
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow web.yml --branch main --event push --commit "${TARGET_SHA:?}" --limit 5
 ```
 
 自動配備の復旧や現行mainの再配備には `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run web.yml --ref main` を使う。自動・手動の本番配備は同じキューで直列実行する。
 
-対象SHAの`Deploy Worker and UI assets`が実行・成功したことを確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・提案emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。旧object/secretは削除しない。
+対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・提案emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。旧object/secretは削除しない。
 
 <a id="web-authentication"></a>
 VIEW_PASSWORDをBearerとして使う。閲覧画面は空白なしの半角英数字・記号（印字可能ASCII）だけを受け付け、入力の前後空白を除くため、secretもこの範囲で用意する。実Workerのsecret更新は別途認可された操作として行い、秘密を本文・shell引数・logへ残さず、R2 credentialと混ぜない。
