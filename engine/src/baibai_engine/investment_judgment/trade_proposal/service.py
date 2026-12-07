@@ -493,7 +493,16 @@ class TradeProposalService:
     ) -> ProposalValidation:
         if not isinstance(proposal, TradeProposalDraft):
             raise TypeError("proposal check requires a TradeProposalDraft")
-        proposal = load_proposal_draft(proposal)
+        return self._check_validated(load_proposal_draft(proposal), require_review=require_review)
+
+    def precheck_authored(self, document: str) -> tuple[TradeProposalDraft, ProposalValidation]:
+        """作者のYAMLを一度だけ検証し、署名の照合に使った同じ草案を返す。発行しない。"""
+        proposal = load_proposal_draft(parse_authored_yaml(document, label="proposal"))
+        return proposal, self._check_validated(proposal, require_review=False)
+
+    def _check_validated(
+        self, proposal: TradeProposalDraft, *, require_review: bool
+    ) -> ProposalValidation:
         with closing(connect_read_only(self._db_path)) as connection:
             connection.execute("BEGIN")
             return _check_validated_proposal(

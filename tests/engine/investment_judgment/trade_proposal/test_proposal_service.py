@@ -2104,7 +2104,10 @@ def test_selected_buy_quantity_publication_uses_existing_ceiling(tmp_path, quant
         service.check(load_proposal_draft(changed))
 
 
-@pytest.mark.parametrize("entry", ["trade-proposal-check", "trade-proposal-publish", "service"])
+@pytest.mark.parametrize(
+    "entry",
+    ["trade-proposal-check", "trade-proposal-publish", "service-precheck", "service-publish"],
+)
 @pytest.mark.parametrize("bad_yaml", ["duplicate", "malformed"])
 def test_authored_proposal_yaml_fails_before_check_or_publish(
     case, tmp_path, capsys, entry, bad_yaml
@@ -2116,15 +2119,16 @@ def test_authored_proposal_yaml_fails_before_check_or_publish(
     draft = tmp_path / "ambiguous.yaml"
     draft.write_text(text, encoding="utf-8")
     before = case.app.read_bytes()
-    if entry == "service":
+    if entry.startswith("service-"):
         service = TradeProposalService(
             case.app,
             listing_reader=case.listing_reader,
             sqlite_path=case.market,
             clock=lambda: PUBLISHED,
         )
+        operation = service.precheck_authored if entry == "service-precheck" else service.publish
         with pytest.raises(ValueError, match=r"^invalid proposal YAML$"):
-            service.publish(text)
+            operation(text)
     else:
         assert (
             main(
