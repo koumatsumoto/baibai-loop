@@ -19,7 +19,6 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     read_sec_observed_annual_amendment_ends,
     read_sec_periodic_submission,
     read_sec_periodic_submissions,
-    read_sec_ticker_exchange,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SecCurrentIdentity,
@@ -66,7 +65,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
     SecListingIssuer,
     bind_us_sec_inputs,
-    sec_submissions_request_scope,
+    match_sec_directory,
 )
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USQuarterEndEquity,
@@ -466,12 +465,10 @@ def _read_fixed(
         return None
 
     directory = checked(partial(read_saved_sec_directory, store, proof.directory))
-    rows = read_sec_ticker_exchange(directory, cutoff=cutoff)
-    if isinstance(rows, str):
-        return None
     # The current provider directory, not the master that happened to be used
     # when the originals were collected, decides which CIKs are worth opening.
-    eligible_ciks = sec_submissions_request_scope(target.listing, rows)
+    matched = match_sec_directory(target.listing, directory, cutoff=cutoff)
+    eligible_ciks = matched.issuer_ciks
     by_cik = {cik: refs for cik, refs in by_cik.items() if cik in eligible_ciks}
     if not by_cik:
         return None
@@ -495,11 +492,9 @@ def _read_fixed(
         if receipt is not None
     }
     sec = bind_us_sec_inputs(
-        target.listing,
+        matched,
         price_session=target.price_session,
         price_close_at=target.price_close_at,
-        cutoff=cutoff,
-        directory=directory,
         submissions=submitted,
         filings={},
         deferred_period_ciks=proof.submissions.keys() - by_cik.keys(),

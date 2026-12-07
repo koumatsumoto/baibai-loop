@@ -125,21 +125,17 @@ def _directory_candidates(
     return candidates
 
 
+def _issuer_ciks(candidates: Iterable[SecTickerExchangeRow | str]) -> set[str]:
+    return {row.issuer_cik for row in candidates if isinstance(row, SecTickerExchangeRow)}
+
+
 def sec_submissions_request_scope(
     current: CurrentListingMarket, rows: tuple[SecTickerExchangeRow, ...]
-) -> dict[str, datetime]:
-    """Plan only unique native candidates; reuse must cover their newest UUID clock."""
+) -> set[str]:
+    """Only unambiguous current stock/venue matches select issuers to request."""
     if current.source != ALPACA_ASSETS_SOURCE:
         raise ValueError("SEC capture requires the Alpaca US census")
-    candidates = _directory_candidates(active_us_listing_ids(current), rows)
-    scope: dict[str, datetime] = {}
-    for row in current.slice.rows:
-        candidate = candidates.get(row.key)
-        first_seen = row.identity_observed_at
-        if isinstance(candidate, SecTickerExchangeRow) and first_seen is not None:
-            cik = candidate.issuer_cik
-            scope[cik] = max(scope.get(cik, first_seen), first_seen)
-    return scope
+    return _issuer_ciks(_directory_candidates(active_us_listing_ids(current), rows).values())
 
 
 def _bound_reported_ticker(
@@ -174,73 +170,77 @@ def us_sec_listing_sha256(current: CurrentListingMarket) -> str:
     return sha256(encode_current_listing_master({"US": scope})).hexdigest()
 
 
+@dataclass(frozen=True, slots=True)
+class SecListingDirectory:
+    current: CurrentListingMarket
+    cutoff: datetime
+    body_sha256: str | None
+    received_at: datetime | None
+    by_listing: dict[tuple[ListingKey, str], SecTickerExchangeRow | str]
+
+    @property
+    def issuer_ciks(self) -> set[str]:
+        return _issuer_ciks(self.by_listing.values())
+
+
+def match_sec_directory(
+    current: CurrentListingMarket, directory: SecTickerExchangeReceipt | None, *, cutoff: datetime
+) -> SecListingDirectory:
+    """Match the current Alpaca scope to one SEC directory available by the cutoff."""
+    if cutoff.utcoffset() is None:
+        raise ValueError("US SEC binding requires timezone-aware clocks")
+    cutoff = cutoff.astimezone(UTC)
+    identities = active_us_listing_ids(current)
+    rows = (
+        "directory_missing"
+        if directory is None
+        else read_sec_ticker_exchange(directory, cutoff=cutoff)
+    )
+    candidates = {} if isinstance(rows, str) else _directory_candidates(identities, rows)
+    usable = directory if not isinstance(rows, str) else None
+    return SecListingDirectory(
+        current,
+        cutoff,
+        usable.body_sha256 if usable is not None else None,
+        usable.received_at.astimezone(UTC) if usable is not None else None,
+        {
+            (key, uid): rows if isinstance(rows, str) else candidates[key]
+            for key, uid in identities.items()
+        },
+    )
+
+
 def bind_us_sec_inputs(
-    current: CurrentListingMarket,
+    directory: SecListingDirectory,
     *,
     price_session: date,
     price_close_at: datetime,
-    cutoff: datetime,
-    directory: SecTickerExchangeReceipt | None,
     submissions: Mapping[str, SecEdgarReceipt],
     filings: Mapping[str, SecFiscalQuarterInput | SecFiscalYearInput],
     deferred_period_ciks: Set[str] = frozenset(),
 ) -> USSecInputs:
-    """Keep stocks by their native UUID, and calculate entity-wide facts once per CIK.
-
-    The SEC search directory proposes a CIK by exact primary venue and full
-    class identity. Only a single-letter class's dot/dash spelling can differ.
-    A fixed Submissions receipt corroborates that association; neither source
-    proves a stock class or applies issuer facts to share-specific metrics.
-    Current issuer evidence and the current Alpaca scope must be known by the
-    analysis cutoff. They are independent of the actual price close and do not
-    reconstruct a historical security identity. Deferred issuers without an
-    eligible period remain unresolved without opening Submissions.
-    """
-    if any(stamp.utcoffset() is None for stamp in (price_close_at, cutoff)):
+    """Use Submissions to corroborate directory candidates, keeping each share class distinct."""
+    if price_close_at.utcoffset() is None:
         raise ValueError("US SEC binding requires timezone-aware clocks")
-    cutoff, close = cutoff.astimezone(UTC), price_close_at.astimezone(UTC)
+    cutoff, close = directory.cutoff, price_close_at.astimezone(UTC)
     if close > cutoff or close.astimezone(_NY).date() != price_session:
         raise ValueError("US SEC inputs require a closed New York price session")
+    current = directory.current
     if (
         current.source != ALPACA_ASSETS_SOURCE
         or current.received_at > cutoff
         or current.slice.session != current.received_at.astimezone(_NY).date()
     ):
         raise ValueError("US SEC inputs require the current Alpaca roster")
-    identities = active_us_listing_ids(current)
-    if not identities:
+    if not directory.by_listing:
         raise ValueError("US SEC inputs require a nonempty current Alpaca roster")
     if len({row.key for row in current.slice.rows}) != len(current.slice.rows) or len(
-        set(identities.values())
-    ) != len(identities):
+        {uid for _, uid in directory.by_listing}
+    ) != len(directory.by_listing):
         raise ValueError("US SEC inputs require unique listing and instrument IDs")
-    scope = tuple(identities.items())
-
-    listing_sha256 = us_sec_listing_sha256(current)
-    rows = (
-        "directory_missing"
-        if directory is None
-        else read_sec_ticker_exchange(directory, cutoff=cutoff)
-    )
-    if isinstance(rows, str):
-        return USSecInputs(
-            price_session,
-            close,
-            cutoff,
-            listing_sha256,
-            None,
-            None,
-            {},
-            {},
-            dict.fromkeys((i for _, i in scope), rows),
-        )
-    assert directory is not None
-    directory_received = directory.received_at.astimezone(UTC)
-    candidates = _directory_candidates((key for key, _ in scope), rows)
     bindings: dict[str, SecListingIssuer] = {}
     unbound: dict[str, str] = {}
-    for key, instrument_id in scope:
-        candidate = candidates[key]
+    for (key, instrument_id), candidate in directory.by_listing.items():
         if isinstance(candidate, str):
             unbound[instrument_id] = candidate
             continue
@@ -271,9 +271,9 @@ def bind_us_sec_inputs(
         price_session,
         close,
         cutoff,
-        listing_sha256,
+        us_sec_listing_sha256(current),
         directory.body_sha256,
-        directory_received,
+        directory.received_at,
         bindings,
         {
             issuer.issuer_cik: replace(
