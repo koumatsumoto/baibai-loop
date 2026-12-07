@@ -84,19 +84,16 @@ def prepare_market_context_from_bars(
     series: dict[str, _Series] = {}
     benchmark_rows: list[tuple[date, float]] = []
     for ticker, bars in bars_by_ticker:
-        if ticker in selected_subjects:
-            rows = [bar for bar in bars if lookback_start <= bar.traded_at <= asof_date]
-            if rows:
-                start = min(start, rows[-min(len(rows), LONG_TREND_WINDOW_BARS + 1)].traded_at)
         selected = [bar for bar in bars if initial_floor <= bar.traded_at <= asof_date]
-        if selected:
-            series[ticker] = _Series(
-                dates=[bar.traded_at for bar in selected], prices=[bar.price for bar in selected]
-            )
+        if not selected:
+            continue
+        if ticker in selected_subjects:
+            start = min(start, selected[-min(len(selected), LONG_TREND_WINDOW_BARS + 1)].traded_at)
+        series[ticker] = _Series(
+            dates=[bar.traded_at for bar in selected], prices=[bar.price for bar in selected]
+        )
         if ticker == benchmark_ticker:
-            benchmark_rows = [
-                (bar.traded_at, bar.price) for bar in bars if bar.traded_at <= asof_date
-            ]
+            benchmark_rows = [(bar.traded_at, bar.price) for bar in selected]
     # An illiquid subject can determine the final floor late in the stream. Only
     # this finite context tail, never complete histories, waits for that decision.
     for ticker in tuple(series):
