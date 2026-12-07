@@ -22,6 +22,7 @@ from tests.helpers.serving import read_latest_proposal
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
 from baibai_engine.investment_judgment.trade_proposal.contracts import proposal_draft_sha256
+from baibai_engine.investment_judgment.trade_proposal.query import load_proposal_with_assessments
 from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
     ProposalCorrectionDraft,
     ProposalReference,
@@ -242,6 +243,48 @@ def test_no_legacy_buy_report_is_needed_for_current_proposal(tmp_path, scope):
     assert published.items[0].ticker == context.research_scope.targets[0].ticker
     assert f.store.load_with_head() == ledger
     assert read_saved_proposal(proposal_id=published.proposal_id, db_path=f.case.app) == published
+
+
+@pytest.mark.parametrize("reassessed", [False, True], ids=["unchanged", "updated"])
+def test_holding_proposal_reads_each_distinct_reviewed_assessment_once(tmp_path, reassessed):
+    f = _setup(tmp_path)
+    pair = f.case.pair
+    if reassessed:
+        document, review = pair_payload(review_number=59)
+        pair = AssessmentStoreService(f.case.app, clock=lambda: START).publish_reviewed_assessment(
+            assessment_id(59), document, review, supersedes_id=f.case.pair.assessment_id
+        )
+        OperationService(f.case.app, runs_path=f.case.runs).record_assessment(
+            f.operation.operation_id, pair.assessment_id, now=START
+        )
+    raw = authored_defer_fixture(
+        db_path=f.case.app,
+        proposal_id="investment-proposal-00000000-0000-4000-8000-000000000022",
+        operation_id=f.operation.operation_id,
+        listing_reader=f.case.listing_reader,
+        sqlite_path=f.case.market,
+        now=NOW,
+    )
+    signed = bind_review(raw, {pair.assessment_id: pair.document}, reviewed_at=NOW)
+    published = TradeProposalService(
+        f.case.app,
+        listing_reader=f.case.listing_reader,
+        sqlite_path=f.case.market,
+        clock=lambda: NOW,
+    ).publish(signed)
+    expected = {pair.assessment_id, f.case.pair.assessment_id}
+    assert published.items[0].assessment_ref.assessment_id == pair.assessment_id
+    assert (
+        published.inputs.positions[0].original_assessment_ref.assessment_id
+        == f.case.pair.assessment_id
+    )
+    queries = []
+    with closing(sqlite3.connect(f.case.app)) as connection:
+        connection.set_trace_callback(queries.append)
+        proposal, pairs = load_proposal_with_assessments(connection, published.proposal_id)
+    assert proposal == published
+    assert pairs.keys() == expected
+    assert sum("FROM stock_assessment a " in query for query in queries) == len(expected)
 
 
 def test_current_no_action_survives_archived_unrelated_purchase_assessment(tmp_path):
