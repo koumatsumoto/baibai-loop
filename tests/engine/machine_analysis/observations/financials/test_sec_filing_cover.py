@@ -113,6 +113,8 @@ def _observe(
         ("Common Stock, par value 1-2/3 cents per share", True),
         ("Ordinary Shares, par value of 3/4 cent each", True),
         ("Ordinary Shares, no par value", True),
+        ("Common stock, no par value per share", True),  # QMLS 10-Q cover
+        ("Common Stock, no par value per share and warrants", None),
         ("Common Stock and warrants", None),
         ("Common Stock, par value 1-2/3 cents per share and warrants", None),
         ("Common Stock, par value 1-2/0 cents per share", None),
@@ -140,6 +142,27 @@ def test_explicit_cover_titles_distinguish_known_common_excluded_and_unknown(tit
         receipt.body_sha256,
         _RECEIVED,
     )
+
+
+def test_no_par_common_stock_does_not_classify_notes_on_same_filing_cover():
+    # Separate security contexts from Lumen's 2026-09-30 Form 10-Q.
+    titles = {
+        "LUMN": "Common Stock, no par value per share",
+        "CTGG": "Guarantees of Qwest Corporation's 6.500% Senior Notes due 2051, denominations of $25",
+        "CTHH": "Guarantees of Qwest Corporation's 6.750% Senior Notes due 2052, denominations of $25",
+    }
+    receipt = _capture(
+        "".join(
+            _row(title, symbol, "The Nasdaq Stock Market LLC", symbol)
+            for symbol, title in titles.items()
+        ),
+        contexts="".join(_context(symbol) for symbol in titles),
+    )
+    for symbol in titles:
+        security = _observe(receipt, symbol=symbol, venue="XNAS")
+        assert isinstance(security, SecCoverSecurity)
+        assert security.symbol == symbol
+        assert security.common_stock is (True if symbol == "LUMN" else None)
 
 
 def test_one_share_class_does_not_inherit_another_class_title():
