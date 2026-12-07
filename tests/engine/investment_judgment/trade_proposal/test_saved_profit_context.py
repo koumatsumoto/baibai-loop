@@ -352,17 +352,6 @@ def test_zero_profit_and_precision_are_retained_without_normalization(tmp_path):
     )
 
 
-def test_old_selection_without_generation_stays_unrecorded():
-    from tests.helpers.research_selection import selection
-
-    from baibai_engine.investment_judgment.workflow.profit_context import saved_profit_context
-
-    legacy = selection(now=EVALUATED, tickers=("1001",), scope="specified_stocks")
-    before = legacy.model_dump_json()
-    assert saved_profit_context(legacy, selection_hash=selection_sha256(legacy)) is None
-    assert legacy.model_dump_json() == before
-
-
 @pytest.mark.parametrize("value", [10**400, -(10**400), 2**53 + 1])
 def test_large_saved_integer_profit_does_not_stop_proposal_context(tmp_path, value):
     models = list(_models())

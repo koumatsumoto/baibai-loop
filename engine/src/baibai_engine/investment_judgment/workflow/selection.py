@@ -107,94 +107,6 @@ class SelectedTarget(_Contract):
     key_risk: Text
 
 
-class InputGap(_Contract):
-    ticker: Ticker
-    reason: Text
-    attempted_sources: tuple[Text, ...] = Field(min_length=1)
-
-
-class AnalysisInputSnapshot(_Contract):
-    schema_version: Literal[1] = 1
-    run_revision_id: Text | None
-    analysis_as_of: date | None
-    run_at: AwareDatetime | None
-    screening_rules_hash: Text | None
-    er_model_version: Text | None
-    analyses: dict[Ticker, dict[str, JsonValue]]
-    unavailable: dict[Ticker, Text] = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def identity(self) -> Self:
-        if any(row.get("ticker") != ticker for ticker, row in self.analyses.items()):
-            raise ValueError("analysis ticker differs from its key")
-        if self.analyses.keys() & self.unavailable.keys():
-            raise ValueError("analysis and unavailable tickers must be disjoint")
-        if self.run_revision_id is None:
-            if self.analyses or any(
-                value is not None
-                for value in (
-                    self.analysis_as_of,
-                    self.run_at,
-                    self.screening_rules_hash,
-                    self.er_model_version,
-                )
-            ):
-                raise ValueError("a missing run cannot have analysis or run metadata")
-        elif self.analysis_as_of is None or self.run_at is None:
-            raise ValueError("a saved run requires analysis_as_of and run_at")
-        return self
-
-
-class ResearchInputsSnapshot(_Contract):
-    analysis: AnalysisInputSnapshot
-    market_context: dict[str, JsonValue]
-    securities_context: dict[Ticker, dict[str, JsonValue]]
-    input_gaps: tuple[InputGap, ...] = ()
-
-    @model_validator(mode="after")
-    def contexts(self) -> Self:
-        required = {"market_context", "external_assessment"}
-        allowed = required | {"technical_analysis", "company_growth"}
-        if any(not required <= row.keys() <= allowed for row in self.securities_context.values()):
-            raise ValueError(
-                "security context requires market_context/external_assessment and optional "
-                "technical_analysis/company_growth for retained snapshots"
-            )
-        return self
-
-
-class ResearchSelection(_Contract):
-    kind: Literal["research_selection"] = "research_selection"
-    schema_version: Literal[2] = 2
-    request: ResearchRequest
-    research_as_of: date
-    input_known_at: AwareDatetime
-    selection_summary: Text
-    targets: tuple[SelectedTarget, ...]
-    capacity: ResearchCapacity
-    inputs: ResearchInputsSnapshot
-
-    @model_validator(mode="after")
-    def fixed_inputs(self) -> Self:
-        _validate_subjects(self.request, self.targets, self.inputs.input_gaps)
-        validate_capacity(len(self.targets), self.capacity)
-        tickers = {target.ticker for target in self.targets}
-        analysis = self.inputs.analysis
-        if set(analysis.analyses) | set(analysis.unavailable) != tickers:
-            raise ValueError("analysis snapshot must exactly cover selected targets")
-        if set(self.inputs.securities_context) != tickers:
-            raise ValueError("security context must exactly cover selected targets")
-        if analysis.unavailable != {gap.ticker: gap.reason for gap in self.inputs.input_gaps}:
-            raise ValueError("input gaps must exactly explain unavailable analyses")
-        if self.research_as_of > self.input_known_at.astimezone(JST).date():
-            raise ValueError("research_as_of is after the input cutoff's JST date")
-        if analysis.analysis_as_of is not None and analysis.analysis_as_of > self.research_as_of:
-            raise ValueError("analysis_as_of is after research_as_of")
-        if analysis.run_at is not None and analysis.run_at > self.input_known_at:
-            raise ValueError("run_at is after input_known_at")
-        return self
-
-
 class GeneratedResearchSelectionDraft(_Contract):
     schema_version: Literal[2]
     request: ResearchRequest
@@ -221,7 +133,7 @@ class GeneratedResearchSelectionDraft(_Contract):
             self.screening_selection_id,
             CURRENT_RESEARCH_CAPACITY,
         )
-        _validate_subjects(self.request, self.targets, ())
+        _validate_subjects(self.request, self.targets)
         if self.research_as_of > self.input_known_at.astimezone(JST).date():
             raise ValueError("research_as_of is after the input cutoff's JST date")
         return self
@@ -294,7 +206,7 @@ class GeneratedResearchSelectionV5(_Contract):
 
     @model_validator(mode="after")
     def fixed_inputs(self) -> Self:
-        _validate_subjects(self.request, self.targets, ())
+        _validate_subjects(self.request, self.targets)
         validate_capacity(len(self.targets), self.capacity)
         generation = self.inputs.generation
         if self.request.scope == "discover_new" and self.inputs.screening_selection_id is None:
@@ -371,12 +283,7 @@ def _validate_comparisons(
         )
 
 
-type ResearchSelectionRecord = ResearchSelection | GeneratedResearchSelectionV5
-
-
-def _validate_subjects(
-    request: ResearchRequest, targets: tuple[SelectedTarget, ...], gaps: tuple[InputGap, ...]
-) -> None:
+def _validate_subjects(request: ResearchRequest, targets: tuple[SelectedTarget, ...]) -> None:
     tickers = {target.ticker for target in targets}
     if len(tickers) != len(targets):
         raise ValueError("selected tickers must be unique")
@@ -385,10 +292,6 @@ def _validate_subjects(
         raise ValueError("selected purpose differs from request scope")
     if request.requested_tickers and not tickers <= set(request.requested_tickers):
         raise ValueError("selected tickers are outside the requested set")
-    if len({gap.ticker for gap in gaps}) != len(gaps) or any(
-        gap.ticker not in tickers for gap in gaps
-    ):
-        raise ValueError("input gaps must be unique selected tickers")
 
 
 def parse_selection(payload: Mapping[str, object]) -> GeneratedResearchSelectionV5:
@@ -411,25 +314,23 @@ def selection_from_artifacts(
     return parse_selection(rows[0])
 
 
-def selection_targets(selection: ResearchSelectionRecord) -> tuple[ResearchTarget, ...]:
+def selection_targets(selection: GeneratedResearchSelectionV5) -> tuple[ResearchTarget, ...]:
     return tuple(
         ResearchTarget(ticker=item.ticker, purpose=item.purpose) for item in selection.targets
     )
 
 
 def selection_payload_and_sha256(
-    selection: ResearchSelectionRecord,
+    selection: GeneratedResearchSelectionV5,
 ) -> tuple[dict[str, object], str]:
     """Return the same normalized document whose bytes produce the selection identity."""
     payload = selection.model_dump(mode="json")
     return payload, sha256(encode_json(payload).encode()).hexdigest()
 
 
-def selection_sha256(selection: ResearchSelectionRecord) -> str:
+def selection_sha256(selection: GeneratedResearchSelectionV5) -> str:
     return selection_payload_and_sha256(selection)[1]
 
 
-def saved_market_assessment(selection: ResearchSelectionRecord) -> JsonValue:
-    if isinstance(selection, GeneratedResearchSelectionV5):
-        return selection.inputs.saved_market_context_assessment
-    return selection.inputs.market_context.get("saved_market_context_assessment")
+def saved_market_assessment(selection: GeneratedResearchSelectionV5) -> JsonValue:
+    return selection.inputs.saved_market_context_assessment

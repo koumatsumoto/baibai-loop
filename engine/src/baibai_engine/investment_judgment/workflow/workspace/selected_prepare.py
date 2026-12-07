@@ -28,7 +28,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionDraft,
     GeneratedResearchSelectionV5,
     ResearchScope,
-    ResearchSelectionRecord,
     ResearchTarget,
     selection_sha256,
     validate_input_known_at,
@@ -71,12 +70,11 @@ class SelectedResearchPreparation:
 
 
 def _same_draft(
-    selection: ResearchSelectionRecord,
+    selection: GeneratedResearchSelectionV5,
     draft: GeneratedResearchSelectionDraft,
 ) -> bool:
     return (
-        isinstance(selection, GeneratedResearchSelectionV5)
-        and selection.request == draft.request
+        selection.request == draft.request
         and selection.research_as_of == draft.research_as_of
         and selection.input_known_at == draft.input_known_at
         and selection.targets == draft.targets
@@ -254,7 +252,7 @@ def resume_selected_workspace(
     company_growth_periods: int | EllipsisType | None = ...,
 ) -> SelectedResearchPreparation:
     operation = OperationService(db_path).get(operation_id)
-    selection: ResearchSelectionRecord | None
+    selection: GeneratedResearchSelectionV5 | None
     _require_resume_time(operation, now=now)
     manifest_path = workspace / "manifest.yaml"
     if manifest_path.exists():
@@ -285,7 +283,7 @@ def resume_selected_workspace(
 
 def _materialize(
     operation: OperationSession,
-    selection: ResearchSelectionRecord,
+    selection: GeneratedResearchSelectionV5,
     workspace: Path,
     *,
     status: Literal["prepared", "resumed", "already_completed"],
@@ -309,12 +307,7 @@ def _materialize(
         "selection_sha256": digest,
         "purpose": purpose,
     }
-    has_growth = (
-        any(model.model_id == "company_growth" for model in selection.inputs.generation.models)
-        if isinstance(selection, GeneratedResearchSelectionV5)
-        else any("company_growth" in row for row in selection.inputs.securities_context.values())
-    )
-    if has_growth:
+    if any(model.model_id == "company_growth" for model in selection.inputs.generation.models):
         manifest["company_growth_periods"] = company_growth_periods
     try:
         workspace.mkdir(parents=True, exist_ok=True)

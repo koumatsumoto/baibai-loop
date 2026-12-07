@@ -31,6 +31,7 @@ from baibai_engine.investment_judgment.workflow.workspace.selected_prepare impor
     prepare_selected_workspace,
     resume_selected_workspace,
 )
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.generation.query import read_generation, read_model_inputs
 
 NOW = datetime(2026, 10, 25, 9, tzinfo=UTC)
@@ -130,6 +131,41 @@ def test_current_v5_projection_is_detached_and_keeps_selection_hash(tmp_path):
     projected["securities"]["1234"]["company_financials"]["earnings_price"]["earnings_yield"] = 999
     assert restored.model_dump(mode="json") == raw
     assert selection_sha256(restored) == selection_sha256(current)
+
+
+@pytest.mark.parametrize(
+    ("actual_dps", "forecast_dps", "eps", "cfo"),
+    [(40.0, 12.0, -7.0, -10.0), (0.0, None, 0.0, None), (None, 0.0, None, 0.0)],
+)
+def test_fixed_selection_preserves_actual_and_forecast_dividends_and_signed_financials(
+    tmp_path, actual_dps, forecast_dps, eps, cfo
+):
+    # L2 owns calculation. Research must not substitute a forecast, interpret missing
+    # as zero, or reconstruct another candidate/valuation to display a fixed result.
+    financial = {
+        "dps_actual_annual": actual_dps,
+        "dps_forecast_annual": forecast_dps,
+        "forecast_eps_yen": eps,
+        "cfo": cfo,
+    }
+    model = GeneratedModel(
+        model_id="company_financials",
+        subject="1234",
+        calculation_revision="fixed-financial",
+        payload={"financial": financial},
+    )
+    runs = tmp_path / "runs"
+    selected = seed_generated_selection(
+        runs=runs, now=NOW, tickers=("1234", "5678"), models=(model,)
+    )
+    payload, digest = selected.model_dump(mode="json"), selection_sha256(selected)
+    runs.unlink()
+    saved = parse_selection(payload)
+    securities = project_research_inputs(saved)["securities"]
+    assert securities["1234"]["company_financials"]["financial"] == financial
+    assert "company_financials" in securities["5678"]["not_generated"]
+    assert saved.model_dump(mode="json") == payload
+    assert selection_sha256(saved) == digest
 
 
 def test_generation_after_cutoff_is_rejected(tmp_path):

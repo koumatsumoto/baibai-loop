@@ -9,7 +9,7 @@ import pytest
 from pydantic import BaseModel, ValidationError, model_serializer
 from tests.helpers.db_seed import seed_historical_operation
 from tests.helpers.generated_selection import legacy_selection_payload, seed_generated_selection
-from tests.helpers.research_selection import historical_operation, selection
+from tests.helpers.research_selection import historical_operation
 
 from baibai_engine.cli.operation import main as operation_main
 from baibai_engine.investment_judgment.workflow.operation import service as operation_service
@@ -116,7 +116,7 @@ def test_old_operations_can_be_read_but_not_resumed_or_reconstructed(tmp_path, c
     runs = tmp_path / "runs"
     current = seed_generated_selection(runs=runs, now=NOW)
     raw = (
-        selection(now=NOW).model_dump(mode="json")
+        {"kind": "research_selection", "schema_version": 2}
         if version == 2
         else legacy_selection_payload(current, runs, version=version)
     )

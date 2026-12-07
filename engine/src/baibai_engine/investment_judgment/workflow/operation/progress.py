@@ -19,9 +19,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     selection_sha256,
     selection_targets,
 )
-from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelectionRecord as ResearchSelection,
-)
 
 
 class ReviewedTarget(ReviewedOutcome):
@@ -112,7 +109,7 @@ def proposal_scope(operation_id: str, payload: OperationPayload) -> ProposalRese
 
 
 def fixed_proposal_scope(
-    operation_id: str, selection: ResearchSelection, progress: ResearchProgress
+    operation_id: str, selection: GeneratedResearchSelectionV5, progress: ResearchProgress
 ) -> ProposalResearchScope:
     require_no_failed_acquisition(progress)
     targets = selection_targets(selection)

@@ -49,7 +49,6 @@ from baibai_engine.investment_judgment.workflow.operation.validation import (
 )
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionV5,
-    ResearchSelectionRecord,
     SelectedTarget,
     validate_japanese_research_codes,
 )
@@ -73,7 +72,7 @@ from baibai_engine.storage.sqlite.machine_analysis import (
 from baibai_engine.storage.sqlite.read import read_rows
 
 type _Edit = Callable[
-    [sqlite3.Connection, OperationSession, ResearchSelectionRecord, ResearchProgress],
+    [sqlite3.Connection, OperationSession, GeneratedResearchSelectionV5, ResearchProgress],
     OperationPayload | None,
 ]
 
@@ -117,8 +116,6 @@ class OperationService:
             raise OperationConflictError(
                 "start with `investment-judgment prepare`; one research_selection is required"
             )
-        if not isinstance(selection, GeneratedResearchSelectionV5):
-            raise OperationConflictError("new Research requires Selection V5")
         if selection.capacity != research_capacity(selection.request.scope, len(selection.targets)):
             raise OperationConflictError("new Research requires the current capacity policy")
         if selection.input_known_at > started_at or selection.research_as_of != as_of:
@@ -239,7 +236,7 @@ class OperationService:
         def update_notes(
             _connection: sqlite3.Connection,
             before: OperationSession,
-            _selection: ResearchSelectionRecord,
+            _selection: GeneratedResearchSelectionV5,
             _previous: ResearchProgress,
         ) -> OperationPayload | None:
             if not note.strip() or (next is not None and not next.strip()):
@@ -374,7 +371,7 @@ class OperationService:
         def bind(
             connection: sqlite3.Connection,
             before: OperationSession,
-            selection: ResearchSelectionRecord,
+            selection: GeneratedResearchSelectionV5,
             previous: ResearchProgress,
         ) -> OperationPayload | None:
             pair = load_reviewed_assessment(connection, assessment_id)
@@ -413,7 +410,7 @@ class OperationService:
         def bind(
             _connection: sqlite3.Connection,
             before: OperationSession,
-            selection: ResearchSelectionRecord,
+            selection: GeneratedResearchSelectionV5,
             previous: ResearchProgress,
         ) -> OperationPayload | None:
             target = _target(selection, ticker)
@@ -552,7 +549,7 @@ class OperationService:
             return operation
 
 
-def _target(selection: ResearchSelectionRecord, ticker: str) -> SelectedTarget:
+def _target(selection: GeneratedResearchSelectionV5, ticker: str) -> SelectedTarget:
     for target in selection.targets:
         if target.ticker == ticker:
             return target
@@ -561,7 +558,7 @@ def _target(selection: ResearchSelectionRecord, ticker: str) -> SelectedTarget:
 
 def _outcome_payload(
     before: OperationSession,
-    selection: ResearchSelectionRecord,
+    selection: GeneratedResearchSelectionV5,
     previous: ResearchProgress,
     outcome: ResearchOutcome,
 ) -> OperationPayload | None:
@@ -582,7 +579,7 @@ def _outcome_payload(
 def _completion_reference(
     connection: sqlite3.Connection,
     operation: OperationSession,
-    selection: ResearchSelectionRecord,
+    selection: GeneratedResearchSelectionV5,
     progress: ResearchProgress,
     *,
     proposal_id: str,

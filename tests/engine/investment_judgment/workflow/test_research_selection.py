@@ -8,7 +8,7 @@ from tests.helpers.generated_selection import (
     legacy_selection_payload,
     seed_generated_selection,
 )
-from tests.helpers.research_selection import selected_target, selection
+from tests.helpers.research_selection import selected_target
 
 from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
@@ -201,7 +201,7 @@ def test_saved_legacy_selection_cannot_start_new_operation(tmp_path, version):
     runs = tmp_path / "fixture-runs"
     current = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",))
     raw = (
-        selection(now=NOW, tickers=("1234",)).model_dump(mode="json")
+        {"kind": "research_selection", "schema_version": 2}
         if version == 2
         else legacy_selection_payload(current, runs, version=version)
     )

@@ -12,7 +12,7 @@ import yaml
 from pydantic import ValidationError
 from tests.helpers.db_seed import seed_historical_operation
 from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
-from tests.helpers.research_selection import historical_operation, selection
+from tests.helpers.research_selection import historical_operation
 
 from baibai_engine.cli.investment_judgment import main as investment_judgment_main
 from baibai_engine.cli.operation import main as operation_main
@@ -181,9 +181,7 @@ def test_operation_json_format_emits_one_machine_object(
 def _active_payload(checkpoint: str = "source review", *, selected=None) -> OperationPayload:
     return OperationPayload(
         checkpoint=checkpoint,
-        artifacts=(
-            (selected if selected is not None else selection(now=NOW)).model_dump(mode="json"),
-        ),
+        artifacts=() if selected is None else (selected.model_dump(mode="json"),),
         next="continue the reviewed research",
     )
 
@@ -459,7 +457,9 @@ def test_operation_list_reads_only_headers_and_keeps_full_detail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = tmp_path / "app.sqlite"
-    operation = historical_operation(selection(now=NOW, tickers=("1234",)))
+    operation = historical_operation(
+        seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",))
+    )
     seed_historical_operation(db, operation)
     before = db.read_bytes()
     connect = operation_service.connect_read_only
@@ -490,7 +490,9 @@ def test_operation_list_reads_only_headers_and_keeps_full_detail(
 
 def test_operation_header_is_not_payload_validation(tmp_path: Path) -> None:
     db = tmp_path / "app.sqlite"
-    operation = historical_operation(selection(now=NOW, tickers=("1234",)))
+    operation = historical_operation(
+        seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",))
+    )
     seed_historical_operation(db, operation)
     with closing(connect_rw(db)) as connection, connection:
         connection.execute("UPDATE operation_session SET payload = '{}' ")
@@ -504,7 +506,9 @@ def test_operation_header_is_not_payload_validation(tmp_path: Path) -> None:
 
 def test_operation_list_still_rejects_invalid_header(tmp_path: Path) -> None:
     db = tmp_path / "app.sqlite"
-    operation = historical_operation(selection(now=NOW, tickers=("1234",)))
+    operation = historical_operation(
+        seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",))
+    )
     seed_historical_operation(db, operation)
     with closing(connect_rw(db)) as connection, connection:
         connection.execute("UPDATE operation_session SET started_at = '2026-07-19T12:00:00'")
@@ -521,7 +525,9 @@ def test_operation_cli_history_headers_and_status(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], output_format: str, status: str | None
 ) -> None:
     db = tmp_path / "app.sqlite"
-    operation = historical_operation(selection(now=NOW, tickers=("1234",)))
+    operation = historical_operation(
+        seed_generated_selection(runs=tmp_path / "runs", now=NOW, tickers=("1234",))
+    )
     seed_historical_operation(db, operation)
     before = db.read_bytes()
     arguments = ["--db", str(db), "--format", output_format, "show"]
