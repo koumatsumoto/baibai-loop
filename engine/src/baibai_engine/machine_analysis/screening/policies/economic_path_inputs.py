@@ -122,14 +122,7 @@ def project_economic_coordinates(
     if use_full_fy:
         # 古い好業績で、既知の直近の赤字・ゼロを埋めない。
         reported = growth.observation(anchor, "reported")
-        adverse = any(
-            value is not None and value <= 0
-            for metric in _INCOME_METRICS
-            for value in (
-                metric_value(quarter, metric, disclosed_by=as_of),
-                metric_value(reported, metric, disclosed_by=as_of),
-            )
-        )
+        adverse = has_disclosed_income_reversal(quarter, reported, as_of=as_of)
         # 採用済みの回顧値が後発訂正・矛盾なら、当時の赤字有無を推定しない。
         # 本当に観測がないだけなら従来の完全FY代替条件を変えない。
         quarter_uncertainty = next(
@@ -522,6 +515,17 @@ def _growth_policy_inputs(payload: dict[str, JsonValue] | None) -> dict[str, Jso
         ],
         "changes": list(changes),
     }
+
+
+def has_disclosed_income_reversal(
+    quarter: Observation | None, reported: Observation | None, *, as_of: date
+) -> bool:
+    """最新四半期または累計の公表済みゼロ・赤字を、以前の通期利益で覆わない。"""
+    return any(
+        (value := metric_value(observation, metric, disclosed_by=as_of)) is not None and value <= 0
+        for observation in (quarter, reported)
+        for metric in _INCOME_METRICS
+    )
 
 
 def _can_use_full_fy(
