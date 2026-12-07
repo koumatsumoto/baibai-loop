@@ -63,7 +63,8 @@ class AlpacaDailyObservation:
 def normalize_alpaca_daily_bars(capture: BarsCapture) -> tuple[AlpacaDailyObservation, ...]:
     """Project observed aggregates, without calendar, fill, or fixed-cutoff adoption."""
     query = capture.query
-    rows: dict[tuple[str, date], tuple[AlpacaDailyObservation, list[AlpacaBarSource]]] = {}
+    rows: dict[tuple[str, date], AlpacaDailyObservation] = {}
+    extra_sources: dict[tuple[str, date], list[AlpacaBarSource]] = {}
     for page, groups in read_complete_daily_bar_pages(capture):
         for symbol, group in groups.items():
             # A dated asof changes the vendor's relabeling, not the proof of identity.
@@ -84,6 +85,8 @@ def normalize_alpaca_daily_bars(capture: BarsCapture) -> tuple[AlpacaDailyObserv
                     native,
                 )
                 count = fields.get("n")
+                key = (symbol, trade_date)
+                previous = rows.get(key)
                 row = AlpacaDailyObservation(
                     symbol,
                     requested_symbol,
@@ -96,25 +99,30 @@ def normalize_alpaca_daily_bars(capture: BarsCapture) -> tuple[AlpacaDailyObserv
                     low,
                     c,
                     volume,
-                    (),
+                    # Compare bar values across pages, not their distinct receipt references.
+                    (source,) if previous is None else previous.sources,
                     feed=query.feed,
                     trade_count=count
                     if query.adjustment == "split" and type(count) is int and count >= 0
                     else None,
                 )
-                key = (symbol, trade_date)
-                previous, references = rows.setdefault(key, (row, []))
+                if previous is None:
+                    rows[key] = row
+                    continue
                 if previous.trade_count != row.trade_count:
                     # A missing or conflicting count cannot establish zero trades.
                     previous = replace(previous, trade_count=None)
                     row = replace(row, trade_count=None)
-                    rows[key] = previous, references
+                    rows[key] = previous
                 if previous != row:
                     raise ValueError(
                         "conflicting Alpaca daily observations for one symbol and date"
                     )
-                references.append(source)
-    return tuple(replace(row, sources=tuple(refs)) for row, refs in rows.values())
+                extra_sources.setdefault(key, []).append(source)
+    for key, extra in extra_sources.items():
+        row = rows[key]
+        rows[key] = replace(row, sources=(*row.sources, *extra))
+    return tuple(rows.values())
 
 
 def _daily_start(value: object) -> tuple[str, datetime, date]:

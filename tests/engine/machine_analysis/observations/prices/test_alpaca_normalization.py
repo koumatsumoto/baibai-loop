@@ -305,3 +305,17 @@ def test_equal_rows_keep_distinct_receipts_but_conflicting_rows_are_never_chosen
                     _page({"META": [_row(c=pair[1])]}, received=_LATER),
                 )
             )
+
+
+def test_three_pages_keep_source_order_and_do_not_restore_a_conflicting_trade_count() -> None:
+    captured = _capture(
+        _page({"META": [_row(n=2)], "BRK.B": [_row(v=0, n=0)]}, "next"),
+        _page({"META": [_row(n=3)]}, "last", received=_LATER),
+        _page({"META": [_row(n=2)]}, received=_LATER),
+        query=replace(_QUERY, adjustment="split", feed="sip"),
+    )
+    meta, brk = normalize_alpaca_daily_bars(captured)
+    assert (meta.returned_symbol, meta.trade_count, meta.close) == ("META", None, 101)
+    assert [s.receipt_id for s in meta.sources] == [p.receipt_id for p in captured.pages]
+    assert (brk.returned_symbol, brk.volume, brk.trade_count) == ("BRK.B", 0, 0)
+    assert [s.receipt_id for s in brk.sources] == [captured.pages[0].receipt_id]
