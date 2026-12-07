@@ -8,7 +8,6 @@ import json
 import os
 import sqlite3
 import sys
-import time
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
@@ -29,23 +28,17 @@ from baibai_engine.data_collection.providers.jquants.margin_interest_native impo
     MarginInterestL1,
     balance_days,
     read_margin_interest_requests,
-    verify_migrated_margin_interest_receipts,
 )
 from baibai_engine.data_collection.providers.jquants.market_rules import (
     ALL_ISSUES_DAILY_FIRST_BALANCE_DATE,
-    WEEKLY_BALANCE_LOOKBACK_DAYS,
     WEEKLY_SERIES_LAST_BALANCE_DATE,
     WEEKLY_SERIES_LAST_PUBLICATION_DATE,
 )
-from baibai_engine.machine_analysis.generation.calendar_inputs import VerifiedCalendarInput
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.margin_interest_inputs import (
     INPUT_FORMAT,
     read_margin_interest_input,
     retain_margin_interest_input,
-)
-from baibai_engine.machine_analysis.observations.jquants_decode import (
-    JQUANTS_NUMERIC_PROJECTION_REVISION,
 )
 from baibai_engine.machine_analysis.observations.jquants_writer import (
     store_jquants_all_issues_daily_margin,
@@ -57,25 +50,16 @@ from baibai_engine.machine_analysis.observations.trading_activity.jquants_contra
     all_issues_daily_margin_coverage_key,
     weekly_margin_coverage_key,
 )
-from baibai_engine.machine_analysis.observations.trading_activity.snapshot_contracts import (
-    JQUANTS_ALL_ISSUES_DAILY_MARGIN,
-    JQUANTS_WEEKLY_MARGIN,
-)
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore
-from baibai_engine.storage.snapshots.models import DatasetManifest
 from baibai_engine.storage.sqlite.source_cache.coverage import record_source_coverage
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-from baibai_jobs.integration.calendar_native import (
-    materialize_prepared_input as materialize_prepared_calendar,
-)
 from baibai_jobs.integration.calendar_native import materialize_saved_input as materialize_calendar
 from baibai_jobs.integration.calendar_native import prepare_input as prepare_calendar_input
 from baibai_jobs.integration.native_projection_cache import (
     SavedProjectionRevisionMismatch,
     require_current_saved_projection,
-    verified_cached_scopes,
 )
 
 
@@ -101,21 +85,6 @@ def fixed_input(
     evaluated_at: datetime,
 ) -> InputSnapshot:
     """Fix originals and expected balance dates; do not invent historical vintages."""
-    saved, _ = _prepare_input(
-        store, fixed, calendar, start=start, end=end, evaluated_at=evaluated_at
-    )
-    return saved
-
-
-def _prepare_input(
-    store: ObjectStore,
-    fixed: FixedMarginInterestL1,
-    calendar: FixedCalendarL1 | VerifiedCalendarInput,
-    *,
-    start: date,
-    end: date,
-    evaluated_at: datetime,
-) -> tuple[InputSnapshot, VerifiedCalendarInput]:
     days = _days(start, end)
     head = fixed.value()
     scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in days}
@@ -147,14 +116,11 @@ def _prepare_input(
         },
     )
     digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
-    return (
-        InputSnapshot(
-            kind="native_l1",
-            reference="jquants-margin-interest-" + digest,
-            sha256=digest,
-            descriptor=descriptor,
-        ),
-        prepared_calendar,
+    return InputSnapshot(
+        kind="native_l1",
+        reference="jquants-margin-interest-" + digest,
+        sha256=digest,
+        descriptor=descriptor,
     )
 
 
@@ -251,9 +217,8 @@ def _project_selection(
     start: date,
     end: date,
     calendar_result: dict[str, Any],
-    reusable: frozenset[date] = frozenset(),
 ) -> dict[str, Any]:
-    """Reuse proven rows only; coverage always follows the fixed calendar and clock."""
+    """Materialize bounded originals into the newly created research database."""
     days = _days(start, end)
     descriptor = _descriptor(saved)
     summary = descriptor["summary"]
@@ -289,42 +254,9 @@ def _project_selection(
     )
     calendar_incomplete = calendar_result["coverage_status"] != "complete" or later_unknown > 0
     adopted = {scope["adopted"]: day for day, scope in scopes.items() if scope.get("adopted")}
-    changed = tuple(day for day in days if day not in reusable)
-    for table, column in (
-        ("jquants_weekly_margin", "week_end"),
-        ("jquants_all_issues_daily_margin", "balance_date"),
-    ):
-        connection.executemany(
-            f"DELETE FROM {table} WHERE {column}=?",  # nosec B608 -- fixed owner tables
-            ((day.isoformat(),) for day in changed),
-        )
-    for cached_day in sorted(reusable):
-        contract = _coverage(cached_day)
-        assert contract is not None
-        source, key = contract
-        table, column = (
-            ("jquants_weekly_margin", "week_end")
-            if source == WEEKLY_MARGIN_SOURCE
-            else ("jquants_all_issues_daily_margin", "balance_date")
-        )
-        count = connection.execute(
-            f"SELECT COUNT(*) FROM {table} WHERE {column}=?",  # nosec B608
-            (cached_day.isoformat(),),
-        ).fetchone()[0]
-        record_source_coverage(
-            connection,
-            source=source,
-            coverage_key=key,
-            coverage_start=cached_day.isoformat(),
-            coverage_end=cached_day.isoformat(),
-            record_count=count,
-            status="ok",
-            error=None,
-            fetched_at_utc=scopes[cached_day.isoformat()]["confirmed_at"],
-        )
     found, unsupported = set(), set()
     for item in read_margin_interest_requests(
-        store, scopes=scopes, receipts=selected["receipts"], days=changed
+        store, scopes=scopes, receipts=selected["receipts"], days=days
     ):
         if item.last_received_at is not None and item.last_received_at > evaluated_at:
             raise ValueError("margin original is later than the evaluation clock")
@@ -361,9 +293,7 @@ def _project_selection(
                 fetched_at_utc=fetched_at,
                 connection=connection,
             )
-    if found != {
-        identity for identity, day in adopted.items() if date.fromisoformat(day) not in reusable
-    }:
+    if found != set(adopted):
         raise ValueError("margin selection lacks an adopted original")
     required = expected | {day for day, scope in scopes.items() if scope}
     unresolved = []
@@ -433,136 +363,6 @@ def _project_selection(
         else "complete",
         "input_sha256": saved.sha256,
     }
-
-
-def model_input(
-    store: ObjectStore,
-    fixed: FixedMarginInterestL1,
-    calendar: FixedCalendarL1 | VerifiedCalendarInput,
-    *,
-    as_of: date,
-    evaluated_at: datetime,
-    market: Path,
-    mirror_root: Path,
-    previous: dict[str, DatasetManifest] | None = None,
-) -> InputSnapshot:
-    """Project all retained balances from fixed L1; old L2 is optional acceleration."""
-    started = time.perf_counter()
-    head = fixed.value()
-    retained = [date.fromisoformat(day) for day in head["scopes"]]
-    first = min([as_of - timedelta(days=WEEKLY_BALANCE_LOOKBACK_DAYS), *retained])
-    last = max([as_of, *retained])
-    saved, prepared_calendar = _prepare_input(
-        store, fixed, calendar, start=first, end=last, evaluated_at=evaluated_at
-    )
-    fixed_at = time.perf_counter()
-    days = _days(first, last)
-    scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in days}
-    reusable: set[date] = set()
-    for dataset in (JQUANTS_WEEKLY_MARGIN, JQUANTS_ALL_ISSUES_DAILY_MARGIN):
-        cached = verified_cached_scopes(
-            store,
-            (previous or {}).get(dataset.name),
-            market=market,
-            mirror_root=mirror_root,
-            dataset=dataset,
-            namespace="jquants-margin-interest",
-            input_format=INPUT_FORMAT,
-            read_scopes=lambda descriptor: cast(
-                dict[str, Any],
-                read_margin_interest_input(
-                    store,
-                    descriptor,
-                    days=None,
-                )["scopes"],
-            ),
-        )
-        reusable.update(
-            day
-            for day in days
-            if (
-                day <= WEEKLY_SERIES_LAST_BALANCE_DATE
-                if dataset == JQUANTS_WEEKLY_MARGIN
-                else day >= ALL_ISSUES_DAILY_FIRST_BALANCE_DATE
-            )
-            and scopes[day.isoformat()].get("adopted")
-            and scopes[day.isoformat()].get("adopted")
-            == cached.get(day.isoformat(), {}).get("adopted")
-        )
-    cache_at = time.perf_counter()
-    summary = _descriptor(saved)["summary"]
-    assert isinstance(summary, dict)
-    calendar_result = materialize_prepared_calendar(
-        prepared_calendar, market=market, days=days, replace_all=False
-    )
-    calendar_at = time.perf_counter()
-    with closing(open_connection(market)) as connection, connection:
-        retained_ids = tuple(
-            row[0]
-            for row in connection.execute(
-                "SELECT DISTINCT request_id FROM jquants_source_pages "
-                "WHERE source='margin_interest'"
-            )
-        )
-        verify_migrated_margin_interest_receipts(
-            connection,
-            retained_ids,
-            {identity: receipt["fingerprint"] for identity, receipt in head["receipts"].items()},
-        )
-        connection.execute("DELETE FROM jquants_source_pages WHERE source='margin_interest'")
-        connection.execute(
-            "DELETE FROM source_coverage WHERE source IN (?,?)",
-            (WEEKLY_MARGIN_SOURCE, ALL_ISSUES_DAILY_MARGIN_SOURCE),
-        )
-        for table, column in (
-            ("jquants_weekly_margin", "week_end"),
-            ("jquants_all_issues_daily_margin", "balance_date"),
-        ):
-            connection.execute(
-                # Exact-day replay cannot replace noncanonical keys inside the text interval.
-                f"DELETE FROM {table} WHERE {column} < ? OR {column} > ? "  # nosec B608
-                f"OR {column} IS NOT date({column}, '+0 days')",
-                (first.isoformat(), last.isoformat()),
-            )
-        result = _project_selection(
-            store,
-            saved,
-            connection,
-            output=market,
-            start=first,
-            end=last,
-            calendar_result=calendar_result,
-            reusable=frozenset(reusable),
-        )
-    descriptor = dict(_descriptor(saved))
-    descriptor["summary"] = {
-        **summary,
-        "projection_revision": JQUANTS_NUMERIC_PROJECTION_REVISION,
-        **{
-            name: result[name]
-            for name in ("coverage_status", "weekly_coverage_status", "daily_coverage_status")
-        },
-    }
-    digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
-    identity = InputSnapshot(
-        kind="native_l1",
-        reference="jquants-margin-interest-" + digest,
-        sha256=digest,
-        descriptor=descriptor,
-    )
-    # These are elapsed times and day counts, not network-only time or request counts.
-    print(
-        "native margin interest: "
-        f"fixed_input_seconds={fixed_at - started:.3f} "
-        f"prior_projection_seconds={cache_at - fixed_at:.3f} "
-        f"calendar_replay_seconds={calendar_at - cache_at:.3f} "
-        f"project_balances_seconds={time.perf_counter() - calendar_at:.3f} "
-        f"adopted_days={sum(bool(scope.get('adopted')) for scope in scopes.values())} "
-        f"reused_days={len(reusable)}",
-        file=sys.stderr,
-        flush=True,
-    )
-    return identity
 
 
 def build_parser() -> argparse.ArgumentParser:

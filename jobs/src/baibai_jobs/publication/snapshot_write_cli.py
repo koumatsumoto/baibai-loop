@@ -46,7 +46,7 @@ from baibai_engine.storage.sqlite.source_cache.lake_origin import (
 )
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_jobs.publication._snapshot_target import add_release_target, resolve_release_target
-from baibai_jobs.publication.datasets import ARCHIVED_ARTICLE_DATASETS, LAKE_DATASETS
+from baibai_jobs.publication.datasets import JP_RESEARCH_BALANCES, LAKE_DATASETS, NON_DAILY_DATASETS
 from baibai_jobs.publication.policy import edinet_metrics_contract_is_current
 
 WRITE_COMMANDS = frozenset(
@@ -239,7 +239,7 @@ def hydrate_release(
             dataset_names = tuple(
                 name
                 for name in dataset_names
-                if name not in ARCHIVED_ARTICLE_DATASETS and name != deferred
+                if name not in NON_DAILY_DATASETS and name != deferred
             )
     with prefetching_hydration_cache(
         cache, release=release, dataset_names=dataset_names, bucket=bucket
@@ -314,15 +314,22 @@ def prepare_market_transfer(
     bucket: str | None,
     still_current: Callable[[], tuple[str, str]] | None = None,
 ) -> DehydrateReport:
+    def prepare_copy(path: Path) -> None:
+        _clear_independent_list_cache(release, path=path, mirror=mirror, bucket=bucket, timed=True)
+        # A full fill of the previous release can leave these derived balances in the
+        # working database. Only the transfer copy drops them; bounded research reads L1.
+        with closing(sqlite3.connect(path)) as copy, copy:
+            for dataset in JP_RESEARCH_BALANCES:
+                if dataset.name not in release.dataset_manifests:
+                    copy.execute(f"DELETE FROM {dataset.sqlite_table}")  # nosec B608 -- fixed contracts
+
     return make_market_transfer(
         source,
         output,
         release=release,
         still_current=still_current,
         catalog=LAKE_DATASETS,
-        prepare_copy=lambda path: _clear_independent_list_cache(
-            release, path=path, mirror=mirror, bucket=bucket, timed=True
-        ),
+        prepare_copy=prepare_copy,
     )
 
 

@@ -1,4 +1,4 @@
-"""The two margin datasets share fixed originals, calendar, execution seal and lineage."""
+"""JP margin balances stay in native L1 for research, outside the ordinary Machine."""
 
 from contextlib import closing
 from datetime import date, timedelta
@@ -11,31 +11,26 @@ from tests.helpers.master_calendar_native import (
 from tests.helpers.price_native import native_price_publication as native_price_publication
 from tests.helpers.r2_store import MemoryR2Store
 
-from baibai_engine.data_collection.providers.jquants.calendar_native import (
-    HEAD_KEY as CALENDAR_HEAD,
-)
 from baibai_engine.data_collection.providers.jquants.margin_interest_native import (
     HEAD_KEY,
-    PREFIX,
     MarginInterestL1,
 )
 from baibai_engine.machine_analysis.generation.margin_interest_inputs import (
     INPUT_PREFIX,
 )
-from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
+from baibai_engine.machine_analysis.observations.jquants_decode import (
+    JQUANTS_NUMERIC_PROJECTION_REVISION,
+)
+from baibai_engine.storage.snapshots.models import NativeL1SourceRef
+from baibai_engine.storage.snapshots.writer import export_dataset_snapshot, sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration import margin_interest_native as projection
-from baibai_jobs.publication.l1_margin_interest_export import (
-    export_margin_interest_from_native_input,
-)
 
 WEEK = date(2026, 9, 18)
 NAMES = ("jquants.weekly_margin", "jquants.all_issues_daily_margin")
 
 
-def setup(tmp_path, monkeypatch):
-    # Isolate the connection; the unmodified planner suite covers the 230-day window.
-    monkeypatch.setattr(projection, "WEEKLY_BALANCE_LOOKBACK_DAYS", 7)
+def setup(tmp_path):
     store = MemoryR2Store()
     owner = MarginInterestL1(store, tmp_path / "raw")
     owner.initialize()
@@ -44,8 +39,6 @@ def setup(tmp_path, monkeypatch):
     )
     cal = calendar(store, tmp_path / "calendar", WEEK, DAY)
     market, mirror = tmp_path / "market.sqlite", tmp_path / "mirror"
-    with closing(open_connection(market)):
-        pass
     return store, owner, cal, market, mirror
 
 
@@ -57,301 +50,80 @@ def rows(path):
         )
 
 
-def coverage(path):
-    with closing(open_connection(path)) as connection:
-        return connection.execute(
-            "SELECT * FROM source_coverage WHERE source IN "
-            "('jquants_weekly_margin','jquants_all_issues_daily_margin') ORDER BY source,coverage_key"
-        ).fetchall()
-
-
-def build(store, fixed, cal, market, mirror, *, at=AT, as_of=DAY, previous=None):
-    saved = projection.model_input(
-        store,
-        fixed,
-        cal,
-        as_of=as_of,
-        evaluated_at=at,
-        market=market,
-        mirror_root=mirror,
-        previous=previous,
-    )
-    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as sealed:
-        reports = export_margin_interest_from_native_input(
-            source_snapshot=sealed, saved=saved, mirror_root=mirror, producer_git_commit="a" * 40
-        )
-    for report in reports.values():
-        for part in report.manifest.partitions:
-            for obj in part.objects:
-                store.store_object(obj.key, (mirror / obj.key).read_bytes(), sha256=obj.sha256)
-    return saved, {name: report.manifest for name, report in reports.items()}
-
-
-@pytest.mark.parametrize("prior_usable", [True, False])
-def test_equal_confirmation_reuses_both_proofs_or_recomputes_from_originals(
-    tmp_path, monkeypatch, capsys, prior_usable
-):
-    store, owner, cal, market, mirror = setup(tmp_path, monkeypatch)
-    prior_saved, previous = build(store, owner.fixed(), cal, market, mirror)
-    prior_selection = prior_saved.descriptor["selection_sha256"]
-    prior_key = f"{INPUT_PREFIX}selections/{prior_selection}.json"
-    if not prior_usable:
-        store.store_object(prior_key, b"{}", sha256=prior_selection)
-    owner.commit(
-        [attempt("equal", at=AT + timedelta(hours=1), rows=records(publication=date(2026, 9, 28)))]
-    )
-    fixed = owner.fixed()
-    store.get_keys.clear()
-    saved, published = build(
-        store, fixed, cal, market, mirror, at=AT + timedelta(hours=1), previous=previous
-    )
-    diagnostics = [
-        line
-        for line in capsys.readouterr().err.splitlines()
-        if line.startswith("native margin interest:")
-    ]
-    assert len(diagnostics) == 2
-    for line in diagnostics:
-        times = dict(field.split("=") for field in line.split()[3:7])
-        assert set(times) == {
-            "fixed_input_seconds",
-            "prior_projection_seconds",
-            "calendar_replay_seconds",
-            "project_balances_seconds",
-        }
-        assert all(float(value) >= 0 for value in times.values())
-    assert diagnostics[0].endswith("adopted_days=2 reused_days=0")
-    assert diagnostics[1].endswith(f"adopted_days=2 reused_days={2 if prior_usable else 0}")
-    assert any(key.startswith(PREFIX + "packs/") for key in store.get_keys) != prior_usable
-    assert HEAD_KEY not in store.get_keys
-    assert store.get_keys.count(prior_key) == 2
-    assert all(manifest.coverage_status == "complete" for manifest in published.values())
-    assert all(
-        {obj.key for part in previous[name].partitions for obj in part.objects}
-        == {obj.key for part in published[name].partitions for obj in part.objects}
-        for name in NAMES
-    )
-    cold = tmp_path / "cold.sqlite"
-    projection.materialize_saved_input(store, saved, output=cold)
-    assert rows(cold) == rows(market)
-    assert coverage(cold) == coverage(market)
-
-
-@pytest.mark.parametrize("boolean", [True, False])
-@pytest.mark.parametrize("balance", [WEEK, DAY])
-def test_old_boolean_projection_cannot_reuse_weekly_or_daily_rows(
-    tmp_path, monkeypatch, boolean, balance
-):
-    from baibai_engine.machine_analysis.observations import jquants_writer
-    from baibai_jobs.publication import l1_margin_interest_export as exporter
-
-    store, owner, cal, market, mirror = setup(tmp_path, monkeypatch)
-    publication = date(2026, 9, 28) if balance == DAY else None
+@pytest.mark.parametrize("is_weekly", [True, False])
+def test_bounded_research_preserves_meaning_of_invalid_and_missing_balance(tmp_path, is_weekly):
+    store, owner, cal, market, _ = setup(tmp_path)
+    balance = WEEK if is_weekly else DAY
+    publication = None if is_weekly else date(2026, 9, 28)
     good = {**records(balance, publication=publication)[0], "Code": "72030"}
     owner.commit(
         [
             attempt(
-                "boolean",
+                "corrected",
                 day=balance,
                 at=AT + timedelta(hours=1),
-                rows=[*records(balance, long=boolean, publication=publication), good],
+                rows=[*records(balance, long=True, publication=publication), good],
             )
         ]
     )
-    fixed = owner.fixed()
-    current_float = jquants_writer.to_float
-    with monkeypatch.context() as old:
-        old.setattr(
-            jquants_writer,
-            "to_float",
-            lambda value: float(value) if isinstance(value, bool) else current_float(value),
-        )
-        old.setattr(projection, "JQUANTS_NUMERIC_PROJECTION_REVISION", "jquants-numeric-v1")
-        # Historical producer fixture: its Parquet footer had no numeric revision.
-        old.setattr(exporter, "require_current_projection_revision", lambda _summary: None)
-        before, previous = build(store, fixed, cal, market, mirror, at=AT + timedelta(hours=1))
-    assert all(manifest.coverage_status == "complete" for manifest in previous.values())
-    old_rows = rows(market)
-    saved, _ = build(
-        store, fixed, cal, market, mirror, at=AT + timedelta(hours=1), previous=previous
+    saved = projection.fixed_input(
+        store, owner.fixed(), cal, start=WEEK, end=DAY, evaluated_at=AT + timedelta(hours=1)
     )
-    cold = tmp_path / "cold.sqlite"
-    projection.materialize_saved_input(store, saved, output=cold)
-    assert rows(market) == rows(cold)
-    assert coverage(market) == coverage(cold)
-    changed = 0 if balance == WEEK else 1
-    assert rows(market)[changed] != old_rows[changed]
-    assert len(rows(market)[changed]) == (2 if balance == WEEK else 1)
-    assert saved.descriptor["summary"]["coverage_status"] == (
-        "complete" if balance == WEEK else "partial"
-    )
-    assert saved.descriptor["selection_sha256"] == before.descriptor["selection_sha256"]
-    assert saved.sha256 != before.sha256
-
-
-@pytest.mark.parametrize("damage", ["row", "absent", "object", "partial"])
-def test_old_l2_is_optional_and_latest_cannot_change_fixed_input(tmp_path, monkeypatch, damage):
-    store, owner, cal, market, mirror = setup(tmp_path, monkeypatch)
-    fixed = owner.fixed()
-    saved, previous = build(store, fixed, cal, market, mirror)
-    expected = rows(market)
-    if damage in {"row", "absent"}:
-        with closing(open_connection(market)) as connection, connection:
-            connection.execute(
-                "UPDATE jquants_all_issues_daily_margin SET long_vol=999"
-                if damage == "row"
-                else "DELETE FROM jquants_weekly_margin"
-            )
-    elif damage == "object":
-        for manifest in previous.values():
-            for part in manifest.partitions:
-                for obj in part.objects:
-                    (mirror / obj.key).unlink()
-                    store.values.pop(obj.key)
-    else:
-        previous = {
-            name: manifest.model_copy(update={"coverage_status": "partial"})
-            for name, manifest in previous.items()
-        }
-    owner.commit([attempt("correction", at=AT + timedelta(hours=1), rows=records(long=999))])
-    store.values.pop(HEAD_KEY)
-    store.values.pop(CALENDAR_HEAD)
-    store.get_keys.clear()
-    rebuilt = projection.model_input(
-        store,
-        fixed,
-        cal,
-        as_of=DAY,
-        evaluated_at=AT,
-        market=market,
-        mirror_root=mirror,
-        previous=previous,
-    )
-    assert rebuilt == saved
-    assert rows(market) == expected
-    assert HEAD_KEY not in store.get_keys
-    assert CALENDAR_HEAD not in store.get_keys
-    assert any(key.startswith(PREFIX + "packs/") for key in store.get_keys)
-
-
-@pytest.mark.parametrize(
-    ("table", "column", "balance_day"),
-    [
-        ("jquants_weekly_margin", "week_end", date(2026, 9, 11)),
-        ("jquants_all_issues_daily_margin", "balance_date", DAY),
-    ],
-)
-def test_noncanonical_balance_day_cannot_reach_a_publication(
-    tmp_path, monkeypatch, table, column, balance_day
-):
-    monkeypatch.setattr(projection, "WEEKLY_BALANCE_LOOKBACK_DAYS", 7)
-    earlier, later = date(2026, 9, 11), date(2026, 9, 28)
-    store = MemoryR2Store()
-    owner = MarginInterestL1(store, tmp_path / "raw")
-    owner.initialize()
-    owner.commit(
-        [
-            attempt("earlier-week", day=earlier),
-            attempt("last-week", day=WEEK),
-            attempt("first-daily", rows=records(publication=later)),
-            attempt(
-                "second-daily",
-                day=later,
-                rows=records(later, publication=later + timedelta(days=1)),
-            ),
-        ]
-    )
-    cal = calendar(store, tmp_path / "calendar", earlier, later)
-    market, mirror = tmp_path / "market.sqlite", tmp_path / "mirror"
-    with closing(open_connection(market)):
-        pass
-    fixed = owner.fixed()
-    clean, previous = build(store, fixed, cal, market, mirror, as_of=later)
-    assert all(manifest.coverage_status == "complete" for manifest in previous.values())
-    expected_rows, expected_coverage = rows(market), coverage(market)
-    with closing(open_connection(market)) as connection, connection:
-        # Inside the source window and the series band, but unreachable by exact-day replay.
-        inserted = connection.execute(
-            f"INSERT INTO {table} ({column}, ticker, long_vol, short_vol) "
-            f"SELECT ?, ticker, long_vol, short_vol FROM {table} WHERE {column}=?",
-            (balance_day.isoformat() + "T00:00:00", balance_day.isoformat()),
-        )
-        assert inserted.rowcount == 1
-
-    saved, published = build(store, fixed, cal, market, mirror, as_of=later, previous=previous)
-    cold = tmp_path / "cold.sqlite"
-    projection.materialize_saved_input(store, saved, output=cold)
-    assert saved == clean
-    for name, expected in previous.items():
-        actual = published[name]
-        assert actual.totals.rows == expected.totals.rows
-        assert {obj.key for part in actual.partitions for obj in part.objects} == {
-            obj.key for part in expected.partitions for obj in part.objects
-        }
-    assert rows(market) == expected_rows == rows(cold)
-    assert coverage(market) == expected_coverage == coverage(cold)
-
-
-def test_unavailable_and_partial_sources_never_keep_unproven_rows(tmp_path, monkeypatch):
-    store, owner, cal, market, mirror = setup(tmp_path, monkeypatch)
-    _, previous = build(store, owner.fixed(), cal, market, mirror)
-    expected = rows(market)
-    owner.commit([attempt("interrupted", at=AT + timedelta(hours=1), partial=True)])
-    saved = projection.model_input(
-        store,
-        owner.fixed(),
-        cal,
-        as_of=DAY,
-        evaluated_at=AT + timedelta(hours=1),
-        market=market,
-        mirror_root=mirror,
-        previous=previous,
-    )
-    assert rows(market) == expected
-    assert saved.descriptor["summary"]["daily_coverage_status"] == "partial"
-    assert saved.descriptor["summary"]["weekly_coverage_status"] == "complete"
-    cold = tmp_path / "failed.sqlite"
-    projection.materialize_saved_input(store, saved, output=cold)
-    assert rows(cold) == rows(market)
-    assert coverage(cold) == coverage(market)
-    owner.commit([attempt("empty", at=AT + timedelta(hours=2), rows=[])])
-    saved = projection.model_input(
-        store,
-        owner.fixed(),
-        cal,
-        as_of=DAY,
-        evaluated_at=AT + timedelta(hours=2),
-        market=market,
-        mirror_root=mirror,
-        previous=previous,
-    )
-    assert rows(market)[1] == []
-    assert saved.descriptor["summary"]["daily_coverage_status"] == "partial"
-
-
-def test_margin_projection_keeps_calendar_outside_selected_balances(tmp_path, monkeypatch):
-    store, owner, cal, market, mirror = setup(tmp_path, monkeypatch)
-    with closing(open_connection(market)) as connection, connection:
-        connection.execute("INSERT INTO jquants_market_calendar VALUES ('2027-01-01','0')")
-    projection.model_input(
-        store, owner.fixed(), cal, as_of=DAY, evaluated_at=AT, market=market, mirror_root=mirror
-    )
+    result = projection.materialize_saved_input(store, saved, output=market)
+    table = "jquants_weekly_margin" if is_weekly else "jquants_all_issues_daily_margin"
     with closing(open_connection(market)) as connection:
-        assert connection.execute(
-            "SELECT holiday_division FROM jquants_market_calendar WHERE day='2027-01-01'"
-        ).fetchone() == ("0",)
+        values = connection.execute(
+            f"SELECT ticker,long_vol FROM {table} ORDER BY ticker"
+        ).fetchall()
+    assert values == ([("1301", None), ("7203", 2000)] if is_weekly else [("7203", 2000)])
+    assert result["coverage_status"] == ("complete" if is_weekly else "partial")
 
 
-def test_publication_shares_fixed_margin_calendar_and_seal(tmp_path, monkeypatch):
+def test_bounded_research_distinguishes_failed_and_returned_empty_balance(tmp_path):
+    store, owner, cal, market, _ = setup(tmp_path)
+
+    def read_fixed(output, at):
+        fixed = projection.fixed_input(
+            store, owner.fixed(), cal, start=WEEK, end=DAY, evaluated_at=at
+        )
+        return projection.materialize_saved_input(store, fixed, output=output)
+
+    owner.commit([attempt("interrupted", at=AT + timedelta(hours=1), partial=True)])
+    result = read_fixed(market, AT + timedelta(hours=1))
+    assert result["weekly_coverage_status"] == "complete"
+    assert result["daily_coverage_status"] == "partial"
+    assert result["daily_rows"] == 1
+    owner.commit([attempt("returned-empty", at=AT + timedelta(hours=2), rows=[])])
+    result = read_fixed(tmp_path / "empty.sqlite", AT + timedelta(hours=2))
+    assert result["daily_rows"] == 0
+    assert result["daily_coverage_status"] == "partial"
+
+
+@pytest.mark.parametrize("mode", ["daily", "full"])
+def test_daily_cuts_over_from_published_credit_to_bounded_research(tmp_path, monkeypatch, mode):
+    from types import SimpleNamespace
+
     from tests.helpers.jquants_receipts import body
     from tests.helpers.lake_policy import narrow_release_policy
 
     from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
     from baibai_engine.data_collection.providers.jquants.price_native import PriceAttempt, PriceL1
+    from baibai_engine.storage.snapshots.duck import lake_session
+    from baibai_engine.storage.snapshots.objects import LakeObjectCache
+    from baibai_engine.storage.snapshots.reader import resolve_current_release
+    from baibai_engine.storage.snapshots.release import create_release
+    from baibai_engine.storage.snapshots.transfer import make_market_transfer
+    from baibai_engine.storage.sqlite.source_cache.lake_origin import (
+        LakeStoreOrigin,
+        write_lake_store_origin,
+    )
     from baibai_jobs.publication import snapshot_publication as publication
     from baibai_jobs.publication.datasets import LAKE_DATASETS
+    from baibai_jobs.publication.policy import release_policy_for_profile
+    from baibai_jobs.publication.snapshot_release import publish_release
+    from baibai_jobs.publication.snapshot_write_cli import hydrate_release, prepare_market_transfer
 
-    store, owner, cal, market, mirror = setup(tmp_path, monkeypatch)
+    store, owner, cal, market, mirror = setup(tmp_path)
     prices = PriceL1(store, mirror / "price-native")
     prices.initialize()
     originals = []
@@ -361,47 +133,182 @@ def test_publication_shares_fixed_margin_calendar_and_seal(tmp_path, monkeypatch
             continue
         text = day.isoformat()
         page = JQuantsPage(
-            "daily_bars", {"date": text}, AT, body([{"Date": text, "Code": "13010", "C": 100}])
+            "daily_bars",
+            {"date": text},
+            AT,
+            body(
+                [
+                    {
+                        "Date": text,
+                        "Code": "13010",
+                        "O": 99,
+                        "H": 101,
+                        "L": 98,
+                        "C": 100,
+                        "AdjFactor": 1,
+                        "Vo": 1500,
+                        "Va": 150000,
+                    }
+                ]
+            ),
         )
         originals.append(PriceAttempt("price-" + text, day, AT, (page,)))
     prices.commit(originals)
-    datasets = (*NAMES, "jquants.market_calendar", "jquants.daily_bars")
-    assert set(datasets) <= {
-        item.dataset for item in publication.release_policy_for_profile("production").datasets
-    }
-    narrow_release_policy(monkeypatch, datasets=datasets)
-    monkeypatch.setattr(
-        publication, "LAKE_DATASETS", {name: LAKE_DATASETS[name] for name in datasets}
-    )
+    active = ("jquants.market_calendar", "jquants.daily_bars")
+    catalog = {name: LAKE_DATASETS[name] for name in (*active, *NAMES)}
+    narrow_release_policy(monkeypatch, datasets=catalog)
+    monkeypatch.setattr(publication, "LAKE_DATASETS", catalog)
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
-    store.get_keys.clear()
-    with publication.prepare_market_lake(
-        sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY
-    ) as prepared:
-        assert prepared.price_identity.descriptor["summary"]["closed_unrequested_days"] == 2
-        # Calendar, price closures and overlapping credit consume the same original once.
-        assert len([key for key in store.get_keys if "market-calendar/v1/packs/" in key]) == 1
-        saved = prepared.margin_interest_identity
-        assert saved is not None
-        assert (
-            saved.descriptor["summary"]["calendar_input"]["descriptor"]["head_sha256"]
-            == cal.content_id
+    source = SimpleNamespace(read_bytes=store.get_bytes)
+    from tests.helpers.financial_native import fixed_empty_financial_input
+    from tests.helpers.master_calendar_native import pinned_jp_listing
+
+    from baibai_engine.machine_analysis.generation.inputs import read_and_generate_models
+    from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
+        DEFAULT_TTM_RULES,
+    )
+    from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
+    from baibai_engine.machine_analysis.screening.policies.discovery import (
+        evaluate_discovery_rows,
+        project_discovery_row,
+    )
+
+    financial = fixed_empty_financial_input(tmp_path / "financial", DAY)
+
+    def ordinary_outputs(snapshot):
+        # Hold price, calendar, release provenance and evaluation clock constant. Vary only
+        # whether ordinary generation can see populated credit tables in its working store.
+        generation = read_and_generate_models(
+            generation_id="control",
+            market_snapshot=snapshot,
+            market_release=InputRelease(release_id="control", manifest_sha256="a" * 64),
+            financial_input=financial,
+            economic_input=None,
+            as_of=DAY,
+            evaluation_time=AT,
+            ttm_rules=DEFAULT_TTM_RULES,
+            current_master=pinned_jp_listing(as_of=DAY, tickers=("1301",)),
         )
-        expected = rows(prepared.source_snapshot.path)
-        assert expected == rows(market)
-        for name in NAMES:
-            manifest = prepared.export.datasets[name].manifest
-            assert {source.sha256 for part in manifest.partitions for source in part.sources} == {
-                saved.descriptor["selection_sha256"]
-            }
-        owner.commit([attempt("later", at=AT + timedelta(hours=2), rows=records(long=999))])
-        store.get_keys.clear()
+        models = tuple(generation.models)
+        result = project_discovery_row(
+            "1301",
+            models=tuple(m for m in models if m.subject == "1301"),
+            metadata=generation.metadata,
+        )
+        assert result["price_ready"] is True
+        selected = evaluate_discovery_rows(
+            generation.metadata, tickers=generation.subjects, rows={"1301": result}
+        )
+        return models, selected
+
+    # Existing production transfers are empty SQLite copies bound to a mixed release.
+    # Build it with real credit originals, projections and published objects.
+    saved = projection.fixed_input(store, owner.fixed(), cal, start=WEEK, end=DAY, evaluated_at=AT)
+    assert any(key.startswith(INPUT_PREFIX) for key in store.put_keys)
+    writes = tuple(store.put_keys)
+    report = projection.materialize_saved_input(store, saved, output=market)
+    assert report["coverage_status"] == "complete"
+    assert tuple(store.put_keys) == writes
+    digest = saved.descriptor["selection_sha256"]
+    source_ref = NativeL1SourceRef(
+        kind="native_l1",
+        source_id=f"native-l1-{digest[:24]}",
+        sha256=digest,
+        namespace="jquants-margin-interest",
+        key=f"{INPUT_PREFIX}selections/{digest}.json",
+    )
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as snapshot:
+        credit = {
+            name: export_dataset_snapshot(
+                dataset=catalog[name],
+                source_snapshot=snapshot,
+                native_source=source_ref,
+                native_coverage_status="complete",
+                object_date_grain="month",
+                mirror_root=mirror,
+                producer_git_commit="a" * 40,
+                projection_revision=JQUANTS_NUMERIC_PROJECTION_REVISION,
+            )
+            for name in NAMES
+        }
+    expected = rows(market)
+    assert all(expected)
+    credit_paths = [item.manifest_path for item in credit.values()]
+    with monkeypatch.context() as initial:
+        narrow_release_policy(initial, datasets=active)
+        initial.setattr(publication, "LAKE_DATASETS", {name: catalog[name] for name in active})
+        with publication.prepare_market_lake(
+            sqlite_path=market, mirror_root=mirror, store=store, as_of=DAY
+        ) as core:
+            active_paths = [item.manifest_path for item in core.export.datasets.values()]
+            with_credit = ordinary_outputs(core.source_snapshot)
+    path, _ = create_release(
+        dataset_manifest_paths=[*active_paths, *credit_paths],
+        mirror_root=mirror,
+        release_id="mixed-credit",
+        catalog=catalog,
+        policy=release_policy_for_profile("production"),
+    )
+    publish_release(mirror_root=mirror, release_manifest_path=path, store=store)
+    old = resolve_current_release(
+        source, catalog=catalog, policy=release_policy_for_profile("production")
+    )
+    with closing(open_connection(market)) as connection, connection:
+        write_lake_store_origin(connection, LakeStoreOrigin(old.release_id, old.manifest_sha256))
+    daily_market = tmp_path / "daily.sqlite"
+    make_market_transfer(market, daily_market, release=old, catalog=catalog)
+    old_payloads = {
+        o.key for item in credit.values() for p in item.manifest.partitions for o in p.objects
+    }
+    store.get_keys.clear()
+    with lake_session() as session:
+        hydration = hydrate_release(
+            session,
+            LakeObjectCache(tmp_path / "cache", source),
+            store=daily_market,
+            release=old,
+            bucket=None,
+            mode=mode,
+        )
+    if mode == "daily":
+        assert not (set(NAMES) & hydration.rows.keys())
+    else:
+        assert set(NAMES) <= hydration.rows.keys()
+        assert rows(daily_market) == expected
+    with publication.prepare_market_lake(
+        sqlite_path=daily_market,
+        mirror_root=mirror,
+        store=store,
+        as_of=DAY,
+        release_id="without-credit",
+    ) as prepared:
+        assert set(prepared.release.datasets) == set(active)
+        assert ordinary_outputs(prepared.source_snapshot) == with_credit
+        assert prepared.price_identity.descriptor["summary"]["closed_unrequested_days"] == 2
         publication.publish_prepared_market_lake(prepared, store=store)
-        assert HEAD_KEY not in store.get_keys
-        assert rows(prepared.source_snapshot.path) == expected
-    cold = tmp_path / "published-cold.sqlite"
-    projection.materialize_saved_input(store, saved, output=cold)
-    assert rows(cold) == expected
+    current = resolve_current_release(
+        source, catalog=catalog, policy=release_policy_for_profile("production")
+    )
+    prepare_market_transfer(
+        daily_market, tmp_path / "next.sqlite", release=current, mirror=mirror, bucket=None
+    )
+    assert rows(tmp_path / "next.sqlite") == ([], [])
+    assert rows(daily_market) == (expected if mode == "full" else ([], []))
+    assert HEAD_KEY not in store.get_keys
+    if mode == "daily":
+        assert old_payloads.isdisjoint(store.get_keys)
+    else:
+        assert old_payloads <= set(store.get_keys)
+    assert old_payloads <= store.values.keys()
+    assert not store.delete_keys
+
+    # Current research fixes source heads directly; no retired Machine lineage is needed.
+    bounded = projection.fixed_input(
+        store, owner.fixed(), cal, start=WEEK, end=DAY, evaluated_at=AT
+    )
+    research = tmp_path / "research.sqlite"
+    projection.materialize_saved_input(store, bounded, output=research)
+    assert rows(research) == expected
 
 
 pytestmark = pytest.mark.usefixtures(

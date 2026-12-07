@@ -29,7 +29,6 @@ from baibai_engine.data_collection.providers.jquants.calendar_native import (
 )
 from baibai_engine.data_collection.providers.jquants.full_day_native import FullDayObjectStore
 from baibai_engine.data_collection.providers.jquants.margin_alerts_native import MarginAlertsL1
-from baibai_engine.data_collection.providers.jquants.margin_interest_native import MarginInterestL1
 from baibai_engine.data_collection.providers.jquants.price_native import PriceL1, PriceObjectStore
 from baibai_engine.data_collection.providers.jquants.short_sale_reports_native import (
     ShortSaleReportsL1,
@@ -79,19 +78,13 @@ from baibai_jobs.integration.calendar_native import (
     prepare_model_input as native_calendar_model_input,
 )
 from baibai_jobs.integration.margin_alerts_native import model_input as native_alerts_model_input
-from baibai_jobs.integration.margin_interest_native import (
-    model_input as native_interest_model_input,
-)
 from baibai_jobs.integration.price_native import model_input as native_price_model_input
 from baibai_jobs.integration.short_sale_reports_native import (
     model_input as native_shorts_model_input,
 )
-from baibai_jobs.publication.datasets import ARCHIVED_ARTICLE_DATASETS, LAKE_DATASETS
+from baibai_jobs.publication.datasets import LAKE_DATASETS, NON_DAILY_DATASETS
 from baibai_jobs.publication.l1_calendar_export import export_calendar_from_native_input
 from baibai_jobs.publication.l1_margin_alerts_export import export_margin_alerts_from_native_input
-from baibai_jobs.publication.l1_margin_interest_export import (
-    export_margin_interest_from_native_input,
-)
 from baibai_jobs.publication.l1_price_export import export_prices_from_native_input
 from baibai_jobs.publication.l1_short_sale_reports_export import (
     export_short_sale_reports_from_native_input,
@@ -159,7 +152,6 @@ class PreparedMarketLake:
     price_identity: InputSnapshot | None = None
     calendar_identity: InputSnapshot | None = None
     margin_alerts_identity: InputSnapshot | None = None
-    margin_interest_identity: InputSnapshot | None = None
     short_sale_reports_identity: InputSnapshot | None = None
 
 
@@ -180,9 +172,6 @@ def prepare_market_lake(
     policy_names = {item.dataset for item in policy.datasets}
     native_alerts = "jquants.margin_alerts" in policy_names
     native_shorts = "jquants.short_sale_reports" in policy_names
-    native_interest = bool(
-        {"jquants.weekly_margin", "jquants.all_issues_daily_margin"} & policy_names
-    )
     started = time.perf_counter()
     phase_started = _phase_progress("base_resolve")
     serving = _serving_pointer(store) if base is None else base
@@ -281,31 +270,8 @@ def prepare_market_lake(
             previous=previous_shorts,
         )
         _phase_progress("native_short_sale_reports", phase_started)
-    interest_identity = None
-    if native_interest:
-        phase_started = _phase_progress("native_margin_interest")
-        previous_interest = None
-        if serving_release is not None and read_lake_store_origin(sqlite_path) == _pointer_origin(
-            previous
-        ):
-            previous_interest = dict(serving_release.dataset_manifests)
-        fixed_interest = MarginInterestL1(
-            cast(FullDayObjectStore, store), mirror_root / "margin-interest-native"
-        ).fixed()
-        evaluated_at = datetime.now(UTC)
-        interest_identity = native_interest_model_input(
-            store,
-            fixed_interest,
-            prepared_calendar,
-            as_of=as_of,
-            evaluated_at=evaluated_at,
-            market=sqlite_path,
-            mirror_root=mirror_root,
-            previous=previous_interest,
-        )
-        _phase_progress("native_margin_interest", phase_started)
     if kept_small_slack:
-        # Credit projections and other files can consume the earlier headroom.
+        # Native projections and other files can consume the earlier headroom.
         _, required, free = sqlite_seal_capacity(sqlite_path, mirror_root)
         if free < required:
             with closing(sqlite3.connect(sqlite_path)) as connection:
@@ -316,18 +282,12 @@ def prepare_market_lake(
         native_price_enabled = "jquants.daily_bars" in policy_names
         native_alerts_enabled = native_alerts and "jquants.margin_alerts" in policy_names
         native_shorts_enabled = native_shorts and "jquants.short_sale_reports" in policy_names
-        native_interest_enabled = (
-            native_interest
-            and {"jquants.weekly_margin", "jquants.all_issues_daily_margin"} <= policy_names
-        )
         derived_names = {
             name
             for name, enabled in (
                 ("jquants.market_calendar", native_calendar_enabled),
                 ("jquants.margin_alerts", native_alerts_enabled),
                 ("jquants.short_sale_reports", native_shorts_enabled),
-                ("jquants.weekly_margin", native_interest_enabled),
-                ("jquants.all_issues_daily_margin", native_interest_enabled),
                 ("jquants.daily_bars", native_price_enabled),
             )
             if enabled
@@ -336,7 +296,7 @@ def prepare_market_lake(
             name: item
             for name, item in LAKE_DATASETS.items()
             if name not in derived_names
-            and name not in ARCHIVED_ARTICLE_DATASETS
+            and name not in NON_DAILY_DATASETS
             and name != "jquants.fin_summaries"
             and name != "jquants.daily_bars"
             and name != "jquants.market_calendar"
@@ -354,8 +314,7 @@ def prepare_market_lake(
             allow_empty=native_calendar_enabled
             or native_price_enabled
             or native_alerts_enabled
-            or native_shorts_enabled
-            or native_interest_enabled,
+            or native_shorts_enabled,
         )
         if derived_names:
             datasets = dict(export.datasets)
@@ -391,16 +350,6 @@ def prepare_market_lake(
                         producer_git_commit=git_commit,
                     )
                 )
-            if native_interest_enabled:
-                assert interest_identity is not None
-                datasets.update(
-                    export_margin_interest_from_native_input(
-                        source_snapshot=snapshot,
-                        saved=interest_identity,
-                        mirror_root=mirror_root,
-                        producer_git_commit=git_commit,
-                    )
-                )
             export = replace(export, datasets=datasets)
         phase_started = _phase_progress("release_prepare")
         export_finished = time.perf_counter()
@@ -429,7 +378,6 @@ def prepare_market_lake(
                 price_identity=price_identity,
                 calendar_identity=calendar_identity,
                 margin_alerts_identity=alerts_identity,
-                margin_interest_identity=interest_identity,
                 short_sale_reports_identity=shorts_identity,
             )
 

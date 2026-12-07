@@ -27,7 +27,6 @@ from baibai_jobs.integration import (
 from baibai_jobs.integration import native_projection_cache as cache
 from baibai_jobs.publication import (
     l1_margin_alerts_export,
-    l1_margin_interest_export,
     l1_short_sale_reports_export,
 )
 
@@ -225,17 +224,12 @@ def test_sha_is_proved_before_footer_is_read(tmp_path, monkeypatch):
             l1_margin_alerts_export.export_margin_alerts_from_native_input,
         ),
         (
-            margin_interest_native,
-            l1_margin_interest_export,
-            l1_margin_interest_export.export_margin_interest_from_native_input,
-        ),
-        (
             short_sale_reports_native,
             l1_short_sale_reports_export,
             l1_short_sale_reports_export.export_short_sale_reports_from_native_input,
         ),
     ],
-    ids=["margin-alerts", "margin-interest", "short-sale-reports"],
+    ids=["margin-alerts", "short-sale-reports"],
 )
 @pytest.mark.parametrize(
     "revision_marker", [{}, {"projection_revision": "jquants-numeric-v2"}], ids=["absent", "older"]
