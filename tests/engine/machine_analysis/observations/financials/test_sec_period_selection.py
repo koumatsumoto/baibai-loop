@@ -5,9 +5,11 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from json import dumps
+from unittest.mock import Mock
 
 import pytest
 
+from baibai_engine.machine_analysis.observations.financials import sec_companyfacts
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     SecFilingWitness,
@@ -167,7 +169,9 @@ def test_twelve_week_ttm_keeps_prior_ytd_restatement_conflict():
     assert income == "incomparable_periods"
 
 
-def test_quarter_and_ytd_replay_against_one_exact_preceding_full_year():
+def test_quarter_and_ytd_replay_against_one_exact_preceding_full_year(monkeypatch):
+    read = Mock(wraps=sec_companyfacts._read_companyfacts)
+    monkeypatch.setattr(sec_companyfacts, "_read_companyfacts", read)
     quarter, annual, rows = _packet()
     result = _select((annual, quarter), rows)
     assert result is not None
@@ -197,6 +201,7 @@ def test_quarter_and_ytd_replay_against_one_exact_preceding_full_year():
     ).ttm_operating_income
     assert isinstance(ttm, SecTTMOperatingIncome)
     assert ttm.amount_usd == Decimal(110)
+    assert read.call_count == 1
     assert ttm.prior_year.filing.accession == annual[0].accession
     assert (
         ttm.current_ytd.filing.accession == ttm.prior_ytd.filing.accession == quarter[0].accession
