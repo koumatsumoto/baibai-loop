@@ -101,7 +101,7 @@ _COUNTS = [
     "unverified",
 ]
 
-type _PublicValue = str | int | bool | None
+type _PublicValue = str | int | None
 
 
 def _is_iso_date(value: str) -> bool:
@@ -134,10 +134,6 @@ def _safe_summary(result: object) -> dict[str, _PublicValue] | None:
             public[key] = day
         elif key == "through" and key in result and day is None:
             public[key] = None
-    for key in ("historical_listing_identity_verified", "historical_availability_proven"):
-        flag = result.get(key)
-        if type(flag) is bool:
-            public[key] = flag
     for key in ("http_status", "checkpoint_http_status"):
         http_status = result.get(key)
         if type(http_status) is int and 100 <= http_status <= 599:

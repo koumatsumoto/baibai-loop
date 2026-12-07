@@ -173,7 +173,6 @@ def run_history_sample(
             "coverage": coverage,
             "sha256": sha256(payload).hexdigest(),
             "bytes": len(payload),
-            "historical_availability_proven": False,
         }
 
     existing = _read_year(store, key)
