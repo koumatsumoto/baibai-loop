@@ -17,6 +17,7 @@ from baibai_engine.data_collection.providers.alpaca import (
 from baibai_engine.data_collection.providers.alpaca_http import BARS_BODY_MAX_BYTES
 from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import AlpacaSIPDailyBatch
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, R2Error
+from baibai_jobs.integration import us_history_store
 from baibai_jobs.integration.us_history_scope import history_period_prefix
 from baibai_jobs.integration.us_history_store import (
     history_shard_key,
@@ -212,8 +213,6 @@ def test_real_r2_adapter_uses_a_single_bounded_get_instead_of_head(monkeypatch):
             assert max_bytes == 3_000_000
             return super().get_checked_object(key, max_bytes=max_bytes)
 
-    from baibai_jobs.integration import us_history_store
-
     monkeypatch.setattr(us_history_store, "Boto3R2Store", R2Fixture)
     store = R2Fixture()
     assert read_history_shard(store, _KEY, batch=_batch(), plan_sha256=_DIGEST) is None
@@ -239,11 +238,22 @@ def test_r2_explicit_rejection_does_not_trigger_readback_or_second_put(status):
     assert not store.get_keys
 
 
-@pytest.mark.parametrize("outcome", ["cas", "lost_ack", "uncertain_wrong_body", "unconfirmed"])
-def test_at_most_one_create_and_one_verified_readback(outcome):
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "normal",
+        "cas",
+        "lost_ack",
+        "uncertain_wrong_body",
+        "unconfirmed",
+        "invalid_body",
+        "other_body",
+    ],
+)
+def test_at_most_one_create_and_one_verified_readback(outcome, monkeypatch):
     batch = _batch()
     capture = _capture((200, _body({})))
-    if outcome in {"cas", "uncertain_wrong_body"}:
+    if outcome in {"cas", "uncertain_wrong_body", "other_body"}:
         prior_store = CheckedMemoryR2Store()
         _, other = save_history_shard(
             prior_store,
@@ -254,6 +264,15 @@ def test_at_most_one_create_and_one_verified_readback(outcome):
         )
         prior_body = prior_store.values[_KEY].body
 
+    validated = []
+    inspect = us_history_store.inspect_alpaca_sip_daily_batch
+
+    def observed(batch, capture):
+        validated.append(capture.request_id)
+        return inspect(batch, capture)
+
+    monkeypatch.setattr(us_history_store, "inspect_alpaca_sip_daily_batch", observed)
+
     class FaultStore(CheckedMemoryR2Store):
         def put_file(self, key, path, **kw):
             if outcome in {"cas", "uncertain_wrong_body"}:
@@ -262,13 +281,23 @@ def test_at_most_one_create_and_one_verified_readback(outcome):
                 error = LakeCASConflict if outcome == "cas" else LakePublishError
                 raise error("PUT outcome")
             result = super().put_file(key, path, **kw)
+            if outcome == "lost_ack":
+                raise LakePublishError("lost write acknowledgement")
             if outcome == "unconfirmed":
                 del self.values[key]
-                return result
-            raise LakePublishError("lost write acknowledgement")
+            elif outcome == "other_body":
+                self.store_object(key, prior_body)
+            elif outcome == "invalid_body":
+                wire = loads(self.values[key].body)
+                wire["pages"][0][2] = "f" * 64
+                self.store_object(key, dumps(wire).encode())
+            return result
 
     store = FaultStore()
-    if outcome in {"uncertain_wrong_body", "unconfirmed"}:
+    if outcome == "invalid_body":
+        with pytest.raises(ValueError, match="receipt digest"):
+            save_history_shard(store, _KEY, batch=batch, plan_sha256=_DIGEST, capture=capture)
+    elif outcome in {"uncertain_wrong_body", "unconfirmed", "other_body"}:
         with pytest.raises(LakePublishError, match=r"PUT outcome|readback"):
             save_history_shard(store, _KEY, batch=batch, plan_sha256=_DIGEST, capture=capture)
     else:
@@ -278,6 +307,11 @@ def test_at_most_one_create_and_one_verified_readback(outcome):
         assert status == ("already_saved" if outcome == "cas" else "saved")
         if outcome == "cas":
             assert result == other
+    assert validated == (
+        [capture.request_id, "history-other"]
+        if outcome in {"cas", "uncertain_wrong_body", "other_body"}
+        else [capture.request_id]
+    )
     assert store.put_keys == [_KEY]
     assert store.get_keys == [_KEY]
 
