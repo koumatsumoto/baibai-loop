@@ -11,7 +11,6 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -24,7 +23,6 @@ from pydantic import JsonValue
 from baibai_engine.data_collection.providers.jquants.calendar_native import (
     FixedCalendarL1,
     interval,
-    validate_calendar_scope_clock,
     verify_calendar_selection,
 )
 from baibai_engine.machine_analysis.generation.calendar_inputs import (
@@ -118,49 +116,6 @@ def _receipt_ids(scopes: Mapping[str, Mapping[str, Any]]) -> set[str]:
         for field in ("adopted", "failure", "held", "confirmation_id")
         if (identity := scope.get(field))
     }
-
-
-@dataclass(frozen=True, slots=True)
-class CurrentCalendarHead:
-    """Frozen acquisition authority for one apply; its scoped raw proof is still pending."""
-
-    scopes: dict[str, Any]
-    receipts: dict[str, Any]
-    evaluated_at: datetime
-    first: date
-    last: date
-
-    def materialize(
-        self, store: ObjectStore, *, market: Path, days: Sequence[date]
-    ) -> dict[str, Any]:
-        if any(not self.first <= day <= self.last for day in days):
-            raise ValueError("requested interval is outside the saved full-day selection")
-        scopes = {
-            day: self.scopes.get(day, {}) for day in (selected.isoformat() for selected in days)
-        }
-        projected = verify_calendar_selection(
-            store, scopes=scopes, receipts=self.receipts, evaluated_at=self.evaluated_at
-        )
-        return _materialize(
-            market, projected, clock=self.evaluated_at.isoformat(), replace_all=False
-        )
-
-
-def current_calendar_head(fixed: FixedCalendarL1, *, evaluated_at: datetime) -> CurrentCalendarHead:
-    """Validate the global head shape, not the unrequested packs of a later local handoff."""
-    scopes, receipts = _head_scopes(fixed)
-    if not scopes:
-        raise EmptyFullDayInput("native calendar L1 has no retained days")
-    validate_calendar_scope_clock(scopes, evaluated_at)
-    if not _receipt_ids(scopes).issubset(receipts):
-        raise ValueError("native calendar head lacks its receipt identities")
-    return CurrentCalendarHead(
-        scopes,
-        receipts,
-        evaluated_at,
-        date.fromisoformat(min(scopes)),
-        date.fromisoformat(max(scopes)),
-    )
 
 
 def prepare_input(
