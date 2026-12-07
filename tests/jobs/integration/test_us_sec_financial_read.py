@@ -51,7 +51,6 @@ from baibai_jobs.integration import us_sec_financial_read as reader
 from baibai_jobs.integration.us_daily_plan import USPriceTarget
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import (
-    USSecIssuerPeriods,
     read_fixed_us_sec_financial,
 )
 from baibai_jobs.integration.us_sec_source import (
@@ -249,29 +248,16 @@ def originals(target, annual_columns):
     )
 
 
-def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(
-    target, originals, monkeypatch
-):
+def test_native_filing_and_cover_are_replayed_only_at_their_actual_clocks(target, originals):
     store, period, cover, cutoff = originals
-
-    parsed = Mock(wraps=sec_edgar._admitted_recent_submissions)
-    monkeypatch.setattr(sec_edgar, "_admitted_recent_submissions", parsed)
-
-    def confirmed(cik, refs, *, cutoff):
-        assert cik == sec._CIK
-        assert period.capture.receipt_id == refs.companyfacts.receipt_id
-        return USSecIssuerPeriods(period)
-
-    result = read_fixed_us_sec_financial(
-        store,
-        target,
-        cutoff=cutoff,
-        previous_reference=None,
-        read_periods=confirmed,
+    before_cover = read_fixed_us_sec_financial(
+        store, target, cutoff=cover.received_at - timedelta(microseconds=1), previous_reference=None
     )
+    assert before_cover is not None
+    assert not before_cover.operands_by_instrument
+    assert reader.incomplete_sec_replay_base(before_cover.reference) is None
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert result is not None
-    assert ":recipe:" not in result.reference  # An injected period reader has its own identity.
-    assert result.sec.cutoff == cutoff
     assert result.sec.by_issuer[sec._CIK].periodic_period_end == period.report_end
     (instrument,) = result.operands_by_instrument
     assert instrument == "us:alpaca:class-c"
@@ -279,28 +265,7 @@ def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(
     assert stock.common_stock is True
     assert stock.available_at == cover.received_at
     assert stock.equity.amount_usd == 80
-    assert stock.annual is None
-    assert parsed.call_count == 1
-    before_cover = read_fixed_us_sec_financial(
-        store,
-        target,
-        cutoff=cover.received_at - timedelta(microseconds=1),
-        previous_reference=None,
-        read_periods=confirmed,
-    )
-    assert before_cover is not None
-    assert not before_cover.operands_by_instrument
-    assert reader.incomplete_sec_replay_base(before_cover.reference) is None
-
-    def no_read(*_, **__):
-        pytest.fail("identical eligible originals should short-circuit")
-
-    assert (
-        read_fixed_us_sec_financial(
-            store, target, cutoff=cutoff, previous_reference=result.reference, read_periods=no_read
-        )
-        is None
-    )
+    assert stock.annual.amount_usd == 140
 
 
 def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_gets_operands(
@@ -319,31 +284,28 @@ def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_g
     assert parse.call_count == parsed.call_count == 1
 
 
-def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, originals):
+def test_latest_period_needs_its_own_matching_public_index(target, originals):
     store, period, _, cutoff = originals
-
-    def forged(*_, **__):
-        return USSecIssuerPeriods(
-            replace(
-                period,
-                filing=replace(
-                    period.filing, accepted_at=period.filing.accepted_at - timedelta(seconds=1)
-                ),
-            )
-        )
-
-    with pytest.raises(ValueError, match="different native Submissions"):
-        read_fixed_us_sec_financial(
-            store,
-            target,
-            cutoff=cutoff,
-            previous_reference=None,
-            read_periods=forged,
-        )
+    saved = read_sec_intake_current(store)
+    cik = period.filing.issuer_cik
+    refs = saved.checkpoint.issuers[cik]
+    source = read_saved_sec_json(store, refs.submissions, SecEdgarQuery("submissions", cik))
+    payload = json.loads(source.body)
+    recent = payload["filings"]["recent"]
+    row = recent["accessionNumber"].index(period.filing.accession)
+    recent["reportDate"][row] = "2026-09-29"  # The observed public index still says 09-30.
+    changed = _save_sec_json(store, replace(source, body=json.dumps(payload).encode()))
+    issuers = {cik: refs.model_copy(update={"submissions": changed})}
+    write_sec_intake_current(
+        store, saved.checkpoint.model_copy(update={"issuers": issuers}), previous=saved
+    )
+    assert (
+        read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None) is None
+    )
 
 
 @pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v19"])
-def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_caller_selector(
+def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
     store, period, cover, cutoff = originals
