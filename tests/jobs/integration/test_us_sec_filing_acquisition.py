@@ -527,6 +527,85 @@ def test_quarterly_bridge_requires_verified_annual_index_not_cover(target, monke
     assert wire.starts.count(annual.index.url) == wire.starts.count(annual.cover.url) == 1
 
 
+def _known_and_cold(target, monkeypatch, *, cold_has_filing):
+    # Two real roster members, but only Alphabet has a filing in the daily index.
+    roster = sec._master(listings=(*sec._STANDARD_LISTINGS, ("XNAS", "OTHER", "us:alpaca:other")))
+    target = USSecDailyTarget(roster, target.price_close_at)
+    cold = sec._submissions("OTHER", cik=sec._OTHER)
+    cold_accession = f"{sec._OTHER}-26-000035"
+    payload = loads(cold.body)
+    if cold_has_filing:
+        payload["filings"]["recent"] = {
+            "accessionNumber": [cold_accession],
+            "form": ["10-K"],
+            "acceptanceDateTime": [_PRIOR_YEAR[1]],
+            "reportDate": [_PRIOR_YEAR[2]],
+            "primaryDocument": [_PRIOR_YEAR[3]],
+        }
+    request = _ExpectedArchive.request
+
+    def respond(archive, req):
+        if str(req.url) == SEC_TICKER_EXCHANGE_URL:
+            return _whole(
+                req,
+                {
+                    "fields": ["cik", "name", "ticker", "exchange"],
+                    "data": [*sec._ALPHABET, [int(sec._OTHER), "Other", "OTHER", "Nasdaq"]],
+                },
+            )
+        if str(req.url) == cold.request.url:
+            return _whole(req, payload)
+        return request(archive, req)
+
+    monkeypatch.setattr(_ExpectedArchive, "request", respond)
+    store = _Store()
+    wire = _native(store, target, rows={_ACC_A: _PRIOR_YEAR}, preclose_recent=True)
+    proof = read_sec_intake_current(store).checkpoint.identity
+    cold_key = SEC_ORIGINAL_OBJECT_PREFIX + proof.submissions[sec._OTHER].body_sha256
+    return store, wire, target, cold_key, (sec._OTHER, cold_accession)
+
+
+@pytest.mark.parametrize("cold_has_filing", [False, True], ids=["no-filing", "found-but-no-window"])
+def test_known_filing_finishes_before_a_slow_optional_issuer_read(
+    target, monkeypatch, cold_has_filing
+):
+    store, wire, target, cold_key, cold = _known_and_cold(
+        target, monkeypatch, cold_has_filing=cold_has_filing
+    )
+    deadline = wire.clock + timedelta(minutes=2)
+    get = store.get_verified_object
+
+    def slow_optional(key, **kwargs):
+        if key == cold_key:
+            # Leave time for the checkpoint, but not another SEC retrieval.
+            wire.clock = deadline - timedelta(seconds=19)
+        return get(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", slow_optional)
+    result = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=2)
+    assert result.outcomes == {(_CIK, _ACC_A): "ready"}
+    pending = (cold,) if cold_has_filing else ()
+    assert result.plan.requested == ((_CIK, _ACC_A), *pending)
+    assert result.checkpoint.checkpoint.pending == pending
+    assert result.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A].acquisition == "ready"
+    assert result.checkpoint.checkpoint.issuers[sec._OTHER].filings == {}
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_known_filing_provider_stop_does_not_enroll_an_optional_issuer(target, monkeypatch, status):
+    store, wire, target, cold_key, _ = _known_and_cold(target, monkeypatch, cold_has_filing=True)
+    before = store.get_keys.count(cold_key)
+    wire.fail_cover = _ACC_A
+    wire.fail_cover_status = status
+    result = wire.source.advance_periodic_filings(
+        target, deadline=wire.clock + timedelta(minutes=2), max_filings=2
+    )
+    assert result.outcomes == {(_CIK, _ACC_A): "cover_unavailable"}
+    assert result.plan.requested == result.checkpoint.checkpoint.pending == ((_CIK, _ACC_A),)
+    assert store.get_keys.count(cold_key) == before
+    assert sec._OTHER not in result.checkpoint.checkpoint.issuers
+
+
 @pytest.mark.parametrize("error", [R2Error, LakeCASConflict])
 def test_optional_bootstrap_preserves_r2_errors_and_checkpoint_conflicts(
     target, monkeypatch, error
@@ -708,6 +787,9 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(
         }
     }
     wire.facts_override = facts
+    proof = read_sec_intake_current(store).checkpoint.identity
+    original_key = SEC_ORIGINAL_OBJECT_PREFIX + proof.submissions[_CIK].body_sha256
+    read_count = store.get_keys.count(original_key)
     if old_cover_denied:
         wire.fail_cover = _FY
         wire.fail_cover_status = 403
@@ -717,6 +799,7 @@ def test_one_unqueued_preceding_annual_can_open_financials_on_first_run(
     )
     assert result.plan.requested == ((_CIK, _ACC_A),)
     assert result.outcomes == {(_CIK, _ACC_A): "ready"}
+    assert store.get_keys.count(original_key) - read_count == 1
     state = result.checkpoint.checkpoint
     assert state.pending == ()
     originals = state.issuers[_CIK].filings
