@@ -15,6 +15,8 @@
 - **米国株（US）**：[別ジョブの日次入力](../jobs/OPERATIONS.md#米国株の日次入力)はAlpacaの立会暦・適格銘柄・無調整SIP日足を扱い、条件が揃えば分割調整済み入力も用意する。[統合](../jobs/src/baibai_jobs/integration/models.py)はUSジョブを待たず、固定時点で適格なテクニカル入力をUS GenerationとSelectionとしてRunsへ載せる。同じ立会・証券集合の検証済みSEC入力が揃えば企業財務も生成し、財務・成長からの調査候補を加える。新しい適格入力がなければ前の適格なUS組を残し、異なる立会の組を混ぜない。[調査入口](../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)は同じRunsからその組を読む。日米のモデルが揃ったことや、新規提案の受入を意味しない。
 - **判断と保存**：日米とも評価と提案本文を別に査読し、各査読は元の原稿以降・記録時点以前の実時刻であることを[共通の規則](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)で確認する。本文と査読のSHA-256照合は査読者本人の認証ではない。日本株は現行Runsから調査の問いを絞り、未確認の事実だけL1・一次資料へ戻る。[通常手順](../.agents/skills/investment-judgment/SKILL.md)と[新規提案の受入](../jobs/OPERATIONS.md#production-proposal-acceptance)は別。米国株の固定IEX・SEC診断も日次L2と別。[USD建ての判断](reference/us-research-mvp.md)は独立査読した五つの判断をAppへ保存し、[Webの売買提案](../web/README.md#表示の意味)では同じ査読に結び付いた公開項目だけを読む。本人が確認した保有は提案の根拠であり、発注・口座操作・台帳への記帳はしない。
 
+### 現在の判断に必要なものだけを残す
+
 運用の目的は、今、お買い得な銘柄を拾うこと。候補の発見、価格と事業価値の比較、実行条件の確認は分ける。実行条件が未確認でも、確かめた価格や調査の根拠まで落とさない。どの段階の判断も変えない照合は通常経路に置かない。過去の判断・報告・スナップショットは復元せず、そのためだけの状態・旧形式互換も持たない。現在の計算に必要な価格・財務の観測履歴は別で、出典・受領時刻・単位を保つ。最新の取扱銘柄一覧の責務は照会記号の選定まで。過去・現在の一覧の版・ID・時刻を突き合わせて取得・保存・読取・モデル・報告を止めない。
 
 ## 変更する場所
@@ -65,7 +67,7 @@
 
 共有するのは順序・進行条件・証拠の照合。J-Quantsは日付で市場全体を照会でき、Alpacaは要求に記号の一覧を使う。米国株で現在の一覧を使うのは要求対象を決めるためで、過去の同一証券性の証明にしない（[米国株の価格入力方針](reference/model-observations.md#us-current-price-policy)）。価格の照合とSECの発行体・開示の照合は別にする。原本の読取失敗は確認済み欠測に変えない。
 
-L1の日次遷移は[日米共通の進行](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)、選抜の版・時計は[共通ヘッダー読取](../engine/src/baibai_engine/machine_analysis/screening/selection_query.py)、査読順序は[共通の時刻判定](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)に置く。各市場の正規入口から呼び出し、入口独自の同じ条件を増やさない。米国価格への新方針の適用は各入口の切替を別に確認する。
+L1の日次遷移は[日米共通の進行](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)、選抜の版・時計は[共通ヘッダー読取](../engine/src/baibai_engine/machine_analysis/screening/selection_query.py)、査読順序は[共通の時刻判定](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)に置く。各市場の正規入口から呼び出し、入口独自の同じ条件を増やさない。
 
 取得済み原本の同一性、原本の採用・計算に使ったルールの版、今回の読戻しの成否は別に扱う。ルールだけを変えたら同じ原本を再評価するが、再評価中の一時的な読取失敗で、その原本から採用済みの完全な結果を置き換えない。別の原本や正式な訂正、または根拠を読めたうえでの正当な欠測は、新しい入力として判定する。
 

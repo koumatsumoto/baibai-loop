@@ -2,9 +2,7 @@
 
 米国株も、銘柄・現地の立会日・価格基準・出典を分けて読む。条件付き購入・保有継続・売却検討・見送り・判断保留のうち、査読済みの判断を[Webの「売買提案」→「米国株」](../../web/README.md#表示の意味)で読む。原本や通貨は日本株と異なり、円台帳・注文・順位は共用しない。
 
-- **通常運用**：[共通日次](../../jobs/OPERATIONS.md#米国株の日次入力)と[価格入力の切替方針](model-observations.md#us-current-price-policy)を参照。銘柄一覧は照会対象の選定に使う。現地立会・実際の記号を確認し、無調整SIPの終値とテクニカル用の分割調整系列は分ける。過去日ごとの一覧・資産IDの照合は価格の計算や提案の条件にしない。SECの発行体・期・公表時点が資料で確認できれば、価格条件が不成立でも財務・成長から調査できる。取得はモデル採用や新規提案の公開ではない。
-- **この手順**：許可済みの原本を私有ディレクトリに固定し、USDの分析・別査読・判断を隔離Appで確かめる。取得・モデル生成・App保存・配信・認証Web読戻しは別の成功。
-- **受入記録**：全対象の日次・選抜は [#3043](https://github.com/koumatsumoto/baibai-loop/issues/3043)、実案件の新規判断と画面は [#3022](https://github.com/koumatsumoto/baibai-loop/issues/3022)、日米市場連動の調査は [#3020](https://github.com/koumatsumoto/baibai-loop/issues/3020)。一つの試行や受入で他を完了扱いにしない。
+[日次の取得・再開とRunsへの採用](../../jobs/OPERATIONS.md#米国株の日次入力)は運用手順、[価格・履歴の採用基準](model-observations.md#us-current-price-policy)はモデル仕様を参照する。本書では、保存済みの原本からUSD建ての分析を作り、独立査読を経て判断を隔離Appに保存する。価格条件が成立しなくても、発行体・対象期・公表時点を確かめたSEC原本から財務・成長の調査は始められる。[本番Appへの反映と配信確認](../../jobs/OPERATIONS.md#production-proposal-acceptance)は保存後の別工程。
 
 リポジトリ直下で[開発環境](../development.md#手元で始める)を準備する。`uv --offline` は依存取得を止めるだけで、取得コマンドの通信を止めるものではない。取得には同じAlpaca Paper口座の `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` を使い、Trading CalendarとSIP Market Dataそれぞれの利用権を確認する。鍵・認証ヘッダー・原本はコミット、共有ログ、公開artifactに入れない。取得・保持・第三者配信は別の用途であり、認証Webであることだけで配信できるわけではない。[Alpacaの配信方針](https://alpaca.markets/support/redistribute-alpaca-api)
 
@@ -37,7 +35,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
   --asof "$NY_PRICE_SESSION" --directory "$PRIVATE_DAILY"
 ```
 
-例は切替前からある作業用CLI。新方針では、`--asof` に指定するのは暦で確かめた価格の立会日で、一覧の版の日付ではない。現在の比較では直近完了立会を使う。価格を受け取った場合は `result.json`・`calendar.json`・元の応答・`batch-*/capture.json` を私有ディレクトリに残す。全体が揃わなければ終了は非0。完全に受領した対象バッチと、欠測・未確認、全件の受入を区別する。切替前CLIの一覧の条件を運用方針へ持ち込まない。
+`--asof` は銘柄一覧の版の日付ではなく、暦で確かめた価格の立会日。現在の比較では直近完了立会を使う。受領した `result.json`・`calendar.json`・元の応答・`batch-*/capture.json` は私有ディレクトリに残す。全体が揃わなければ終了は非0。受領済みの対象バッチ、欠測・未確認、全件の受入を分ける。
 
 調査原稿の `daily_close` は対象の `sip_daily_close_fields` から作り、`--daily-close-proof` にはその銘柄を含む `capture.json` を指定する。日次取得の受領バッチは、調査・提案の作成と保存のどちらでも、同じ `result.json` に載った原本を使う。同じ記号・立会の価格は受領原本で確認する。照会時の取扱銘柄一覧の記録がある場合も価格の証明には使わない。比較には一種類の価格だけを書く。別の許可済み手段で固定した原本を使う形も[取得から保存・読戻しの例](../../tests/tools/test_us_research_report_daily_close.py)にある。SIP利用権の否認や証拠不足はIEXで埋めない。
 
@@ -64,7 +62,7 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 
 手動で固定した分割調整済みのSIP系列は直近完了NY立会まで最大253立会を対象にできる。読む側は通信しない。全ページの受領が確定しないと採用しない。受領済みの一部に最新足がない場合は `missing_current` としてモデル・探索を保留し、取得できた銘柄は計算する。全件に最新足がなければ `no_current_prices`。履歴が足りない個別指標は未算出。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
 
-切替前の入口で1銘柄だけ試す場合は、現行一覧を変えずに取得・再読へ同じ `--technical-sample MIC=UUID` を渡し、`trial_complete` / `trial_admitted` を確認する。試行を通常入力へ昇格させない。新方針では過去時点の一覧を指定して価格を承認せず、別の記号・分割基準をつながない。
+1銘柄の試行では、現行一覧を変えずに取得・再読へ同じ `--technical-sample MIC=UUID` を渡し、`trial_complete` / `trial_admitted` を確認する。この結果は試行に限り、通常の日次入力には昇格させない。別の記号・分割基準の足はつながない。
 
 ## USDの調査・比較を査読して保存する（正式提案は発行しない）
 

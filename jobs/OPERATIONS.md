@@ -9,7 +9,7 @@ repository rootのBashで、依頼された対象だけを操作する。[archit
 | 取得・再抽出をやり直す | [経済](#economic-acquisition)／[記事](#article-acquisition)／[JPX PDF](#jpx-pdf)／[外部評価](#external-assessment-acquisition)／[個社TradingViewの履歴確認](#tradingview-expectations)／[J-Quants](#jquants-native-operations)／[EDINET](#edinet-list-native-l1) |
 | 公開済みの内容を読む | [固定release](#fixed-release-read)。release IDとmanifest SHAを固定する。 |
 | 反映が一部だけ成功した | [machine公開の結果不明](#machine公開の結果不明)／[seal・次input](#machine公開後の失敗再開)／[経済単独の再開](#経済単独公開と失敗再開)。日次を丸ごと再送しない。 |
-| 日本株の新規提案を本番データで検証する | [本番データで新規の売買提案を受け入れる](#production-proposal-acceptance)。日次成功・保存済み提案の表示とは別。 |
+| 日米の新規提案を本番データで検証する | [本番データで新規の売買提案を受け入れる](#production-proposal-acceptance)。日次成功・保存済み提案の表示とは別。 |
 | 米国株の日足・取扱銘柄一覧の進み具合を見る | [米国株の日次入力](#米国株の日次入力)。Alpacaの接続だけを確認する場合は[手動診断](../docs/reference/us-research-mvp.md#us-iex-live-acceptance)の既定は一覧件数のみ。IEX/SIP価格サンプルにはモードとNY立会日を明示する。いずれも保存しない。年別の日足取得は[別の手動経路](#us-sip-history)。 |
 | 提案・台帳を保存する | [application DBの更新](#application-db-を反映する)。[ローカルcheckpointの確認](#inspect-local-application-db)とは異なる。 |
 | Webだけを更新する | [表示の生成・原本との照合・配備](#web-serving)。表示失敗でcoreを巻き戻さない。 |
@@ -69,7 +69,7 @@ gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対�
 | lease内で現行ポインタから同じMarket/Runsを一度取得し、SQLiteとLakeのorigin・EDINET指標契約を照合 | 完全hydrateや全データの受入ではない。不一致なら新規machineも経済L1も公開しない。 |
 | 経済L1の受領を公開・読戻し・sealし、次の経済取得inputを発行 | 他のmarket入力、L2、Web。後段が失敗しても経済L1を戻さない。 |
 | 到着済みmarket受領を固定し、取得済みMarketをhydrate。固定原本の投影とEDINET抽出を適用 | 全providerの充足。個別の失敗/延期は残し、他sourceを進める。 |
-| 非公開の最新の取扱銘柄一覧を一度固定し、[モデル生成](src/baibai_jobs/integration/models.py)で候補外も含むGenerationとSelectionを保存。対応するLakeとMarket/Runsを一組で公開 | 取扱銘柄一覧を必須とする現行入口は切替対象。切替後も不明な価格・財務の値を旧Market表で補わない。局所の保存成功だけでは公開にならない。正本はポインタ本文の読戻しまで確認し、[machine公開の結果不明](#machine公開の結果不明)は停止する。 |
+| [モデル生成](src/baibai_jobs/integration/models.py)で候補外も含むGenerationとSelectionを保存し、対応するLakeとMarket/Runsを一組で公開 | 取扱銘柄一覧は、取得できた場合だけ同じ版をモデル生成と表示に使う。一覧取得の終了値3は警告で続行し、その他の異常終了は止める。不明な価格・財務を旧Market表で補わない。ローカル保存だけでは公開にならない。正本はポインタ本文を読戻し、[公開の結果不明時は停止](#machine公開の結果不明)する。 |
 | 一組の公開後、同じreleaseを読戻して市場の受領をseal | 市場の受領確定は正本の選択と別。[seal失敗](#machine公開後の失敗再開)は表示や経済inputの再発行で埋めない。 |
 | core成功後の[Web生成・転送](#web-serving)、lease解放、通知 | 受領・提案・取引の成否。表示はseal成功を条件にせず、表示・通知の失敗だけで正本を再公開しない。 |
 
@@ -98,24 +98,14 @@ gh workflow run cloud-batch-watchdog.yml --ref main -f "check_date=${ASOF:?対�
 
 `run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
-日足の取得方針は[米国株の価格入力](../docs/reference/model-observations.md#us-current-price-policy)。以下は切替方針で、変更を採用したrunの受領・読み戻しが済むまでは本番反映済みとしない。
+取得結果は次の順に読む。[価格と履歴の採用基準](../docs/reference/model-observations.md#us-current-price-policy)は日足の比較とテクニカルに共通で、銘柄一覧は照会する記号を選ぶためだけに使う。
 
-1. **対象・取得**：NYの完了立会と実引けを暦で確定し、現行Alpaca Assetsを照会する記号の一覧として使う。各価格日に対応する一覧の受領日時、過去UUID、前立会の取扱銘柄一覧は価格の取得・読み戻し条件にしない。元runの対象立会やSIPの許諾・遅延幅は守る。 `pending_historical_sip` は照会できる時刻を待つ状態で、別日やIEXで代用しない。 `sip_request_end_at` は照会の終了時刻であって取引所の公式終値ではない。
-2. **保存・再開**：無調整SIPは価格比較、分割調整済みSIPはテクニカル用に別々に残す。正式な受領と要求した範囲を照合し、確認済み未返却（`missing`）、価格あり出来高ゼロ（`zero_volume`）、照会未完了を区別する。既保存分は再取得せず、必要な未確認の記号・区間だけ再開する。 `no_observations` は有効な取引足を得た意味ではない。全件未確認の `prices_unavailable` も区別する。銘柄一覧の更新失敗だけで読み戻せた価格は失効しない。JPの区画・古い受領・提案は更新しない。
-3. **計算と採用**：Alpacaの分割調整済み日足はリテラルの要求記号・同じSIP基準の窓で使う。過去の取扱銘柄一覧の証明がないことを理由に、保存済みの本物の価格や現在のモデルを止めない。必要な窓や最新の取引足が足りない場合は、その指標・価格条件だけを未成立とする。補助I/Oの期限（開始から15分、元run作成から80分の早い方）とR2停止条件は維持する。
+1. **SIP日足**：暦で確定した立会と受領範囲を確認する。無調整は価格比較用、分割調整済みはテクニカル用。`pending_historical_sip` は照会可能時刻の前で、`sip_request_end_at` は照会の終端であり公式終値ではない。未返却（`missing`）、出来高ゼロ（`zero_volume`）、照会未完了を分ける。`no_observations` は取引足の確認ではなく、`prices_unavailable` は全件未確認。`provider_reason=recent_sip_data_not_permitted` は直近SIPの明示拒否、HTTP 403だけでは理由不明。認証情報・応答本文を公開せず、別日・IEXで埋めない。必要な記号・区間だけ再開し、既保存の足は取り直さない。
+2. **テクニカルと財務**：`split_technical` が不足なら成立しない指標を分ける。SECは `sec_identity`、`sec_filings`、`sec_prepared` を別に確認する。価格に依存する比較には引けまでの公表値を使い、価格に依存しない評価はその情報締切に従う。SECには運用連絡先付きの `User-Agent` を使う。取得・保存済み原本からの準備は[日次処理](src/baibai_jobs/integration/us_market_daily.py)が定めた各期限とR2停止条件に従う。
+3. **Runsへの採用**：米国専用の `acquire` はRunsを公開しない。保存済み入力を採用する場合は[共通日次の `saved-inputs`](#daily)を使う。日本株 `daily` は米国取得を待たず、その評価時点で使える入力を統合する。`screening_publications` で同じRunsの日米のGeneration・Selection・基準日・評価時刻・発行時刻を読む。米国は新規採用（`published`）・前回維持（`retained`、時刻も元のまま）・対象なし（`absent`、米国の組は `null`）を区別する。通知が `[OK]` でも新規採用とは限らず、基準日だけでは終値を確認できない。
 
-日足取得の `sip_prices.provider_reason=recent_sip_data_not_permitted` は、Alpacaの直近SIP照会の明示拒否。 `http_errors` が403だけなら詳しい理由は未確認。公開ログに応答本文・認証情報は出さない。切替前に `previous_listing_unavailable` / `retry_listing_not_retained` が出た場合は未切替の経路として記録し、新方針の成立とはみなさない。
+受入には同じrun/attemptの立会日、受領範囲・件数、新規採用か維持かを使う。過去の一覧や旧IDは要らない。選ばれた銘柄を提案にする場合は[米国株の調査と査読](../docs/reference/us-research-mvp.md)から[本番提案の受入](#production-proposal-acceptance)へ進む。モデル採用はApp保存・配信の証拠ではない。
 
-SEC財務準備は別の入力契約を使う。コードで定めた運用連絡先を `User-Agent` に添える。発行体・原本・開示締切を確認し、価格比較に使う財務は対象立会の引けまでに公表されたものに限る。価格に依存しない判定は別の評価締切を守る。Alpacaの成功を財務準備済みとはみなさず、`sec_identity` / `sec_filings` / `sec_prepared` を別に確認する。
-
-日本株のモデル統合は米国側の完了を待たない。評価時点までに確認できた新しい適格な米国テクニカル入力を `Runs` に採用し、なければ有効な前回分を保持する（採用・維持・なしは `published` / `retained` / `absent`）。`us-market` の成功は任意の `split_technical` の成功を要求しない。共通統合のDiscord通知では、米国株選抜の `Runs` 更新状態を別の行に示す。`[OK]` でも `retained`・`absent` の場合があり、逆に `absent` だけでは米国株の取得ジョブ失敗を意味しない。モデル統合の結果 `screening_publications` で、実際に公開された同じ `Runs` の日米それぞれの Generation・Selection・基準日・評価時刻・発行時刻を照合できる。未採用は `null`、保持時は元の米国株の時刻を示す。基準日は当日終値の確認ではない。テクニカルは `split_technical` と `Runs` の採用結果を別々に読み、提案・Web公開の証拠にはしない。日足の用途は[価格basis](../docs/reference/model-observations.md#daily-price-bases)。
-
-本番受入は、実行IDとattempt・実暦の価格日・受領範囲と件数・新規のGeneration/Selectionを記録する。価格未確認、財務未評価、採用なし、前回の維持、配信完了は別の状態。取扱銘柄一覧の版・時刻・過去IDは合格条件にしない。
-
-- 米国株専用実行はRunsを公開しない。共通日次で新しいモデルと選抜の採用を確認する。
-- 保存済みの実候補から[調査・査読](../docs/reference/us-research-mvp.md)と[提案受入](#production-proposal-acceptance)を辿る。価格に依存する場合は直近完了NY立会の実受領を使い、提案ID・独立査読・同じAppの結果を照合する。検証のために判断を変えず、発注しない。
-
-過去の日足集計から元のHTTP証拠を作ったことにしない。過去の任意時点の判断価格は再現要件にしない。必要な価格原本がなければ該当記号・立会だけを実際に確認する。
 
 ### 本番の米国株調査に必要な原本だけを取得する
 
@@ -185,7 +175,10 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 <a id="production-proposal-acceptance"></a>
 ## 本番データで新規の売買提案を受け入れる
 
-[日次](#daily)は材料を作り、[表示生成](#web-serving)は既存提案を表示する。どちらの成功も新規提案の受入ではない。正規の入口は [Investment Judgment](../.agents/skills/investment-judgment/SKILL.md)。既存コマンドを本番入力が揃う認可済み作業環境で実行する。入力が揃っていればDBの再取得や別環境への転送は不要。
+[日次](#daily)は候補を作り、[表示生成](#web-serving)は保存済みの提案を表示する。新規提案は次の市場別の手順で作成・独立査読し、同じ提案IDを使って[本番Appへの反映](#application-db-を反映する)と[認証Webの読戻し](#web-serving)を照合する。入力の揃った認可済み環境なら、DBを取り直す必要はない。
+
+- **米国株**：[USDの分析・査読](../docs/reference/us-research-mvp.md#usdの調査比較を査読して保存する正式提案は発行しない)から[隔離Appへの提案保存](../docs/reference/us-research-mvp.md#隔離appに米国株の判断を保存する)へ進む。分析の保存だけでは正式提案にならない。
+- **日本株**：[Investment Judgment](../.agents/skills/investment-judgment/SKILL.md)を使う。以下は日本株の固定入力から保存・表示を確かめる手順。
 
 日本株の候補・終値だけを確認したい場合も、日次は再起動せず、以下の固定したMarket/Runsから読み取る。同一の公開版を取得できない場合は、別runの現行データを代わりに使わない。単なる入力確認では本番提案を作成・公開しない。
 
@@ -199,7 +192,7 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 
 作業は検証するcommitの隔離checkoutで行い、そのルートを `WORK_ROOT` とする。DBだけのディレクトリは使えない（[ルートの判定](../engine/src/baibai_engine/storage/paths.py)は `pyproject.toml` と `engine/src/baibai_engine/` を必要とする）。固定した入力の作業コピーは、そのcheckoutの `stores/application/baibai.sqlite`、`stores/market/market.sqlite`、`stores/screening/runs.sqlite` に置く。執筆ファイルと表示出力は `.cache/` 配下に置く。これらはGit管理外で、本番正本への書戻しは行わない。
 
-縮小転送されたMarket作業コピーに日足・立会暦が未展開なら、コピーのoriginと同じ固定releaseからこの2種だけを展開する。取扱銘柄一覧はMarket/Lakeに含めず、非公開の `market/listing-master/current.json` から別に固定する。別release・旧Market表・別の取得元で欠損を補わない。
+縮小転送されたMarket作業コピーに日足・立会暦が未展開なら、コピーのoriginと同じ固定releaseからこの2種だけを展開する。取扱銘柄一覧はこの展開に不要。別release・旧Market表・別の取得元で欠損を補わない。
 
 ```bash
 uv run baibai-jobs snapshots hydrate-portfolio \
@@ -561,13 +554,13 @@ uv run baibai-jobs jquants-financial-native acquire --directory "${NEW_WORK:?新
 
 <a id="master-native-l1"></a>
 <a id="calendar-native-l1"></a>
-**master/calendar。** 現行の日次外部評価は休場時の照会範囲に前営業日のmasterを使う。切替後は最新の要求対象を決める補助に限り、過去一覧をcalendar・価格や評価の証明にしない。unknown/partialを休場へ変えず、実際に取得・保存した観測を新しいheadで置き換えない。
+**取扱銘柄一覧と取引暦。** [外部評価](#external-assessment-acquisition)の照会対象と、価格・信用などが使う立会日は別に決める。取引暦が不明・一部受領なら、休場とはみなさない。
 
 masterは明示した日付を取得し、過去L2を使わない。`jquants-master-native acquire --asof`は指定日の間を埋めず、未来日を拒否する。calendarの明示取得は他source/L2/release不要で、必要範囲を指定する。空/partialを成功へ変えない。
 
 日付不正で利用できないcalendar原本も残す。新しい価格の休場証拠は対象日・日別内容SHA・区分を採用原本と照合し、旧Selectionの再生は休場判定の要件にしない。日付契約の切替時は、既存headを固定して有効な採用日をすべて原本と照合する。価格の休場候補だけでなく、取引日を使う信用・取扱銘柄一覧等の経路も同じ暦を参照するため。旧取得処理が残っていないこととhead同一性を確認し、不一致があれば該当期間だけ新しい受領として明示訂正する。通常dailyで全期間は再取得しない。
 
-新しく固定する暦の投影は、採用rangeの同じ読取で対象日・内容SHA・区分・受領時計を照合する。不一致は元の受領を保ち、休場ではなく不明とする。日次の価格証明・信用残の対象日判定は同じ検証結果を使い、信用残は週内の金曜まで必要な場合だけ参照する。外部評価の新規計画も固定する範囲を同じ規則で検証し、現在headを訂正しない。版記録のない既存の固定暦は明示再生で当時の採用値を保つ。
+新しく固定する暦の投影は、採用rangeの同じ読取で対象日・内容SHA・区分・受領時計を照合する。不一致は元の受領を保ち、休場ではなく不明とする。日次の価格証明・信用残の対象日判定は同じ検証結果を使い、信用残は週内の金曜まで必要な場合だけ参照する。版記録のない既存の固定暦は明示再生で当時の採用値を保つ。
 
 ```bash
 uv run baibai-jobs jquants-master-native acquire --asof <DATE> --asof <DATE>
