@@ -50,10 +50,10 @@ def acquisition_target_date(
     return fired.astimezone(_JST).date()
 
 
-def market_source_target_date(created_at: datetime, *, schedule: str, asof: str = "") -> date:
-    """Resolve market acquisition from its original run clock and known cron slot."""
-    if created_at.tzinfo is None or created_at.utcoffset() is None:
-        raise ValueError("timezone-aware market source run clock required")
+def market_source_target_date(
+    created_at: datetime | None, *, schedule: str, asof: str = ""
+) -> date:
+    """Use the requested date, or resolve it from the original run clock and cron slot."""
     fire_time = MARKET_SOURCE_SCHEDULES.get(schedule)
     if schedule and fire_time is None:
         raise ValueError("unknown market source schedule")
@@ -65,6 +65,8 @@ def market_source_target_date(created_at: datetime, *, schedule: str, asof: str 
         if explicit_day.isoformat() != asof:
             raise ValueError("asof must use YYYY-MM-DD")
         return explicit_day
+    if created_at is None or created_at.utcoffset() is None:
+        raise ValueError("timezone-aware market source run clock required")
     if fire_time is not None:
         return acquisition_target_date(created_at, fire_time)
     return created_at.astimezone(_JST).date()
