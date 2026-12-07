@@ -50,6 +50,7 @@ def test_current_v5_preserves_raw_and_keeps_zero_separate(tmp_path):
         "ttm_quality_fcf_yield": "exact",
         "edinet_reported_flows": {"amounts": {"free_cash_flow": 0.0}},
         "ocf_yield": None,
+        "pcfr": None,
     }
     market = saved.result("market_context", "1234").payload
     market["master"] = {"snapshot_date": AS_OF.isoformat(), "sector_33": "銀行業"}
@@ -81,6 +82,8 @@ def test_current_v5_preserves_raw_and_keeps_zero_separate(tmp_path):
     assert cf == full
     assert cf["edinet_reported_flows"]["amounts"]["free_cash_flow"] == 0
     assert cf["reported_cash_flow_basis"]["reported_cfo_to_market_cap"] is None
+    assert cf["reported_cash_flow_basis"]["reported_market_cap_to_cfo"] is None
+    assert "reported_pcfr_period_quality" not in cf["reported_cash_flow_basis"]
     assert "ocf_yield" not in cf
     assert parsed.inputs.generation.result("company_financials", "1234").payload == payload
     assert selection_sha256(parsed) == raw_hash == selection_sha256(current)
@@ -94,36 +97,49 @@ def test_current_v5_preserves_raw_and_keeps_zero_separate(tmp_path):
     assert context["financial"]["reported_cash_flow_basis"]["reason"] == "business_model_unverified"
 
 
-def test_current_label_after_price_day_preserves_the_operating_cash_flow_basis(tmp_path):
+@pytest.mark.parametrize(
+    ("sector", "reason"),
+    [("機械", None), ("銀行業", "bank_funding_flows"), (None, "business_model_unverified")],
+)
+def test_author_inputs_use_current_sector_for_both_directions_of_the_operating_cash_ratio(
+    tmp_path, sector, reason
+):
     path = tmp_path / "runs"
     seed_generation(path, now=NOW, as_of=AS_OF)
     saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=path)
     payload = saved.result("company_financials", "1234").payload
-    payload["financial"] = {"fcf_yield": 0.12, "ttm_quality_fcf_yield": "exact"}
+    payload["financial"] = {
+        "fcf_yield": 0.12,
+        "ttm_quality_fcf_yield": "exact",
+        "ocf_yield": 0.2,
+        "ttm_quality_ocf_yield": "exact",
+        "pcfr": 5.0,
+        "ttm_quality_pcfr": "exact",
+    }
     market = saved.result("market_context", "1234").payload
-    market["master"] = {"snapshot_date": "2026-10-24", "sector_33": "機械"}
-    before = saved.model_dump_json()
-    actual = project_generated_inputs(saved)["securities"]["1234"]["company_financials"][
+    market["master"] = {"snapshot_date": "2026-10-24", "sector_33": sector}
+    current = seed_generated_selection(
+        runs=tmp_path / "current-runs", now=NOW, tickers=("1234",), models=saved.models
+    )
+    before = current.model_dump_json()
+    projected = project_research_inputs(current)["securities"]["1234"]["company_financials"][
         "financial"
     ]
-    assert actual == payload["financial"]
-    assert before == saved.model_dump_json()
-
-
-def test_current_financial_label_does_not_promote_a_bank_cash_flow(tmp_path):
-    path = tmp_path / "runs"
-    seed_generation(path, now=NOW, as_of=AS_OF)
-    saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=path)
-    payload = saved.result("company_financials", "1234").payload
-    payload["financial"] = {"fcf_yield": 0.12, "ttm_quality_fcf_yield": "exact"}
-    market = saved.result("market_context", "1234").payload
-    market["master"] = {"snapshot_date": "2026-10-24", "sector_33": "銀行業"}
-    projected = project_generated_inputs(saved)["securities"]["1234"]["company_financials"][
-        "financial"
-    ]
-    assert "fcf_yield" not in projected
-    assert projected["reported_cash_flow_basis"]["reason"] == "bank_funding_flows"
-    assert projected["reported_cash_flow_basis"]["reported_cfo_less_capex_to_market_cap"] == 0.12
+    # Generation as of Oct 23, sector received Oct 24, author evaluates Oct 25.
+    assert (
+        project_generated_inputs(saved)["securities"]["1234"]["company_financials"]["financial"]
+        == projected
+    )
+    assert current.model_dump_json() == before
+    if reason is None:
+        assert projected == payload["financial"]
+        return
+    assert payload["financial"].keys().isdisjoint(projected)
+    basis = projected["reported_cash_flow_basis"]
+    assert basis["reason"] == reason
+    assert basis["reported_cfo_less_capex_to_market_cap"] == 0.12
+    assert basis["reported_market_cap_to_cfo"] == 1 / basis["reported_cfo_to_market_cap"] == 5.0
+    assert basis["reported_pcfr_period_quality"] == basis["reported_ocf_period_quality"] == "exact"
 
 
 @pytest.mark.parametrize("sector", ["情報・通信業", "銀行業"])
