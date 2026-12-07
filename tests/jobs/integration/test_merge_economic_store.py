@@ -1,8 +1,12 @@
+import shutil
 from contextlib import closing
 from datetime import UTC, date, datetime
 
 import pytest
 
+from baibai_engine.data_collection.receipts.native_sources.confirmations import (
+    confirm_source_response,
+)
 from baibai_engine.data_collection.receipts.native_sources.documents import (
     SourceDocument,
     store_document,
@@ -64,6 +68,33 @@ def test_readback_refuses_a_missing_row_without_repairing_either_copy(tmp_path):
         pass
     before = source.read_bytes(), target.read_bytes()
     with pytest.raises(MergeError, match="missing received rows"):
+        verify_stores(source, target)
+    assert (source.read_bytes(), target.read_bytes()) == before
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("DELETE FROM economic_source_record_confirmations", "source"),
+        ("UPDATE economic_source_record_confirmations SET checked_at='2000'", "source"),
+        ("UPDATE economic_source_record_confirmations SET adopted_fetched_at='other'", "source"),
+        ("UPDATE economic_source_record_confirmations SET content_sha256='other'", "source"),
+        ("DELETE FROM economic_source_collection_confirmations", "complete"),
+        ("UPDATE economic_source_collection_confirmations SET checked_at='2000'", "complete"),
+        ("UPDATE economic_source_collection_confirmations SET content_sha256='other'", "complete"),
+    ],
+)
+def test_readback_requires_the_same_or_newer_confirmation(tmp_path, change, message):
+    source, target = tmp_path / "received.sqlite", tmp_path / "readback.sqlite"
+    with closing(initialize_database(source)) as conn, conn:
+        confirm_source_response(
+            conn, source_id="fred-payems", fetched_at=WHEN, records_by_day={DAY: [{"value": 1}]}
+        )
+    shutil.copyfile(source, target)
+    with closing(initialize_database(target)) as conn, conn:
+        conn.execute(change)
+    before = source.read_bytes(), target.read_bytes()
+    with pytest.raises(MergeError, match=f"missing its {message} confirmation"):
         verify_stores(source, target)
     assert (source.read_bytes(), target.read_bytes()) == before
 
