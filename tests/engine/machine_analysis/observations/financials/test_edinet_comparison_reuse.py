@@ -405,8 +405,15 @@ def test_non_ifrs_seed_must_match_a_supported_revision_and_be_determinate(read, 
 
 @pytest.mark.parametrize("doc", ["S100YG7Z", "S100YV6Y"])
 @pytest.mark.parametrize("standard", ["IFRS", "Japan GAAP"])
+@pytest.mark.parametrize(
+    "revision",
+    [
+        "edinet-ifrs-statement-comparisons-v6-annual-single-statement",
+        "edinet-ifrs-statement-comparisons-v7-interim-single-statement",
+    ],
+)
 def test_previous_revision_only_reuses_determinate_non_ifrs_without_reading_zip(
-    read, standard, doc
+    read, standard, doc, revision
 ):
     body = archive(doc, replace={b">IFRS<": f">{standard}<".encode()})
     documents = [
@@ -426,13 +433,35 @@ def test_previous_revision_only_reuses_determinate_non_ifrs_without_reading_zip(
     assert item.reason == (None if standard == "IFRS" else extraction.CONFIRMED_NON_IFRS)
     seed = {
         **item.model_dump(mode="json"),
-        "extractor_revision": "edinet-ifrs-statement-comparisons-v6-annual-single-statement",
+        "extractor_revision": revision,
     }
     warm, counts, gets = read(documents, bodies, seeds=[seed])
     expected_reads = int(standard == "IFRS")
     assert counts == {"extract": expected_reads, "xml": expected_reads}
     assert len(gets) == expected_reads
     assert serialized(warm) == serialized(cold)
+
+
+def test_new_revenue_line_recovers_v7_partial_pair_from_retained_archive(read):
+    doc = "S100Z3FV"
+    row = dict(
+        metadata(doc),
+        legalStatus="1",
+        disclosureStatus="0",
+        withdrawalStatus="0",
+        docInfoEditStatus="0",
+    )
+    documents, bodies = [row], [(doc, archive(doc))]
+    cold, _, _ = read(documents, bodies)
+    (filing,) = cold["6030"]
+    assert filing.pairs[0].reason is None
+    old = filing.model_dump(mode="json")
+    old["extractor_revision"] = "edinet-ifrs-statement-comparisons-v7-interim-single-statement"
+    old["pairs"][0].update(current=None, comparative=None, reason="comparison_operand_not_observed")
+    for seed, parses in ((old, 1), (filing.model_dump(mode="json"), 0)):
+        result, counts, _ = read(documents, bodies, seeds=[seed])
+        assert serialized(result) == serialized(cold)
+        assert counts == {"extract": parses, "xml": parses}
 
 
 def test_interim_combined_statement_recovers_then_reuses_the_same_zip(read):

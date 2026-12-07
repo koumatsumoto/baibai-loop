@@ -43,6 +43,7 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     CALENDAR_URL,
     AlpacaCalendarReading,
 )
+from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
 from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.investment_judgment.contracts import PerspectiveAssessment, PerspectiveModel
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
@@ -191,15 +192,29 @@ class _NasdaqSipClose(_UnadjustedClose):
     sale_condition: Literal["M"]
 
 
-class _AlpacaSipDailyClose(_Record):
+class _AlpacaSipDailyPrice(_Record):
     origin: Literal["alpaca_sip_daily_close"]
-    basis: Literal["vendor_daily_aggregate_unadjusted"]
     symbol: Text
     session_et: date
     price_usd: Price
     observed_at: _ReportClock
     native_response_sha256: Digest
+
+
+class _AlpacaSipDailyClose(_AlpacaSipDailyPrice):
+    basis: Literal["vendor_daily_aggregate_unadjusted"]
     source_json_pointer: Text
+
+
+class _RetainedAlpacaSipDailyClose(_AlpacaSipDailyPrice):
+    basis: Literal["retained_l1_daily_aggregate_unadjusted"]
+    venue: PrimaryUSVenue
+    instrument_id: Text
+
+
+type _DailyClose = Annotated[
+    _AlpacaSipDailyClose | _RetainedAlpacaSipDailyClose, Field(discriminator="basis")
+]
 
 
 class _FinancialEvidence(_Record):
@@ -270,9 +285,7 @@ class ReportDraft(_Record):
     )
     iex_band: _IEXBand | None = None
     official_close: _OfficialClose | _NasdaqSipClose | None = None
-    daily_close: _AlpacaSipDailyClose | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    daily_close: _DailyClose | None = Field(default=None, exclude_if=lambda value: value is None)
     financial_evidence: Annotated[tuple[_FinancialEvidence, ...], Field(min_length=1)]
     thesis: Text
     strongest_countercase: Text
@@ -322,6 +335,10 @@ class ReportDraft(_Record):
             or not self.session_close_at <= daily.observed_at <= self.cutoff_at
         ):
             raise ValueError("daily price requires one matching closed session at cutoff")
+        if isinstance(daily, _RetainedAlpacaSipDailyClose) and (
+            daily.venue != self.venue or self.screening_basis is None
+        ):
+            raise ValueError("retained daily price requires the selected US listing")
         if close is not None:
             if (
                 close.session_et != self.expected_session_et
@@ -355,7 +372,7 @@ class ReportDraft(_Record):
         return self
 
     @property
-    def comparison_price(self) -> _OfficialClose | _NasdaqSipClose | _AlpacaSipDailyClose | None:
+    def comparison_price(self) -> _OfficialClose | _NasdaqSipClose | _DailyClose | None:
         """The single observed, non-execution price used in the scenario comparison."""
         return self.daily_close or self.official_close
 
@@ -365,6 +382,8 @@ def _require_screening_basis(
 ) -> None:
     ref = draft.screening_basis
     if ref is None:
+        if isinstance(draft.daily_close, _RetainedAlpacaSipDailyClose):
+            raise ValueError("retained daily price requires the selected US listing")
         if path is not None:
             raise ValueError("a pinned Runs requires an explicit US report screening basis")
         return
@@ -375,7 +394,7 @@ def _require_screening_basis(
     )
 
     try:
-        require_saved_us_candidate(
+        instrument = require_saved_us_candidate(
             path,
             generation_id=ref.generation_id,
             selection_id=ref.screening_selection_id,
@@ -392,6 +411,11 @@ def _require_screening_basis(
         )
     except (EOFError, zlib.error) as error:
         raise ValueError("the pinned US screening result is unreadable") from error
+    if (
+        isinstance(draft.daily_close, _RetainedAlpacaSipDailyClose)
+        and draft.daily_close.instrument_id != instrument
+    ):
+        raise ValueError("retained daily price differs from the selected instrument")
 
 
 def admit_new_us_report(
@@ -430,11 +454,24 @@ def sip_official_close_fields(observation: NasdaqOfficialClose) -> dict[str, obj
     return _NasdaqSipClose.model_validate(observation, from_attributes=True).model_dump(mode="json")
 
 
-type CloseProof = SipCloseProof | BarsCapture
+type CloseProof = SipCloseProof | BarsCapture | SavedAlpacaSIPDay
 
 
 class SIPDailyCloseZeroVolume(ValueError):
     """The matching post-close bar was observed, but supplied no trading volume."""
+
+
+class SIPRetainedCloseUnavailable(ValueError):
+    """A fixed retained day did not show a usable close for the selected listing."""
+
+    def __init__(
+        self,
+        reason: Literal[
+            "not_saved", "zero_volume", "not_returned", "capture_unverified", "outside_scope"
+        ],
+    ) -> None:
+        self.reason = reason
+        super().__init__(reason)
 
 
 def sip_daily_close_fields(
@@ -501,10 +538,44 @@ def _require_matching_direct_nasdaq_link(draft: ReportDraft, close: _OfficialClo
         raise ValueError("direct Nasdaq stock link does not match the report ticker")
 
 
+def _require_retained_sip_close(
+    draft: ReportDraft, close: _RetainedAlpacaSipDailyClose, proof: SavedAlpacaSIPDay
+) -> None:
+    day = proof.day
+    if day.session != draft.expected_session_et or day.closed_at != draft.session_close_at:
+        raise ValueError("retained SIP close does not describe the verified session")
+    for bar in (*day.bars, *day.zero_volume):
+        if bar.instrument_id != close.instrument_id:
+            continue
+        if (bar.mic, bar.symbol) != (close.venue, close.symbol):
+            raise ValueError("retained SIP price differs from the selected listing")
+        if not day.closed_at <= bar.received_at <= draft.cutoff_at:
+            raise ValueError("retained SIP close was not received by the draft cutoff")
+        if bar.volume == 0:
+            raise SIPRetainedCloseUnavailable("zero_volume")
+        if (bar.close, bar.received_at, bar.receipt_sha256) != (
+            close.price_usd,
+            close.observed_at,
+            close.native_response_sha256,
+        ):
+            raise ValueError("retained SIP close differs from the cited observation")
+        return
+    if close.instrument_id in {f"us:alpaca:{item}" for item in day.missing}:
+        raise SIPRetainedCloseUnavailable("not_returned")
+    if close.instrument_id in {f"us:alpaca:{item}" for item in day.unverified}:
+        raise SIPRetainedCloseUnavailable("capture_unverified")
+    raise SIPRetainedCloseUnavailable("outside_scope")
+
+
 def require_close_receipt(draft: ReportDraft, sip_proof: CloseProof | None = None) -> None:
     """Revalidate the chosen price evidence before new report or decision admission."""
     daily = draft.daily_close
-    if daily is not None:
+    if isinstance(daily, _RetainedAlpacaSipDailyClose):
+        if not isinstance(sip_proof, SavedAlpacaSIPDay):
+            raise ValueError("retained daily close requires its fixed L1 SIP day")
+        _require_retained_sip_close(draft, daily, sip_proof)
+        return
+    if isinstance(daily, _AlpacaSipDailyClose):
         if not isinstance(sip_proof, BarsCapture):
             raise ValueError("daily close requires its fixed SIP bars capture")
         observation = sip_daily_close_fields(
@@ -626,18 +697,19 @@ def render(draft: ReportDraft, review: ReportReview) -> bytes:
     close = draft.comparison_price
     if close is None:
         lines.append("- 上場取引所の無調整終値: 未確認。IEXで代用していません。")
-    elif isinstance(close, _AlpacaSipDailyClose):
+    elif isinstance(close, _AlpacaSipDailyPrice):
+        provenance = (
+            f"原本SHA-256: {close.native_response_sha256}、該当箇所: {close.source_json_pointer}"
+            if isinstance(close, _AlpacaSipDailyClose)
+            else f"保持L1日足の原応答SHA-256: {close.native_response_sha256}"
+        )
         lines.extend(
             [
                 (
                     f"- Alpaca SIPの無調整日足終値: USD {close.price_usd} / 株 "
                     f"（{close.session_et} ET、受領 {close.observed_at.isoformat()}）: {BARS_URL}"
                 ),
-                (
-                    f"- 取引所の公式終値・約定値ではありません。"
-                    f"原本SHA-256: {close.native_response_sha256}、"
-                    f"該当箇所: {close.source_json_pointer}"
-                ),
+                (f"- 取引所の公式終値・約定値ではありません。{provenance}"),
             ]
         )
     elif isinstance(close, _NasdaqSipClose):

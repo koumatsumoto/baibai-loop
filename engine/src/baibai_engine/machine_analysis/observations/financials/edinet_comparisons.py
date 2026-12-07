@@ -54,7 +54,10 @@ _CONCEPTS: dict[ComparativeMetric, tuple[str, ...]] = {
     "parent_profit": ("ProfitLossAttributableToOwnersOfParentIFRS",),
 }
 CONFIRMED_NON_IFRS = "comparison_accounting_standard_non_ifrs"
-_PREVIOUS_REVISION = "edinet-ifrs-statement-comparisons-v6-annual-single-statement"
+_NON_IFRS_SEED_REVISIONS = (
+    "edinet-ifrs-statement-comparisons-v6-annual-single-statement",
+    "edinet-ifrs-statement-comparisons-v7-interim-single-statement",
+)
 
 
 def _parse_finite_amount(value: str) -> Decimal | None:
@@ -82,8 +85,8 @@ def reusable_comparison_seed(value: dict[str, JsonValue]) -> FilingComparisons |
     """成功または既知の非IFRSだけ。不完全形式や未確定の失敗を補わない。"""
     revision = value.get("extractor_revision")
     reason = value.get("reason")
-    # 非IFRS確定は変更した表示リンク判定より前。金額付きの旧結果は読み直す。
-    unchanged_exclusion = revision == _PREVIOUS_REVISION and reason == CONFIRMED_NON_IFRS
+    # 非IFRS確定は本表の読み取りより前。旧版のIFRS比較は同じ原本から読み直す。
+    unchanged_exclusion = revision in _NON_IFRS_SEED_REVISIONS and reason == CONFIRMED_NON_IFRS
     if reason not in (None, CONFIRMED_NON_IFRS) or (
         revision != REVISION and not unchanged_exclusion
     ):
@@ -221,7 +224,7 @@ def _context(instance: Instance, name: str, consolidated: bool) -> Context:
 def _amount(
     instance: Instance,
     context: Context,
-    metric: ComparativeMetric,
+    names: tuple[str, ...],
     presentation: tuple[str, str, set[str]],
 ) -> NativeAmount | None:
     entry, role, concepts = presentation
@@ -230,7 +233,7 @@ def _amount(
         (index, element)
         for index, element in enumerate(instance.root)
         if element.tag.startswith("{http://disclosure.edinet-fsa.go.jp/taxonomy/jpigp/")
-        and local_name(element.tag) in _CONCEPTS[metric]
+        and local_name(element.tag) in names
         and "jpigp_cor_" + local_name(element.tag) in concepts
         and element.get("contextRef") == context.context_id
     ]
@@ -334,10 +337,10 @@ def extract_comparisons(
         )
 
         def observe(
-            context: Context, metric: ComparativeMetric
+            context: Context, names: tuple[str, ...]
         ) -> tuple[NativeAmount | None, str | None]:
             try:
-                return _amount(instance, context, metric, presentation), None
+                return _amount(instance, context, names, presentation), None
             except SourceFormatError as exc:
                 return None, str(exc)
 
@@ -345,9 +348,23 @@ def extract_comparisons(
         for metric in _CONCEPTS:
             if metric == "parent_profit" and not consolidated:
                 continue
-            after, after_reason = observe(current, metric)
-            before, before_reason = observe(prior, metric)
+            after, after_reason = observe(current, _CONCEPTS[metric])
+            before, before_reason = observe(prior, _CONCEPTS[metric])
             reason = after_reason or before_reason
+            if (
+                metric == "sales"
+                and kind == "annual"
+                and consolidated
+                and presentation[1].endswith("/rol_ConsolidatedStatementOfProfitOrLossIFRS")
+                and "jpigp_cor_Revenue2IFRS" in presentation[2]
+                and after is None
+                and before is None
+                and reason is None
+            ):
+                # The alternative top line is authoritative only as its own pair.
+                after, after_reason = observe(current, ("Revenue2IFRS",))
+                before, before_reason = observe(prior, ("Revenue2IFRS",))
+                reason = after_reason or before_reason
             if reason is None and (
                 after is None or before is None or after.amount is None or before.amount is None
             ):

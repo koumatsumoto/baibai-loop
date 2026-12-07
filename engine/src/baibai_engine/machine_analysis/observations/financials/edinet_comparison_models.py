@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-REVISION = "edinet-ifrs-statement-comparisons-v7-interim-single-statement"
+REVISION = "edinet-ifrs-statement-comparisons-v8-reported-revenue"
 type ComparativeMetric = Literal["sales", "operating_profit", "parent_profit"]
 
 

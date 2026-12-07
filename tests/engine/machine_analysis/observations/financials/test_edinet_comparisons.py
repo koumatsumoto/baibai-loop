@@ -473,14 +473,16 @@ def test_reported_filing_change_keeps_native_amounts_and_exact_wire_fields(
         ),
         (
             "S100Z3FV",
-            [None, ("-1155922000", "1100296000"), ("-1711953000", "465710000")],
+            [
+                ("25370424000", "25634193000"),
+                ("-1155922000", "1100296000"),
+                ("-1711953000", "465710000"),
+            ],
             "-3",
         ),
     ],
 )
-def test_consolidated_annual_native_pairs_keep_period_scope_and_partial_gap(
-    doc, amounts, precision
-):
+def test_consolidated_annual_native_pairs_keep_period_and_scope(doc, amounts, precision):
     result = extract(doc)
     assert result.reason is None
     assert result.statement_basis == "consolidated"
@@ -489,12 +491,11 @@ def test_consolidated_annual_native_pairs_keep_period_scope_and_partial_gap(
     assert result.current_period_end.isoformat() == metadata(doc)["periodEnd"]
     assert [pair.metric for pair in result.pairs] == ["sales", "operating_profit", "parent_profit"]
     for pair, expected in zip(result.pairs, amounts, strict=True):
-        if expected is None:
-            # Revenue2IFRS is retained in the source fixture, not aliased by this role fix.
-            assert pair.reason == "comparison_operand_not_observed"
-            assert pair.current is pair.comparative is None
-            continue
         assert pair.reason is None
+        if doc == "S100Z3FV" and pair.metric == "sales":
+            for amount in (pair.comparative, pair.current):
+                assert amount.concept.endswith("}Revenue2IFRS")
+                assert len(amount.locators) == 2
         assert (pair.comparative.amount, pair.current.amount) == expected
         for amount in (pair.comparative, pair.current):
             assert amount.decimals == precision
@@ -533,6 +534,38 @@ def test_main_statement_role_must_match_dei_scope_and_exact_standard_role(doc, b
     result = extract(doc, replace={before: after})
     assert result.reason == "comparison_main_statement_unknown"
     assert not result.pairs
+
+
+def test_unused_sales_locator_does_not_mask_the_reported_revenue_pair():
+    origin = b"</link:presentationLink>"
+    extra = b'<link:loc xlink:href="#jpigp_cor_NetSalesIFRS" />'
+    result = extract("S100Z3FV", replace={origin: extra + origin})
+    sales = result.pairs[0]
+    assert sales.reason is None
+    assert sales.current.amount == "25634193000"
+    assert sales.comparative.amount == "25370424000"
+
+
+def test_revenue2_cannot_replace_a_missing_column_of_an_established_sales_line():
+    doc = "S100Z3FV"
+    current = b'<jpigp_cor:Revenue2IFRS contextRef="CurrentYearDuration"'
+    line = next(
+        line for line in (FIXTURES / (doc + ".xbrl")).read_bytes().splitlines() if current in line
+    )
+    origin = b"</link:presentationLink>"
+    extra = b'<link:loc xlink:href="#jpigp_cor_NetSalesIFRS" />'
+    result = extract(
+        doc,
+        replace={
+            origin: extra + origin,
+            line: line + line.replace(b"Revenue2IFRS", b"NetSalesIFRS"),
+        },
+    )
+    sales, operating, parent = result.pairs
+    assert sales.current.concept.endswith("}NetSalesIFRS")
+    assert sales.comparative is None
+    assert sales.reason == "comparison_operand_not_observed"
+    assert operating.reason is parent.reason is None
 
 
 _ANNUAL_PL = b"rol_ConsolidatedStatementOfProfitOrLossIFRS"
@@ -710,5 +743,9 @@ def test_consolidated_comparisons_reach_l3_without_replacing_series_or_ttm(doc):
         "reported_comparisons"
     ]
     assert reported == [comparison]
+    if doc == "S100Z3FV":
+        sales = next(change for change in comparison["changes"] if change["metric"] == "sales")
+        assert sales["difference"] == 263_769_000
+        assert sales["rate"] == pytest.approx(263_769_000 / 25_370_424_000)
     reported[0]["observation"]["pairs"][1]["current"]["amount"] = "display-only-change"
     assert saved.model_dump_json() == before

@@ -5,7 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 from botocore.exceptions import (
+    BotoCoreError,
     ClientError,
+    ConnectionClosedError,
     ConnectTimeoutError,
     EndpointConnectionError,
     ReadTimeoutError,
@@ -162,9 +164,10 @@ def test_conditional_failure_preserves_type_cause_and_request(
     ["head", "get_bytes", "get_bytes_with_metadata", "download_file", "put_file", "iter_objects"],
 )
 @pytest.mark.parametrize(
-    "error_type", [ConnectTimeoutError, ReadTimeoutError, EndpointConnectionError]
+    "error_type",
+    [ConnectTimeoutError, ReadTimeoutError, EndpointConnectionError, ConnectionClosedError],
 )
-def test_transport_failures_have_unknown_status(
+def test_transport_failures_are_distinct_from_unclassified_sdk_errors(
     store, monkeypatch, tmp_path, caplog, method, error_type
 ):
     error = error_type(endpoint_url="https://PRIVATE_ENDPOINT")
@@ -175,7 +178,18 @@ def test_transport_failures_have_unknown_status(
     assert caught.value.http_status is None
     assert len(calls) == 1
     operation = calls[0][0]
-    assert_diagnostic(caplog, operation, "unknown", key=None if method == "iter_objects" else KEY)
+    assert_diagnostic(
+        caplog, operation, "transport_error", key=None if method == "iter_objects" else KEY
+    )
+
+
+def test_unclassified_sdk_error_does_not_claim_transport_failure(store, monkeypatch, caplog):
+    error = BotoCoreError()
+    install_failure(store, monkeypatch, error)
+    with pytest.raises(r2.R2Error) as caught:
+        store.head(KEY)
+    assert caught.value.http_status is None
+    assert_diagnostic(caplog, "head-object", "unknown")
 
 
 @pytest.mark.parametrize(

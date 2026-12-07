@@ -24,7 +24,12 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 通常の比較基準は引け後に受領した **Alpaca SIPの無調整日足終値（USD/株）**。米東部の実際の引け（短縮日を含む）、現在調査する銘柄の記号、日付、完全な受領を確認する。取得に使った一覧の版は終値の証拠にしない。出来高ゼロの足は採用しない。[取引所の公式終値](#nasdaqの公式終値を固定受領から読む)・最終約定・注文値・分割調整済み日足とは別。別日、別の株式クラス、IEXで補完しない。IEX診断の翌日受領条件は適用しない。
 
+**通常の日次でL1に保存済みなら、日足を取り直さない。** [`read_alpaca_sip_day(store, session=価格立会日)`](../../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py) の `day.bars` から、固定した選抜と同じ銘柄の行を確認する。`daily_close` は `origin: "alpaca_sip_daily_close"`・`basis: "retained_l1_daily_aggregate_unadjusted"` とし、行の `instrument_id`・`symbol`、`mic` → `venue`、`close` → `price_usd`、`received_at` → `observed_at`、`receipt_sha256` → `native_response_sha256`、立会日 → `session_et` を記す。原応答を直接開く方式ではないため `source_json_pointer` は書かない。
+出来高ゼロや原稿締切後に受領した足は比較に使わない。
+
 ### 現行対象の日足を作業用に取得する
+
+保存済みL1が使えないときだけ、同じ銘柄・立会の受領原本を使う。原本が手元にない場合は次の手順で取得する。
 
 ```bash
 uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
@@ -35,6 +40,17 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 例は切替前からある作業用CLI。新方針では、`--asof` に指定するのは暦で確かめた価格の立会日で、一覧の版の日付ではない。現在の比較では直近完了立会を使う。価格を受け取った場合は `result.json`・`calendar.json`・元の応答・`batch-*/capture.json` を私有ディレクトリに残す。全体が揃わなければ終了は非0。完全に受領した対象バッチと、欠測・未確認、全件の受入を区別する。切替前CLIの一覧の条件を運用方針へ持ち込まない。
 
 調査原稿の `daily_close` は対象の `sip_daily_close_fields` から作り、`--daily-close-proof` にはその銘柄を含む `capture.json` を指定する。日次取得の受領バッチは、調査・提案の作成と保存のどちらでも、同じ `result.json` に載った原本を使う。同じ記号・立会の価格は受領原本で確認する。照会時の取扱銘柄一覧の記録がある場合も価格の証明には使わない。比較には一種類の価格だけを書く。別の許可済み手段で固定した原本を使う形も[取得から保存・読戻しの例](../../tests/tools/test_us_research_report_daily_close.py)にある。SIP利用権の否認や証拠不足はIEXで埋めない。
+
+### 暦だけが足りない場合
+
+必要な日付を含む暦の受領が手元にあれば、そのまま使う。なければ、原稿の情報締切を決める前に、Alpaca Paperの鍵を設定した環境で次を実行する。NY当日までの暦だけを新規の私有ファイルに保存し、日足・銘柄一覧・R2にはアクセスしない。
+
+```bash
+uv run --offline --no-sync python -m tools.experiments.us_research_report calendar-proof \
+  --output "$CALENDAR_PROOF"
+```
+
+この受領を過去の原稿締切に後付けしない。確認時にNY日付が変わった場合は、原稿の暦を残し、必要な新しい暦を別ファイルに取得する（後述の `--checked-calendar-proof`）。
 
 ### 米国株テクニカルを隔離して計算する
 
@@ -87,20 +103,24 @@ uv run --offline --no-sync python -m tools.experiments.us_technical_check \
 新規の `draft-digest` / `save` には固定したPaperのNY暦を渡す。`--calendar-proof` には取得の `calendar.json`、または[合成例の形式](../../tests/tools/test_us_research_report_daily_close.py)で固定した、`date_type=TRADING` の完全な実受領を使う。暦も価格も、URL・全文受領時刻・応答全文とSHAを後付けしない。
 
 ```bash
+# 同じBashで、提案保存までこの価格の出典と選抜を使う。
+PRICE_EVIDENCE=(--native-daily-close --runs-path "$PINNED_RUNS")
 uv run --offline python -m tools.experiments.us_research_report draft-digest \
-  "$DRAFT" --daily-close-proof "$PRICE_PROOF" \
+  "$DRAFT" "${PRICE_EVIDENCE[@]}" \
   --calendar-proof "$CALENDAR_PROOF"
 # 別担当が出力を照合して "$ANALYSIS_REVIEW" を作成した後に保存する。
 uv run --offline python -m tools.experiments.us_research_report save \
-  "$DRAFT" "$ANALYSIS_REVIEW" --output "$REVIEWED" --daily-close-proof "$PRICE_PROOF" \
+  "$DRAFT" "$ANALYSIS_REVIEW" --output "$REVIEWED" "${PRICE_EVIDENCE[@]}" \
   --calendar-proof "$CALENDAR_PROOF"
 ```
+
+固定受領した日足原本で作った原稿なら、上の配列の `--native-daily-close` だけを `--daily-close-proof "$PRICE_PROOF"` に替える。通常選抜によらず銘柄を指定して調査する場合は、原稿の `screening_basis` と配列の `--runs-path "$PINNED_RUNS"` をともに省く。この場合、選抜を必要とする `--native-daily-close` は使わない。
 
 NYの日付が変わって取得時の暦が確認時刻をカバーしない場合、`draft-digest` / `save` に `--checked-calendar-proof "$CHECKED_CALENDAR_PROOF"` を追加できる。確認時点までに正規取得した別の暦で、最新の完了立会と引け時刻が変わっていないことだけを確認する。元の `--calendar-proof`、価格原本、原稿締切は置き換えない。提案の作成・保存入口は従来どおり、その時点の暦を `--calendar-proof` に渡す。
 
 固定受領したAlpaca Paperの暦を使う場合は、上場市場を問わず `calendar_source_url` に [Alpaca Paperの暦](https://paper-api.alpaca.markets/v2/calendar)を記録する。XNAS・XNYSで別に確認した上場取引所の暦を引用する場合も、`--calendar-proof` は省略しない。
 
-XASE・ARCX・BATS・TXSEで価格を使う場合は、`result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。切替方針では、提案作成・保存は同じ受領原本・記号・立会・価格基準を照合し、一覧の版や旧IDは査読の追加条件にしない。価格が未確認の間は、価格・IEX・現金比較を入れず途中の分析を私有保存できる。
+XASE・ARCX・BATS・TXSEで価格を使う場合は、保存済みL1または `result.json` 付きのSIP日足原本を使い、取引所の直接終値・Nasdaqオークション・IEXで代用しない。提案作成・保存は同じ価格の根拠・記号・立会・価格基準を照合し、一覧の版や旧IDは査読の追加条件にしない。価格が未確認の間は、価格・IEX・現金比較を入れず途中の分析を私有保存できる。
 
 取引所から直接受領した場合や、価格を用いない途中の分析を隔離保存するときは `--daily-close-proof` を外す。通常取得できる価格を取らずに正式判断を保留として出す手順ではない。Nasdaqの公式値をSIPから採る場合のみ[別の証拠](#nasdaqの公式終値を固定受領から読む)を指定する。保存は私有新規ファイル。原稿を変えたら再査読する。表示用の本文も必要なら、未使用の私有ファイルへ出し `check-render` で原稿と本文を照合する。両方とも原本の再取得はしない。
 
@@ -122,7 +142,7 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 
 価格が未確認の新規保留は、`proposal-digest` / `proposal-save` が `FAIL US proposal price unverified` で止める。分析は私有保存し、まず同じ銘柄・直近完了立会の受領済み原本を探す。なければ[正規の日足取得](#現行対象の日足を作業用に取得する)か[本番の一銘柄用の取得経路](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)を使う。受領障害と、完全な受領に適格な足がないことは運用上区別するが、どちらも価格を想定して正式提案を発行しない。価格の根拠が得られた時点で分析と判断を作り直し、別査読する。
 
-新規の価格に依存する `buy`・`hold`・`sell` と `price_watch` には、直近完了立会に結び付いたAlpacaの無調整SIP日足と固定受領（`--daily-close-proof`）が必要。取引所ページのURLを書いただけの終値、IEX、前立会値は代用しない。XNAS・XNYSで価格に依存しない保有仮説の判断は、本人確認・一次資料と別査読で扱い、値付けや執行条件を示さない。それ以外の対象市場ではこの判断にも検証済みSIP日足が必要。既存の見送り・保留の署名は変えない。
+新規の価格に依存する `buy`・`hold`・`sell` と `price_watch` には、直近完了立会のAlpaca無調整SIP日足が必要。保存済みL1（`--native-daily-close`）か固定受領原本（`--daily-close-proof`）で照合し、取引所ページのURLを書いただけの終値、IEX、前立会値は代用しない。XNAS・XNYSで価格に依存しない保有仮説の判断は、本人確認・一次資料と別査読で扱い、値付けや執行条件を示さない。それ以外の対象市場ではこの判断にも検証済みSIP日足が必要。既存の見送り・保留の署名は変えない。
 
 買い・保有・売却では、本人が確認した市場・ティッカー・株式クラス・保有状態・確認時刻と判断の種類を `action_basis` に記して別査読する。確認内容・内部ID・原仮説や資料の私有参照を公開用の `reason`・`revisit_when` に転載しない。新規の本人向け `buy` では、現在のティッカーと主上場市場（MIC）に対応する商品区分を、[取引所の公表資料](https://www.nasdaqtrader.com/Trader.aspx?id=SymbolDirDefs)や発行体の開示で照合する。`ETF=Y` などでETFだと確認できた場合は[対象外](../doctrine.md#現在の非目標)とし、買いの提案には署名しない。`ETF=N` だけでは普通株とはいえず、ADRや区分未確認の銘柄も名前から判定しない。銘柄指定の調査や、市場・業種の観測に使うETFは別に扱う。
 
@@ -136,17 +156,16 @@ uv run --offline python -m tools.experiments.us_research_report check-render "$R
 
 ### 隔離Appを用意する
 
-未使用の私有ファイルに `baibai-engine db init --db "$APP_COPY"`。本番データからの隔離受入を依頼された場合の既存Appコピーは[運用手順](../../jobs/OPERATIONS.md#production-proposal-acceptance)に従う。
+`PRICE_EVIDENCE` は分析時のまま、`CALENDAR_PROOF` は提案の確認時点をカバーする受領を指すようにする。未使用の私有ファイルに `baibai-engine db init --db "$APP_COPY"`。本番データからの隔離受入を依頼された場合の既存Appコピーは[運用手順](../../jobs/OPERATIONS.md#production-proposal-acceptance)に従う。
 
 ```bash
 uv run --offline python -m tools.experiments.us_research_report proposal-digest \
-  "$REVIEWED" "$DECISION" --daily-close-proof "$PRICE_PROOF" \
+  "$REVIEWED" "$DECISION" "${PRICE_EVIDENCE[@]}" \
   --calendar-proof "$CALENDAR_PROOF"
-# 提案本文を別に査読し、その時点の暦と同じ終値の原本を用意する。
+# 提案本文を別に査読する。価格の出典は変えず、暦は保存時点をカバーするものを使う。
 uv run --offline python -m tools.experiments.us_research_report proposal-save \
   "$REVIEWED" "$DECISION" "$DECISION_REVIEW" --db "$APP_COPY" \
-  --daily-close-proof "$PRICE_PROOF" \
-  --calendar-proof "$CALENDAR_PROOF"
+  "${PRICE_EVIDENCE[@]}" --calendar-proof "$CALENDAR_PROOF"
 uv run --offline python -m tools.experiments.us_research_report proposal-show \
   --db "$APP_COPY" --proposal-id "$PROPOSAL_ID"
 ```
@@ -204,4 +223,4 @@ IEX＋SECは固定原本の診断と調査の下調べに限る。`uv run --offl
 
 `NasdaqOfficialCloseQuery` の正規要求、実応答と全文受領時刻・本文SHA、同じ日の引けを含む区間、終端ページと一意のQ/Mを照合する。受領JSON・元の応答は分け、`read_nasdaq_official_close` → `sip_official_close_fields` で `official_close` に写す。[形状と拒否条件の例](../../tests/tools/test_us_research_report_sip.py)
 
-日足の代わりにこの公式値を使う原稿は、作成・保存の四つの新規入口で `--daily-close-proof` の代わりに `--sip-proof "$AUCTION_RECEIPT" "$AUCTION_ORIGINAL"` を使う。既存の読戻しや取引所から直接受領した公式値にこの引数は不要。本番で初めて使う場合は、同じ提案ID・原稿SHAとこの価格種別を配信・認証Webで確認する。
+日足の代わりにこの公式値を使う原稿は、作成・保存の四つの新規入口で、日足の価格引数の代わりに `--sip-proof "$AUCTION_RECEIPT" "$AUCTION_ORIGINAL"` を使う。既存の読戻しや取引所から直接受領した公式値にこの引数は不要。本番で初めて使う場合は、同じ提案ID・原稿SHAとこの価格種別を配信・認証Webで確認する。

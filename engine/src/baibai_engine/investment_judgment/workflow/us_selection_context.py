@@ -296,7 +296,7 @@ def require_saved_us_candidate(
     listing: ListingKey,
     issuer_cik: str,
     financial_citations: tuple[tuple[str, datetime], ...] = (),
-) -> None:
+) -> str:
     """Verify the signed selection. Only the latest known selection may bridge a price-day lag."""
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
@@ -339,3 +339,4 @@ def require_saved_us_candidate(
                 _check_selected_filing_clock(
                     issuer_cik, financial.payload.get("issuer_observations"), financial_citations
                 )
+        return row.instrument_id
