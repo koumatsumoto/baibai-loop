@@ -663,15 +663,15 @@ class USSecDailySource:
         if not scope:
             return "unavailable"
         ref = prior.directory if prior is not None else _save_sec_directory(store, directory)
-        # Reuse an actual current SEC submission by its exact CIK.  An Alpaca
-        # roster refresh does not re-date that SEC original.
-        saved = dict(prior.submissions) if prior is not None else {}
-        known = latest.submissions if latest is not None else {}
-        for cik in sorted(scope):
-            retained_receipt = known.get(cik)
-            if retained_receipt is not None and retained_receipt.received_at <= self._clock():
-                saved[cik] = retained_receipt
-                continue
+        # A short request window must not discard eligible originals that sort
+        # after the first missing CIK. Keep their actual receipt clocks.
+        cutoff = self._clock()
+        saved = {
+            cik: ref
+            for cik, ref in (latest.submissions.items() if latest is not None else ())
+            if cik in scope and ref.received_at <= cutoff
+        }
+        for cik in sorted(scope - saved.keys()):
             try:
                 receipt = capture_sec_edgar(
                     SecEdgarQuery("submissions", cik),
@@ -692,7 +692,7 @@ class USSecDailySource:
             listing_session=session,
             listing_sha256=digest,
             directory=ref,
-            submissions={cik: orig for cik, orig in saved.items() if cik in scope},
+            submissions=saved,
         )
         sealed_at = self._clock()
         if sealed_at >= deadline:
