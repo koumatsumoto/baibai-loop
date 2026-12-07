@@ -20,7 +20,7 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
 )
 from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
 from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelectionRecord as ResearchSelection,
+    GeneratedResearchSelectionV5,
 )
 from baibai_engine.investment_judgment.workflow.workspace.files import (
     ResearchWorkspaceConflictError,
@@ -31,7 +31,7 @@ from baibai_engine.primitives.json import canonical_json
 
 
 def _validate_editable_drafts(
-    workspace: Path, manifest: Mapping[str, object], *, gate: ResearchSelection
+    workspace: Path, manifest: Mapping[str, object], *, gate: GeneratedResearchSelectionV5
 ) -> None:
     ref = manifest.get("domain_inputs_ref")
     path = workspace / "domain-inputs.yaml" if ref is None else workspace / str(ref)

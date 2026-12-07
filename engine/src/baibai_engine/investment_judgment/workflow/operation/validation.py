@@ -20,49 +20,43 @@ from baibai_engine.investment_judgment.workflow.selection import (
     ResearchTarget,
     selection_targets,
 )
-from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelectionRecord as ResearchSelection,
-)
 from baibai_engine.portfolio.ledger.events import replay_events_through
 from baibai_engine.portfolio.ledger.read import load_ledger_document
 from baibai_engine.primitives.json import canonical_json
 
 
 def validate_selection(
-    connection: sqlite3.Connection, selection: ResearchSelection, *, now: datetime
+    connection: sqlite3.Connection, selection: GeneratedResearchSelectionV5, *, now: datetime
 ) -> None:
     validate_target_purposes(connection, selection_targets(selection), now=now)
-    if isinstance(selection, GeneratedResearchSelectionV5):
-        market = latest_assessment_from_connection(
-            connection, as_of=selection.research_as_of, known_at=selection.input_known_at
+    market = latest_assessment_from_connection(
+        connection, as_of=selection.research_as_of, known_at=selection.input_known_at
+    )
+    market_projection = (
+        None if market is None else assessment_projection(market, as_of=selection.research_as_of)
+    )
+    if canonical_json(selection.inputs.saved_market_context_assessment) != canonical_json(
+        market_projection
+    ):
+        raise ValueError("saved Market Assessment differs from the selected cutoff")
+    expected = {
+        target.ticker: company_context(
+            connection,
+            target.ticker,
+            as_of=selection.research_as_of,
+            known_at=selection.input_known_at,
         )
-        market_projection = (
-            None
-            if market is None
-            else assessment_projection(market, as_of=selection.research_as_of)
-        )
-        if canonical_json(selection.inputs.saved_market_context_assessment) != canonical_json(
-            market_projection
-        ):
-            raise ValueError("saved Market Assessment differs from the selected cutoff")
-        expected = {
-            target.ticker: company_context(
-                connection,
-                target.ticker,
-                as_of=selection.research_as_of,
-                known_at=selection.input_known_at,
-            )
-            for target in selection.targets
+        for target in selection.targets
+    }
+    if canonical_json(
+        {
+            ticker: context.model_dump(mode="json")
+            for ticker, context in selection.inputs.saved_company_context.items()
         }
-        if canonical_json(
-            {
-                ticker: context.model_dump(mode="json")
-                for ticker, context in selection.inputs.saved_company_context.items()
-            }
-        ) != canonical_json(
-            {ticker: context.model_dump(mode="json") for ticker, context in expected.items()}
-        ):
-            raise ValueError("saved company context differs from the selected cutoff")
+    ) != canonical_json(
+        {ticker: context.model_dump(mode="json") for ticker, context in expected.items()}
+    ):
+        raise ValueError("saved company context differs from the selected cutoff")
 
 
 def validate_target_purposes(
@@ -86,7 +80,7 @@ def validate_target_purposes(
 
 def validate_progress(
     connection: sqlite3.Connection,
-    selection: ResearchSelection,
+    selection: GeneratedResearchSelectionV5,
     progress: ResearchProgress,
     *,
     now: datetime,

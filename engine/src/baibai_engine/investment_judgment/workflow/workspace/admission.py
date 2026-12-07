@@ -10,9 +10,7 @@ from baibai_engine.investment_judgment.workflow.operation.models import Operatio
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelectionRecord as ResearchSelection,
-)
-from baibai_engine.investment_judgment.workflow.selection import (
+    GeneratedResearchSelectionV5,
     ResearchTarget,
     selection_sha256,
     selection_targets,
@@ -43,7 +41,7 @@ def workspace_selection(
     db_path: Path | None,
     active: bool = False,
     connection: sqlite3.Connection | None = None,
-) -> ResearchSelection:
+) -> GeneratedResearchSelectionV5:
     operation = read_workspace_operation(manifest, db_path=db_path, connection=connection)
     return validate_workspace_selection(manifest, operation=operation, active=active)
 
@@ -75,7 +73,7 @@ def _manifest_operation_id(manifest: Mapping[str, object]) -> str:
 
 def validate_workspace_selection(
     manifest: Mapping[str, object], *, operation: OperationSession, active: bool = False
-) -> ResearchSelection:
+) -> GeneratedResearchSelectionV5:
     """既読Operationへの束縛を検証し、全社入力を再読・再展開しない。"""
     if _manifest_operation_id(manifest) != operation.operation_id:
         raise ResearchWorkspaceConflictError("workspace belongs to another Operation")
@@ -108,7 +106,7 @@ def require_authoring_selection(
     action: str,
     db_path: Path | None = None,
     connection: sqlite3.Connection | None = None,
-) -> ResearchSelection:
+) -> GeneratedResearchSelectionV5:
     """Use the same authoring rules for preflight and under the App publication lock."""
     selection = workspace_selection(manifest, db_path=db_path, active=True, connection=connection)
     purpose = "holding" if manifest.get("purpose") == "holding" else "new"

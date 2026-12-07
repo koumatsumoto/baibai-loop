@@ -11,7 +11,6 @@ from pydantic import JsonValue, ValidationError
 
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionV5,
-    ResearchSelectionRecord,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.models.company_financials.earnings import read_earnings_price
@@ -143,11 +142,9 @@ def _row(
 
 
 def saved_profit_context(
-    selection: ResearchSelectionRecord, *, selection_hash: str
-) -> dict[str, JsonValue] | None:
+    selection: GeneratedResearchSelectionV5, *, selection_hash: str
+) -> dict[str, JsonValue]:
     """選定時のCFとGrowthの同期間観測を並べ、同数値を独立確認にしない。"""
-    if not isinstance(selection, GeneratedResearchSelectionV5):
-        return None
     saved = selection.inputs.generation
     models = {
         (model.model_id, model.subject): (index, model)

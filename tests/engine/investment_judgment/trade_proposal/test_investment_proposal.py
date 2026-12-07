@@ -16,11 +16,6 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
     proposal_draft_sha256,
 )
 from baibai_engine.investment_judgment.trade_proposal.policy import validate_proposal_policy
-from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelection,
-    selection_sha256,
-    selection_targets,
-)
 
 
 @pytest.fixture
@@ -93,21 +88,6 @@ def test_draft_has_the_same_hash_as_the_historical_publication(payload):
     assert TradeProposal.model_validate(payload).payload() == payload
     with pytest.raises(ValidationError, match="published_at"):
         TradeProposal.model_validate(draft.payload())
-
-
-def test_scope_hash_binds_the_fixed_research_selection_fixture():
-    path = Path(__file__).parents[3] / "fixtures/domain-assessment-proposal-synthetic.json"
-    fixture = json.loads(path.read_text())
-    selected = ResearchSelection.model_validate(fixture["research_selection"])
-    proposal = TradeProposal.model_validate(fixture["investment_proposal"])
-    assert proposal.research_scope.selection_sha256 == selection_sha256(selected)
-    assert proposal.research_scope.targets == selection_targets(selected)
-    assert proposal.request_scope == selected.request.scope
-    assert proposal.as_of == selected.research_as_of
-    assert selected.inputs.analysis.run_revision_id is None
-    assert proposal.liquidity_context[0].run_revision_id is None
-    assert proposal.liquidity_context[0].analysis_as_of is None
-    assert proposal.liquidity_context[0].unavailable_reason == selected.inputs.input_gaps[0].reason
 
 
 @pytest.mark.parametrize("adv", ["0", "-1"])

@@ -397,7 +397,7 @@ class ProposalAuthoringContext:
     saved_analysis_context: JsonValue
     saved_selection_context: dict[str, JsonValue]
     saved_discovery_context: dict[str, JsonValue] | None
-    saved_profit_context: dict[str, JsonValue] | None
+    saved_profit_context: dict[str, JsonValue]
     listing_designations: ListingDesignationCheck
     tender_filing_references: TenderFilingLookup | None
 

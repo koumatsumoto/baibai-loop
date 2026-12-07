@@ -1,5 +1,5 @@
 {
-  "fixture_notice": "全て架空。#1533付録由来の完全field合成例。履歴読取用のResearchSelection schema 2とhashを保持し、現行生成モデルSelectionの作成見本にはしない。機械run無しのInputGapとADV不足を保存。実Operation行・ledger/providerのseedや発行検証の成功は主張しない。source URLは実資料ではない。",
+  "fixture_notice": "全て架空。#1533付録に基づくAssessmentと提案の保存文書例。現行Selectionを開始する例ではなく、実際の保有・発行・約定を示さない。URLも架空。",
   "assessment_publication": {
     "assessment_id": "stock-assessment-00000000-0000-4000-8000-000000000001",
     "published_at": "2026-10-14T16:06:00+09:00",
@@ -368,68 +368,6 @@
         }
       ],
       "common_factor_unclassified_tickers": []
-    }
-  },
-  "research_selection": {
-    "kind": "research_selection",
-    "schema_version": 2,
-    "request": {
-      "text": "合成例：投資提案して",
-      "scope": "specified_stocks",
-      "requested_tickers": [
-        "1234"
-      ],
-      "trigger": "user_request"
-    },
-    "research_as_of": "2026-10-14",
-    "input_known_at": "2026-10-14T16:09:00+09:00",
-    "selection_summary": "合成例：今回の対象と未調査範囲を示す",
-    "targets": [
-      {
-        "ticker": "1234",
-        "purpose": "new",
-        "rationale": "合成例：根拠を比較した",
-        "research_question": "正常利益を確認できるか",
-        "key_risk": "一時利益の誤認"
-      }
-    ],
-    "capacity": {
-      "policy_id": "research-capacity-v1",
-      "max_deep_research_targets": 3
-    },
-    "inputs": {
-      "analysis": {
-        "schema_version": 1,
-        "run_revision_id": null,
-        "analysis_as_of": null,
-        "run_at": null,
-        "screening_rules_hash": null,
-        "er_model_version": null,
-        "analyses": {},
-        "unavailable": {
-          "1234": "合成機械入力なし"
-        }
-      },
-      "market_context": {
-        "market": null,
-        "reading": null,
-        "saved_market_context_assessment": null
-      },
-      "securities_context": {
-        "1234": {
-          "market_context": null,
-          "external_assessment": null
-        }
-      },
-      "input_gaps": [
-        {
-          "ticker": "1234",
-          "reason": "合成機械入力なし",
-          "attempted_sources": [
-            "synthetic source"
-          ]
-        }
-      ]
     }
   }
 }
