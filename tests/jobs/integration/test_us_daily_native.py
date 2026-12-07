@@ -20,6 +20,7 @@ from tests.jobs.integration.test_us_daily_prices import (
 from baibai_engine.data_collection.providers.alpaca import MAX_SYMBOLS
 from baibai_engine.data_collection.providers.alpaca_sip_native import (
     PREFIX,
+    AlpacaSIPDay,
     read_alpaca_sip_day,
     save_alpaca_sip_day,
 )
@@ -128,18 +129,41 @@ def test_all_unverified_or_different_listing_evidence_does_not_replace_day():
         _save_capture(store, before_close)
 
 
-def test_conditional_publish_recovers_committed_response_loss_but_not_concurrent_change():
-    class LostResponse(MemoryR2Store):
+@pytest.mark.parametrize("lost_ack", [False, True])
+def test_matching_native_readback_uses_the_verified_day_and_exact_stored_digest(
+    lost_ack, monkeypatch
+):
+    class WriteReceipt(MemoryR2Store):
         def put_file(self, *args, **options):
-            super().put_file(*args, **options)
-            raise LakePublishError("fixture connection closed after the write")
+            result = super().put_file(*args, **options)
+            if lost_ack:
+                raise LakePublishError("fixture connection closed after the write")
+            return result
 
-    source = _collect()
-    store = LostResponse()
-    saved = _save_capture(store, source)
-    assert read_alpaca_sip_day(store, session=_FRI) == saved
+    decoded = []
+    parse = AlpacaSIPDay.model_validate_json
+
+    def read(raw):
+        decoded.append(len(raw))
+        return parse(raw)
+
+    monkeypatch.setattr(AlpacaSIPDay, "model_validate_json", read)
+    store = WriteReceipt()
+    day = prepare_alpaca_sip_day(_collect(failure="batch", missing="S00"))
+    saved = save_alpaca_sip_day(store, day)
+    assert saved is not None
+    assert saved.day == day
+    payload = store.values[_KEY].body
+    assert saved.sha256 == sha256(payload).hexdigest()
+    assert not decoded
     assert store.put_keys == [_KEY]
+    assert store.get_keys == [_KEY]
+    assert read_alpaca_sip_day(store, session=_FRI) == saved
+    assert decoded == [len(payload)]
 
+
+def test_conditional_publish_does_not_replace_concurrent_change():
+    source = _collect()
     conflicting = MemoryR2Store()
     competing = _collect(cutoff=_CLOSE + timedelta(hours=1), price=10.9)
     opponent = _save_capture(conflicting, competing)

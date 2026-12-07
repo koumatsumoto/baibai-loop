@@ -207,4 +207,5 @@ def save_alpaca_sip_day(
         verified = read_private(store, key, max_bytes=_MAX_DAY_BYTES)
         if verified is None or verified.payload != payload:
             raise LakePublishError("SIP day write outcome is unconfirmed")
-    return _read_day(verified, session=day.session)
+    # The checked read returned these exact canonical bytes, including after a lost acknowledgement.
+    return SavedAlpacaSIPDay(day=selected, sha256=sha256(verified.payload).hexdigest())
