@@ -425,15 +425,17 @@ PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activ
 <a id="指標観測とregistryの修正"></a>
 原本訂正は再取得/明示再構築、系列/式はL2定義、取得条件はData Collectionで変更する。式変更だけで再取得せず、local DELETEをcloud mergeへ流さない。
 
-```bash
-uv run baibai-jobs acquire-economic list
-uv run baibai-engine market-context reading --asof "${ASOF:?}"
-uv run baibai-jobs validate-market-context-stores
-uv run python -m tools.pmi_manifest --dry-run
-uv run python -m tools.pmi_manifest
-```
+手元で確認したいものに応じて選ぶ。
 
-validateはL2算式/L3履歴の証明でない。原本更新時だけ経済pushする。PMIは公表翌週にdry-run→manifest更新→対象月refresh→公表値照合→commit。URL訂正/同URL差替えと抽出式変更を分け、式だけなら保存PDFを再読する。403で通知が省略されてもUNAVAILABLE/Actions失敗は残り、未公表と推定しない。
+| 確認するもの | コマンド |
+| --- | --- |
+| 登録済みの経済系列 | `uv run baibai-jobs acquire-economic list` |
+| 指定日までの市場環境 | `uv run baibai-engine market-context reading --asof "${ASOF:?}"` |
+| 保存済み経済原本の整合 | `uv run baibai-jobs validate-market-context-stores` |
+
+原本の整合確認はL2の算式やL3の判断の検証ではない。経済原本を更新したときだけ公開する。
+
+**PMIの公表翌週。** `uv run python -m tools.pmi_manifest --dry-run` は公式の掲載状況を照会するが、リポジトリの登録表は書き換えない。確認だけならここで終える。更新する場合だけ `uv run python -m tools.pmi_manifest` を別に実行し、終了結果と差分を確認して対象月を取得し、公表値を照合してからcommitする。URL訂正/同URL差替えと抽出式変更を分け、式だけなら保存PDFを再読する。403で通知が省略されてもUNAVAILABLE/Actions失敗は残り、未公表と推定しない。
 
 <a id="article-acquisition"></a>
 ### 記事
