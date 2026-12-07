@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 import { Pie, PieChart, ResponsiveContainer, Tooltip, type TooltipContentProps } from 'recharts'
 
-import { fetchJson } from '../api/client'
+import { pageReads } from '../api/page-reads'
 import type {
   DashboardView,
   HoldingView,
@@ -445,31 +445,23 @@ export function DashboardPage() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    const controller = new AbortController()
-    fetchJson<DashboardView>('/api/dashboard', { signal: controller.signal })
-      .then(value => {
-        if (controller.signal.aborted) return
-        // Absent flags or collections are not an empty ledger; reject this view before rendering it.
-        if (!record(value) || typeof value.ledger_exists !== 'boolean'
-          || !recordRows(value.holdings) || !recordRows(value.reservations) || !recordRows(value.warnings)
-          || typeof value.holding_quantity_unresolved !== 'boolean'
-          || !returnOrNull(value.realized_gross_pnl_yen)
-          || !returnOrNull(value.unrealized_pnl_yen) || !returnOrNull(value.unrealized_pnl_pct)) {
-          throw new Error('資産状況の表示データが不正です。')
-        }
-        setData(value)
-      })
-      .catch((reason: unknown) => {
-        if (controller.signal.aborted) return
-        setError(reason instanceof Error ? reason.message : '資産状況を読み込めませんでした')
-      })
-    fetchJson<unknown>('/api/outcomes', { signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) setOutcomes(readOutcomesView(value)) })
-      .catch((reason: unknown) => {
-        if (controller.signal.aborted) return
-        setOutcomesError(reason instanceof Error ? reason.message : '運用成績を読み込めませんでした')
-      })
-    return () => controller.abort()
+    const { read, cancel } = pageReads()
+    read<DashboardView>('/api/dashboard', value => {
+      // Absent flags or collections are not an empty ledger; reject this view before rendering it.
+      if (!record(value) || typeof value.ledger_exists !== 'boolean'
+        || !recordRows(value.holdings) || !recordRows(value.reservations) || !recordRows(value.warnings)
+        || typeof value.holding_quantity_unresolved !== 'boolean'
+        || !returnOrNull(value.realized_gross_pnl_yen)
+        || !returnOrNull(value.unrealized_pnl_yen) || !returnOrNull(value.unrealized_pnl_pct)) {
+        throw new Error('資産状況の表示データが不正です。')
+      }
+      setData(value)
+    }, reason => setError(reason instanceof Error ? reason.message : '資産状況を読み込めませんでした'))
+    read<unknown>('/api/outcomes',
+      value => setOutcomes(readOutcomesView(value)),
+      reason => setOutcomesError(reason instanceof Error ? reason.message : '運用成績を読み込めませんでした'),
+    )
+    return cancel
   }, [])
 
   if (data === null && error === null && outcomes === null && outcomesError === null) {
