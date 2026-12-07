@@ -25,7 +25,6 @@ from baibai_engine.investment_judgment.stock_assessment.store import (
 )
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     GeneratedLiquidityContext,
-    LiquidityContext,
     PositionInput,
     ProposalConflictError,
     ProposalError,
@@ -52,9 +51,6 @@ from baibai_engine.investment_judgment.workflow.profit_context import saved_prof
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionV5,
     saved_market_assessment,
-)
-from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelectionRecord as ResearchSelection,
 )
 from baibai_engine.machine_analysis.observations.disclosures.listing_designations import (
     ListingDesignationCheck,
@@ -353,61 +349,35 @@ def collect_proposal_inputs(
 
 
 def proposal_liquidity_context(
-    selection: ResearchSelection,
-) -> tuple[LiquidityContext | GeneratedLiquidityContext, ...]:
-    if isinstance(selection, GeneratedResearchSelectionV5):
-        generation = selection.inputs.generation
-        generated: list[LiquidityContext | GeneratedLiquidityContext] = []
-        for target in selection.targets:
-            model = generation.result("market_context", target.ticker)
-            price = None if model is None else model.payload.get("price")
-            try:
-                adv = (
-                    finite_decimal(
-                        price.get("avg_turnover_20d_oku") if isinstance(price, dict) else None
-                    )
-                    * 100_000_000
-                )
-            except ValueError:
-                adv = None
-            generated.append(
-                GeneratedLiquidityContext(
-                    ticker=target.ticker,
-                    generation_id=generation.generation_id,
-                    analysis_as_of=generation.as_of,
-                    calculation_revision=None if model is None else model.calculation_revision,
-                    price_window_end=price.get("resolved_date")
-                    if isinstance(price, dict)
-                    else None,
-                    turnover_window=price.get("turnover_window")
-                    if isinstance(price, dict)
-                    else None,
-                    adv_yen=adv,
-                    unavailable_reason=None if adv is not None else "保存モデルにADV値が無い",
-                )
-            )
-        return tuple(generated)
-    snapshot = selection.inputs.analysis
-    result: list[LiquidityContext | GeneratedLiquidityContext] = []
+    selection: GeneratedResearchSelectionV5,
+) -> tuple[GeneratedLiquidityContext, ...]:
+    generation = selection.inputs.generation
+    generated: list[GeneratedLiquidityContext] = []
     for target in selection.targets:
-        row = snapshot.analyses.get(target.ticker, {})
+        model = generation.result("market_context", target.ticker)
+        price = None if model is None else model.payload.get("price")
         try:
-            adv = finite_decimal(row.get("avg_turnover_oku")) * 100_000_000
+            adv = (
+                finite_decimal(
+                    price.get("avg_turnover_20d_oku") if isinstance(price, dict) else None
+                )
+                * 100_000_000
+            )
         except ValueError:
             adv = None
-        result.append(
-            LiquidityContext(
+        generated.append(
+            GeneratedLiquidityContext(
                 ticker=target.ticker,
-                run_revision_id=snapshot.run_revision_id,
-                analysis_as_of=snapshot.analysis_as_of,
-                rules_hash=snapshot.screening_rules_hash,
+                generation_id=generation.generation_id,
+                analysis_as_of=generation.as_of,
+                calculation_revision=None if model is None else model.calculation_revision,
+                price_window_end=price.get("resolved_date") if isinstance(price, dict) else None,
+                turnover_window=price.get("turnover_window") if isinstance(price, dict) else None,
                 adv_yen=adv,
-                unavailable_reason=None
-                if adv is not None
-                else snapshot.unavailable.get(target.ticker, "保存選択snapshotにADV値が無い"),
+                unavailable_reason=None if adv is not None else "保存モデルにADV値が無い",
             )
         )
-    return tuple(result)
+    return tuple(generated)
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,7 +388,7 @@ class ProposalAuthoringContext:
     research_scope: ProposalResearchScope
     inputs: ProposalInputs
     assessments: dict[str, ReviewedAssessment]
-    liquidity_context: tuple[LiquidityContext | GeneratedLiquidityContext, ...]
+    liquidity_context: tuple[GeneratedLiquidityContext, ...]
     market_context_assessment_id: str | None
     latest_assessment_ids: dict[str, str | None]
     next_order_session: date | None
