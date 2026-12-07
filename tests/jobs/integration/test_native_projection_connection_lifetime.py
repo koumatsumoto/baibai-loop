@@ -24,7 +24,7 @@ from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.integration import calendar_native, master_native, price_native
 
 DAY = date(2026, 11, 5)
-AT = datetime(2026, 11, 5, tzinfo=UTC)
+AT = datetime(2026, 11, 5, 7, tzinfo=UTC)  # 16:00 JST, after the close for price fixtures.
 
 
 def _targets_market(database, market):

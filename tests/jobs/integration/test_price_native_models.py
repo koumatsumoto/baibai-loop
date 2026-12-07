@@ -709,3 +709,66 @@ def test_native_current_close_changes_l2_and_l3_together(
                 session,
                 row["price"],
             )
+
+
+def test_earlier_intraday_receipt_is_not_a_close_in_later_technical_history(tmp_path):
+    from baibai_engine.machine_analysis.generation.runners.technical_analysis import (
+        technical_analysis,
+    )
+
+    monday, tuesday = date(2026, 12, 7), date(2026, 12, 8)
+    store = MemoryR2Store()
+    source = PriceL1(store, tmp_path / "price")
+    source.initialize()
+    market = market_store(tmp_path / "market.sqlite", daily_bars=())
+    with sqlite3.connect(market) as connection:
+        connection.executemany(
+            "INSERT INTO jquants_market_calendar VALUES (?, '1')", [(str(monday),), (str(tuesday),)]
+        )
+
+    def receive(day, hour, close):
+        instant = datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=hour)
+        row = {
+            "Code": "13010",
+            "Date": str(day),
+            **dict.fromkeys(("O", "H", "L", "C"), close),
+            "Vo": 10,
+            "Va": 10 * close,
+            "AdjFactor": 1,
+        }
+        page = JQuantsPage(
+            "daily_bars", {"date": str(day)}, instant, json.dumps({"data": [row]}).encode()
+        )
+        receipt = PriceAttempt(instant.isoformat(), day, instant, (page,))
+        assert source.commit([receipt])["changed"] == [receipt.request_id]
+
+    def compare(expected_rows):
+        saved = model_input(
+            store,
+            source.fixed(),
+            as_of=tuesday,
+            evaluated_at=datetime(2026, 12, 8, 12, tzinfo=UTC),
+            market=market,
+        )
+        assert saved.descriptor["summary"]["coverage_status"] == "complete"
+        assert saved.descriptor["summary"]["normal_empty_days"] == 0
+        with sqlite3.connect(market) as connection:
+            assert connection.execute(
+                "SELECT status,record_count FROM source_coverage WHERE coverage_key=?",
+                ("native:" + str(monday),),
+            ).fetchone() == ("ok", 1)
+        cold = tmp_path / f"cold-{expected_rows}"
+        counts = rebuild_saved_input(store, saved, start=monday, end=tuesday, output=cold)
+        assert counts["rows"] == expected_rows
+        assert set(pq.read_table(cold / "daily_bars.parquet").column("traded_at").to_pylist()) == (
+            {str(monday), str(tuesday)} if expected_rows == 2 else {str(tuesday)}
+        )
+        path = technical_analysis(market, ticker="1301", as_of=tuesday)["price_path"]
+        assert path["current_price"] == 110
+        return path["observations"]["R1"]["value"]
+
+    receive(monday, 5, 100)  # 14:00 JST, genuinely received but not a close
+    receive(tuesday, 7, 110)  # 16:00 JST, the current close really is available
+    assert compare(1) is None
+    receive(monday, 7, 100)  # even the same bytes, now confirmed after close
+    assert compare(2) == pytest.approx(0.1)

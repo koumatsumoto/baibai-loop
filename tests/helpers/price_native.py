@@ -38,18 +38,16 @@ def seed_prices(store, market: Path, directory: Path, *, as_of: date | None = No
     return _commit_price_groups(owner, grouped, as_of=as_of)
 
 
-_FIXTURE_MIDNIGHT = time(0)
+_FIXTURE_CLOSE = time(7)  # 16:00 JST: these fixtures contain finalized daily bars.
 
 
-def _commit_price_groups(
-    owner: PriceL1, grouped, *, as_of: date | None, received_at: time = _FIXTURE_MIDNIGHT
-) -> date:
+def _commit_price_groups(owner: PriceL1, grouped, *, as_of: date | None) -> date:
     first = date.fromisoformat(min(grouped)) if grouped else (as_of or date(2026, 1, 5))
     last = max(date.fromisoformat(max(grouped)), as_of or first) if grouped else first
     attempts = []
     for index in range((last - first).days + 1):
         day = first + timedelta(days=index)
-        at = datetime.combine(day, received_at, tzinfo=UTC)
+        at = datetime.combine(day, _FIXTURE_CLOSE if grouped.get(day.isoformat()) else time(0), UTC)
         query = {"date": day.isoformat()}
         page = JQuantsPage(
             "daily_bars", query, at, json.dumps({"data": grouped.get(day.isoformat(), [])}).encode()
@@ -67,14 +65,13 @@ def project_price_records(market: Path, records) -> None:
     grouped = {}
     for record in records:
         grouped.setdefault(record["Date"][:10], []).append(record)
-    close_received = time(7)  # 16:00 JST; these fixtures represent finalized daily bars.
-    last = _commit_price_groups(owner, grouped, as_of=None, received_at=close_received)
+    last = _commit_price_groups(owner, grouped, as_of=None)
     open_connection(market).close()
     model_input(
         store,
         owner.fixed(),
         as_of=last,
-        evaluated_at=datetime.combine(last, close_received, tzinfo=UTC),
+        evaluated_at=datetime.combine(last, _FIXTURE_CLOSE, tzinfo=UTC),
         market=market,
     )
 

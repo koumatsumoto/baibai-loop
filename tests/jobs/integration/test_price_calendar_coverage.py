@@ -702,7 +702,9 @@ def test_old_closed_gaps_outside_acquisition_window_reach_normal_daily_and_cold_
     day = LAST + timedelta(days=1)
     requests = []
     while day <= today:
-        requests.append(price_attempt(day, rows=None if day == today else []))
+        requests.append(
+            price_attempt(day, at=AT + timedelta(days=2), rows=None if day == today else [])
+        )
         day += timedelta(days=1)
     price.commit(requests)
     calendar.commit(

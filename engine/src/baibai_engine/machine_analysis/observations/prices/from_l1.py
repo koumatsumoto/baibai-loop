@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import pyarrow as pa  # type: ignore[import-untyped]
@@ -20,6 +20,8 @@ from baibai_engine.machine_analysis.observations.prices.jquants_normalization im
     normalize_daily_bars,
 )
 from baibai_engine.machine_analysis.observations.prices.snapshot_contracts import JQUANTS_DAILY_BARS
+from baibai_engine.primitives.jquants_calendar import cash_equity_close_time
+from baibai_engine.primitives.time import JST
 from baibai_engine.storage.snapshots.models import CoverageStatus
 
 # The old cold Parquet fields were all nullable, independent of the Lake key constraints.
@@ -50,6 +52,7 @@ class PriceDay:
     rejected_count: int
     excluded_count: int
     incomplete_requests: int
+    received_row_count: int
 
     def receipt_row(self) -> PriceReceiptRow:
         return (
@@ -99,7 +102,7 @@ def rebuild_price_days(
     for day in sorted(wanted):
         chosen = selected.get(day)
         if chosen is None:
-            output[day] = PriceDay(day, None, (), "unavailable", 0, 0, incomplete[day])
+            output[day] = PriceDay(day, None, (), "unavailable", 0, 0, incomplete[day], 0)
             continue
         identity, request = chosen
         normalized = None if prepared is None else prepared.get(identity, request)
@@ -107,14 +110,21 @@ def rebuild_price_days(
             normalized = normalize_daily_bars(request.records())
         if any(str(row[1]) != day.isoformat() for row in normalized.rows):
             raise ValueError("daily price payload contains a date outside the request")
+        # Keep the original receipt in L1. A pre-close observation is not a
+        # daily close, even after a later session has published. Cross-close
+        # page chains have already been rejected by the native reader.
+        provisional = bool(normalized.rows) and request.received_at < datetime.combine(
+            day, cash_equity_close_time(day), JST
+        )
         output[day] = PriceDay(
             day,
             identity,
-            tuple(normalized.rows),
+            () if provisional else tuple(normalized.rows),
             normalized.status,
             normalized.rejected_count,
             normalized.excluded_count,
             incomplete[day],
+            len(normalized.rows),
         )
     return output
 
