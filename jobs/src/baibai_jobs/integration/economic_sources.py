@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import filecmp
-import hashlib
 import json
 import os
 import shutil
@@ -38,7 +36,7 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
     RemoteObject,
 )
-from baibai_engine.storage.snapshots.sources import sha256_file
+from baibai_engine.storage.snapshots.sources import sha256_file, upload_checksums
 from baibai_engine.storage.sqlite.merge import MergeError
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 from baibai_jobs.acquisition.economic_input_retirement import (
@@ -86,16 +84,14 @@ def _publish_current(
     expected: str,
     before_put: Callable[[], None],
 ) -> RemoteObject:
-    digest = sha256_file(path)
-    with path.open("rb") as stream:
-        md5 = hashlib.file_digest(stream, lambda: hashlib.md5(usedforsecurity=False)).digest()
+    digest, content_md5, _ = upload_checksums(path)
     before_put()
     with suppress(LakePublishError):
         store.put_file(
             KEY,
             path,
             sha256=digest,
-            content_md5=base64.b64encode(md5).decode(),
+            content_md5=content_md5,
             content_type="application/vnd.sqlite3",
             if_match=expected,
         )
