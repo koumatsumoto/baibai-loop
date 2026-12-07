@@ -93,11 +93,15 @@ def native_sip_scope(plan: USDailyPricePlan) -> tuple[dict[str, UUID], str]:
     return by_symbol, sha256(canonical_json(sorted(scope))).hexdigest()
 
 
-def require_native_sip_scope(
-    day: AlpacaSIPDay, plan: USDailyPricePlan, *, closed_at: datetime
-) -> dict[str, UUID]:
-    """Check the actual saved membership, not just its stated digest and count."""
-    by_symbol, digest = native_sip_scope(plan)
+def unverified_sip_symbols(
+    day: AlpacaSIPDay,
+    plan: USDailyPricePlan,
+    scope: tuple[dict[str, UUID], str],
+    *,
+    closed_at: datetime,
+) -> set[str]:
+    """Return pending symbols only after checking the saved membership against this plan."""
+    by_symbol, digest = scope
     day.require_scope(plan.price_session, closed_at, len(plan.targets), digest)
     by_id = {by_symbol[target.listing_key[1]]: target.listing_key for target in plan.targets}
     observed = day.bars + day.zero_volume
@@ -106,7 +110,8 @@ def require_native_sip_scope(
         by_id[bar.asset_id] != (bar.mic, bar.symbol) for bar in observed
     ):
         raise ValueError("saved SIP membership differs from the pinned listing")
-    return by_symbol
+    pending = set(day.unverified)
+    return {symbol for symbol, asset in by_symbol.items() if asset in pending}
 
 
 def latest_closed_us_session(
@@ -145,7 +150,6 @@ def collect_current_us_daily_prices(
     close_as_of: datetime | None = None,
     request_end_at: datetime | None = None,
     closed_session_pin: bool = False,
-    previous_day: AlpacaSIPDay | None = None,
     wait_and_retry: Callable[[BarsCapture], bool] | None = None,
 ) -> USDailyPriceCollection | None:
     """Collect SIP raw USD observations after the latest confirmed NY regular close.
@@ -186,7 +190,6 @@ def collect_current_us_daily_prices(
         attempt_id=attempt_id,
         clock=clock,
         transport=transport,
-        previous_day=previous_day,
         wait_and_retry=wait_and_retry,
     )
 
@@ -200,7 +203,7 @@ def collect_planned_us_daily_prices(
     clock: Callable[[], datetime],
     transport: Callable[[str], BarsResponse],
     request_end_at: datetime | None = None,
-    previous_day: AlpacaSIPDay | None = None,
+    retry_symbols: set[str] | None = None,
     wait_and_retry: Callable[[BarsCapture], bool] | None = None,
 ) -> USDailyPriceCollection:
     """Capture a fixed scope after its verified close, without deciding its roster basis."""
@@ -212,12 +215,6 @@ def collect_planned_us_daily_prices(
                 for batch in plan.batches
             ),
         )
-    retry_symbols: set[str] | None = None
-    if previous_day is not None:
-        by_symbol = require_native_sip_scope(previous_day, plan, closed_at=closed_at)
-        pending = set(previous_day.unverified)
-        retry_symbols = {symbol for symbol, asset in by_symbol.items() if asset in pending}
-
     receipts: list[USPriceBatchReceipt] = []
     stop = False
     for offset, batch in enumerate(plan.batches, 1):

@@ -478,9 +478,20 @@ def partial_day(run):
     return stamp, assets, store, saved
 
 
-def test_partial_same_request_scope_fetches_only_unverified_groups(run, partial_day):
+def test_partial_same_request_scope_fetches_only_unverified_groups(run, partial_day, monkeypatch):
+    from baibai_jobs.integration import us_daily_prices
+
     stamp, _, store, saved = partial_day
     starts = []
+    serialized_scopes = []
+    canonical = us_daily_prices.canonical_json
+
+    def count_scope(rows):
+        assert len(rows) == saved.day.expected
+        serialized_scopes.append(len(rows))
+        return canonical(rows)
+
+    monkeypatch.setattr(us_daily_prices, "canonical_json", count_scope)
 
     def denied(request, symbols):
         starts.append(symbols[0])
@@ -495,6 +506,8 @@ def test_partial_same_request_scope_fetches_only_unverified_groups(run, partial_
     assert code == 0
     assert report["sip_prices"]["http_errors"] == [403]
     assert starts == ["S20"]
+    assert len(serialized_scopes) <= 2
+    serialized_scopes.clear()
     assert store.put_keys == puts
     assert read_alpaca_sip_day(store, session=_FRI) == saved
 
@@ -503,6 +516,8 @@ def test_partial_same_request_scope_fetches_only_unverified_groups(run, partial_
     assert code == 0
     assert report["sip_prices"]["status"] == "saved"
     assert starts == ["S20"]
+    assert len(serialized_scopes) <= 2
+    serialized_scopes.clear()
     repaired = read_alpaca_sip_day(store, session=_FRI)
     assert repaired is not None
     assert repaired.day.scope_sha256 == saved.day.scope_sha256
@@ -517,6 +532,7 @@ def test_partial_same_request_scope_fetches_only_unverified_groups(run, partial_
     assert code == 0
     assert report["sip_prices"]["status"] == "already_saved"
     assert starts == []
+    assert serialized_scopes == []
     assert store.put_keys == puts
     assert read_alpaca_sip_day(store, session=_FRI) == repaired
 
