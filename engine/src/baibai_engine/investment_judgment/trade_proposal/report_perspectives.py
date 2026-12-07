@@ -679,12 +679,13 @@ def estimate_missing(
     i, model = target.inputs, target.model
     g = _obj(i.get("generation"))
     generation_id = g.get("generation_id")
+    rows: list[Row] = []
     chart: Row = {
         "selection_sha256": selection_sha256,
         "input_known_at": cutoff,
         "research_as_of": limit,
         "generation_id": generation_id,
-        "rows": [],
+        "rows": rows,
     }
     external = model("external_assessment", ticker)
     if external.get("monex_fiscal_eps") is not None:
@@ -694,12 +695,10 @@ def estimate_missing(
             pass
         else:
             eps = fixed.monex_fiscal_eps
-            clock = _stamp(g.get("evaluation_time"))
             if (
                 eps is not None
                 and eps.reference_eps is not None
-                and clock is not None
-                and fixed.evaluated_at <= clock
+                and fixed.evaluated_at <= target.model_evaluated_at
                 and eps.received_at_utc.astimezone(JST).date() <= target.model_as_of
             ):
                 chart["monex_fiscal_eps"] = {
@@ -707,62 +706,70 @@ def estimate_missing(
                     "received_at_utc": eps.received_at_utc,
                     **eps.reference_eps.model_dump(mode="json", exclude={"rolling_one_year"}),
                 }
-    if set(MODELS) <= recorded:
-        return chart if "monex_fiscal_eps" in chart else None
-    sec = target.market(ticker)
-    global_market = model("market_context", "market")
-    f, growth, ext, technical = (
-        model(k, ticker)
-        for k in (
-            "company_financials",
-            "company_growth",
-            "external_assessment",
-            "technical_analysis",
-        )
+    # Only missing perspectives need model-derived readings. EPS above is a separate source.
+    sec = (
+        target.market(ticker)
+        if not {"company_financials", "technical_analysis"} <= recorded
+        else {}
     )
-    peers = _at(g, "subject_plan", ticker, "related_subjects")
-    industry_facts = [
-        r
-        for s in (peers if isinstance(peers, list) else [])
-        if isinstance(s, str)
-        and s.startswith("industry:")
-        and (
-            r := _article(
-                model("industry_trends", s), "industry", s.removeprefix("industry:"), limit, cutoff
-            )
-        )
-        is not None
-    ]
-    readings = (
-        _finance(
-            f,
-            target.model_as_of,
-            target.model_evaluated_at,
-            cash_flow_limit(
-                sec, ticker=ticker, known_on=target.model_evaluated_at.astimezone(JST).date()
-            ),
-        ),
-        _growth(growth, limit),
-        _with_context(
-            _market_proxy(_obj(global_market.get("market")), limit),
-            _article(
-                model("social_trends", "market:global"),
-                "social",
-                "jp-monetary-policy",
-                limit,
-                cutoff,
-            )
-            or _household_economy(global_market, limit, cutoff),
-        ),
-        _external(ext, ticker, limit, cutoff),
-        _with_context(_technical(technical, sec, limit), _sector_price(sec, limit)),
-        max(industry_facts, key=lambda r: r.observed_on or date.min) if industry_facts else None,
-        None,  # 社会動向の作者判断に、市場統計や政策決定を自動で代入しない。
-    )
-    rows = []
-    for m, r in zip(MODELS, readings, strict=True):
+    for m in MODELS:
         if m in recorded:
             continue
+        match m:
+            case "company_financials":
+                r = _finance(
+                    model(m, ticker),
+                    target.model_as_of,
+                    target.model_evaluated_at,
+                    cash_flow_limit(
+                        sec,
+                        ticker=ticker,
+                        known_on=target.model_evaluated_at.astimezone(JST).date(),
+                    ),
+                )
+            case "company_growth":
+                r = _growth(model(m, ticker), limit)
+            case "market_context":
+                global_market = model(m, "market")
+                r = _with_context(
+                    _market_proxy(_obj(global_market.get("market")), limit),
+                    _article(
+                        model("social_trends", "market:global"),
+                        "social",
+                        "jp-monetary-policy",
+                        limit,
+                        cutoff,
+                    )
+                    or _household_economy(global_market, limit, cutoff),
+                )
+            case "external_assessment":
+                r = _external(external, ticker, limit, cutoff)
+            case "technical_analysis":
+                r = _with_context(
+                    _technical(model(m, ticker), sec, limit), _sector_price(sec, limit)
+                )
+            case "industry_trends":
+                peers = _at(g, "subject_plan", ticker, "related_subjects")
+                industry_facts = (
+                    fact
+                    for subject in (peers if isinstance(peers, list) else [])
+                    if isinstance(subject, str)
+                    and subject.startswith("industry:")
+                    and (
+                        fact := _article(
+                            model(m, subject),
+                            "industry",
+                            subject.removeprefix("industry:"),
+                            limit,
+                            cutoff,
+                        )
+                    )
+                    is not None
+                )
+                r = max(industry_facts, key=lambda fact: fact.observed_on or date.min, default=None)
+            case _:
+                # 社会動向の作者判断に市場統計や政策決定を代入しない。
+                r = None
         if r is None:
             if (gap := _OBSERVATION_GAPS.get(m)) is None:
                 continue
@@ -782,4 +789,4 @@ def estimate_missing(
                 "source_url": r.source_url,
             }
         )
-    return {**chart, "rows": rows} if rows or "monex_fiscal_eps" in chart else None
+    return chart if rows or "monex_fiscal_eps" in chart else None
