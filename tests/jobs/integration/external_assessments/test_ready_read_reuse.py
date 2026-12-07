@@ -212,6 +212,15 @@ def test_create_only_objects_use_one_get_while_current_markers_are_rechecked(
 
     # The independently loaded ready selection has an expected body digest.
     pinned.clear()
-    assert len(load_ready(store, second).stages) == 2
+    prepared = load_ready(store, second)
+    assert len(prepared.stages) == 2
     assert pinned[0] == second["key"]
     assert len(pinned) == 3
+
+    # A resumed export reuses the same two frozen cohorts and ready reference.
+    fixed_keys = set(pinned)
+    checked.clear()
+    assert save_ready(store, prepared) == second
+    assert Counter(key for key in checked if key in fixed_keys) == Counter(fixed_keys)
+    assert fixed_keys.isdisjoint(store.head_keys)
+    assert not store.put_keys
