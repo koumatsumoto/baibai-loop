@@ -154,11 +154,13 @@ def test_assets_cli_uses_all_unfiltered_peers_and_same_book_period(tmp_path, cap
     ]
     before = runs.read_bytes()
     calls = []
+    statements = []
     original = owner.stream_generation_subjects_from_connection
 
     def limited(connection, generation_id, **kwargs):
         assert connection.in_transaction
         assert connection.execute("PRAGMA database_list").fetchone()[2] == str(runs)
+        connection.set_trace_callback(statements.append)
         calls.append((generation_id, kwargs))
         return original(connection, generation_id, **kwargs)
 
@@ -175,6 +177,9 @@ def test_assets_cli_uses_all_unfiltered_peers_and_same_book_period(tmp_path, cap
     assert calls[0][0] == gen.generation_id
     assert calls[0][1]["model_ids"] == ("company_financials",)
     assert set(calls[0][1]["subjects"]) == set(stocks)
+    # An all-stock PBR comparison streams the fixed financial model, not one SQL per peer.
+    reads = [sql for sql in statements if "FROM generated_model" in sql]
+    assert len(reads) == 1
     meta = result["reported_book_comparison"]
     assert "推計簿価" in result["question"]
     assert "分母は推計簿価" in meta["meaning"]
