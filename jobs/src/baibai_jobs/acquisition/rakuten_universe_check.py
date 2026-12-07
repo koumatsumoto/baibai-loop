@@ -20,7 +20,7 @@ from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     RakutenOrdinaryRow,
     RakutenOrdinarySnapshot,
     RakutenRestrictionRow,
-    cover_current_rakuten_catalog_targets,
+    eligible_rakuten_listing_keys,
     parse_rakuten_ordinary_snapshot,
     rakuten_exchange_name,
     rakuten_listing_key,
@@ -158,10 +158,7 @@ def _assemble_master(
         for row in joined.rakuten.rows
         if row.state == "catalog_target"
     )
-    eligible = sum(
-        row.state == "eligible"
-        for row in cover_current_rakuten_catalog_targets(targets, listings=joined.slice.rows)
-    )
+    eligible = len(eligible_rakuten_listing_keys(targets, listings=joined.slice.rows))
     if not eligible:
         raise ValueError("no SIP-eligible Rakuten catalog targets in the current master")
     write_private_listing_master_pin(

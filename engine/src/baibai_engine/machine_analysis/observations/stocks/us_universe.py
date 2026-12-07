@@ -16,7 +16,6 @@ from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
     PrimaryUSVenue,
     USListing,
-    USSymbolDirectory,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
@@ -38,20 +37,6 @@ _BROKER_EXCHANGE_BY_MIC: dict[str, str] = {venue: name for name, venue in _BUYAB
 # NYSE CQS .A/.B are regular classes; preferred and warrant suffixes are distinct.
 # The primary native name is display text and can omit "Common Stock" (e.g. LEN.B).
 _NYSE_BROKER_CLASS = re.compile(r"([A-Z]+) ([AB])")
-
-type CoverageState = Literal[
-    "eligible",
-    "sell_only",
-    "buy_suspended",
-    "unknown_buyability",
-    "unsupported_venue",
-    "unmapped_alpaca_symbol",
-    "missing_listing_directory",
-    "no_matching_listing",
-    "ambiguous_primary_listing",
-    "exchange_fund",
-    "exchange_depositary",
-]
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,126 +214,49 @@ def _rakuten_broker_key(ticker: str, exchange: str) -> tuple[str, str]:
     return exchange, listing_key[1] if listing_key is not None else ticker
 
 
-@dataclass(frozen=True, slots=True)
-class RakutenUSCoverageRow:
-    ticker: str
-    broker_exchange: str
-    state: CoverageState
-    venue: PrimaryUSVenue | None = None
-    security_name: str | None = None
-    alpaca_symbol: str | None = None
-
-
-def cover_rakuten_us_ordinary_shares(
-    broker_rows: Iterable[RakutenOrdinaryRow],
-    *,
-    reported_count: int,
-    directories: Iterable[USSymbolDirectory],
-) -> tuple[RakutenUSCoverageRow, ...]:
-    """Classify a complete current broker capture, without network, storage or price admission.
-
-    The provider's "tradable" filter alone is not a buyability proof. The current official
-    catalog and restrictions establish screening scope, not order acceptance.
-    Ordinary classification comes from the broker capture, not from the absence of the ETF flag.
-    Explicitly named depositary securities and flagged funds do not qualify. NYSE class notation
-    is matched against the native CQS listing. Eligibility here establishes neither Alpaca
-    asset identity or observations nor execution readiness.
-    """
-    rows = tuple(broker_rows)
-    if type(reported_count) is not int or reported_count < 1 or len(rows) != reported_count:
-        raise ValueError("incomplete Rakuten ordinary-share capture")
-    scope = tuple(directories)
-    if not scope or len({directory.file for directory in scope}) != len(scope):
-        raise ValueError("missing or repeated Nasdaq Trader directory")
-    return _cover_rakuten_listings(rows, (row for directory in scope for row in directory.listings))
-
-
-def cover_current_rakuten_catalog_targets(
+def eligible_rakuten_listing_keys(
     targets: Iterable[tuple[ListingKey, str]],
     *,
     listings: Iterable[ListingMasterRow],
-) -> tuple[RakutenUSCoverageRow, ...]:
-    """Use the shared symbol/issue rules with already-bound current broker targets."""
-    rows: list[RakutenOrdinaryRow] = []
+) -> tuple[ListingKey, ...]:
+    """Return price-request keys for already-bound current broker catalog targets.
+
+    Buy restrictions belong to the broker capture. Here a target still needs one
+    matching native venue, an ordinary issue and an exact Alpaca request symbol.
+    """
+    by_symbol: dict[str, dict[str, USListing]] = {}
+    for row in listings:
+        venue, symbol = row.key
+        if (
+            row.listing_state == "listed"
+            and venue in _BROKER_EXCHANGE_BY_MIC
+            and row.issue_type in ("fund", "not_flagged_fund")
+            and row.security_name is not None
+        ):
+            by_symbol.setdefault(symbol, {})[venue] = USListing(
+                cast("PrimaryUSVenue", venue), symbol, row.security_name, row.issue_type == "fund"
+            )
+
+    seen: set[ListingKey] = set()
+    eligible: list[ListingKey] = []
     for key, ticker in targets:
-        exchange = _BROKER_EXCHANGE_BY_MIC.get(key[0])
+        venue, symbol = key
+        exchange = _BROKER_EXCHANGE_BY_MIC.get(venue)
         if exchange is None or rakuten_listing_key(ticker, exchange) != key:
             raise ValueError("current Rakuten target must identify the exact exchange listing")
-        rows.append(RakutenOrdinaryRow(ticker, exchange, "buyable"))
-    supported_listings = (
-        USListing(
-            cast("PrimaryUSVenue", row.key[0]),
-            row.key[1],
-            row.security_name,
-            row.issue_type == "fund",
-        )
-        for row in listings
-        if row.listing_state == "listed"
-        and row.key[0] in _BROKER_EXCHANGE_BY_MIC
-        and row.issue_type in ("fund", "not_flagged_fund")
-        and row.security_name is not None
-    )
-    return _cover_rakuten_listings(rows, supported_listings)
-
-
-def _cover_rakuten_listings(
-    rows: Iterable[RakutenOrdinaryRow], native_listings: Iterable[USListing]
-) -> tuple[RakutenUSCoverageRow, ...]:
-    listings: dict[str, dict[PrimaryUSVenue, USListing]] = {}
-    covered_venues: set[PrimaryUSVenue] = set()
-    for listing_row in native_listings:
-        covered_venues.add(listing_row.venue)
-        listings.setdefault(listing_row.ticker, {})[listing_row.venue] = listing_row
-    seen: set[tuple[str, str]] = set()
-    results: list[RakutenUSCoverageRow] = []
-    for row in rows:
-        ticker, exchange = row.ticker.strip(), rakuten_exchange_name(row.exchange.strip())
-        if not ticker or not ticker.isprintable() or not exchange or not exchange.isprintable():
+        if not ticker or not ticker.isprintable():
             raise ValueError("incomplete Rakuten ordinary-share row")
-        if row.buy_status not in ("buyable", "sell_only", "buy_suspended", "unknown"):
-            raise ValueError("unknown Rakuten buyability label")
-        listing_key = rakuten_listing_key(ticker, exchange)
-        venue, symbol = listing_key if listing_key is not None else (None, ticker)
-        same_symbol = listings.get(symbol, {})
-        listing = same_symbol.get(venue) if venue is not None else None
-        # Two verified spellings of one share class are not two broker rows.
-        key = (exchange, symbol if listing is not None else ticker)
         if key in seen:
             raise ValueError("duplicate Rakuten ordinary-share row")
         seen.add(key)
-        state: CoverageState
-        if row.buy_status == "sell_only":
-            state = "sell_only"
-        elif row.buy_status == "buy_suspended":
-            state = "buy_suspended"
-        elif row.buy_status == "unknown":
-            state = "unknown_buyability"
-        elif venue is None:
-            state = "unsupported_venue"
-        elif venue not in covered_venues:
-            state = "missing_listing_directory"
-        elif not is_alpaca_symbol(symbol):
-            state = "unmapped_alpaca_symbol"
-        elif len(same_symbol) > 1:
-            state = "ambiguous_primary_listing"
-        elif listing is None:
-            state = "no_matching_listing"
-        elif listing.fund_flag:
-            state = "exchange_fund"
-        elif listing.declared_depositary:
-            state = "exchange_depositary"
-        else:
-            state = "eligible"
-        results.append(
-            RakutenUSCoverageRow(
-                ticker=ticker,
-                broker_exchange=exchange,
-                state=state,
-                venue=venue,
-                alpaca_symbol=symbol if state == "eligible" else None,
-                security_name=(
-                    listing.security_name if listing is not None and len(same_symbol) == 1 else None
-                ),
-            )
-        )
-    return tuple(sorted(results, key=lambda row: (row.broker_exchange, row.ticker)))
+        matches = by_symbol.get(symbol, {})
+        listing = matches.get(venue)
+        if (
+            listing is not None
+            and len(matches) == 1
+            and is_alpaca_symbol(symbol)
+            and not listing.fund_flag
+            and not listing.declared_depositary
+        ):
+            eligible.append(key)
+    return tuple(sorted(eligible))
