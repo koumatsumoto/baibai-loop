@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from hashlib import sha256
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -31,6 +32,7 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.observations.financials import sec_filing_cover
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecCompanyFactsCapture,
     sec_filing_index_url,
@@ -292,6 +294,20 @@ def test_original_filing_and_cover_are_replayed_only_at_their_actual_clocks(targ
         )
         is None
     )
+
+
+def test_both_bound_classes_share_the_filing_read_but_only_the_witnessed_class_gets_operands(
+    target, originals, monkeypatch
+):
+    store, _, _, cutoff = originals
+    parse = Mock(wraps=sec_filing_cover._parse_xhtml)
+    monkeypatch.setattr(sec_filing_cover, "_parse_xhtml", parse)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    assert set(result.sec.by_instrument) == {"us:alpaca:class-a", "us:alpaca:class-c"}
+    assert set(result.operands_by_instrument) == {"us:alpaca:class-c"}
+    assert result.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
+    assert parse.call_count == 1
 
 
 def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, originals):
