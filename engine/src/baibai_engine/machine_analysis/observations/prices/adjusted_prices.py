@@ -36,8 +36,12 @@ def read_price_bars(
 _PRICE_BATCH_TICKERS = 64
 
 
+def price_ticker_batches(tickers: Sequence[str]) -> Iterator[tuple[str, ...]]:
+    return batched(sorted(set(tickers)), _PRICE_BATCH_TICKERS, strict=False)
+
+
 def iter_price_bar_batches(
-    path: Path, *, start: date, end: date, tickers: Sequence[str] | None = None
+    path: Path, *, start: date, end: date, tickers: Sequence[str]
 ) -> Iterator[tuple[tuple[str, ...], dict[str, list[price_models.PriceBar]]]]:
     """Read an inclusive price window in fixed ticker batches from a held Market seal.
 
@@ -46,19 +50,7 @@ def iter_price_bar_batches(
     before delivering its batch; the caller owns the immutable seal throughout.
     Explicitly requested missing prices remain in the batch's planned subjects.
     """
-    if tickers is None:
-        with closing(connect_read_only(path)) as connection:
-            keys = tuple(
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT DISTINCT ticker FROM jquants_daily_bars "
-                    "WHERE traded_at BETWEEN ? AND ? ORDER BY ticker",
-                    (start.isoformat(), end.isoformat()),
-                )
-            )
-    else:
-        keys = tuple(sorted(set(tickers)))
-    for batch in batched(keys, _PRICE_BATCH_TICKERS, strict=False):
+    for batch in price_ticker_batches(tickers):
         with closing(connect_read_only(path)) as connection:
             connection.execute("BEGIN")
             bars = read_adjusted_bars(connection, tickers=batch, start=start, end=end)

@@ -24,6 +24,7 @@ from baibai_engine.machine_analysis.generation.edinet_inputs import EdinetModelI
 from baibai_engine.machine_analysis.generation.runners.market_snapshot import (
     PreparedMarketContext,
     build_market_snapshot,
+    common_stock_price_tickers,
     market_context_price_start,
     prepare_market_context_from_bars,
 )
@@ -184,6 +185,7 @@ def _read_market_price_inputs(
             (window[0] for window in path_calendar.windows.values() if window is not None),
             default=path_calendar.expected_price_date or as_of,
         )
+        issuer_scope = canonical_json(subjects)
         # Keep the provider's own gross market cap as a separate observation.
         # It can lag or use another basis and is never a replacement denominator.
         provider_capital: dict[str, dict[str, object]] = {}
@@ -191,8 +193,9 @@ def _read_market_price_inputs(
             for ticker, close, market_cap, high, low, volume, turnover in connection.execute(
                 "SELECT ticker,close,market_cap_million_yen,high,low,volume,turnover_value "
                 "FROM jquants_daily_bars "
-                "WHERE traded_at=? AND close IS NOT NULL AND market_cap_million_yen IS NOT NULL",
-                (path_calendar.expected_price_date.isoformat(),),
+                "WHERE traded_at=? AND close IS NOT NULL AND market_cap_million_yen IS NOT NULL "
+                "AND ticker IN (SELECT value FROM json_each(?))",
+                (path_calendar.expected_price_date.isoformat(), issuer_scope),
             ):
                 if not all(
                     isinstance(value, (int, float)) and isfinite(value) and value > 0
@@ -221,8 +224,8 @@ def _read_market_price_inputs(
         action_rows = connection.execute(
             "SELECT ticker,traded_at,adjustment_factor,ex_right_type FROM jquants_daily_bars "
             "WHERE traded_at<=? AND (adjustment_factor!=1.0 OR ex_right_type IS NOT NULL) "
-            "ORDER BY ticker,traded_at",
-            (as_of.isoformat(),),
+            "AND ticker IN (SELECT value FROM json_each(?)) ORDER BY ticker,traded_at",
+            (as_of.isoformat(), issuer_scope),
         )
         for event in _adjustment_events_from_rows(action_rows):
             events[event.ticker].append(event)
@@ -235,7 +238,10 @@ def _read_market_price_inputs(
     def market_bars() -> Iterator[tuple[str, list[PriceBar]]]:
         # Price adjustments only use factors after the quote through as_of.
         # Full issuer bars and corporate-action evidence are read separately.
-        for _, batch in iter_price_bar_batches(path, start=shared_start, end=as_of):
+        tickers = (*subjects, *ETF_PRICE_BENCHMARKS, *common_stock_price_tickers(master))
+        for _, batch in iter_price_bar_batches(
+            path, start=shared_start, end=as_of, tickers=tickers
+        ):
             for ticker, bars in batch.items():
                 if ticker in ETF_PRICE_BENCHMARKS:
                     benchmarks[ticker] = bars

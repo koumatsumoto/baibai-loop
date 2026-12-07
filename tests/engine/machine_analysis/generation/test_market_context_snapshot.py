@@ -299,6 +299,11 @@ class BuildMarketSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             sqlite_path = Path(tmpdir) / "market.sqlite"
             _insert_bars(sqlite_path, "OLD1", [100 * 1.01**i for i in range(30)], end=_ASOF)
+            with closing(open_connection(sqlite_path)) as db, db:
+                db.execute(
+                    "INSERT INTO jquants_daily_bars(ticker,traded_at,close,adjustment_factor) "
+                    "VALUES ('OLD1','2026-04-31',100.0,1.0)"
+                )
             live_day = _ASOF - timedelta(days=1)
             _insert_bars(sqlite_path, "LIVE", [100.0] * 29 + [110.0], end=live_day)
             for other in ("FUND", "UNCL"):

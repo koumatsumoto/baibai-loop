@@ -24,7 +24,10 @@ from baibai_engine.machine_analysis.models.market_context.snapshot import (
     _Series,
     calculate_market_snapshot,
 )
-from baibai_engine.machine_analysis.observations.prices.adjusted_prices import read_adjusted_bars
+from baibai_engine.machine_analysis.observations.prices.adjusted_prices import (
+    price_ticker_batches,
+    read_adjusted_bars,
+)
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_reader import (
     read_latest_daily_bar_date,
@@ -63,6 +66,15 @@ def market_context_price_start(
         _weekly_price_start(asof_date, history_weeks),
         asof_date
         - timedelta(days=max(SECURITY_LOOKBACK_CALENDAR_DAYS, _BENCHMARK_LOOKBACK_CALENDAR_DAYS)),
+    )
+
+
+def common_stock_price_tickers(master: MasterSnapshot | None) -> tuple[str, ...]:
+    """市場の騰落・同業比較が実際に参照する現在の普通株。"""
+    return (
+        tuple(ticker for ticker, security in master.securities.items() if security.is_common_stock)
+        if master is not None
+        else ()
     )
 
 
@@ -164,6 +176,7 @@ def build_market_snapshot(
                 history_weeks=history_weeks,
                 use_latest_cached_day=use_latest_cached_day,
                 read_current_master=read_current_master,
+                benchmark_ticker=benchmark_ticker,
             ),
         )
         if raw is None:
@@ -208,6 +221,7 @@ def _read_snapshot_inputs(
     history_weeks: int,
     use_latest_cached_day: bool,
     read_current_master: CurrentMasterReader | None,
+    benchmark_ticker: str,
 ) -> _SnapshotInputs | None:
     # Inferred dates already required a written current store.
     connection = connect_current(path) if use_latest_cached_day else connect_read_only(path)
@@ -222,13 +236,22 @@ def _read_snapshot_inputs(
                 return None
             asof_date = resolved
         start = _weekly_price_start(asof_date, history_weeks)
-        series = _load_series(connection, start=start, end=asof_date)
+        # Read the benchmark before calling the listing reader to pin the price transaction.
+        series = _load_series(connection, tickers=(benchmark_ticker,), start=start, end=asof_date)
         master = None if read_current_master is None else read_current_master(connection, asof_date)
+        members = tuple(t for t in common_stock_price_tickers(master) if t != benchmark_ticker)
+        if members:
+            series.update(_load_series(connection, tickers=members, start=start, end=asof_date))
     return asof_date, series, master
 
 
-def _load_series(connection: sqlite3.Connection, *, start: date, end: date) -> dict[str, _Series]:
+def _load_series(
+    connection: sqlite3.Connection, *, tickers: Sequence[str], start: date, end: date
+) -> dict[str, _Series]:
     return {
         ticker: _Series(dates=[bar.traded_at for bar in bars], prices=[bar.price for bar in bars])
-        for ticker, bars in read_adjusted_bars(connection, start=start, end=end).items()
+        for batch in price_ticker_batches(tickers)
+        for ticker, bars in read_adjusted_bars(
+            connection, tickers=batch, start=start, end=end
+        ).items()
     }
