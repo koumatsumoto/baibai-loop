@@ -240,13 +240,23 @@ uv run baibai-engine investment-judgment prepare \
 
 ## 提案訂正・人間の非購入報告
 
-[訂正と本人報告](../../../docs/reference/trade-proposal.md#提案の訂正と人間の報告)に従いexact Proposalを読む。
+[提案の訂正と本人報告](../../../docs/reference/trade-proposal.md#提案の訂正と人間の報告)は別々の操作。誤った提案を訂正するときだけ、対象を確認して次を実行する。
 
 ```bash
 uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" correct "${CORRECTION_DRAFT:?}" \
   --expected-latest-id "${EXPECTED_LATEST_ID:?}" --expected-latest-sha256 "${SHA256:?}"
+```
+
+本人から非購入の報告があったときは、提案を訂正せず、その報告だけを記録する。
+
+```bash
 uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" report "${HUMAN_REPORT_DRAFT:?}"
+```
+
+保存できた記録は元の提案IDで読み戻す。
+
+```bash
 uv run baibai-engine investment-judgment proposal-records --db "${APP_DB:?}" show "${PROPOSAL_ID:?}"
 ```
 
-競合は読直しblind retryしない。同ID同内容だけ冪等で、保存時計はエンジンが付ける。別記録を読戻す。
+訂正が競合したら自動で再送せず、現在の提案を読み直す。同じID・同じ内容の再送は元の記録を返す。保存時刻はエンジンが付ける。
