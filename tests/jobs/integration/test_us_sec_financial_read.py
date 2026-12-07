@@ -1073,3 +1073,85 @@ def test_after_close_current_issuer_originals_are_usable_without_a_matching_old_
         )
         is None
     )
+
+
+@pytest.mark.parametrize(("form", "older_end"), [("10-Q", "2026-06-30"), ("10-K", "2024-12-31")])
+def test_unused_historical_index_does_not_block_current_financials(
+    target, originals, monkeypatch, form, older_end
+):
+    store, period, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    cik = period.filing.issuer_cik
+    refs = saved.checkpoint.issuers[cik]
+    query = SecEdgarQuery("submissions", cik)
+    recent = read_saved_sec_json(store, refs.submissions, query)
+    native = json.loads(recent.body)
+    accession = f"{cik}-25-000003"
+    for key, value in {
+        "accessionNumber": accession,
+        "form": form,
+        "acceptanceDateTime": f"{older_end}T20:15:00Z",
+        "reportDate": older_end,
+        "primaryDocument": "older.htm",
+    }.items():
+        native["filings"]["recent"][key].append(value)
+    new_ref = _save_sec_json(
+        store, replace(recent, body=json.dumps(native).encode(), attempt_id=UUID(int=444))
+    )
+    current = refs.filings[period.filing.accession].index
+    original = (
+        reader._body(store, current)
+        .replace(period.filing.accession.encode(), accession.encode())
+        .replace(str(period.report_end).encode(), older_end.encode())
+    )
+    older = SecRawReceipt(
+        url=sec_filing_index_url(cik, accession),
+        received_at=current.received_at,
+        status_code=200,
+        size=len(original),
+        body_sha256=sha256(original).hexdigest(),
+        headers=current.headers,
+    )
+    write_sec_original(store, older, original)
+    filings = {**refs.filings, accession: SecFilingReceipts(index=older)}
+    revised = refs.model_copy(update={"submissions": new_ref, "filings": filings})
+    write_sec_intake_current(
+        store, saved.checkpoint.model_copy(update={"issuers": {cik: revised}}), previous=saved
+    )
+    native_get = store.get_verified_object
+    opened = []
+
+    def get(key, **kwargs):
+        opened.append(key)
+        return native_get(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", get)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result.sec.by_issuer[cik].periodic_accession == period.filing.accession
+    stock = result.operands_by_instrument["us:alpaca:class-c"]
+    assert stock.equity.amount_usd == 80
+    assert stock.annual.amount_usd == 140
+    assert not any(key.endswith(older.body_sha256) for key in opened)
+
+
+@pytest.mark.parametrize("required", ["quarter", "baseline"])
+def test_unavailable_required_index_never_falls_back(target, originals, monkeypatch, required):
+    store, period, _, cutoff = originals
+    saved = read_sec_intake_current(store)
+    refs = saved.checkpoint.issuers[period.filing.issuer_cik]
+    bad = next(
+        row.index
+        for accn, row in refs.filings.items()
+        if (accn == period.filing.accession) == (required == "quarter")
+    )
+    native_get = store.get_verified_object
+
+    def get(key, **kwargs):
+        if key.endswith(bad.body_sha256):
+            raise OSError("selected index is unavailable")
+        return native_get(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", get)
+    assert (
+        read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None) is None
+    )
