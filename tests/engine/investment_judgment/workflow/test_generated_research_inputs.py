@@ -666,29 +666,55 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
             ],
         }
     }
+    additional_tickers = tuple(str(ticker) for ticker in range(2000, 2011))
+    subjects = (*saved.subjects, *additional_tickers)
     models = tuple(
         model.model_copy(update={"payload": market})
         if model.subject == "market" and model.model_id == "market_context"
         else model
         for model in saved.models
+    ) + tuple(
+        GeneratedModel(
+            model_id=model.model_id,
+            subject=ticker,
+            calculation_revision=model.calculation_revision,
+            payload=model.payload,
+        )
+        for ticker in additional_tickers
+        for model in saved.models
+        if model.subject == "1234" and model.model_id != "company_growth"
     )
     plan = {
         subject: GenerationSubject(
             scope="market" if subject == "market" else "stock",
             model_ids=tuple(model.model_id for model in models if model.subject == subject),
         )
-        for subject in saved.subjects
+        for subject in subjects
     }
     saved = ModelInputSlice.model_validate(
         {
             **saved.model_dump(),
+            "subjects": subjects,
             "models": models,
             "schema_version": schema_version,
             "subject_plan": plan if schema_version == 2 else None,
         }
     )
     before = saved.model_dump_json()
-    view = project_generated_inputs(saved)
+    visits = 0
+
+    class CountedModels(tuple):
+        def __iter__(self):
+            nonlocal visits
+            for row in super().__iter__():
+                visits += 1
+                yield row
+
+    view = project_generated_inputs(
+        saved.model_copy(update={"models": CountedModels(saved.models)})
+    )
+    assert visits == len(saved.models)
+    assert set(view["securities"]) == {"1234", *additional_tickers}
     projected = (
         view["market_context"]
         if schema_version == 1

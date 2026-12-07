@@ -22,6 +22,7 @@ from baibai_engine.investment_judgment.company_research.store import (
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     TradeProposal,
 )
+from baibai_engine.investment_judgment.workflow import selection as selection_contract
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import selection_sha256
@@ -140,7 +141,13 @@ def test_retry_projects_one_saved_operation_without_rewriting_unchanged_inputs(
     original_inputs = inputs.read_bytes()
     original_get = OperationService.get
     original_write = selected_prepare._write_workspace_file
-    reads, writes = [], []
+    reads, writes, hashes = [], [], []
+    original_hash = selection_contract.selection_payload_and_sha256
+
+    def track_hash(selection):
+        payload, digest = original_hash(selection)
+        hashes.append(digest)
+        return payload, digest
 
     def read_once(service, operation_id, **kwargs):
         reads.append(operation_id)
@@ -150,6 +157,7 @@ def test_retry_projects_one_saved_operation_without_rewriting_unchanged_inputs(
         writes.append(path)
         return original_write(path, payload)
 
+    monkeypatch.setattr(selection_contract, "selection_payload_and_sha256", track_hash)
     monkeypatch.setattr(OperationService, "get", read_once)
     monkeypatch.setattr(selected_prepare, "_write_workspace_file", track_write)
     common = dict(
@@ -161,6 +169,7 @@ def test_retry_projects_one_saved_operation_without_rewriting_unchanged_inputs(
         )
     else:
         resumed = resume_selected_workspace(operation_id=prepared.operation_id, **common)
+    assert hashes == [prepared.selection_sha256]
     assert reads == [prepared.operation_id]
     assert writes.count(inputs) == int(force)
     assert resumed.operation_id == prepared.operation_id
@@ -168,6 +177,12 @@ def test_retry_projects_one_saved_operation_without_rewriting_unchanged_inputs(
     assert resumed.status == "resumed"
     assert app.read_bytes() == original_app
     assert inputs.read_bytes() == original_inputs
+    manifest_path = prepared.workspace / "manifest.yaml"
+    manifest = yaml.safe_load(manifest_path.read_bytes())
+    manifest["selection_sha256"] = "0" * 64
+    manifest_path.write_text(yaml.safe_dump(manifest))
+    with pytest.raises(ResearchWorkspaceConflictError, match="fixed selection"):
+        resume_selected_workspace(operation_id=prepared.operation_id, **common)
 
 
 def test_workspace_binding_rejects_a_different_preloaded_operation(tmp_path):

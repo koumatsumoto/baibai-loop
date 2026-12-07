@@ -17,7 +17,7 @@ from baibai_engine.investment_judgment.cash_flow_use import (
 from baibai_engine.investment_judgment.workflow.company_growth_projection import (
     project_company_growth,
 )
-from baibai_engine.machine_analysis.generation.contracts import ModelInputSlice
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, ModelInputSlice
 from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
@@ -154,6 +154,10 @@ def project_generated_inputs(
     securities: dict[str, object] = {}
     shared_subjects: dict[str, object] = {}
     plan = saved.subject_plan
+    # 同じ銘柄群を走査し直さず、原本の添字をそのままJSON参照に使う。
+    by_subject: dict[str, list[tuple[int, GeneratedModel]]] = {}
+    for index, model in enumerate(saved.models):
+        by_subject.setdefault(model.subject, []).append((index, model))
     for ticker in saved.subjects:
         if plan is None and ticker == "market":
             continue
@@ -163,9 +167,7 @@ def project_generated_inputs(
         revisions: dict[str, str] = {}
         financial_index = None
         available: set[str] = set()
-        for index, model in enumerate(saved.models):
-            if model.subject != ticker:
-                continue
+        for index, model in by_subject.get(ticker, ()):
             available.add(model.model_id)
             if model.model_id == "company_financials":
                 financial_index = index
@@ -263,7 +265,14 @@ def project_generated_inputs(
                 "shared_subjects": shared_subjects,
             },
         )
-    common = saved.result("market_context", "market")
+    common = next(
+        (
+            (i, model)
+            for i, model in by_subject.get("market", ())
+            if model.model_id == "market_context"
+        ),
+        None,
+    )
     return cast(
         dict[str, JsonValue],
         {
@@ -271,12 +280,12 @@ def project_generated_inputs(
             "market_context": None
             if common is None
             else _project_market_context(
-                common.payload,
-                full_result_ref=f"/inputs/generation/models/{saved.models.index(common)}/payload",
+                common[1].payload,
+                full_result_ref=f"/inputs/generation/models/{common[0]}/payload",
             ),
             "market_context_calculation_revision": None
             if common is None
-            else common.calculation_revision,
+            else common[1].calculation_revision,
             "securities": securities,
         },
     )
