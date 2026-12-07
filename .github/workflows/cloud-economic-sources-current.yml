@@ -49,8 +49,9 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - name: Pin the original run clock for scheduled retries
+      - name: Pin the original acquisition clock when no date was supplied
         id: clock
+        if: ${{ inputs.asof == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash jobs/scripts/original-run-clock.sh
@@ -62,8 +63,8 @@ jobs:
           ASOF: ${{ inputs.asof }}
           CREATED_AT: ${{ steps.clock.outputs.created_at }}
         run: |
-          args=(--group "$GROUP" --source-id "$SOURCE_ID" --run-created-at "$CREATED_AT")
-          if [ -n "$ASOF" ]; then args+=(--asof "$ASOF"); fi
+          args=(--group "$GROUP" --source-id "$SOURCE_ID")
+          if [ -n "$ASOF" ]; then args+=(--asof "$ASOF"); else args+=(--run-created-at "${CREATED_AT:?}"); fi
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then args+=(--scheduled); fi
           uv run python -m baibai_jobs.integration.economic_handoff plan "${args[@]}"
 

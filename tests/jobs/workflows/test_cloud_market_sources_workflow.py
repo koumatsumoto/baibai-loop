@@ -75,23 +75,26 @@ def _run_plan(
         "GITHUB_RUN_ATTEMPT": attempt,
         "GITHUB_OUTPUT": str(tmp_path / "clock-output"),
     }
-    subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", steps["clock"]["run"]],
-        cwd=ROOT,
-        env=env,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    clock_output = Path(env["GITHUB_OUTPUT"]).read_text()
-    clock = dict(line.split("=", 1) for line in clock_output.splitlines())
+    assert steps["clock"]["if"] == "${{ inputs.asof == '' }}"
+    clock = {}
+    if not asof:
+        subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", steps["clock"]["run"]],
+            cwd=ROOT,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        clock_output = Path(env["GITHUB_OUTPUT"]).read_text()
+        clock = dict(line.split("=", 1) for line in clock_output.splitlines())
     env.update(
         {
             "PYTHONPATH": str(ROOT / steps["plan"]["env"]["PYTHONPATH"]),
             "SOURCE": source,
             "ASOF": asof,
             "SCHEDULE": schedule,
-            "RUN_CREATED_AT": clock["created_at"],
+            "RUN_CREATED_AT": clock.get("created_at", ""),
             "GITHUB_OUTPUT": str(tmp_path / "plan-output"),
         }
     )
@@ -108,9 +111,12 @@ def _run_plan(
         if output_path.exists()
         else {}
     )
-    assert (tmp_path / "gh-call").read_text() == (
-        "api repos/owner/repo/actions/runs/123 --jq .created_at"
-    )
+    if asof:
+        assert not (tmp_path / "gh-call").exists()
+    else:
+        assert (tmp_path / "gh-call").read_text() == (
+            "api repos/owner/repo/actions/runs/123 --jq .created_at"
+        )
     return result, output
 
 

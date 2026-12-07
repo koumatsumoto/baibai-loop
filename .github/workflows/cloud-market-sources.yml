@@ -34,8 +34,9 @@ jobs:
       edinet_all: ${{ steps.plan.outputs.edinet_all }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Pin the original acquisition run clock
+      - name: Pin the original acquisition clock when no date was supplied
         id: clock
+        if: ${{ inputs.asof == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash jobs/scripts/original-run-clock.sh
@@ -54,8 +55,9 @@ jobs:
           from datetime import datetime
           from baibai_jobs.schedule import market_source_target_date
           all_sources = ['jquants-market', 'jquants-financial', 'jpx-earnings', 'jpx-regulations', 'edinet-list', 'edinet-metrics', 'edinet-facts']
+          clock = os.environ['RUN_CREATED_AT']
           day = market_source_target_date(
-              datetime.fromisoformat(os.environ['RUN_CREATED_AT']),
+              datetime.fromisoformat(clock) if clock else None,
               schedule=os.environ['SCHEDULE'],
               asof=os.environ['ASOF'],
           )
