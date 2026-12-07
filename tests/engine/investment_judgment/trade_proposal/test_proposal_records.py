@@ -9,6 +9,7 @@ import pytest
 from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
 from tests.helpers.proposal_records import SECOND_PROPOSAL_ID, ref, snapshot
 from tests.helpers.proposal_records import records_case as records_case
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.cli import investment_judgment
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
@@ -25,7 +26,6 @@ from baibai_engine.investment_judgment.trade_proposal.record_contracts import (
 from baibai_engine.investment_judgment.trade_proposal.records import ProposalRecordService
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.sources.proposal import read_latest_proposal
 
 C = "investment-proposal-00000000-0000-4000-8000-000000000005"
 

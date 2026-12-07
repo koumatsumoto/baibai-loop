@@ -45,6 +45,7 @@ from tests.helpers.proposal import (
 from tests.helpers.r2_store import MemoryR2Store
 from tests.helpers.research_selection import selected_target
 from tests.helpers.screening_sqlite import seed_daily_bars
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.data_collection.receipts.public_pages.receipts import insert_response
 from baibai_engine.investment_judgment.independent_review.contracts import (
@@ -134,7 +135,6 @@ from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
 from baibai_jobs.integration.financial_native import model_input as financial_model_input
-from baibai_web.sources.proposal import read_latest_proposal
 
 START = datetime.fromisoformat("2026-10-14T15:45:00+09:00")
 PROMOTED = datetime.fromisoformat("2026-10-14T16:06:00+09:00")

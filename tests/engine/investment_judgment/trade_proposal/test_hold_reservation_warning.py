@@ -7,6 +7,7 @@ from functools import partial
 
 import pytest
 from tests.helpers import proposal as helper
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.trade_proposal import service as service_module
 from baibai_engine.investment_judgment.trade_proposal.contracts import ProposalConflictError
@@ -20,7 +21,6 @@ from baibai_engine.portfolio.ledger.drafts import (
     build_sell_execution_draft,
 )
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
-from baibai_web.sources.proposal import read_latest_proposal
 
 WARNING = "hold_active_reservation_requires_confirmation:1234"
 

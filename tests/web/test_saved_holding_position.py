@@ -4,13 +4,13 @@ from decimal import Decimal
 
 import pytest
 from tests.helpers.proposal import PUBLISHED, backend_case, bind_review, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 from tests.web.test_saved_sell_limit_comparison import _draft as sell_draft
 
 from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
 from baibai_web.readmodel.proposal_models import SavedHoldItemView, SavedSellItemView
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.mark.parametrize("action", ["hold", "sell"])

@@ -5,13 +5,13 @@ from decimal import Decimal
 import pytest
 from tests.helpers.assessment_v1 import assessment_id, pair_payload
 from tests.helpers.proposal import PUBLISHED, backend_case, bind_review, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
 from baibai_web.readmodel.proposal_models import SavedSellItemView
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 def _draft(case, *, limit="900", broken=False):

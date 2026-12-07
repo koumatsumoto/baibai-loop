@@ -8,13 +8,13 @@ import pytest
 import yaml
 from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
 from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, bind_review, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal.contracts import proposal_draft_sha256
 from baibai_engine.investment_judgment.trade_proposal.preview import preview_current_terms
 from baibai_engine.portfolio.holdings.market_observations import read_order_session_bounds
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 def _author(tmp_path, *, gap="session", ceiling="1000", report_session_gap=True, price_only=False):

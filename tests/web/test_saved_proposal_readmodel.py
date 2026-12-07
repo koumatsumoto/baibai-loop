@@ -11,6 +11,7 @@ import pytest
 from tests.helpers.assessment_v1 import assessment_id, pair_payload
 from tests.helpers.external_assessment_html import monex_html
 from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, reviewed_proposal
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.independent_review.contracts import AssessmentReview
 from baibai_engine.investment_judgment.stock_assessment.document import (
@@ -43,7 +44,6 @@ from baibai_web.readmodel.builders import proposal as proposal_builder
 from baibai_web.readmodel.builders.proposal import project_saved_proposal
 from baibai_web.readmodel.proposal_models import SavedAssessmentSourceView
 from baibai_web.sources import proposal as proposal_source
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.fixture

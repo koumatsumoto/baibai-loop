@@ -13,6 +13,7 @@ from tests.engine.investment_judgment.trade_proposal.test_saved_market_context i
 )
 from tests.helpers.assessment_history import publish_at_declared_time
 from tests.helpers.proposal import PUBLISHED
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
@@ -20,7 +21,6 @@ from baibai_engine.investment_judgment.workflow.operation.service import Operati
 from baibai_engine.investment_judgment.workflow.selection import saved_market_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_web.readmodel.builders.proposal import project_saved_market_context
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 @pytest.mark.parametrize("action", ["no_action", "defer"])

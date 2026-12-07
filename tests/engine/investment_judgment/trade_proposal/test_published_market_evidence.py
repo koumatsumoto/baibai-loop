@@ -9,6 +9,7 @@ from tests.engine.investment_judgment.trade_proposal.test_saved_market_context i
 )
 from tests.helpers import proposal as helper
 from tests.helpers.assessment_history import publish_at_declared_time
+from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
 from baibai_engine.investment_judgment.market_assessment.query import assessment_by_id
@@ -16,7 +17,6 @@ from baibai_engine.investment_judgment.trade_proposal.query import saved_proposa
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.investment_judgment.workflow.selection import saved_market_assessment
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.sources.proposal import read_latest_proposal
 
 
 def _case(tmp_path, monkeypatch, *, market=True):
