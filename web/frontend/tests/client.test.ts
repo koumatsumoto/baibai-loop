@@ -48,15 +48,19 @@ afterEach(() => {
 })
 
 describe('fetchJson headers', () => {
-  it('keeps caller-supplied headers while forcing the JSON Accept header', async () => {
+  it('uses a cancellable GET for the JSON view, without a caller-controlled method or body', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
-    await fetchJson('/api/dashboard', { headers: { 'X-Trace-Id': 'trace-123' } })
-    const headers = requestHeaders()
-    expect(headers.get('X-Trace-Id')).toBe('trace-123')
-    expect(headers.get('Accept')).toBe('application/json')
+    const signal = new AbortController().signal
+    await fetchJson('/api/dashboard', { signal })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/dashboard')
+    expect(new Request('https://example.test' + url, init).method).toBe('GET')
+    expect(init.signal).toBe(signal)
+    expect(init.body).toBeUndefined()
+    expect(requestHeaders().get('Accept')).toBe('application/json')
   })
 
-  it.each(['/api/dashboard', '/api/proposal/latest'])('adds the existing bearer password for %s', async path => {
+  it.each(['/api/dashboard', '/api/proposal/latest'] as const)('adds the existing bearer password for %s', async path => {
     const password = 'stored-view-secret'
     setViewPassword(password)
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
@@ -72,17 +76,22 @@ describe('fetchJson headers', () => {
 })
 
 describe('fetchJson 401 handling', () => {
-  it.each([
-    ['/manifest.webmanifest', 401, null],
-    ['/api/proposal/latest', 403, 'Bearer stored-view-secret'],
-  ] as const)('does not clear or reopen the gate for %s returning %d', async (path, status, authorization) => {
+  it('never requests an unknown page resource or passes it the stored password', async () => {
+    setViewPassword('stored-view-secret')
+    // Deliberately call past the static route type to exercise the network boundary.
+    await expect(Reflect.apply(fetchJson, undefined, ['/manifest.webmanifest'])).rejects.toThrow()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(getViewPassword()).toBe('stored-view-secret')
+  })
+
+  it('does not clear or reopen the gate for a forbidden current view', async () => {
     setViewPassword('stored-view-secret')
     const listener = vi.fn()
     const unsubscribe = subscribeAuthRequired(listener)
-    fetchMock.mockResolvedValue(jsonResponse({}, status))
+    fetchMock.mockResolvedValue(jsonResponse({}, 403))
     try {
-      await expect(fetchJson(path)).rejects.toMatchObject({ status })
-      expect(requestHeaders().get('Authorization')).toBe(authorization)
+      await expect(fetchJson('/api/proposal/latest')).rejects.toMatchObject({ status: 403 })
+      expect(requestHeaders().get('Authorization')).toBe('Bearer stored-view-secret')
       expect(getViewPassword()).toBe('stored-view-secret')
       expect(listener).not.toHaveBeenCalled()
     } finally {
@@ -90,7 +99,7 @@ describe('fetchJson 401 handling', () => {
     }
   })
 
-  it.each(['/api/dashboard', '/api/proposal/latest'])('clears the rejected password and reopens the gate for %s', async path => {
+  it.each(['/api/dashboard', '/api/proposal/latest'] as const)('clears the rejected password and reopens the gate for %s', async path => {
     setViewPassword('rejected-secret')
     const listener = vi.fn()
     const unsubscribe = subscribeAuthRequired(listener)

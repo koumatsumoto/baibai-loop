@@ -1,6 +1,7 @@
+import routeContract from '../../../contracts/routes.json'
 import { clearViewPassword, getViewPassword, notifyAuthRequired } from './auth'
 
-const API_PREFIX = '/api/'
+export type PageViewPath = keyof typeof routeContract.routes
 
 export class ApiError extends Error {
   readonly status: number
@@ -12,13 +13,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
-  // Compose the caller's headers with the JSON Accept header; only Accept is forced.
-  const headers = new Headers(init?.headers)
-  headers.set('Accept', 'application/json')
-
-  const isApiRequest = path.startsWith(API_PREFIX)
-  const password = isApiRequest ? getViewPassword() : null
+export async function fetchJson<T>(path: PageViewPath, { signal }: Pick<RequestInit, 'signal'> = {}): Promise<T> {
+  if (!Object.hasOwn(routeContract.routes, path)) throw new TypeError('Unknown page view')
+  const headers = new Headers({ Accept: 'application/json' })
+  const password = getViewPassword()
   const clearRejectedCredential = () => {
     if (getViewPassword() === password) clearViewPassword()
   }
@@ -34,9 +32,9 @@ export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T>
     }
   }
 
-  const response = await fetch(path, { ...init, headers })
+  const response = await fetch(path, { signal, headers })
   if (!response.ok) {
-    if (response.status === 401 && isApiRequest && password === getViewPassword()) {
+    if (response.status === 401 && password === getViewPassword()) {
       clearRejectedCredential()
       notifyAuthRequired(password !== null ? 'rejected' : 'required')
     }
