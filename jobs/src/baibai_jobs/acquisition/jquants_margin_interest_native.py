@@ -54,8 +54,9 @@ def acquire_margin_interest_native(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
+    calendar_index = calendar.index()
     plan = plan_margin_interest_days(
-        owner.resume(), calendar, asof=asof, start=start, end=end, force=force
+        owner.resume(), calendar_index, asof=asof, start=start, end=end, force=force
     )
     if any(owner.directory.glob("attempt-*.json")):
         raise ValueError("use a fresh work directory or commit-work for saved attempts")
@@ -81,7 +82,9 @@ def acquire_margin_interest_native(
         clock=clock,
         sleep=sleep,
     )
-    remaining = plan_margin_interest_days(owner.fixed(), calendar, asof=asof, start=start, end=end)
+    remaining = plan_margin_interest_days(
+        owner.fixed(), calendar_index, asof=asof, start=start, end=end
+    )
     if force:
         # Acquisition walks the plan in order and tallies each attempted day once.
         # A different run's head update does not count as this run's observation.
@@ -157,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
                 replayed = owner.commit(attempts)
                 remaining = plan_margin_interest_days(
                     owner.fixed(),
-                    calendar,
+                    calendar.index(),
                     asof=date.fromisoformat(saved_plan["asof"]),
                     start=date.fromisoformat(saved_plan["start"]) if saved_plan["start"] else None,
                     end=date.fromisoformat(saved_plan["end"]) if saved_plan["end"] else None,
@@ -184,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "plan":
                 plan = plan_margin_interest_days(
                     owner.fixed(),
-                    calendar,
+                    calendar.index(),
                     asof=args.asof,
                     start=args.start,
                     end=args.end,

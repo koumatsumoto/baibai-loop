@@ -75,7 +75,7 @@ def setup(tmp_path, *, start=DAY, end=DAY, omit=(), closed=()):
 def test_normal_plan_preserves_transition_lags_and_all_daily_history(tmp_path):
     start, end = date(2026, 2, 13), date(2026, 10, 1)
     _, owner, cal = setup(tmp_path, start=start, end=end)
-    plan = plan_margin_interest_days(owner.fixed(), cal, asof=end)
+    plan = plan_margin_interest_days(owner.fixed(), cal.index(), asof=end)
     assert date(2026, 9, 18) in plan.days
     assert not set(plan.days).intersection(date(2026, 9, d) for d in range(19, 25))
     assert [d for d in plan.days if d >= DAY] == [
@@ -93,23 +93,23 @@ def test_two_later_sessions_weekly_and_one_daily_including_holidays(tmp_path):
     start, end = date(2026, 9, 7), date(2026, 9, 29)
     _, owner, cal = setup(tmp_path, start=start, end=end, closed=(date(2026, 9, 14),))
     before = plan_margin_interest_days(
-        owner.fixed(), cal, asof=date(2026, 9, 15), start=start, end=date(2026, 9, 11)
+        owner.fixed(), cal.index(), asof=date(2026, 9, 15), start=start, end=date(2026, 9, 11)
     )
     # Historical backfill can deliberately acquire an endpoint before it is due.
     assert date(2026, 9, 11) in before.days
-    normal = plan_margin_interest_days(owner.fixed(), cal, asof=date(2026, 9, 15))
+    normal = plan_margin_interest_days(owner.fixed(), cal.index(), asof=date(2026, 9, 15))
     assert date(2026, 9, 11) not in normal.days
-    normal = plan_margin_interest_days(owner.fixed(), cal, asof=date(2026, 9, 16))
+    normal = plan_margin_interest_days(owner.fixed(), cal.index(), asof=date(2026, 9, 16))
     assert date(2026, 9, 11) in normal.days
-    assert DAY not in plan_margin_interest_days(owner.fixed(), cal, asof=DAY).days
-    assert DAY in plan_margin_interest_days(owner.fixed(), cal, asof=date(2026, 9, 28)).days
+    assert DAY not in plan_margin_interest_days(owner.fixed(), cal.index(), asof=DAY).days
+    assert DAY in plan_margin_interest_days(owner.fixed(), cal.index(), asof=date(2026, 9, 28)).days
 
 
 def test_unknown_calendar_never_becomes_closed_or_silent_smaller_scope(tmp_path):
     missing = date(2026, 9, 28)
     _, owner, cal = setup(tmp_path, start=DAY, end=date(2026, 9, 29), omit=(missing,))
     plan = plan_margin_interest_days(
-        owner.fixed(), cal, asof=date(2026, 9, 29), start=DAY, end=date(2026, 9, 29)
+        owner.fixed(), cal.index(), asof=date(2026, 9, 29), start=DAY, end=date(2026, 9, 29)
     )
     assert plan.unknown_calendar_days == (missing,)
     assert plan.days == (DAY, date(2026, 9, 29))
@@ -122,13 +122,18 @@ def test_early_weekly_empty_uses_real_equal_confirmation_and_final_week_exceptio
     early = AT.replace(month=9, day=15, hour=1)
     owner.commit([attempt("empty", day=week, at=early, rows=[])])
     assert (
-        week in plan_margin_interest_days(owner.fixed(), cal, asof=last, start=first, end=week).days
+        week
+        in plan_margin_interest_days(
+            owner.fixed(), cal.index(), asof=last, start=first, end=week
+        ).days
     )
     late = AT.replace(month=9, day=15, hour=15)  # Sept 16 in JST; publication day was Sept 15.
     owner.commit([attempt("confirm", day=week, at=late, rows=[])])
     assert (
         week
-        not in plan_margin_interest_days(owner.fixed(), cal, asof=last, start=first, end=week).days
+        not in plan_margin_interest_days(
+            owner.fixed(), cal.index(), asof=last, start=first, end=week
+        ).days
     )
     assert next(owner.fixed().requests(store, days=[week])).request.received_at == early
     assert owner.fixed().index().receipts[0].received_at == late
@@ -136,7 +141,9 @@ def test_early_weekly_empty_uses_real_equal_confirmation_and_final_week_exceptio
     owner.commit([attempt("final-empty", day=final, at=AT, rows=[])])
     assert (
         final
-        in plan_margin_interest_days(owner.fixed(), cal, asof=last, start=final, end=final).days
+        in plan_margin_interest_days(
+            owner.fixed(), cal.index(), asof=last, start=final, end=final
+        ).days
     )
 
 
@@ -144,7 +151,9 @@ def test_finite_final_week_empty_remains_pending_with_endpoint_only_calendar(tmp
     final = date(2026, 9, 18)
     _, owner, cal = setup(tmp_path, start=final, end=final)
     owner.commit([attempt("final-empty", day=final, rows=[])])
-    plan = plan_margin_interest_days(owner.fixed(), cal, asof=AT.date(), start=final, end=final)
+    plan = plan_margin_interest_days(
+        owner.fixed(), cal.index(), asof=AT.date(), start=final, end=final
+    )
     assert plan.days == (final,)
     assert plan.unknown_calendar_days == ()  # Its final publication date is already known.
 
@@ -153,7 +162,9 @@ def test_finite_early_empty_does_not_hide_missing_publication_calendar(tmp_path)
     week = date(2026, 9, 11)
     _, owner, cal = setup(tmp_path, start=week, end=week)
     owner.commit([attempt("early-empty", day=week, at=AT.replace(day=14, month=9), rows=[])])
-    plan = plan_margin_interest_days(owner.fixed(), cal, asof=AT.date(), start=week, end=week)
+    plan = plan_margin_interest_days(
+        owner.fixed(), cal.index(), asof=AT.date(), start=week, end=week
+    )
     assert plan.days == (week,)
     assert plan.unknown_calendar_days == (date(2026, 9, 12), date(2026, 9, 13))
 
@@ -175,7 +186,9 @@ def test_finite_empty_needs_only_two_proven_sessions_before_jst_confirmation(tmp
             )
         ]
     )
-    plan = plan_margin_interest_days(owner.fixed(), cal, asof=AT.date(), start=week, end=week)
+    plan = plan_margin_interest_days(
+        owner.fixed(), cal.index(), asof=AT.date(), start=week, end=week
+    )
     assert plan.days == plan.unknown_calendar_days == ()
 
 
@@ -184,7 +197,7 @@ def test_explicit_backfill_keeps_prepublication_empty_pending(tmp_path):
     _, owner, cal = setup(tmp_path, start=week, end=date(2026, 9, 14))
     owner.commit([attempt("early-empty", day=week, at=AT.replace(day=14, month=9), rows=[])])
     plan = plan_margin_interest_days(
-        owner.fixed(), cal, asof=date(2026, 9, 14), start=week, end=week
+        owner.fixed(), cal.index(), asof=date(2026, 9, 14), start=week, end=week
     )
     assert plan.days == (week,)
     assert plan.unknown_calendar_days == ()
@@ -193,11 +206,14 @@ def test_explicit_backfill_keeps_prepublication_empty_pending(tmp_path):
 def test_daily_empty_retries_and_nonempty_malformed_l2_is_not_refetched(tmp_path):
     store, owner, cal = setup(tmp_path)
     owner.commit([attempt("empty", rows=[])])
-    assert plan_margin_interest_days(owner.fixed(), cal, asof=DAY, start=DAY, end=DAY).days == (
-        DAY,
-    )
+    assert plan_margin_interest_days(
+        owner.fixed(), cal.index(), asof=DAY, start=DAY, end=DAY
+    ).days == (DAY,)
     owner.commit([attempt("raw", at=AT + timedelta(hours=1), rows=[{"Date": DAY.isoformat()}])])
-    assert plan_margin_interest_days(owner.fixed(), cal, asof=DAY, start=DAY, end=DAY).days == ()
+    assert (
+        plan_margin_interest_days(owner.fixed(), cal.index(), asof=DAY, start=DAY, end=DAY).days
+        == ()
+    )
     saved = fixed_input(
         store, owner.fixed(), cal, start=DAY, end=DAY, evaluated_at=AT + timedelta(hours=1)
     )
@@ -210,13 +226,16 @@ def test_force_backfill_is_finite_and_includes_last_day(tmp_path):
     _, owner, cal = setup(tmp_path)
     owner.commit([attempt("one")])
     assert balance_days(cal.index(), start=DAY, end=DAY)[0] == (DAY,)
-    assert plan_margin_interest_days(owner.fixed(), cal, asof=DAY, start=DAY, end=DAY).days == ()
+    assert (
+        plan_margin_interest_days(owner.fixed(), cal.index(), asof=DAY, start=DAY, end=DAY).days
+        == ()
+    )
     assert plan_margin_interest_days(
-        owner.fixed(), cal, asof=DAY, start=DAY, end=DAY, force=True
+        owner.fixed(), cal.index(), asof=DAY, start=DAY, end=DAY, force=True
     ).days == (DAY,)
     for kwargs in ({"force": True}, {"start": DAY}, {"start": DAY, "end": DAY + timedelta(days=1)}):
         with pytest.raises(ValueError, match=r"backfill|interval"):
-            plan_margin_interest_days(owner.fixed(), cal, asof=DAY, **kwargs)
+            plan_margin_interest_days(owner.fixed(), cal.index(), asof=DAY, **kwargs)
 
 
 def test_weekly_backfill_does_not_treat_midweek_range_end_as_week_end(tmp_path):
@@ -347,12 +366,25 @@ def test_fixed_input_rejects_later_calendar_evidence_from_the_future(tmp_path):
         )
 
 
-def test_acquire_uses_compact_dates_and_frozen_calendar_without_l2(tmp_path):
-    store, owner, cal = setup(tmp_path)
+@pytest.mark.parametrize("explicit", [False, True])
+def test_acquire_uses_compact_dates_and_frozen_calendar_without_l2(tmp_path, monkeypatch, explicit):
+    asof = date(2026, 9, 28)
+    store, owner, cal = setup(tmp_path, end=asof)
+    index_calls = []
+    original = FixedCalendarL1.index
+
+    def read_index(snapshot):
+        index_calls.append(snapshot)
+        return original(snapshot)
+
+    monkeypatch.setattr(FixedCalendarL1, "index", read_index)
+    scope = {"start": DAY, "end": DAY} if explicit else {}
     client = Client(callback=lambda: store.values.pop(CALENDAR_HEAD, None))
     report = acquire_margin_interest_native(
-        owner, cal, asof=DAY, start=DAY, end=DAY, client=client, clock=lambda: AT
+        owner, cal, asof=asof, client=client, clock=lambda: AT, **scope
     )
+    assert len(index_calls) == 1
+    assert bool(report["remaining"]["unknown_calendar_days"]) is (not explicit)
     assert client.calls == [("margin_interest", {"date": "20260925"})]
     assert report["changed"] == 1
     assert report["incomplete"] == 0

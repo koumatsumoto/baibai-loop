@@ -7,7 +7,6 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from baibai_engine.data_collection.providers.jquants.calendar_native import FixedCalendarL1
 from baibai_engine.data_collection.providers.jquants.contracts import RetainedRequest
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FixedFullDayL1,
@@ -137,7 +136,7 @@ def balance_days(
 
 def _weekly_empty_rechecks(
     index: NativeMarketIndex,
-    calendar: FixedCalendarL1,
+    calendar: NativeMarketIndex,
     *,
     days: Sequence[date],
     asof: date,
@@ -151,7 +150,6 @@ def _weekly_empty_rechecks(
     rather than requiring every date between an old backfill and today's asof.
     """
     receipts = {item.start: item for item in index.receipts}
-    calendar_index = calendar.index()
     rechecks: set[date] = set()
     missing: set[date] = set()
     unknown: set[str] = set()
@@ -166,7 +164,7 @@ def _weekly_empty_rechecks(
         confirmed = receipt.received_at.astimezone(jst).date()
         last = min(asof, confirmed - timedelta(days=1))
         sessions, incomplete = (
-            calendar_sessions(calendar_index, start=day + timedelta(days=1), end=last)
+            calendar_sessions(calendar, start=day + timedelta(days=1), end=last)
             if last > day
             else ({}, ())
         )
@@ -183,7 +181,7 @@ def _weekly_empty_rechecks(
 
 def plan_margin_interest_days(
     fixed: FixedMarginInterestL1,
-    calendar: FixedCalendarL1,
+    calendar: NativeMarketIndex,
     *,
     asof: date,
     start: date | None = None,
@@ -202,7 +200,7 @@ def plan_margin_interest_days(
         raise ValueError("invalid historical margin interval")
     index = NativeMarketIndex("margin_interest", (), ()) if force else fixed.index()
     if start is not None and end is not None:
-        candidates, missing, unknown = balance_days(calendar.index(), start=start, end=end)
+        candidates, missing, unknown = balance_days(calendar, start=start, end=end)
         weekly_days = [day for day in candidates if day <= WEEKLY_SERIES_LAST_BALANCE_DATE]
         old = plan_required_days(
             index,
@@ -229,7 +227,7 @@ def plan_margin_interest_days(
         )
     weekly = plan_weekly_margin(
         index,
-        calendar.index(),
+        calendar,
         start=asof - timedelta(days=WEEKLY_BALANCE_LOOKBACK_DAYS),
         asof=asof,
         final_balance_date=WEEKLY_SERIES_LAST_BALANCE_DATE,
@@ -237,7 +235,7 @@ def plan_margin_interest_days(
     )
     daily = plan_daily_margin(
         index,
-        calendar.index(),
+        calendar,
         first_balance_date=ALL_ISSUES_DAILY_FIRST_BALANCE_DATE,
         asof=asof,
     )
