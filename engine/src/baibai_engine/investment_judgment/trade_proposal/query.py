@@ -132,16 +132,6 @@ def _load_investment_proposal(
     return proposal
 
 
-def published_proposal_ids(connection: sqlite3.Connection) -> tuple[str, ...]:
-    """List immutable publications, including corrected originals, for exact history reads."""
-    return tuple(
-        str(row[0])
-        for row in connection.execute(
-            "SELECT proposal_id FROM investment_proposal ORDER BY proposal_id"
-        )
-    )
-
-
 def load_latest_investment_proposal(connection: sqlite3.Connection) -> TradeProposal | None:
     proposal_id = ProposalRecordReader(connection).latest_id()
     return None if proposal_id is None else load_investment_proposal(connection, proposal_id)
