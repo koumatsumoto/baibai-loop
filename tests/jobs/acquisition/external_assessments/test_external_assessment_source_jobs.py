@@ -186,7 +186,10 @@ def test_completed_failed_attempts_are_not_success_but_keep_handoff(
         p.run_id,
     ]
     for requests_made in (2, 0):
+        store.events.clear()
         assert sources.main(args) == 1
+        if not requests_made:
+            assert store.events.count(("GET", staging.stage_key(p, 0))) == 1
         captured = capsys.readouterr()
         assert captured.err == ""
         assert "private-response-body" not in captured.out

@@ -146,12 +146,14 @@ def acquire_source(
     saved = read_stages(store, plan)
     requests_made = 0
     stop_reason = None
+    pending = [
+        cohort.index
+        for cohort in plan.cohorts
+        if (previous := saved.get(cohort.index)) is None or not previous[0].result.complete
+    ]
     limiter = ExternalAssessmentHostRateLimiter()
     with requests.Session() as session:
-        for cohort in plan.cohorts:
-            previous = saved.get(cohort.index)
-            if previous is not None and previous[0].result.complete:
-                continue
+        for index in pending:
             remaining = budget - (time.monotonic() - started)
             if remaining <= daily.PAIR_AND_STAGE_RESERVE_SECONDS:
                 stop_reason = "soft_budget"
@@ -159,7 +161,7 @@ def acquire_source(
             report = daily.acquire_cohort(
                 store,
                 plan,
-                cohort.index,
+                index,
                 soft_budget_seconds=remaining,
                 session=session,
                 rate_limiter=limiter,
@@ -169,7 +171,8 @@ def acquire_source(
             if report.get("stop_reason") or report.get("cohort_complete") is not True:
                 stop_reason = cast("str", report.get("stop_reason") or "incomplete")
                 break
-    saved = read_stages(store, plan)
+    if pending:
+        saved = read_stages(store, plan)
     results = [stage.result for stage, _ in saved.values()]
     accounting = summarize(plan, results)
     blocked = any(
