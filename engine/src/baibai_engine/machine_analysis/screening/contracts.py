@@ -3,7 +3,15 @@
 from dataclasses import dataclass
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
 from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
@@ -132,6 +140,13 @@ class ScreeningSelection[Result: ScreeningResult = ScreeningResult]:
     price_inputs: Annotated[
         dict[str, JsonValue] | None, Field(exclude_if=lambda value: value is None)
     ] = None
+
+
+# The saved market identifies the only eligible family of result schemas.
+SELECTION_CODECS: Final[dict[GenerationMarket, TypeAdapter[ScreeningSelection]]] = {
+    "JP": TypeAdapter(ScreeningSelection[JPScreeningResult]),
+    "US": TypeAdapter(ScreeningSelection[USDiscoverySelection]),
+}
 
 
 def validate_selection_generation(

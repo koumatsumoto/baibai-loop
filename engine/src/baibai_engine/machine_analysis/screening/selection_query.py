@@ -12,23 +12,17 @@ from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
 
-from pydantic import TypeAdapter
-
 from baibai_engine.machine_analysis.generation.contracts import (
     GenerationMarket,
     GenerationMetadata,
     InputSnapshot,
 )
 from baibai_engine.machine_analysis.screening.contracts import (
-    JPScreeningResult,
+    SELECTION_CODECS,
     ScreeningSelection,
-    USDiscoverySelection,
     validate_selection_source,
 )
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
-
-_JP_CODEC = TypeAdapter(ScreeningSelection[JPScreeningResult])
-_US_CODEC = TypeAdapter(ScreeningSelection[USDiscoverySelection])
 
 
 class ScreeningGenerationMismatch(ValueError):
@@ -138,8 +132,7 @@ def _checked_selection(
     parsed: object, identity: str, generation: GenerationMetadata
 ) -> ScreeningSelection:
     # 保存ヘッダーで市場は確定済み。他市場の形式で全銘柄を再検証しない。
-    codec = _US_CODEC if generation.market == "US" else _JP_CODEC
-    selection = codec.validate_python(parsed)
+    selection = SELECTION_CODECS[generation.market].validate_python(parsed)
     validate_selection_source(
         selection,
         selection_id=identity,

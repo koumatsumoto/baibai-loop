@@ -8,10 +8,9 @@ from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from pydantic import TypeAdapter
-
 from baibai_engine.machine_analysis.generation.contracts import GenerationMarket, GenerationMetadata
 from baibai_engine.machine_analysis.screening.contracts import (
+    SELECTION_CODECS,
     ScreeningSelection,
     USDiscoverySelection,
     USSelectionRow,
@@ -31,8 +30,6 @@ from baibai_engine.storage.sqlite.machine_analysis import (
 )
 
 from .selection_query import find_publication_header, parse_publication_header, read_selection
-
-_CODEC = TypeAdapter(ScreeningSelection)
 
 
 def _require_us_model_evidence(
@@ -92,7 +89,10 @@ class ScreeningSelectionStore:
         validate_selection_source(
             selection, selection_id=selection_id, generation_id=selection.generation_id
         )
-        payload = encode_json(_CODEC.dump_python(selection, mode="json")).encode()
+        market: GenerationMarket = (
+            "US" if isinstance(selection.result, USDiscoverySelection) else "JP"
+        )
+        payload = encode_json(SELECTION_CODECS[market].dump_python(selection, mode="json")).encode()
         initialize_run_store(self._path)
         with closing(connect_rw(self._path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
