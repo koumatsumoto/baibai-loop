@@ -6,6 +6,8 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from datetime import date, datetime
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path
 
 from baibai_engine.investment_judgment.company_research.document import (
@@ -29,23 +31,38 @@ class ResearchReadError(ValueError):
     """選ばれたResearch行が不正。古い正常行へは戻さない。"""
 
 
+def latest_known_revision(
+    rows: sqlite3.Cursor, *, as_of: date, known_at: datetime
+) -> tuple[datetime, str] | None:
+    """as_ofの降順に受け取り、利用可能な最新日の発行だけを比較する。"""
+    _datetime(known_at)
+    for day, group in groupby(rows, key=itemgetter(1)):
+        try:
+            if date.fromisoformat(day) > as_of:
+                continue
+            eligible = (
+                (stamp, str(row[0])) for row in group if (stamp := _datetime(row[2])) <= known_at
+            )
+            if (latest := max(eligible, default=None)) is not None:
+                return latest
+        except ValueError as error:
+            raise ResearchReadError(f"invalid revision header for {day}") from error
+    return None
+
+
 def latest_research_id(
     connection: sqlite3.Connection, ticker: str, *, as_of: date, known_at: datetime
 ) -> str | None:
-    _datetime(known_at)
-    rows = connection.execute(
-        "SELECT research_id, as_of, recorded_at FROM company_research WHERE ticker=?", (ticker,)
-    ).fetchall()
-    headers: list[tuple[date, datetime, str]] = []
-    for row in rows:
-        try:
-            information_date = date.fromisoformat(str(row[1]))
-            recorded_at = _datetime(str(row[2]))
-        except ValueError as error:
-            raise ResearchReadError(f"invalid Research revision header: {row[0]}") from error
-        if information_date <= as_of and recorded_at <= known_at:
-            headers.append((information_date, recorded_at, str(row[0])))
-    return max(headers)[2] if headers else None
+    latest = latest_known_revision(
+        connection.execute(
+            "SELECT research_id, as_of, recorded_at FROM company_research "
+            "WHERE ticker=? ORDER BY as_of DESC",
+            (ticker,),
+        ),
+        as_of=as_of,
+        known_at=known_at,
+    )
+    return None if latest is None else latest[1]
 
 
 def load_research(connection: sqlite3.Connection, research_id: str) -> ResearchRecord:

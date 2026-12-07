@@ -359,6 +359,33 @@ def test_corrupt_latest_is_isolated_but_broken_database_is_not_absence(tmp_path)
         read(path)
 
 
+def test_current_revisit_does_not_require_receipts_from_earlier_information_days(tmp_path):
+    path = tmp_path / "app"
+    saved = ResearchStoreService(path, clock=lambda: NOW).save(draft())
+    document, review = pair_payload()
+    AssessmentStoreService(path, clock=lambda: NOW).publish_reviewed_assessment(
+        assessment_id(), document, review
+    )
+    # Prior dates are irrelevant once a newer eligible date exists. If we ask for
+    # that older date itself, an unknown receipt is not a valid publication.
+    older = AS_OF - timedelta(days=1)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "INSERT INTO company_research VALUES ('prior', '1234', ?, 'unknown', NULL, '{}', '')",
+            (older.isoformat(),),
+        )
+        db.execute(
+            "INSERT INTO stock_assessment VALUES (?, '1234', ?, 'uncertain', 'unknown', NULL, '{}', '')",
+            (assessment_id(10), older.isoformat()),
+        )
+    context = read(path)
+    assert context.research.record == saved
+    assert context.assessment.reference.assessment_id == assessment_id()
+    earlier = read(path, as_of=older)
+    assert isinstance(earlier.research, Unreadable)
+    assert isinstance(earlier.assessment, Unreadable)
+
+
 def test_catalog_includes_assessment_only_and_revisits_noncandidate(tmp_path):
     path, runs = tmp_path / "app", tmp_path / "runs"
     document, review = pair_payload(ticker="5678")
