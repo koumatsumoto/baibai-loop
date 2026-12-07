@@ -1,10 +1,11 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { ApiError, fetchJson } from '../src/api/client'
 import type { LatestUSProposalView, USProposalPerspectiveView, USProposalView } from '../src/api/types'
-import { USProposal, USProposalPage } from '../src/pages/USProposalPage'
+import { CurrentUSProposal, USProposalPage } from '../src/pages/USProposalPage'
 import { usProposalFixture as fixture } from './fixtures/us-proposal'
 
 const hooks = vi.hoisted(() => ({
@@ -33,8 +34,15 @@ afterEach(() => {
   hooks.params = new URLSearchParams()
 })
 
+function renderDetail(data: LatestUSProposalView, ticker = fixture.proposal!.ticker) {
+  const search = new URLSearchParams({ proposal: fixture.proposal!.proposal_id, ticker })
+  return renderToStaticMarkup(createElement(MemoryRouter, null,
+    createElement(CurrentUSProposal, { state: { kind: 'loaded', data }, search }),
+  ))
+}
+
 it('renders the same saved ID and SHA, keeps USD price evidence distinct, and has no order controls', () => {
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data: fixture } }))
+  const html = renderDetail(fixture)
   expect(html).toContain('GOOGL · XNAS · USD')
   expect(html).toContain('見送り')
   expect(html).toContain('現金に比べ下振れの根拠が薄い。')
@@ -65,14 +73,13 @@ it('renders the same saved ID and SHA, keeps USD price evidence distinct, and ha
   expect(html).toContain('下方ケースは最大損失を示しません。')
   expect(html).toContain('us-proposal-fixture')
   expect(html).toContain('a'.repeat(64))
-  expect(html).not.toMatch(/<button|<form|href|JPY/)
+  expect([...html.matchAll(/ href="([^"]*)"/g)].map(match => match[1])).toEqual(['/us-proposal'])
+  expect(html).not.toMatch(/<button|<form|JPY/)
 })
 
 it('shows the selection day separately from the latest verified valuation session', () => {
   const proposal = { ...fixture.proposal!, screening_session_et: '2026-11-25' }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: {
-    kind: 'loaded', data: { ...fixture, proposal },
-  } }))
+  const html = renderDetail({ ...fixture, proposal })
   expect(html).toContain('調査候補を選んだ価格日（米東部時間）')
   expect(html).toContain('2026-11-25')
   expect(html).toContain('対象立会日（米東部時間）')
@@ -97,7 +104,7 @@ it.each([
     reason: '合成の査読済み判断。',
   }
   const data: LatestUSProposalView = { ...fixture, proposal }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain(title + '</h3>')
   expect(html.includes('保有を前提としない一株の評価です。')).toBe(action === 'price_watch')
   expect(html).toContain('合成の査読済み判断。')
@@ -125,7 +132,7 @@ it.each([
       : { comparison_price: null, comparison: null, comparison_horizon_et: null }),
   }
   const data: LatestUSProposalView = { ...fixture, proposal }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain(title + '</h3>')
   expect(html).toContain(text)
   if (comparable) {
@@ -145,7 +152,7 @@ it.each([
 ] as const)('keeps verified prices and any signed comparison distinct for %s / %s', (action, kind) => {
   const saved = fixture.proposal!
   const render = (proposal: USProposalView) =>
-    renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data: { ...fixture, proposal } } }))
+    renderDetail({ ...fixture, proposal })
   const withComparison = { ...saved, action, action_basis: { kind } }
   const html = render({ ...withComparison, comparison: null, comparison_horizon_et: null })
   expect(html).toContain('取引所の無調整終値')
@@ -177,7 +184,7 @@ it.each([
   { action: 'constructor' },
 ])('never guesses a different action or basis from malformed serving data %#', changes => {
   const data = { ...fixture, proposal: { ...fixture.proposal!, ...changes } } as LatestUSProposalView
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain('米国株の判断を読み取れません')
   expect(html).not.toMatch(/条件付き購入|保有継続|売却を検討|判断保留|見送り|価格条件付きの評価/)
 })
@@ -199,9 +206,7 @@ it('retains the two established outcomes while a saved object has no new action 
     comparison_horizon_et: null,
   }
   for (const proposal of [ko, aapl]) delete proposal.action_basis
-  const html = (proposal: Partial<USProposalView>) => renderToStaticMarkup(createElement(USProposal, {
-    state: { kind: 'loaded', data: { ...fixture, proposal: proposal as USProposalView } },
-  }))
+  const html = (proposal: Partial<USProposalView>) => renderDetail({ ...fixture, proposal: proposal as USProposalView }, proposal.ticker)
   expect(html(ko)).toContain('見送り</h3>')
   expect(html(ko)).toContain('Alpaca SIPの無調整日足終値')
   expect(html(ko)).toContain('無利息のUSD現金')
@@ -238,7 +243,7 @@ it.each(['no_action', 'defer'] as const)('shows the SIP receipt and its own USD 
       },
     },
   }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toMatch(/Nasdaqの無調整公式終値（Alpaca SIP経由）<\/dt><dd[^>]*>USD 100\.5000 \/ 株<\/dd>/)
   expect(html).toContain('終値データの受領時刻（JST）')
   expect(html).toContain(`dateTime="${received}" title="${received}">2026-11-28 19:05`)
@@ -250,7 +255,8 @@ it.each(['no_action', 'defer'] as const)('shows the SIP receipt and its own USD 
   expect(html).toContain('USD 0E-14')
   expect(html).not.toContain('取引所の無調整終値')
   expect(html).not.toContain('終値の取得時刻（JST）')
-  expect(html).not.toMatch(/<button|<form|href|JPY/)
+  expect([...html.matchAll(/ href="([^"]*)"/g)].map(match => match[1])).toEqual(['/us-proposal'])
+  expect(html).not.toMatch(/<button|<form|JPY/)
 })
 
 it.each(['XNAS', 'XNYS', 'XASE', 'ARCX', 'BATS', 'TXSE'] as const)('uses the raw SIP daily close for %s without claiming an exchange official close', venue => {
@@ -264,7 +270,7 @@ it.each(['XNAS', 'XNYS', 'XASE', 'ARCX', 'BATS', 'TXSE'] as const)('uses the raw
       iex_band: null,
     },
   }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain('見送り')
   expect(html).toContain('Alpaca SIPの無調整日足終値')
   expect(html).toContain('対象立会日（米東部時間）')
@@ -281,9 +287,7 @@ it('distinguishes a published citation from an authored row without one, not fro
   const proposal = fixture.proposal
   if (proposal === null) throw new Error('test fixture requires a proposal')
   const render = (rows: USProposalPerspectiveView[] | null) =>
-    renderToStaticMarkup(createElement(USProposal, {
-      state: { kind: 'loaded', data: { ...fixture, proposal: { ...proposal, model_perspectives: rows as USProposalPerspectiveView[] } } },
-    }))
+    renderDetail({ ...fixture, proposal: { ...proposal, model_perspectives: rows as USProposalPerspectiveView[] } })
   const observed_at = '2026-11-28T12:00:00Z'
   const labels = ['合成10-K 損益（対象期末 2025-12-31）', '合成10-Q 損益（対象期末 2026-09-30）']
   const html = render([
@@ -319,7 +323,7 @@ it('does not copy the IEX price into the official-close slot for a deferred deci
     ...fixture,
     proposal: { ...fixture.proposal, action: 'defer', comparison_price: null, comparison_horizon_et: null, comparison: null, unresolved: ['取引所終値を確認できていない。'] },
   }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain('判断保留')
   expect(html).toMatch(/比較の基準価格<\/dt><dd[^>]*>未確認<\/dd>/)
   expect(html).toContain('USD 90.900〜125.03')
@@ -346,7 +350,7 @@ it('keeps the compared numbers and horizon on a deferred report with another lim
       },
     },
   }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain('判断保留')
   expect(html).toContain('事業前提が未確認のため保留。')
   expect(html).toContain('2027-02-15')
@@ -372,7 +376,7 @@ it('displays the serialized exponent form of small exact values without treating
       },
     },
   }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain('USD 1.0E-13')
   expect(html).toContain('USD +1.0E-13')
   expect(html).toContain('USD 0E-14')
@@ -393,7 +397,7 @@ it('accepts positive prices with an exponent without hiding zero cash amounts or
       },
     },
   }
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain('USD 1E-12')
   expect(html).toContain('USD 0E-12')
   expect(html).toContain('USD +0')
@@ -402,22 +406,26 @@ it('accepts positive prices with an exponent without hiding zero cash amounts or
 })
 
 it('separates an empty App from pending publication and unavailable reads, without showing source errors', () => {
-  const empty = renderToStaticMarkup(createElement(USProposal, {
-    state: { kind: 'loaded', data: { ...fixture, status: 'empty', proposal: null } },
-  }))
-  const pending = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'pending' } }))
-  const unavailable = renderToStaticMarkup(createElement(USProposal, {
-    state: { kind: 'loaded', data: { ...fixture, status: 'unavailable', error: 'internal storage detail', proposal: null } },
-  }))
-  const incomplete = renderToStaticMarkup(createElement(USProposal, {
-    state: { kind: 'loaded', data: { ...fixture, proposal: null } },
-  }))
+  const empty = renderDetail({ ...fixture, status: 'empty', proposal: null })
+  const pending = renderToStaticMarkup(createElement(CurrentUSProposal, { state: { kind: 'pending' }, search: new URLSearchParams() }))
+  const unavailable = renderDetail({ ...fixture, status: 'unavailable', error: 'internal storage detail', proposal: null })
+  const incomplete = renderDetail({ ...fixture, proposal: null })
   expect(empty).toContain('保存済みの米国株の判断はありません')
   expect(pending).toContain('米国株の判断は配信準備中です')
   expect(unavailable).toContain('米国株の判断を読み取れません')
   expect(incomplete).toContain('米国株の判断を読み取れません')
   expect(`${pending}${unavailable}${incomplete}`).not.toContain('保存済みの米国株の判断はありません')
   expect(unavailable).not.toContain('internal storage detail')
+})
+
+it('does not display a saved row when its latest view is unreadable, on either URL', () => {
+  const data = { ...fixture, generated_at: 'unknown' }
+  const list = renderToStaticMarkup(createElement(CurrentUSProposal, { state: { kind: 'loaded', data }, search: new URLSearchParams() }))
+  for (const html of [list, renderDetail(data)]) {
+    expect(html).toContain('米国株の判断を読み取れません')
+    expect(html).not.toContain(fixture.proposal!.reason)
+    expect(html).not.toContain(fixture.proposal!.ticker)
+  }
 })
 
 it.each([
@@ -446,7 +454,7 @@ it.each([
 ])('treats a ready response with %s as unreadable without inventing a decision', (_label, proposal) => {
   // The authenticated response is still external to the UI; a missing serving field is not a valid value.
   const data = { ...fixture, proposal } as LatestUSProposalView
-  const html = renderToStaticMarkup(createElement(USProposal, { state: { kind: 'loaded', data } }))
+  const html = renderDetail(data)
   expect(html).toContain('米国株の判断を読み取れません')
   expect(html).not.toContain('保存済みの米国株の判断はありません')
   expect(html).not.toContain('GOOGL')

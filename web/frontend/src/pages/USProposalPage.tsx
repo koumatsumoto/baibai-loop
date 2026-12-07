@@ -194,15 +194,9 @@ function ActionBasis({ basis }: { basis: NonNullable<USProposalView['action_basi
   }
 }
 
-export function USProposal({ state, above }: {
-  state: ViewState<LatestUSProposalView>; above?: ReactNode
-}) {
-  if (state.kind === 'loading') return <LoadingPage label="米国株の判断を読み込んでいます" />
-  const view = state.kind === 'loaded' ? state.data : null
-  const proposal = view?.status === 'ready' && view.error === null && hasZonedClock(view.generated_at)
-    ? renderableProposal(view.proposal) : null
-  const basis = proposal?.action_basis?.kind
-  const price = proposal?.comparison_price
+function USProposalDetail({ proposal }: { proposal: USProposalView }) {
+  const basis = proposal.action_basis?.kind
+  const price = proposal.comparison_price
   const daily = price?.origin === 'alpaca_sip_daily_close'
   const relayed = price?.origin === 'alpaca_sip_nasdaq_official_close'
   const priceLabel = daily ? 'Alpaca SIPの無調整日足終値'
@@ -210,77 +204,61 @@ export function USProposal({ state, above }: {
       : price ? '取引所の無調整終値' : '比較の基準価格'
   const priceClockLabel = daily || relayed ? '終値データの受領時刻（JST）' : '終値の取得時刻（JST）'
   return (
-    <PageShell title="米国株の判断" lead="保存済みの米ドル（USD）建て判断です。注文・口座操作はできません。" width="reading" above={above}>
-      {state.kind === 'pending' ? (
-        <SectionCard padded title="米国株の判断は配信準備中です">
-          <p>表示データが未配信です。保存された判断がないという意味ではありません。</p>
-        </SectionCard>
-      ) : isExplicitEmptyView(view) ? (
-        <SectionCard padded title="保存済みの米国株の判断はありません">
-          <p>表示データ生成時点で、正式に保存された米国株の判断はありません。</p>
-        </SectionCard>
-      ) : proposal === null ? (
-        <SectionCard padded title="米国株の判断を読み取れません">
-          <p>別の時点や市場の判断では代用していません。</p>
-        </SectionCard>
-      ) : (
-        <SectionCard padded title={`${proposal.ticker} · ${proposal.venue} · USD`} description={proposal.share_class}>
-          <div className="grid min-w-0 gap-4 text-sm leading-6">
-            <h3 className="text-lg font-semibold">{detailActionLabel(proposal)}</h3>
-            <p className="whitespace-pre-wrap break-words">{proposal.reason}</p>
-            {proposal.action_basis && <ActionBasis basis={proposal.action_basis} />}
+    <SectionCard padded title={`${proposal.ticker} · ${proposal.venue} · USD`} description={proposal.share_class}>
+      <div className="grid min-w-0 gap-4 text-sm leading-6">
+        <h3 className="text-lg font-semibold">{detailActionLabel(proposal)}</h3>
+        <p className="whitespace-pre-wrap break-words">{proposal.reason}</p>
+        {proposal.action_basis && <ActionBasis basis={proposal.action_basis} />}
+        <div>
+          <h4 className="font-medium">見直し条件</h4>
+          <p className="whitespace-pre-wrap break-words text-muted-foreground">{proposal.revisit_when}</p>
+        </div>
+        <section className="grid min-w-0 gap-2 border-t pt-4">
+          <h4 className="font-medium">確認した価格と時点</h4>
+          <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <div><dt>情報締切（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.cutoff_at} /></dd></div>
+            <div><dt>対象立会日（米東部時間）</dt><dd className="text-muted-foreground"><time dateTime={proposal.session_et}>{proposal.session_et}</time></dd></div>
+            {proposal.screening_session_et && <div><dt>調査候補を選んだ価格日（米東部時間）</dt><dd className="text-muted-foreground"><time dateTime={proposal.screening_session_et}>{proposal.screening_session_et}</time></dd></div>}
             <div>
-              <h4 className="font-medium">見直し条件</h4>
-              <p className="whitespace-pre-wrap break-words text-muted-foreground">{proposal.revisit_when}</p>
+              <dt>{priceLabel}</dt>
+              <dd className="break-words text-muted-foreground">{price ? `USD ${price.price_usd} / 株` : '未確認'}</dd>
+              {price && <dd className="text-muted-foreground">{priceClockLabel}：<SavedTime value={price.observed_at} /></dd>}
+              {daily && <dd className="text-muted-foreground">取引所の公式終値・約定値とは別です。</dd>}
             </div>
-            <section className="grid min-w-0 gap-2 border-t pt-4">
-              <h4 className="font-medium">確認した価格と時点</h4>
-              <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
-                <div><dt>情報締切（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.cutoff_at} /></dd></div>
-                <div><dt>対象立会日（米東部時間）</dt><dd className="text-muted-foreground"><time dateTime={proposal.session_et}>{proposal.session_et}</time></dd></div>
-                {proposal.screening_session_et && <div><dt>調査候補を選んだ価格日（米東部時間）</dt><dd className="text-muted-foreground"><time dateTime={proposal.screening_session_et}>{proposal.screening_session_et}</time></dd></div>}
-                <div>
-                  <dt>{priceLabel}</dt>
-                  <dd className="break-words text-muted-foreground">{price ? `USD ${price.price_usd} / 株` : '未確認'}</dd>
-                  {price && <dd className="text-muted-foreground">{priceClockLabel}：<SavedTime value={price.observed_at} /></dd>}
-                  {daily && <dd className="text-muted-foreground">取引所の公式終値・約定値とは別です。</dd>}
-                </div>
-                {(!daily || proposal.iex_band !== null) && <div>
-                  <dt>Alpaca IEXの分割調整済み観測</dt>
-                  <dd className="break-words text-muted-foreground">{proposal.iex_band === null ? '未確認' : `${proposal.iex_band.first_session_et}〜${proposal.iex_band.last_session_et}（米東部時間）に${proposal.iex_band.observations}件の観測、USD ${proposal.iex_band.low_usd}〜${proposal.iex_band.high_usd} / 株`}</dd>
-                  {proposal.iex_band !== null && <dd className="break-words text-muted-foreground">期間末尾：USD {proposal.iex_band.last_usd} / 株（比較の基準価格とは別）</dd>}
-                </div>}
-              </dl>
-            </section>
-            <section className="grid min-w-0 gap-2 border-t pt-4">
-              <h4 className="font-medium">同期間のUSD現金との比較</h4>
-              {proposal.comparison !== null && proposal.comparison_horizon_et !== null && price
-                ? <CashComparison comparison={proposal.comparison} horizon={proposal.comparison_horizon_et} cash={price.price_usd} />
-                : basis === 'thesis_intact' || basis === 'thesis_invalidated'
-                  ? <p className="text-muted-foreground">投資仮説に基づく判断で、同期間のUSD現金との比較は含まれていません。</p>
-                  : <p className="text-muted-foreground">
-                      比較未確定。{price
-                        ? '比較の基準価格は確認済みです。基本・下方ケースとUSD現金を同じ終期で比べた結果は、この判断にはありません。'
-                        : '比較の基準価格は未確認です。IEXの観測値では代用していません。'}
-                    </p>}
-            </section>
-            <USReportPerspectives perspectives={readablePerspectives(proposal.model_perspectives) ? proposal.model_perspectives : null} />
-            <section className="grid min-w-0 gap-2 border-t pt-4">
-              <h4 className="font-medium">査読と未確認事項</h4>
-              <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
-                <div><dt>正式判断の査読日時（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.reviewed_at} /></dd></div>
-                <div><dt>発行日時（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.published_at} /></dd></div>
-              </dl>
-              {proposal.unresolved.length > 0 && <div><h5 className="font-medium">調査時点の未確認事項</h5><ul className="list-disc break-words pl-5 text-muted-foreground">{proposal.unresolved.map(note => <li key={note}>{note}</li>)}</ul></div>}
-            </section>
-            <dl className="grid min-w-0 gap-2 border-t pt-4 text-xs text-muted-foreground">
-              <div><dt>判断ID</dt><dd className="break-all font-mono">{proposal.proposal_id}</dd></div>
-              <div><dt>査読済み判断のSHA-256</dt><dd className="break-all font-mono">{proposal.draft_sha256}</dd></div>
-            </dl>
-          </div>
-        </SectionCard>
-      )}
-    </PageShell>
+            {(!daily || proposal.iex_band !== null) && <div>
+              <dt>Alpaca IEXの分割調整済み観測</dt>
+              <dd className="break-words text-muted-foreground">{proposal.iex_band === null ? '未確認' : `${proposal.iex_band.first_session_et}〜${proposal.iex_band.last_session_et}（米東部時間）に${proposal.iex_band.observations}件の観測、USD ${proposal.iex_band.low_usd}〜${proposal.iex_band.high_usd} / 株`}</dd>
+              {proposal.iex_band !== null && <dd className="break-words text-muted-foreground">期間末尾：USD {proposal.iex_band.last_usd} / 株（比較の基準価格とは別）</dd>}
+            </div>}
+          </dl>
+        </section>
+        <section className="grid min-w-0 gap-2 border-t pt-4">
+          <h4 className="font-medium">同期間のUSD現金との比較</h4>
+          {proposal.comparison !== null && proposal.comparison_horizon_et !== null && price
+            ? <CashComparison comparison={proposal.comparison} horizon={proposal.comparison_horizon_et} cash={price.price_usd} />
+            : basis === 'thesis_intact' || basis === 'thesis_invalidated'
+              ? <p className="text-muted-foreground">投資仮説に基づく判断で、同期間のUSD現金との比較は含まれていません。</p>
+              : <p className="text-muted-foreground">
+                  比較未確定。{price
+                    ? '比較の基準価格は確認済みです。基本・下方ケースとUSD現金を同じ終期で比べた結果は、この判断にはありません。'
+                    : '比較の基準価格は未確認です。IEXの観測値では代用していません。'}
+                </p>}
+        </section>
+        <USReportPerspectives perspectives={readablePerspectives(proposal.model_perspectives) ? proposal.model_perspectives : null} />
+        <section className="grid min-w-0 gap-2 border-t pt-4">
+          <h4 className="font-medium">査読と未確認事項</h4>
+          <dl className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <div><dt>正式判断の査読日時（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.reviewed_at} /></dd></div>
+            <div><dt>発行日時（JST）</dt><dd className="text-muted-foreground"><SavedTime value={proposal.published_at} /></dd></div>
+          </dl>
+          {proposal.unresolved.length > 0 && <div><h5 className="font-medium">調査時点の未確認事項</h5><ul className="list-disc break-words pl-5 text-muted-foreground">{proposal.unresolved.map(note => <li key={note}>{note}</li>)}</ul></div>}
+        </section>
+        <dl className="grid min-w-0 gap-2 border-t pt-4 text-xs text-muted-foreground">
+          <div><dt>判断ID</dt><dd className="break-all font-mono">{proposal.proposal_id}</dd></div>
+          <div><dt>査読済み判断のSHA-256</dt><dd className="break-all font-mono">{proposal.draft_sha256}</dd></div>
+        </dl>
+      </div>
+    </SectionCard>
   )
 }
 
@@ -299,17 +277,34 @@ export function CurrentUSProposal({ state, search }: {
 }) {
   const selection = currentProposalSelection(search)
   if (selection === false) return <SelectionError>判断IDと銘柄を確認してください。</SelectionError>
-  const above = selection ? <BackToReports /> : undefined
-  if (state.kind !== 'loaded') return <USProposal state={state} above={above} />
-  const data = state.data
-  const row = data?.status === 'ready' && data.error === null && hasZonedClock(data.generated_at)
-    ? renderableProposal(data.proposal) : null
-  if (!row) return <USProposal state={state} above={above} />
-  if (selection) {
-    return selection.proposalId === row.proposal_id && selection.ticker === row.ticker
-      ? <USProposal state={state} above={above} />
-      : <SelectionError>指定した判断・銘柄は最新の判断にありません。別の判断では代用していません。</SelectionError>
+  if (state.kind === 'loading') return <LoadingPage label="米国株の判断を読み込んでいます" />
+  const view = state.kind === 'loaded' ? state.data : null
+  const row = view?.status === 'ready' && view.error === null && hasZonedClock(view.generated_at)
+    ? renderableProposal(view.proposal) : null
+  if (row && view && !selection) return <USProposalList row={row} generatedAt={view.generated_at} />
+  if (row && selection && (selection.proposalId !== row.proposal_id || selection.ticker !== row.ticker)) {
+    return <SelectionError>指定した判断・銘柄は最新の判断にありません。別の判断では代用していません。</SelectionError>
   }
+  return (
+    <PageShell title="米国株の判断" lead="保存済みの米ドル（USD）建て判断です。注文・口座操作はできません。" width="reading" above={selection && <BackToReports />}>
+      {row ? <USProposalDetail proposal={row} /> : state.kind === 'pending' ? (
+        <SectionCard padded title="米国株の判断は配信準備中です">
+          <p>表示データが未配信です。保存された判断がないという意味ではありません。</p>
+        </SectionCard>
+      ) : isExplicitEmptyView(view) ? (
+        <SectionCard padded title="保存済みの米国株の判断はありません">
+          <p>表示データ生成時点で、正式に保存された米国株の判断はありません。</p>
+        </SectionCard>
+      ) : (
+        <SectionCard padded title="米国株の判断を読み取れません">
+          <p>別の時点や市場の判断では代用していません。</p>
+        </SectionCard>
+      )}
+    </PageShell>
+  )
+}
+
+function USProposalList({ row, generatedAt }: { row: USProposalView; generatedAt: string }) {
   return <PageShell
     title="米国株の売買提案"
     lead="最新の米ドル（USD）建て保存判断です。注文条件ではありません。"
@@ -334,7 +329,7 @@ export function CurrentUSProposal({ state, search }: {
         </dl>
       </Link>
     </div>
-    <p className="text-xs text-muted-foreground">表示データ生成（JST）：<SavedTime value={data.generated_at} /></p>
+    <p className="text-xs text-muted-foreground">表示データ生成（JST）：<SavedTime value={generatedAt} /></p>
   </PageShell>
 }
 
