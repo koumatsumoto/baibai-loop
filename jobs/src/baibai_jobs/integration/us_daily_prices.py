@@ -178,17 +178,9 @@ def collect_current_us_daily_prices(
     )
     if plan is None:
         return None
-    if request_end_at is not None:
-        plan = replace(
-            plan,
-            batches=tuple(
-                replace(batch, query=replace(batch.query, end_at=request_end_at))
-                for batch in plan.batches
-            ),
-        )
-
     return collect_planned_us_daily_prices(
         plan,
+        request_end_at=request_end_at,
         closed_at=session.close_at,
         cutoff=cutoff,
         attempt_id=attempt_id,
@@ -207,10 +199,19 @@ def collect_planned_us_daily_prices(
     attempt_id: UUID,
     clock: Callable[[], datetime],
     transport: Callable[[str], BarsResponse],
+    request_end_at: datetime | None = None,
     previous_day: AlpacaSIPDay | None = None,
     wait_and_retry: Callable[[BarsCapture], bool] | None = None,
 ) -> USDailyPriceCollection:
     """Capture a fixed scope after its verified close, without deciding its roster basis."""
+    if request_end_at is not None:
+        plan = replace(
+            plan,
+            batches=tuple(
+                replace(batch, query=replace(batch.query, end_at=request_end_at))
+                for batch in plan.batches
+            ),
+        )
     retry_symbols: set[str] | None = None
     if previous_day is not None:
         by_symbol = require_native_sip_scope(previous_day, plan, closed_at=closed_at)
