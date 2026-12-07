@@ -13,13 +13,14 @@ from baibai_engine.investment_judgment.trade_proposal.contracts import (
 )
 from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.selection import (
-    ResearchSelectionRecord as ResearchSelection,
-)
-from baibai_engine.investment_judgment.workflow.selection import (
+    GeneratedResearchSelectionV5,
     ResearchTarget,
     selection_from_artifacts,
     selection_sha256,
     selection_targets,
+)
+from baibai_engine.investment_judgment.workflow.selection import (
+    ResearchSelectionRecord as ResearchSelection,
 )
 
 
@@ -60,7 +61,7 @@ class ResearchProgress(BaseModel):
         return self
 
 
-def selection_binding(payload: OperationPayload) -> ResearchSelection | None:
+def selection_binding(payload: OperationPayload) -> GeneratedResearchSelectionV5 | None:
     return selection_from_artifacts(payload.artifacts)
 
 

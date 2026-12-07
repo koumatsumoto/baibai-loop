@@ -442,7 +442,7 @@ def parse_selection(payload: Mapping[str, object]) -> GeneratedResearchSelection
 
 def selection_from_artifacts(
     artifacts: Sequence[Mapping[str, object]],
-) -> ResearchSelectionRecord | None:
+) -> GeneratedResearchSelectionV5 | None:
     rows = [item for item in artifacts if item.get("kind") == "research_selection"]
     if not rows:
         return None
