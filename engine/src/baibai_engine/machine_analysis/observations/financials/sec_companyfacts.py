@@ -343,7 +343,6 @@ def _read_comparative_columns(
         # A tax-inclusive pair is not a synonym for net sales. Require both reported subtotals.
         if (
             metric == "revenue"
-            and basis == "quarter"
             and left in _ABSENT_FACT
             and right in _ABSENT_FACT
             and (
