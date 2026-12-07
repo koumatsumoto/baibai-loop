@@ -27,6 +27,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
 )
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
     bind_us_sec_inputs,
+    match_sec_directory,
     us_sec_listing_sha256,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
@@ -191,10 +192,11 @@ def _bind(*, master=None, cutoff=_CUTOFF, **values):
         **values,
     }
     return bind_us_sec_inputs(
-        _master() if master is None else master,
+        match_sec_directory(
+            _master() if master is None else master, options.pop("directory"), cutoff=cutoff
+        ),
         price_session=_SESSION,
         price_close_at=_CLOSE,
-        cutoff=cutoff,
         **options,
     )
 

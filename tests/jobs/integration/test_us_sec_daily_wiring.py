@@ -23,7 +23,10 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpac
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
-from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import bind_us_sec_inputs
+from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
+    bind_us_sec_inputs,
+    match_sec_directory,
+)
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     decode_current_listing_master,
 )
@@ -134,11 +137,13 @@ def _saved_finance(target, cutoff, *, symbol="BRK.B", venue="NYSE", available_at
         filing, capture=replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest())
     )
     sec = bind_us_sec_inputs(
-        target.listing,
+        match_sec_directory(
+            target.listing,
+            sec_fixture._directory([[int(cik), "Fixture Inc.", symbol, venue]], at=identity),
+            cutoff=cutoff,
+        ),
         price_session=target.price_session,
         price_close_at=target.price_close_at,
-        cutoff=cutoff,
-        directory=sec_fixture._directory([[int(cik), "Fixture Inc.", symbol, venue]], at=identity),
         submissions={cik: sec_fixture._submissions(symbol, venue=venue, at=identity)},
         filings={cik: filing},
     )

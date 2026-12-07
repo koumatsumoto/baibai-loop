@@ -700,7 +700,7 @@ class USSecDailySource:
         advanced = checkpoint.with_observed_identity(proof, as_of=sealed_at)
         if advanced != checkpoint:
             write_sec_intake_current(store, advanced, previous=previous)
-        if set(scope) - saved.keys():
+        if scope - saved.keys():
             return "partial"
         return "updated" if advanced != checkpoint else "unchanged"
 
@@ -1169,7 +1169,7 @@ class USSecDailySource:
             original = read_saved_sec_directory(store, proof.directory)
             rows = read_sec_ticker_exchange(original, cutoff=started)
             if not isinstance(rows, str):
-                scope = sec_submissions_request_scope(target.listing, rows).keys() or None
+                scope = sec_submissions_request_scope(target.listing, rows) or None
         completed = frozenset(
             (cik, accession)
             for cik, issuer in checkpoint.issuers.items()

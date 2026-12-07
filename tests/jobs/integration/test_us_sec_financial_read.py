@@ -549,6 +549,26 @@ def test_profit_margin_uses_the_issuer_industry_or_reconciled_filing_basis(
     assert "profit_growth" in projection.discovery.growth.matched_paths
 
 
+def test_empty_current_price_scope_does_not_read_issuer_originals(target, originals, monkeypatch):
+    store, _, _, cutoff = originals
+    target = replace(
+        target, listing=replace(target.listing, slice=replace(target.listing.slice, rows=()))
+    )
+    proof = read_sec_intake_current(store).checkpoint.identity
+    get_verified = store.get_verified_object
+    reads = []
+
+    def track(key, **kwargs):
+        reads.append(key.rsplit("/", 1)[-1])
+        return get_verified(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", track)
+    assert (
+        read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None) is None
+    )
+    assert reads == [proof.directory.body_sha256]
+
+
 def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical_universe(
     target, originals, monkeypatch, tmp_path
 ):
@@ -581,6 +601,16 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
     checkpoint = previous.checkpoint.with_observed_identity(proof, as_of=target.price_close_at)
     previous = write_sec_intake_current(store, checkpoint, previous=previous)
 
+    from unittest.mock import Mock
+
+    from baibai_engine.data_collection.providers import sec_edgar
+    from baibai_engine.machine_analysis.observations.financials import us_sec_inputs
+
+    directory_body = sec._directory(rows, at=stamp).body
+    decode = Mock(wraps=sec_edgar._read_payload)
+    match = Mock(wraps=us_sec_inputs._directory_candidates)
+    monkeypatch.setattr(sec_edgar, "_read_payload", decode)
+    monkeypatch.setattr(us_sec_inputs, "_directory_candidates", match)
     get_verified = store.get_verified_object
     unused = {ref.body_sha256 for ref in refs.values()}
     reads = []
@@ -600,6 +630,8 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
     assert own.receipt_id == old.submissions[sec._CIK].receipt_id
     assert own.received_at == old.submissions[sec._CIK].received_at
     assert reads.count(own.body_sha256) == 1
+    assert sum(call.args == (directory_body,) for call in decode.call_args_list) == 1
+    assert match.call_count == 1
     assert result.sec.unbound == {
         **{instruments[symbol]: "periodic_source_missing" for symbol, _ in deferred},
         instruments[missing[0]]: "submissions_missing",
