@@ -353,6 +353,9 @@ def test_unknown_sector_is_not_an_industry_peer_group(sector):
     assert result["sector"] is None
     assert result["coordinates"] == []
     assert data["company_financials"]["earnings_price"]["earnings_yield"] == 0.1
+    # 業種比較を作らない場合、単独の成長・価格の観測に業績構成の完全性を要求しない。
+    del data["company_financials"]["earnings_price"]["profit_components"]
+    assert project(data) == result
 
 
 @pytest.mark.parametrize(

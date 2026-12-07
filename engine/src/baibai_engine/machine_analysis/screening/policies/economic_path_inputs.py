@@ -55,12 +55,12 @@ def project_economic_coordinates(
     growth: CompanyGrowthReader,
     review_unmatched_recovery: bool,
 ) -> tuple[list[EconomicCoordinate], str | None]:
-    financial = _object(financial_model.get("financial"))
-    earnings = _object(financial_model.get("earnings_price"))
-    earnings_read = read_earnings_price(earnings) if earnings else None
     # 業種不明は比較群ではない。元の財務モデルは照会できるが、座標は公表しない。
     if sector is None:
         return [], None
+    financial = _object(financial_model.get("financial"))
+    earnings = _object(financial_model.get("earnings_price"))
+    earnings_read = read_earnings_price(earnings) if earnings else None
     cap = _positive(earnings.get("market_cap_yen"))
     expected = financial_model.get("expected_price_date")
     expected_date = _date(expected)
