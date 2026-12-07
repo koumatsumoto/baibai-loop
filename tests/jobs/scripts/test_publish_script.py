@@ -31,14 +31,6 @@ def _isolated_publish_script(tmp_path: Path) -> tuple[Path, Path, dict[str, str]
 
     stub_bin = tmp_path / "bin"
     stub_bin.mkdir()
-    uv = stub_bin / "uv"
-    uv.write_text(
-        "#!/usr/bin/env bash\n"
-        'printf \'uv:%s\\n\' "$*" >> "${PUBLISH_CALL_LOG}"\n'
-        '[[ "${PUBLISH_LEDGER_FAIL:-0}" != "1" ]]\n',
-        encoding="utf-8",
-    )
-    uv.chmod(0o755)
     gh = stub_bin / "gh"
     gh.write_text(
         '#!/usr/bin/env bash\nprintf \'gh:%s\\n\' "$*" >> "${PUBLISH_CALL_LOG}"\n',
@@ -105,7 +97,7 @@ def test_invalid_arguments_are_rejected_before_publish(
     assert not call_log.exists()
 
 
-def test_explicit_app_only_validates_ledger_before_upload(tmp_path: Path) -> None:
+def test_explicit_app_only_publishes_and_dispatches(tmp_path: Path) -> None:
     publish, call_log, env = _isolated_publish_script(tmp_path)
 
     result = subprocess.run(
@@ -118,37 +110,11 @@ def test_explicit_app_only_validates_ledger_before_upload(tmp_path: Path) -> Non
 
     assert result.returncode == 0
     assert call_log.read_text(encoding="utf-8").splitlines() == [
-        (
-            "uv:run baibai-engine portfolio ledger "
-            f"--db {publish.parents[2]}/stores/application/baibai.sqlite"
-        ),
         "r2:push-app --expect-bucket baibai-stores",
         _DISPATCH,
     ]
     assert result.stdout == "application DB uploaded\ncloud-materialize dispatch requested\n"
     assert result.stderr == ""
-
-
-def test_failed_ledger_preflight_stops_before_publish(tmp_path: Path) -> None:
-    publish, call_log, env = _isolated_publish_script(tmp_path)
-    env["PUBLISH_LEDGER_FAIL"] = "1"
-
-    result = subprocess.run(
-        (publish, *_APP),
-        check=False,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    assert result.returncode == 1
-    assert call_log.read_text(encoding="utf-8").splitlines() == [
-        (
-            "uv:run baibai-engine portfolio ledger "
-            f"--db {publish.parents[2]}/stores/application/baibai.sqlite"
-        )
-    ]
-    assert result.stdout == ""
 
 
 def test_failed_application_transfer_does_not_report_success(tmp_path: Path) -> None:
@@ -174,7 +140,7 @@ def test_publish_uses_its_own_repository_from_another_directory(tmp_path: Path) 
     elsewhere = tmp_path / "another-repo"
     elsewhere.mkdir()
     cwd_log = tmp_path / "cwd.log"
-    stub = tmp_path / "bin" / "uv"
+    stub = publish.parent / "r2_transfer.sh"
     with stub.open("a") as stream:
         stream.write('pwd > "${PUBLISH_CWD_LOG}"\n')
     env["PUBLISH_CWD_LOG"] = str(cwd_log)
