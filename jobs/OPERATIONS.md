@@ -310,7 +310,7 @@ FRED確認state自体の欠落は[通常recheck-source](#経済原本)へ。他s
    | 原稿と独立査読 | `trade-proposal-context` → `trade-proposal-check` → 提案査読 → 再度 `trade-proposal-check`（`valid=true`、`review_binding=match`） | `draft-digest` → 分析査読 → `save`（私有の分析ファイルだけ）→ `proposal-digest` → 判断査読 |
    | App保存 | `trade-proposal-publish` | `proposal-save`。出力されたIDは `proposal-show` の `--proposal-id` に指定して読戻す。 |
 
-   日本株は準備済みのOperationから始め、3コマンドには同じApp・Market・現在の取扱銘柄一覧（`--db`、`--sqlite-path`、`--current-listing-master`）を渡す。どちらのApp保存もR2への反映や発注は行わない。
+   日本株は準備済みのOperationから始め、3コマンドには同じApp・Market（`--db`、`--sqlite-path`）を指定する。現在の取扱銘柄一覧を使う場合は3コマンドに同じ `--current-listing-master` を渡す。未取得なら省略できる。どちらのApp保存もR2への反映や発注は行わない。
 3. **本番反映（日米共通）**: App保存が返した `proposal_id` を `PROPOSAL_ID` に設定する。任意の `--check` は読み取り鍵で対象バケット・R2の版・一時Appスナップショット中の提案IDを確認し、PUTもActions起動もしない。実反映は版を改めて照合し、R2書き込み鍵と[開発手順で読み込んだActions専用キー](../docs/development.md#3-運用する端末に-env-を用意する)を使う。
 
 ```bash
