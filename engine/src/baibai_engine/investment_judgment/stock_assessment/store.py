@@ -21,7 +21,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     AssessmentRef,
     StockAssessmentDocument,
     UnpublishedAssessment,
-    assessment_core_hash,
     evaluate_assessment,
     require_recorded_identity,
 )
@@ -99,10 +98,11 @@ def _read_fixed_pair(connection: sqlite3.Connection, assessment_id: str) -> Revi
         )
         or review.review_id != str(row[6])
         or review.reviewed_at != datetime.fromisoformat(str(row[8]))
-        or identity != assessment_core_hash(document)
     ):
         raise ResearchValidationError("Reviewed Assessment identity differs from stored content")
     evaluation = evaluate_assessment(document, review=review, identity=identity, now=published_at)
+    if identity != evaluation.assessment_sha256:
+        raise ResearchValidationError("Reviewed Assessment identity differs from stored content")
     if evaluation.errors:
         raise ResearchValidationError("; ".join(evaluation.errors))
     return ReviewedAssessment(
