@@ -34,7 +34,7 @@ from baibai_engine.machine_analysis.generation.contracts import ModelInputSlice,
 from baibai_engine.machine_analysis.screening.contracts import (
     JPScreeningResult,
     ScreeningSelection,
-    USDiscoverySelection,
+    validate_selection_generation,
 )
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.stocks import normalize_ticker
@@ -195,37 +195,6 @@ class ResearchSelection(_Contract):
         return self
 
 
-class GeneratedResearchInputs(_Contract):
-    """生成済みモデルの対象別コピー。旧runや可変storeを再計算しない。"""
-
-    generation: ModelInputSlice
-    screening_selection_id: Text | None = None
-    screening_selection: ScreeningSelection | None = None
-    screening_published_at: AwareDatetime | None = None
-    saved_market_context_assessment: dict[str, JsonValue] | None = None
-
-    @model_validator(mode="after")
-    def fixed_policy(self) -> Self:
-        if self.generation.market != "JP" or (
-            self.screening_selection is not None
-            and isinstance(self.screening_selection.result, USDiscoverySelection)
-        ):
-            raise ValueError("Japanese research inputs require a JP generation and selection")
-        present = (
-            self.screening_selection_id is not None,
-            self.screening_selection is not None,
-            self.screening_published_at is not None,
-        )
-        if any(present) and not all(present):
-            raise ValueError("screening identity, result and publication time must be paired")
-        if (
-            self.screening_selection is not None
-            and self.screening_selection.generation_id != self.generation.generation_id
-        ):
-            raise ValueError("screening selection differs from the chosen generation")
-        return self
-
-
 class GeneratedResearchSelectionDraft(_Contract):
     schema_version: Literal[2]
     request: ResearchRequest
@@ -258,16 +227,70 @@ class GeneratedResearchSelectionDraft(_Contract):
         return self
 
 
-class GeneratedSelection(_Contract):
+@dataclass(frozen=True, slots=True)
+class PopulationGroup:
+    """分類だけ。全社を実際に調査したとも、欠測を落選とも扱わない。"""
+
+    scope: str
+    technical_state: str | None
+    financial_state: str | None
+    tickers: tuple[str, ...]
+    models_recorded: Annotated[bool | None, Field(exclude_if=lambda v: v is None)] = None
+
+
+@dataclass(frozen=True, slots=True)
+class CaseScreening(ScreeningSelection):
+    """resultの明細は有限行のみ。全体の明細はsource_sha256が指す発行物に属する。"""
+
+    result: JPScreeningResult
+    source_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] = field(kw_only=True)
+    population_groups: tuple[PopulationGroup, ...] = field(kw_only=True)
+    legacy_candidate_count: Annotated[int | None, Field(ge=0, exclude_if=lambda v: v is None)] = (
+        field(kw_only=True, default=None)
+    )
+
+
+class GeneratedResearchInputsV5(_Contract):
+    """生成済みモデルの対象別コピー。旧runや可変storeを再計算しない。"""
+
+    generation: ModelInputSlice
+    screening_selection_id: Text | None = None
+    screening_selection: CaseScreening | None = None
+    screening_published_at: AwareDatetime | None = None
+    saved_market_context_assessment: dict[str, JsonValue] | None = None
+    saved_company_context: dict[Ticker, CompanyContext]
+
+    @model_validator(mode="after")
+    def fixed_policy(self) -> Self:
+        if self.generation.market != "JP":
+            raise ValueError("Japanese research inputs require a JP generation and selection")
+        present = (
+            self.screening_selection_id is not None,
+            self.screening_selection is not None,
+            self.screening_published_at is not None,
+        )
+        if any(present) and not all(present):
+            raise ValueError("screening identity, result and publication time must be paired")
+        if self.screening_selection is not None:
+            validate_selection_generation(
+                self.screening_selection, generation_id=self.generation.generation_id, market="JP"
+            )
+        return self
+
+
+class GeneratedResearchSelectionV5(_Contract):
+    """母集団の識別と有限Caseの証拠。対照は深掘りや提案対象ではない。"""
+
     kind: Literal["research_selection"] = "research_selection"
-    schema_version: int
+    schema_version: Literal[5] = 5
     request: ResearchRequest
     research_as_of: date
     input_known_at: AwareDatetime
     selection_summary: Text
     targets: tuple[SelectedTarget, ...]
     capacity: ResearchCapacity
-    inputs: GeneratedResearchInputs
+    inputs: GeneratedResearchInputsV5
+    comparison_tickers: tuple[Ticker, ...] = Field(default=(), exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def fixed_inputs(self) -> Self:
@@ -294,23 +317,7 @@ class GeneratedSelection(_Contract):
         return self
 
     def evidence_subjects(self) -> tuple[str, ...]:
-        return tuple(t.ticker for t in self.targets)
-
-
-class GeneratedResearchSelection(GeneratedSelection):
-    """旧V3のfield集合・dumpを保持する。"""
-
-    schema_version: Literal[3] = 3
-
-
-class GeneratedResearchInputsV4(GeneratedResearchInputs):
-    saved_company_context: dict[Ticker, CompanyContext]
-
-
-class GeneratedSelectionWithContext(GeneratedSelection):
-    """prepare時点の開始材料。最終Assessmentの全因果provenanceではない。"""
-
-    inputs: GeneratedResearchInputsV4
+        return (*(t.ticker for t in self.targets), *self.comparison_tickers)
 
     @model_validator(mode="after")
     def fixed_company_context(self) -> Self:
@@ -334,48 +341,6 @@ class GeneratedSelectionWithContext(GeneratedSelection):
                 ):
                     raise ValueError("saved Assessment differs from ticker or cutoff")
         return self
-
-
-class GeneratedResearchSelectionV4(GeneratedSelectionWithContext):
-    schema_version: Literal[4] = 4
-
-
-@dataclass(frozen=True, slots=True)
-class PopulationGroup:
-    """分類だけ。全社を実際に調査したとも、欠測を落選とも扱わない。"""
-
-    scope: str
-    technical_state: str | None
-    financial_state: str | None
-    tickers: tuple[str, ...]
-    models_recorded: Annotated[bool | None, Field(exclude_if=lambda v: v is None)] = None
-
-
-@dataclass(frozen=True, slots=True)
-class CaseScreening(ScreeningSelection):
-    """resultの明細は有限行のみ。全体の明細はsource_sha256が指す発行物に属する。"""
-
-    result: JPScreeningResult
-    source_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] = field(kw_only=True)
-    population_groups: tuple[PopulationGroup, ...] = field(kw_only=True)
-    legacy_candidate_count: Annotated[int | None, Field(ge=0, exclude_if=lambda v: v is None)] = (
-        field(kw_only=True, default=None)
-    )
-
-
-class GeneratedResearchInputsV5(GeneratedResearchInputsV4):
-    screening_selection: CaseScreening | None = None
-
-
-class GeneratedResearchSelectionV5(GeneratedSelectionWithContext):
-    """母集団の識別と有限Caseの証拠。対照は深掘りや提案対象ではない。"""
-
-    schema_version: Literal[5] = 5
-    comparison_tickers: tuple[Ticker, ...] = Field(default=(), exclude_if=lambda value: not value)
-    inputs: GeneratedResearchInputsV5
-
-    def evidence_subjects(self) -> tuple[str, ...]:
-        return (*super().evidence_subjects(), *self.comparison_tickers)
 
     @model_validator(mode="after")
     def explicit_comparisons(self) -> Self:
@@ -406,12 +371,7 @@ def _validate_comparisons(
         )
 
 
-type ResearchSelectionRecord = (
-    ResearchSelection
-    | GeneratedResearchSelection
-    | GeneratedResearchSelectionV4
-    | GeneratedResearchSelectionV5
-)
+type ResearchSelectionRecord = ResearchSelection | GeneratedResearchSelectionV5
 
 
 def _validate_subjects(
@@ -470,6 +430,6 @@ def selection_sha256(selection: ResearchSelectionRecord) -> str:
 
 
 def saved_market_assessment(selection: ResearchSelectionRecord) -> JsonValue:
-    if isinstance(selection, GeneratedSelection):
+    if isinstance(selection, GeneratedResearchSelectionV5):
         return selection.inputs.saved_market_context_assessment
     return selection.inputs.market_context.get("saved_market_context_assessment")

@@ -27,7 +27,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchInputsV5,
     GeneratedResearchSelectionDraft,
     GeneratedResearchSelectionV5,
-    GeneratedSelection,
     ResearchScope,
     ResearchSelectionRecord,
     ResearchTarget,
@@ -77,7 +76,7 @@ def _same_draft(
     draft: GeneratedResearchSelectionDraft,
 ) -> bool:
     return (
-        isinstance(selection, GeneratedSelection)
+        isinstance(selection, GeneratedResearchSelectionV5)
         and selection.request == draft.request
         and selection.research_as_of == draft.research_as_of
         and selection.input_known_at == draft.input_known_at
@@ -85,12 +84,7 @@ def _same_draft(
         and selection.selection_summary == draft.selection_summary
         and selection.inputs.generation.generation_id == draft.generation_id
         and selection.inputs.screening_selection_id == draft.screening_selection_id
-        and (
-            selection.comparison_tickers
-            if isinstance(selection, GeneratedResearchSelectionV5)
-            else ()
-        )
-        == draft.comparison_tickers
+        and selection.comparison_tickers == draft.comparison_tickers
     )
 
 
@@ -323,7 +317,7 @@ def _materialize(
     }
     has_growth = (
         any(model.model_id == "company_growth" for model in selection.inputs.generation.models)
-        if isinstance(selection, GeneratedSelection)
+        if isinstance(selection, GeneratedResearchSelectionV5)
         else any("company_growth" in row for row in selection.inputs.securities_context.values())
     )
     if has_growth:
