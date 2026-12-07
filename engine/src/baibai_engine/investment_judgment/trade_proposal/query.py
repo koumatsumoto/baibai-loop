@@ -98,25 +98,24 @@ def _load_investment_proposal(
     ]
     if [tuple(item) for item in actual_items] != expected_items:
         raise ProposalConflictError("stored proposal item index differs from its payload")
-    for item in proposal.items:
-        if item.assessment_ref is not None:
-            pair = require_assessment_ref(connection, item.assessment_ref)
-            if pair.document.input_snapshot.ticker != item.ticker:
-                raise ProposalConflictError("stored proposal assessment ticker differs")
-            if pairs is not None:
-                pairs[pair.assessment_id] = pair
-    # Only rows for a current holding judgment can display its original rationale.
-    # An unrelated position's old reference must not decide whether the new proposal is readable.
+    references = {
+        (item.ticker, item.assessment_ref): "proposal"
+        for item in proposal.items
+        if item.assessment_ref is not None
+    }
+    # 現在の保有判断に使う元評価だけを対象にし、同じ銘柄の同じ評価・レビューは一度だけ読む。
     holding_targets = {
         target.ticker for target in proposal.research_scope.targets if target.purpose == "holding"
     }
     for position in proposal.inputs.positions:
         if position.ticker in holding_targets and position.original_assessment_ref is not None:
-            pair = require_assessment_ref(connection, position.original_assessment_ref)
-            if pair.document.input_snapshot.ticker != position.ticker:
-                raise ProposalConflictError("stored original assessment ticker differs")
-            if pairs is not None:
-                pairs[pair.assessment_id] = pair
+            references.setdefault((position.ticker, position.original_assessment_ref), "original")
+    for (ticker, reference), role in references.items():
+        pair = require_assessment_ref(connection, reference)
+        if pair.document.input_snapshot.ticker != ticker:
+            raise ProposalConflictError(f"stored {role} assessment ticker differs")
+        if pairs is not None:
+            pairs[pair.assessment_id] = pair
     binding = connection.execute(
         "SELECT reference,ticker,side,origin,proposal_id,source_id,source_digest "
         "FROM position_decision_reference WHERE proposal_id=?",
