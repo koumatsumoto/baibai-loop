@@ -23,6 +23,7 @@ from baibai_engine.investment_judgment.trade_proposal.conditions import (
     assessment_quote_basis,
     buy_evaluation_payload,
     buy_evaluator,
+    has_verified_business_rebuttal,
     no_action_blocker,
     proposal_quote,
     terms_unavailable_reasons,
@@ -80,16 +81,23 @@ def _limit_for_partial_buy(item: BuyItem) -> Decimal:
     return item.proposed_limit_yen
 
 
-def _newer_assessment_withdraws_support(
+def _newer_assessment_contradicts_no_action(
     connection: sqlite3.Connection, pair: ReviewedAssessment, head_id: str | None
 ) -> bool:
-    """現在評価の否定・未算出を、旧支持のままの見送りで回避しない。"""
-    if pair.document.conclusion.stance != "supported":
-        return False
+    """後続の公開評価と食い違う事業反証・支持を新しい見送りに使わない。"""
     if head_id is None or head_id == pair.assessment_id:
         return False
-    head = load_reviewed_assessment(connection, head_id).document
-    return head.conclusion.stance == "unsupported" or head.valuation.status == "unresolved"
+    rebuttal = has_verified_business_rebuttal(pair)
+    supported = pair.document.conclusion.stance == "supported"
+    if not (rebuttal or supported):
+        return False
+    head = load_reviewed_assessment(connection, head_id)
+    if rebuttal:
+        return not has_verified_business_rebuttal(head)
+    return (
+        head.document.conclusion.stance == "unsupported"
+        or head.document.valuation.status == "unresolved"
+    )
 
 
 def _validate_action(
@@ -430,12 +438,12 @@ def _check_proposal(
             )
         if item.action == "no_action":
             head_id = latest_assessment_id(connection, item.ticker)
-            if _newer_assessment_withdraws_support(connection, pair, head_id):
+            if _newer_assessment_contradicts_no_action(connection, pair, head_id):
                 blockers.append(
                     GateReason(
                         code="latest_assessment_required",
                         message=(
-                            "新しい公開評価で旧評価の支持が維持されないため、"
+                            "新しい公開評価で見送りの根拠が変わったため、"
                             "旧評価で見送りを確定できません。再比較するかdeferで記録してください。"
                         ),
                     )
