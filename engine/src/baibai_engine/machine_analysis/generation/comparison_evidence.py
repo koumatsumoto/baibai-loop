@@ -6,7 +6,7 @@ import sqlite3
 import zlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import JsonValue
@@ -23,7 +23,7 @@ class SavedComparisonEvidence:
     runs: Path
 
     def observations(
-        self, *, tickers: Sequence[str], as_of: date, known_at: datetime
+        self, *, tickers: Sequence[str], known_at: datetime
     ) -> Iterator[dict[str, JsonValue]]:
         if self.market.kind != "lake_release" or not self.runs.is_file():
             return
@@ -38,10 +38,11 @@ class SavedComparisonEvidence:
                 if saved is None:
                     return
                 metadata, companies = saved
+                # The run date is not a filing date. The current L1 reader selects
+                # eligible filings and verifies their identity and source bytes.
                 if (
                     metadata.generation_id != generation_id
                     or metadata.inputs.get("market") != self.market
-                    or metadata.as_of > as_of
                     or metadata.evaluation_time > known_at
                 ):
                     return
