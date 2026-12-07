@@ -656,7 +656,9 @@ def test_price_rebuild_cannot_label_current_rows_with_a_prior_projection_identit
         sha256=hashlib.sha256(canonical_json(descriptor).encode()).hexdigest(),
     )
     store.get_keys.clear()
-    with pytest.raises(SavedPriceProjectionRevisionMismatch, match="read the current published values instead"):
+    with pytest.raises(
+        SavedPriceProjectionRevisionMismatch, match="read the current published values instead"
+    ):
         rebuild_saved_input(store, old, start=FIRST, end=FIRST, output=tmp_path / "wrong-recipe")
     assert store.get_keys == []
     assert not (tmp_path / "wrong-recipe").exists()
