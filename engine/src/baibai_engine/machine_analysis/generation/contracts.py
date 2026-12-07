@@ -200,11 +200,12 @@ class ModelInputSlice(_ModelCollection):
 
     @model_validator(mode="after")
     def bounded_subjects(self) -> Self:
-        if len(set(self.subjects)) != len(self.subjects):
+        declared = set(self.subjects)
+        if len(declared) != len(self.subjects):
             raise ValueError("input slice subjects must be unique")
-        if self.subject_plan is not None and not set(self.subject_plan).issubset(self.subjects):
+        if self.subject_plan is not None and not declared.issuperset(self.subject_plan):
             raise ValueError("subject plan is outside the input slice scope")
-        if any(model.subject not in self.subjects for model in self.models):
+        if any(model.subject not in declared for model in self.models):
             raise ValueError("model is outside the input slice subjects")
         return self
 

@@ -237,8 +237,8 @@ def _read_from_connection[Collection: (ModelGeneration, ModelInputSlice)](
         fields["subjects"] = tuple(subjects)
         if metadata.subject_plan is not None:
             fields["subject_plan"] = {
-                subject: definition
-                for subject, definition in metadata.subject_plan.items()
-                if subject in subjects
+                subject: metadata.subject_plan[subject]
+                for subject in subjects
+                if subject in metadata.subject_plan
             }
     return collection(**fields, models=models)
