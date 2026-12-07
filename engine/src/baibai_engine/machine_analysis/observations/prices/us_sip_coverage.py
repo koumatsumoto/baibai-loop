@@ -48,6 +48,10 @@ class AlpacaSIPDailyBatch:
     def expected(self) -> tuple[SIPSymbolDay, ...]:
         return tuple((symbol, day) for symbol in self.query.symbols for day in self.session_dates)
 
+    @property
+    def expected_count(self) -> int:
+        return len(self.query.symbols) * len(self.session_dates)
+
 
 @dataclass(frozen=True, slots=True)
 class AlpacaSIPDailyCoverage:
@@ -72,6 +76,17 @@ class AlpacaSIPDailyCoverage:
     @property
     def unverified(self) -> tuple[SIPSymbolDay, ...]:
         return self.batch.expected if self.failure is not None else ()
+
+    @property
+    def missing_count(self) -> int:
+        # The decoder admits each requested symbol/session once; failed chains prove no absence.
+        if self.failure is not None:
+            return 0
+        return self.batch.expected_count - len(self.observations) - len(self.zero_volume)
+
+    @property
+    def unverified_count(self) -> int:
+        return self.batch.expected_count if self.failure is not None else 0
 
 
 def plan_alpaca_sip_daily_batches(

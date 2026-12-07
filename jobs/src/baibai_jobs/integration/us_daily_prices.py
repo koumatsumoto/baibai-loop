@@ -56,7 +56,9 @@ class USDailyPriceCollection:
     @property
     def fully_observed(self) -> bool:
         return all(
-            r.coverage.failure is None and not r.coverage.missing and not r.coverage.zero_volume
+            r.coverage.failure is None
+            and not r.coverage.missing_count
+            and not r.coverage.zero_volume
             for r in self.receipts
         )
 

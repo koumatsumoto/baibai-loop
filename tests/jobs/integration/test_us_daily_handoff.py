@@ -124,8 +124,12 @@ def _calendar_only(request):
 
 @pytest.mark.parametrize(("venue", "ticker"), [("XNYS", "BRK.B"), ("XNAS", "GOOG")])
 def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_packet(
-    invoke, tmp_path, capsys, venue, ticker
+    invoke, tmp_path, capsys, monkeypatch, venue, ticker
 ):
+    from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
+        AlpacaSIPDailyCoverage,
+    )
+
     first_bar = True
 
     def get(request):
@@ -161,7 +165,16 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
     )
     prior = observe_alpaca_us(assets, at=_CUTOFF - timedelta(days=3))
     current = observe_alpaca_us(assets, at=_CUTOFF - timedelta(minutes=1), previous=prior)
-    code, output, calls, directory, pinned = invoke(get, current=current)
+
+    def unnecessary(_):
+        pytest.fail("counting a verified handoff must not build per-symbol result lists")
+
+    with monkeypatch.context() as counts_only:
+        counts_only.setattr(
+            us_daily_handoff.USDailyPriceCollection, "observations", property(unnecessary)
+        )
+        counts_only.setattr(AlpacaSIPDailyCoverage, "missing", property(unnecessary))
+        code, output, calls, directory, pinned = invoke(get, current=current)
     assert code == 0
     assert output.err == ""
     assert len(calls) == 5

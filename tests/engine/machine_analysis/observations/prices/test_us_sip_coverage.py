@@ -66,6 +66,12 @@ def _capture(query: DailyBarsQuery, *responses: BarsResponse) -> BarsCapture:
     )
 
 
+def _assert_counts_match_members(coverage):
+    assert coverage.batch.expected_count == len(coverage.batch.expected)
+    assert coverage.missing_count == len(coverage.missing)
+    assert coverage.unverified_count == len(coverage.unverified)
+
+
 def test_batch_plan_preserves_each_qualified_symbol_and_session_across_batches():
     universe = _universe(extra=MAX_SYMBOLS * 2)
     plan = plan_alpaca_sip_daily_batches(
@@ -98,6 +104,7 @@ def test_complete_paginated_capture_reports_exact_symbol_day_coverage():
         _page({"BRK.B": [_row(_FRI)], "GOOGL": [_row(_WED)]}),
     )
     coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+    _assert_counts_match_members(coverage)
     assert coverage.failure is None
     assert coverage.unverified == ()
     assert coverage.received == (("BRK.B", _FRI), ("GOOG", _FRI), ("GOOGL", _WED))
@@ -123,6 +130,7 @@ def test_empty_answer_partial_failure_and_no_attempt_are_not_the_same():
     assert not failed.complete
     for capture, reason in ((empty, None), (failed, "http_status"), (None, "not_attempted")):
         coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+        _assert_counts_match_members(coverage)
         assert coverage.failure == reason
         assert coverage.received == ()
         assert coverage.missing == (batch.expected if reason is None else ())
@@ -142,6 +150,7 @@ def test_unexpected_native_symbol_or_day_cannot_supply_coverage(symbol, day, rea
     batch = _batch()
     capture = _capture(batch.query, _page({symbol: [_row(day)]}))
     coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+    _assert_counts_match_members(coverage)
     assert coverage.failure == reason
     assert coverage.received == ()
     assert coverage.missing == ()
@@ -161,6 +170,7 @@ def test_other_feed_adjustment_or_batch_are_not_substitutes():
     ):
         capture = _capture(other_query, _page({other_query.symbols[0]: [_row(_FRI)]}))
         coverage = inspect_alpaca_sip_daily_batch(first, capture)
+        _assert_counts_match_members(coverage)
         assert coverage.failure == "wrong_query"
         assert coverage.missing == ()
         assert coverage.unverified == first.expected
@@ -190,6 +200,7 @@ def test_a_partial_chain_is_not_valid_just_because_its_failure_was_removed():
     claimed_complete = replace(failed, failure=None, pages=failed.pages[:1])
     assert claimed_complete.complete
     coverage = inspect_alpaca_sip_daily_batch(batch, claimed_complete)
+    _assert_counts_match_members(coverage)
     assert coverage.failure == "invalid_capture"
     assert coverage.missing == ()
     assert coverage.unverified == batch.expected
@@ -229,6 +240,7 @@ def test_zero_volume_raw_row_is_retained_separately_without_affecting_split(adju
         batch.query, _page({"GOOG": [_row(_FRI)], "GOOGL": [{**_row(_FRI), "v": 0}]})
     )
     coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+    _assert_counts_match_members(coverage)
     assert coverage.failure is None
     assert coverage.unverified == ()
     if adjustment == "raw":
@@ -250,6 +262,7 @@ def test_complete_zero_volume_raw_batch_has_no_usable_bars():
         _page({symbol: [{**_row(_FRI), "v": 0}] for symbol in batch.query.symbols}),
     )
     coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+    _assert_counts_match_members(coverage)
     assert coverage.failure is None
     assert coverage.received == coverage.unverified == coverage.missing == ()
     assert tuple((row.returned_symbol, row.trade_date) for row in coverage.zero_volume) == (
@@ -261,6 +274,7 @@ def test_zero_volume_raw_row_does_not_hide_an_unexpected_session():
     batch = _batch()
     capture = _capture(batch.query, _page({"GOOG": [{**_row(_HOLIDAY), "v": 0}]}))
     coverage = inspect_alpaca_sip_daily_batch(batch, capture)
+    _assert_counts_match_members(coverage)
     assert coverage.failure == "unexpected_session"
     assert coverage.received == coverage.missing == ()
     assert coverage.unverified == batch.expected
