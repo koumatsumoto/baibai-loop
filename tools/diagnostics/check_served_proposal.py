@@ -9,10 +9,7 @@ from pathlib import Path
 from typing import Never
 
 from baibai_engine.investment_judgment.trade_proposal.contracts import TradeProposal
-from baibai_engine.investment_judgment.trade_proposal.query import (
-    ProposalRecordReader,
-    load_investment_proposal,
-)
+from baibai_engine.investment_judgment.trade_proposal.query import ProposalRecordReader
 from baibai_engine.investment_judgment.workflow.operation.progress import (
     fixed_proposal_scope,
     progress_binding,
@@ -23,7 +20,7 @@ from baibai_engine.investment_judgment.workflow.operation.research_binding impor
 )
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_web.sources.proposal import read_saved_proposal_view
+from baibai_web.sources.proposal import read_saved_proposal_with_view
 from baibai_web.sources.us_proposal import read_latest_us_proposal_view
 
 
@@ -120,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
             fixed = records.latest_id()
             if fixed is None or (args.proposal_id is not None and fixed != args.proposal_id):
                 raise ValueError
-            expected = read_saved_proposal_view(connection, fixed, records)
+            proposal, expected = read_saved_proposal_with_view(connection, fixed, records)
             print(f"PASS {stage}")
             stage = "captured_latest"
             latest = json.loads(args.latest_json.read_bytes())
@@ -138,7 +135,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"PASS {stage}")
             if args.require_completed:
                 stage = "fixed_case"
-                proposal = load_investment_proposal(connection, fixed)
                 completed = _fixed_case_completed(connection, proposal)
                 print(f"PASS {stage}")
                 stage = "completed_case"
