@@ -50,8 +50,13 @@ Actionsの手動起動は、読み込んだ `GH_ACTIONS_TOKEN` をその `gh wor
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml --ref main -f scope=saved-inputs
-gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5
-gh run watch "${RUN_ID:?対象の日次run IDを指定}" --exit-status --interval 60
+```
+
+<a id="check-action-run"></a>
+**起動済みのrunを確認する。** 再起動は不要。Actions画面で対象runのIDを確認する。手動の日次なら `gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5` でも直近の候補を探せる。先頭のrunを決め打ちせず、対象のworkflow・起動時刻・SHAを確認して `RUN_ID` に指定する。
+
+```bash
+gh run watch "${RUN_ID:?対象のrun IDを指定}" --exit-status --interval 60
 ```
 
 watchの終了statusはrun全体の結果。下記のJobs APIで対象runの同じattemptを読み、共通日次の `daily` と `us-market` を別々に確認する。米国入力workflowだけを起動した場合は `acquire` を確認する。`scope=saved-inputs` で米国取得がスキップされるのは正常。
@@ -378,11 +383,13 @@ schemaが合わない・台帳を読めない場合に初期化や変換はし�
 
 取得summaryの`failed`はHTTP試行件数ではない。`blocked_by_source_id`は先行sourceが止めた未試行分であり、自身のHTTP statusを持たない。status・例外型だけで拒否原因を断定せず、旧summaryの欠落診断や受付時計を推測しない。
 
+取得グループを調べるだけなら `uv run baibai-jobs acquire-economic groups`。本番で単一系列を取得し直す例：
+
 ```bash
-uv run baibai-jobs acquire-economic groups
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-economic-sources-current.yml --ref main -f group=fred_csv -f source_id=fred-payems
-uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}"
 ```
+
+特定系列の全履歴を手元の作業用DBに取得する必要がある場合だけ、`uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}" --db "${LOCAL_INDICATORS_COPY:?}"` を使う。本番の限定取得には不要。
 
 H.15はBoardの自動取得用パッケージを1回読み、必要な観測日だけ保存する。空・HTML・拒否を別経路で埋めない。現行パッケージの終了予定（2027-03-31）までに後継の出所・単位・観測日・受領時刻を確認する。
 
@@ -470,11 +477,19 @@ EDINETの取得・facts・再抽出は[独立L1の手順](#edinet-list-native-l1
 
 通常TLS/proxyで有限銘柄を直列取得し、試行別private captureをcurrent-schemaの隔離marketへimportする。`legacy_stage_unsupported` は原応答を含まない正規化済みstageの拒否で、原本captureを指定し直す。parse失敗でも原本は保ち、L2を部分追記しない。再投入0件を確認する。
 
+手元で新たに2銘柄を取得する例。`PRIVATE_CAPTURE` は未使用の保存先を指定する。
+
 ```bash
-uv run baibai-jobs external-assessment collect --source monex --tickers 7203 4436 --output "${NEW_PRIVATE_CAPTURE:?}"
-uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --db "${LOCAL_MARKET_COPY:?}"
-GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f "batch_id=${BATCH_ID:?}"
+uv run baibai-jobs external-assessment collect --source monex --tickers 7203 4436 --output "${PRIVATE_CAPTURE:?}"
 ```
+
+取得済みのcapture（直前に作ったものを含む）は、同じファイルを指定して隔離DBに取り込む。再取得は不要。
+
+```bash
+uv run baibai-jobs external-assessment import --input "${PRIVATE_CAPTURE:?}" --db "${LOCAL_MARKET_COPY:?}"
+```
+
+本番で通常のMonex取得を起動する場合だけ、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-external-assessment.yml --ref main -f source=monex -f "batch_id=${BATCH_ID:?}"` を使う。上の2銘柄や手元のcaptureを指定する操作ではない。
 
 新規取得はその時点で利用できる日本株の取扱銘柄一覧で照会先だけを決める。中断した取得は、同じ照会で未試行だった対象と使用する抽出方式だけを引き継ぐ。過去の一覧や取引暦の復元は行わない。依存不足を全market再取得で迂回しない。同sourceを重ねずqueue後cycleを確認し、plan再作成/hash手修正をせず期限内未試行pairだけを進める。保存失敗pairの再取得は別labelとする。HTTP 401/403はそのsourceの当該passを止め、次の通常slotでは未試行pairだけを進める。
 
@@ -549,9 +564,9 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref 
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-financial -f "asof=${ASOF:?基準日をYYYY-MM-DDで指定}"
-gh run list --workflow cloud-market-sources.yml --branch main --event workflow_dispatch --limit 5
-gh run watch "${SOURCE_RUN_ID:?対象の財務run IDを指定}" --exit-status --interval 60
 ```
+
+起動済みなら `gh run list --workflow cloud-market-sources.yml --branch main --event workflow_dispatch --limit 5` で対象を探し、[そのrunを確認する](#check-action-run)。日次や財務取得を重ねて起動しない。
 
 [J-Quantsの財務訂正](https://jpx-jquants.com/ja/spec/fin-summary)には通常、新しい開示番号（`DiscNo`）が付くが、2026-11-16以降は同じ番号の値がフラグなしで上書きされる場合がある。過去日の訂正は差分cursorに現れず、通常計画も窓外の取得済み正常日までは再確認しない。調査対象の数値に影響する訂正を把握したときだけ、元の開示日（`DiscDate`）を開始・終了の両方に指定して取り直す。認可された環境で他のJ-Quants取得と重ねない。
 
