@@ -204,11 +204,8 @@ def test_daily_cuts_over_from_published_credit_to_bounded_research(tmp_path, mon
     # Existing production transfers are empty SQLite copies bound to a mixed release.
     # Build it with real credit originals, projections and published objects.
     saved = projection.fixed_input(store, owner.fixed(), cal, start=WEEK, end=DAY, evaluated_at=AT)
-    assert any(key.startswith(INPUT_PREFIX) for key in store.put_keys)
-    writes = tuple(store.put_keys)
     report = projection.materialize_saved_input(store, saved, output=market)
     assert report["coverage_status"] == "complete"
-    assert tuple(store.put_keys) == writes
     digest = saved.descriptor["selection_sha256"]
     source_ref = NativeL1SourceRef(
         kind="native_l1",

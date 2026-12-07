@@ -578,7 +578,16 @@ def test_forced_acquire_and_replay_use_the_runs_own_attempts(
     assert json.loads(capsys.readouterr().out)["remaining"]["days"] == expected
 
 
-def test_cli_fixed_calendar_and_saved_input_work_without_current_heads(tmp_path, monkeypatch):
+@pytest.mark.parametrize("use_fixed_calendar", [False, True])
+def test_cli_bounded_research_and_saved_input_without_current_heads(
+    tmp_path, monkeypatch, use_fixed_calendar
+):
+    from baibai_engine.machine_analysis.generation.calendar_inputs import (
+        INPUT_PREFIX as CALENDAR_INPUT,
+    )
+    from baibai_engine.machine_analysis.generation.margin_interest_inputs import (
+        INPUT_PREFIX as MARGIN_INPUT,
+    )
     from baibai_jobs import cli
     from baibai_jobs.acquisition import jquants_margin_interest_native as acquisition
     from baibai_jobs.integration import margin_interest_native as integration
@@ -614,6 +623,10 @@ def test_cli_fixed_calendar_and_saved_input_work_without_current_heads(tmp_path,
         == 0
     )
     output = tmp_path / "out"
+    store.put_keys.clear()
+    calendar_args = (
+        ["--calendar-head", str(directory / "calendar-fixed.json")] if use_fixed_calendar else []
+    )
     args = [
         "--work-directory",
         str(directory),
@@ -629,12 +642,14 @@ def test_cli_fixed_calendar_and_saved_input_work_without_current_heads(tmp_path,
                 *args,
                 "--output",
                 str(output),
-                "--calendar-head",
-                str(directory / "calendar-fixed.json"),
+                *calendar_args,
             ]
         )
         == 0
     )
+    assert any(key.startswith(MARGIN_INPUT) for key in store.put_keys)
+    assert all(key.startswith((CALENDAR_INPUT, MARGIN_INPUT)) for key in store.put_keys)
+    store.put_keys.clear()
     store.values.pop(HEAD_KEY)
     store.values.pop(CALENDAR_HEAD)
     assert (
@@ -650,3 +665,4 @@ def test_cli_fixed_calendar_and_saved_input_work_without_current_heads(tmp_path,
         )
         == 0
     )
+    assert store.put_keys == []
