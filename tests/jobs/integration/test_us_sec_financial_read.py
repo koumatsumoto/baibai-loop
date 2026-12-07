@@ -121,7 +121,10 @@ def originals(target):
                     "accn": accession,
                     "form": "10-Q",
                     "val": 80,
-                }
+                },
+                # The annual selection must use its own accession, not a different filing.
+                {"end": str(annual_end), "accn": accession, "form": "10-Q", "val": 999},
+                {"end": str(annual_end), "accn": annual_accession, "form": "10-K", "val": 137},
             ]
         }
     }
@@ -324,7 +327,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v11"
+    assert result.reference == bundle + ":recipe:native-fiscal-v12"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -779,7 +782,10 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
         assert operands is not None
         assert operands.common_stock is expected_stock
         assert operands.available_at == annual_cover.received_at
-        assert operands.equity is None
+        assert operands.equity is not None
+        assert operands.equity.accession == accession
+        assert operands.equity.period_end == date(2025, 12, 31)
+        assert operands.equity.amount_usd == 137
         assert operands.annual is None
         assert operands.capitalization is None
     assert "us:alpaca:class-a" not in result.operands_by_instrument

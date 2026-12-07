@@ -43,7 +43,7 @@ type SecTTMUnavailable = (
 
 @dataclass(frozen=True, slots=True)
 class SecParentEquity:
-    """Parent equity at a proved quarter end, excluding minority interests."""
+    """Parent equity at a verified reporting date, excluding minority interests."""
 
     amount_usd: Decimal
     period_end: date
@@ -115,28 +115,10 @@ def observe_sec_quarter_inputs(
     cik = _cik(expected_cik)
     if quarter.filing.form not in ("10-Q", "10-Q/A"):
         raise ValueError("SEC quarterly operands require a pinned 10-Q or 10-Q/A")
-    quarterly = _pin_companyfacts(
-        quarter.capture,
-        quarter.filing,
-        issuer=cik,
-        cutoff=cutoff,
-        publicly_observed_by=quarter.publicly_observed_by,
-        current_period_end=quarter.report_end,
-    )
-    if isinstance(quarterly, str):
-        return SecFinancialOperands(quarterly, quarterly), operating_margin_applicable
-    if not quarterly.known_public:
-        return (
-            SecFinancialOperands("publication_unverified", "publication_unverified"),
-            operating_margin_applicable,
-        )
-    index = quarterly.publicly_observed_by
-    if index is None:
-        # A pinned accession can contain prior quarters' comparative balance sheets.
-        return (
-            SecFinancialOperands("filing_period_unverified", "filing_period_unverified"),
-            operating_margin_applicable,
-        )
+    pinned = _balance_source(quarter, cik=cik, cutoff=cutoff)
+    if isinstance(pinned, str):
+        return SecFinancialOperands(pinned, pinned), operating_margin_applicable
+    quarterly, index = pinned
 
     if (
         operating_margin_applicable is None
@@ -151,6 +133,39 @@ def observe_sec_quarter_inputs(
         _ttm_operating_income(quarterly, quarter, prior_fiscal_year, cutoff=cutoff),
     )
     return amounts, operating_margin_applicable
+
+
+def _balance_source(
+    period: SecFiscalQuarterInput | SecFiscalYearInput, *, cik: str, cutoff: datetime
+) -> tuple[_PinnedCompanyFacts, SecPublicFilingObservation] | _UnavailableReceipt:
+    source = _pin_companyfacts(
+        period.capture,
+        period.filing,
+        issuer=cik,
+        cutoff=cutoff,
+        publicly_observed_by=period.publicly_observed_by,
+        current_period_end=period.report_end,
+    )
+    if isinstance(source, str):
+        return source
+    if not source.known_public:
+        return "publication_unverified"
+    if source.publicly_observed_by is None:
+        return "filing_period_unverified"
+    return source, source.publicly_observed_by
+
+
+def observe_sec_year_end_equity(
+    year: SecFiscalYearInput, *, expected_cik: str, cutoff: datetime
+) -> SecParentEquity | SecOperandUnavailable:
+    """Read only the accepted 10-K's reported fiscal-year-end parent equity."""
+    if year.filing.form != "10-K" or not year.current_year.fits_regular_fiscal_year:
+        return "filing_period_unverified"
+    pinned = _balance_source(year, cik=_cik(expected_cik), cutoff=cutoff)
+    if isinstance(pinned, str):
+        return pinned
+    source, index = pinned
+    return _parent_equity(source, index, year.report_end)
 
 
 def _parent_equity(
