@@ -19,10 +19,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingSlice,
     refresh_listing_slice,
 )
-from baibai_engine.machine_analysis.observations.stocks.master_snapshot import (
-    masters_from_payloads,
-    validate_master_snapshot,
-)
 
 _DAY = date(2026, 11, 27)
 _RECEIVED = datetime(2026, 11, 27, 8, 43, tzinfo=UTC)
@@ -40,7 +36,7 @@ def _page(rows, *, query=None, cursor=None, received_at=_RECEIVED):
     )
 
 
-def test_two_pages_preserve_each_issue_and_legacy_current_projection():
+def test_two_pages_preserve_each_issue_and_its_current_classification():
     rows = make_master_records(_DAY)
     rows[0].update(
         Code="12a40",
@@ -116,18 +112,6 @@ def test_two_pages_preserve_each_issue_and_legacy_current_projection():
     assert observed["10010"].japan is not None
     assert observed["10010"].japan.market_segment_code is None
     assert observed["10010"].japan.sector_33_code is None
-
-    snapshot = validate_master_snapshot(rows, _DAY)
-    legacy = masters_from_payloads([payload for _, _, payload in snapshot.rows])
-    new_primary = {code[:4]: row for code, row in observed.items() if code.endswith("0")}
-    assert set(new_primary) == {security.ticker for security in legacy}
-    for security in legacy:
-        row = new_primary[security.ticker]
-        assert row.japan is not None
-        assert row.security_name == security.name
-        assert row.japan.market_segment == security.market_segment
-        assert row.japan.sector_33 == security.sector_33
-        assert (row.issue_type == "common_stock") == security.is_common_stock
 
 
 def test_a_metadata_correction_is_current_state_not_a_new_listing_event():

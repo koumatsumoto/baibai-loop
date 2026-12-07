@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Final
-
-from pydantic import ValidationError
 
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQuantsProviderError,
@@ -46,22 +43,6 @@ def normalize_sector_name(value: Any) -> str:
     return str(value or "").replace("･", "・")
 
 
-def normalize_master_record(record: Mapping[str, Any]) -> SecurityMaster | None:
-    """Project a primary issue line; product category distinguishes domestic shares.
-
-    ProdCat 011 includes ordinary and preferred domestic shares. The issue suffix
-    must also be zero. ETFs and REITs may have suffix zero but are not ordinary shares.
-    https://jpx-jquants.com/ja/spec/eq-master/product-category
-    """
-    return project_primary_security(
-        record.get("Code"),
-        name=record.get("CoName"),
-        market_segment=record.get("MktNm"),
-        sector_33=record.get("S33Nm"),
-        product_category=record.get("ProdCat"),
-    )
-
-
 def project_primary_security(
     code: object,
     *,
@@ -70,7 +51,7 @@ def project_primary_security(
     sector_33: object,
     product_category: object,
 ) -> SecurityMaster | None:
-    """Share the same Japanese security classification across input shapes."""
+    """Only a primary issue line is a ticker; product 011 identifies domestic stock."""
     ticker, primary_issue = parse_jquants_code_parts(code, require_text=True)
     if not primary_issue:
         return None
@@ -80,37 +61,6 @@ def project_primary_security(
         market_segment=str(market_segment or "").strip(),
         sector_33=normalize_sector_name(sector_33).strip(),
         is_common_stock=product_category == "011",
-    )
-
-
-def master_from_payload(payload: str, *, expected_code: str | None = None) -> SecurityMaster | None:
-    """Decode a native row, binding its full provider code to a stored key if supplied."""
-    try:
-        record = json.loads(payload)
-    except json.JSONDecodeError as exc:
-        raise JQuantsProviderError("stored master record is not valid JSON") from exc
-    if not isinstance(record, dict) or not _nonempty(record.get("ProdCat")):
-        raise JQuantsProviderError("master record has no native product category")
-    code = record.get("Code")
-    if expected_code is not None and (
-        not isinstance(code, str) or code.strip().upper() != expected_code
-    ):
-        raise JQuantsProviderError("stored master record code differs from its key")
-    try:
-        return normalize_master_record(record)
-    except ValidationError as exc:
-        raise JQuantsProviderError("stored master record has invalid security fields") from exc
-
-
-def masters_from_payloads(payloads: Sequence[str]) -> list[SecurityMaster]:
-    """Decode stored native records without guessing product type from old derived flags."""
-    return sorted(
-        (
-            security
-            for payload in payloads
-            if (security := master_from_payload(payload)) is not None
-        ),
-        key=lambda security: security.ticker,
     )
 
 

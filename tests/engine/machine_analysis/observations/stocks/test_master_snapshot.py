@@ -5,14 +5,10 @@ import json
 import unittest
 from datetime import date, timedelta
 
-import pytest
-from pydantic import ValidationError
 from tests.helpers.screening_sqlite import make_master_records
 
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.stocks.master_snapshot import (
-    master_from_payload,
-    masters_from_payloads,
     validate_master_snapshot,
 )
 
@@ -31,12 +27,6 @@ class MasterSnapshotContractTests(unittest.TestCase):
         self.assertEqual(
             {code: json.loads(payload) for _, code, payload in validated.rows},
             {row["Code"]: row for row in records},
-        )
-        securities = masters_from_payloads([row[2] for row in validated.rows])
-        self.assertEqual(len(securities), 2501)
-        self.assertEqual(sum(security.is_common_stock for security in securities), 2500)
-        self.assertFalse(
-            next(security for security in securities if security.ticker == "9000").is_common_stock
         )
 
     def test_invalid_response_is_not_a_complete_requested_snapshot(self) -> None:
@@ -80,54 +70,3 @@ class MasterSnapshotContractTests(unittest.TestCase):
         for label, records in invalid_cases.items():
             with self.subTest(label=label), self.assertRaises(JQuantsProviderError):
                 validate_master_snapshot(records, requested)
-
-    def test_sector_spelling_is_normalized_only_in_the_reading_projection(self) -> None:
-        asof = date(2026, 5, 7)
-        records = make_master_records(asof)
-        records[0]["S33Nm"] = "情報･通信業"
-        validated = validate_master_snapshot(records, asof)
-        self.assertEqual(json.loads(validated.rows[0][2])["S33Nm"], "情報･通信業")
-        self.assertEqual(masters_from_payloads([validated.rows[0][2]])[0].sector_33, "情報・通信業")
-
-
-def test_indexed_master_never_stringifies_boolean_code_to_match_its_key():
-    record = {
-        "Code": True,
-        "CoName": "合成企業",
-        "MktNm": "Prime",
-        "S33Nm": "機械",
-        "ProdCat": "011",
-    }
-    with pytest.raises(JQuantsProviderError):
-        master_from_payload(json.dumps(record), expected_code="TRUE")
-
-
-def test_malformed_stored_master_is_a_source_error_not_an_empty_snapshot():
-    from baibai_jobs.observability.tradingview import (
-        failure_category,
-    )
-
-    with pytest.raises(JQuantsProviderError) as caught:
-        masters_from_payloads(["{broken"])
-    assert failure_category(caught.value) == "storage"
-    assert isinstance(caught.value.__cause__, json.JSONDecodeError)
-
-
-@pytest.mark.parametrize("field", ["CoName", "MktNm", "S33Nm"])
-@pytest.mark.parametrize("missing", [False, True])
-def test_invalid_stored_master_projection_is_a_source_error(field, missing):
-    record = {
-        "Date": "2026-07-20",
-        "Code": "23310",
-        "CoName": "保有企業",
-        "MktNm": "Prime",
-        "S33Nm": "サービス業",
-        "ProdCat": "011",
-    }
-    if missing:
-        del record[field]
-    else:
-        record[field] = " "
-    with pytest.raises(JQuantsProviderError, match="invalid security fields") as caught:
-        masters_from_payloads([json.dumps(record)])
-    assert isinstance(caught.value.__cause__, ValidationError)

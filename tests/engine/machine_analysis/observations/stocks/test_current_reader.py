@@ -24,9 +24,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     decode_current_listing_master,
     encode_current_listing_master,
 )
-from baibai_engine.machine_analysis.observations.stocks.master_snapshot import (
-    normalize_master_record,
-)
 from baibai_engine.primitives.time import JST
 
 _THU = date(2026, 11, 26)
@@ -226,7 +223,7 @@ def test_malformed_active_jp_data_never_silently_supplies_classification(key, at
         read_current_jp_master(invalid, as_of=_FRI, evaluation_time=_AFTER)
 
 
-def test_existing_jp_master_projection_matches_the_shared_serialized_section():
+def test_current_jp_master_reads_the_published_section_with_its_actual_product_types():
     records = make_master_records(_FRI)
     records[0].update(Code="12a40", S33Nm="情報･通信業")
     records.extend(
@@ -253,10 +250,12 @@ def test_existing_jp_master_projection_matches_the_shared_serialized_section():
     entry = CurrentListingMarket(new, "jquants", capture.received_at, len(capture.observations))
     pinned = decode_current_listing_master(encode_current_listing_master({"JP": entry}))
     actual = read_current_jp_master(pinned["JP"], as_of=_FRI, evaluation_time=_RECEIVED)
-    expected = {
-        security.ticker: security
-        for record in records
-        if (security := normalize_master_record(record)) is not None
+    assert actual is not None
+    assert actual.as_of == _FRI
+    assert len(actual.securities) == 2502
+    assert actual.securities["12A4"].name == "Company 0"
+    assert actual.securities["12A4"].sector_33 == "情報・通信業"
+    assert {code for code, row in actual.securities.items() if not row.is_common_stock} == {
+        "9000",
+        "9001",
     }
-    assert len(expected) == 2502
-    assert actual == MasterSnapshot(_FRI, expected)

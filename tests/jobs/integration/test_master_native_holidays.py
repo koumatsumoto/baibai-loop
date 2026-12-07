@@ -4,13 +4,16 @@ import sqlite3
 from datetime import date, timedelta
 
 import pytest
-from tests.jobs.integration.test_master_native_models import AT, attempt, records, setup_native
+from tests.jobs.integration.test_master_native_models import (
+    AT,
+    attempt,
+    records,
+    setup_native,
+    stored_rows,
+)
 
 from baibai_engine.machine_analysis.generation.master_inputs import read_master_input
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
-from baibai_engine.machine_analysis.observations.stocks.reader import (
-    read_master_snapshot,
-)
 from baibai_engine.storage.sqlite.source_cache.coverage import record_source_coverage
 from baibai_jobs.integration.master_native import materialize_saved_input, model_input
 
@@ -59,7 +62,7 @@ def test_known_closed_master_selects_business_basis_and_cold_replays_without_cal
     selected = read_master_input(store, saved.descriptor, days=(FRIDAY, SUNDAY))
     assert selected["scopes"][SUNDAY.isoformat()]["closed_basis"] == FRIDAY.isoformat()
     if response != "matching-date":
-        assert read_master_snapshot(market, as_of=SUNDAY).as_of == FRIDAY
+        assert {day for day, _, _ in stored_rows(market)} == {FRIDAY.isoformat()}
     with sqlite3.connect(market) as conn:
         conn.execute("DELETE FROM jquants_market_calendar")
         conn.execute("DELETE FROM source_coverage")
@@ -71,7 +74,7 @@ def test_known_closed_master_selects_business_basis_and_cold_replays_without_cal
     materialize_saved_input(store, saved, market=market, days=(FRIDAY, SUNDAY), replace_all=True)
     assert HEAD_KEY not in store.get_keys
     if response != "matching-date":
-        assert read_master_snapshot(market, as_of=SUNDAY).as_of == FRIDAY
+        assert {day for day, _, _ in stored_rows(market)} == {FRIDAY.isoformat()}
         with sqlite3.connect(market) as conn:
             error = conn.execute(
                 "SELECT error FROM source_coverage WHERE source='jquants_master_snapshots' AND coverage_start=?",
