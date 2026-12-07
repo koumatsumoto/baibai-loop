@@ -49,7 +49,7 @@ def export_read_models(
     paths = []
     for name, model in views.items():
         path = directory / f"{name}.json"
-        write_text_atomic(path, model.model_dump_json(indent=2) + "\n")
+        write_text_atomic(path, model.model_dump_json() + "\n")
         paths.append(path)
     return paths
 
