@@ -30,7 +30,7 @@ from baibai_engine.machine_analysis.observations.prices.us_sip_coverage import (
     inspect_alpaca_sip_daily_batch,
 )
 from baibai_engine.primitives.json import canonical_json
-from baibai_engine.storage.objects.json import put_private, read_private
+from baibai_engine.storage.objects.json import SavedObject, put_private, read_private
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     CheckedObjectMetadataReader,
@@ -160,16 +160,13 @@ def _observations(
 
 
 def _decode(
-    payload: bytes,
+    saved: SavedObject,
     *,
-    etag: str,
     batch: AlpacaSIPDailyBatch,
     plan_sha256: str,
     end_close_at: datetime | None,
 ) -> SavedUSHistoryShard:
-    if not etag:
-        raise LakePublishError("SIP history shard lacks its verified object tag")
-    wire = _Wire.model_validate_json(payload)
+    wire = _Wire.model_validate_json(saved.payload)
     if wire.plan_sha256 != plan_sha256:
         raise ValueError("SIP history shard was acquired from another plan")
     pages = iter(wire.pages)
@@ -188,11 +185,20 @@ def _decode(
     if next(pages, None) is not None:
         raise ValueError("SIP history shard contains pages after its terminal page")
     rows = _observations(batch, capture, end_close_at=end_close_at)
+    return _shard_summary(saved, capture, batch, rows)
+
+
+def _shard_summary(
+    saved: SavedObject,
+    capture: BarsCapture,
+    batch: AlpacaSIPDailyBatch,
+    rows: tuple[AlpacaDailyObservation, ...],
+) -> SavedUSHistoryShard:
     zero_volume = sum(row.volume == 0 for row in rows)
     return SavedUSHistoryShard(
-        sha256=sha256(payload).hexdigest(),
-        etag=etag,
-        size=len(payload),
+        sha256=sha256(saved.payload).hexdigest(),
+        etag=saved.etag,
+        size=len(saved.payload),
         pages=len(capture.pages),
         expected=len(batch.query.symbols) * len(batch.session_dates),
         priced=len(rows) - zero_volume,
@@ -212,33 +218,27 @@ def read_history_shard(
 ) -> SavedUSHistoryShard | None:
     """Replay exact saved pages; only a definite 404 is absent on the R2 adapter."""
     _require_binding(key, batch, plan_sha256, through=through, end_close_at=end_close_at)
+    saved = _read_shard_object(store, key)
+    return (
+        None
+        if saved is None
+        else _decode(saved, batch=batch, plan_sha256=plan_sha256, end_close_at=end_close_at)
+    )
+
+
+def _read_shard_object(store: ObjectStore, key: str) -> SavedObject | None:
     if isinstance(store, Boto3R2Store):
         found = store.get_checked_object(key, max_bytes=_MAX_SHARD_BYTES, single_attempt=True)
     elif isinstance(store, CheckedObjectMetadataReader):
         found = store.get_checked_object(key, max_bytes=_MAX_SHARD_BYTES)
     else:
-        saved = read_private(store, key, max_bytes=_MAX_SHARD_BYTES)
-        return (
-            None
-            if saved is None
-            else _decode(
-                saved.payload,
-                etag=saved.etag,
-                batch=batch,
-                plan_sha256=plan_sha256,
-                end_close_at=end_close_at,
-            )
-        )
+        return read_private(store, key, max_bytes=_MAX_SHARD_BYTES)
     if found is None:
         return None
     payload, metadata = found
-    return _decode(
-        payload,
-        etag=metadata.etag,
-        batch=batch,
-        plan_sha256=plan_sha256,
-        end_close_at=end_close_at,
-    )
+    if not metadata.etag:
+        raise LakePublishError("SIP history shard lacks its verified object tag")
+    return SavedObject(payload, metadata.etag)
 
 
 def save_history_shard(
@@ -254,7 +254,7 @@ def save_history_shard(
 ) -> tuple[Literal["saved", "already_saved"], SavedUSHistoryShard]:
     """Create once; verify the result without replacing or re-fetching its provider pages."""
     _require_binding(key, batch, plan_sha256, through=through, end_close_at=end_close_at)
-    _observations(batch, capture, end_close_at=end_close_at)
+    rows = _observations(batch, capture, end_close_at=end_close_at)
     payload = canonical_json(
         {
             "format": "alpaca-sip-history-shard-v1",
@@ -275,17 +275,14 @@ def save_history_shard(
 
     storage = trace if trace is not None else HistoryStorageTrace()
 
-    def readback(stage: str) -> SavedUSHistoryShard | None:
-        return storage.call(
-            stage,
-            read_history_shard,
-            store,
-            key,
-            batch=batch,
-            plan_sha256=plan_sha256,
-            through=through,
-            end_close_at=end_close_at,
-        )
+    def readback() -> SavedUSHistoryShard | None:
+        saved = _read_shard_object(store, key)
+        if saved is None:
+            return None
+        if saved.payload == payload:
+            return _shard_summary(saved, capture, batch, rows)
+        # A competing writer may have a different, valid capture for this same plan.
+        return _decode(saved, batch=batch, plan_sha256=plan_sha256, end_close_at=end_close_at)
 
     try:
         storage.call(
@@ -299,7 +296,7 @@ def save_history_shard(
             single_attempt=True,
         )
     except LakeCASConflict:
-        winner = readback("shard_reconcile")
+        winner = storage.call("shard_reconcile", readback)
         if winner is None:
             raise
         return "already_saved", winner
@@ -307,11 +304,11 @@ def save_history_shard(
         if isinstance(error, R2Error) and error.http_status in {401, 403, 429}:
             raise
         # A lost response does not entitle us to retry against this or another object.
-        checked = readback("shard_reconcile")
+        checked = storage.call("shard_reconcile", readback)
         if checked is None or checked.sha256 != digest:
             raise
     else:
-        checked = readback("shard_readback")
+        checked = storage.call("shard_readback", readback)
         if checked is None or checked.sha256 != digest:
             raise LakePublishError("SIP history shard readback does not match its write")
     return "saved", checked
