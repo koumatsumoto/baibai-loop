@@ -21,7 +21,10 @@ from baibai_engine.machine_analysis.screening.discovery_contract import (
     DiscoverySelection,
     discovery_publication_method,
 )
-from baibai_engine.machine_analysis.screening.selection_query import find_publication_header
+from baibai_engine.machine_analysis.screening.selection_query import (
+    find_publication_header,
+    parse_selection_json,
+)
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 
@@ -89,6 +92,6 @@ def read_discovery_index_from_connection(
     (wire,) = connection.execute(
         "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (identity,)
     ).fetchone()
-    saved = _CODEC.validate_json(gzip.decompress(wire))
+    saved = _CODEC.validate_python(parse_selection_json(gzip.decompress(wire)))
     validate_selection_source(saved, selection_id=identity, generation_id=generation)
     return DiscoveryIndexRead("indexed", *clocks, saved.result.rows, saved.universe_tickers)
