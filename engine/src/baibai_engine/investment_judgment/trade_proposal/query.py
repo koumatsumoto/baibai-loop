@@ -144,10 +144,6 @@ def _require_ref(connection: sqlite3.Connection, reference: ProposalReference) -
     return proposal
 
 
-def _rank(proposal: TradeProposal) -> tuple[date, datetime, str]:
-    return proposal.as_of, proposal.published_at, proposal.proposal_id
-
-
 def _stored_instant(value: str) -> datetime:
     instant = datetime.fromisoformat(value)
     if instant.utcoffset() is None:
@@ -164,10 +160,23 @@ def _verified_correction(connection: sqlite3.Connection, row: Sequence[str]) -> 
         or record.recorded_at != _stored_instant(row[3])
     ):
         raise ProposalConflictError("stored proposal correction header differs")
-    erroneous = _require_ref(connection, record.erroneous_ref)
+    # 撤回済みの本文や評価は表示しない。訂正が指す発行時のID・hash・順序だけを使う。
+    withdrawn = connection.execute(
+        "SELECT as_of,published_at FROM investment_proposal WHERE proposal_id=? AND draft_sha256=?",
+        (record.erroneous_ref.proposal_id, record.erroneous_ref.draft_sha256),
+    ).fetchone()
+    if withdrawn is None:
+        raise ProposalConflictError("proposal record exact reference differs")
+    published_at = _stored_instant(withdrawn[1])
+    withdrawn_rank = (
+        date.fromisoformat(withdrawn[0]),
+        published_at,
+        record.erroneous_ref.proposal_id,
+    )
     replacement = _require_ref(connection, record.replacement_ref)
-    if _rank(replacement) >= _rank(erroneous) or record.recorded_at < max(
-        erroneous.published_at, replacement.published_at
+    replacement_rank = (replacement.as_of, replacement.published_at, replacement.proposal_id)
+    if replacement_rank >= withdrawn_rank or record.recorded_at < max(
+        published_at, replacement.published_at
     ):
         raise ProposalConflictError("correction must reference an earlier saved proposal")
     return record

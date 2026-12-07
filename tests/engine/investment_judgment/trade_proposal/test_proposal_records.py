@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 
 import pytest
+from pydantic import ValidationError
 from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
 from tests.helpers.proposal_records import SECOND_PROPOSAL_ID, ref, snapshot
 from tests.helpers.proposal_records import records_case as records_case
@@ -67,6 +68,41 @@ def test_correction_report_serving_and_preview_preserve_originals_and_ledger(rec
     assert any(x.code == "valuation_basis_requires_refresh" for x in preview.change_reasons)
     assert preview.records["human_reports"][0]["outcome"] == "not_purchased"
     assert snapshot(case.app) == before
+
+
+def test_correction_retry_still_requires_both_bodies(records_case):
+    case, a, b, service, draft = records_case
+    corrected = service.correct(draft, expected_latest_ref=ref(b))
+    with closing(sqlite3.connect(case.app)) as connection, connection:
+        connection.execute("DROP TRIGGER investment_proposal_immutable")
+        connection.execute(
+            "UPDATE investment_proposal SET payload=json_set(payload,'$.schema_version',2) "
+            "WHERE proposal_id=?",
+            (b.proposal_id,),
+        )
+    with pytest.raises(ValidationError, match="schema_version"):
+        service.correct(draft, expected_latest_ref=ref(b))
+    assert service.read(a.proposal_id)["corrections"] == [corrected.model_dump(mode="json")]
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("draft_sha256", "0" * 64),
+        ("published_at", (PUBLISHED - timedelta(days=1)).isoformat()),
+        ("published_at", (PUBLISHED + timedelta(days=1)).isoformat()),
+    ],
+    ids=["different-receipt", "replacement-not-earlier", "correction-before-publication"],
+)
+def test_withdrawn_receipt_must_match_identity_rank_and_record_time(records_case, column, value):
+    case, _a, b, service, draft = records_case
+    service.correct(draft, expected_latest_ref=ref(b))
+    with closing(sqlite3.connect(case.app)) as connection, connection:
+        connection.execute("DROP TRIGGER investment_proposal_immutable")
+        connection.execute(
+            f"UPDATE investment_proposal SET {column}=? WHERE proposal_id=?", (value, b.proposal_id)
+        )
+    assert read_latest_proposal(case.app).status == "unavailable"
 
 
 def test_human_report_reads_order_by_receipt_instant_without_changing_saved_records(records_case):
