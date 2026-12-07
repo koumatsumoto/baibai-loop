@@ -29,8 +29,7 @@ from baibai_engine.machine_analysis.observations.prices.price_observation import
 from baibai_engine.primitives.json import canonical_json
 
 
-@pytest.fixture
-def case(tmp_path, request):
+def _market_model(omitted=()):
     last = helper.PREPARED.date() - timedelta(days=7)
     days = sorted(
         (last - timedelta(days=i) for i in range(35) if (last - timedelta(days=i)).weekday() < 5),
@@ -49,15 +48,19 @@ def case(tmp_path, request):
         benchmark_prices={},
         peer_returns=(),
     )
-    for field in getattr(request, "param", ()):
+    for field in omitted:
         market["price"].pop(field)
-    model = GeneratedModel(
+    return GeneratedModel(
         model_id="market_context",
         subject="1234",
         calculation_revision="synthetic-v1",
         payload=market,
     )
-    return helper.backend_case(tmp_path, models=(model,))
+
+
+@pytest.fixture
+def case(tmp_path, request):
+    return helper.backend_case(tmp_path, models=(_market_model(getattr(request, "param", ())),))
 
 
 def _signed_omission(case, omitted_fields):
@@ -119,6 +122,54 @@ def test_current_cli_context_and_draft_keep_saved_windows_and_publish(case, tmp_
     )
     assert service.check(proposal).valid
     assert service.publish(proposal).liquidity_context == proposal.liquidity_context
+
+
+def test_multi_target_proposal_keeps_each_securitys_saved_liquidity(tmp_path):
+    first = _market_model()
+    other = GeneratedModel(
+        model_id="market_context",
+        subject="9000",
+        calculation_revision="other-security",
+        payload={"price": {"avg_turnover_20d_oku": 0, "resolved_date": "2026-10-09"}},
+    )
+    tickers = ("1234", "9000", "5678")
+    multi = helper.backend_case(
+        tmp_path,
+        tickers=tickers,
+        models=(first, other, first.model_copy(update={"subject": "market"})),
+    )
+    for ticker in tickers[1:]:
+        multi.operations.record_unfinished(
+            multi.operation.operation_id,
+            ticker=ticker,
+            reason="合成例：事業の比較を継続",
+            references=("synthetic-note",),
+            now=helper.PREPARED,
+        )
+    proposal = helper.reviewed_proposal(multi)
+    service = TradeProposalService(
+        multi.app,
+        listing_reader=multi.listing_reader,
+        sqlite_path=multi.market,
+        clock=lambda: helper.PUBLISHED,
+    )
+    saved = service.publish(proposal).liquidity_context
+    assert saved == proposal.liquidity_context
+    assert [r.ticker for r in saved] == list(tickers)
+    assert [(r.adv_yen, r.calculation_revision) for r in saved] == [
+        (100_000_000, first.calculation_revision),
+        (0, "other-security"),
+        (None, None),
+    ]
+    assert [r.price_window_end.isoformat() if r.price_window_end else None for r in saved] == [
+        "2026-10-07",
+        "2026-10-09",
+        None,
+    ]
+    assert saved[0].turnover_window is not None
+    assert saved[1].turnover_window is None
+    assert saved[1].unavailable_reason is None
+    assert saved[2].unavailable_reason is not None
 
 
 @pytest.mark.parametrize(
