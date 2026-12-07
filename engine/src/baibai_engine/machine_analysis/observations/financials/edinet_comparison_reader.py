@@ -194,7 +194,7 @@ def read_comparison_population(
         if received
         else observations.keys()
     )
-    contents = _archive_contents(connection, doc_ids=body_ids, tickers=tickers, archives=archives)
+    contents = _archive_contents(connection, doc_ids=body_ids, archives=archives)
     while True:
         read_started = time.perf_counter()
         try:
@@ -274,7 +274,6 @@ def _archive_contents(
     connection: sqlite3.Connection,
     *,
     doc_ids: Collection[str],
-    tickers: Sequence[str] | None,
     archives: FixedEdinetArchives | None,
 ) -> Iterator[tuple[str, bytes]]:
     if not doc_ids:
@@ -282,17 +281,15 @@ def _archive_contents(
     if archives is not None:
         yield from _native_archive_contents(archives, doc_ids)
         return
-    statement = "SELECT doc_id, zip_content FROM edinet_source_archives WHERE source_type = 1"
-    parameters: tuple[str, ...] = ()
-    if tickers is not None and len(tickers) == 1:
-        # Use the folded filing IDs: sparse corrections need not carry their own security code.
-        statement += " AND doc_id IN (SELECT value FROM json_each(?))"
-        parameters = (json.dumps(list(doc_ids)),)
-    cursor = connection.execute(statement, parameters)
-    while batch := cursor.fetchmany(8):
-        for doc_id, content in batch:
-            if doc_id in doc_ids:
-                yield doc_id, bytes(content)
+    # Folded filings already establish the eligible IDs, including sparse corrections.
+    # Restrict the original ZIP read, not just the returned Python collection.
+    rows = connection.execute(
+        "SELECT doc_id, zip_content FROM edinet_source_archives WHERE source_type=1 "
+        "AND doc_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(list(doc_ids)),),
+    )
+    for doc_id, content in rows:
+        yield doc_id, bytes(content)
 
 
 def _native_archive_contents(

@@ -318,11 +318,25 @@ def test_sparse_annual_correction_reads_own_xbrl_at_cutoff_without_revising_orig
         native = owner.read_comparison_population(
             connection, as_of=ASOF, known_at=cutoff, tickers=("436A",), archives=fixed
         )["436A"]
-        finite_sql = owner.read_comparison_population(
-            connection, as_of=ASOF, known_at=cutoff, tickers=("436A",)
-        )["436A"]
-        full_sql = owner.read_comparison_population(connection, as_of=ASOF, known_at=cutoff)["436A"]
-    assert native == finite_sql == full_sql
+        # Observe ZIP payload reads, not just the final result after Python filtering.
+        opened = []
+
+        def open_body(doc_id, body):
+            opened.append(doc_id)
+            return body
+
+        connection.create_function("open_body", 2, open_body)
+        connection.execute(
+            "CREATE TEMP VIEW edinet_source_archives AS SELECT doc_id, source_type, "
+            "open_body(doc_id, zip_content) AS zip_content FROM main.edinet_source_archives"
+        )
+        for tickers in (("436A",), ("436A", "8306"), None, ()):
+            opened.clear()
+            sql = owner.read_comparison_population(
+                connection, as_of=ASOF, known_at=cutoff, tickers=tickers
+            )
+            assert sql == ({"436A": native} if tickers != () else {})
+            assert sorted(opened) == (["S100FIX", "S100YRSR"] if tickers != () else [])
     assert native[:1] == early
     revised = native[1]
     assert revised.source_doc_id == "S100FIX"
