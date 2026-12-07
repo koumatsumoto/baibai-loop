@@ -8,7 +8,7 @@ import { currentProposalHref } from '../src/lib/current-proposal'
 import { reportListSummary } from '../src/lib/proposal-report'
 import { CurrentJPProposal } from '../src/pages/LatestJPProposalPage'
 import { CurrentUSProposal } from '../src/pages/USProposalPage'
-import { buyFixture, newProposalFixture } from './fixtures/proposals'
+import { buyFixture, newProposalFixture, reviewedDeferFixture, unassessedDeferFixture } from './fixtures/proposals'
 import { usProposalFixture } from './fixtures/us-proposal'
 
 const jp: LatestProposalView = {
@@ -32,6 +32,34 @@ it('offers every current JP item by exact report link and keeps the matching rep
   }
   expect(list).toContain('表示データ生成')
   expect(list).not.toContain('過去のレポート')
+})
+
+it('keeps unfinished research, reviewed defer and economic no_action distinct in JP listings', () => {
+  const unfinished = unassessedDeferFixture
+  const noAction = newProposalFixture.items.find(item => item.action === 'no_action')!
+  const proposal = { ...newProposalFixture, items: [noAction, reviewedDeferFixture, unfinished] }
+  const list = renderJP({ ...jp, proposal })
+  expect(list).toContain('調査未完了（判断保留）')
+  expect(list).toContain(unfinished.unfinished!.reason)
+  expect(list).toContain(reviewedDeferFixture.rationale)
+  expect(list.match(/経済的見送り/g)).toHaveLength(1)
+  const detail = renderJP({ ...jp, proposal }, new URLSearchParams({ proposal: proposal.proposal_id, ticker: unfinished.ticker }).toString())
+  expect(detail).toContain('判断保留 · defer')
+  expect(detail).toContain(unfinished.unfinished!.reason)
+})
+
+it('does not replace unfinished JP research with an overall headline, even for a single item', () => {
+  const original = unassessedDeferFixture
+  const reason = '一次資料の照合が終わっていない。'.repeat(10) + '最後の確認事項。'
+  const item = { ...original, unfinished: { ...original.unfinished!, reason } }
+  const proposal = { ...newProposalFixture, items: [item], headline: '全体の比較に関する保存見出し。' }
+  const view = { ...jp, proposal }
+  const list = renderJP(view)
+  expect(list).toContain('理由は個別レポートで確認できます。')
+  expect(list).not.toContain('一次資料の照合が終わっていない。')
+  expect(list).not.toContain(proposal.headline)
+  const detail = renderJP(view, new URLSearchParams({ proposal: proposal.proposal_id, ticker: item.ticker }).toString())
+  expect(detail).toContain(reason)
 })
 
 it('offers the saved US close and comparison without requiring any history data', () => {

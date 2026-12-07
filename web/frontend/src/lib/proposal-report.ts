@@ -37,6 +37,9 @@ export function shortWhole(text: string | null | undefined, maxChars = 90): stri
 }
 
 export function reportListSummary({ proposal, item }: ReportEntry): string {
+  if (item.action === 'defer' && item.unfinished) {
+    return shortWhole(item.unfinished.reason) ?? '調査が完了していません。理由は個別レポートで確認できます。'
+  }
   const authored = shortWhole(item.rationale) ?? (proposal.items.length === 1 ? shortWhole(proposal.headline) : null)
   if (authored !== null) return authored
 
