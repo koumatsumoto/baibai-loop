@@ -272,6 +272,11 @@ def test_sector_uses_only_peers_with_exact_target_interval(tmp_path, target_coun
     else:
         assert sector["peer_count"] == 2
         assert sector["peer_median_return_20d"] == pytest.approx(0.3)
+        assert sector["relative_return_20d"] == pytest.approx(0.1 - 0.3)
+        assert (sector["comparison_start_date"], sector["comparison_end_date"]) == (
+            start.isoformat(),
+            end.isoformat(),
+        )
 
 
 if __name__ == "__main__":
