@@ -14,7 +14,10 @@ from tests.jobs.publication.test_calendar_native_objects import attempt, configu
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
 from baibai_engine.data_collection.providers.jquants.price_native import PriceAttempt, PriceL1
 from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
-from baibai_engine.machine_analysis.generation.query import read_generation
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
+from baibai_engine.investment_judgment.workflow.selection_query import (
+    load_generated_selection_context,
+)
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.snapshots.reader import resolve_current_release
 from baibai_jobs.integration import models
@@ -24,12 +27,12 @@ from baibai_jobs.publication.policy import release_policy_for_profile
 PRICE = "jquants.daily_bars"
 
 
-def _price(day: date, close: int) -> PriceAttempt:
+def _price(day: date, *quotes: tuple[str, int]) -> PriceAttempt:
     body = json.dumps(
         {
             "data": [
                 {
-                    "Code": "13010",
+                    "Code": ticker + "0",
                     "Date": day.isoformat(),
                     "O": close,
                     "H": close + 1,
@@ -39,6 +42,7 @@ def _price(day: date, close: int) -> PriceAttempt:
                     "Va": close * 500,
                     "AdjFactor": 1,
                 }
+                for ticker, close in quotes
             ]
         }
     ).encode()
@@ -74,7 +78,7 @@ def test_verified_price_rows_publish_without_claiming_missing_sessions(
     )
     source = PriceL1(store, tmp_path / "price")
     source.initialize()
-    source.commit([_price(start, 97), _price(last, 100)])
+    source.commit([_price(start, ("1301", 97), ("1302", 102)), _price(last, ("1301", 100))])
     seed_empty_financial(store, tmp_path / "financial", last)
     economic = tmp_path / "economic.sqlite"
     initialize_database(economic).close()
@@ -89,7 +93,7 @@ def test_verified_price_rows_publish_without_claiming_missing_sessions(
         runs=runs,
         mirror=tmp_path / "mirror",
         as_of=as_of,
-        current_master=pinned_jp_listing(as_of=as_of),
+        current_master=pinned_jp_listing(as_of=as_of, tickers=("1301", "1302")),
         lease_handle=lease_path,
         growth_start=None,
     )
@@ -103,16 +107,35 @@ def test_verified_price_rows_publish_without_claiming_missing_sessions(
     selection = read_publication(path=runs)
     assert selection.selection_id == result["selection_id"]
     price_inputs = selection.selection.price_inputs
-    assert price_inputs["price_dates"] == {str(last): 1}
-    assert price_inputs["expected_price_dates"] == {str(as_of): 1}
+    assert price_inputs["price_dates"] == {str(start): 1, str(last): 1}
+    assert price_inputs["expected_price_dates"] == {str(as_of): 2}
     assert price_inputs["valid_count"] == (0 if current_missing else 1)
-    saved = read_generation(result["generation_id"], path=runs)
-    summary = saved.inputs["price"].descriptor["summary"]
+    summary = selection.generation.inputs["price"].descriptor["summary"]
     assert {"start": str(hole), "end": str(hole)} in summary["unresolved_ranges"]
-    technical = saved.result("technical_analysis", "1301")
-    assert technical is not None
-    assert technical.payload["price_path"]["current_price"] == (None if current_missing else 100)
-    assert technical.payload["price_path"]["freshness"] == (
-        "missing_expected_close" if current_missing else "current"
+    # L3 must read the same saved selection and each share’s observed window, not promote
+    # the older 1302 close to the newer one just because both were in this publication.
+    detail = load_generated_selection_context(
+        request=ResearchRequest(scope="discover_new", text="価格日の照合"),
+        generation_id=result["generation_id"],
+        screening_selection_id=result["selection_id"],
+        research_as_of=as_of,
+        known_at=max(selection.published_at, selection.generation.evaluation_time),
+        runs_path=runs,
+        db_path=tmp_path / "app.sqlite",
+        comparison_tickers=("1301", "1302"),
     )
+    assert detail["status"] == "ready"
+    assert [
+        (row["ticker"], row["price_date"], row["price_ready"])
+        for row in detail["discovery"]["rows"]
+    ] == [("1301", str(last), not current_missing), ("1302", str(start), False)]
+    companies = detail["model_inputs"]["securities"]
+    for ticker, day, count in (("1301", last, 2), ("1302", start, 1)):
+        price = companies[ticker]["models"]["market_context"]["price"]
+        assert price["resolved_date"] == str(day)
+        assert price["high_low_window"] == {"start_date": str(start), "bar_count": count}
+    current_path = companies["1301"]["models"]["technical_analysis"]["price_path"]
+    assert current_path["current_price"] == (None if current_missing else 100)
+    assert current_path["freshness"] == ("missing_expected_close" if current_missing else "current")
+    assert companies["1302"]["models"]["technical_analysis"]["price_path"]["current_price"] is None
     release(store, lease)
