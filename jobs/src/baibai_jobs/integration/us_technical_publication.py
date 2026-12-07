@@ -8,6 +8,7 @@ import sqlite3
 from dataclasses import replace
 from datetime import date, datetime
 from hashlib import sha256
+from itertools import chain
 from pathlib import Path
 from typing import Literal
 
@@ -36,7 +37,7 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
     US_FINANCIAL_REVISION,
     project_us_listing_financials,
 )
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import encode_json
 from baibai_jobs.integration.us_daily_plan import TECHNICAL_STARTER_SESSIONS
 from baibai_jobs.integration.us_technical_input import (
     US_TECHNICAL_CALCULATION_REVISION,
@@ -179,7 +180,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         kind="native_l1",
         reference=source_key,
         descriptor=descriptor,
-        sha256=sha256(canonical_json(descriptor).encode()).hexdigest(),
+        sha256=sha256(encode_json(descriptor).encode()).hexdigest(),
     )
     inputs = {"split": source}
     model_ids: tuple[str, ...] = ("technical_analysis",)
@@ -190,7 +191,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         # the separately retained acquisition input, not a later current SEC lookup.
         constituents = sha256()
         for model in financial_models:
-            constituents.update(canonical_json(model.model_dump(mode="json")).encode() + b"\n")
+            constituents.update(encode_json(model.model_dump(mode="json")).encode() + b"\n")
         financial_descriptor: dict[str, JsonValue] = {
             "directory_sha256": finance.sec.directory_sha256,
             "directory_received_at": finance.sec.directory_received_at.isoformat()
@@ -200,13 +201,13 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
             "session": technical.price_session.isoformat(),
             "cutoff_at": evaluation_time.isoformat(),
             "financial_inputs_sha256": constituents.hexdigest(),
-            "unbound_sha256": sha256(canonical_json(unbound).encode()).hexdigest(),
+            "unbound_sha256": sha256(encode_json(unbound).encode()).hexdigest(),
         }
         inputs["financial"] = InputSnapshot(
             kind="native_l1",
             reference=finance.reference,
             descriptor=financial_descriptor,
-            sha256=sha256(canonical_json(financial_descriptor).encode()).hexdigest(),
+            sha256=sha256(encode_json(financial_descriptor).encode()).hexdigest(),
         )
         model_ids = ("technical_analysis", "company_financials")
         policy = USMultiPathPolicy()
@@ -226,7 +227,7 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
     )
     selection = ScreeningSelection(generation_id, subjects, USDiscoverySelection(policy, rows))
     ModelGenerationStore(path).publish_stream(
-        ModelGenerationStream(header, subjects, iter((*technical.models, *financial_models)))
+        ModelGenerationStream(header, subjects, chain(technical.models, financial_models))
     )
     ScreeningSelectionStore(path).publish(f"selection-{generation_id}-{policy.method}", selection)
 
