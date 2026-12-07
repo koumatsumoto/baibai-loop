@@ -255,7 +255,7 @@ def test_reader_separates_json_decode_from_schema_validation_without_changing_by
     def forbidden(*_args, **_kwargs):
         pytest.fail("full candidate result must not use the high-peak JSON validation path")
 
-    monkeypatch.setattr(query._CODEC, "validate_json", forbidden)
+    monkeypatch.setattr(query._JP_CODEC, "validate_json", forbidden)
     assert store.read("fixed") == selected
     publication = query.read_publication(path=path, selection_id="fixed")
     assert publication.selection == selected

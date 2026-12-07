@@ -124,10 +124,10 @@ def us_technical_publication_id(generation_id: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class ScreeningSelection:
+class ScreeningSelection[Result: ScreeningResult = ScreeningResult]:
     generation_id: str
     universe_tickers: tuple[str, ...]
-    result: ScreeningResult
+    result: Result
     # 未記録の旧成果へ集計を補わず、canonical/hashを保つ。
     price_inputs: Annotated[
         dict[str, JsonValue] | None, Field(exclude_if=lambda value: value is None)

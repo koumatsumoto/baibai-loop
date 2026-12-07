@@ -20,12 +20,15 @@ from baibai_engine.machine_analysis.generation.contracts import (
     InputSnapshot,
 )
 from baibai_engine.machine_analysis.screening.contracts import (
+    JPScreeningResult,
     ScreeningSelection,
+    USDiscoverySelection,
     validate_selection_source,
 )
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
-_CODEC = TypeAdapter(ScreeningSelection)
+_JP_CODEC = TypeAdapter(ScreeningSelection[JPScreeningResult])
+_US_CODEC = TypeAdapter(ScreeningSelection[USDiscoverySelection])
 
 
 class ScreeningGenerationMismatch(ValueError):
@@ -134,8 +137,9 @@ def _decode_publication(
 def _checked_selection(
     parsed: object, identity: str, generation: GenerationMetadata
 ) -> ScreeningSelection:
-    # 全銘柄のJSONを先に展開し、保存ヘッダーとの整合をすべての本文読取で確認する。
-    selection = _CODEC.validate_python(parsed)
+    # 保存ヘッダーで市場は確定済み。他市場の形式で全銘柄を再検証しない。
+    codec = _US_CODEC if generation.market == "US" else _JP_CODEC
+    selection = codec.validate_python(parsed)
     validate_selection_source(
         selection,
         selection_id=identity,

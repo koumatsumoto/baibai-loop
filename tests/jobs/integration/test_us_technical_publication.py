@@ -34,7 +34,7 @@ from baibai_engine.machine_analysis.generation.query import (
     stream_generation_subjects,
 )
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
-from baibai_engine.machine_analysis.screening import selection_store
+from baibai_engine.machine_analysis.screening import selection_query, selection_store
 from baibai_engine.machine_analysis.screening.contracts import (
     ScreeningSelection,
     USDiscoverySelection,
@@ -187,7 +187,14 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
     assert read_publication(path=copy, selection_id=jp_publication_id, market="US") is None
     assert ScreeningSelectionStore(copy).read(us_publication_id) is None
 
-    result = read_publication(path=copy, market="US")
+    # A pinned US publication never validates all listing rows against unrelated JP policies.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            selection_query._JP_CODEC,
+            "validate_python",
+            lambda *_args, **_kwargs: pytest.fail("US selection used the JP policy codec"),
+        )
+        result = read_publication(path=copy, market="US")
     assert result is not None
     assert result.generation == header
     assert result.selection == us_selection
