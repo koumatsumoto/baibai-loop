@@ -65,10 +65,7 @@ def test_core_order_and_source_receipts_survive_without_web(steps, by_id):
     assert "--lease-handle" in by_id["batch"]["run"]
     assert '--integration-report "$RUNNER_TEMP/integration/applied.json"' in by_id["batch"]["run"]
     assert not {"publish-lake", "upload-stores", "publish-serving"} & by_id.keys()
-    assert by_id["source-seal"]["if"] == (
-        "${{ always() && steps.batch.outputs.models_ready == 'true' "
-        "&& steps.batch.outcome == 'success' }}"
-    )
+    assert by_id["source-seal"]["if"] == ("${{ always() && steps.batch.outcome == 'success' }}")
     assert '--daily-readback-notice "$RUNNER_TEMP/batch-notice.json"' in by_id["source-seal"]["run"]
     check = by_id["source-check"]
     assert "steps.source-seal.outcome == 'success'" in check["if"]
@@ -179,7 +176,9 @@ def test_notifications_and_credentials_remain_scoped(steps, by_id):
         assert "cancelled()" not in step.get("run", "")
         if step.get("id") in ("setup", "sync", "smoke", "validate-input"):
             assert "R2_SECRET_ACCESS_KEY" not in str(step)
-    assert notify["name"].startswith(RESULT_STEP_PREFIX)
+    assert (
+        notify["name"] == RESULT_STEP_PREFIX + "${{ steps.source-plan.outputs.asof || 'unknown' }}"
+    )
 
 
 def test_explicit_edinet_acceptance_outcome_reaches_the_existing_notifier(by_id):
@@ -220,11 +219,7 @@ def test_failed_machine_publication_never_reports_ready_or_starts_another_proces
     assert calls[0].startswith("run baibai-jobs model-integration ")
     assert "--daily-origin" in calls[0]
     values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-    assert values == {
-        "exit_code": str(exit_code),
-        "asof": "2026-10-25",
-        "models_ready": "true" if exit_code == 0 else "false",
-    }
+    assert values == {"exit_code": str(exit_code)}
 
 
 @pytest.mark.parametrize("pin_exit", [0, 1, 3, 41])

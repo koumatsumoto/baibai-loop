@@ -153,10 +153,7 @@ def test_retained_web_reads_only_portfolio_sources_after_core_persistence():
     assert "publish-serving-tail" not in commands
     daily = _steps(_workflow("cloud-daily-batch-current.yml"), "daily")
     by_id = {step.get("id"): step for step in daily}
-    assert by_id["portfolio-views"]["if"] == (
-        "${{ always() && steps.batch.outputs.models_ready == 'true' "
-        "&& steps.batch.outcome == 'success' }}"
-    )
+    assert by_id["portfolio-views"]["if"] == ("${{ always() && steps.batch.outcome == 'success' }}")
     assert daily.index(by_id["portfolio-views"]) > daily.index(by_id["source-seal"])
     assert [step.get("id") for step in daily if "pull-app" in step.get("run", "")] == [
         "portfolio-views"
