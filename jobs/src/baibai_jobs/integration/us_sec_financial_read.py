@@ -92,7 +92,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v19"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v20"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -642,6 +642,10 @@ def _read_fixed(
             )
             if not isinstance(observed, SecCoverSecurity):
                 continue
+            if replayed.periodic == () and not (
+                observed.common_stock and isinstance(eq, SecParentEquity)
+            ):
+                continue  # No publishable balance for this stock.
             operands[instrument_id] = USFinancialOperands(
                 issuer_cik=cik,
                 reference=reference,
@@ -675,7 +679,7 @@ def _read_fixed(
     for observation, issuer_operands in _ordered_read_waves(
         work, replay_one, width=width, weight=bytes_for
     ):
-        if observation is not None:
+        if observation is not None and (observation.periodic != () or issuer_operands):
             validated = True
             sec.by_issuer[observation.issuer_cik] = observation
         operands.update(issuer_operands)

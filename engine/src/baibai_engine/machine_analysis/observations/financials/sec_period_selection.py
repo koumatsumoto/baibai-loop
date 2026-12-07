@@ -126,7 +126,7 @@ def select_sec_fiscal_periods(
             quarter.prior_ytd.start,
             index,
         ),
-        _annual_input(capture, previous, columns),
+        _annual_input(capture, previous, columns) if columns[1] is not None else None,
     )
 
 
@@ -302,7 +302,7 @@ def _annual_input(
     evidence: SecPeriodicFiling,
     columns: _FiscalYears | None,
 ) -> SecFiscalYearInput | None:
-    if columns is None or columns[1] is None:
+    if columns is None:
         return None
     filing, index = evidence
     return SecFiscalYearInput(capture, filing, columns[0], columns[1], index)

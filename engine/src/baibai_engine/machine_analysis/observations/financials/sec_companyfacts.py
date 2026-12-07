@@ -143,7 +143,7 @@ class SecReportedDuration:
 
 type _Metric = Literal["revenue", "operating_income", "operating_cash_flow", "ppe_cash_paid"]
 type _Basis = Literal["quarter", "year_to_date", "annual"]
-type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration]
+type _Columns = tuple[_Basis, SecReportedDuration, SecReportedDuration | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,17 +270,19 @@ def observe_sec_annual_comparatives(
     *,
     expected_cik: str,
     current_year: SecReportedDuration,
-    prior_year: SecReportedDuration,
+    prior_year: SecReportedDuration | None,
     cutoff: datetime,
     publicly_observed_by: SecPublicFilingObservation | None = None,
 ) -> SecComparativeResult:
     """Read two adjacent reported fiscal years of a single original 10-K, not Q4 or TTM."""
     if filing.form != "10-K":
         raise ValueError("SEC annual comparisons require a pinned original 10-K")
-    if not (
-        current_year.fits_regular_fiscal_year
-        and prior_year.fits_regular_fiscal_year
-        and (current_year.start - prior_year.end).days == 1
+    if not current_year.fits_regular_fiscal_year or (
+        prior_year is not None
+        and (
+            not prior_year.fits_regular_fiscal_year
+            or (current_year.start - prior_year.end).days != 1
+        )
     ):
         raise ValueError("SEC comparisons require consecutive complete regular fiscal years")
     columns: _Columns = ("annual", current_year, prior_year)
@@ -339,6 +341,8 @@ def _read_comparative_columns(
 
     rows = []
     for metric, (basis, current, prior), concepts in slots:
+        if prior is None:
+            continue  # A regular current year after a transition has no comparable flow.
         left, right = amount(current, concepts), amount(prior, concepts)
         # A tax-inclusive pair is not a synonym for net sales. Require both reported subtotals.
         if (

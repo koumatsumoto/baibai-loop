@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_operands import 
     SecParentEquity,
     SecTTMOperatingIncome,
     observe_sec_financial_operands,
+    observe_sec_year_end_equity,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
     select_sec_fiscal_periods,
@@ -399,15 +400,50 @@ def test_annual_operating_fact_keeps_its_period_even_when_its_amount_is_invalid(
         assert by_metric["revenue"].prior == "no_fact_for_scope"
 
 
+def test_year_end_parent_equity_survives_a_short_comparative_without_becoming_growth():
+    # Greif 2026 10-K, 0001628280-26-074759: 12 months vs an 11-month transition.
+    end = date(2026, 9, 30)
+    annual = _evidence("10-K", sequence=74759, end=end)
+    rows = [
+        _row(annual, date(2025, 10, 1), end, 436_300_000),
+        _row(annual, date(2024, 11, 1), date(2025, 9, 30), 167_600_000),
+    ]
+    fact = {"accn": annual[0].accession, "form": "10-K", "end": str(end)}
+    result = _select(
+        (annual,),
+        rows,
+        other_facts={
+            "StockholdersEquity": {"units": {"USD": [{**fact, "val": 2_870_100_000}]}},
+            "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": {
+                "units": {"USD": [{**fact, "val": 2_908_700_000}]}
+            },
+        },
+    )
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.prior_year is None
+    assert result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF) == ()
+    equity = observe_sec_year_end_equity(result.periodic, expected_cik=_CIK, cutoff=_CUTOFF)
+    assert isinstance(equity, SecParentEquity)
+    assert (equity.amount_usd, equity.period_end) == (2_870_100_000, end)
+
+
+def _assert_current_year_only(result):
+    assert result is not None
+    assert isinstance(result.periodic, SecFiscalYearInput)
+    assert result.periodic.current_year.end == _ANNUAL_END
+    assert result.periodic.prior_year is None
+    assert result.periodic.observe(issuer_cik=_CIK, cutoff=_CUTOFF) == ()
+
+
 def test_a_competing_operating_period_is_not_discarded_just_because_its_amount_is_invalid():
     _, annual, rows = _packet()
-    assert (
+    _assert_current_year_only(
         _select(
             (annual,),
             [*rows[:2], {**rows[1], "start": "2024-01-02", "val": None}],
             other_facts={"Revenues": {"units": {"USD": rows[:2]}}},
         )
-        is None
     )
 
 
@@ -593,7 +629,10 @@ def test_other_annual_concepts_cannot_hide_an_invalid_amount_by_shifting_its_dat
         },
     )
     if cash_flow_dates != "matching":
-        assert result is None
+        if cash_flow_dates == "shifted_both" and not reported_operating_current:
+            assert result is None  # The current year itself is ambiguous.
+        else:
+            _assert_current_year_only(result)
         return
     assert result is not None
     assert isinstance(result.periodic, SecFiscalYearInput)
@@ -611,7 +650,11 @@ def test_a_non_numeric_alternative_cannot_be_the_only_support_for_an_annual_peri
     _, annual, rows = _packet()
     revenue = rows[:2]
     revenue[invalid_column] = {**revenue[invalid_column], "val": None}
-    assert _select((annual,), [], other_facts={"Revenues": {"units": {"USD": revenue}}}) is None
+    result = _select((annual,), [], other_facts={"Revenues": {"units": {"USD": revenue}}})
+    if invalid_column == 0:
+        assert result is None
+    else:
+        _assert_current_year_only(result)
 
 
 @pytest.mark.parametrize("wrong_scope", ["accession", "currency"])

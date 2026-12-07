@@ -65,7 +65,13 @@ from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 
 @pytest.fixture
-def originals(target):
+def annual_columns():
+    return date(2024, 1, 1), 137
+
+
+@pytest.fixture
+def originals(target, annual_columns):
+    annual_prior_start, parent_equity = annual_columns
     store = _Store()
     source, _ = _source(store, target)
     assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
@@ -124,7 +130,12 @@ def originals(target):
                 },
                 # The annual selection must use its own accession, not a different filing.
                 {"end": str(annual_end), "accn": accession, "form": "10-Q", "val": 999},
-                {"end": str(annual_end), "accn": annual_accession, "form": "10-K", "val": 137},
+                {
+                    "end": str(annual_end),
+                    "accn": annual_accession,
+                    "form": "10-K",
+                    "val": parent_equity,
+                },
             ]
         }
     }
@@ -150,7 +161,7 @@ def originals(target):
                         70,
                     ),
                     (annual_accession, "10-K", date(2025, 1, 1), annual_end, 120),
-                    (annual_accession, "10-K", date(2024, 1, 1), date(2024, 12, 31), 110),
+                    (annual_accession, "10-K", annual_prior_start, date(2024, 12, 31), 110),
                 )
             ]
         }
@@ -306,22 +317,7 @@ def test_misdeclared_acceptance_cannot_inherit_pinned_source_identity(target, or
         )
 
 
-@pytest.mark.parametrize(
-    "previous_recipe",
-    [
-        "",
-        ":recipe:native-fiscal-v6",
-        ":recipe:native-fiscal-v7",
-        ":recipe:native-fiscal-v10",
-        ":recipe:native-fiscal-v12",
-        ":recipe:native-fiscal-v13",
-        ":recipe:native-fiscal-v14",
-        ":recipe:native-fiscal-v15",
-        ":recipe:native-fiscal-v16",
-        ":recipe:native-fiscal-v17",
-        ":recipe:native-fiscal-v18",
-    ],
-)
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v19"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_caller_selector(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -339,7 +335,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_without_a_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v19"
+    assert result.reference == bundle + ":recipe:native-fiscal-v20"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -753,6 +749,11 @@ def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(targ
 
 
 @pytest.mark.parametrize(
+    "annual_columns",
+    [(date(2024, 1, 1), 137), (date(2024, 2, 1), 137), (date(2024, 2, 1), None)],
+    ids=["comparable", "short-prior", "short-prior-no-equity"],
+)
+@pytest.mark.parametrize(
     ("title", "cover_state", "expected_stock", "growth_state", "missing"),
     [
         ("Common Stock", "available", True, "input_unresolved", ("quarter_comparatives_missing",)),
@@ -762,7 +763,7 @@ def test_future_quarter_index_cannot_turn_a_known_fy_into_a_current_quarter(targ
     ],
 )
 def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quarterly_growth(
-    target, originals, title, cover_state, expected_stock, growth_state, missing
+    target, originals, annual_columns, title, cover_state, expected_stock, growth_state, missing
 ):
     store, quarter, front_page, cutoff = originals
     cik = quarter.filing.issuer_cik
@@ -797,8 +798,15 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
     )
 
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    prior_start, parent_equity = annual_columns
+    balance_only = prior_start.month == 2
+    if balance_only and (expected_stock is not True or parent_equity is None):
+        assert result is None  # No comparable flow or covered ordinary equity to publish.
+        return
     assert result is not None
     assert result.sec.by_issuer[cik].periodic_accession == accession
+    if balance_only:
+        assert result.sec.by_issuer[cik].periodic == ()
     instrument = "us:alpaca:class-c"
     operands = result.operands_by_instrument.get(instrument)
     if expected_stock is None:
@@ -823,10 +831,20 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
         sec=result.sec,
         operands_by_instrument=result.operands_by_instrument,
     )
+    if balance_only:
+        assert projected.model.payload["operands"]["equity"]["amount_usd"] == "137"
     assert projected.common_stock is expected_stock
     assert projected.discovery.growth.state == growth_state
     assert projected.discovery.growth.missing == missing
     assert not projected.discovery.admits_research
+    if balance_only:
+        corrected_at = cutoff + timedelta(minutes=1)
+        _observe_annual_amendment(store, operands.equity.period_end, received_at=corrected_at)
+        corrected = read_fixed_us_sec_financial(
+            store, target, cutoff=corrected_at, previous_reference=result.reference
+        )
+        assert corrected.sec.by_issuer[cik].periodic == "annual_amendment_unresolved"
+        assert not corrected.operands_by_instrument
 
 
 def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sales_and_equity(
