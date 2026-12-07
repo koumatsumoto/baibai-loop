@@ -39,7 +39,6 @@ from baibai_engine.investment_judgment.workflow.workspace.validation import (
     _validate_editable_drafts,
 )
 from baibai_engine.primitives.time import JST
-from baibai_engine.storage.sqlite.application.paths import database_path
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 # --------------------------------------------------------------------------- #
@@ -56,26 +55,21 @@ def compute_status(
     gate new authored work; they do not change an exact saved publication's status.
     """
     manifest = _load_mapping(workspace / "manifest.yaml", label="workspace manifest")
-    operation = read_workspace_operation(manifest, db_path=db_path)
-    selection = validate_workspace_selection(manifest, operation=operation)
-    progress = progress_binding(operation.payload)
-    completed_at = operation.completed_at
-    operation_status = operation.status
-    del operation  # Older Operations carry the whole market; release it before projecting inputs.
-    _validate_editable_drafts(workspace, manifest, gate=selection)
-    targets = selection_targets(selection)
-    require_coverage(targets, progress.outcomes, complete=False)
-    recorded = {o.ticker: o for o in progress.outcomes}
-    holding = manifest.get("holding_ticker")
-    retry_tickers = [
-        ticker
-        for ticker in failed_acquisition_tickers(progress)
-        if completed_at is None and (holding is None or ticker == holding)
-    ]
-    cases = []
     instant = now or datetime.now(JST)
-    with closing(connect_read_only(database_path(db_path))) as connection:
+    holding = manifest.get("holding_ticker")
+    cases = []
+    # progressと評価ペアを同じAppから読む。並行promoteの前後を混ぜない。
+    with closing(connect_read_only(db_path)) as connection:
         connection.execute("BEGIN")
+        operation = read_workspace_operation(manifest, db_path=db_path, connection=connection)
+        selection = validate_workspace_selection(manifest, operation=operation)
+        progress = progress_binding(operation.payload)
+        completed_at = operation.completed_at
+        operation_status = operation.status
+        del operation
+        targets = selection_targets(selection)
+        require_coverage(targets, progress.outcomes, complete=False)
+        recorded = {o.ticker: o for o in progress.outcomes}
         for target in targets:
             if holding is not None and holding != target.ticker:
                 continue
@@ -95,6 +89,13 @@ def compute_status(
                     completed_at=completed_at,
                 )
             )
+    # 大きい入力YAMLとの照合は固定選定だけを使い、読取transactionを延ばさない。
+    _validate_editable_drafts(workspace, manifest, gate=selection)
+    retry_tickers = [
+        ticker
+        for ticker in failed_acquisition_tickers(progress)
+        if completed_at is None and (holding is None or ticker == holding)
+    ]
     next_action = next((row["next_action"] for row in cases if row["next_action"]), None)
     return {
         "workspace_status": (
