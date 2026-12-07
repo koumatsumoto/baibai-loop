@@ -774,13 +774,20 @@ AUTH_LATEST_JSON="$READBACK_DIR/proposal.json"; AUTH_US_JSON="$READBACK_DIR/us-p
 )
 ```
 
+取得できた市場は、それぞれの保存IDで照合する。どちらかのID・応答がない場合も他方は確認し、両市場の結果は非0とする。
+
 ```bash
 (
+  : "${APP_COPY:?}"
   failed=0
-  uv run python -m tools.diagnostics.check_served_proposal \
-    --db "${APP_COPY:?}" --latest-json "${AUTH_LATEST_JSON:?}" --proposal-id "${JP_PROPOSAL_ID:?}" --require-completed || failed=1
-  uv run python -m tools.diagnostics.check_served_proposal --market US \
-    --db "${APP_COPY:?}" --latest-json "${AUTH_US_JSON:?}" --proposal-id "${US_PROPOSAL_ID:?}" || failed=1
+  (
+    uv run python -m tools.diagnostics.check_served_proposal \
+      --db "$APP_COPY" --latest-json "${AUTH_LATEST_JSON:?}" --proposal-id "${JP_PROPOSAL_ID:?}" --require-completed
+  ) || failed=1
+  (
+    uv run python -m tools.diagnostics.check_served_proposal --market US \
+      --db "$APP_COPY" --latest-json "${AUTH_US_JSON:?}" --proposal-id "${US_PROPOSAL_ID:?}"
+  ) || failed=1
   exit "$failed"
 )
 ```
