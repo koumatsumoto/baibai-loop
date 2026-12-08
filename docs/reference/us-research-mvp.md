@@ -77,7 +77,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
    同業との価格差が仮説なら、[同業より割安かの調べ方](stock-assessment.md#peer-valuation)に従う。一時損益が結論を変える場合は日米共通の[税前利益の感度](stock-assessment.md#earnings-sensitivity)を使う。比較先と原典の対象を `financial_evidence[].fact_and_scope` に明記し、`period_end` は観測済みの資料の対象期間末、将来の予想期末は本文で区別する。順位が変わる前提は `thesis` / `strongest_countercase`、比較しきれない範囲は `unresolved` へ。`comparison` は従来どおり現金との比較にだけ使う。
    倍率の違いで結論が変わり得る場合は、[評価モデルと期間](stock-assessment.md#valuation-model-choice)に従い、各ケースの終期利益・簿価等、分配とその取得権、比較終期を変えず、倍率だけを変えたときの同額現金との差を仮定欄に示す。入口倍率を据え置くなら分母の定義、実績・予想の別、対象期間の取り方と長さを揃える。揃わなければ入口倍率据置きとは呼ばず、基本ケースの倍率など作者の仮定を固定した感応度と明記する。
    買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を根拠欄で照合する。現金と株数を終価にどう反映したかは仮定欄に示す。株式を保有し続ける株主への分配に買戻し額を加えない。
-   集中が採否を左右する場合は、業界・製品向けと主要顧客向けの売上を区別し、重なる比率を足さない。最も影響の大きい集中要因を一つ変え、他の独立した前提と終期を揃えて、一株価値と同額現金との差を仮定欄に示す。
+   集中が採否を左右する場合は、[事業集中の比較](stock-assessment.md#business-concentration)に従う。
    CompanyFactsが遅れていても、提出済みの10-Q／10-K等を使える場合がある。必要な1件だけ、調査締切までに日次取得済みの原文を次で私有ファイルに取り出す。SECへの再取得、R2への書込、提案の作成は行わない。
 
    ```bash
