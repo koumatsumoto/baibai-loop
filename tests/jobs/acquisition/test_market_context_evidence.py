@@ -125,6 +125,67 @@ def test_stage_download_exact_manifest_and_read_without_refetch(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
+    ("response", "expected_status"),
+    [
+        ("empty_bars", "missing"),
+        ("all_quotes_missing", "missing"),
+        ("partial_quotes", "ok"),
+        ("bars", "ok"),
+        ("provider_error", "failed"),
+    ],
+)
+def test_retained_assessment_input_needs_an_observation(
+    tmp_path, monkeypatch, capsys, response, expected_status
+):
+    value = capture(bars=response in ("empty_bars", "bars"), error=response == "provider_error")
+    payload = value.result.structured_content
+    if response == "empty_bars":
+        payload.update(bars=[], count=0)
+    elif response == "all_quotes_missing":
+        payload.update(
+            data={},
+            count=0,
+            missing=[
+                {"symbol": symbol, "reason": "Quote data not found"}
+                for symbol in value.request_parameters["symbols"]
+            ],
+            missing_count=2,
+        )
+    path = tmp_path / "capture.json"
+    path.write_text(value.model_dump_json(by_alias=True))
+    directory = tmp_path / "retained"
+    evidence.prepare([path], directory)
+    store = MemoryR2Store()
+    monkeypatch.setattr(evidence, "Boto3R2Store", lambda **_: store)
+    assert (
+        evidence.main(
+            ["stage", "--directory", str(directory), "--stage-id", MARKET_GROUP + "-assessment"]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        evidence.main(
+            [
+                "read",
+                "--directory",
+                str(directory),
+                "--receipt-id",
+                value.receipt_id,
+                "--sha256",
+                value.digest(),
+            ]
+        )
+        == 0
+    )
+    output = json.loads(capsys.readouterr().out)
+    assert output["observation"]["status"] == (
+        "failed" if response == "provider_error" else "received"
+    )
+    assert AssessmentInput.model_validate(output["assessment_input"]).status == expected_status
+
+
+@pytest.mark.parametrize(
     ("command", "option", "value"),
     [
         ("prepare", "--receipt-id", "elsewhere"),
