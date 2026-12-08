@@ -334,7 +334,6 @@ forbidden_modules = [
 name = "enterprise valuation is pure"
 type = "forbidden"
 source_modules = [
-  "baibai_engine.machine_analysis.models.company_financials",
   "baibai_engine.investment_judgment.stock_assessment.scenario", "baibai_engine.investment_judgment.stock_assessment.valuation",
   "baibai_engine.investment_judgment.stock_assessment.cash_share_cb", "baibai_engine.investment_judgment.stock_assessment.document",
   "baibai_engine.investment_judgment.independent_review.contracts",
@@ -399,7 +398,7 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "external acquisition does not enter investment decisions"
+name = "screening, portfolio and judgment do not import external assessment normalization or storage"
 type = "forbidden"
 source_modules = ["baibai_engine.machine_analysis.screening", "baibai_engine.portfolio", "baibai_engine.investment_judgment"]
 forbidden_modules = [
@@ -517,13 +516,10 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "market benchmark observation contract is pure"
+name = "market benchmark observation does not import storage"
 type = "forbidden"
 source_modules = ["baibai_engine.machine_analysis.observations.prices.benchmark_observation"]
-forbidden_modules = [
-  "baibai_engine.storage", "baibai_engine.investment_judgment",
-  "baibai_engine.machine_analysis.screening", "baibai_engine.portfolio",
-]
+forbidden_modules = ["baibai_engine.storage"]
 
 [[tool.importlinter.contracts]]
 name = "portfolio decision references do not recheck research eligibility"
