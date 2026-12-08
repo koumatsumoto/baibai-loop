@@ -11,10 +11,7 @@ from pathlib import Path
 
 from baibai_engine.data_collection.receipts.public_pages.capture import NotSourceCaptureError
 from baibai_engine.data_collection.receipts.public_pages.models import EquityWebSourceResponse
-from baibai_engine.storage.sqlite.source_cache.schema import (
-    SQLiteSchemaError,
-    validate_current_schema,
-)
+from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 from baibai_jobs.acquisition.external_assessments.collection import SOURCES
 
 
@@ -95,10 +92,6 @@ def main(argv: list[str] | None = None, /) -> int:
         from baibai_engine.storage.sqlite.source_cache.equity_web_import import import_responses
 
         capture = load_capture(args.input)
-        # Import requires an existing, explicitly migrated local copy. Neither
-        # an absent file nor an empty SQLite file is a bootstrap request.
-        with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-            validate_current_schema(conn)
         originals_inserted = import_responses(args.db, capture.responses)
         observations = []
         with closing(sqlite3.connect(args.db.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
