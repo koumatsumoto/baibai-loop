@@ -25,10 +25,7 @@ from baibai_jobs.integration import (
     short_sale_reports_native,
 )
 from baibai_jobs.integration import native_projection_cache as cache
-from baibai_jobs.publication import (
-    l1_margin_alerts_export,
-    l1_short_sale_reports_export,
-)
+from baibai_jobs.publication import l1_trading_activity_export
 
 
 def projection(tmp_path, revisions):
@@ -216,18 +213,10 @@ def test_sha_is_proved_before_footer_is_read(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("handler", "writer", "export"),
+    ("handler", "activity"),
     [
-        (
-            margin_alerts_native,
-            l1_margin_alerts_export,
-            l1_margin_alerts_export.export_margin_alerts_from_native_input,
-        ),
-        (
-            short_sale_reports_native,
-            l1_short_sale_reports_export,
-            l1_short_sale_reports_export.export_short_sale_reports_from_native_input,
-        ),
+        (margin_alerts_native, l1_trading_activity_export.MARGIN_ALERTS),
+        (short_sale_reports_native, l1_trading_activity_export.SHORT_SALE_REPORTS),
     ],
     ids=["margin-alerts", "short-sale-reports"],
 )
@@ -235,7 +224,7 @@ def test_sha_is_proved_before_footer_is_read(tmp_path, monkeypatch):
     "revision_marker", [{}, {"projection_revision": "jquants-numeric-v2"}], ids=["absent", "older"]
 )
 def test_current_writers_refuse_an_unproven_projection_before_export(
-    tmp_path, monkeypatch, handler, writer, export, revision_marker
+    tmp_path, monkeypatch, handler, activity, revision_marker
 ):
     day = "2026-11-02"
     descriptor = {
@@ -258,9 +247,9 @@ def test_current_writers_refuse_an_unproven_projection_before_export(
     def forbidden(*args, **kwargs):
         pytest.fail("unproven projection reached the Parquet writer")
 
-    monkeypatch.setattr(writer, "export_dataset_snapshot", forbidden)
+    monkeypatch.setattr(l1_trading_activity_export, "export_dataset_snapshot", forbidden)
     with pytest.raises(cache.SavedProjectionRevisionMismatch, match="projection revision"):
-        export(
+        activity.export(
             source_snapshot=None,
             saved=saved,
             mirror_root=tmp_path,
