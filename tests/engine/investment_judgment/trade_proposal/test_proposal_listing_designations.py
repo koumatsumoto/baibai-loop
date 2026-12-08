@@ -171,7 +171,8 @@ def test_tender_lookup_follows_flagged_target_and_never_turns_metadata_into_term
         result = project_document_list(
             [EdinetListReceipt(str(uuid4()), day, stamp.astimezone(UTC), source.encode())]
         )
-        store_edinet_document_projection(case.market, result, rechecked_asof=None)
+        with closing(open_connection(case.market)) as conn, conn:
+            store_edinet_document_projection(conn, result, rechecked_asof=None)
     ids = ("SFICT001", "SFICT002", "SFICT004", "SFICT003")
     original = (case.app.read_bytes(), case.market.read_bytes())
     before = _context(case, PREPARED - timedelta(microseconds=1)).tender_filing_references
