@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from botocore.exceptions import ReadTimeoutError
 from compression import zstd
 from httpx2 import Request
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
@@ -39,8 +40,11 @@ from tests.jobs.integration.test_us_sec_source import target as target
 from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
 from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_index_url
 from baibai_engine.data_collection.providers.sec_edgar import SEC_TICKER_EXCHANGE_URL
-from baibai_engine.data_collection.providers.sec_edgar_native import read_sec_intake_current
-from baibai_engine.storage.objects.r2 import R2OperationStopped
+from baibai_engine.data_collection.providers.sec_edgar_native import (
+    SEC_INTAKE_CURRENT_KEY,
+    read_sec_intake_current,
+)
+from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
 from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.listing_master_current import read_current_listing_master
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
@@ -313,6 +317,51 @@ def test_missing_raw_close_leaves_remaining_time_for_new_identity(run, configure
     assert name == "identity"
     assert target.listing.slice.session == _MON
     assert deadline == _MON_ORIGIN + timedelta(minutes=3)
+
+
+@pytest.mark.parametrize(
+    ("failed_at", "status"),
+    [(1, 401), (1, 403), (1, 429), (2, 403), (1, None), (1, 404), (2, 503)],
+)
+def test_sec_phases_do_not_repeat_a_storage_rejection(run, monkeypatch, failed_at, status):
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    reads = 0
+
+    def reject_checkpoint(store):
+        read = store.get_checked_object
+
+        def get(key, **kwargs):
+            nonlocal reads
+            if key == SEC_INTAKE_CURRENT_KEY:
+                reads += 1
+                if reads >= failed_at:
+                    error = R2Error("fixture storage failure", http_status=status)
+                    if status is None:
+                        raise error from ReadTimeoutError(endpoint_url="https://r2.test")
+                    raise error
+            return read(key, **kwargs)
+
+        monkeypatch.setattr(store, "get_checked_object", get)
+
+    code, report, _, _ = run(
+        quoted=("AAPL",),
+        seed_sec=reject_checkpoint,
+        split_reply=_native_split_fixture([], expect_master=_MON),
+    )
+    assert code == 0  # The independent, complete market-price handoff succeeded.
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["split_technical"] == "updated"
+    rejected = status in {401, 403, 429}
+    assert reads == (failed_at if rejected else 3)
+    assert report["sec_filings"]["status"] == (
+        "unavailable:R2Error" if failed_at == 1 else "current_sec_identity_unavailable"
+    )
+    assert report["sec_prepared"] == (
+        "not_attempted:r2_rejected" if rejected and failed_at == 1 else "unavailable:R2Error"
+    )
+    assert report["sec_identity"] == (
+        "not_attempted:r2_rejected" if rejected else "unavailable:R2Error"
+    )
 
 
 def test_explicit_sec_stop_prevents_further_intake(run, configured, monkeypatch):

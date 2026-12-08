@@ -42,7 +42,12 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     decode_current_listing_market,
     encode_current_listing_master,
 )
-from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError, R2OperationStopped
+from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
+    LakePublishError,
+    R2Error,
+    R2OperationStopped,
+)
 from baibai_jobs.integration.listing_master_current import (
     ListingMasterStore,
     apply_listing_market_update,
@@ -443,6 +448,14 @@ def _advance_sec_filings(
     return report
 
 
+def _sec_skip_after_rejection(error: Exception) -> str | None:
+    # Ordinary storage failures leave independent phases available. An explicit denial
+    # from their shared R2 store must not cause a second attempt in the next phase.
+    if isinstance(error, R2Error) and error.http_status in {401, 403, 429}:
+        return "not_attempted:r2_rejected"
+    return None
+
+
 def _read_sec_split_pin(
     store: ListingMasterStore,
     raw: SavedAlpacaSIPDay,
@@ -671,11 +684,12 @@ def run_us_market_daily(
     if sec_source is not None:
         capture_sec_identity = sec_source.capture_identity
     if capture_sec_identity is not None:
-        stopped = (
+        already_stopped = (
             master_stopped
             or prices.get("reason") == "R2OperationStopped"
             or split == "unavailable:R2OperationStopped"
         )
+        stop_status = "unavailable:R2OperationStopped" if already_stopped else None
         # Finish D/P's work before storing today's identity, which rotates the checkpoint.
         # Reserve a share of the remaining budget for that independent capture.
         started = clock()
@@ -698,8 +712,8 @@ def run_us_market_daily(
                 and prices["status"] == "already_saved"
                 and split == "covered"
             )
-            if stopped:
-                report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
+            if stop_status is not None:
+                report["sec_filings"] = {"status": stop_status}
             elif isinstance(filing_target, str):
                 report["sec_filings"] = {"status": filing_target}
             else:
@@ -721,12 +735,13 @@ def run_us_market_daily(
                 except R2OperationStopped:
                     report["sec_filings"] = {"status": "unavailable:R2OperationStopped"}
                     complete = False
-                    stopped = True
+                    stop_status = "unavailable:R2OperationStopped"
                 except Exception as error:
                     report["sec_filings"] = {"status": "unavailable:" + type(error).__name__}
+                    stop_status = _sec_skip_after_rejection(error)
 
-            if stopped:
-                report["sec_prepared"] = "unavailable:R2OperationStopped"
+            if stop_status is not None:
+                report["sec_prepared"] = stop_status
             elif isinstance(filing_target, str):
                 report["sec_prepared"] = filing_target
             elif not can_prepare or raw is None:
@@ -751,12 +766,13 @@ def run_us_market_daily(
                 except R2OperationStopped:
                     report["sec_prepared"] = "unavailable:R2OperationStopped"
                     complete = False
-                    stopped = True
+                    stop_status = "unavailable:R2OperationStopped"
                 except Exception as error:
                     report["sec_prepared"] = "unavailable:" + type(error).__name__
+                    stop_status = _sec_skip_after_rejection(error)
         try:
-            if stopped:
-                report["sec_identity"] = "unavailable:R2OperationStopped"
+            if stop_status is not None:
+                report["sec_identity"] = stop_status
             elif price_only:
                 report["sec_identity"] = "capture_window_closed"
             else:
