@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime
 from io import BytesIO
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import patch
 import openpyxl
 import pytest
 from tests.helpers.http_doubles import FakeSession, response
+from tests.helpers.jpx_source_store import bundle_ids, copy_jpx_sources
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 
@@ -118,31 +120,12 @@ def _session(body: bytes, *, status: int = 200) -> FakeSession:
 
 
 def _rows(path: Path) -> tuple[tuple[object, ...], ...]:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         return tuple(
             conn.execute(
                 "SELECT * FROM tse_capital_policy_snapshots ORDER BY snapshot_month_end, ticker"
             ).fetchall()
         )
-
-
-def _bundle_ids(path: Path) -> list[str]:
-    with sqlite3.connect(path) as conn:
-        return [
-            row[0]
-            for row in conn.execute("SELECT bundle_id FROM jpx_source_bundles ORDER BY rowid")
-        ]
-
-
-def _copy_raw_only(source: Path, target: Path) -> None:
-    with sqlite3.connect(source) as src, open_connection(target) as dst:
-        for table in ("jpx_source_bundles", "jpx_source_responses"):
-            rows = src.execute(f"SELECT * FROM {table}").fetchall()
-            count = len(src.execute(f"PRAGMA table_info({table})").fetchall())
-            dst.executemany(
-                f"INSERT INTO {table} VALUES ({','.join('?' for _ in range(count))})", rows
-            )
-        dst.commit()
 
 
 def test_refresh_retains_bytes_and_rebuild_replaces_old_months(tmp_path: Path) -> None:
@@ -170,15 +153,15 @@ def test_refresh_retains_bytes_and_rebuild_replaces_old_months(tmp_path: Path) -
     assert july[6] == "2026-07-31"
     assert july[7] == 0
 
-    with sqlite3.connect(path) as conn:
-        bundle = read_complete_bundle(conn, _bundle_ids(path)[1])
+    with closing(sqlite3.connect(path)) as conn:
+        bundle = read_complete_bundle(conn, bundle_ids(conn)[1])
     assert bundle.collection_name == "capital_policy"
     assert bundle.asof_date == ASOF
     assert bundle.expected_resources == (("workbook", TSE_CAPITAL_POLICY_URL),)
     assert bundle.responses[0].response.body == corrected
     assert bundle.responses[0].response.content_type.startswith("application/vnd.")
     clean = tmp_path / "clean.sqlite"
-    _copy_raw_only(path, clean)
+    copy_jpx_sources(path, clean)
     assert rebuild_jpx_snapshot(clean, bundle.bundle_id) == second
     assert _rows(clean) == corrected_rows
     assert rebuild_jpx_snapshot(path, bundle.bundle_id) == second
@@ -194,8 +177,8 @@ def test_http_failure_or_malformed_200_preserves_old_l2(tmp_path: Path) -> None:
     bad_http = _session(b"unavailable", status=503)
     with pytest.raises(JPXProviderError, match="HTTP 503"):
         JPXRefresh(sqlite_path=path, session=bad_http).refresh_capital_policy_snapshot(ASOF)
-    with sqlite3.connect(path) as conn:
-        partial = read_bundle(conn, _bundle_ids(path)[1])
+    with closing(sqlite3.connect(path)) as conn:
+        partial = read_bundle(conn, bundle_ids(conn)[1])
     assert partial.expected_resources == (("workbook", TSE_CAPITAL_POLICY_URL),)
     assert partial.completed_at is None
     assert partial.responses == ()
@@ -205,8 +188,8 @@ def test_http_failure_or_malformed_200_preserves_old_l2(tmp_path: Path) -> None:
     bad_body = _session(malformed)
     with pytest.raises(CapitalPolicyError, match="failed to parse"):
         JPXRefresh(sqlite_path=path, session=bad_body).refresh_capital_policy_snapshot(ASOF)
-    with sqlite3.connect(path) as conn:
-        complete = read_complete_bundle(conn, _bundle_ids(path)[2])
+    with closing(sqlite3.connect(path)) as conn:
+        complete = read_complete_bundle(conn, bundle_ids(conn)[2])
     assert complete.responses[0].response.body == malformed
     assert _rows(path) == old
 
@@ -218,7 +201,7 @@ def test_rebuild_rejects_bundle_with_extra_resource_without_changing_l2(tmp_path
     original = _rows(path)
     captured = datetime.now(UTC)
     other = TSE_CAPITAL_POLICY_URL + "?other=1"
-    with open_connection(path) as conn:
+    with closing(open_connection(path)) as conn, conn:
         bundle_id = create_bundle(
             conn,
             "capital_policy",
@@ -248,12 +231,11 @@ def test_duplicate_and_sql_insert_failure_roll_back_whole_replacement(tmp_path: 
     with pytest.raises(sqlite3.IntegrityError):
         store_tse_capital_policy_rows(path, (*corrected, corrected[0]))
     assert _rows(path) == before
-    with open_connection(path) as conn:
+    with closing(open_connection(path)) as conn, conn:
         conn.execute(
             "CREATE TRIGGER stop_policy_insert BEFORE INSERT ON tse_capital_policy_snapshots "
             "BEGIN SELECT RAISE(ABORT, 'test insert failure'); END"
         )
-        conn.commit()
     with pytest.raises(sqlite3.IntegrityError, match="test insert failure"):
         store_tse_capital_policy_rows(path, corrected)
     assert _rows(path) == before
@@ -264,9 +246,10 @@ def test_rebuild_cli_never_acquires(tmp_path: Path, capsys: pytest.CaptureFixtur
     JPXRefresh(
         sqlite_path=path, session=_session(_corrected_workbook())
     ).refresh_capital_policy_snapshot(ASOF)
-    bundle_id = _bundle_ids(path)[0]
+    with closing(sqlite3.connect(path)) as conn:
+        bundle_id = bundle_ids(conn)[0]
     clean = tmp_path / "clean.sqlite"
-    _copy_raw_only(path, clean)
+    copy_jpx_sources(path, clean)
     with (
         patch.object(app, "load_project_env", side_effect=AssertionError("env")),
         patch("requests.Session", side_effect=AssertionError("HTTP session")),
@@ -304,7 +287,8 @@ def test_fixed_release_roundtrip_carries_l1_and_capital_l2(
     JPXRefresh(sqlite_path=source_path, session=_session(body)).refresh_capital_policy_snapshot(
         ASOF
     )
-    bundle_id = _bundle_ids(source_path)[0]
+    with closing(sqlite3.connect(source_path)) as conn:
+        bundle_id = bundle_ids(conn)[0]
     expected_rows = _rows(source_path)
     dataset = LAKE_DATASETS["tse.capital_policy_snapshots"]
     assert dataset.layer == "l2_processed"
@@ -337,11 +321,10 @@ def test_fixed_release_roundtrip_carries_l1_and_capital_l2(
     )
     destination = tmp_path / "hydrated.sqlite"
     shutil.copyfile(source_path, destination)
-    with open_connection(destination) as conn:
+    with closing(open_connection(destination)) as conn, conn:
         for table in ("jpx_source_responses", "jpx_source_bundles", "tse_capital_policy_snapshots"):
             conn.execute(f"DELETE FROM {table}")
         write_lake_store_origin(conn, LakeStoreOrigin(release.release_id, release.manifest_sha256))
-        conn.commit()
     cache = LakeObjectCache(root=tmp_path / "cache", source=source)
     with lake_session() as lake:
         report = hydrate_market_store(
@@ -354,11 +337,10 @@ def test_fixed_release_roundtrip_carries_l1_and_capital_l2(
         )
     assert report.rows["tse.capital_policy_snapshots"] == len(expected_rows)
     assert _rows(destination) == expected_rows
-    with sqlite3.connect(destination) as conn:
+    with closing(sqlite3.connect(destination)) as conn:
         retained = read_complete_bundle(conn, bundle_id)
     assert retained.responses[0].response.body == body
-    with open_connection(destination) as conn:
+    with closing(open_connection(destination)) as conn, conn:
         conn.execute("DELETE FROM tse_capital_policy_snapshots")
-        conn.commit()
     rebuild_jpx_snapshot(destination, bundle_id)
     assert _rows(destination) == expected_rows
