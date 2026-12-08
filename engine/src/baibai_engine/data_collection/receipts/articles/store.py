@@ -73,7 +73,7 @@ def retain_receipt(
             != (receipt.source, receipt.requested_url, receipt.representation)
         ):
             raise ArticleStoreError("304 baseline is not the same request/representation")
-        read_body(conn, ref)
+        _read_original_body(conn, baseline, ref)
     elif body is not None or ref is not None:
         raise ArticleStoreError("unsuccessful receipt cannot supply a successful body reference")
     encoded = gzip.compress(body, mtime=0) if body is not None else None
