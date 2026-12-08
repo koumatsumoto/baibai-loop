@@ -444,20 +444,34 @@ def _valuation_scope_warning(model: dict[str, Any]) -> dict[str, object] | None:
     }
 
 
-def _label_selected_fcf_scope(payload: dict[str, Any]) -> None:
+def _label_selected_annual_ratios(payload: dict[str, Any]) -> None:
     financial = payload.get("financial")
     if not isinstance(financial, dict):
         return
     flows = financial.get("edinet_reported_flows")
-    if not isinstance(flows, dict) or flows.get("consolidation_basis") not in (
-        "consolidated",
-        "non_consolidated",
-    ):
+    if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
         return
+    scope = flows.get("consolidation_basis")
+    scope_fields = (
+        {"consolidation_basis": scope} if scope in ("consolidated", "non_consolidated") else {}
+    )
     ratios = financial.get("reported_cash_flow_basis", financial)
     annual = ratios.get("reported_annual_fcf_yield")
     if isinstance(annual, dict):
-        annual["consolidation_basis"] = flows["consolidation_basis"]
+        annual.update(scope_fields)
+    period = flows.get("filing_fiscal_period")
+    if (
+        financial.get("ev_ebitda") is not None
+        and isinstance(period, dict)
+        and period.get("start")
+        and period.get("end")
+    ):
+        # The multiple uses today's EV; only EBITDA is from this filing year.
+        financial["ev_ebitda_denominator"] = {
+            "filing_fiscal_period": period,
+            "reported_period_quality": financial.pop("ttm_quality_ev_ebitda", None),
+            **scope_fields,
+        }
 
 
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
@@ -503,7 +517,7 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
         ):
             # These notes belong only to selection; the fixed workspace projection
             # must stay byte-identical when resumed against the same saved inputs.
-            _label_selected_fcf_scope(payload)
+            _label_selected_annual_ratios(payload)
             warning = _valuation_price_warning(model.payload)
             if warning is not None:
                 security["valuation_price_warning"] = warning
