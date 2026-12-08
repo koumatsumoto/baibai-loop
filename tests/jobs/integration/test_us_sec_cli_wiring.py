@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from compression import zstd
 from httpx2 import Request
+from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
 from tests.jobs.integration import test_us_sec_filing_acquisition as filing_fixture
 from tests.jobs.integration.test_alpaca_research_scope import _asset
 from tests.jobs.integration.test_us_daily_handoff import _whole
@@ -37,6 +38,7 @@ from tests.jobs.integration.test_us_sec_source import target as target
 
 from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
 from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_index_url
+from baibai_engine.data_collection.providers.sec_edgar import SEC_TICKER_EXCHANGE_URL
 from baibai_engine.data_collection.providers.sec_edgar_native import read_sec_intake_current
 from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_jobs.integration import us_market_daily
@@ -111,6 +113,77 @@ def test_sec_cli_uses_current_targets_without_changing_the_prior_sip_close(run, 
         "ready": 1,
     }
     assert all(x not in json.dumps(report) for x in (_CONTACT, "fixture-private"))
+
+
+@pytest.mark.parametrize(
+    ("assets_status", "add_issuer", "expected"),
+    [(503, True, (1,)), (200, False, (1,)), (200, True, (1, 2))],
+)
+def test_monday_sec_queries_only_the_latest_received_roster(
+    run, monkeypatch, assets_status, add_issuer, expected
+):
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    symbols = {1: "FIRST", 2: "SECOND"}
+    requests = []
+
+    def provider(request, _store):
+        url = str(request.url)
+        requests.append(url)
+        if url == SEC_TICKER_EXCHANGE_URL:
+            rows = [[i, symbol, symbol, "Nasdaq"] for i, symbol in symbols.items()]
+            return _whole(request, {"fields": ["cik", "name", "ticker", "exchange"], "data": rows})
+        cik = int(url.rsplit("/CIK", 1)[1].split(".")[0])
+        receipt = sec_fixture._submissions(symbols[cik], cik=f"{cik:010d}")
+        return _whole(request, json.loads(receipt.body))
+
+    assets = [_asset(i, symbol) for i, symbol in symbols.items()]
+    code, report, _, store = run(
+        received_at=None,
+        outgoing_at=_FRI_ORIGIN,
+        outgoing_assets=assets[:1],
+        assets=assets if add_issuer else assets[:1],
+        assets_status=assets_status,
+        sec_reply=provider,
+        bars_reply=lambda req, syms: _whole(req, _payload(tuple(syms))),
+    )
+    assert code == 0
+    assert report["sec_identity"] == "updated"
+    assert report["listing_master"]["status"] == ("failed" if assets_status == 503 else "updated")
+    assert requests == [
+        SEC_TICKER_EXCHANGE_URL,
+        *(f"https://data.sec.gov/submissions/CIK{i:010d}.json" for i in expected),
+    ]
+    listing = read_current_listing_master(store)["US"]
+    saved = read_sec_intake_current(store).checkpoint
+    close = read_alpaca_sip_day(store, session=_FRI).day.closed_at
+    assert close == _SHORT_CLOSE
+    assert listing.received_at == (_FRI_ORIGIN if assets_status == 503 else _MON_ORIGIN)
+    assert saved.identity.listing_session == listing.slice.session
+    assert tuple(saved.identity.submissions) == tuple(f"{i:010d}" for i in expected)
+    assert all(r.received_at == _MON_ORIGIN for r in saved.identity.refs())
+    target = USSecDailyTarget(listing, close)
+    assert target.current_identity(saved, cutoff=close) is None
+    assert target.current_identity(saved, cutoff=_MON_ORIGIN) == saved.identity
+
+
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        pytest.param(_FRI_ORIGIN, id="before-roster-receipt"),
+        pytest.param(datetime(2026, 12, 1, 4, 59, 50, tzinfo=UTC), id="monday-before-ny-midnight"),
+    ],
+)
+def test_sec_capture_respects_roster_receipt_and_current_ny_deadline(target, stamp):
+    store = filing_fixture._Store()
+    wire = filing_fixture._ExpectedArchive(store, target)
+    wire.clock = stamp
+    assert target.listing.slice.session == _FRI
+    assert (
+        wire.source.capture_identity(target, deadline=wire.clock + timedelta(minutes=10))
+        == "unavailable"
+    )
+    assert not wire.starts
+    assert read_sec_intake_current(store) is None
 
 
 def test_sec_cli_counts_companyfacts_gaps_without_identifiers(run, configured, monkeypatch):

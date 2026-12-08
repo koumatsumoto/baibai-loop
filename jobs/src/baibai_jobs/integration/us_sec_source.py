@@ -596,17 +596,15 @@ class USSecDailySource:
         *,
         deadline: datetime,
     ) -> USSecIdentityStatus:
-        # Capture the actual current roster on its NY date, including after its own
-        # market close. Eligibility for a subsequent price session is checked on replay.
+        # The latest received roster selects issuers; today's clock bounds SEC acquisition.
         now = self._clock()
-        day = target.listing.slice.session
         if (
             now.utcoffset() is None
-            or now.astimezone(_NY).date() != day
             or target.listing.received_at > now
-            or target.listing.received_at.astimezone(_NY).date() != day
+            or target.listing.received_at.astimezone(_NY).date() != target.listing.slice.session
         ):
             return "unavailable"
+        day = now.astimezone(_NY).date()
         deadline = min(deadline, datetime.combine(day + timedelta(days=1), time.min, _NY))
         store = self.store_within(deadline)
         try:
