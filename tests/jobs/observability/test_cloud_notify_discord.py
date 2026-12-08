@@ -219,19 +219,33 @@ def test_render_message_is_one_headline_generation_counts_and_the_run(tmp_path: 
 
 
 @pytest.mark.parametrize(
-    ("status", "detail"),
+    ("status", "us_day", "detail"),
     [
-        ("published", "この世代で更新"),
-        ("retained", "前回分を保持（更新なし）"),
-        ("absent", "この世代には未採用"),
+        ("published", "2026-12-07", "この世代で更新 / 価格立会日: 2026-12-07"),
+        ("retained", "2026-12-04", "前回分を保持（更新なし） / 価格立会日: 2026-12-04"),
+        ("retained", None, "前回分を保持（更新なし）"),
+        ("retained", "invalid", "前回分を保持（更新なし）"),
+        ("absent", None, "この世代には未採用"),
+        ("absent", "2026-12-04", "この世代には未採用"),
     ],
 )
-def test_daily_notice_separates_us_runs_adoption_from_jp_success(tmp_path, status, detail):
-    notice = load_notice(_notice(tmp_path / "notice.json", us_technical_publication=status))
+def test_daily_notice_separates_us_runs_adoption_from_jp_success(tmp_path, status, us_day, detail):
+    notice = load_notice(
+        _notice(
+            tmp_path / "notice.json",
+            us_technical_publication=status,
+            screening_publications={
+                "JP": {"model_as_of": "2026-12-08"},
+                "US": {"model_as_of": us_day, "selection_id": "not-for-notification"}
+                if us_day is not None
+                else None,
+            },
+        )
+    )
 
     message = render_message(
         outcome="ok",
-        asof="2026-08-26",
+        asof="2026-12-08",
         failed_steps=[],
         notice=notice,
         url=RUN_URL,
@@ -240,7 +254,9 @@ def test_daily_notice_separates_us_runs_adoption_from_jp_success(tmp_path, statu
 
     assert message.startswith("**[OK]")
     assert "- 工程結果: Machine・Lake公開 成功" in message
-    assert f"- 米国株選抜（Runs）: {detail}" in message
+    assert f"- 米国株選抜（Runs）: {detail}" in message.splitlines()
+    assert "価格立会日: 2026-12-08" not in message
+    assert "not-for-notification" not in message
 
 
 @pytest.mark.parametrize("status", [None, "failed", "unknown-value", {"untrusted": "payload"}])
