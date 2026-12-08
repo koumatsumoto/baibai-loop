@@ -8,10 +8,15 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 import pytest
+from tests.helpers.alpaca_assets import ASSETS_RECEIVED as _RECEIVED
+from tests.helpers.alpaca_assets import SATURDAY as _SAT
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
+from tests.helpers.alpaca_assets import SHORT_SESSION as _FRI
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.jobs.integration.test_listing_master_file import _mixed
 
 from baibai_engine.data_collection.providers.alpaca import MAX_SYMBOLS
-from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
     us_sec_listing_sha256,
 )
@@ -26,29 +31,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_prices
 
-_FRI = date(2026, 11, 27)
-_SAT = date(2026, 11, 28)
 _MON = date(2026, 11, 30)
-_CLOSE = datetime(2026, 11, 27, 18, tzinfo=UTC)  # 13:00 ET, shortened regular session.
-_RECEIVED = _CLOSE - timedelta(minutes=1)
-
-
-def _asset(number: int, symbol: str, exchange: str = "NASDAQ", **extra: object):
-    return {
-        "id": str(UUID(int=number)),
-        "class": "us_equity",
-        "exchange": exchange,
-        "symbol": symbol,
-        "name": f"{symbol} - Listing",
-        "status": "active",
-        "tradable": True,
-        "attributes": ["has_options"],
-        **extra,
-    }
-
-
-def _receipt(*assets: dict[str, object], received_at: datetime = _RECEIVED):
-    return AlpacaAssetsReceipt(received_at, json.dumps(assets).encode())
 
 
 def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses():

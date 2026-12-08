@@ -17,8 +17,8 @@ from botocore.exceptions import ClientError, NoCredentialsError, ReadTimeoutErro
 from botocore.stub import Stubber
 from httpx2 import ByteStream, MockTransport, Response
 from tests.engine.storage.test_r2_verified_read import make_store
+from tests.helpers.alpaca_assets import asset as _asset
 from tests.helpers.r2_store import CheckedMemoryR2Store
-from tests.jobs.integration.test_alpaca_research_scope import _asset
 
 from baibai_engine.data_collection.providers.alpaca_assets import ASSETS_URL
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials

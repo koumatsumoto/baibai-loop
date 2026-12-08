@@ -13,8 +13,8 @@ from botocore.exceptions import ReadTimeoutError
 from compression import zstd
 from httpx2 import Request
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
+from tests.helpers.alpaca_assets import asset as _asset
 from tests.jobs.integration import test_us_sec_filing_acquisition as filing_fixture
-from tests.jobs.integration.test_alpaca_research_scope import _asset
 from tests.jobs.integration.test_us_daily_handoff import _whole
 from tests.jobs.integration.test_us_daily_prices import _payload
 from tests.jobs.integration.test_us_market_daily import (

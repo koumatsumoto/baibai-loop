@@ -8,8 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import pytest
+from tests.helpers.alpaca_assets import SATURDAY as _SAT
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
+from tests.helpers.alpaca_assets import SHORT_SESSION as _FRI
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.helpers.r2_store import MemoryR2Store
-from tests.jobs.integration.test_alpaca_research_scope import _CLOSE, _FRI, _SAT, _asset, _receipt
 from tests.jobs.integration.test_us_daily_prices import (
     _CALENDAR_ROWS,
     _calendar,

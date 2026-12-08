@@ -5,13 +5,9 @@ from datetime import UTC, date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from tests.jobs.integration.test_alpaca_research_scope import (
-    _CLOSE as _ALPACA_CLOSE,
-)
-from tests.jobs.integration.test_alpaca_research_scope import (
-    _asset,
-    _receipt,
-)
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _ALPACA_CLOSE
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.jobs.integration.test_listing_master_current import _refresh, _Store
 from tests.jobs.integration.test_us_technical_input import _CUTOFF as _TECHNICAL_CUTOFF
 from tests.jobs.integration.test_us_technical_input import _DAYS, _calendars
