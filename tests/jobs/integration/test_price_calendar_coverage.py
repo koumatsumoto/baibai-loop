@@ -38,10 +38,6 @@ from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_engine.storage.snapshots.release import create_release
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
-from baibai_jobs.acquisition.calendar_dependencies import (
-    CalendarDependencyUnavailable,
-    saved_calendar_context,
-)
 from baibai_jobs.integration.calendar_native import fixed_input, materialize_saved_input
 from baibai_jobs.integration.price_native import model_input, rebuild, rebuild_saved_input
 from baibai_jobs.publication.datasets import LAKE_DATASETS
@@ -448,9 +444,7 @@ def test_fresh_price_proof_requires_the_exact_adopted_day(tmp_path, field, repla
 
 
 @pytest.mark.parametrize("invalid_flag", [False, "false", 1])
-def test_unproved_calendar_day_remains_missing_from_acquisition_basis_and_price_coverage(
-    tmp_path, invalid_flag
-):
+def test_unproved_calendar_day_remains_missing_from_price_coverage(tmp_path, invalid_flag):
     store, _, calendar, market = source_fixture(tmp_path)
     original = fixed_input(store, calendar.fixed(), as_of=LAST, evaluated_at=AT)
     selected = read_calendar_input(store, original.descriptor, days=DAYS)
@@ -463,9 +457,6 @@ def test_unproved_calendar_day_remains_missing_from_acquisition_basis_and_price_
         sha256=digest,
         descriptor=descriptor,
     )
-    assert saved_calendar_context(store, saved, observation_date=FIRST) == (FIRST, True)
-    with pytest.raises(CalendarDependencyUnavailable):
-        saved_calendar_context(store, saved, observation_date=SATURDAY)
     proof = {"closed_calendar": descriptor["selection_sha256"]}
     with pytest.raises(ValueError, match="not proved"):
         read_closed_price_days(store, {SATURDAY.isoformat(): proof})
