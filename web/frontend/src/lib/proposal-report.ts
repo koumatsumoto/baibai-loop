@@ -47,11 +47,9 @@ export function reportListSummary({ proposal, item }: ReportEntry): string {
   switch (item.action) {
     case 'defer':
       return shortWhole(item.blockers[0]?.message) ?? '判断に必要な条件がそろわず保留。確認事項は個別レポートに記録。'
-    case 'buy': {
-      const action = item.timing === 'wait_limit' ? '指値で待つ案' : '買い指値案'
-      if (item.terms != null) return `保存時の${action}：${item.terms.quantity}株。`
+    case 'buy':
+      if (item.terms != null) return '買付理由と指値の条件は個別レポートで確認できます。'
       return item.proposed_limit_yen == null ? '注文の具体条件は未確定。' : `作者が示した価格上限は${item.proposed_limit_yen}円。注文の指値・数量は未確定。`
-    }
     case 'no_action':
       // A saved allocation decision does not establish its method or what the person did.
       return '保存時の判断は新規購入の見送り。理由は個別レポートで確認できます。'
