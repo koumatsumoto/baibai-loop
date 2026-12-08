@@ -444,6 +444,22 @@ def _valuation_scope_warning(model: dict[str, Any]) -> dict[str, object] | None:
     }
 
 
+def _label_selected_fcf_scope(payload: dict[str, Any]) -> None:
+    financial = payload.get("financial")
+    if not isinstance(financial, dict):
+        return
+    flows = financial.get("edinet_reported_flows")
+    if not isinstance(flows, dict) or flows.get("consolidation_basis") not in (
+        "consolidated",
+        "non_consolidated",
+    ):
+        return
+    ratios = financial.get("reported_cash_flow_basis", financial)
+    annual = ratios.get("reported_annual_fcf_yield")
+    if isinstance(annual, dict):
+        annual["consolidation_basis"] = flows["consolidation_basis"]
+
+
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
     from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 
@@ -487,6 +503,7 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
         ):
             # These notes belong only to selection; the fixed workspace projection
             # must stay byte-identical when resumed against the same saved inputs.
+            _label_selected_fcf_scope(payload)
             warning = _valuation_price_warning(model.payload)
             if warning is not None:
                 security["valuation_price_warning"] = warning
