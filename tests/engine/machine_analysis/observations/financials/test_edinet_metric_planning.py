@@ -91,6 +91,7 @@ def test_archive_candidates_exclude_quarantined_and_reusable_filings() -> None:
         "1301": frozenset({direct_event}),
         "7203": frozenset({target_event}),
     }
+    assert plan.reusable_records == {"9682": baseline.rows["9682"].record}
     assert tuple(candidate.ticker for candidate in plan.archive_candidates) == (
         "6758",  # Extractor revision changed.
         "8058",  # Source document revision changed.

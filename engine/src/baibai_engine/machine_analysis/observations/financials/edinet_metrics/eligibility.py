@@ -14,7 +14,6 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_document_sto
     ObservedFilingHistory,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.planning import (
-    can_reuse_edinet_metric,
     make_metric_extraction_plan,
     read_retained_metric_document_tickers,
 )
@@ -58,14 +57,9 @@ def read_eligible_edinet_metrics(
     )
     return {
         ticker: replace(
-            row.record,
+            record,
             snapshot_asof=baseline.asof_date,
             snapshot_recorded_at_utc=baseline.recorded_at_utc,
         )
-        for ticker, row in baseline.rows.items()
-        if ticker not in plan.events_by_ticker
-        and (candidate := selection.candidates.get(ticker)) is not None
-        and can_reuse_edinet_metric(
-            candidate=candidate, baseline_row=row, extractor_revision=EDINET_METRIC_REVISION
-        )
+        for ticker, record in plan.reusable_records.items()
     }
