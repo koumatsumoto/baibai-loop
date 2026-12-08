@@ -78,18 +78,6 @@ packages = [
   "jobs/src/baibai_jobs",
 ]
 
-[tool.hatch.build.targets.wheel.force-include]
-"engine/src/baibai_engine/data_collection/catalog.yaml" = "baibai_engine/data_collection/catalog.yaml"
-"engine/src/baibai_engine/py.typed" = "baibai_engine/py.typed"
-"engine/src/baibai_engine/data_collection/receipts/native_sources/store.sql" = "baibai_engine/data_collection/receipts/native_sources/store.sql"
-"engine/src/baibai_engine/machine_analysis/observations/economic_indicators/registry/us.yaml" = "baibai_engine/machine_analysis/observations/economic_indicators/registry/us.yaml"
-"engine/src/baibai_engine/machine_analysis/observations/economic_indicators/registry/japan.yaml" = "baibai_engine/machine_analysis/observations/economic_indicators/registry/japan.yaml"
-"engine/src/baibai_engine/machine_analysis/observations/economic_indicators/registry/global.yaml" = "baibai_engine/machine_analysis/observations/economic_indicators/registry/global.yaml"
-"engine/src/baibai_engine/machine_analysis/observations/economic_indicators/registry/derived.yaml" = "baibai_engine/machine_analysis/observations/economic_indicators/registry/derived.yaml"
-"engine/src/baibai_engine/data_collection/providers/spglobal/pmi_release_urls.yaml" = "baibai_engine/data_collection/providers/spglobal/pmi_release_urls.yaml"
-"web/backend/src/baibai_web/py.typed" = "baibai_web/py.typed"
-"jobs/src/baibai_jobs/py.typed" = "baibai_jobs/py.typed"
-
 [tool.uv]
 required-version = "==0.12.17"
 
