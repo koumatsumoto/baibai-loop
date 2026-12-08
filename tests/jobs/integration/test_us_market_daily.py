@@ -1326,7 +1326,7 @@ def test_current_only_new_raw_accepts_actual_postclose_roster(run):
     assert calls == ["/v2/calendar", "/v2/stocks/bars"]
 
 
-@pytest.mark.parametrize("answer", ["denied", "all_missing", "sparse", "complete"])
+@pytest.mark.parametrize("answer", ["denied", "all_missing", "sparse", "later_denied", "complete"])
 def test_current_only_partial_collects_changed_targets_without_relabeling(run, partial_day, answer):
     _stamp, assets, store, _saved = partial_day
     saved = read_alpaca_sip_day(store, session=_FRI)
@@ -1345,7 +1345,7 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
 
     def reply(request, symbols):
         seen.extend(symbols)
-        if answer == "denied":
+        if answer == "denied" or (answer == "later_denied" and "S27" in symbols):
             return _whole(request, {}, status=403)
         if answer == "complete":
             return _whole(request, _payload(symbols))
@@ -1375,15 +1375,26 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
         assert current is not None
         assert current.day.scope_sha256 != saved.day.scope_sha256
         assert current.day.expected == 41
-        assert set(seen) == {row["symbol"] for row in changed}
-        assert not current.day.unverified
+        expected_symbols = {row["symbol"] for row in changed}
+        if answer == "later_denied":
+            assert report["sip_prices"]["status"] == "partial"
+            assert report["sip_prices"]["http_errors"] == [403]
+            assert report["sip_prices"]["unverified"] == 21
+            assert set(seen) == expected_symbols - {"S40"}
+            assert current.day.unverified == tuple(UUID(int=i) for i in range(21, 42))
+            assert calls.count("/v2/stocks/bars") == 2
+        else:
+            assert set(seen) == expected_symbols
+            assert not current.day.unverified
         by_symbol = {bar.symbol: bar for bar in current.day.bars}
-        if answer == "sparse":
+        if answer in {"sparse", "later_denied"}:
             retained = {
                 bar.symbol: bar
                 for bar in saved.day.bars
                 if bar.symbol not in {"S00", "S01", "S02", "S03", "S04", "S06"}
             }
+            if answer == "later_denied":
+                assert retained.pop("S40").asset_id in current.day.unverified
             assert set(by_symbol) == {"NEW", "S06"} | retained.keys()
             assert {symbol: by_symbol[symbol] for symbol in retained} == retained
             assert by_symbol["S06"].close == 11
