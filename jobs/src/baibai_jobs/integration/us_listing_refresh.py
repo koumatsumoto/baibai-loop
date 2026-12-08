@@ -10,11 +10,9 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
-    NASDAQ_DIRECTORY_VENUES,
     DirectoryFile,
     read_us_symbol_directory,
 )
-from baibai_engine.machine_analysis.observations.stocks.listing_master import VerifiedListingEvent
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     NASDAQ_DIRECTORY_SOURCE,
     NasdaqDirectoryVersion,
@@ -52,7 +50,6 @@ class USListingDirectoryReceipt:
 @dataclass(frozen=True, slots=True)
 class USListingInputs:
     receipts: tuple[USListingDirectoryReceipt, ...]
-    verified_events: tuple[VerifiedListingEvent, ...] = ()
 
 
 def refresh_current_us_listings(
@@ -103,13 +100,6 @@ def prepare_us_listing_update(
     # This rules out a cache from a different day; it does not establish session scope.
     if any(version.native_minute.date() != target for version in versions):
         raise ValueError("US listing directory native creation date does not match the session")
-    if any(
-        event.key[0] not in NASDAQ_DIRECTORY_VENUES
-        or (event.previous_key is not None and event.previous_key[0] not in NASDAQ_DIRECTORY_VENUES)
-        for event in inputs.verified_events
-    ):
-        raise ValueError("US listing notice is outside the supported US venue scope")
-
     received_at = max(r.received_at.astimezone(UTC) for r in inputs.receipts)
     return received_at, prepare_listing_market_update(
         market="US",
@@ -118,6 +108,5 @@ def prepare_us_listing_update(
         received_at=received_at,
         observations=observations,
         complete=True,
-        verified_events=inputs.verified_events,
         nasdaq_directories=versions,
     )

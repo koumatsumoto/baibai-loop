@@ -10,7 +10,6 @@ from tests.jobs.integration.test_listing_master_current import _AT, _DAY, _JP, _
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
     ObservedListing,
-    VerifiedListingEvent,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     read_bound_rakuten_scope,
@@ -261,7 +260,6 @@ def test_broker_cas_never_follows_an_exchange_key_reused_by_a_new_security():
     binding = _bindings(store, advanced)
 
     def competing_exchange_reuse():
-        event = VerifiedListingEvent("reused", _US.key, _DAY, "verified fixture")
         different = replace(_US, security_name="Different security on the same key")
         assert (
             _refresh(
@@ -269,7 +267,6 @@ def test_broker_cas_never_follows_an_exchange_key_reused_by_a_new_security():
                 "US",
                 (different, _CLASS, _BW),
                 received=_AT + timedelta(minutes=25),
-                events=(event,),
             )
             == "updated"
         )
@@ -429,16 +426,12 @@ def test_refresh_without_supported_active_identity_change_keeps_scope_current():
     assert _attach(store, _snapshot()) == "updated"
     previous = _read(store)
     unrelated = ObservedListing(("IEXG", "OTHER"), "Outside US broker matching", "not_flagged_fund")
-    notice = VerifiedListingEvent(
-        "listed", ("XNAS", "FUTURE"), _DAY + timedelta(days=3), "official fixture"
-    )
     assert (
         _refresh(
             store,
             "US",
             (_US, _BW, _CLASS, unrelated),
             received=_AT + timedelta(minutes=20),
-            events=(notice,),
         )
         == "updated"
     )
