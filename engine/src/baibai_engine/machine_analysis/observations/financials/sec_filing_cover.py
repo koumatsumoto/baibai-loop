@@ -40,6 +40,7 @@ _NON_VISIBLE = re.compile(
 _FIELD_NAMES = frozenset({"Security12bTitle", "TradingSymbol", "SecurityExchangeName"})
 _PRIMARY_MIC: dict[str, PrimaryUSVenue] = {
     "nasdaq": "XNAS",
+    "nasdaq global select market": "XNAS",
     "the nasdaq stock market llc": "XNAS",
     "nasdaq stock market llc": "XNAS",
     "nyse": "XNYS",
@@ -76,6 +77,7 @@ _AMOUNT = (
     r"(?:[a-z]{2,3}\s*)?[$€£¥]?\s*(?:[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+)"
     rf"(?:\s+{_FRACTION})?"
 )
+_PAR_FIRST_COMMON = re.compile(rf"{_AMOUNT} par value common stock\.?")
 _FRACTIONAL_CENTS = rf"(?:[0-9]+-)?{_FRACTION}\s+cents?"
 _PAR_CLAUSE = (
     rf"(?:(?:no|without) par value(?: per share)?|"
@@ -207,6 +209,8 @@ def _venue(label: str) -> PrimaryUSVenue | None:
 
 def _common_stock(title: str) -> bool | None:
     label = title.casefold()
+    if _PAR_FIRST_COMMON.fullmatch(label):
+        return True
     if match := _COMMON.match(label):
         suffix = label[match.end() :].lstrip(" ,;:–—-\u2011")
         return True if _PAR_VALUE.fullmatch(suffix) else None
