@@ -13,8 +13,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import ByteStream, MockTransport, Response
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.helpers.us_research_admission import make_current_us
-from tests.jobs.integration.test_alpaca_research_scope import _CLOSE, _asset, _receipt
 from tests.jobs.integration.test_us_technical_input import _CUTOFF, _DAYS, _FRI, _MON, _listing
 from tools.experiments.us_technical_check import check_packet
 from tools.experiments.us_technical_check import main as check

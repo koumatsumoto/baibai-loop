@@ -11,6 +11,8 @@ from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
 from tests.helpers.screening_sqlite import add_source_coverage, seed_daily_bars
 
+from baibai_engine.portfolio.holdings.market_observations import read_unadjusted_close
+from baibai_engine.portfolio.holdings.valuation import current_portfolio, prepare_holding_history
 from baibai_engine.portfolio.ledger.drafts import (
     apply_draft,
     build_event_draft,
@@ -104,7 +106,6 @@ def test_human_event_draft_apply_needs_no_holding_price(holding_case, kind, deta
 
 
 def test_override_constraints_are_price_independent_and_expiry_uses_valuation_instant(holding_case):
-    from baibai_engine.portfolio.holdings.valuation import current_portfolio
     from baibai_engine.portfolio.ledger.drafts import build_override_draft
     from baibai_engine.portfolio.ledger.events import HumanOverride, PortfolioLedgerError
 
@@ -165,7 +166,6 @@ def test_intraday_basis_checks_known_actions_even_without_new_fill(
 ):
     from tests.helpers.screening_sqlite import seed_daily_bars
 
-    from baibai_engine.portfolio.holdings.valuation import current_portfolio, holding_quote
     from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 
     now = NOW.replace(hour=10)
@@ -221,22 +221,20 @@ def test_intraday_basis_checks_known_actions_even_without_new_fill(
             "VALUES ('2331', '2026-09-08', 99999, 0.5, '1')"
         )
     _seed_calendar(market, date(2026, 9, 4), now.date())
-    quote, confirmed = holding_quote(ledger, ticker="2331", sqlite_path=market, now=now)
+    quote = read_unadjusted_close(sqlite_path=market, ticker="2331", at=now)
     assert quote.price_as_of.isoformat() == "2026-09-04"
     assert quote.close_yen == 1000
-    assert confirmed is unchanged
     snapshot = current_portfolio(ledger, sqlite_path=market, now=now)
     assert snapshot.available_cash_yen == 950000
     assert snapshot.holdings[0].quantity == 100
     assert snapshot.holdings[0].deployed_cost_yen == 50000
     assert snapshot.reserved_cash_yen == 0
+    assert snapshot.holdings[0].market_price_as_of == (date(2026, 9, 4) if unchanged else None)
     assert snapshot.total_capital_yen == (1050000 if unchanged else None)
 
 
 def test_partial_sale_waits_for_session_then_restores_valuation(holding_case):
     from tests.helpers.screening_sqlite import seed_daily_bars
-
-    from baibai_engine.portfolio.holdings.valuation import current_portfolio, holding_quote
 
     db, market, _ = holding_case
     service = LedgerStoreService(db)
@@ -250,22 +248,21 @@ def test_partial_sale_waits_for_session_then_restores_valuation(holding_case):
     )
     apply_draft(service, sell, human_confirmed=True)
     ledger = service.load()
-    old_quote, confirmed = holding_quote(ledger, ticker="2331", sqlite_path=market, now=NOW)
+    old_quote = read_unadjusted_close(sqlite_path=market, ticker="2331", at=NOW)
     assert old_quote is not None
     assert old_quote.price_as_of == date(2026, 9, 4)
-    assert not confirmed
     before = current_portfolio(ledger, sqlite_path=market, now=NOW)
     assert before.holdings[0].quantity == 100
     assert before.holdings[0].market_value_yen is None
     assert before.total_capital_yen is None
 
     seed_daily_bars(market, [("2331", "2026-09-07", 1000.0, 1.0)])
-    current_quote, confirmed = holding_quote(ledger, ticker="2331", sqlite_path=market, now=NOW)
+    current_quote = read_unadjusted_close(sqlite_path=market, ticker="2331", at=NOW)
     assert current_quote is not None
     assert current_quote.price_as_of == date(2026, 9, 7)
-    assert confirmed
     after = current_portfolio(ledger, sqlite_path=market, now=NOW)
     assert after.holdings[0].quantity == 100
+    assert after.holdings[0].market_price_as_of == date(2026, 9, 7)
     assert after.holdings[0].market_value_yen == 100000
     assert after.total_capital_yen == (
         after.available_cash_yen + after.reserved_cash_yen + after.holdings_market_value_yen
@@ -283,16 +280,14 @@ def test_partial_sale_waits_for_session_then_restores_valuation(holding_case):
 def test_absent_intraday_or_holiday_bar_does_not_invent_a_share_action(
     holding_case, valuation_at, fresh
 ):
-    from baibai_engine.portfolio.holdings.valuation import current_portfolio, holding_quote
-
     _, market, ledger = holding_case
-    quote, confirmed = holding_quote(ledger, ticker="2331", sqlite_path=market, now=valuation_at)
+    quote = read_unadjusted_close(sqlite_path=market, ticker="2331", at=valuation_at)
     assert quote.price_as_of == date(2026, 9, 4)
-    assert confirmed
     snapshot = current_portfolio(ledger, sqlite_path=market, now=valuation_at)
     assert snapshot.as_of == valuation_at
     assert snapshot.available_cash_yen == 10080500
     assert snapshot.holdings[0].quantity == 200
+    assert snapshot.holdings[0].market_price_as_of == (date(2026, 9, 4) if fresh else None)
     assert snapshot.holdings[0].market_value_yen == (200000 if fresh else None)
     assert (snapshot.total_capital_yen is not None) is fresh
 
@@ -365,11 +360,10 @@ def test_override_report_roundtrips_and_advances_only_its_metadata_cutoff(
 
 
 @pytest.mark.parametrize(
-    ("offset", "first_index", "last_index"),
-    [(0, None, None), (1, 0, 0), (2, 0, 1), (3, None, 2), (4, 3, 3)],
+    ("offset", "open_pair", "had_exit"),
+    [(0, None, False), (1, (0, 0), False), (2, (0, 1), False), (3, None, True), (4, (3, 3), True)],
 )
-def test_holding_episode_tracks_partial_sale_full_exit_and_reentry(offset, first_index, last_index):
-    from baibai_engine.portfolio.holdings.valuation import holding_episode
+def test_holding_history_tracks_partial_sale_full_exit_and_reentry(offset, open_pair, had_exit):
     from baibai_engine.portfolio.ledger.events import (
         ExecutionEvent,
         OpeningBalanceEvent,
@@ -403,8 +397,11 @@ def test_holding_episode_tracks_partial_sale_full_exit_and_reentry(offset, first
             *trades,
         ),
     )
-    assert holding_episode(ledger, "2331", NOW + timedelta(days=offset)) == (
-        None if first_index is None else trades[first_index],
-        None if last_index is None else trades[last_index].occurred_at,
+    history = prepare_holding_history(ledger, now=NOW + timedelta(days=offset))
+    assert {
+        ticker: (episode.first_buy, episode.last_trade)
+        for ticker, episode in history.open_by_ticker.items()
+    } == ({} if open_pair is None else {"2331": (trades[open_pair[0]], trades[open_pair[1]])})
+    assert [(episode.first_buy, episode.last_trade) for episode in history.closed_episodes] == (
+        [(trades[0], trades[2])] if had_exit else []
     )
-    assert holding_episode(ledger, "9999", ledger.as_of) == (None, None)

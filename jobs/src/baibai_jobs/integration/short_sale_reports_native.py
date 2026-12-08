@@ -25,10 +25,12 @@ from baibai_engine.data_collection.providers.jquants.short_sale_reports_native i
     verify_migrated_short_sale_receipts,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
-from baibai_engine.machine_analysis.generation.short_sale_reports_inputs import (
-    INPUT_FORMAT,
-    read_short_sale_reports_input,
-    retain_short_sale_reports_input,
+from baibai_engine.machine_analysis.generation.full_day_inputs import (
+    read_full_day_input,
+    retain_full_day_input,
+)
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import (
+    SHORT_SALE_REPORTS_INPUT,
 )
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQUANTS_NUMERIC_PROJECTION_REVISION,
@@ -93,7 +95,7 @@ def fixed_input(
         if summary["unavailable_days"] or summary["failed_days"] or summary["held_days"]
         else "complete"
     )
-    descriptor = retain_short_sale_reports_input(
+    descriptor = retain_full_day_input(
         store,
         {
             "head_sha256": fixed.content_id,
@@ -102,6 +104,7 @@ def fixed_input(
             "receipts": head["receipts"],
             "summary": summary,
         },
+        contract=SHORT_SALE_REPORTS_INPUT,
     )
     digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
     return InputSnapshot(
@@ -117,7 +120,7 @@ def _descriptor(saved: InputSnapshot) -> dict[str, JsonValue]:
     if (
         saved.kind != "native_l1"
         or saved.descriptor is None
-        or saved.descriptor.get("format") != INPUT_FORMAT
+        or saved.descriptor.get("format") != SHORT_SALE_REPORTS_INPUT.input_format
     ):
         raise ValueError("a digest-verified native short-sale reports input is required")
     return saved.descriptor
@@ -170,7 +173,7 @@ def materialize_saved_input(
     try:
         with closing(open_connection(output)) as connection:
             connection.execute("BEGIN")
-            scopes = _project_days(store, saved, connection, days=days, output=output)
+            scopes = _project_days(store, saved, connection, days=days)
             _record_unresolved(connection, scopes, evaluated_at)
             unresolved = uncovered_days(connection, SHORT_SALE_REPORT_SOURCE, days)
             result = {
@@ -198,7 +201,6 @@ def _project_days(
     connection: sqlite3.Connection,
     *,
     days: tuple[date, ...],
-    output: Path,
 ) -> dict[str, Any]:
     """Replace only requested disclosure days; the caller owns the transaction."""
     if not days:
@@ -207,7 +209,7 @@ def _project_days(
     summary = descriptor["summary"]
     assert isinstance(summary, dict)
     evaluated_at = datetime.fromisoformat(str(summary["evaluated_at"]))
-    selected = read_short_sale_reports_input(store, descriptor, days=days)
+    selected = read_full_day_input(store, descriptor, days=days, contract=SHORT_SALE_REPORTS_INPUT)
     scopes: dict[str, Any] = selected["scopes"]
     require_visible_full_day_scopes(scopes.values(), evaluated_at)
     adopted = {scope["adopted"]: day for day, scope in scopes.items() if scope.get("adopted")}
@@ -235,12 +237,11 @@ def _project_days(
         ):
             raise ValueError("short-sale reports original differs from the fixed disclosure day")
         store_jquants_short_sale_reports(
-            output,
+            connection,
             request.records(),
             requested_start=date.fromisoformat(day),
             requested_end=date.fromisoformat(day),
             fetched_at_utc=scopes[day].get("confirmed_at") or request.received_at.isoformat(),
-            connection=connection,
         )
         found.add(item.request_id)
     if found != set(adopted):
@@ -281,13 +282,14 @@ def _verified_cached_scopes(
         mirror_root=mirror_root,
         dataset=JQUANTS_SHORT_SALE_REPORTS,
         namespace="jquants-short-sale-reports",
-        input_format=INPUT_FORMAT,
+        input_format=SHORT_SALE_REPORTS_INPUT.input_format,
         read_scopes=lambda descriptor: cast(
             dict[str, Any],
-            read_short_sale_reports_input(
+            read_full_day_input(
                 store,
                 descriptor,
                 days=None,
+                contract=SHORT_SALE_REPORTS_INPUT,
             )["scopes"],
         ),
     )
@@ -369,7 +371,6 @@ def model_input(
             saved,
             connection,
             days=tuple(day for day in days if day not in reusable),
-            output=market,
         )
         _record_unresolved(connection, scopes, evaluated_at)
         unresolved = uncovered_days(connection, SHORT_SALE_REPORT_SOURCE, days)

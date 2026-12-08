@@ -22,6 +22,7 @@ from baibai_engine.machine_analysis.models.market_context.reading.rules import (
     ReadingStatistic,
     ResolvedRule,
     SamplingCadence,
+    shift_reading_month,
     window_start,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
@@ -168,7 +169,7 @@ def _read_series(
     if covers_window and rule.statistic == "yoy" and sample:
         # Allow the ordinary one-year warm-up for a rolling source, but an early
         # raw level with no matching history cannot anchor a distribution of changes.
-        first_yoy_at = max(start, _months_before(first_observed_at, -YOY_LOOKBACK_MONTHS))
+        first_yoy_at = max(start, shift_reading_month(first_observed_at, YOY_LOOKBACK_MONTHS))
         covers_window = sample[0].observed_at <= _window_coverage_cutoff(first_yoy_at, asof)
     enough_points = len(values) >= MIN_WINDOW_OBSERVATIONS
     dense_enough = expected is None or len(values) >= expected * MIN_WINDOW_COVERAGE
@@ -251,7 +252,7 @@ def _read_start(start: date, statistic: ReadingStatistic) -> date:
     """
 
     if statistic == "yoy":
-        return _months_before(start, YOY_READ_AHEAD_MONTHS)
+        return shift_reading_month(start, -YOY_READ_AHEAD_MONTHS)
     return start
 
 
@@ -315,7 +316,7 @@ def _yoy_points(ascending: Sequence[ObservationRecord]) -> tuple[_StatisticPoint
     dates = [observation.observed_at for observation in ascending]
     points: list[_StatisticPoint] = []
     for index, observation in enumerate(ascending):
-        target = _months_before(observation.observed_at, YOY_LOOKBACK_MONTHS)
+        target = shift_reading_month(observation.observed_at, -YOY_LOOKBACK_MONTHS)
         position = bisect_right(dates, target, hi=index) - 1
         if position < 0:
             continue
@@ -374,7 +375,7 @@ def _trend(
     Compare an actual, nearby observation without requiring an exact calendar date.
     """
 
-    anchor_date = _months_before(asof, months)
+    anchor_date = shift_reading_month(asof, -months)
     candidates = [
         observation for observation in observations if observation.observed_at <= anchor_date
     ]
@@ -388,7 +389,9 @@ def _trend(
         # historical grid. Permit one sampling interval for an older anchor;
         # never infer a coarser interval from missing observations.
         sample_months = {"monthly": 1, "quarterly": 3}.get(rule.sampling_cadence)
-        if sample_months is None or anchor.observed_at < _months_before(anchor_date, sample_months):
+        if sample_months is None or anchor.observed_at < shift_reading_month(
+            anchor_date, -sample_months
+        ):
             return None
     change = latest.value - anchor.value
     return SeriesTrend(
@@ -406,21 +409,6 @@ def _direction(change: float) -> TrendDirection:
     if change < 0:
         return "down"
     return "flat"
-
-
-def _months_before(value: date, months: int) -> date:
-    # Preserve the day number when available, not the month-end convention used
-    # by primitives.dates.add_months_clamped (Feb 28 -> Jan 28, not Jan 31).
-    total = value.year * 12 + (value.month - 1) - months
-    year, month = divmod(total, 12)
-    day = min(value.day, _days_in_month(year, month + 1))
-    return date(year, month + 1, day)
-
-
-def _days_in_month(year: int, month: int) -> int:
-    if month == 12:
-        return (date(year + 1, 1, 1) - date(year, 12, 1)).days
-    return (date(year, month + 1, 1) - date(year, month, 1)).days
 
 
 __all__ = [

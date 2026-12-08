@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedAssessmentView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { assessmentFixture, buyFixture, holdFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 function assessment(label = 'current'): SavedAssessmentView {
   return { ...assessmentFixture(label),
@@ -22,7 +20,7 @@ function assessment(label = 'current'): SavedAssessmentView {
   }
 }
 function render(pair: SavedAssessmentView) {
-  return renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...buyFixture, assessment: pair } }))
+  return renderProposalItem({ ...buyFixture, assessment: pair })
 }
 function section(html: string) {
   return html.split('個別仮説の検討結果')[1].split('評価を更新した根拠')[0]
@@ -78,7 +76,7 @@ describe('保存評価の個別仮説', () => {
 
   it('当初と今回の仮説の回答を入れ替えない', () => {
     const item = { ...holdFixture, original_assessment: assessment('original'), assessment: assessment('current') }
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html.match(/個別仮説の検討結果/g)).toHaveLength(2)
     for (const label of ['original', 'current']) {
       const part = html.split(`${label}の投資理由。`)[1].split('評価を更新した根拠')[0]
@@ -101,7 +99,7 @@ describe('保存評価の個別仮説', () => {
   })
 
   it('未評価deferに仮説や結果を作らない', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: unassessedDeferFixture }))
+    const html = renderProposalItem(unassessedDeferFixture)
     expect(html).toContain('判断保留 · defer')
     expect(html).not.toContain('個別仮説の検討結果')
   })

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -25,7 +26,9 @@ from baibai_engine.data_collection.providers.jquants.financial_native import (
     FinancialL1,
 )
 from baibai_engine.data_collection.providers.jquants.price_native import PriceAttempt, PriceL1
+from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.query import read_generation
+from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.snapshots.objects import LakeObjectCache, LocalMirrorSource
 from baibai_engine.storage.snapshots.reader import materialize_partitions, resolve_current_release
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
@@ -80,10 +83,9 @@ def native_dependencies(store, tmp_path, *, day=DAY, holiday=None, request_close
     )
 
 
-def configure(monkeypatch):
+def configure(monkeypatch, names=("jquants.daily_bars", "jquants.market_calendar")):
     import baibai_jobs.publication.snapshot_publication as publication
 
-    names = ("jquants.daily_bars", "jquants.market_calendar")
     narrow_release_policy(monkeypatch, datasets=names)
     monkeypatch.setattr(publication, "LAKE_DATASETS", {name: LAKE_DATASETS[name] for name in names})
     monkeypatch.setattr(publication, "lake_verified_git_commit", lambda: "a" * 40)
@@ -111,7 +113,7 @@ def test_month_objects_reuse_equal_and_correct_only_changed_month_from_same_seal
         )
         with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as seal:
             store.get_keys.clear()
-            with sqlite3.connect(market) as connection:
+            with closing(sqlite3.connect(market)) as connection, connection:
                 connection.execute("DELETE FROM jquants_market_calendar")
             report = export_calendar_from_native_input(
                 source_snapshot=seal, saved=saved, mirror_root=mirror, producer_git_commit="a" * 40
@@ -169,7 +171,7 @@ def test_generation_uses_current_listing_and_preserves_native_calendar_identity(
     )
     native_dependencies(store, tmp_path, day=friday, holiday=sunday, request_closed=False)
     market = market_store(tmp_path / "market.sqlite", short_sale_reports=())
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_market_calendar VALUES (?,?)", (sunday.isoformat(), "1")
         )
@@ -253,3 +255,60 @@ def test_partial_calendar_policy_does_not_relax_legacy_release(tmp_path, monkeyp
             catalog=LAKE_DATASETS,
             policy=release_policy_for_profile("production"),
         )
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_common_integration_defers_full_calendar_projection_to_model_publication(
+    tmp_path, monkeypatch, existing
+):
+    from tests.helpers.price_native import seed_prices
+
+    import baibai_jobs.integration.sources as sources
+
+    store, calendar = owner(tmp_path / "calendar")
+    calendar.commit([attempt("calendar")])
+    market = market_store(tmp_path / "market.sqlite", short_sale_reports=())
+    directory = tmp_path / "input"
+    directory.mkdir()
+    monkeypatch.setattr(sources, "extract_saved_edinet", lambda *a, **k: {})
+    write_json_atomic(
+        directory / "plan.json",
+        {
+            "edinet_input": empty_edinet_input(store, tmp_path).model_dump(mode="json"),
+            "handoffs": [],
+            "external": [],
+        },
+    )
+    if existing:
+        with closing(sqlite3.connect(market)) as conn, conn:
+            conn.execute(
+                "INSERT INTO jquants_market_calendar VALUES (?, 'future')", (DAY.isoformat(),)
+            )
+    store.get_keys.clear()
+    for _ in range(2):
+        report = sources.apply(store, directory, market=market, asof=DAY)
+        with closing(sqlite3.connect(market)) as conn:
+            assert conn.execute("SELECT * FROM jquants_market_calendar").fetchall() == (
+                [(DAY.isoformat(), "future")] if existing else []
+            )
+    assert not any("/packs/" in key for key in store.get_keys)
+
+    publication = configure(monkeypatch, names=("jquants.market_calendar",))
+    seed_prices(store, market, tmp_path / "price", as_of=DAY)
+    with publication.prepare_market_lake(
+        sqlite_path=market,
+        mirror_root=tmp_path / "publication",
+        store=store,
+        as_of=DAY,
+        edinet_input=InputSnapshot.model_validate(report["edinet_input"]),
+    ) as prepared:
+        with closing(sqlite3.connect(prepared.source_snapshot.path)) as conn:
+            assert conn.execute("SELECT * FROM jquants_market_calendar").fetchall() == [
+                (DAY.isoformat(), "1")
+            ]
+        assert prepared.calendar_identity.descriptor["summary"]["coverage_status"] == "complete"
+        assert prepared.export.datasets["jquants.market_calendar"].manifest.totals.rows == 1
+    with closing(sqlite3.connect(market)) as conn:
+        assert conn.execute("SELECT * FROM jquants_market_calendar").fetchall() == [
+            (DAY.isoformat(), "1")
+        ]

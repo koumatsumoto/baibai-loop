@@ -113,16 +113,15 @@ def harness(monkeypatch):
                         source, target, source_ids=[SOURCE.source_id], since=kw["since"]
                     ),
                 )
-            published = inputs.publish_inputs(
+            published = inputs.publish_input(
                 remote,
-                market=root / "unused",
                 economic=seed,
                 identity="test",
                 asof=WHEN.date(),
                 generations={"economic_etag": "fixed-seed"},
-                only_group=GROUP,
+                group=GROUP,
             )
-        assert published == {"updated": [GROUP], "failed": []}
+        assert published == f"{GROUP}-test"
         database = root / "input.sqlite"
         metadata = inputs.load_input(remote, GROUP, database, root / "loaded")
         assert metadata["canonical_generations"] == {"economic_etag": "fixed-seed"}
@@ -549,29 +548,29 @@ def test_actual_new_input_is_empty_and_fixed_old_input_remains_readable(work, ha
                 source, target, source_ids=[SOURCE.source_id], since=kw["since"]
             ),
         )
-        assert inputs.publish_inputs(
+        stage = inputs.publish_input(
             remote,
-            market=work / "unused",
             economic=seed,
             identity="legacy",
             asof=WHEN.date(),
             generations={"economic_etag": "old"},
-            only_group=GROUP,
-        ) == {"updated": [GROUP], "failed": []}
+            group=GROUP,
+        )
+        assert stage == f"{GROUP}-legacy"
     old = work / "old.sqlite"
     inputs.load_input(remote, GROUP, old, work / "old")
     assert rows(old, "economic_source_records")
     # This invocation exercises the candidate's actual branch, without replacing
     # its export function. No new input format or implicit missing seed is used.
-    assert inputs.publish_inputs(
+    stage = inputs.publish_input(
         remote,
-        market=work / "unused",
         economic=seed,
         identity="new",
         asof=WHEN.date(),
         generations={"economic_etag": "new"},
-        only_group=GROUP,
-    ) == {"updated": [GROUP], "failed": []}
+        group=GROUP,
+    )
+    assert stage == f"{GROUP}-new"
     new = work / "new.sqlite"
     metadata = inputs.load_input(remote, GROUP, new, work / "new")
     assert metadata["canonical_generations"] == {"economic_etag": "new"}

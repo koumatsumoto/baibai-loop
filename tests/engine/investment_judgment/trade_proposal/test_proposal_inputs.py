@@ -218,6 +218,14 @@ def test_null_sell_reference_all_active_and_no_unexecuted_sell_proceeds(tmp_path
     )
 
 
+def test_stale_quote_keeps_confirmed_quantity_but_cannot_value_capital(tmp_path):
+    case = backend_case(tmp_path, holding=True)
+    inputs = _collect(case, now=PREPARED + timedelta(days=30))
+    assert inputs.quotes[0].price_as_of == PREPARED.date()
+    assert inputs.positions[0].quantity_basis_confirmed
+    assert inputs.total_capital_yen is None
+
+
 def test_missing_quote_keeps_quantity_cost_and_unknown_nav(tmp_path):
     case = backend_case(tmp_path, holding=True, broken=True)
     with closing(sqlite3.connect(case.market)) as connection, connection:
@@ -718,12 +726,13 @@ def test_current_valuation_keeps_quotes_and_share_basis_in_one_snapshot(
         ]
     assert commits == 1
     monkeypatch.setattr(owner, "read_unadjusted_closes", read_quotes)
-    quote, confirmed = valuation.holding_quote(
-        case.ledger, ticker="1234", sqlite_path=case.market, now=now
-    )
-    assert quote is not None
-    assert quote.close_yen == 9999.0
-    assert not confirmed
+    refreshed = _collect(case, now=now, tickers=("1234", "5678"))
+    assert [(item.ticker, item.price_yen) for item in refreshed.quotes] == [
+        ("1234", Decimal(9999)),
+        ("5678", Decimal(9999)),
+    ]
+    assert not refreshed.positions[0].quantity_basis_confirmed
+    assert refreshed.total_capital_yen is None
 
 
 @pytest.mark.parametrize(

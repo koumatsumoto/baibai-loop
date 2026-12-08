@@ -8,6 +8,11 @@ from tests.helpers.lake_release import market_store
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import (
+    MARGIN_ALERTS_INPUT,
+    MARGIN_INTEREST_INPUT,
+    SHORT_SALE_REPORTS_INPUT,
+)
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQUANTS_NUMERIC_PROJECTION_REVISION,
 )
@@ -25,10 +30,7 @@ from baibai_jobs.integration import (
     short_sale_reports_native,
 )
 from baibai_jobs.integration import native_projection_cache as cache
-from baibai_jobs.publication import (
-    l1_margin_alerts_export,
-    l1_short_sale_reports_export,
-)
+from baibai_jobs.publication import l1_trading_activity_export
 
 
 def projection(tmp_path, revisions):
@@ -140,8 +142,12 @@ def test_every_verified_object_requires_current_footer(tmp_path, revisions, acce
 
 
 @pytest.mark.parametrize(
-    "handler",
-    [margin_alerts_native, margin_interest_native, short_sale_reports_native],
+    ("handler", "contract"),
+    [
+        (margin_alerts_native, MARGIN_ALERTS_INPUT),
+        (margin_interest_native, MARGIN_INTEREST_INPUT),
+        (short_sale_reports_native, SHORT_SALE_REPORTS_INPUT),
+    ],
     ids=["margin-alerts", "margin-interest", "short-sale-reports"],
 )
 @pytest.mark.parametrize(
@@ -150,11 +156,11 @@ def test_every_verified_object_requires_current_footer(tmp_path, revisions, acce
     ids=["older-revision", "before-revision-was-recorded"],
 )
 def test_rebuild_cli_reports_old_projection_revision_before_reading_originals(
-    tmp_path, monkeypatch, capsys, handler, revision_marker
+    tmp_path, monkeypatch, capsys, handler, contract, revision_marker
 ):
     day = "2026-11-02"
     descriptor = {
-        "format": handler.INPUT_FORMAT,
+        "format": contract.input_format,
         "head_sha256": "a" * 64,
         "selection_sha256": "b" * 64,
         "as_of": day,
@@ -216,18 +222,10 @@ def test_sha_is_proved_before_footer_is_read(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("handler", "writer", "export"),
+    ("contract", "activity"),
     [
-        (
-            margin_alerts_native,
-            l1_margin_alerts_export,
-            l1_margin_alerts_export.export_margin_alerts_from_native_input,
-        ),
-        (
-            short_sale_reports_native,
-            l1_short_sale_reports_export,
-            l1_short_sale_reports_export.export_short_sale_reports_from_native_input,
-        ),
+        (MARGIN_ALERTS_INPUT, l1_trading_activity_export.MARGIN_ALERTS),
+        (SHORT_SALE_REPORTS_INPUT, l1_trading_activity_export.SHORT_SALE_REPORTS),
     ],
     ids=["margin-alerts", "short-sale-reports"],
 )
@@ -235,11 +233,11 @@ def test_sha_is_proved_before_footer_is_read(tmp_path, monkeypatch):
     "revision_marker", [{}, {"projection_revision": "jquants-numeric-v2"}], ids=["absent", "older"]
 )
 def test_current_writers_refuse_an_unproven_projection_before_export(
-    tmp_path, monkeypatch, handler, writer, export, revision_marker
+    tmp_path, monkeypatch, contract, activity, revision_marker
 ):
     day = "2026-11-02"
     descriptor = {
-        "format": handler.INPUT_FORMAT,
+        "format": contract.input_format,
         "selection_sha256": "b" * 64,
         "summary": {
             "selection_start": day,
@@ -258,9 +256,9 @@ def test_current_writers_refuse_an_unproven_projection_before_export(
     def forbidden(*args, **kwargs):
         pytest.fail("unproven projection reached the Parquet writer")
 
-    monkeypatch.setattr(writer, "export_dataset_snapshot", forbidden)
+    monkeypatch.setattr(l1_trading_activity_export, "export_dataset_snapshot", forbidden)
     with pytest.raises(cache.SavedProjectionRevisionMismatch, match="projection revision"):
-        export(
+        activity.export(
             source_snapshot=None,
             saved=saved,
             mirror_root=tmp_path,

@@ -30,6 +30,7 @@ from baibai_engine.investment_judgment.company_research.contracts import (
 from baibai_engine.investment_judgment.contracts import (
     _CONFIG,
     _SHA256,
+    INTEGER_VERSION,
     AssessmentError,
     AssessmentId,
     AssessmentReviewId,
@@ -235,7 +236,7 @@ class AssessmentRefresh(BaseModel):
 class StockAssessmentDocument(BaseModel):
     model_config = _CONFIG
     kind: Literal["stock_assessment"] = "stock_assessment"
-    schema_version: Literal[1] = 1
+    schema_version: Annotated[Literal[1], INTEGER_VERSION] = 1
     input_snapshot: InputSnapshot
     derived: DerivedNamespace
     valuation: Valuation
@@ -249,13 +250,6 @@ class StockAssessmentDocument(BaseModel):
     )
     price_value_case: PriceValueCase | None = Field(default=None, exclude_if=lambda v: v is None)
     refresh: AssessmentRefresh | None = None
-
-    @field_validator("schema_version", mode="before")
-    @classmethod
-    def _strict_version(cls, value: object) -> object:
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError("schema_version must be an integer")
-        return value
 
     @field_validator("permanent_loss_risks", "model_perspectives", mode="before")
     @classmethod

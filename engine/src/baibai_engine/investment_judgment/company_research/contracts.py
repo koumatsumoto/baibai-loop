@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_val
 
 from baibai_engine.investment_judgment.contracts import (
     _CONFIG,
+    INTEGER_VERSION,
     NonEmptyStr,
     Ticker,
     _date,
@@ -174,7 +175,7 @@ class ObservedFact(BaseModel):
 class InputSnapshot(BaseModel):
     model_config = _CONFIG
 
-    snapshot_version: Literal[1]
+    snapshot_version: Annotated[Literal[1], INTEGER_VERSION]
     producer_model_version: NonEmptyStr
     ticker: Ticker
     company_name: NonEmptyStr
@@ -183,13 +184,6 @@ class InputSnapshot(BaseModel):
     as_of: date
     sources: tuple[Source, ...]
     facts: tuple[ObservedFact, ...]
-
-    @field_validator("snapshot_version", mode="before")
-    @classmethod
-    def _strict_version(cls, value: object) -> object:
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError("snapshot_version must be an integer")
-        return value
 
     @field_validator("as_of", mode="before")
     @classmethod

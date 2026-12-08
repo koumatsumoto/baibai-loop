@@ -16,6 +16,7 @@ from baibai_engine.investment_judgment.company_research.contracts import (
 )
 from baibai_engine.investment_judgment.contracts import (
     _CONFIG,
+    INTEGER_VERSION,
     NonEmptyStr,
     Ticker,
     _date,
@@ -46,7 +47,7 @@ class EvidenceNote(BaseModel):
 class ResearchDocument(BaseModel):
     model_config = _CONFIG
     kind: Literal["company_research"] = "company_research"
-    schema_version: Literal[1] = 1
+    schema_version: Annotated[Literal[1], INTEGER_VERSION] = 1
     ticker: Ticker
     as_of: date
     investigated_scope: NonEmptyStr
@@ -56,13 +57,6 @@ class ResearchDocument(BaseModel):
     value_capture_hypothesis: EvidenceNote | None = None
     hypotheses: tuple[HypothesisCheck, ...] = ()
     unresolved_questions: tuple[NonEmptyStr, ...] = ()
-
-    @field_validator("schema_version", mode="before")
-    @classmethod
-    def version(cls, value: object) -> object:
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError("schema_version must be an integer")
-        return value
 
     @field_validator("as_of", mode="before")
     @classmethod

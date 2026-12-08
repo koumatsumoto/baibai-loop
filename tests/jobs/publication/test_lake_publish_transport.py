@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import threading
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import MemoryR2Store, expect_parallel_reads
 
-from baibai_engine.storage.objects.r2 import R2Error, RemoteObject
+from baibai_engine.storage.objects.r2 import R2Error
 from baibai_engine.storage.snapshots.release import create_release
 from baibai_engine.storage.snapshots.writer import export_dataset_snapshot, sealed_sqlite_snapshot
 from baibai_jobs.publication.datasets import LAKE_DATASETS
@@ -58,23 +57,6 @@ def test_only_heads_overlap_and_every_request_and_byte_remains_accounted(tmp_pat
     owner = threading.get_ident()
 
     class Store(MemoryR2Store):
-        active = 0
-        peak = 0
-        lock = threading.Lock()
-
-        def head(self, key: str) -> RemoteObject | None:
-            if threading.get_ident() == owner:
-                return super().head(key)
-            with self.lock:
-                self.active += 1
-                self.peak = max(self.peak, self.active)
-            try:
-                time.sleep(0.003)
-                return super().head(key)
-            finally:
-                with self.lock:
-                    self.active -= 1
-
         def put_file(self, key, path, **kwargs):
             assert threading.get_ident() == owner
             return super().put_file(key, path, **kwargs)
@@ -84,9 +66,9 @@ def test_only_heads_overlap_and_every_request_and_byte_remains_accounted(tmp_pat
             super().download_file(key, path, expect_bytes=expect_bytes)
 
     store = Store()
-    first = publish_release(mirror_root=mirror, release_manifest_path=release, store=store)
+    with expect_parallel_reads(store, "head", max_workers=8):
+        first = publish_release(mirror_root=mirror, release_manifest_path=release, store=store)
     assert first.transfers.uploaded_objects == 38
-    assert 1 < store.peak <= 8
     assert first.transfers.head_requests == len(store.head_keys)
     assert first.transfers.get_requests == len(store.get_keys)
     immutable = set(store.values) - {"lake/pointers/market/current.json"}

@@ -105,7 +105,6 @@ def subject(tmp_path):
     def publish(identity, *, group=GROUP, asof=DAY, etag="v1", retire=False, guard=lambda: None):
         return publish_input(
             GuardedInputStore(remote, guard) if retire else remote,
-            market=tmp_path / "unused",
             economic=source,
             group=group,
             asof=asof,

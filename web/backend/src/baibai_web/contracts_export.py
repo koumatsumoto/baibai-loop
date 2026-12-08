@@ -244,10 +244,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(f"read-model contract is current ({len(files)} files)")
         return 0
-    for path, text in files.items():
+    for path in stale:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    print(f"wrote {len(files)} files ({len(stale)} changed)")
+        path.write_text(files[path], encoding="utf-8")
+    print(f"updated {len(stale)} of {len(files)} generated files")
     return 0
 
 

@@ -100,10 +100,9 @@ def _project_lists(
                 else []
             )
             store_edinet_document_projection(
-                database,
+                conn,
                 projection,
                 rechecked_asof=document_list_rechecked_asof(projection, proof),
-                connection=conn,
             )
     return {
         "exit_code": int(bool(failed)),

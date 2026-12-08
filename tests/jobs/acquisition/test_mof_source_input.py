@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from tests.helpers.native_handoff import accept_and_merge, receipt_state
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -20,25 +21,15 @@ from baibai_engine.data_collection.catalog import require_source
 from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
-    accept_rechecks,
     export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
-from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 SOURCE = require_source("mof-jgbcm-all")
 GROUP = "economic-mof_jgb"
 DAY = date(2026, 11, 6)
 WHEN = datetime(2026, 11, 6, 1, tzinfo=UTC)
 HEADER = "synthetic rates,unit percent\n基準日,2年,10年\n"
-
-
-def state(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            table: sorted(tuple(row) for row in connection.execute(f"SELECT * FROM {table}"))
-            for table in (*store.RECEIPT_KEYS, *store.CONFIRMATION_TABLES)
-        }
 
 
 @pytest.fixture
@@ -96,20 +87,20 @@ def acquire(directory, seed, mode, source, monkeypatch):
             import baibai_jobs.acquisition.economic_staging as staging
 
             patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        assert inputs.publish_inputs(
+        stage = inputs.publish_input(
             remote,
-            market=directory / "unused",
             economic=seed,
             identity="fixed",
             asof=DAY,
             generations={"economic_etag": "fixed-seed"},
-            only_group=GROUP,
-        ) == {"updated": [GROUP], "failed": []}
+            group=GROUP,
+        )
+        assert stage == f"{GROUP}-fixed"
     database = directory / "input.sqlite"
     metadata = inputs.load_input(remote, GROUP, database, directory / "loaded")
     assert metadata["canonical_generations"] == {"economic_etag": "fixed-seed"}
     if mode == "planning":
-        assert not state(database)["economic_source_records"]
+        assert not receipt_state(database)["economic_source_records"]
     count = len(source.requests)
     packet = directory / "packet"
     status = handoff.acquire("mof_jgb", SOURCE.source_id, DAY, packet, database)
@@ -128,13 +119,6 @@ def acquire(directory, seed, mode, source, monkeypatch):
     return packet / "receipts.sqlite", status, json.loads((packet / "result.json").read_text())
 
 
-def integrate(raw, canonical, accepted):
-    result = accept_rechecks(raw, canonical, accepted)
-    merge_stores(accepted, canonical)
-    verify_stores(accepted, canonical)
-    return result
-
-
 def test_real_csv_rechecks_keep_a_b_a_disappearance_and_failed_current_file(
     tmp_path, source, monkeypatch
 ):
@@ -150,7 +134,7 @@ def test_real_csv_rechecks_keep_a_b_a_disappearance_and_failed_current_file(
         ):
             source.clock = WHEN + timedelta(hours=hour)
             source.value = value
-            before = state(canonical)
+            before = receipt_state(canonical)
             with tempfile.TemporaryDirectory(dir=tmp_path) as temporary:
                 directory = Path(temporary)
                 raw, status, report = acquire(directory, original, mode, source, monkeypatch)
@@ -158,10 +142,10 @@ def test_real_csv_rechecks_keep_a_b_a_disappearance_and_failed_current_file(
                 assert status == int(failed)
                 assert report["sources"][0]["status"] == ("failed" if failed else "ok")
                 raw_bytes = raw.read_bytes()
-                result = integrate(raw, canonical, directory / "accepted.sqlite")
+                result = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                 assert not result["late_recovery_required"]
                 assert raw.read_bytes() == raw_bytes
-            after = state(canonical)
+            after = receipt_state(canonical)
             assert set(before["economic_source_records"]) <= set(after["economic_source_records"])
             if failed:
                 assert after["economic_source_records"] == before["economic_source_records"]
@@ -173,7 +157,7 @@ def test_real_csv_rechecks_keep_a_b_a_disappearance_and_failed_current_file(
                         ).records
                         == ()
                     )
-        final.append(state(canonical))
+        final.append(receipt_state(canonical))
     assert final[0] == final[1]
     assert original.read_bytes() == original_bytes
     changes = [row for row in final[0]["economic_source_records"] if row[1] == str(DAY)]
@@ -198,8 +182,8 @@ def test_late_and_same_clock_receipts_do_not_replace_newer_canonical(
             source.clock, source.value = WHEN + timedelta(hours=2), "1.5"
             raw, status, _ = acquire(directory, original, mode, source, monkeypatch)
             assert status == 0
-            integrate(raw, canonical, directory / "accepted.sqlite")
-        before = state(canonical)
+            accept_and_merge(raw, canonical, directory / "accepted.sqlite")
+        before = receipt_state(canonical)
         with tempfile.TemporaryDirectory(dir=tmp_path) as temporary:
             directory = Path(temporary)
             source.clock, source.value = WHEN + timedelta(hours=hour), "1.9"
@@ -208,10 +192,12 @@ def test_late_and_same_clock_receipts_do_not_replace_newer_canonical(
             raw_bytes = raw.read_bytes()
             if hour == 2:
                 with pytest.raises(EconomicReceiptConflict):
-                    integrate(raw, canonical, directory / "accepted.sqlite")
+                    accept_and_merge(raw, canonical, directory / "accepted.sqlite")
             else:
-                result = integrate(raw, canonical, directory / "accepted.sqlite")
+                result = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                 assert result["late_recovery_required"]
             assert raw.read_bytes() == raw_bytes
-        assert state(canonical)["economic_source_records"] == before["economic_source_records"]
+        assert (
+            receipt_state(canonical)["economic_source_records"] == before["economic_source_records"]
+        )
     assert original.read_bytes() == original_bytes

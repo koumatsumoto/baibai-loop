@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import json
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -19,7 +20,7 @@ from baibai_engine.storage.snapshots import identity as identity_module
 from baibai_engine.storage.snapshots import retention as retention_module
 from baibai_engine.storage.snapshots import writer as writer_module
 from baibai_engine.storage.snapshots.contracts import PROJECTION_REVISION_METADATA_KEY
-from baibai_engine.storage.snapshots.immutable import install_immutable_bytes
+from baibai_engine.storage.snapshots.immutable import ImmutableInstallError, install_immutable_bytes
 from baibai_engine.storage.snapshots.keys import canonical_object_key, current_release_pointer_key
 from baibai_engine.storage.snapshots.models import canonical_lake_model_bytes
 from baibai_engine.storage.snapshots.objects import sha256_bytes as _sha256_bytes
@@ -509,6 +510,25 @@ def test_invalid_build_id_has_no_filesystem_side_effect(tmp_path: Path) -> None:
 
     assert not [path for path in mirror.rglob("*") if path.is_file()]
     assert not (tmp_path / "escape").exists()
+
+
+@pytest.mark.parametrize(
+    ("readback", "error"),
+    [(b'{"id":2}', ImmutableInstallError), (b"unreadable", json.JSONDecodeError)],
+)
+def test_immutable_metadata_rejects_changed_staged_content(tmp_path, monkeypatch, readback, error):
+    target = tmp_path / "manifest.json"
+
+    def changed_fsync(_fd):
+        # The write has been flushed; change the staged bytes, not the value passed to validation.
+        (staged,) = tmp_path.glob(".*.tmp")
+        staged.write_bytes(readback)
+
+    monkeypatch.setattr("baibai_engine.storage.snapshots.immutable.os.fsync", changed_fsync)
+    with pytest.raises(error):
+        install_immutable_bytes(target, b'{"id":1}', validate=json.loads)
+
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_immutable_metadata_link_failure_leaves_final_absent(

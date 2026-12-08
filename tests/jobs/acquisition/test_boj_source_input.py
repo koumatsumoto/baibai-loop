@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tests.helpers.native_handoff import accept_and_merge, receipt_state, recovery_plans
 from tests.helpers.provider_fixtures import _boj_workbook_bytes, _FakeResponse
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -17,9 +18,7 @@ import baibai_jobs.acquisition.economic_staging as staging
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
 from baibai_engine.data_collection.acquisition.policy import (
-    explicit_recovery_ranges,
     recent_start,
-    recovery_ranges,
     source_policy,
 )
 from baibai_engine.data_collection.catalog import load_sources
@@ -29,7 +28,6 @@ from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
-    accept_rechecks,
     export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import (
@@ -37,7 +35,6 @@ from baibai_engine.data_collection.receipts.native_sources.records import (
     store_snapshot,
 )
 from baibai_engine.data_collection.transport.context import FetchContext
-from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 SOURCES = sorted(
     (item for item in load_sources().values() if source_policy(item).acquisition_group == "boj"),
@@ -120,25 +117,6 @@ def _records(item, **changes):
         if item.provider == "boj"
         else parse_boj_timeseries_json(item, body.decode(), **arguments)
     )
-
-
-def _state(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            table: sorted(tuple(row) for row in connection.execute(f"SELECT * FROM {table}"))
-            for table in (*store.RECEIPT_KEYS, *store.CONFIRMATION_TABLES)
-        }
-
-
-def _plans(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            item.source_id: (
-                recovery_ranges(connection, item, DAY),
-                explicit_recovery_ranges(connection, item, DAY),
-            )
-            for item in SOURCES
-        }
 
 
 def _seed(path):
@@ -264,23 +242,23 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
                 ),
             )
             patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        assert inputs.publish_inputs(
+        stage = inputs.publish_input(
             remote,
-            market=directory / "unused",
             economic=canonical,
             identity="fixed",
             asof=DAY,
             generations={"economic_etag": "fixed-seed"},
-            only_group=GROUP,
-        ) == {"updated": [GROUP], "failed": []}
+            group=GROUP,
+        )
+        assert stage == f"{GROUP}-fixed"
     database = directory / "input.sqlite"
     assert inputs.load_input(remote, GROUP, database, directory / "loaded")[
         "canonical_generations"
     ] == {"economic_etag": "fixed-seed"}
     assert canonical.read_bytes() == before
-    assert _plans(database) == _plans(canonical)
+    assert recovery_plans(database, SOURCES, DAY) == recovery_plans(canonical, SOURCES, DAY)
     if mode == "planning":
-        actual, original = _state(database), _state(canonical)
+        actual, original = receipt_state(database), receipt_state(canonical)
         assert not actual["economic_source_records"]
         assert not actual["economic_source_documents"]
         for table in ("economic_source_runs", *store.CONFIRMATION_TABLES):
@@ -298,13 +276,6 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
     return raw, status, json.loads((packet / "result.json").read_text())
 
 
-def _integrate(raw, canonical, accepted):
-    result = accept_rechecks(raw, canonical, accepted)
-    merge_stores(accepted, canonical)
-    verify_stores(accepted, canonical)
-    return result
-
-
 def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input(
     tmp_path, source, monkeypatch
 ):
@@ -316,7 +287,7 @@ def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input
             root = Path(temporary)
             canonical = root / "canonical.sqlite"
             _seed(canonical)
-            original, initial = _state(canonical), _plans(canonical)
+            original, initial = receipt_state(canonical), recovery_plans(canonical, SOURCES, DAY)
             phases = []
             for phase in (1, 2, 3):
                 source.clock, source.serial = WHEN + timedelta(days=phase), 0
@@ -342,7 +313,7 @@ def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input
                     raw, status, report = _acquire(directory, canonical, mode, source, monkeypatch)
                     assert status == int(phase == 1)
                     raw_bytes = raw.read_bytes()
-                    acceptance = _integrate(raw, canonical, directory / "accepted.sqlite")
+                    acceptance = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                     assert not acceptance["late_recovery_required"]
                     assert raw.read_bytes() == raw_bytes
                     assert {call[0] for call in source.calls} == {
@@ -353,7 +324,7 @@ def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input
                         for row in report["sources"]
                         if row["history_recovery_required"]
                     } == {item.source_id for item in SOURCES if item.frequency != "quarterly"}
-                    plans = _plans(canonical)
+                    plans = recovery_plans(canonical, SOURCES, DAY)
                     for item in SOURCES:
                         old = initial[item.source_id]
                         gap_remains = phase == 1 and item.source_id == FAILED
@@ -364,8 +335,8 @@ def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input
                             ]
                     phases.append(
                         (
-                            _state(raw),
-                            _state(canonical),
+                            receipt_state(raw),
+                            receipt_state(canonical),
                             report,
                             acceptance,
                             source.calls[:],
@@ -396,7 +367,7 @@ def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input
                         assert not connection.execute(
                             "SELECT 1 FROM economic_source_collection_confirmations"
                         ).fetchone()
-            final = _state(canonical)
+            final = receipt_state(canonical)
             assert set(original["economic_source_records"]) <= set(final["economic_source_records"])
             for owner in (WORKBOOK, MONTHLY):
                 item = next(item for item in SOURCES if item.source_id == owner)
@@ -438,16 +409,16 @@ def test_stale_seed_return_to_a_uses_fresh_canonical_and_real_clock(
                     assert status == 0
                     assert [row["source_id"] for row in report["sources"]] == [selected]
                     assert {call[0] for call in source.calls} == {selected}
-                    before = _state(canonical)
+                    before = receipt_state(canonical)
                     if index == 1 and hour == 2:
                         with pytest.raises(EconomicReceiptConflict):
-                            _integrate(raw, canonical, directory / "accepted.sqlite")
+                            accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                     else:
-                        result = _integrate(raw, canonical, directory / "accepted.sqlite")
+                        result = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                         assert bool(result["late_recovery_required"]) == (index == 1 and hour < 2)
                     if index == 1 and hour <= 2:
                         assert (
-                            _state(canonical)["economic_source_records"]
+                            receipt_state(canonical)["economic_source_records"]
                             == before["economic_source_records"]
                         )
                     elif index == 1:

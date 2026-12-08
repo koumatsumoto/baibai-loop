@@ -1,14 +1,12 @@
 """有限並列の原本読戻しは順序・共有body・fresh整合性検査を維持する。"""
 
 import gzip
-import time
 from dataclasses import replace
 from datetime import timedelta
-from threading import Lock
 
 import pytest
 from tests.helpers.edinet_receipts import DAY, receipt
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import MemoryR2Store, expect_parallel_reads
 
 from baibai_engine.data_collection.providers.edinet.list_native import (
     EdinetListL1,
@@ -17,33 +15,8 @@ from baibai_engine.data_collection.providers.edinet.list_native import (
 from baibai_engine.storage.objects.r2 import LakePublishError
 
 
-class DelayedStore(MemoryR2Store):
-    def __init__(self):
-        super().__init__()
-        self.delay = False
-        self.active = self.peak = 0
-        self.lock = Lock()
-
-    def pause(self):
-        if self.delay:
-            with self.lock:
-                self.active += 1
-                self.peak = max(self.peak, self.active)
-            time.sleep(0.002)
-            with self.lock:
-                self.active -= 1
-
-    def head(self, key):
-        self.pause()
-        return super().head(key)
-
-    def get_bytes_with_metadata(self, key):
-        self.pause()
-        return super().get_bytes_with_metadata(key)
-
-
 def test_distinct_bodies_are_parallel_and_each_shared_body_read_once(tmp_path):
-    store = DelayedStore()
+    store = MemoryR2Store()
     owner = EdinetListL1(store, tmp_path)
     owner.freeze(require_existing=False)
     originals = [receipt(index + 1, str(index % 8).encode()) for index in range(64)]
@@ -51,9 +24,8 @@ def test_distinct_bodies_are_parallel_and_each_shared_body_read_once(tmp_path):
     fresh = FixedEdinetLists(store, head)
     store.get_keys.clear()
     store.head_keys.clear()
-    store.delay = True
-    assert list(fresh.iter_receipts()) == originals
-    assert 1 < store.peak <= 8
+    with expect_parallel_reads(store, "get_bytes_with_metadata", max_workers=8):
+        assert list(fresh.iter_receipts()) == originals
     assert len(store.get_keys) == 8
     assert len(store.head_keys) == 8
     assert list(fresh.iter_receipts()) == originals

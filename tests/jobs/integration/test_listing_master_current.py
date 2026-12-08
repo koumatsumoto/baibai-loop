@@ -11,7 +11,6 @@ from tests.helpers.r2_store import MemoryR2Store
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingMarket,
     ObservedListing,
-    VerifiedListingEvent,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     NasdaqDirectoryVersion,
@@ -66,7 +65,6 @@ def _refresh(
     day: date = _DAY,
     received: datetime = _AT,
     complete: bool = True,
-    events: tuple[VerifiedListingEvent, ...] = (),
 ) -> ListingUpdateStatus:
     versions = None
     if market == "US":
@@ -84,7 +82,6 @@ def _refresh(
         received_at=received,
         observations=observations,
         complete=complete,
-        verified_events=events,
         nasdaq_directories=versions,
     )
 
@@ -92,10 +89,7 @@ def _refresh(
 def test_bootstraps_and_reads_one_file_including_listings_not_in_screening():
     store = _Store()
     assert read_current_listing_master(store) == {}
-    scheduled = VerifiedListingEvent(
-        "listed", ("XNAS", "NEXT"), _DAY + timedelta(days=3), "official notice fixture"
-    )
-    assert _refresh(store, "US", (_US, _FUND), events=(scheduled,)) == "updated"
+    assert _refresh(store, "US", (_US, _FUND)) == "updated"
     assert store.conditions == [(None, True)]
     us = read_current_listing_master(store)["US"]
 
@@ -109,7 +103,6 @@ def test_bootstraps_and_reads_one_file_including_listings_not_in_screening():
     assert {row.key: (row.listing_state, row.issue_type) for row in us.slice.rows} == {
         _US.key: ("listed", "not_flagged_fund"),
         _FUND.key: ("listed", "fund"),
-        scheduled.key: ("scheduled", None),
     }
     assert set(store.values) == {LISTING_MASTER_CURRENT_KEY}
     assert not store.delete_keys

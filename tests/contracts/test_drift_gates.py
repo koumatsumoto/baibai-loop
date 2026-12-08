@@ -17,12 +17,13 @@ from tools.quality.drift import (
 from baibai_engine.cli.operation import build_parser as build_operation_parser
 from baibai_jobs.maintenance.market.cli import build_parser as build_market_parser
 from baibai_web.contracts_export import generated_files
+from baibai_web.contracts_export import main as export_readmodel
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("state", ["current", "stale", "missing"])
-def test_readmodel_gate_checks_without_writing_artifacts(tmp_path, monkeypatch, state):
+def test_readmodel_check_is_read_only_and_export_only_repairs_drift(tmp_path, monkeypatch, state):
     files = generated_files(tmp_path)
     for path, text in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -33,10 +34,20 @@ def test_readmodel_gate_checks_without_writing_artifacts(tmp_path, monkeypatch, 
     elif state == "missing":
         target.unlink()
     before = {path: path.read_bytes() if path.exists() else None for path in files}
+    old_time = 946684800
+    for path in files:
+        if path.exists():
+            os.utime(path, (old_time, old_time))
     monkeypatch.setattr(check_readmodel_contract, "_ROOT", tmp_path)
 
     assert check_readmodel_contract.main() == (0 if state == "current" else 1)
     assert {path: path.read_bytes() if path.exists() else None for path in files} == before
+
+    assert export_readmodel(["--repo-root", str(tmp_path)]) == 0
+    for path, text in files.items():
+        assert path.read_text(encoding="utf-8") == text
+        if path != target or state == "current":
+            assert path.stat().st_mtime == old_time
 
 
 def test_repository_path_gate_rejects_runtime_literal_outside_owner(tmp_path: Path) -> None:
@@ -214,15 +225,15 @@ def test_cli_help_gate_rejects_an_unregistered_delegating_stub() -> None:
         "group", help="a group whose arguments are parsed elsewhere", add_help=False
     )
     assert check_cli_help.undescribed_subcommands("demo", parser) == [
-        "demo group: delegating stub is not registered in DELEGATED_GROUPS"
+        "demo group: delegating stub has no parser target"
     ]
 
 
 def test_cli_help_gate_reaches_subcommands_behind_a_registered_delegation() -> None:
     # 実際の delegation を 1 本辿り、stub の向こう側まで検査が届くことを確かめる。
-    context = check_cli_help.build_parser(
-        check_cli_help.DELEGATED_GROUPS["baibai-engine market-context reading"]
-    )
+    root = check_cli_help.build_parser("baibai_engine.cli.market_context")
+    context, tail = check_documented_commands._descend(root, root.prog, ["reading"])
+    assert not tail
     assert "--asof" in context._option_string_actions
 
 
@@ -631,9 +642,7 @@ def test_markdown_link_gate_checks_colocated_links_and_bare_path_anchors(tmp_pat
     ],
 )
 def test_documented_jobs_command_resolves_lazy_module_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, valid: bool
+    tmp_path: Path, command: str, valid: bool
 ) -> None:
-    # Jobs resolves its own command table, without the engine's nested parser stubs.
-    monkeypatch.setattr(check_documented_commands, "DELEGATED_GROUPS", {})
     _skill(tmp_path, f"```bash\nuv run baibai-jobs {command}\n```\n")
     assert (not check_documented_commands.check(tmp_path)) is valid

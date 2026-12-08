@@ -295,6 +295,22 @@ def test_receipt_set_not_max_clock_drives_rebuild_and_fixed_head_is_stable(tmp_p
 
 
 @pytest.mark.parametrize("apply_lists", [materialize_lists, project_execution_lists])
+def test_fixed_head_rolls_back_all_days_if_later_day_cannot_be_written(tmp_path, apply_lists):
+    earlier = DAY - timedelta(days=1)
+    _, owner = owner_at(tmp_path, [receipt(earlier), receipt()])
+    database = tmp_path / "market.sqlite"
+    with closing(open_connection(database)) as conn, conn:
+        conn.execute(
+            "CREATE TRIGGER stop_second_day BEFORE INSERT ON edinet_document_lists "
+            f"WHEN new.doc_date = '{DAY.isoformat()}' BEGIN SELECT RAISE(ABORT, 'second day'); END"
+        )
+    before = contents(database)
+    with pytest.raises(sqlite3.IntegrityError, match="second day"):
+        apply_lists(owner.freeze(), database)
+    assert contents(database) == before
+
+
+@pytest.mark.parametrize("apply_lists", [materialize_lists, project_execution_lists])
 def test_unknown_legacy_receipt_blocks_materialization_without_dropping_anything(
     tmp_path, apply_lists
 ):

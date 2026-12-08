@@ -46,7 +46,7 @@ POINTER = "lake/pointers/market/current.json"
 
 
 def edinet_state(market):
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         tables = [
             row[0]
             for row in connection.execute(
@@ -84,7 +84,7 @@ def legacy(tmp_path, monkeypatch):
 
 
 def archive_count(market):
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         return connection.execute("SELECT COUNT(*) FROM edinet_source_archives").fetchone()[0]
 
 
@@ -105,7 +105,7 @@ def test_normal_publication_omits_raw_after_fixed_metadata_proof_and_preserves_l
         assert prepared.edinet_input.archives.value() == archives.value()
         assert set(prepared.export.datasets) == {DOCUMENTS}
         assert archive_count(market) == 0
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             assert read_scope(connection) == archives.scope
         publication.publish_prepared_market_lake(prepared, store=store)
         current = resolve_release(
@@ -166,7 +166,7 @@ def test_normal_publication_omits_raw_after_fixed_metadata_proof_and_preserves_l
 @pytest.mark.parametrize("broken", ["bytes", "unknown", "earlier_day", "scope"])
 def test_retirement_rejects_unproven_copy_before_clear_floor_or_pointer(legacy, broken):
     store, _, _, saved, market, mirror, _ = legacy
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         if broken == "bytes":
             connection.execute("UPDATE edinet_source_archives SET zip_content=x'aa'")
         elif broken == "unknown":
@@ -196,7 +196,7 @@ def test_fixed_pair_does_not_authorize_a_wrong_serving_origin(legacy):
     store, _, archives, saved, market, mirror, _ = legacy
     pointer = store.values[POINTER]
     # Native proof does not authorize a wrong origin, even when every ZIP matches.
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute("DELETE FROM lake_store_origin")
     before = edinet_state(market)
     from baibai_engine.storage.objects.r2 import LakePublishError
@@ -221,7 +221,7 @@ def test_empty_normal_execution_keeps_scope_without_reading_or_copying_zip(legac
     assert report["copied_archives"] == 0
     assert prepare_archive_execution(archives, output)["cleared_archives"] == 0
     assert archive_count(output) == 0
-    with sqlite3.connect(output) as connection:
+    with closing(sqlite3.connect(output)) as connection, connection:
         assert read_scope(connection) == archives.scope
         assert "S100MISSING" in read_scope(connection).doc_ids
     assert store.get_keys == []
@@ -247,7 +247,7 @@ def test_empty_cold_or_failed_model_copy_retries_without_full_legacy_hydrate(
             raise RuntimeError("model failed")
         assert store.values[POINTER] == pointer
     else:
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             connection.execute("DELETE FROM edinet_source_archives")
     assert archive_count(market) == 0
     with publication.prepare_market_lake(
@@ -259,7 +259,7 @@ def test_empty_cold_or_failed_model_copy_retries_without_full_legacy_hydrate(
     ) as prepared:
         assert RAW not in prepared.export.datasets
         publication.publish_prepared_market_lake(prepared, store=store)
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         assert read_scope(connection) == archives.scope
     assert read_lake_store_origin(market).release_id == "retry"
     assert not any(key.endswith(".zip") for key in store.get_keys)
@@ -295,7 +295,7 @@ def test_raw_omission_does_not_weaken_existing_omitted_table_or_rowcount_guards(
             dataset_names=current.dataset_names(),
         )
     assert target.read_bytes() == before
-    with sqlite3.connect(target) as connection:
+    with closing(sqlite3.connect(target)) as connection, connection:
         connection.execute("DELETE FROM edinet_source_archives")
     with lake_session() as session:
         hydrate_market_store(
@@ -306,13 +306,13 @@ def test_raw_omission_does_not_weaken_existing_omitted_table_or_rowcount_guards(
             store=target,
             dataset_names=current.dataset_names(),
         )
-    with sqlite3.connect(target) as connection:
+    with closing(sqlite3.connect(target)) as connection, connection:
         connection.execute(
             "INSERT INTO edinet_source_archives VALUES('S100OTHER',1,'2026-11-02',x'aa')"
         )
     with pytest.raises(LakeHydrateError, match="does not publish"):
         dehydrate_market_store(target, catalog=catalog, release=current)
-    with sqlite3.connect(target) as connection:
+    with closing(sqlite3.connect(target)) as connection, connection:
         connection.execute("DELETE FROM edinet_source_archives")
         connection.execute("DELETE FROM edinet_documents WHERE sequence_number=1")
     with pytest.raises(LakeHydrateError, match="publish before emptying"):
@@ -321,7 +321,7 @@ def test_raw_omission_does_not_weaken_existing_omitted_table_or_rowcount_guards(
 
 def test_clear_compacts_only_legacy_raw_and_keeps_warm_ledger_clocks(legacy):
     store, _, archives, _, market, _, _ = legacy
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO source_coverage VALUES (?,?,?,?,?,?,?,?)",
             (
@@ -343,7 +343,7 @@ def test_clear_compacts_only_legacy_raw_and_keeps_warm_ledger_clocks(legacy):
     report = prepare_archive_execution(archives, market)
     assert report["cleared_archives"] == len(archives.archive_keys)
     assert market.stat().st_size < before_size
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         assert connection.execute("PRAGMA freelist_count").fetchone() == (0,)
         assert (
             connection.execute(
@@ -374,7 +374,7 @@ def test_native_release_does_not_compact_one_unrelated_free_page_unless_seal_nee
 
     def prepare_with_unrelated_free_page(archives, market, *, keep_small_slack):
         # Seed after earlier native phases: those writes may legitimately use a free page.
-        with sqlite3.connect(market) as db:
+        with closing(sqlite3.connect(market)) as db, db:
             db.execute("CREATE TABLE unrelated_work(x)")
             db.execute("DROP TABLE unrelated_work")
             free = db.execute("PRAGMA freelist_count").fetchone()[0]
@@ -390,7 +390,7 @@ def test_native_release_does_not_compact_one_unrelated_free_page_unless_seal_nee
     with publication.prepare_market_lake(
         sqlite_path=market, mirror_root=mirror, store=store, release_id="next", edinet_input=saved
     ) as prepared:
-        with sqlite3.connect(prepared.source_snapshot.path) as db:
+        with closing(sqlite3.connect(prepared.source_snapshot.path)) as db, db:
             assert db.execute("PRAGMA freelist_count").fetchone() == (
                 0 if tight_at else free_pages[0],
             )
@@ -404,7 +404,7 @@ def test_skipping_small_slack_does_not_carry_a_mostly_empty_market(legacy):
     _, _, archives, _, market, _, _ = legacy
     # Actual old ZIPs must be cleared and compacted even on a native-only release.
     assert prepare_archive_execution(archives, market, keep_small_slack=True)["cleared_archives"]
-    with sqlite3.connect(market) as db:
+    with closing(sqlite3.connect(market)) as db, db:
         db.execute("CREATE TABLE unrelated_work(x)")
         db.execute("INSERT INTO unrelated_work VALUES(zeroblob(1048576))")
         db.execute("DROP TABLE unrelated_work")
@@ -413,7 +413,7 @@ def test_skipping_small_slack_does_not_carry_a_mostly_empty_market(legacy):
         "cleared_archives"
     ]
     assert market.stat().st_size < size
-    with sqlite3.connect(market) as db:
+    with closing(sqlite3.connect(market)) as db, db:
         assert db.execute("PRAGMA freelist_count").fetchone() == (0,)
 
 
@@ -444,7 +444,7 @@ def test_failed_compaction_retries_without_rehydrating_cleared_zip(legacy, monke
     ):
         pytest.fail("failed compaction must stop before the SQL seal")
     assert archive_count(market) == 0
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         assert connection.execute("PRAGMA freelist_count").fetchone()[0] > 0
         assert read_scope(connection) == archives.scope
     assert store.values[POINTER] == pointer
@@ -459,7 +459,7 @@ def test_failed_compaction_retries_without_rehydrating_cleared_zip(legacy, monke
     ) as prepared:
         assert RAW not in prepared.export.datasets
         assert market.stat().st_size < before_size
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             assert connection.execute("PRAGMA freelist_count").fetchone() == (0,)
     assert compactions == ["VACUUM", "VACUUM"]
     prepare_archive_execution(archives, market)

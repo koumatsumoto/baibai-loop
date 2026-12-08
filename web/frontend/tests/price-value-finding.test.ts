@@ -4,8 +4,8 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { SavedPriceValueView } from '../src/api/types'
 import { CurrentJPProposal } from '../src/pages/LatestJPProposalPage'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { assessmentFixture, buyFixture, newProposalFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const finding: SavedPriceValueView = {
   status: 'not_supported_at_quote', acquisition_limit: null,
@@ -15,7 +15,7 @@ const finding: SavedPriceValueView = {
 }
 
 function render(f: SavedPriceValueView | null, openedAt?: string) {
-  return renderToStaticMarkup(createElement(ProposalItemCard, { openedAt, item: { ...buyFixture, assessment: { ...assessmentFixture('当時'),price_value_case: f } } }))
+  return renderProposalItem({ ...buyFixture, assessment: { ...assessmentFixture('当時'),price_value_case: f } }, openedAt)
 }
 
 describe('評価時の一株の割安と元手の行動', () => {
@@ -81,6 +81,6 @@ describe('評価時の一株の割安と元手の行動', () => {
     expect(render({ ...finding, price_only_condition:null })).toContain('この価格では割安を支持しない')
     expect(render({ ...finding, status:'undetermined', observed_quote:null, price_only_condition:null })).toContain('価値と価格の比較は未確定')
     expect(render(null)).toContain('明示的な割安判断がありません')
-    expect(renderToStaticMarkup(createElement(ProposalItemCard, {item:unassessedDeferFixture}))).toContain('確認済みの評価はありません')
+    expect(renderProposalItem(unassessedDeferFixture)).toContain('確認済みの評価はありません')
   })
 })

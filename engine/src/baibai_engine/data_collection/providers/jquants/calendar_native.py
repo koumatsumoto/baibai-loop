@@ -306,9 +306,8 @@ def verify_calendar_selection(
     scopes: dict[str, Any],
     receipts: dict[str, Any],
     evaluated_at: datetime,
-    verify_current_days: bool = True,
 ) -> dict[str, Any]:
-    """Prove day claims in one pack walk; only explicit old replay skips reinterpretation."""
+    """Prove each selected trading day or closure in one pack walk."""
     validate_calendar_scope_clock(scopes, evaluated_at)
     by_adopted: dict[str, dict[str, Any]] = defaultdict(dict)
     for day, scope in scopes.items():
@@ -321,8 +320,6 @@ def verify_calendar_selection(
         if (identity := scope.get(field))
     }
     projected = dict(scopes)
-    # In either edition transport integrity and dates are checked before SQLite changes.
-    # Only a new projection re-evaluates a usable day against today's native rules.
     for attempt in read_calendar_attempts(store, receipts=receipts, identities=identities):
         clocks = [page.received_at for page in attempt.pages]
         if attempt.attempted_at is not None:
@@ -336,7 +333,7 @@ def verify_calendar_selection(
         if any(not attempt.start <= date.fromisoformat(day) <= attempt.end for day in adopted):
             raise ValueError("adopted calendar request differs from its fixed dates")
         claims = {day: scope for day, scope in adopted.items() if scope.get("valid")}
-        if verify_current_days and claims:
+        if claims:
             matches = _matching_calendar_request_days(request, scopes=claims)
             for day, scope in claims.items():
                 confirmed = scope.get("confirmed_at")

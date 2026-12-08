@@ -84,7 +84,7 @@ def test_not_modified_reuses_body_owner_encoding(
 @pytest.mark.parametrize("count", [0, 1, 3])
 @pytest.mark.parametrize("not_modified", [False, True])
 def test_projection_validates_shared_body_once_and_keeps_replay_identity(
-    tmp_path, monkeypatch, count, not_modified
+    tmp_path, count, not_modified
 ):
     body = json.dumps(
         [
@@ -107,28 +107,26 @@ def test_projection_validates_shared_body_once_and_keeps_replay_identity(
                 body_ref=original.body_ref,
             )
             retain_receipt(conn, selected)
-        checked = []
-        read_body = store.read_body
+        queries = []
+        conn.set_trace_callback(queries.append)
 
-        def check_body(connection, ref):
-            checked.append(ref)
-            return read_body(connection, ref)
+        def body_reads():
+            return sum("SELECT body_gzip FROM article_source_receipts" in q for q in queries)
 
-        monkeypatch.setattr(store, "read_body", check_body)
         run, observations = project_receipt(
             conn, selected.receipt_id, generated_at=AT + timedelta(hours=2)
         )
-        assert checked == ([original.body_ref] if count else [])
+        assert body_reads() == 1 + bool(count)  # parse once, validate once for all saved items
         assert len(observations) == count
         assert run.status == ("parsed" if count else "empty")
         assert all(item.receipt_id == selected.receipt_id for item in observations)
         assert all(item.body_ref == original.body_ref for item in observations)
         before = list(conn.iterdump())
-        checked.clear()
+        queries.clear()
         replay = project_receipt(conn, selected.receipt_id, generated_at=AT + timedelta(hours=3))
         assert replay == (run, observations)
         assert list(conn.iterdump()) == before
-        assert checked == ([original.body_ref] if count else [])
+        assert body_reads() == 1 + bool(count)
 
 
 @pytest.mark.parametrize("damage", ["missing_body", "changed_body", "second_observation"])

@@ -30,7 +30,6 @@ from baibai_engine.storage.sqlite.source_cache.coverage import (
 from baibai_engine.storage.sqlite.source_cache.schema import (
     SQLiteSchemaError,
     connect_current,
-    open_connection,
     validate_current_schema,
 )
 
@@ -80,9 +79,7 @@ def rebuild_edinet_document_day(sqlite_path: Path, on_date: date) -> DocumentLis
             if on_date < capture_day:
                 proof = read_list_responses(conn, doc_date=capture_day)
                 rechecked_asof = document_list_rechecked_asof(projection, proof)
-        store_edinet_document_projection(
-            sqlite_path, projection, rechecked_asof=rechecked_asof, connection=conn
-        )
+        store_edinet_document_projection(conn, projection, rechecked_asof=rechecked_asof)
     return projection
 
 
@@ -156,93 +153,75 @@ def rebuild_edinet_lists_command(
 
 
 def store_edinet_document_projection(
-    db_path: Path,
+    conn: sqlite3.Connection,
     projection: DocumentListProjection,
     *,
     rechecked_asof: date | None,
-    connection: sqlite3.Connection | None = None,
 ) -> int:
-    """Replace one day's derived rows and coverage from a raw-receipt projection."""
-    conn = connection if connection is not None else open_connection(db_path)
-    try:
-        if connection is None:
-            conn.execute("BEGIN IMMEDIATE")
-        doc_date = projection.doc_date
-        doc_date_iso = doc_date.isoformat()
-        rows = document_rows(doc_date_iso, projection.documents)
-        selected = projection.selected_receipt
-        if selected is None:
-            process_datetime = None
-            result_count = 0
-            response_json = None
-            selected_received_at_iso = None
-        else:
-            payload = projection.native_payload
-            if payload is None:
-                raise ValueError("selected EDINET receipt has no native payload")
-            metadata = payload["metadata"]
-            process_datetime = document_text(metadata.get("processDateTime"))
-            result_count = int(str(metadata["resultset"]["count"]))
-            response_json = json.dumps(
-                payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-            )
-            selected_received_at_iso = selected.received_at.astimezone(UTC).isoformat(
-                timespec="microseconds"
-            )
-        latest_at_iso = projection.latest_received_at.astimezone(UTC).isoformat(
+    """Replace one day's derived rows and coverage in the caller's transaction."""
+    doc_date = projection.doc_date
+    doc_date_iso = doc_date.isoformat()
+    rows = document_rows(doc_date_iso, projection.documents)
+    selected = projection.selected_receipt
+    if selected is None:
+        process_datetime = None
+        result_count = 0
+        response_json = None
+        selected_received_at_iso = None
+    else:
+        payload = projection.native_payload
+        if payload is None:
+            raise ValueError("selected EDINET receipt has no native payload")
+        metadata = payload["metadata"]
+        process_datetime = document_text(metadata.get("processDateTime"))
+        result_count = int(str(metadata["resultset"]["count"]))
+        response_json = json.dumps(
+            payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        )
+        selected_received_at_iso = selected.received_at.astimezone(UTC).isoformat(
             timespec="microseconds"
         )
-        successful = projection.error is None and selected is not None
-        conn.execute("DELETE FROM edinet_documents WHERE doc_date = ?", (doc_date_iso,))
-        delete_overlapping_source_coverage(conn, "edinet_documents", doc_date, doc_date)
-        if rows:
-            conn.executemany(
-                "INSERT INTO edinet_documents("
-                "doc_date, sequence_number, doc_id, sec_code, doc_type_code, csv_flag, "
-                "xbrl_flag, legal_status, disclosure_status, withdrawal_status, "
-                "doc_info_edit_status, parent_doc_id, operation_datetime, submit_datetime, "
-                "doc_description, period_start, period_end, edinet_code, "
-                "issuer_edinet_code, subject_edinet_code"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                rows,
-            )
-        persisted_count = date_range_row_count(
-            conn, "edinet_documents", "doc_date", doc_date, doc_date
+    latest_at_iso = projection.latest_received_at.astimezone(UTC).isoformat(timespec="microseconds")
+    successful = projection.error is None and selected is not None
+    conn.execute("DELETE FROM edinet_documents WHERE doc_date = ?", (doc_date_iso,))
+    delete_overlapping_source_coverage(conn, "edinet_documents", doc_date, doc_date)
+    if rows:
+        conn.executemany(
+            "INSERT INTO edinet_documents("
+            "doc_date, sequence_number, doc_id, sec_code, doc_type_code, csv_flag, "
+            "xbrl_flag, legal_status, disclosure_status, withdrawal_status, "
+            "doc_info_edit_status, parent_doc_id, operation_datetime, submit_datetime, "
+            "doc_description, period_start, period_end, edinet_code, "
+            "issuer_edinet_code, subject_edinet_code"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
         )
-        record_source_coverage(
-            conn,
-            source="edinet_documents",
-            coverage_key=doc_date_iso,
-            coverage_start=doc_date_iso,
-            coverage_end=doc_date_iso,
-            record_count=persisted_count,
-            status="ok" if successful else "failed",
-            error=None if successful else projection.error or "no selected EDINET receipt",
-            fetched_at_utc=latest_at_iso,
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO edinet_document_lists("
-            "doc_date, process_datetime, result_count, selected_received_at_utc, "
-            "response_json, selected_receipt_id, latest_received_at_utc, rechecked_asof"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                doc_date_iso,
-                process_datetime,
-                result_count,
-                selected_received_at_iso,
-                response_json,
-                selected.receipt_id if selected is not None else None,
-                latest_at_iso,
-                rechecked_asof.isoformat() if successful and rechecked_asof is not None else None,
-            ),
-        )
-        if connection is None:
-            conn.commit()
-        return persisted_count
-    except BaseException:
-        if connection is None:
-            conn.rollback()
-        raise
-    finally:
-        if connection is None:
-            conn.close()
+    persisted_count = date_range_row_count(conn, "edinet_documents", "doc_date", doc_date, doc_date)
+    record_source_coverage(
+        conn,
+        source="edinet_documents",
+        coverage_key=doc_date_iso,
+        coverage_start=doc_date_iso,
+        coverage_end=doc_date_iso,
+        record_count=persisted_count,
+        status="ok" if successful else "failed",
+        error=None if successful else projection.error or "no selected EDINET receipt",
+        fetched_at_utc=latest_at_iso,
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO edinet_document_lists("
+        "doc_date, process_datetime, result_count, selected_received_at_utc, "
+        "response_json, selected_receipt_id, latest_received_at_utc, rechecked_asof"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            doc_date_iso,
+            process_datetime,
+            result_count,
+            selected_received_at_iso,
+            response_json,
+            selected.receipt_id if selected is not None else None,
+            latest_at_iso,
+            rechecked_asof.isoformat() if successful and rechecked_asof is not None else None,
+        ),
+    )
+    return persisted_count

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 from tests.helpers.jpx_earnings import FIXTURES, SOURCE_FILES
+from tests.helpers.jpx_source_store import copy_jpx_sources
 
 from baibai_engine.data_collection.providers.jpx.models import JPXResponse
 from baibai_engine.data_collection.providers.jpx.receipts import (
@@ -34,17 +35,6 @@ from baibai_jobs.maintenance.market import cli as app
 ASOF = date(2026, 10, 15)
 
 
-def _copy_source_only(source: Path, target: Path) -> None:
-    with sqlite3.connect(source) as original, open_connection(target) as fresh:
-        for table in ("jpx_source_bundles", "jpx_source_responses"):
-            rows = original.execute(f"SELECT * FROM {table}").fetchall()
-            columns = len(original.execute(f"PRAGMA table_info({table})").fetchall())
-            fresh.executemany(
-                f"INSERT INTO {table} VALUES ({','.join('?' for _ in range(columns))})", rows
-            )
-        fresh.commit()
-
-
 def test_earnings_index_filters_external_and_unrelated_links() -> None:
     html = b"""
     <a href="./files/kessan-1.xlsx">one</a>
@@ -65,7 +55,7 @@ def test_historical_regulation_urls_can_rebuild_without_current_registry_match(
     path = tmp_path / "market.sqlite"
     started = datetime.now(UTC)
     urls = {name: url + "?archive=1" for name, url in JPX_REGULATION_URLS.items()}
-    with open_connection(path) as conn:
+    with closing(open_connection(path)) as conn, conn:
         bundle_id = create_bundle(conn, "regulations", ASOF, started, tuple(urls.items()))
         for name, url in urls.items():
             retain_bundle_response(
@@ -91,7 +81,7 @@ def test_regulation_rebuild_rejects_incomplete_policy_or_format(
         sources.pop("取引停止")
     else:
         sources["整理銘柄"] = "https://www.jpx.co.jp/listing/market-alerts/supervision/notes"
-    with open_connection(path) as conn:
+    with closing(open_connection(path)) as conn, conn:
         bundle_id = create_bundle(conn, "regulations", ASOF, now, tuple(sources.items()))
         for name, url in sources.items():
             content_type = (
@@ -120,7 +110,7 @@ def test_calendar_manifest_must_equal_retained_index_links(tmp_path: Path) -> No
     path = tmp_path / "market.sqlite"
     now = datetime.now(UTC)
     wrong = "https://www.jpx.co.jp/listing/event-schedules/financial-announcement/kessan-other.xlsx"
-    with open_connection(path) as conn:
+    with closing(open_connection(path)) as conn, conn:
         bundle_id = create_bundle(
             conn,
             "earnings_calendar",
@@ -155,7 +145,7 @@ def test_cli_rebuild_is_offline_and_does_not_create_missing_store(
 ) -> None:
     path = tmp_path / "market.sqlite"
     now = datetime.now(UTC)
-    with open_connection(path) as conn:
+    with closing(open_connection(path)) as conn, conn:
         bundle_id = create_bundle(
             conn, "regulations", ASOF, now, tuple(JPX_REGULATION_URLS.items())
         )
@@ -168,7 +158,7 @@ def test_cli_rebuild_is_offline_and_does_not_create_missing_store(
             )
         complete_bundle(conn, bundle_id)
     replay_path = tmp_path / "replay.sqlite"
-    _copy_source_only(path, replay_path)
+    copy_jpx_sources(path, replay_path)
     with (
         patch.object(app, "load_project_env", side_effect=AssertionError("env")),
         patch("requests.Session", side_effect=AssertionError("session")),

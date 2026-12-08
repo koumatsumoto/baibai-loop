@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
-from pathlib import Path
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsRequest,
@@ -16,16 +15,13 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FullDayAttempt,
     FullDayContract,
     FullDayL1,
-    FullDayObjectStore,
 )
 from baibai_engine.storage.objects.r2 import ObjectStore
 
 PREFIX = "l1/jquants/master/v1/"
 HEAD_KEY = PREFIX + "head.json"
 FORMAT = "jquants-master-native-v1"
-MAX_PACK_BYTES = 16 * 1024 * 1024
 _CONTRACT = FullDayContract("master", PREFIX, FORMAT)
-MasterObjectStore = FullDayObjectStore
 
 
 class MasterAttempt(FullDayAttempt):
@@ -52,15 +48,7 @@ def is_master_for_day(request: JQuantsRequest, day: date) -> bool:
 
 
 class MasterL1(FullDayL1[MasterAttempt, FixedMasterL1]):
-    def __init__(self, store: MasterObjectStore, directory: Path) -> None:
-        super().__init__(
-            store,
-            directory,
-            contract=_CONTRACT,
-            attempt_type=MasterAttempt,
-            fixed_type=FixedMasterL1,
-            max_pack_bytes=lambda: MAX_PACK_BYTES,
-        )
+    fixed_type = FixedMasterL1
 
 
 def master_date_range(start: date, end: date) -> tuple[date, ...]:

@@ -90,7 +90,6 @@ def test_decodes_exact_native_fields_without_classifying_product_or_dropping_non
         {"exchange": "\tNYSE"},
         {"symbol": ""},
         {"symbol": "\nAAPL"},
-        {"name": "  "},
         {"name": 123},
         {"name": "Company\nShares"},
         {"name": "Company\u200b\nShares"},
@@ -104,15 +103,20 @@ def test_bad_row_invalidates_the_full_universe(changes):
         parse_alpaca_us_assets(_native(_asset(id=_OTHER_ID), _asset(**changes)))
 
 
-@pytest.mark.parametrize("present", [False, True], ids=["absent", "null"])
-def test_missing_or_null_name_is_neither_required_nor_invented(present):
-    row = _asset(name=None)
-    if not present:
-        del row["name"]
-    body = _native(row)
+@pytest.mark.parametrize(
+    "label",
+    [{}, {"name": None}, {"name": ""}, {"name": " \u00a0 "}],
+    ids=["absent", "null", "empty", "spaces"],
+)
+def test_missing_display_name_does_not_discard_the_active_inventory(label):
+    unnamed = _asset()
+    del unnamed["name"]
+    body = _native(_asset(id=_OTHER_ID, symbol="MSFT", name="Microsoft"), unnamed | label)
     receipt = AlpacaAssetsReceipt(_AT, body)
-    assert receipt.assets[0].name is None
-    assert receipt.assets[0].symbol == "AAPL"
+    assert [(asset.symbol, asset.name) for asset in receipt.assets] == [
+        ("MSFT", "Microsoft"),
+        ("AAPL", None),
+    ]
     assert receipt.body == body
 
 

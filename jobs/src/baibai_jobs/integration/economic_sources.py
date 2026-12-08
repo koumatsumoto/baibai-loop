@@ -284,7 +284,6 @@ def integrate(
         try:
             stage = publish_input(
                 guarded,
-                market=work / "unused-market",
                 economic=readback,
                 identity=identity,
                 asof=asof,

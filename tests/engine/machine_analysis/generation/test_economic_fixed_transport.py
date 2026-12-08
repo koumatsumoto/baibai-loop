@@ -1,9 +1,8 @@
 """Metadata transport is bounded; selection and failure semantics are unchanged."""
 
 import json
-from contextlib import closing, contextmanager
+from contextlib import closing
 from datetime import date
-from threading import Event, Lock, current_thread, main_thread
 
 import pytest
 from tests.engine.machine_analysis.generation.test_economic_fixed_inputs import (
@@ -12,7 +11,7 @@ from tests.engine.machine_analysis.generation.test_economic_fixed_inputs import 
     freeze,
     root,
 )
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import MemoryR2Store, expect_parallel_reads
 
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     confirm_source_response,
@@ -36,53 +35,17 @@ def seed_months(path):
         )
 
 
-class ConcurrentStore(MemoryR2Store):
-    def __init__(self):
-        super().__init__()
-        self.lock = Lock()
-        self.overlap = Event()
-        self.active = self.peak = 0
-
-    @contextmanager
-    def request(self):
-        # The caller's synchronous root lookup is not a block worker.
-        if current_thread() is main_thread():
-            yield
-            return
-        with self.lock:
-            self.active += 1
-            self.peak = max(self.peak, self.active)
-            if self.active >= 2:
-                self.overlap.set()
-        try:
-            self.overlap.wait(timeout=2)
-            yield
-        finally:
-            with self.lock:
-                self.active -= 1
-
-    def head(self, key):
-        with self.request():
-            return super().head(key)
-
-    def get_bytes(self, key):
-        with self.request():
-            return super().get_bytes(key)
-
-
 def test_block_requests_overlap_with_bounded_workers_and_exact_warm_results(tmp_path):
     path = tmp_path / "economic.sqlite"
     seed_months(path)
     original = path.read_bytes()
-    store = ConcurrentStore()
-    saved = freeze(store, path)
+    store = MemoryR2Store()
+    with expect_parallel_reads(store, "get_bytes", max_workers=8):
+        saved = freeze(store, path)
     assert len(root(store, saved)["months"]) == 3
-    assert 2 <= store.peak <= 8
     expected = current(path)
-    store.peak = 0
-    store.overlap.clear()
-    assert rebuild_economic_input(store, path, saved).context == expected
-    assert 2 <= store.peak <= 8
+    with expect_parallel_reads(store, "get_bytes", max_workers=8):
+        assert rebuild_economic_input(store, path, saved).context == expected
     retained = {key: value.body for key, value in store.values.items()}
     puts = len(store.put_keys)
     assert freeze(store, path) == saved

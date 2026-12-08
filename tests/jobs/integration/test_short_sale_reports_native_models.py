@@ -17,8 +17,8 @@ from baibai_engine.data_collection.providers.jquants.short_sale_reports_native i
     PREFIX,
     ShortSaleReportsL1,
 )
-from baibai_engine.machine_analysis.generation.short_sale_reports_inputs import (
-    INPUT_PREFIX,
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import (
+    SHORT_SALE_REPORTS_INPUT,
 )
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_jobs.integration.short_sale_reports_native import (
@@ -26,9 +26,7 @@ from baibai_jobs.integration.short_sale_reports_native import (
     materialize_saved_input,
     model_input,
 )
-from baibai_jobs.publication.l1_short_sale_reports_export import (
-    export_short_sale_reports_from_native_input,
-)
+from baibai_jobs.publication.l1_trading_activity_export import SHORT_SALE_REPORTS
 
 
 def rows(path):
@@ -81,7 +79,7 @@ def build(store, fixed, market, mirror, *, at=AT, previous=None):
         previous=previous,
     )
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as snapshot:
-        exported = export_short_sale_reports_from_native_input(
+        exported = SHORT_SALE_REPORTS.export(
             source_snapshot=snapshot,
             saved=saved,
             mirror_root=mirror,
@@ -116,7 +114,10 @@ def test_equal_recheck_keeps_order_duplicates_and_reuses_objects(tmp_path):
     assert not [key for key in store.get_keys if key.startswith(PREFIX + "packs/")]
     assert HEAD_KEY not in store.get_keys
     prior_selection = prior_saved.descriptor["selection_sha256"]
-    assert store.get_keys.count(f"{INPUT_PREFIX}selections/{prior_selection}.json") == 1
+    assert (
+        store.get_keys.count(f"{SHORT_SALE_REPORTS_INPUT.prefix}selections/{prior_selection}.json")
+        == 1
+    )
     assert {obj.key for part in newer.partitions for obj in part.objects} == old_objects
     early = (DAY - timedelta(days=2)).isoformat()
     with closing(sqlite3.connect(market)) as conn:
@@ -180,7 +181,7 @@ def test_fixed_raw_short_sale_input_can_rebuild_with_current_code(tmp_path):
 def test_old_boolean_projection_is_rebuilt_once_then_reused(tmp_path, monkeypatch, boolean):
     from baibai_engine.machine_analysis.observations import jquants_writer
     from baibai_jobs.integration import short_sale_reports_native as projection
-    from baibai_jobs.publication import l1_short_sale_reports_export as exporter
+    from baibai_jobs.publication import l1_trading_activity_export as exporter
 
     store, owner, market, mirror, _, _ = fixture(tmp_path)
     owner.commit([attempt("boolean", at=AT + timedelta(hours=1), rows=records(ratio=boolean))])
@@ -238,7 +239,7 @@ def test_old_text_coercion_cache_rebuilds_same_fixed_report_without_changing_ori
     from baibai_engine.machine_analysis.observations import jquants_writer
     from baibai_engine.storage.snapshots.contracts import PROJECTION_REVISION_METADATA_KEY
     from baibai_jobs.integration import short_sale_reports_native as projection
-    from baibai_jobs.publication import l1_short_sale_reports_export as publication
+    from baibai_jobs.publication import l1_trading_activity_export as publication
 
     store, owner, market, mirror, _, _ = fixture(tmp_path)
     at = AT + timedelta(hours=1)

@@ -5,11 +5,21 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, ConfigDict, Field, StringConstraints
+from pydantic import BeforeValidator, ConfigDict, Field, StringConstraints, ValidationInfo
 
 from baibai_engine.primitives.stocks import normalize_ticker
 
 _CONFIG = ConfigDict(frozen=True, strict=True, extra="forbid", allow_inf_nan=False)
+
+
+def _integer_version(value: object, info: ValidationInfo) -> object:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{info.field_name} must be an integer")
+    return value
+
+
+# Literal[1] alone accepts True and 1.0; keep the version number owned by its document.
+INTEGER_VERSION = BeforeValidator(_integer_version)
 
 
 _TICKER = r"^[0-9A-Z]{4}$"

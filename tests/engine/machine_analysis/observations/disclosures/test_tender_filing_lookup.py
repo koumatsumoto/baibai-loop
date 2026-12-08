@@ -153,9 +153,10 @@ def test_later_receipt_must_not_resurrect_a_filing_at_the_same_old_cutoff(tmp_pa
         return EdinetListReceipt(str(uuid4()), day, stamp.astimezone(UTC), source)
 
     def persist(receipts):
-        store_edinet_document_projection(
-            market, project_document_list(receipts), rechecked_asof=None
-        )
+        with closing(open_connection(market)) as conn, conn:
+            store_edinet_document_projection(
+                conn, project_document_list(receipts), rechecked_asof=None
+            )
 
     def read():
         with closing(open_connection(market)) as conn:

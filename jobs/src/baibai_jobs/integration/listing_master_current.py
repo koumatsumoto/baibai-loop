@@ -17,7 +17,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
     ListingMarket,
     ObservedListing,
-    VerifiedListingEvent,
     refresh_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
@@ -35,7 +34,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     decode_current_listing_market,
     decode_current_listing_master,
     encode_current_listing_master,
-    read_bound_rakuten_scope,
 )
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     RakutenOrdinaryRow,
@@ -178,7 +176,6 @@ def refresh_current_listing_master(
     received_at: datetime,
     observations: Iterable[ObservedListing],
     complete: bool,
-    verified_events: Iterable[VerifiedListingEvent] = (),
     nasdaq_directories: tuple[NasdaqDirectoryVersion, ...] | None = None,
 ) -> ListingUpdateStatus:
     """Replace just one market after validating a complete source observation."""
@@ -189,7 +186,6 @@ def refresh_current_listing_master(
         received_at=received_at,
         observations=observations,
         complete=complete,
-        verified_events=verified_events,
         nasdaq_directories=nasdaq_directories,
     )
     return apply_listing_market_update(store, market, prepare)
@@ -203,7 +199,6 @@ def prepare_listing_market_update(
     received_at: datetime,
     observations: Iterable[ObservedListing],
     complete: bool,
-    verified_events: Iterable[VerifiedListingEvent] = (),
     nasdaq_directories: tuple[NasdaqDirectoryVersion, ...] | None = None,
 ) -> ListingMarketUpdate:
     """Validate the input once and derive its replacement against a supplied prior."""
@@ -215,7 +210,7 @@ def prepare_listing_market_update(
     versions = checked_nasdaq_directory_versions(
         nasdaq_directories, market=market, source=source, session=session
     )
-    rows, events = tuple(observations), tuple(verified_events)
+    rows = tuple(observations)
     clock = (session, received_at)
 
     def prepare(prior: CurrentListingMarket | None) -> CurrentListingMarket | None:
@@ -235,7 +230,6 @@ def prepare_listing_market_update(
             session=session,
             observations=rows,
             complete=complete,
-            verified_events=events,
         )
         if prior is None:
             return CurrentListingMarket(updated_slice, source, received_at, len(rows), versions)
@@ -344,37 +338,6 @@ def _bound_rakuten_rows(
             )
         )
     return tuple(sorted(rows, key=lambda row: row.listing_key))
-
-
-def read_current_rakuten_scope(
-    current: CurrentListingMarket | None, *, expected_session: date, cutoff: datetime
-) -> CurrentRakutenScope | None:
-    """Return a complete broker intersection for this active US listing set or None."""
-    if cutoff.utcoffset() is None:
-        raise ValueError("Rakuten cutoff requires a timezone")
-    if cutoff.astimezone(RAKUTEN_SCOPE_ZONE).date() != expected_session:
-        return None
-    return read_bound_rakuten_scope(current, session=expected_session, cutoff=cutoff)
-
-
-def refresh_current_us_rakuten_scope(
-    store: ListingMasterStore,
-    *,
-    snapshot: RakutenOrdinarySnapshot | None,
-    catalog_venue_counts: Mapping[str, int],
-    bindings: Iterable[RakutenListingBinding],
-    expected_session: date,
-    cutoff: datetime,
-) -> ListingUpdateStatus:
-    """Replace only broker facts from a complete current pair; never create exchange listings."""
-    prepare = prepare_rakuten_scope_update(
-        snapshot=snapshot,
-        catalog_venue_counts=catalog_venue_counts,
-        bindings=bindings,
-        expected_session=expected_session,
-        cutoff=cutoff,
-    )
-    return apply_listing_market_update(store, "US", prepare)
 
 
 def prepare_rakuten_scope_update(

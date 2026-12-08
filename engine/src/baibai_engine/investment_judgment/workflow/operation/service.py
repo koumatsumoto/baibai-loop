@@ -180,49 +180,44 @@ class OperationService:
         ):
             raise OperationConflictError("position-review Operation admits only holding targets")
         initialize_database(self._db_path, require_empty_on_bootstrap=True)
-        with closing(connect_existing(self._db_path)) as connection:
+        with closing(connect_existing(self._db_path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
+            active = connection.execute(
+                "SELECT operation_id FROM operation_session WHERE status = 'active'"
+            ).fetchone()
+            if active is not None:
+                raise OperationConflictError(
+                    f"active operation already exists: {active['operation_id']}"
+                )
             try:
-                active = connection.execute(
-                    "SELECT operation_id FROM operation_session WHERE status = 'active'"
-                ).fetchone()
-                if active is not None:
-                    raise OperationConflictError(
-                        f"active operation already exists: {active['operation_id']}"
-                    )
-                try:
-                    validate_selection(connection, selection, now=started_at)
-                except ValueError as error:
-                    raise OperationConflictError(str(error)) from error
-                progress = validate_progress(
-                    connection,
-                    selection,
-                    progress_binding(payload),
-                    now=started_at,
-                    complete=False,
+                validate_selection(connection, selection, now=started_at)
+            except ValueError as error:
+                raise OperationConflictError(str(error)) from error
+            progress = validate_progress(
+                connection,
+                selection,
+                progress_binding(payload),
+                now=started_at,
+                complete=False,
+            )
+            if progress.proposal_ref is not None:
+                raise OperationConflictError(
+                    "bind a Proposal after starting its Research Operation"
                 )
-                if progress.proposal_ref is not None:
-                    raise OperationConflictError(
-                        "bind a Proposal after starting its Research Operation"
-                    )
-                if progress.outcomes:
-                    payload = with_progress(payload, progress)
-                del selection
-                operation_id = f"research-op-{uuid4().hex}"
-                operation = OperationSession(
-                    operation_id=operation_id,
-                    session_kind=session_kind,
-                    status="active",
-                    as_of=as_of,
-                    ticker=ticker,
-                    started_at=started_at,
-                    payload=payload,
-                )
-                _insert(connection, operation)
-                connection.commit()
-            except BaseException:
-                connection.rollback()
-                raise
+            if progress.outcomes:
+                payload = with_progress(payload, progress)
+            del selection
+            operation_id = f"research-op-{uuid4().hex}"
+            operation = OperationSession(
+                operation_id=operation_id,
+                session_kind=session_kind,
+                status="active",
+                as_of=as_of,
+                ticker=ticker,
+                started_at=started_at,
+                payload=payload,
+            )
+            _insert(connection, operation)
         return operation
 
     def checkpoint(

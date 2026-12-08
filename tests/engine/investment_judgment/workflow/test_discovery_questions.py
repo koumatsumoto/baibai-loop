@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 import pytest
-from tests.engine.investment_judgment.workflow.test_technical_financial_context import seed
+from tests.helpers.archived_technical_financial import seed_archived_context
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.workflow.discovery import PriceCoordinateMinimum, _explore
@@ -146,7 +146,7 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     import baibai_engine.machine_analysis.screening.selection_query as screening_query
 
     runs = tmp_path / "runs"
-    gen, source, _ = seed(runs)
+    gen, source, _ = seed_archived_context(runs)
     rows = tuple(
         observation(ticker, book_equity={"amount_yen": 0} if ticker == "2345" else None)
         for ticker in source.universe_tickers
@@ -307,7 +307,13 @@ def test_explicit_comparison_does_not_mix_groups_or_fill_a_missing_value():
     ]
     assert _explore(
         many, [r["ticker"] for r in many], question="universe", page=0, minimum=minimum
-    )["next_args"] == ["--discovery-question", "universe", *minimum.args(), "--screening-page", "1"]
+    )["next_args"] == [
+        "--discovery-question",
+        "universe",
+        *minimum.args(),
+        "--screening-page",
+        "1",
+    ]
     with pytest.raises(ValueError, match="finite"):
         PriceCoordinateMinimum("earning_power", "annual_ttm", "reported", float("nan"))
 
@@ -317,7 +323,7 @@ def test_cli_implicit_discovery_stops_at_newest_old_index(
     tmp_path, monkeypatch, capsys, with_older_current
 ):
     runs, app = tmp_path / "runs", tmp_path / "absent-app"
-    generation, source, now = seed(runs)
+    generation, source, now = seed_archived_context(runs)
     store = ScreeningSelectionStore(runs)
     rows = tuple(observation(ticker) for ticker in source.universe_tickers)
     with monkeypatch.context() as patch:

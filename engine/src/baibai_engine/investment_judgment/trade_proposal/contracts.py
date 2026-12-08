@@ -13,10 +13,10 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
-    field_validator,
     model_validator,
 )
 
+from baibai_engine.investment_judgment.contracts import INTEGER_VERSION
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.stock_assessment.document import AssessmentRef
 from baibai_engine.investment_judgment.workflow.selection import ResearchTarget
@@ -503,7 +503,7 @@ class TradeProposalDraft(_ProposalValue):
     """作者と独立Reviewerが固定する本文。発行時計はserviceが所有する。"""
 
     kind: Literal["investment_proposal"] = "investment_proposal"
-    schema_version: Literal[3] = 3
+    schema_version: Annotated[Literal[3], INTEGER_VERSION] = 3
     proposal_id: ProposalId
     as_of: ISODate
     prepared_at: Instant
@@ -519,13 +519,6 @@ class TradeProposalDraft(_ProposalValue):
     liquidity_context: JsonTuple[LiquidityContext | GeneratedLiquidityContext] = ()
     warnings: JsonTuple[NonEmptyStr] = ()
     portfolio_exposure: PortfolioExposure
-
-    @field_validator("schema_version", mode="before")
-    @classmethod
-    def _strict_version(cls, value: object) -> object:
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError("schema_version must be an integer")
-        return value
 
     @model_validator(mode="after")
     def _scope_and_terms(self) -> Self:

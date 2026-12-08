@@ -8,8 +8,8 @@ from collections.abc import Sequence
 from baibai_engine.data_collection.receipts.articles.contracts import utc_day
 from baibai_engine.data_collection.receipts.articles.store import (
     ArticleStoreError,
-    read_body,
     read_receipt,
+    read_receipt_body,
 )
 from baibai_engine.machine_analysis.observations.articles.contracts import (
     ArticleExtractionArtifact,
@@ -50,7 +50,7 @@ def save_projection(
         )
     if observations:
         # Every item is bound above to the run's single original body.
-        read_body(conn, observations[0].body_ref)
+        read_receipt_body(conn, receipt)
     # A failed write must not leave only half of a native projection in a caller transaction.
     if not conn.in_transaction:
         conn.execute("BEGIN")

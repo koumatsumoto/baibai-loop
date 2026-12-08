@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import date
-from pathlib import Path
 from typing import Any
 
 from baibai_engine.data_collection.providers.jquants.contracts import RetainedRequest
@@ -14,7 +13,6 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FullDayAttempt,
     FullDayContract,
     FullDayL1,
-    FullDayObjectStore,
     read_full_day_requests,
     verify_migrated_full_day_receipts,
 )
@@ -45,15 +43,7 @@ class FixedShortSaleReportsL1(FixedFullDayL1):
 
 
 class ShortSaleReportsL1(FullDayL1[ShortSaleReportsAttempt, FixedShortSaleReportsL1]):
-    def __init__(self, store: FullDayObjectStore, directory: Path) -> None:
-        super().__init__(
-            store,
-            directory,
-            contract=_CONTRACT,
-            attempt_type=ShortSaleReportsAttempt,
-            fixed_type=FixedShortSaleReportsL1,
-            max_pack_bytes=lambda: 16 * 1024 * 1024,
-        )
+    fixed_type = FixedShortSaleReportsL1
 
 
 def plan_short_sale_days(

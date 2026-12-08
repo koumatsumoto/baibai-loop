@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qsl
 
 import pytest
+from tests.helpers.native_handoff import accept_and_merge, receipt_state, recovery_plans
 from tests.helpers.provider_fixtures import _dashboard_payload, _estat_payload, _FakeResponse
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -17,8 +18,6 @@ import baibai_jobs.acquisition.economic_staging as staging
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
 from baibai_engine.data_collection.acquisition.policy import (
-    explicit_recovery_ranges,
-    recovery_ranges,
     source_policy,
 )
 from baibai_engine.data_collection.catalog import load_sources
@@ -26,7 +25,6 @@ from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
-    accept_rechecks,
     export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import (
@@ -37,7 +35,6 @@ from baibai_engine.data_collection.transport.context import FetchContext
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
 )
-from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 SOURCES = sorted(
     (item for item in load_sources().values() if source_policy(item).acquisition_group == "estat"),
@@ -69,25 +66,6 @@ def _native(item, month, *, value="20.0", unit="index", provisional="1"):
         }
         period = f"{month.year:04d}{month.month:02d}00"
     return {**identity, "@time": period, "@unit": unit, "$": value}
-
-
-def _state(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            table: sorted(tuple(row) for row in connection.execute(f"SELECT * FROM {table}"))
-            for table in (*store.RECEIPT_KEYS, *store.CONFIRMATION_TABLES)
-        }
-
-
-def _plans(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            item.source_id: (
-                recovery_ranges(connection, item, DAY),
-                explicit_recovery_ranges(connection, item, DAY),
-            )
-            for item in SOURCES
-        }
 
 
 def _seed(path):
@@ -237,23 +215,23 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
                 ),
             )
             patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        assert inputs.publish_inputs(
+        stage = inputs.publish_input(
             remote,
-            market=directory / "unused",
             economic=canonical,
             identity="fixed",
             asof=DAY,
             generations={"economic_etag": "fixed-seed"},
-            only_group=GROUP,
-        ) == {"updated": [GROUP], "failed": []}
+            group=GROUP,
+        )
+        assert stage == f"{GROUP}-fixed"
     database = directory / "input.sqlite"
     assert inputs.load_input(remote, GROUP, database, directory / "loaded")[
         "canonical_generations"
     ] == {"economic_etag": "fixed-seed"}
     assert canonical.read_bytes() == before
-    assert _plans(database) == _plans(canonical)
+    assert recovery_plans(database, SOURCES, DAY) == recovery_plans(canonical, SOURCES, DAY)
     if mode == "planning":
-        actual, original = _state(database), _state(canonical)
+        actual, original = receipt_state(database), receipt_state(canonical)
         assert not actual["economic_source_records"]
         assert not actual["economic_source_documents"]
         for table in ("economic_source_runs", *store.CONFIRMATION_TABLES):
@@ -271,13 +249,6 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
     return raw, status, json.loads((packet / "result.json").read_text())
 
 
-def _integrate(raw, canonical, accepted):
-    result = accept_rechecks(raw, canonical, accepted)
-    merge_stores(accepted, canonical)
-    verify_stores(accepted, canonical)
-    return result
-
-
 def test_both_estat_providers_preserve_group_requests_receipts_and_recovery(
     tmp_path, source, monkeypatch
 ):
@@ -289,7 +260,7 @@ def test_both_estat_providers_preserve_group_requests_receipts_and_recovery(
             root = Path(temporary)
             canonical = root / "canonical.sqlite"
             _seed(canonical)
-            original, initial = _state(canonical), _plans(canonical)
+            original, initial = receipt_state(canonical), recovery_plans(canonical, SOURCES, DAY)
             assert len(set(initial.values())) == 4
             phases = []
             for phase in (1, 2, 3):
@@ -309,22 +280,22 @@ def test_both_estat_providers_preserve_group_requests_receipts_and_recovery(
                     raw, status, report = _acquire(directory, canonical, mode, source, monkeypatch)
                     assert status == int(phase == 1)
                     raw_bytes = raw.read_bytes()
-                    acceptance = _integrate(raw, canonical, directory / "accepted.sqlite")
+                    acceptance = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                     assert not acceptance["late_recovery_required"]
                     assert raw.read_bytes() == raw_bytes
                     assert {item[0] for item in source.calls} == {
                         item.source_id for item in SOURCES
                     }
                     assert all(row["history_recovery_required"] for row in report["sources"])
-                    plans = _plans(canonical)
+                    plans = recovery_plans(canonical, SOURCES, DAY)
                     for item in SOURCES:
                         old = initial[item.source_id]
                         expected = old[0] if phase == 1 and item.source_id == FAILED else ()
                         assert plans[item.source_id] == (expected, old[1])
                     phases.append(
                         (
-                            _state(raw),
-                            _state(canonical),
+                            receipt_state(raw),
+                            receipt_state(canonical),
                             report,
                             acceptance,
                             source.calls[:],
@@ -349,12 +320,12 @@ def test_both_estat_providers_preserve_group_requests_receipts_and_recovery(
                             == ()
                         )
             assert set(original["economic_source_records"]) <= set(
-                _state(canonical)["economic_source_records"]
+                receipt_state(canonical)["economic_source_records"]
             )
             # Same content in phase 1 advances confirmation, not a new body vintage.
             changed = [
                 row
-                for row in _state(canonical)["economic_source_records"]
+                for row in receipt_state(canonical)["economic_source_records"]
                 if row[:2] == (CPI, MONTH.isoformat())
             ]
             assert len(changed) == 3  # initial A, corrected B, and actual return to A
@@ -394,7 +365,7 @@ def test_api_without_monthly_cells_does_not_withdraw_existing_cpi(
         raw, status, report = _acquire(directory, canonical, mode, source, monkeypatch)
         assert status == 1
         assert {row["source_id"] for row in report["sources"] if row["status"] == "failed"} == {CPI}
-        receipts = _state(raw)
+        receipts = receipt_state(raw)
         assert {row[0] for row in receipts["economic_source_records"]} == {
             item.source_id for item in SOURCES if item.source_id != CPI
         }
@@ -402,7 +373,7 @@ def test_api_without_monthly_cells_does_not_withdraw_existing_cpi(
         assert len(failed) == 1
         assert failed[0][6:8] == ("failed", 0)
         assert "response contains no monthly cells" in failed[0][8]
-        _integrate(raw, canonical, directory / "accepted.sqlite")
+        accept_and_merge(raw, canonical, directory / "accepted.sqlite")
     assert service.get_range(series, start=MONTH, end=MONTH) == before
 
 
@@ -425,16 +396,16 @@ def test_late_or_conflicting_same_clock_estat_response_keeps_fresh_canonical(
                     directory = Path(work)
                     raw, status, _ = _acquire(directory, original, mode, source, monkeypatch, CPI)
                     assert status == 0
-                    before = _state(canonical)
+                    before = receipt_state(canonical)
                     if index == 1 and hour == 2:
                         with pytest.raises(EconomicReceiptConflict):
-                            _integrate(raw, canonical, directory / "accepted.sqlite")
+                            accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                     else:
-                        result = _integrate(raw, canonical, directory / "accepted.sqlite")
+                        result = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                         assert bool(result["late_recovery_required"]) == (index == 1)
                     if index == 1:
                         assert (
-                            _state(canonical)["economic_source_records"]
+                            receipt_state(canonical)["economic_source_records"]
                             == before["economic_source_records"]
                         )
     assert original.read_bytes() == original_bytes
@@ -444,18 +415,15 @@ def test_unknown_estat_planning_format_cannot_become_a_receipt_handoff(tmp_path)
     canonical = tmp_path / "canonical.sqlite"
     _seed(canonical)
     remote = MemoryR2Store()
-    assert (
-        inputs.publish_inputs(
-            remote,
-            market=tmp_path / "unused",
-            economic=canonical,
-            identity="unknown-wire",
-            asof=DAY,
-            generations={"economic_etag": "fixed"},
-            only_group=GROUP,
-        )["failed"]
-        == []
+    stage = inputs.publish_input(
+        remote,
+        economic=canonical,
+        identity="unknown-wire",
+        asof=DAY,
+        generations={"economic_etag": "fixed"},
+        group=GROUP,
     )
+    assert stage == f"{GROUP}-unknown-wire"
     key = f"coordination/source-inputs/{GROUP}-unknown-wire/handoff.json"
     manifest = json.loads(remote.get_bytes(key))
     manifest["receipt_format"] = "estat-acquisition-input-v999"

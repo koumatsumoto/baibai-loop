@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+
+from tests.helpers.native_margin_sources import seed_projected_partition
 
 from baibai_engine.machine_analysis.observations.jquants_writer import (
     store_jquants_all_issues_daily_margin,
@@ -40,7 +43,9 @@ class WeeklyMarginStoreTest(unittest.TestCase):
         # An examined week gets a zero-row coverage claim; an unexamined week does not.
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
-            persisted = store_jquants_weekly_margin(db, [], week_end=date(2017, 5, 5))
+            persisted = seed_projected_partition(
+                store_jquants_weekly_margin, db, [], week_end=date(2017, 5, 5)
+            )
 
             self.assertEqual(persisted, 0)
             with closing(open_connection(db)) as conn:
@@ -55,20 +60,18 @@ class WeeklyMarginStoreTest(unittest.TestCase):
     def test_secondary_issue_lines_are_excluded_not_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
-            persisted = store_jquants_weekly_margin(
+            persisted = seed_projected_partition(
+                store_jquants_weekly_margin,
                 db,
                 [self._record("72030"), self._record("72035")],
                 week_end=date(2026, 7, 24),
             )
 
-            conn = open_connection(db)
-            try:
+            with closing(open_connection(db)) as conn:
                 status = conn.execute(
                     "SELECT status, error FROM source_coverage WHERE source = ?",
                     ("jquants_weekly_margin",),
                 ).fetchone()
-            finally:
-                conn.close()
             self.assertEqual(persisted, 1)
             self.assertEqual(status, ("ok", None))
 
@@ -77,7 +80,8 @@ class WeeklyMarginStoreTest(unittest.TestCase):
         # state. Treating it as missing would erase the distinction the axes need.
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
-            store_jquants_weekly_margin(
+            seed_projected_partition(
+                store_jquants_weekly_margin,
                 db,
                 [self._record("13010", ShrtVol=0.0, ShrtStdVol=0.0, ShrtNegVol=0.0, IssType="1")],
                 week_end=date(2026, 7, 24),
@@ -94,9 +98,16 @@ class WeeklyMarginStoreTest(unittest.TestCase):
     def test_an_empty_payload_replaces_a_stored_week(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
-            store_jquants_weekly_margin(db, [self._record("72030")], week_end=date(2026, 7, 24))
+            seed_projected_partition(
+                store_jquants_weekly_margin, db, [self._record("72030")], week_end=date(2026, 7, 24)
+            )
 
-            self.assertEqual(store_jquants_weekly_margin(db, [], week_end=date(2026, 7, 24)), 0)
+            self.assertEqual(
+                seed_projected_partition(
+                    store_jquants_weekly_margin, db, [], week_end=date(2026, 7, 24)
+                ),
+                0,
+            )
 
             with closing(open_connection(db)) as conn:
                 self.assertEqual(
@@ -104,31 +115,32 @@ class WeeklyMarginStoreTest(unittest.TestCase):
                 )
 
     def test_weekly_store_rejects_post_transition_daily_dates(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            db = Path(tmp) / "market.sqlite"
+        with closing(sqlite3.connect(":memory:")) as connection:
             with self.assertRaisesRegex(ValueError, "legacy weekly series"):
                 store_jquants_weekly_margin(
-                    db,
-                    [self._record("72030")],
-                    week_end=date(2026, 9, 25),
+                    connection, [self._record("72030")], week_end=date(2026, 9, 25)
                 )
-            self.assertFalse(db.exists())
+            self.assertEqual(connection.execute("SELECT name FROM sqlite_schema").fetchall(), [])
 
     def test_wrong_balance_date_marks_week_partial_instead_of_reusing_old_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
             day = date(2026, 7, 24)
-            store_jquants_weekly_margin(db, [self._record("72030")], week_end=day)
+            seed_projected_partition(
+                store_jquants_weekly_margin, db, [self._record("72030")], week_end=day
+            )
 
             self.assertEqual(
-                store_jquants_weekly_margin(
-                    db, [self._record("72030", Date="2026-07-17")], week_end=day
+                seed_projected_partition(
+                    store_jquants_weekly_margin,
+                    db,
+                    [self._record("72030", Date="2026-07-17")],
+                    week_end=day,
                 ),
                 0,
             )
 
-            conn = open_connection(db)
-            try:
+            with closing(open_connection(db)) as conn:
                 self.assertEqual(
                     conn.execute(
                         "SELECT record_count, status FROM source_coverage "
@@ -136,8 +148,6 @@ class WeeklyMarginStoreTest(unittest.TestCase):
                     ).fetchall(),
                     [(0, "partial")],
                 )
-            finally:
-                conn.close()
 
 
 class MarginPublicationTransitionStoreTest(unittest.TestCase):
@@ -159,7 +169,8 @@ class MarginPublicationTransitionStoreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
             with self.assertRaisesRegex(ValueError, "daily all-issues series"):
-                store_jquants_all_issues_daily_margin(
+                seed_projected_partition(
+                    store_jquants_all_issues_daily_margin,
                     db,
                     [self._all_issues_record("72030", date(2026, 9, 18))],
                     balance_date=date(2026, 9, 18),
@@ -167,11 +178,13 @@ class MarginPublicationTransitionStoreTest(unittest.TestCase):
 
             balance_date = date(2026, 9, 25)
             record = self._all_issues_record("72030", balance_date)
-            persisted = store_jquants_all_issues_daily_margin(
-                db, [record, record], balance_date=balance_date
+            persisted = seed_projected_partition(
+                store_jquants_all_issues_daily_margin,
+                db,
+                [record, record],
+                balance_date=balance_date,
             )
-            conn = open_connection(db)
-            try:
+            with closing(open_connection(db)) as conn:
                 row_count = conn.execute(
                     "SELECT COUNT(*) FROM jquants_all_issues_daily_margin"
                 ).fetchone()[0]
@@ -179,8 +192,6 @@ class MarginPublicationTransitionStoreTest(unittest.TestCase):
                     "SELECT status FROM source_coverage "
                     "WHERE source = 'jquants_all_issues_daily_margin'"
                 ).fetchone()[0]
-            finally:
-                conn.close()
             self.assertEqual(persisted, 1)
             self.assertEqual(row_count, 1)
             self.assertEqual(status, "ok")
@@ -189,14 +200,16 @@ class MarginPublicationTransitionStoreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
             balance_date = date(2026, 9, 25)
-            store_jquants_all_issues_daily_margin(
+            seed_projected_partition(
+                store_jquants_all_issues_daily_margin,
                 db,
                 [self._all_issues_record("72030", balance_date)],
                 balance_date=balance_date,
             )
 
             self.assertEqual(
-                store_jquants_all_issues_daily_margin(
+                seed_projected_partition(
+                    store_jquants_all_issues_daily_margin,
                     db,
                     [self._all_issues_record("72030", date(2026, 9, 28))],
                     balance_date=balance_date,
@@ -204,8 +217,7 @@ class MarginPublicationTransitionStoreTest(unittest.TestCase):
                 0,
             )
 
-            conn = open_connection(db)
-            try:
+            with closing(open_connection(db)) as conn:
                 self.assertEqual(
                     conn.execute(
                         "SELECT record_count, status FROM source_coverage "
@@ -213,26 +225,22 @@ class MarginPublicationTransitionStoreTest(unittest.TestCase):
                     ).fetchall(),
                     [(0, "partial")],
                 )
-            finally:
-                conn.close()
 
     def test_missing_daily_balance_fields_are_partial_and_remain_retryable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
             balance_date = date(2026, 9, 25)
-            persisted = store_jquants_all_issues_daily_margin(
+            persisted = seed_projected_partition(
+                store_jquants_all_issues_daily_margin,
                 db,
                 [{"Date": balance_date.isoformat(), "Code": "72030"}],
                 balance_date=balance_date,
             )
-            conn = open_connection(db)
-            try:
+            with closing(open_connection(db)) as conn:
                 coverage = conn.execute(
                     "SELECT status, record_count FROM source_coverage "
                     "WHERE source = 'jquants_all_issues_daily_margin'"
                 ).fetchone()
-            finally:
-                conn.close()
 
             self.assertEqual(persisted, 0)
             self.assertEqual(coverage, ("partial", 0))
@@ -263,15 +271,15 @@ class MarginPublicationTransitionStoreTest(unittest.TestCase):
                 "LongStdOutChg": 10,
                 "TSEMrgnRegCls": "委託保証金率50%",
             }
-            store_jquants_margin_alerts(
+            seed_projected_partition(
+                store_jquants_margin_alerts,
                 db,
                 [record],
                 requested_start=publication_date,
                 requested_end=publication_date,
             )
 
-            conn = open_connection(db)
-            try:
+            with closing(open_connection(db)) as conn:
                 self.assertEqual(
                     conn.execute(
                         "SELECT publication_date, applied_date, tse_margin_regulation_classification "
@@ -285,28 +293,24 @@ class MarginPublicationTransitionStoreTest(unittest.TestCase):
                 daily_count = conn.execute(
                     "SELECT COUNT(*) FROM jquants_all_issues_daily_margin"
                 ).fetchone()[0]
-            finally:
-                conn.close()
             self.assertEqual((weekly_count, daily_count), (0, 0))
 
     def test_margin_alert_missing_observation_fields_is_partial(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "market.sqlite"
             publication_date = date(2026, 8, 10)
-            persisted = store_jquants_margin_alerts(
+            persisted = seed_projected_partition(
+                store_jquants_margin_alerts,
                 db,
                 [{"PubDate": publication_date.isoformat(), "Code": "72030"}],
                 requested_start=publication_date,
                 requested_end=publication_date,
             )
-            conn = open_connection(db)
-            try:
+            with closing(open_connection(db)) as conn:
                 coverage = conn.execute(
                     "SELECT status, record_count FROM source_coverage "
                     "WHERE source = 'jquants_margin_alerts'"
                 ).fetchone()
-            finally:
-                conn.close()
 
             self.assertEqual(persisted, 0)
             self.assertEqual(coverage, ("partial", 0))
