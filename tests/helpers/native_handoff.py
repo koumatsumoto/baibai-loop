@@ -2,15 +2,21 @@
 
 import json
 from contextlib import closing
+from datetime import UTC, datetime
 
 from baibai_engine.data_collection.acquisition.policy import (
     explicit_recovery_ranges,
     recovery_ranges,
 )
 from baibai_engine.data_collection.receipts.native_sources import store as native_store
-from baibai_engine.data_collection.receipts.native_sources.handoff import accept_rechecks
+from baibai_engine.data_collection.receipts.native_sources.handoff import (
+    accept_rechecks,
+    export_receipts,
+)
+from baibai_jobs.acquisition import source_inputs
 from baibai_jobs.acquisition.economic_staging import save_fred_handoff, save_handoff
 from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
+from tests.helpers.r2_store import MemoryR2Store
 
 
 def stage(
@@ -95,3 +101,39 @@ def accept_and_merge(raw, canonical, accepted):
     merge_stores(accepted, canonical)
     verify_stores(accepted, canonical)
     return result
+
+
+def prepare_acquisition_input(directory, canonical, mode, *, group, sources, day):
+    """実発行する省容量入力と、同じ原本から直接作る比較用の全行入力を区別する。"""
+    database = directory / "input.sqlite"
+    before = canonical.read_bytes()
+    if mode == "full":
+        export_receipts(
+            canonical,
+            database,
+            source_ids=[item.source_id for item in sources],
+            since=datetime.min.replace(tzinfo=UTC),
+        )
+    else:
+        assert mode == "planning"
+        remote = MemoryR2Store()
+        generations = {"economic_etag": "fixed-seed"}
+        stage = source_inputs.publish_input(
+            remote,
+            economic=canonical,
+            identity="fixed",
+            asof=day,
+            generations=generations,
+            group=group,
+        )
+        assert stage == f"{group}-fixed"
+        report = source_inputs.load_input(remote, group, database, directory / "loaded")
+        assert report["canonical_generations"] == generations
+        current, original = receipt_state(database), receipt_state(canonical)
+        assert not current["economic_source_records"]
+        assert not current["economic_source_documents"]
+        for table in ("economic_source_runs", *native_store.CONFIRMATION_TABLES):
+            assert current[table] == original[table]
+    assert canonical.read_bytes() == before
+    assert recovery_plans(database, sources, day) == recovery_plans(canonical, sources, day)
+    return database

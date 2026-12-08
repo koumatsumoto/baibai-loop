@@ -9,12 +9,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from tests.helpers.native_handoff import accept_and_merge, receipt_state, recovery_plans
+from tests.helpers.native_handoff import (
+    accept_and_merge,
+    prepare_acquisition_input,
+    receipt_state,
+    recovery_plans,
+)
 from tests.helpers.provider_fixtures import _boj_workbook_bytes, _FakeResponse
-from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
-import baibai_jobs.acquisition.economic_staging as staging
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
 from baibai_engine.data_collection.acquisition.policy import (
@@ -28,7 +31,6 @@ from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
-    export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import (
     read_snapshots,
@@ -226,43 +228,10 @@ def source(monkeypatch):
     return control
 
 
-def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
-    remote = MemoryR2Store()
-    before = canonical.read_bytes()
-    with monkeypatch.context() as patch:
-        if mode == "full":
-            patch.setattr(
-                inputs,
-                "export_day_input",
-                lambda original, target, **_: export_receipts(
-                    original,
-                    target,
-                    source_ids=[item.source_id for item in SOURCES],
-                    since=datetime.min.replace(tzinfo=UTC),
-                ),
-            )
-            patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        stage = inputs.publish_input(
-            remote,
-            economic=canonical,
-            identity="fixed",
-            asof=DAY,
-            generations={"economic_etag": "fixed-seed"},
-            group=GROUP,
-        )
-        assert stage == f"{GROUP}-fixed"
-    database = directory / "input.sqlite"
-    assert inputs.load_input(remote, GROUP, database, directory / "loaded")[
-        "canonical_generations"
-    ] == {"economic_etag": "fixed-seed"}
-    assert canonical.read_bytes() == before
-    assert recovery_plans(database, SOURCES, DAY) == recovery_plans(canonical, SOURCES, DAY)
-    if mode == "planning":
-        actual, original = receipt_state(database), receipt_state(canonical)
-        assert not actual["economic_source_records"]
-        assert not actual["economic_source_documents"]
-        for table in ("economic_source_runs", *store.CONFIRMATION_TABLES):
-            assert actual[table] == original[table]
+def _acquire(directory, canonical, mode, source, selected=""):
+    database = prepare_acquisition_input(
+        directory, canonical, mode, group=GROUP, sources=SOURCES, day=DAY
+    )
     source.calls.clear()
     source.plans.clear()
     packet = directory / "packet"
@@ -276,9 +245,7 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
     return raw, status, json.loads((packet / "result.json").read_text())
 
 
-def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input(
-    tmp_path, source, monkeypatch
-):
+def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input(tmp_path, source):
     assert len(SOURCES) == 10
     assert {item.provider for item in SOURCES} == {"boj", "boj_timeseries"}
     results = []
@@ -310,7 +277,7 @@ def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input
                 )
                 with tempfile.TemporaryDirectory(dir=root) as work:
                     directory = Path(work)
-                    raw, status, report = _acquire(directory, canonical, mode, source, monkeypatch)
+                    raw, status, report = _acquire(directory, canonical, mode, source)
                     assert status == int(phase == 1)
                     raw_bytes = raw.read_bytes()
                     acceptance = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
@@ -388,7 +355,7 @@ def test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input
 @pytest.mark.parametrize("selected", [DAILY, QUARTERLY])
 @pytest.mark.parametrize("hour", [1, 2, 3])
 def test_stale_seed_return_to_a_uses_fresh_canonical_and_real_clock(
-    tmp_path, source, monkeypatch, selected, hour
+    tmp_path, source, selected, hour
 ):
     seed = tmp_path / "seed.sqlite"
     _seed(seed)
@@ -403,9 +370,7 @@ def test_stale_seed_return_to_a_uses_fresh_canonical_and_real_clock(
                 source.changes, source.failures = {selected: {"value": value}}, set()
                 with tempfile.TemporaryDirectory(dir=root) as work:
                     directory = Path(work)
-                    raw, status, report = _acquire(
-                        directory, seed, mode, source, monkeypatch, selected
-                    )
+                    raw, status, report = _acquire(directory, seed, mode, source, selected)
                     assert status == 0
                     assert [row["source_id"] for row in report["sources"]] == [selected]
                     assert {call[0] for call in source.calls} == {selected}

@@ -8,19 +8,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from tests.helpers.native_handoff import accept_and_merge, receipt_state, recovery_plans
+from tests.helpers.native_handoff import (
+    accept_and_merge,
+    prepare_acquisition_input,
+    receipt_state,
+    recovery_plans,
+)
 from tests.helpers.provider_fixtures import _FakeResponse
-from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
-import baibai_jobs.acquisition.economic_staging as staging
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
 from baibai_engine.data_collection.catalog import load_sources
 from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
-    export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import (
     read_snapshots,
@@ -125,41 +127,10 @@ def source(monkeypatch):
     return control
 
 
-def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
-    remote = MemoryR2Store()
-    before = canonical.read_bytes()
-    with monkeypatch.context() as patch:
-        if mode == "full":
-            patch.setattr(
-                inputs,
-                "export_day_input",
-                lambda original, target, **_: export_receipts(
-                    original,
-                    target,
-                    source_ids=[item.source_id for item in SOURCES],
-                    since=datetime.min.replace(tzinfo=UTC),
-                ),
-            )
-            patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        stage = inputs.publish_input(
-            remote,
-            economic=canonical,
-            identity="fixed",
-            asof=DAY,
-            generations={"economic_etag": "fixed-seed"},
-            group=GROUP,
-        )
-        assert stage == f"{GROUP}-fixed"
-    database = directory / "input.sqlite"
-    metadata = inputs.load_input(remote, GROUP, database, directory / "loaded")
-    assert metadata["canonical_generations"] == {"economic_etag": "fixed-seed"}
-    assert canonical.read_bytes() == before
-    assert recovery_plans(database, SOURCES, DAY) == recovery_plans(canonical, SOURCES, DAY)
-    if mode == "planning":
-        actual, original = receipt_state(database), receipt_state(canonical)
-        assert not actual["economic_source_records"]
-        for table in ("economic_source_runs", *store.CONFIRMATION_TABLES):
-            assert actual[table] == original[table]
+def _acquire(directory, canonical, mode, source, selected=""):
+    database = prepare_acquisition_input(
+        directory, canonical, mode, group=GROUP, sources=SOURCES, day=DAY
+    )
     source.calls.clear()
     packet = directory / "packet"
     status = handoff.acquire("multpl", selected, DAY, packet, database)
@@ -175,9 +146,7 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
     return raw, status, json.loads((packet / "result.json").read_text())
 
 
-def test_group_plans_originals_and_partial_failure_recovery_match_full_input(
-    tmp_path, source, monkeypatch
-):
+def test_group_plans_originals_and_partial_failure_recovery_match_full_input(tmp_path, source):
     results = []
     for mode in ("full", "planning"):
         with tempfile.TemporaryDirectory(dir=tmp_path) as temporary:
@@ -193,7 +162,7 @@ def test_group_plans_originals_and_partial_failure_recovery_match_full_input(
                 source.changes = {SHILLER: "null", PE: "omit"} if phase == 2 else {}
                 with tempfile.TemporaryDirectory(dir=root) as work:
                     directory = Path(work)
-                    raw, status, report = _acquire(directory, canonical, mode, source, monkeypatch)
+                    raw, status, report = _acquire(directory, canonical, mode, source)
                     assert status == int(phase == 1)
                     raw_bytes = raw.read_bytes()
                     acceptance = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
@@ -235,9 +204,7 @@ def test_group_plans_originals_and_partial_failure_recovery_match_full_input(
 
 
 @pytest.mark.parametrize("hour", [1, 2])
-def test_late_or_same_clock_response_does_not_replace_canonical_originals(
-    tmp_path, source, monkeypatch, hour
-):
+def test_late_or_same_clock_response_does_not_replace_canonical_originals(tmp_path, source, hour):
     original = tmp_path / "seed.sqlite"
     _seed(original)
     original_bytes = original.read_bytes()
@@ -251,9 +218,7 @@ def test_late_or_same_clock_response_does_not_replace_canonical_originals(
                 source.changes = {SHILLER: value}
                 with tempfile.TemporaryDirectory(dir=root) as work:
                     directory = Path(work)
-                    raw, status, _ = _acquire(
-                        directory, original, mode, source, monkeypatch, SHILLER
-                    )
+                    raw, status, _ = _acquire(directory, original, mode, source, SHILLER)
                     assert status == 0
                     raw_bytes = raw.read_bytes()
                     before = receipt_state(canonical)

@@ -9,8 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 import requests
-from tests.helpers.native_handoff import accept_and_merge, receipt_state
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.native_handoff import accept_and_merge, prepare_acquisition_input, receipt_state
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_engine.data_collection.providers.mof.jgb as mof
@@ -21,7 +20,6 @@ from baibai_engine.data_collection.catalog import require_source
 from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
-    export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import read_snapshots
 
@@ -68,39 +66,10 @@ def seed(path):
     assert isinstance(outcome[0], acquisition.SourceRefreshSuccess)
 
 
-def acquire(directory, seed, mode, source, monkeypatch):
-    remote = MemoryR2Store()
-    with monkeypatch.context() as patch:
-        if mode == "full":
-            # The old generation-bound input still uses the same reader.
-            patch.setattr(
-                inputs,
-                "export_day_input",
-                lambda original, target, **_: export_receipts(
-                    original,
-                    target,
-                    source_ids=[SOURCE.source_id],
-                    since=datetime.min.replace(tzinfo=UTC),
-                ),
-            )
-            # An old full input has no planning format discriminator.
-            import baibai_jobs.acquisition.economic_staging as staging
-
-            patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        stage = inputs.publish_input(
-            remote,
-            economic=seed,
-            identity="fixed",
-            asof=DAY,
-            generations={"economic_etag": "fixed-seed"},
-            group=GROUP,
-        )
-        assert stage == f"{GROUP}-fixed"
-    database = directory / "input.sqlite"
-    metadata = inputs.load_input(remote, GROUP, database, directory / "loaded")
-    assert metadata["canonical_generations"] == {"economic_etag": "fixed-seed"}
-    if mode == "planning":
-        assert not receipt_state(database)["economic_source_records"]
+def acquire(directory, seed, mode, source):
+    database = prepare_acquisition_input(
+        directory, seed, mode, group=GROUP, sources=(SOURCE,), day=DAY
+    )
     count = len(source.requests)
     packet = directory / "packet"
     status = handoff.acquire("mof_jgb", SOURCE.source_id, DAY, packet, database)
@@ -119,9 +88,7 @@ def acquire(directory, seed, mode, source, monkeypatch):
     return packet / "receipts.sqlite", status, json.loads((packet / "result.json").read_text())
 
 
-def test_real_csv_rechecks_keep_a_b_a_disappearance_and_failed_current_file(
-    tmp_path, source, monkeypatch
-):
+def test_real_csv_rechecks_keep_a_b_a_disappearance_and_failed_current_file(tmp_path, source):
     original = tmp_path / "seed.sqlite"
     seed(original)
     original_bytes = original.read_bytes()
@@ -137,7 +104,7 @@ def test_real_csv_rechecks_keep_a_b_a_disappearance_and_failed_current_file(
             before = receipt_state(canonical)
             with tempfile.TemporaryDirectory(dir=tmp_path) as temporary:
                 directory = Path(temporary)
-                raw, status, report = acquire(directory, original, mode, source, monkeypatch)
+                raw, status, report = acquire(directory, original, mode, source)
                 failed = isinstance(value, Exception)
                 assert status == int(failed)
                 assert report["sources"][0]["status"] == ("failed" if failed else "ok")
@@ -168,9 +135,7 @@ def test_real_csv_rechecks_keep_a_b_a_disappearance_and_failed_current_file(
 
 
 @pytest.mark.parametrize("hour", [1, 2])
-def test_late_and_same_clock_receipts_do_not_replace_newer_canonical(
-    tmp_path, source, monkeypatch, hour
-):
+def test_late_and_same_clock_receipts_do_not_replace_newer_canonical(tmp_path, source, hour):
     original = tmp_path / "seed.sqlite"
     seed(original)
     original_bytes = original.read_bytes()
@@ -180,14 +145,14 @@ def test_late_and_same_clock_receipts_do_not_replace_newer_canonical(
         with tempfile.TemporaryDirectory(dir=tmp_path) as temporary:
             directory = Path(temporary)
             source.clock, source.value = WHEN + timedelta(hours=2), "1.5"
-            raw, status, _ = acquire(directory, original, mode, source, monkeypatch)
+            raw, status, _ = acquire(directory, original, mode, source)
             assert status == 0
             accept_and_merge(raw, canonical, directory / "accepted.sqlite")
         before = receipt_state(canonical)
         with tempfile.TemporaryDirectory(dir=tmp_path) as temporary:
             directory = Path(temporary)
             source.clock, source.value = WHEN + timedelta(hours=hour), "1.9"
-            raw, status, _ = acquire(directory, original, mode, source, monkeypatch)
+            raw, status, _ = acquire(directory, original, mode, source)
             assert status == 0
             raw_bytes = raw.read_bytes()
             if hour == 2:
