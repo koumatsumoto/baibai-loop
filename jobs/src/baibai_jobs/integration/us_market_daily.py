@@ -63,6 +63,7 @@ from baibai_jobs.integration.us_daily_handoff import (
 from baibai_jobs.integration.us_daily_native import (
     alpaca_sip_coverage_counts,
     prepare_alpaca_sip_day,
+    retain_omitted_sip_trades,
 )
 from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_prices
 from baibai_jobs.integration.us_daily_prices import (
@@ -207,9 +208,11 @@ def _save_previous_prices(
         if (capture := receipt.capture) is not None and capture.failure == "http_status"
     ]
     attempted = prepare_alpaca_sip_day(received)
-    stored = save_alpaca_sip_day(
-        store, attempted, replace_partial=saved.sha256 if saved is not None and fresh else None
-    )
+    if fresh and saved is not None:
+        current = retain_omitted_sip_trades(attempted, saved.day, plan)
+        stored = save_alpaca_sip_day(store, current, replace_partial=saved.sha256)
+    else:
+        stored = save_alpaca_sip_day(store, attempted)
     if stored is None:
         result: dict[str, object] = {**basis, "status": "prices_unavailable"}
         # An attempted fixed roster is known even when no response is admissible.
