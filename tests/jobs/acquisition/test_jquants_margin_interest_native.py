@@ -613,8 +613,8 @@ def test_cli_bounded_research_and_saved_input_without_current_heads(
     from baibai_engine.machine_analysis.generation.calendar_inputs import (
         INPUT_PREFIX as CALENDAR_INPUT,
     )
-    from baibai_engine.machine_analysis.generation.margin_interest_inputs import (
-        INPUT_PREFIX as MARGIN_INPUT,
+    from baibai_engine.machine_analysis.generation.trading_activity_inputs import (
+        MARGIN_INTEREST_INPUT,
     )
     from baibai_jobs import cli
     from baibai_jobs.acquisition import jquants_margin_interest_native as acquisition
@@ -675,8 +675,10 @@ def test_cli_bounded_research_and_saved_input_without_current_heads(
         )
         == 0
     )
-    assert any(key.startswith(MARGIN_INPUT) for key in store.put_keys)
-    assert all(key.startswith((CALENDAR_INPUT, MARGIN_INPUT)) for key in store.put_keys)
+    assert any(key.startswith(MARGIN_INTEREST_INPUT.prefix) for key in store.put_keys)
+    assert all(
+        key.startswith((CALENDAR_INPUT, MARGIN_INTEREST_INPUT.prefix)) for key in store.put_keys
+    )
     store.put_keys.clear()
     store.values.pop(HEAD_KEY)
     store.values.pop(CALENDAR_HEAD)

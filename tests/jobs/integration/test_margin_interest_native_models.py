@@ -15,9 +15,7 @@ from baibai_engine.data_collection.providers.jquants.margin_interest_native impo
     HEAD_KEY,
     MarginInterestL1,
 )
-from baibai_engine.machine_analysis.generation.margin_interest_inputs import (
-    INPUT_PREFIX,
-)
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import MARGIN_INTEREST_INPUT
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQUANTS_NUMERIC_PROJECTION_REVISION,
 )
@@ -212,7 +210,7 @@ def test_daily_cuts_over_from_published_credit_to_bounded_research(tmp_path, mon
         source_id=f"native-l1-{digest[:24]}",
         sha256=digest,
         namespace="jquants-margin-interest",
-        key=f"{INPUT_PREFIX}selections/{digest}.json",
+        key=f"{MARGIN_INTEREST_INPUT.prefix}selections/{digest}.json",
     )
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as snapshot:
         credit = {
