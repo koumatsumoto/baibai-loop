@@ -12,6 +12,9 @@ from typing import Any, Literal, cast
 
 from baibai_engine.primitives.json import unique_json_object
 
+# Rejected requests also count toward this provider's sliding one-minute quota.
+RATE_LIMIT_WINDOW_SECONDS = 60
+
 JQuantsSource = Literal[
     "master",
     "daily_bars",

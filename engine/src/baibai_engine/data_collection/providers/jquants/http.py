@@ -9,6 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
+    RATE_LIMIT_WINDOW_SECONDS,
     JQuantsAcquisitionError,
     JQuantsPage,
     JQuantsRateLimitError,
@@ -33,15 +34,6 @@ _ENDPOINTS: dict[JQuantsSource, tuple[str, frozenset[str]]] = {
 }
 
 
-class _JQuantsReadRetry(ReadRetry):
-    def get_backoff_time(self) -> float:
-        delay = super().get_backoff_time()
-        # A rejected request also counts toward J-Quants' one-minute sliding limit.
-        if self.history and self.history[-1].status == 429:
-            return max(60.0, delay)
-        return delay
-
-
 class JQuantsHTTP:
     """Explicit source-only HTTP receiver, independent of storage and calculation."""
 
@@ -62,7 +54,8 @@ class JQuantsHTTP:
             self._session.mount(
                 "https://",
                 HTTPAdapter(
-                    max_retries=_JQuantsReadRetry(
+                    max_retries=ReadRetry(
+                        rate_limit_floor=RATE_LIMIT_WINDOW_SECONDS,
                         total=5,
                         allowed_methods=frozenset({"GET"}),
                         status_forcelist=(429, 500, 502, 503, 504),
