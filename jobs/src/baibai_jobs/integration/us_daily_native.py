@@ -7,6 +7,7 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
     AlpacaSIPDay,
     AlpacaSIPDayBar,
 )
+from baibai_jobs.integration.us_daily_plan import USDailyPricePlan
 from baibai_jobs.integration.us_daily_prices import USDailyPriceCollection, native_sip_scope
 
 
@@ -56,6 +57,35 @@ def prepare_alpaca_sip_day(collection: USDailyPriceCollection) -> AlpacaSIPDay:
                 for symbol, _ in item.coverage.unverified
             )
         ),
+    )
+
+
+def retain_omitted_sip_trades(
+    day: AlpacaSIPDay, previous: AlpacaSIPDay, plan: USDailyPricePlan
+) -> AlpacaSIPDay:
+    """A complete changed scope does not erase exact same-session trades it omits."""
+    if day.unverified or not day.missing or not (day.bars or day.zero_volume):
+        return day
+    if (day.session, day.closed_at) != (previous.session, previous.closed_at):
+        raise ValueError("cannot carry SIP trades across different closes")
+    missing = set(day.missing)
+    targets = {target.listing_key: target.instrument_id for target in plan.targets}
+    retained = [
+        bar
+        for bar in previous.bars
+        if bar.asset_id in missing and targets.get((bar.mic, bar.symbol)) == bar.instrument_id
+    ]
+    if not retained:
+        return day
+    missing.difference_update(bar.asset_id for bar in retained)
+    return AlpacaSIPDay(
+        session=day.session,
+        closed_at=day.closed_at,
+        scope_sha256=day.scope_sha256,
+        bars=tuple(sorted((*day.bars, *retained), key=lambda bar: bar.asset_id)),
+        zero_volume=day.zero_volume,
+        missing=tuple(sorted(missing)),
+        unverified=day.unverified,
     )
 
 
