@@ -6,6 +6,7 @@ from json import loads
 from urllib.parse import urlsplit
 
 import pytest
+from botocore.exceptions import ReadTimeoutError
 from httpx2 import ByteStream, MockTransport, Response
 from tests.engine.data_collection.providers.test_sec_edgar_native import _Store
 from tests.engine.machine_analysis.observations.financials import test_sec_filing_cover as cover
@@ -604,6 +605,95 @@ def test_known_filing_provider_stop_does_not_enroll_an_optional_issuer(target, m
     assert result.plan.requested == result.checkpoint.checkpoint.pending == ((_CIK, _ACC_A),)
     assert store.get_keys.count(cold_key) == before
     assert sec._OTHER not in result.checkpoint.checkpoint.issuers
+
+
+@pytest.mark.parametrize("status", [None, 401, 403, 429], ids=["lost-read", "401", "403", "429"])
+def test_optional_store_outage_does_not_reacquire_confirmed_filing(target, monkeypatch, status):
+    store, wire, target, cold_key, _ = _known_and_cold(target, monkeypatch, cold_has_filing=False)
+    before = read_sec_intake_current(store)
+    read = store.get_verified_object
+
+    def fail_cold(key, **kw):
+        if key == cold_key:
+            if status is None:
+                raise R2Error("lost cold read") from ReadTimeoutError(
+                    endpoint_url="https://r2.test"
+                )
+            raise R2Error("explicit denial", http_status=status)
+        return read(key, **kw)
+
+    monkeypatch.setattr(store, "get_verified_object", fail_cold)
+    puts = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
+    with pytest.raises(R2Error) as failure:
+        wire.source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=2)
+    assert failure.value.http_status == status
+    assert failure.value.transport_uncertain == (status is None)
+    after = read_sec_intake_current(store)
+    if status is not None:
+        assert after == before
+        assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == puts
+        return
+
+    assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == puts + 1
+    assert (
+        after.checkpoint.model_copy(update={"issuers": before.checkpoint.issuers})
+        == before.checkpoint
+    )
+    assert set(after.checkpoint.issuers) == {_CIK}
+    filing = after.checkpoint.issuers[_CIK].filings[_ACC_A]
+    assert filing.acquisition == "ready"
+    assert read_sec_original(store, body_sha256=filing.index.body_sha256) == wire.index(
+        _ACC_A, _PRIOR_YEAR[2]
+    )
+    assert read_sec_original(store, body_sha256=filing.cover.body_sha256) == wire.primary_cover()
+    monkeypatch.setattr(store, "get_verified_object", read)
+    sent = len(wire.starts)
+    resumed = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=2
+    )
+    assert resumed.checkpoint.checkpoint.scanned_through == _FILING_DAY
+    assert resumed.checkpoint.checkpoint.issuers[_CIK].filings[_ACC_A] == filing
+    assert wire.starts[sent:] == [_QUARTER.directory_url, sec_daily_index_url(_FILING_DAY)]
+
+
+@pytest.mark.parametrize("seal_failure", ["cas", "denied", "unconfirmed"])
+def test_filing_seal_keeps_retrieval_error_unless_r2_denies_access(
+    target, monkeypatch, seal_failure
+):
+    store, wire, target, cold_key, _ = _known_and_cold(target, monkeypatch, cold_has_filing=False)
+    previous = read_sec_intake_current(store)
+    read, put = store.get_verified_object, store.put_file
+    original = R2Error("issuer source transport")
+    denied = R2Error("checkpoint read denied", http_status=403)
+    writes = []
+
+    def fail_second(key, **kw):
+        if key == cold_key:
+            raise original from ReadTimeoutError(endpoint_url="https://r2.test")
+        return read(key, **kw)
+
+    def lose_seal(key, path, **kw):
+        if key != SEC_INTAKE_CURRENT_KEY:
+            return put(key, path, **kw)
+        writes.append(kw["if_match"])
+        if seal_failure == "cas":
+            raise LakeCASConflict("another writer advanced the checkpoint")
+        if seal_failure == "denied":
+
+            def deny_read(*args, **kwargs):
+                raise denied
+
+            monkeypatch.setattr(store, "get_checked_object", deny_read)
+        raise R2Error("lost checkpoint acknowledgement") from ReadTimeoutError(
+            endpoint_url="https://r2.test"
+        )
+
+    monkeypatch.setattr(store, "get_verified_object", fail_second)
+    monkeypatch.setattr(store, "put_file", lose_seal)
+    with pytest.raises(R2Error) as caught:
+        wire.source.advance_periodic_filings(target, deadline=target.price_close_at, max_filings=2)
+    assert caught.value is (denied if seal_failure == "denied" else original)
+    assert writes == [previous.etag]
 
 
 @pytest.mark.parametrize("error", [R2Error, LakeCASConflict])

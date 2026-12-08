@@ -4,7 +4,6 @@ import base64
 import re
 import tempfile
 from collections.abc import Iterator
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime
 from hashlib import md5, sha256
@@ -350,8 +349,14 @@ def write_sec_intake_current(
     except R2Error as error:
         if error.transport_uncertain:
             # The conditional write may have committed. Never send it again.
-            with suppress(LakePublishError, OSError, KeyError, ValueError):
+            try:
                 current = read_private(store, SEC_INTAKE_CURRENT_KEY, max_bytes=_MAX_CURRENT_BYTES)
+            except R2Error as read_error:
+                if read_error.http_status in {401, 403, 429}:
+                    raise
+            except (LakePublishError, OSError, KeyError, ValueError):
+                pass
+            else:
                 if (
                     current is not None
                     and current.payload == payload
