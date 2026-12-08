@@ -1271,26 +1271,48 @@ class USSecDailySource:
                 deadline=acquisition_end,
             )
             additional = []
-            for cik, accessions, inspected in work:
-                if inspected is not None:
-                    additional.append((cik, accessions[0]))
-                if self._clock() >= acquisition_end:
-                    break
-                before = issuers.get(cik, SecIssuerReceipts())
-                result, progress = self._acquire_issuer(
-                    store,
-                    cik,
-                    accessions,
-                    before,
-                    identity_submissions=proof.submissions.get(cik),
-                    inspected=inspected,
-                    companyfacts_no_matching_row=companyfacts_no_matching_row,
-                    transport=transport,
-                    deadline=deadline,
-                )
-                if result != before:
-                    issuers[cik] = result
-                outcomes.update(progress)
+            try:
+                for cik, accessions, inspected in work:
+                    if inspected is not None:
+                        additional.append((cik, accessions[0]))
+                    if self._clock() >= acquisition_end:
+                        break
+                    before = issuers.get(cik, SecIssuerReceipts())
+                    result, progress = self._acquire_issuer(
+                        store,
+                        cik,
+                        accessions,
+                        before,
+                        identity_submissions=proof.submissions.get(cik),
+                        inspected=inspected,
+                        companyfacts_no_matching_row=companyfacts_no_matching_row,
+                        transport=transport,
+                        deadline=deadline,
+                    )
+                    if result != before:
+                        issuers[cik] = result
+                    outcomes.update(progress)
+            except R2Error as error:
+                if error.transport_uncertain and self._clock() < deadline:
+                    # Seal only issuers with confirmed filings. Leave discovery and its queue
+                    # where they were; the next pass filters these completed originals.
+                    settled = {
+                        cik: issuers[cik]
+                        for (cik, _), status in outcomes.items()
+                        if status in {"ready", "amendment_originals"}
+                    }
+                    if settled:
+                        partial = checkpoint.model_copy(
+                            update={"issuers": checkpoint.issuers | settled}
+                        )
+                        try:
+                            write_sec_intake_current(store, partial, previous=previous)
+                        except R2Error as seal_error:
+                            if seal_error.http_status in {401, 403, 429}:
+                                raise
+                        except (AcquisitionDeadlineExceeded, LakePublishError, OSError):
+                            pass  # Preserve the retrieval error; never retry the seal.
+                raise
             plan = USSecIntakePlan(
                 plan.scanned_through, (*plan.requested, *additional), plan.deferred
             )

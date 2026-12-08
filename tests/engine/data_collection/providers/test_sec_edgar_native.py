@@ -331,6 +331,9 @@ def test_lost_checkpoint_ack_accepts_current_exact_payload_without_another_write
         ("old_etag", None, 1),
         ("changed_during_readback", None, 1),
         ("read_failed", None, 1),
+        ("read_401", None, 1),
+        ("read_403", None, 1),
+        ("read_429", None, 1),
         ("read_stopped", None, 1),
         ("definitive_error", 403, 0),
         ("definitive_error", 429, 0),
@@ -349,6 +352,9 @@ def test_unconfirmed_checkpoint_preserves_error_and_does_not_retry_write(
     get = store.get_checked_object
     put_error = R2Error("checkpoint write failed", http_status=status)
     stop_error = R2OperationStopped("checkpoint read stopped", http_status=429)
+
+    explicit_status = {"read_401": 401, "read_403": 403, "read_429": 429}.get(state)
+    read_denial = R2Error("checkpoint read rejected", http_status=explicit_status)
 
     def lose_ack(key, path, **kwargs):
         assert key == SEC_INTAKE_CURRENT_KEY
@@ -369,6 +375,9 @@ def test_unconfirmed_checkpoint_preserves_error_and_does_not_retry_write(
         raise put_error from ReadTimeoutError(endpoint_url="https://example.invalid")
 
     def readback(key, *, max_bytes):
+        if explicit_status is not None:
+            store.get_keys.append(key)
+            raise read_denial
         if state in {"read_failed", "read_stopped"}:
             store.get_keys.append(key)
             if state == "read_stopped":
@@ -382,7 +391,11 @@ def test_unconfirmed_checkpoint_preserves_error_and_does_not_retry_write(
     monkeypatch.setattr(store, "put_file", lose_ack)
     monkeypatch.setattr(store, "get_checked_object", readback)
     before = len(store.put_keys)
-    expected = stop_error if state == "read_stopped" else put_error
+    expected = (
+        read_denial
+        if explicit_status is not None
+        else (stop_error if state == "read_stopped" else put_error)
+    )
     with pytest.raises(type(expected)) as caught:
         write_sec_intake_current(store, candidate, previous=previous)
     assert caught.value is expected
