@@ -180,3 +180,43 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
     }
     assert annual(shown) == {**annual(fixed), **({"consolidation_basis": scope} if scope else {})}
     assert project_research_inputs(selected) == fixed
+
+
+@pytest.mark.parametrize("period_kind", ["annual", "interim"])
+def test_named_ev_multiple_identifies_the_denominator_period_without_rewriting_fixed_inputs(
+    tmp_path, period_kind
+):
+    financial = _financial_model("4391", edinet_scope="non_consolidated", book_scope="consolidated")
+    period = {"start": "2025-07-01", "end": "2026-06-30"}
+    financial.payload["financial"].update(
+        ev_ebitda=3.12,
+        ttm_quality_ev_ebitda="exact",
+        edinet_reported_flows={
+            "period_kind": period_kind,
+            "filing_fiscal_period": period,
+            "consolidation_basis": "non_consolidated",
+        },
+    )
+    selected = seed_generated_selection(
+        runs=tmp_path / "runs", now=_NOW, tickers=("4391",), models=(financial,)
+    )
+    generation = selected.inputs.generation
+    fixed = project_research_inputs(selected)
+
+    def values(view):
+        return view["securities"]["4391"]["company_financials"]["financial"]
+
+    shown = values(_model_context(generation, {"4391"}))
+    assert shown["ev_ebitda"] == values(fixed)["ev_ebitda"] == 3.12
+    if period_kind == "annual":
+        assert shown["ev_ebitda_denominator"] == {
+            "filing_fiscal_period": period,
+            "consolidation_basis": "non_consolidated",
+            "reported_period_quality": "exact",
+        }
+        assert "ttm_quality_ev_ebitda" not in shown
+    else:
+        assert "ev_ebitda_denominator" not in shown
+    assert "ev_ebitda_denominator" not in values(_model_context(generation, set()))
+    assert values(fixed)["ttm_quality_ev_ebitda"] == "exact"
+    assert project_research_inputs(selected) == fixed
