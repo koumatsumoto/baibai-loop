@@ -5,7 +5,6 @@ import pytest
 from baibai_engine.data_collection.providers.nasdaq_symbols import read_us_symbol_directory
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ObservedListing,
-    VerifiedListingEvent,
     refresh_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.us_listing_input import (
@@ -21,9 +20,6 @@ _WMT_NASDAQ = ("WMT", "Walmart Inc. Common Stock", False)
 _WMT_NYSE = ("WMT", "Walmart Inc. Common Stock")
 _WMT_OLD = ("XNYS", "WMT")
 _WMT_NEW = ("XNAS", "WMT")
-_MOVE = VerifiedListingEvent(
-    "moved", _WMT_NEW, _D9, "Nasdaq Trader DTN2025-35", previous_key=_WMT_OLD
-)
 
 
 def _native(*, nasdaq=(), nyse=()):
@@ -48,7 +44,7 @@ def _native(*, nasdaq=(), nyse=()):
     )
 
 
-def _refresh(previous=None, *, day=_D8, native=None, events=(), complete=True):
+def _refresh(previous=None, *, day=_D8, native=None, complete=True):
     return refresh_listing_slice(
         previous,
         market="US",
@@ -57,7 +53,6 @@ def _refresh(previous=None, *, day=_D8, native=None, events=(), complete=True):
             _native() if native is None else native, complete=complete
         ),
         complete=complete,
-        verified_events=events,
     )
 
 
@@ -71,34 +66,6 @@ def test_baseline_keeps_primary_classes_separate_and_does_not_invent_effective_d
     assert len({row.instrument_id for row in cls}) == 3
     assert all(row.listing_state == "listed" and row.effective_session is None for row in cls)
     assert _refresh(state) == state
-
-
-def test_future_new_listing_even_if_native_preappears_cannot_activate_early():
-    key = ("XNAS", "NEW")
-    notice = VerifiedListingEvent("listed", key, _D9, "official IPO notice")
-    native = _native(nasdaq=(("NEW", "New Inc. Common Stock", False),))
-    planned = _refresh(native=native, events=(notice,))
-    row = _row(planned, key)
-    assert row.listing_state == "scheduled"
-    assert row.instrument_id is None
-    assert row.effective_session == _D9
-    assert _refresh(planned, native=native, events=(notice,)) == planned
-    launched = _refresh(planned, day=_D9, native=native, events=(notice,))
-    assert _row(launched, key).listing_state == "listed"
-    assert _row(launched, key).effective_session == _D9
-    assert _refresh(launched, day=_D10, native=native).rows == launched.rows
-
-
-def test_wmt_verified_effective_move_keeps_identity_without_a_false_delist():
-    before = _refresh(native=_native(nyse=(_WMT_NYSE,)), events=(_MOVE,))
-    old = _row(before, _WMT_OLD)
-    assert old.listing_state == "listed"
-    assert _row(before, _WMT_NEW).listing_state == "scheduled"
-    new_native = _native(nasdaq=(_WMT_NASDAQ,))
-    moved = _refresh(before, day=_D9, native=new_native, events=(_MOVE,))
-    assert _row(moved, _WMT_NEW).instrument_id == old.instrument_id
-    assert all(row.key != _WMT_OLD for row in moved.rows)
-    assert _refresh(moved, day=_D9, native=new_native, events=(_MOVE,)) == moved
 
 
 def test_wmt_unproved_transfer_does_not_join_two_price_identities():
@@ -115,7 +82,6 @@ def test_wmt_incoherent_overlap_holds_only_wmt_and_can_recover_once():
         before,
         day=_D9,
         native=_native(nasdaq=(_WMT_NASDAQ,), nyse=(_WMT_NYSE,)),
-        events=(_MOVE,),
     )
     assert (
         _row(overlap, _WMT_OLD).listing_state
@@ -123,26 +89,9 @@ def test_wmt_incoherent_overlap_holds_only_wmt_and_can_recover_once():
         == "unverified"
     )
     assert _row(overlap, ("XNAS", "NVDA")).listing_state == "listed"
-    recovered = _refresh(overlap, day=_D9, native=_native(nasdaq=(_WMT_NASDAQ,)), events=(_MOVE,))
-    assert _row(recovered, _WMT_NEW).instrument_id == _row(before, _WMT_OLD).instrument_id
-
-
-def test_disappearance_is_not_delist_but_verified_effective_absent_is():
-    before = _refresh(native=_native(nyse=(_WMT_NYSE,)))
-    pending = VerifiedListingEvent("delisted", _WMT_OLD, _D10, "exchange effective notice")
-    not_yet = _refresh(before, day=_D9, events=(pending,))
-    assert _row(not_yet, _WMT_OLD).listing_state == "unverified"
-    official = _refresh(not_yet, day=_D10, events=(pending,))
-    assert all(row.key != _WMT_OLD for row in official.rows)
-    assert _refresh(official, day=_D10, events=(pending,)) == official
-
-
-def test_effective_delist_contradicting_native_presence_must_not_discard_the_row():
-    native = _native(nyse=(_WMT_NYSE,))
-    old = _refresh(native=native)
-    notice = VerifiedListingEvent("delisted", _WMT_OLD, _D9, "exchange effective notice")
-    conflict = _refresh(old, day=_D9, native=native, events=(notice,))
-    assert _row(conflict, _WMT_OLD).listing_state == "unverified"
+    recovered = _refresh(overlap, day=_D9, native=_native(nasdaq=(_WMT_NASDAQ,)))
+    assert _row(recovered, _WMT_NEW).listing_state == "listed"
+    assert _row(recovered, _WMT_NEW).instrument_id != _row(before, _WMT_OLD).instrument_id
 
 
 def test_reused_meta_symbol_does_not_splice_after_an_unproved_gap_or_type_change():
@@ -157,32 +106,6 @@ def test_reused_meta_symbol_does_not_splice_after_an_unproved_gap_or_type_change
     assert _row(without_gap, key).instrument_id != _row(old, key).instrument_id
 
 
-def test_verified_reuse_on_same_session_gets_new_identity_and_is_idempotent():
-    old = _refresh(native=_native(nasdaq=(_WMT_NASDAQ,)))
-    notice = VerifiedListingEvent("reused", _WMT_NEW, _D8, "official different issue")
-    second = _refresh(old, native=_native(nasdaq=(_WMT_NASDAQ,)), events=(notice,))
-    assert _row(second, _WMT_NEW).instrument_id != _row(old, _WMT_NEW).instrument_id
-    assert _refresh(second, native=_native(nasdaq=(_WMT_NASDAQ,)), events=(notice,)) == second
-
-
-def test_delist_notice_before_replacement_does_not_block_the_new_issue():
-    newer = _refresh(day=_D10, native=_native(nasdaq=(_WMT_NASDAQ,)))
-    historical = VerifiedListingEvent("delisted", _WMT_NEW, _D8, "retired original issue")
-    current = _refresh(newer, day=_D10, native=_native(nasdaq=(_WMT_NASDAQ,)), events=(historical,))
-    assert current.rows == newer.rows
-    assert _row(current, _WMT_NEW).listing_state == "listed"
-
-
-def test_conflicting_effective_notices_hold_only_affected_rows():
-    previous = _refresh(native=_native(nyse=(_WMT_NYSE,)))
-    other = VerifiedListingEvent("delisted", _WMT_OLD, _D9, "contradictory current notice")
-    current = _refresh(
-        previous, day=_D9, native=_native(nasdaq=(_WMT_NASDAQ,)), events=(_MOVE, other)
-    )
-    assert {_row(current, key).listing_state for key in (_WMT_OLD, _WMT_NEW)} == {"unverified"}
-    assert _row(current, ("XNYS", "LEN.B")).listing_state == "listed"
-
-
 def test_older_partial_missing_or_duplicate_input_cannot_replace_the_current_view():
     previous = _refresh(day=_D9)
     with pytest.raises(ValueError, match="older listing session"):
@@ -191,32 +114,6 @@ def test_older_partial_missing_or_duplicate_input_cannot_replace_the_current_vie
     for directories, complete in [(good, False), (good[:1], True), ((good[0], good[0]), True)]:
         with pytest.raises(ValueError, match="both complete"):
             _refresh(previous, day=_D10, native=directories, complete=complete)
-
-
-def test_exchange_preannounces_move_without_making_old_listing_unverified_early():
-    # Two native files can mention the same symbol before a dated transfer takes effect.
-    early = _refresh(native=_native(nasdaq=(_WMT_NASDAQ,), nyse=(_WMT_NYSE,)), events=(_MOVE,))
-    assert _row(early, _WMT_OLD).listing_state == "listed"
-    assert _row(early, _WMT_NEW).listing_state == "scheduled"
-
-
-def test_dated_new_listing_without_a_native_row_is_unverified_not_active():
-    key = ("XNAS", "NEW")
-    notice = VerifiedListingEvent("listed", key, _D9, "official IPO notice")
-    state = _refresh(day=_D9, events=(notice,))
-    assert _row(state, key).listing_state == "unverified"
-    assert _row(state, key).instrument_id is None
-    assert _row(state, key).effective_session == _D9
-    assert _refresh(state, day=_D9, events=(notice,)) == state
-
-
-def test_effective_move_with_old_only_holds_both_symbols_until_corroborated():
-    old_only = _native(nyse=(_WMT_NYSE,))
-    before = _refresh(native=old_only)
-    unresolved = _refresh(before, day=_D9, native=old_only, events=(_MOVE,))
-    assert _row(unresolved, _WMT_OLD).listing_state == "unverified"
-    assert _row(unresolved, _WMT_NEW).listing_state == "unverified"
-    assert _row(unresolved, _WMT_NEW).instrument_id is None
 
 
 def test_unproved_same_day_reappearance_never_cycles_to_the_first_identity():
@@ -229,73 +126,6 @@ def test_unproved_same_day_reappearance_never_cycles_to_the_first_identity():
     assert (
         len({_row(state, _WMT_NEW).instrument_id for state in (initial, next_identity, third)}) == 3
     )
-
-
-def test_effective_move_cannot_retire_a_future_issue_using_the_old_key_on_rerun():
-    future = VerifiedListingEvent("listed", _WMT_OLD, _D10, "planned separate use of ticker")
-    native = _native(nasdaq=(_WMT_NASDAQ,))
-    first = _refresh(day=_D9, native=native, events=(_MOVE, future))
-    assert _row(first, _WMT_NEW).listing_state == "listed"
-    assert _row(first, _WMT_OLD).listing_state == "scheduled"
-    assert _refresh(first, day=_D9, native=native, events=(_MOVE, future)) == first
-
-
-def test_past_delisting_and_tomorrows_new_issue_same_key_do_not_conflict_on_replay():
-    retire = VerifiedListingEvent("delisted", _WMT_NEW, _D8, "previous issue")
-    future = VerifiedListingEvent("listed", _WMT_NEW, _D10, "different new issue")
-    native = _native(nasdaq=(_WMT_NASDAQ,))
-    first = _refresh(day=_D9, native=native, events=(retire, future))
-    assert _row(first, _WMT_NEW).listing_state == "scheduled"
-    assert _refresh(first, day=_D9, native=native, events=(retire, future)) == first
-
-
-def test_delist_prior_actual_issue_but_retain_schedule_of_different_issue_on_same_key():
-    old = _refresh(native=_native(nasdaq=(_WMT_NASDAQ,)))
-    retire = VerifiedListingEvent("delisted", _WMT_NEW, _D9, "previous issue")
-    future = VerifiedListingEvent("listed", _WMT_NEW, _D10, "different new issue")
-    next_state = _refresh(old, day=_D9, events=(retire, future))
-    assert _row(next_state, _WMT_NEW).instrument_id is None
-    assert _row(next_state, _WMT_NEW).listing_state == "scheduled"
-    assert _refresh(next_state, day=_D9, events=(retire, future)) == next_state
-
-
-def test_current_effective_notice_and_seen_listing_correct_a_previous_later_schedule():
-    key = ("XNAS", "NEW")
-    earlier_announcement = VerifiedListingEvent("listed", key, _D10, "earlier planned date")
-    previous = _refresh(events=(earlier_announcement,))
-    revised = VerifiedListingEvent("listed", key, _D9, "revised effective date")
-    native = _native(nasdaq=(("NEW", "New Inc.", False),))
-    current = _refresh(previous, day=_D9, native=native, events=(revised,))
-    assert _row(current, key).listing_state == "listed"
-    assert _row(current, key).effective_session == _D9
-    assert _refresh(current, day=_D9, native=native, events=(revised,)) == current
-
-
-def test_stale_move_no_longer_reauthorizes_new_destination_identity_or_rewinds_its_date():
-    old = _refresh(native=_native(nyse=(_WMT_NYSE,)))
-    moved = _refresh(old, day=_D9, native=_native(nasdaq=(_WMT_NASDAQ,)), events=(_MOVE,))
-    different = _native(nasdaq=(("WMT", "Another Inc.", False),))
-    no_proof = _refresh(moved, day=_D10, native=different, events=(_MOVE,))
-    assert _row(no_proof, _WMT_NEW).instrument_id != _row(moved, _WMT_NEW).instrument_id
-    assert _row(no_proof, _WMT_NEW).effective_session is None
-    reuse = VerifiedListingEvent("reused", _WMT_NEW, _D10, "same symbol, different issue")
-    confirmed = _refresh(moved, day=_D10, native=different, events=(reuse,))
-    current = _refresh(confirmed, day=date(2025, 12, 11), native=different, events=(_MOVE,))
-    assert current.rows == confirmed.rows
-    assert _row(current, _WMT_NEW).effective_session == _D10
-
-
-@pytest.mark.parametrize("event_kind", ["listed", "reused"])
-def test_different_issue_appears_before_verified_effective_date_on_an_incumbent_key(event_kind):
-    old = _refresh(native=_native(nasdaq=(_WMT_NASDAQ,)))
-    pending = VerifiedListingEvent(event_kind, _WMT_NEW, _D10, "planned different issue")
-    different = _native(nasdaq=(("WMT", "Another Inc.", False),))
-    early = _refresh(old, day=_D9, native=different, events=(pending,))
-    assert _row(early, _WMT_NEW).listing_state == "unverified"
-    assert _refresh(early, day=_D9, native=different, events=(pending,)) == early
-    effective = _refresh(early, day=_D10, native=different, events=(pending,))
-    assert _row(effective, _WMT_NEW).listing_state == "listed"
-    assert _row(effective, _WMT_NEW).instrument_id != _row(old, _WMT_NEW).instrument_id
 
 
 def test_jp_current_list_does_not_reconstruct_delisting_or_market_identity():
@@ -323,16 +153,3 @@ def test_jp_current_list_does_not_reconstruct_delisting_or_market_identity():
     assert after.rows[0].instrument_id is None
     with pytest.raises(ValueError, match="other-market"):
         _refresh(before)
-
-
-def test_reordered_equal_current_evidence_does_not_reinterpret_its_own_unresolved_history():
-    conflicting = VerifiedListingEvent("delisted", _WMT_NEW, _D8, "prior independent notice")
-    native = _native(nasdaq=(_WMT_NASDAQ,))
-    first = _refresh(day=_D9, native=native, events=(_MOVE, conflicting))
-    assert _row(first, _WMT_NEW).listing_state == "unverified"
-    assert first.input_fingerprint is not None
-    rerun = _refresh(first, day=_D9, native=native[::-1], events=(conflicting, _MOVE, conflicting))
-    assert rerun == first
-    corrected = _refresh(first, day=_D9, native=native, events=(_MOVE,))
-    assert _row(corrected, _WMT_NEW).listing_state == "listed"
-    assert corrected.input_fingerprint != first.input_fingerprint

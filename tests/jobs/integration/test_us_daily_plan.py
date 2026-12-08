@@ -18,7 +18,6 @@ from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input imp
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ObservedListing,
-    VerifiedListingEvent,
 )
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     parse_rakuten_ordinary_snapshot,
@@ -72,11 +71,7 @@ def _store():
         replace(_listing("REUSE"), security_name="Different issue after symbol reuse"),
         _listing("BOTH", "XNYS"),
     )
-    events = (
-        VerifiedListingEvent("moved", ("XNAS", "WMT"), _MON, "verified move", ("XNYS", "WMT")),
-        VerifiedListingEvent("reused", ("XNAS", "REUSE"), _MON, "verified different issue"),
-    )
-    assert _refresh(store, "US", after, day=_MON, received=_MON_CLOCK, events=events) == "updated"
+    assert _refresh(store, "US", after, day=_MON, received=_MON_CLOCK) == "updated"
     return store
 
 

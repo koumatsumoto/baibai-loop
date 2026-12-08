@@ -17,7 +17,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
     ListingMarket,
     ObservedListing,
-    VerifiedListingEvent,
     refresh_listing_slice,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
@@ -177,7 +176,6 @@ def refresh_current_listing_master(
     received_at: datetime,
     observations: Iterable[ObservedListing],
     complete: bool,
-    verified_events: Iterable[VerifiedListingEvent] = (),
     nasdaq_directories: tuple[NasdaqDirectoryVersion, ...] | None = None,
 ) -> ListingUpdateStatus:
     """Replace just one market after validating a complete source observation."""
@@ -188,7 +186,6 @@ def refresh_current_listing_master(
         received_at=received_at,
         observations=observations,
         complete=complete,
-        verified_events=verified_events,
         nasdaq_directories=nasdaq_directories,
     )
     return apply_listing_market_update(store, market, prepare)
@@ -202,7 +199,6 @@ def prepare_listing_market_update(
     received_at: datetime,
     observations: Iterable[ObservedListing],
     complete: bool,
-    verified_events: Iterable[VerifiedListingEvent] = (),
     nasdaq_directories: tuple[NasdaqDirectoryVersion, ...] | None = None,
 ) -> ListingMarketUpdate:
     """Validate the input once and derive its replacement against a supplied prior."""
@@ -214,7 +210,7 @@ def prepare_listing_market_update(
     versions = checked_nasdaq_directory_versions(
         nasdaq_directories, market=market, source=source, session=session
     )
-    rows, events = tuple(observations), tuple(verified_events)
+    rows = tuple(observations)
     clock = (session, received_at)
 
     def prepare(prior: CurrentListingMarket | None) -> CurrentListingMarket | None:
@@ -234,7 +230,6 @@ def prepare_listing_market_update(
             session=session,
             observations=rows,
             complete=complete,
-            verified_events=events,
         )
         if prior is None:
             return CurrentListingMarket(updated_slice, source, received_at, len(rows), versions)

@@ -10,7 +10,6 @@ from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ObservedListing,
-    VerifiedListingEvent,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     active_us_listing_ids,
@@ -213,24 +212,6 @@ def test_invalid_or_noncurrent_receipts_never_reach_the_store(changes):
     assert not store.put_keys
 
 
-@pytest.mark.parametrize(
-    "event",
-    [
-        VerifiedListingEvent("listed", ("XTKS", "12340"), _DAY, "out of scope"),
-        VerifiedListingEvent("listed", ("TXSE", "TEST"), _DAY, "not a Nasdaq directory MIC"),
-        VerifiedListingEvent(
-            "moved", ("XNAS", "GOOG"), _DAY, "out of scope", previous_key=("XTKS", "12340")
-        ),
-    ],
-)
-def test_unmapped_directory_mic_never_reaches_us_storage(event):
-    store = _Store()
-    with pytest.raises(ValueError, match="outside the supported US venue scope"):
-        _refresh(store, replace(_inputs(), verified_events=(event,)))
-    assert not store.get_keys
-    assert not store.put_keys
-
-
 def test_date_rollover_after_loading_does_not_publish_old_receipts():
     store = _Store()
     checks = iter((_CHECKED, datetime(2026, 11, 28, 5, tzinfo=UTC)))
@@ -380,18 +361,6 @@ def test_one_unchanged_file_and_one_later_native_minute_can_advance_current():
         ("XNYS", "BRK.A"),
     }
     assert not store.delete_keys
-
-
-def test_new_verified_listing_notice_can_advance_without_different_directory_bytes():
-    store = _Store()
-    assert _refresh(store, _inputs()) == "updated"
-    notice = VerifiedListingEvent(
-        "listed", ("XNAS", "NEXT"), _DAY + timedelta(days=3), "separate verified notice fixture"
-    )
-    receipt = _capture(received_at=_RECEIVED + timedelta(minutes=1))
-    assert _refresh(store, replace(receipt, verified_events=(notice,))) == "updated"
-    us = read_current_listing_master(store)["US"]
-    assert any(row.key == notice.key and row.listing_state == "scheduled" for row in us.slice.rows)
 
 
 @pytest.mark.parametrize("initialized", [False, True])
