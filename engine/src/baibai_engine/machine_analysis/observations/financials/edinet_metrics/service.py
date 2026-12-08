@@ -22,7 +22,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.planning import (
     MetricExtractionPlan,
-    can_reuse_edinet_metric,
     make_metric_extraction_plan,
     read_retained_metric_document_tickers,
 )
@@ -285,13 +284,7 @@ def extract_edinet_metrics_from_plan(
         if candidate.ticker in quarantined_tickers:
             continue
         processed_count += 1
-        baseline_row = baseline.rows.get(candidate.ticker) if baseline is not None else None
-        if baseline_row is not None and can_reuse_edinet_metric(
-            candidate=candidate,
-            baseline_row=baseline_row,
-            extractor_revision=extractor_revision,
-        ):
-            record = baseline_row.record
+        if (record := plan.reusable_records.get(candidate.ticker)) is not None:
             reused_count += 1
             if record.failure_reasons:
                 quality_issue_count += 1

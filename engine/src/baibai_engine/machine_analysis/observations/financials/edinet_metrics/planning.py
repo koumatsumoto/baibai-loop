@@ -41,6 +41,9 @@ from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 
 if TYPE_CHECKING:
     from baibai_engine.data_collection.providers.edinet.list_native import NativeListReceipt
+    from baibai_engine.machine_analysis.observations.financials.edinet_models import (
+        EdinetMetricRecord,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,20 +52,8 @@ class MetricExtractionPlan:
     baseline: EDINETMetricBaseline | None
     extractor_revision: str
     events_by_ticker: Mapping[str, frozenset[QuarantinedDocumentEvent]]
-
-    @property
-    def archive_candidates(self) -> tuple[EdinetDocumentCandidate, ...]:
-        """Only filings whose bytes will be parsed, never quarantined or reused rows."""
-        result = []
-        for candidate in sorted(self.selection.candidates.values(), key=lambda item: item.ticker):
-            if candidate.ticker in self.events_by_ticker:
-                continue
-            row = self.baseline.rows.get(candidate.ticker) if self.baseline is not None else None
-            if row is None or not can_reuse_edinet_metric(
-                candidate=candidate, baseline_row=row, extractor_revision=self.extractor_revision
-            ):
-                result.append(candidate)
-        return tuple(result)
+    reusable_records: Mapping[str, EdinetMetricRecord]
+    archive_candidates: tuple[EdinetDocumentCandidate, ...]
 
 
 def read_retained_metric_document_tickers(
@@ -156,27 +147,47 @@ def make_metric_extraction_plan(
     tickers_by_doc = {
         doc_id: set(values) for doc_id, values in (retained_tickers_by_doc or {}).items()
     }
-    if baseline is not None:
+    targets = {e.target_doc_id for e in selection.quarantined_events if e.target_doc_id is not None}
+    if targets and baseline is not None:
         # Retained receipts need not include a legacy baseline's original input.
         # Preserve that existing safety evidence even when L1 names another ticker.
         for ticker, row in baseline.rows.items():
             record = row.record
-            if record.source_doc_id is not None and record.document_type in TARGET_DOC_TYPE_CODES:
+            if (
+                record.source_doc_id is not None
+                and record.source_doc_id in targets
+                and record.document_type in TARGET_DOC_TYPE_CODES
+            ):
                 tickers_by_doc.setdefault(record.source_doc_id, set()).add(ticker)
     for event in selection.quarantined_events:
         if event.target_doc_id is not None:
             for ticker in tickers_by_doc.get(event.target_doc_id, ()):
                 if metric_event_may_affect_current(event, selection.candidates.get(ticker)):
                     events.setdefault(ticker, set()).add(event)
+    reusable: dict[str, EdinetMetricRecord] = {}
+    archives: list[EdinetDocumentCandidate] = []
+    for candidate in selection.candidates.values():
+        ticker = candidate.ticker
+        if ticker in events:
+            continue
+        saved = baseline.rows.get(ticker) if baseline is not None else None
+        if saved is not None and _can_reuse_edinet_metric(
+            candidate=candidate, baseline_row=saved, extractor_revision=extractor_revision
+        ):
+            reusable[ticker] = saved.record
+        else:
+            archives.append(candidate)
     return MetricExtractionPlan(
         selection=selection,
         baseline=baseline,
         extractor_revision=extractor_revision,
         events_by_ticker={ticker: frozenset(items) for ticker, items in events.items()},
+        reusable_records=reusable,
+        archive_candidates=tuple(sorted(archives, key=lambda item: item.ticker)),
     )
 
 
-def can_reuse_edinet_metric(
+def _can_reuse_edinet_metric(
     *,
     candidate: EdinetDocumentCandidate,
     baseline_row: EDINETMetricBaselineRow,
