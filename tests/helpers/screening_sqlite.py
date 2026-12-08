@@ -2,28 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 from baibai_engine.storage.sqlite.source_cache.coverage import record_range_source_coverage
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-
-
-def insert_financial_record(conn: sqlite3.Connection, record: dict[str, Any]) -> None:
-    """Insert a constructed provider-native document, without financial projection."""
-    conn.execute(
-        "INSERT OR REPLACE INTO jquants_fin_summaries "
-        "(ticker, disclosed_at, disclosure_number, document_payload) VALUES (?, ?, ?, ?)",
-        (
-            str(record["Code"])[:4],
-            record["DiscDate"],
-            str(record["DiscNo"]),
-            json.dumps(record, ensure_ascii=False),
-        ),
-    )
 
 
 def make_master_records(
