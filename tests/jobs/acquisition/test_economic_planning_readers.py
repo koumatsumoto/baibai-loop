@@ -31,7 +31,7 @@ from baibai_engine.data_collection.receipts.native_sources.handoff import export
 from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 from baibai_engine.storage.objects.r2 import R2Error
 from baibai_jobs.acquisition.economic_staging import load_handoff, save_handoff, stage_prefix
-from baibai_jobs.acquisition.source_inputs import input_key, load_input, publish_inputs
+from baibai_jobs.acquisition.source_inputs import input_key, load_input, publish_input
 from baibai_jobs.integration.economic_handoff import acquire
 
 DAY = date(2026, 11, 6)
@@ -398,16 +398,15 @@ def test_only_registered_groups_publish_planning_envelopes(tmp_path):
     assert len(groups) == 15
     for group in groups:
         name = "economic-" + group
-        report = publish_inputs(
+        stage = publish_input(
             remote,
-            market=tmp_path / "unused",
             economic=canonical,
             identity="reader-only",
             asof=DAY,
             generations={"economic_etag": "fixed"},
-            only_group=name,
+            group=name,
         )
-        assert report == {"updated": [name], "failed": []}
+        assert stage == f"{name}-reader-only"
         manifest = json.loads(
             remote.get_bytes(f"coordination/source-inputs/{name}-reader-only/handoff.json")
         )

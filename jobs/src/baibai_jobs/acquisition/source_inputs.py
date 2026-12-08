@@ -1,4 +1,4 @@
-"""Disposable, generation-bound scoped inputs in the existing private staging bucket."""
+"""Publish and read economic acquisition inputs from private staging."""
 
 from __future__ import annotations
 
@@ -47,8 +47,6 @@ from baibai_jobs.acquisition.economic_staging import (
     save_handoff,
     stage_prefix,
 )
-from baibai_jobs.acquisition.inputs import SOURCE_INPUT_GROUPS
-from baibai_jobs.acquisition.inputs import export_source_input as export_market_source_input
 
 
 class GuardedInputStore:
@@ -90,57 +88,15 @@ class GuardedInputStore:
 
 
 def input_key(group: str) -> str:
-    allowed = set(SOURCE_INPUT_GROUPS) | {
-        "economic-" + group for group in economic_acquisition_groups()
-    }
+    allowed = {"economic-" + name for name in economic_acquisition_groups()}
     if group not in allowed:
         raise ValueError("unsupported source input group")
     return f"coordination/source-inputs/{group}.json"
 
 
-def publish_inputs(
-    store: ObjectStore,
-    *,
-    market: Path,
-    economic: Path,
-    identity: str,
-    asof: date,
-    generations: dict[str, str],
-    only_group: str | None = None,
-) -> dict[str, object]:
-    """Keep failed groups' prior pointers while updating independent healthy inputs."""
-    groups = list(SOURCE_INPUT_GROUPS) + [
-        "economic-" + group for group in economic_acquisition_groups()
-    ]
-    if only_group is not None:
-        if only_group not in groups:
-            raise ValueError("unsupported source input group")
-        groups = [only_group]
-    updated: list[str] = []
-    failed: list[dict[str, str]] = []
-    for group in groups:
-        try:
-            stage = publish_input(
-                store,
-                market=market,
-                economic=economic,
-                identity=identity,
-                asof=asof,
-                generations=generations,
-                group=group,
-            )
-        except ValueError as error:
-            failed.append({"group": group, "reason": type(error).__name__})
-        else:
-            if stage == f"{group}-{identity}":
-                updated.append(group)
-    return {"updated": updated, "failed": failed}
-
-
 def publish_input(
     store: ObjectStore,
     *,
-    market: Path,
     economic: Path,
     identity: str,
     asof: date,
@@ -148,6 +104,7 @@ def publish_input(
     group: str,
     economic_readback: Path | None = None,
 ) -> str:
+    key = input_key(group)
     guarded = store if isinstance(store, GuardedInputStore) else None
     reader = guarded.store if guarded is not None else store
     deleter = (
@@ -155,17 +112,14 @@ def publish_input(
         if economic_readback is not None and isinstance(reader, ImmutableObjectDeleter)
         else None
     )
-    if economic_readback is not None and (
-        not group.startswith("economic-") or guarded is None or deleter is None
-    ):
+    if economic_readback is not None and (guarded is None or deleter is None):
         raise ValueError("economic input retirement requires the economic publication owner")
     with tempfile.TemporaryDirectory(prefix="baibai-source-input-") as temporary:
         directory = Path(temporary)
         path = directory / "receipts.sqlite"
-        report: dict[str, object] = {"group": group, "asof": asof.isoformat()}
         if has_day_input(group):
             export_day_input(economic, path, group=group)
-        elif group.startswith("economic-"):
+        else:
             source_ids = sorted(
                 source.source_id
                 for source in load_economic_sources().values()
@@ -184,14 +138,15 @@ def publish_input(
                     source_ids=source_ids,
                     since=datetime.min.replace(tzinfo=UTC),
                 )
-        else:
-            report = export_market_source_input(market, path, group=group, asof=asof)
-        report["canonical_generations"] = generations
         issued = datetime.now(UTC)
-        report["created_at"] = issued.isoformat()
+        report: dict[str, object] = {
+            "group": group,
+            "asof": asof.isoformat(),
+            "canonical_generations": generations,
+            "created_at": issued.isoformat(),
+        }
         stage_id = f"{group}-{identity}"
         write_json_atomic(directory / "result.json", report)
-        key = input_key(group)
         # The lease guards mutations; the underlying GET owns returned metadata.
         prior = read_private(reader, key)
         reusable = None
@@ -242,7 +197,6 @@ def publish_input(
                                 )
                             if (
                                 comparable_report is not None
-                                and group.startswith("economic-")
                                 and set(generations) == {"economic_etag"}
                                 and generations["economic_etag"]
                                 and old_pointer == unchanged
@@ -255,7 +209,7 @@ def publish_input(
             except (ValueError, TypeError):
                 # Unusable old metadata must not prevent publishing a fresh input.
                 pass
-        if prior is not None and group.startswith("economic-") and "retired" in old_pointer:
+        if prior is not None and "retired" in old_pointer:
             if economic_readback is None or guarded is None or deleter is None:
                 raise LakePublishError("economic input cleanup requires its publication owner")
             prior_directory = economic_readback.with_suffix(".prior")

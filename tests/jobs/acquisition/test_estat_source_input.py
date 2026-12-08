@@ -215,15 +215,15 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
                 ),
             )
             patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        assert inputs.publish_inputs(
+        stage = inputs.publish_input(
             remote,
-            market=directory / "unused",
             economic=canonical,
             identity="fixed",
             asof=DAY,
             generations={"economic_etag": "fixed-seed"},
-            only_group=GROUP,
-        ) == {"updated": [GROUP], "failed": []}
+            group=GROUP,
+        )
+        assert stage == f"{GROUP}-fixed"
     database = directory / "input.sqlite"
     assert inputs.load_input(remote, GROUP, database, directory / "loaded")[
         "canonical_generations"
@@ -415,18 +415,15 @@ def test_unknown_estat_planning_format_cannot_become_a_receipt_handoff(tmp_path)
     canonical = tmp_path / "canonical.sqlite"
     _seed(canonical)
     remote = MemoryR2Store()
-    assert (
-        inputs.publish_inputs(
-            remote,
-            market=tmp_path / "unused",
-            economic=canonical,
-            identity="unknown-wire",
-            asof=DAY,
-            generations={"economic_etag": "fixed"},
-            only_group=GROUP,
-        )["failed"]
-        == []
+    stage = inputs.publish_input(
+        remote,
+        economic=canonical,
+        identity="unknown-wire",
+        asof=DAY,
+        generations={"economic_etag": "fixed"},
+        group=GROUP,
     )
+    assert stage == f"{GROUP}-unknown-wire"
     key = f"coordination/source-inputs/{GROUP}-unknown-wire/handoff.json"
     manifest = json.loads(remote.get_bytes(key))
     manifest["receipt_format"] = "estat-acquisition-input-v999"
