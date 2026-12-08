@@ -105,6 +105,9 @@ def _observe(
         ("Nonvoting Common Stock, without par value", True),
         ("Class B Ordinary Shares of US$0.00001 par value each", True),
         ("Common Stock, $0.01 par value", True),
+        ("$5 Par Value Preferred Stock", False),
+        ("$5 Par Value Common Stock and warrants", None),
+        ("Units consisting of $5 Par Value Common Stock", None),
         ("Common Stock \u2011 $2.50 Par Value", True),  # NJR: nonbreaking hyphen.
         ("Ordinary Shares, nominal value $0.01 per share", True),  # PNR
         ("Common Stock, par value $1.66 2/3", True),  # PPG
@@ -150,6 +153,22 @@ def test_explicit_cover_titles_distinguish_known_common_excluded_and_unknown(tit
         receipt.body_sha256,
         _RECEIVED,
     )
+
+
+def test_cbsh_cover_matches_nasdaq_listing_only():
+    # Commerce Bancshares 2026-09-30 10-Q: all three cover facts use context c-1.
+    title = "$5 Par Value Common Stock"
+    receipt = _capture(
+        _row(title, "CBSH", "NASDAQ Global Select Market", "c-1"), contexts=_context("c-1")
+    )
+    security = _observe(receipt, symbol="CBSH", venue="XNAS")
+    assert isinstance(security, SecCoverSecurity)
+    assert (security.common_stock, security.security_title, security.context_ref) == (
+        True,
+        title,
+        "c-1",
+    )
+    assert _observe(receipt, symbol="CBSH", venue="XNYS") == "no_matching_context"
 
 
 def test_no_par_common_stock_does_not_classify_notes_on_same_filing_cover():
