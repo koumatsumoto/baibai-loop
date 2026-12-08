@@ -9,6 +9,7 @@ untrue needs an entry.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Literal
@@ -183,9 +184,9 @@ class ResolvedRule(_StrictModel):
             case "weekly":
                 next_observation = observed_at + timedelta(days=7)
             case "monthly":
-                next_observation = _months_after(observed_at, 1)
+                next_observation = shift_reading_month(observed_at, 1)
             case "quarterly":
-                next_observation = _months_after(observed_at, 3)
+                next_observation = shift_reading_month(observed_at, 3)
         estimated = next_observation + timedelta(days=self.publication_lag_days)
         if self.publication_cadence == "calendar_daily":
             return estimated
@@ -230,13 +231,11 @@ def _override_or_default[T](override: T | None, default: T) -> T:
     return default if override is None else override
 
 
-def _months_after(value: date, months: int) -> date:
-    # Preserve the day number when available, not the month-end convention used
-    # by primitives.dates.add_months_clamped (Feb 28 -> Mar 28, not Mar 31).
-    total = value.year * 12 + (value.month - 1) + months
-    year, month = divmod(total, 12)
-    day = min(value.day, _days_in_month(year, month + 1))
-    return date(year, month + 1, day)
+def shift_reading_month(value: date, months: int) -> date:
+    """Shift by signed months, keeping the day number rather than rolling month ends."""
+    year, month0 = divmod(value.year * 12 + value.month - 1 + months, 12)
+    month = month0 + 1
+    return date(year, month, min(value.day, monthrange(year, month)[1]))
 
 
 def _next_weekday(value: date) -> date:
@@ -248,12 +247,6 @@ def _weekday_on_or_after(value: date) -> date:
     while candidate.weekday() >= 5:
         candidate += timedelta(days=1)
     return candidate
-
-
-def _days_in_month(year: int, month: int) -> int:
-    if month == 12:
-        return (date(year + 1, 1, 1) - date(year, 12, 1)).days
-    return (date(year, month + 1, 1) - date(year, month, 1)).days
 
 
 def window_start(asof: date, years: int) -> date:
@@ -274,5 +267,6 @@ __all__ = [
     "SamplingCadence",
     "SeriesOverride",
     "ThresholdFlag",
+    "shift_reading_month",
     "window_start",
 ]
