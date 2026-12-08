@@ -531,82 +531,74 @@ class TradeProposalService:
             else proposal
         )
         proposal = load_proposal_draft(raw)
-        with closing(connect_existing(self._db_path)) as connection:
+        with closing(connect_existing(self._db_path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            try:
-                existing = connection.execute(
-                    "SELECT 1 FROM investment_proposal WHERE proposal_id=?", (proposal.proposal_id,)
-                ).fetchone()
-                if existing is not None:
-                    stored = load_investment_proposal(connection, proposal.proposal_id)
-                    if encode_json(
-                        stored.model_dump(mode="json", exclude={"published_at"})
-                    ) != encode_json(proposal.model_dump(mode="json", exclude={"published_at"})):
-                        raise ProposalConflictError(
-                            "immutable investment proposal differs from its existing publication"
-                        )
-                    connection.rollback()
-                    return stored
-                # Waiting for the writer can cross the JST date or order-session boundary.
-                now = self._clock()
-                validation = _check_validated_proposal(
-                    connection,
-                    proposal,
-                    sqlite_path=self._sqlite_path,
-                    now=now,
-                    listing_reader=self._listing_reader,
-                )
-                if not validation.valid:
-                    raise ProposalError("; ".join(reason.message for reason in validation.blockers))
-                published = TradeProposal.model_validate(
-                    {**proposal.model_dump(mode="python"), "published_at": now}
-                )
-                connection.execute(
-                    "INSERT INTO investment_proposal(proposal_id,as_of,prepared_at,published_at,"
-                    "request_scope,payload,draft_sha256) VALUES (?,?,?,?,?,?,?)",
+            existing = connection.execute(
+                "SELECT 1 FROM investment_proposal WHERE proposal_id=?", (proposal.proposal_id,)
+            ).fetchone()
+            if existing is not None:
+                stored = load_investment_proposal(connection, proposal.proposal_id)
+                if encode_json(
+                    stored.model_dump(mode="json", exclude={"published_at"})
+                ) != encode_json(proposal.model_dump(mode="json", exclude={"published_at"})):
+                    raise ProposalConflictError(
+                        "immutable investment proposal differs from its existing publication"
+                    )
+                connection.rollback()
+                return stored
+            # Waiting for the writer can cross the JST date or order-session boundary.
+            now = self._clock()
+            validation = _check_validated_proposal(
+                connection,
+                proposal,
+                sqlite_path=self._sqlite_path,
+                now=now,
+                listing_reader=self._listing_reader,
+            )
+            if not validation.valid:
+                raise ProposalError("; ".join(reason.message for reason in validation.blockers))
+            published = TradeProposal.model_validate(
+                {**proposal.model_dump(mode="python"), "published_at": now}
+            )
+            connection.execute(
+                "INSERT INTO investment_proposal(proposal_id,as_of,prepared_at,published_at,"
+                "request_scope,payload,draft_sha256) VALUES (?,?,?,?,?,?,?)",
+                (
+                    published.proposal_id,
+                    published.as_of.isoformat(),
+                    published.prepared_at.isoformat(),
+                    published.published_at.isoformat(),
+                    published.request_scope,
+                    encode_json(published.payload()),
+                    validation.draft_sha256,
+                ),
+            )
+            connection.executemany(
+                "INSERT INTO investment_proposal_item(proposal_id,item_index,ticker,action,"
+                "assessment_id) VALUES (?,?,?,?,?)",
+                [
                     (
                         published.proposal_id,
-                        published.as_of.isoformat(),
-                        published.prepared_at.isoformat(),
-                        published.published_at.isoformat(),
-                        published.request_scope,
-                        encode_json(published.payload()),
-                        validation.draft_sha256,
-                    ),
-                )
-                connection.executemany(
-                    "INSERT INTO investment_proposal_item(proposal_id,item_index,ticker,action,"
-                    "assessment_id) VALUES (?,?,?,?,?)",
-                    [
+                        index,
+                        item.ticker,
+                        item.action,
+                        None if item.assessment_ref is None else item.assessment_ref.assessment_id,
+                    )
+                    for index, item in enumerate(published.items)
+                ],
+            )
+            for item in published.items:
+                if item.action == "buy" and item.terms is not None:
+                    connection.execute(
+                        "INSERT INTO position_decision_reference(reference,ticker,side,origin,"
+                        "proposal_id,source_id,source_digest) "
+                        "VALUES (?,?,'buy','proposal',?,?,?)",
                         (
                             published.proposal_id,
-                            index,
                             item.ticker,
-                            item.action,
-                            None
-                            if item.assessment_ref is None
-                            else item.assessment_ref.assessment_id,
-                        )
-                        for index, item in enumerate(published.items)
-                    ],
-                )
-                for item in published.items:
-                    if item.action == "buy" and item.terms is not None:
-                        connection.execute(
-                            "INSERT INTO position_decision_reference(reference,ticker,side,origin,"
-                            "proposal_id,source_id,source_digest) "
-                            "VALUES (?,?,'buy','proposal',?,?,?)",
-                            (
-                                published.proposal_id,
-                                item.ticker,
-                                published.proposal_id,
-                                published.proposal_id,
-                                validation.draft_sha256,
-                            ),
-                        )
-                stored = load_investment_proposal(connection, published.proposal_id)
-                connection.commit()
-                return stored
-            except BaseException:
-                connection.rollback()
-                raise
+                            published.proposal_id,
+                            published.proposal_id,
+                            validation.draft_sha256,
+                        ),
+                    )
+            return load_investment_proposal(connection, published.proposal_id)
