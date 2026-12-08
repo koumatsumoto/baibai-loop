@@ -398,13 +398,21 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                 client=interest_client,
             )
         interest_result = dict(acquired_interest)
+        # Balance coverage is for separate research, not the current models. Keep
+        # request failures visible: the report does not distinguish a refusal.
         interest_ok = not bool(
             acquired_interest["failed"]
             or acquired_interest["held"]
-            or acquired_interest["incomplete"]
+            or acquired_interest.get("halted")
+        )
+        if interest_ok and (
+            acquired_interest["incomplete"]
             or acquired_interest["remaining"]["unknown_calendar_days"]
             or acquired_interest["remaining"]["unknown_incomplete_requests"]
-        )
+        ):
+            print(
+                "warning: optional J-Quants margin balance coverage is incomplete", file=sys.stderr
+            )
     write_json_atomic(directory / "margin-interest-native-result.json", interest_result)
     from baibai_engine.data_collection.providers.jquants.native_index import calendar_sessions
 
