@@ -8,11 +8,11 @@ from datetime import date
 from pathlib import Path
 from typing import cast
 
-from baibai_engine.machine_analysis.generation import (
-    margin_alerts_inputs,
-    short_sale_reports_inputs,
-)
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import (
+    MARGIN_ALERTS_INPUT,
+    SHORT_SALE_REPORTS_INPUT,
+)
 from baibai_engine.machine_analysis.observations.trading_activity.snapshot_contracts import (
     JQUANTS_MARGIN_ALERTS,
     JQUANTS_SHORT_SALE_REPORTS,
@@ -74,12 +74,12 @@ class MonthlyTradingActivity:
 MARGIN_ALERTS = MonthlyTradingActivity(
     JQUANTS_MARGIN_ALERTS,
     "jquants-margin-alerts",
-    margin_alerts_inputs.INPUT_PREFIX,
+    MARGIN_ALERTS_INPUT.prefix,
     margin_alerts_native.saved_interval,
 )
 SHORT_SALE_REPORTS = MonthlyTradingActivity(
     JQUANTS_SHORT_SALE_REPORTS,
     "jquants-short-sale-reports",
-    short_sale_reports_inputs.INPUT_PREFIX,
+    SHORT_SALE_REPORTS_INPUT.prefix,
     short_sale_reports_native.saved_interval,
 )

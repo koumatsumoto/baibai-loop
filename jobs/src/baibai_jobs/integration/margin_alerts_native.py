@@ -25,11 +25,11 @@ from baibai_engine.data_collection.providers.jquants.margin_alerts_native import
     verify_migrated_margin_alert_receipts,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
-from baibai_engine.machine_analysis.generation.margin_alerts_inputs import (
-    INPUT_FORMAT,
-    read_margin_alerts_input,
-    retain_margin_alerts_input,
+from baibai_engine.machine_analysis.generation.full_day_inputs import (
+    read_full_day_input,
+    retain_full_day_input,
 )
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import MARGIN_ALERTS_INPUT
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQUANTS_NUMERIC_PROJECTION_REVISION,
 )
@@ -91,7 +91,7 @@ def fixed_input(
         if summary["unavailable_days"] or summary["failed_days"] or summary["held_days"]
         else "complete"
     )
-    descriptor = retain_margin_alerts_input(
+    descriptor = retain_full_day_input(
         store,
         {
             "head_sha256": fixed.content_id,
@@ -100,6 +100,7 @@ def fixed_input(
             "receipts": head["receipts"],
             "summary": summary,
         },
+        contract=MARGIN_ALERTS_INPUT,
     )
     digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
     return InputSnapshot(
@@ -115,7 +116,7 @@ def _descriptor(saved: InputSnapshot) -> dict[str, JsonValue]:
     if (
         saved.kind != "native_l1"
         or saved.descriptor is None
-        or saved.descriptor.get("format") != INPUT_FORMAT
+        or saved.descriptor.get("format") != MARGIN_ALERTS_INPUT.input_format
     ):
         raise ValueError("a digest-verified native margin alerts input is required")
     return saved.descriptor
@@ -205,7 +206,7 @@ def _project_days(
     summary = descriptor["summary"]
     assert isinstance(summary, dict)
     evaluated_at = datetime.fromisoformat(str(summary["evaluated_at"]))
-    selected = read_margin_alerts_input(store, descriptor, days=days)
+    selected = read_full_day_input(store, descriptor, days=days, contract=MARGIN_ALERTS_INPUT)
     scopes: dict[str, Any] = selected["scopes"]
     require_visible_full_day_scopes(scopes.values(), evaluated_at)
     adopted = {scope["adopted"]: day for day, scope in scopes.items() if scope.get("adopted")}
@@ -279,13 +280,14 @@ def _verified_cached_scopes(
         mirror_root=mirror_root,
         dataset=JQUANTS_MARGIN_ALERTS,
         namespace="jquants-margin-alerts",
-        input_format=INPUT_FORMAT,
+        input_format=MARGIN_ALERTS_INPUT.input_format,
         read_scopes=lambda descriptor: cast(
             dict[str, Any],
-            read_margin_alerts_input(
+            read_full_day_input(
                 store,
                 descriptor,
                 days=None,
+                contract=MARGIN_ALERTS_INPUT,
             )["scopes"],
         ),
     )

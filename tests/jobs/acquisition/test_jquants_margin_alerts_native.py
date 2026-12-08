@@ -19,7 +19,7 @@ from baibai_engine.data_collection.providers.jquants.margin_alerts_native import
     PREFIX,
     MarginAlertsL1,
 )
-from baibai_engine.machine_analysis.generation.margin_alerts_inputs import INPUT_PREFIX
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import MARGIN_ALERTS_INPUT
 from baibai_jobs.acquisition.jquants_margin_alerts_native import acquire_margin_alerts_native
 from baibai_jobs.integration.margin_alerts_native import fixed_input, materialize_saved_input
 
@@ -180,7 +180,7 @@ def test_monthly_fixed_input_reuses_old_metadata_and_no_whole_history_body(tmp_p
     old_day = DAY.replace(month=9, day=1)
     owner.commit([attempt("old", day=old_day), attempt("new")])
     saved = fixed_input(store, owner.fixed(), start=old_day, end=DAY, evaluated_at=AT)
-    months = {key for key in store.values if key.startswith(INPUT_PREFIX + "months/")}
+    months = {key for key in store.values if key.startswith(MARGIN_ALERTS_INPUT.prefix + "months/")}
     assert len(months) == 2
     before = len(store.put_keys)
     owner.commit([attempt("equal", at=AT + timedelta(hours=1))])
@@ -188,7 +188,9 @@ def test_monthly_fixed_input_reuses_old_metadata_and_no_whole_history_body(tmp_p
         store, owner.fixed(), start=old_day, end=DAY, evaluated_at=AT + timedelta(hours=2)
     )
     new_months = [
-        key for key in store.put_keys[before:] if key.startswith(INPUT_PREFIX + "months/")
+        key
+        for key in store.put_keys[before:]
+        if key.startswith(MARGIN_ALERTS_INPUT.prefix + "months/")
     ]
     assert len(new_months) == 1
     assert saved.sha256 != newer.sha256
