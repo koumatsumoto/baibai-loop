@@ -802,7 +802,9 @@ AUTH_LATEST_JSON="$READBACK_DIR/proposal.json"; AUTH_US_JSON="$READBACK_DIR/us-p
 )
 ```
 
-Appと対象の配信objectは、採取前後でETagが同じか確認する。WorkerはETagを返さないので、対象のbucket・routeを照合する。診断成功で分かるのは、そのID・本文が一致したこと。生成元も同じApp版だと言えるのは、該当する表示生成runの公開・読戻しまで確認できたときだけ。隔離生成、過去ID、配備の成功を実配信や新規発行、売買の証拠にしない。
+日米の表示は同じAppの読取から生成するが、配信objectは日本株、米国株の順に個別に書き込み、読み戻す。途中で失敗すると片方だけ更新されることがある。`empty`（正式提案なし）と `unavailable`（読取不能）もHTTP 200で返るため、取得成功と本文の `ready` は別に確認する。
+
+Appと対象の配信objectは、採取前後でETagが同じか確認する。WorkerはETagを返さないので、対象のbucket・routeを照合する。診断成功は、その市場の指定ID・本文の一致を示す。**日米を同一生成の組として確認する場合**は、両市場の診断が成功し、応答の `generated_at` が一致し、同じ表示生成run/attemptがその版のAppを取得して両objectを公開・読戻したことを確かめる。片方だけ一致した場合は、その市場の結果だけを記録する。隔離生成、過去ID、配備の成功を実配信や新規発行、売買の証拠にしない。
 
 米国株を**通常選抜からの提案**として受け入れるには、[私有ファイルへの読戻し手順](../docs/reference/us-research-mvp.md#隔離appを用意する)で、同じAppから対象の提案IDを取り出す。`analysis.draft.screening_basis` の世代ID・選抜ID・SHA、候補の市場・ティッカーを、[選定時に固定した `selection-context --market US` の出力](../docs/reference/us-research-mvp.md#usdの調査比較を査読して保存する正式提案は発行しない)と照合する。選抜の価格日と提案の評価立会は異なり得るので、それぞれ選抜と評価価格の原本に戻って確認する。選抜根拠がない銘柄指定の調査は、配信内容が正しくても通常選抜の受入には数えない。
 
