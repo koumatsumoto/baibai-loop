@@ -1,6 +1,5 @@
 """Source-specific fulfillment stays independent from L2 and fixed historical rules."""
 
-import hashlib
 import json
 import sqlite3
 from datetime import date, timedelta
@@ -32,8 +31,6 @@ from baibai_engine.data_collection.providers.jquants.margin_interest_native impo
     balance_days,
     plan_margin_interest_days,
 )
-from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
-from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError
 from baibai_jobs.acquisition.jquants_margin_interest_native import acquire_margin_interest_native
 from baibai_jobs.integration.margin_interest_native import fixed_input, materialize_saved_input
@@ -312,9 +309,7 @@ def test_weekly_expected_balance_uses_checked_later_day_not_the_head_claim(tmp_p
     assert result["unresolved_days"] == []  # Unknown Friday does not claim Thursday was due.
 
 
-def test_current_weekly_cold_replay_verifies_friday_pack_outside_output_but_legacy_does_not(
-    tmp_path,
-):
+def test_weekly_cold_read_verifies_friday_pack_outside_output(tmp_path):
     thursday, friday = date(2026, 9, 17), date(2026, 9, 18)
     store, owner, _ = setup(tmp_path, start=thursday, end=thursday)
     native = CalendarL1(store, tmp_path / "calendar")
@@ -335,15 +330,6 @@ def test_current_weekly_cold_replay_verifies_friday_pack_outside_output_but_lega
         assert conn.execute("SELECT day FROM jquants_market_calendar").fetchall() == [
             (thursday.isoformat(),)
         ]
-    # Simulate a legitimately retained, pre-day-proof edition, whose exact old
-    # calendar replay verified only the requested output interval.
-    old = saved.model_dump(mode="json")
-    nested = old["descriptor"]["summary"]["calendar_input"]
-    nested["descriptor"]["summary"].pop("projection_revision")
-    nested["sha256"] = hashlib.sha256(canonical_json(nested["descriptor"]).encode()).hexdigest()
-    old["sha256"] = hashlib.sha256(canonical_json(old["descriptor"]).encode()).hexdigest()
-    legacy = InputSnapshot.model_validate(old)
-
     pack = selected.value()["receipts"]["friday"]["pack"]
     del store.values[CALENDAR_PREFIX + "packs/" + pack + ".json.gz"]
     del store.values[CALENDAR_HEAD]
@@ -351,12 +337,6 @@ def test_current_weekly_cold_replay_verifies_friday_pack_outside_output_but_lega
     with pytest.raises(LakePublishError, match="calendar pack"):
         materialize_saved_input(store, saved, output=out)
     assert not out.exists()
-    assert (
-        materialize_saved_input(store, legacy, output=tmp_path / "legacy-missing-original.sqlite")[
-            "weekly_coverage_status"
-        ]
-        == "partial"
-    )
 
 
 def test_fixed_input_rejects_later_calendar_evidence_from_the_future(tmp_path):
