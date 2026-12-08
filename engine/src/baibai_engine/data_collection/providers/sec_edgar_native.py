@@ -238,9 +238,15 @@ def write_sec_original(store: SecOriginalStore, receipt: SecRawReceipt, body: by
     except R2Error as error:
         if error.transport_uncertain or error.http_status in {500, 502, 503, 504}:
             # The conditional create may have committed before its failed acknowledgement.
-            with suppress(LakePublishError, OSError, KeyError, ValueError):
+            try:
                 if read_sec_original(store, body_sha256=digest, size=receipt.size) == body:
                     return
+            except R2Error as read_error:
+                # A rejected readback is not a resumable lost write acknowledgement.
+                if error.transport_uncertain and read_error.http_status in {401, 403, 429}:
+                    raise
+            except (LakePublishError, OSError, KeyError, ValueError):
+                pass
         raise
     _require_object(saved, digest, receipt.size)
 

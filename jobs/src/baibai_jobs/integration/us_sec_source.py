@@ -674,6 +674,7 @@ class USSecDailySource:
             for cik, ref in (latest.submissions.items() if latest is not None else ())
             if cik in scope and ref.received_at <= cutoff
         }
+        carried = len(saved)
         for cik in sorted(scope - saved.keys()):
             try:
                 receipt = capture_sec_edgar(
@@ -690,7 +691,13 @@ class USSecDailySource:
                 and receipt.state == "received"
                 and receipt.received_at < deadline
             ):
-                saved[cik] = _save_sec_json(store, receipt)
+                try:
+                    saved[cik] = _save_sec_json(store, receipt)
+                except R2Error as error:
+                    if not error.transport_uncertain or len(saved) == carried:
+                        raise
+                    # The missing receipt stays pending. Seal only originals already confirmed.
+                    break
         proof = SecCurrentIdentity(
             listing_session=session,
             listing_sha256=digest,
