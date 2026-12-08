@@ -77,13 +77,20 @@ def parse_csv_zip_metric_record(
     depreciation = _depreciation_metric(rows)
     capex = _capex_metric(rows)
     capex_abs = abs(capex) if capex is not None else None
+    annual = doc_type_code in {"120", "130"}
     interim = doc_type_code in {"160", "170"}
-    if doc_type_code in {"120", "130"}:
-        details = _cash_flow_details(rows)
-    elif interim:
-        details = _capex_details(rows)
-    else:
-        details = {}
+    details = _capex_details(rows) if annual or interim else {}
+    if annual:
+        details.update(_operating_cash_details(rows))
+    elif interim and accounting_standard == "Japan GAAP" and basis is not None:
+        context = "InterimDuration"
+        if basis == "non_consolidated":
+            context += "_NonConsolidatedMember"
+        current_flows = [row for row in rows if _row_context(row) == context]
+        operating_cash = _single_metric(current_flows, _TAGS["ocf"])
+        if operating_cash is not None and isfinite(operating_cash):
+            # Same-period components explain CFO; they do not change the reported total.
+            details.update(_operating_cash_details(current_flows))
     if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}:
         if accounting_standard == "IFRS":
             if interim and consolidation_dei in {"true", "false"} and basis is not None:
@@ -537,7 +544,7 @@ def _capex_metric(rows: Sequence[Mapping[str, str]]) -> float | None:
     return tangible + intangible if tangible is not None and intangible is not None else None
 
 
-def _cash_flow_details(rows: Sequence[Mapping[str, str]]) -> dict[str, float | None]:
+def _operating_cash_details(rows: Sequence[Mapping[str, str]]) -> dict[str, float | None]:
     fields = (
         "ocf_receivables_cash_effect",
         "ocf_inventories_cash_effect",
@@ -546,8 +553,7 @@ def _cash_flow_details(rows: Sequence[Mapping[str, str]]) -> dict[str, float | N
         "ocf_advances_received_cash_effect",
         "ocf_other_payables_cash_effect",
     )
-    details = {field: _single_metric(rows, _TAGS[field]) for field in fields}
-    return details | _capex_details(rows)
+    return {field: _single_metric(rows, _TAGS[field]) for field in fields}
 
 
 def _capex_details(rows: Sequence[Mapping[str, str]]) -> dict[str, float | None]:
