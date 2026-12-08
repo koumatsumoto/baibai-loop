@@ -243,17 +243,18 @@ def test_operator_assembles_a_master_the_raw_sip_entrypoint_reads(
     assert report["unsupported_catalog_targets"] == 0
     assert not output.stat().st_mode & 0o077
     before = output.read_bytes()
-    current = read_local_listing_master(output)["US"]
+    sections = read_local_listing_master(output)
+    assert set(sections) == {"US"}
+    current = sections["US"]
     assert current.rakuten is not None
     assert {row.listing_key: row.state for row in current.rakuten.rows} == {
         ("XNAS", "GOOG"): "buy_suspended",
         ("XNYS", "BRK.B"): "catalog_target",
     }
 
-    # Reuse an existing pin without changing its identity or copying raw data to a store.
+    # The same source files reproduce the same private SIP inputs without a prior pin.
     next_output = tmp_path / "repeat.json"
-    with_previous = [*args[:-1], str(next_output), "--previous-master", str(output)]
-    assert main(with_previous) == 0
+    assert main([*args[:-1], str(next_output)]) == 0
     assert next_output.read_bytes() == before
     capsys.readouterr()
     assert main(args) == 2

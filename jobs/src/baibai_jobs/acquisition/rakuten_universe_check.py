@@ -13,7 +13,6 @@ from typing import TypedDict
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     active_us_listing_ids,
     encode_current_listing_master,
-    read_local_listing_master,
 )
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     RAKUTEN_LISTING_EXCHANGES,
@@ -122,17 +121,12 @@ def _assemble_master(
             ),
         )
     )
-    try:
-        previous = read_local_listing_master(args.previous_master) if args.previous_master else {}
-    except ValueError as error:
-        raise ValueError("invalid previous listing master") from error
     received_at, listing_update = prepare_us_listing_update(inputs, target=target)
     cutoff = _now()
     if received_at > cutoff:
         raise ValueError("US listing receipt is after the current refresh")
-    us = listing_update(previous.get("US"))
-    if us is None:
-        raise ValueError("US listing receipts are older than the previous master")
+    us = listing_update(None)
+    assert us is not None  # With no prior listing the complete input creates a new section.
     active = active_us_listing_ids(us)
     native: tuple[RakutenOrdinaryRow | RakutenRestrictionRow, ...] = (
         *snapshot.rows,
@@ -162,7 +156,7 @@ def _assemble_master(
     if not eligible:
         raise ValueError("no SIP-eligible Rakuten catalog targets in the current master")
     write_private_listing_master_pin(
-        args.output_master, encode_current_listing_master({**previous, "US": joined})
+        args.output_master, encode_current_listing_master({"US": joined})
     )
     return eligible
 
@@ -199,7 +193,6 @@ def build_parser() -> argparse.ArgumentParser:
     assembly.add_argument("--listing-directory", type=Path, help="verified Nasdaq Trader file pair")
     assembly.add_argument("--nasdaqlisted-received-at", type=datetime.fromisoformat)
     assembly.add_argument("--otherlisted-received-at", type=datetime.fromisoformat)
-    assembly.add_argument("--previous-master", type=Path, help="optional prior private pin")
     return parser
 
 
@@ -213,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
             args.otherlisted_received_at,
         )
         if args.output_master is None:
-            if any(value is not None for value in (*listing_args, args.previous_master)):
+            if any(value is not None for value in listing_args):
                 raise ValueError("local assembly inputs require --output-master")
         elif any(value is None for value in listing_args):
             raise ValueError("--output-master requires a listing directory and both receipt times")
