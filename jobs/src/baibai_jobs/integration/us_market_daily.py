@@ -372,9 +372,10 @@ def _capture_sec_identity(
     if clock() >= deadline:
         return "capture_window_closed"
     latest = read_current_listing_market(store, "US")
+    # The saved roster selects issuers; its receipt date is not the SEC observation date.
     if (
         latest is None
-        or not matches_alpaca_listing_receipt(latest, session=session.trading_date)
+        or not matches_alpaca_listing_receipt(latest, session=latest.slice.session)
         or latest.received_at > clock()
     ):
         return "current_listing_unavailable"

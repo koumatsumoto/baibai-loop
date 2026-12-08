@@ -139,8 +139,8 @@ class SecIntakeCurrent(_Record):
 
     def with_observed_identity(self, proof: SecCurrentIdentity, *, as_of: datetime) -> Self:
         """Advance the one current SEC observation without discarding issuer work."""
-        if as_of.utcoffset() is None or as_of.astimezone(_NY).date() != proof.listing_session:
-            raise ValueError("SEC capture needs the actual NY roster date and observation clock")
+        if as_of.utcoffset() is None or proof.listing_session > as_of.astimezone(_NY).date():
+            raise ValueError("SEC capture needs an actual NY roster date at or before observation")
         if any(ref.received_at > as_of for ref in proof.refs()):
             raise ValueError("SEC listing identity was received after the observation cutoff")
         old = self.identity
