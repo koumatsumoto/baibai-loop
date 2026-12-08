@@ -63,8 +63,8 @@ def prepare_alpaca_sip_day(collection: USDailyPriceCollection) -> AlpacaSIPDay:
 def retain_omitted_sip_trades(
     day: AlpacaSIPDay, previous: AlpacaSIPDay, plan: USDailyPricePlan
 ) -> AlpacaSIPDay:
-    """A complete changed scope does not erase exact same-session trades it omits."""
-    if day.unverified or not day.missing or not (day.bars or day.zero_volume):
+    """An omission in a complete batch does not erase the same-session trade."""
+    if not day.missing or not (day.bars or day.zero_volume):
         return day
     if (day.session, day.closed_at) != (previous.session, previous.closed_at):
         raise ValueError("cannot carry SIP trades across different closes")
