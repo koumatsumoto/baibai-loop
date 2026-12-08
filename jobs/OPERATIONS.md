@@ -41,7 +41,7 @@ Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOK
 <a id="日次実行と結果確認"></a>
 ## 日次と到達点
 
-[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期起動枠は毎日22:43 JST（13:43 UTC）。手動の既定も同じく日米を動かす。日本株の `daily` は共有公開leaseを取得して[Machineを公開](#machine-publication)し、米国株の `us-market` は[日次入力](#米国株の日次入力)を準備する。両者は互いの完了や各[取得枠](#sources)を待たず、遅着は次の統合に回す。GitHubが実際にrunを作成する時刻は定刻と別。
+[共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期起動枠は毎日22:43 JST（13:43 UTC）。手動の既定も同じく日米を動かす。共通統合の `daily` は共有公開leaseを取得し、到着済みの日米の入力から[Machineを公開](#machine-publication)する。米国株の `us-market` は[日次入力](#米国株の日次入力)を準備する。両者は互いの完了や各[取得枠](#sources)を待たず、遅着は次の統合に回す。GitHubが実際にrunを作成する時刻は定刻と別。
 
 手動は現行 `main` の対象SHA・基準日・[日足](#price-native-l1)の受領と、同じ工程を処理中のrunがないことを確認して、目的に合う入口を一つ選ぶ。通常の日次は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml --ref main -f scope=daily`。`asof` は日本株モデルの基準日で、米国株の立会日や全sourceの観測日ではない。切替・修正の受入に `Re-run jobs` は使わない。旧runと旧ローカルcheckoutは旧SHAのまま動く。
 
@@ -89,7 +89,7 @@ EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-
 
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
-[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通日次の日本株 `daily`）。対象日と結果は[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・新規提案の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。
+[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。対象日と結果は[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・新規提案の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。
 
 | 通知 | 確認すること |
 | --- | --- |
@@ -112,7 +112,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 1. **SIP日足**：暦で確定した立会と受領範囲を確認する。無調整は価格比較用、分割調整済みはテクニカル用。`pending_historical_sip` は照会可能時刻の前で、`sip_request_end_at` は照会の終端であり公式終値ではない。未返却（`missing`）、出来高ゼロ（`zero_volume`）、照会未完了を分ける。`no_observations` は取引足の確認ではなく、`prices_unavailable` は全件未確認。`provider_reason=recent_sip_data_not_permitted` は直近SIPの明示拒否、HTTP 403だけでは理由不明。認証情報・応答本文を公開せず、別日・IEXで埋めない。必要な記号・区間だけ再開し、既保存の足は取り直さない。
 2. **テクニカルと財務**：`split_technical` が不足なら成立しない指標を分ける。SECは `sec_identity`、`sec_filings`、`sec_prepared` を別に確認する。価格に依存する比較には引けまでの公表値を使い、価格に依存しない評価はその情報締切に従う。SECには運用連絡先付きの `User-Agent` を使う。取得・保存済み原本からの準備は[日次処理](src/baibai_jobs/integration/us_market_daily.py)が定めた各期限とR2停止条件に従う。
-3. **Runsへの採用**：米国専用の `acquire` はRunsを公開しない。保存済み入力を採用する場合は[共通日次の `saved-inputs`](#daily)を使う。日本株 `daily` は米国取得を待たず、その評価時点で使える入力を統合する。`screening_publications` で同じRunsの日米のGeneration・Selection・基準日・評価時刻・発行時刻を読む。米国は新規採用（`published`）・前回維持（`retained`、時刻も元のまま）・対象なし（`absent`、米国の組は `null`）を区別する。通知が `[OK]` でも新規採用とは限らず、基準日だけでは終値を確認できない。
+3. **Runsへの採用**：米国専用の `acquire` はRunsを公開しない。保存済み入力を採用する場合は[共通日次の `saved-inputs`](#daily)を使う。共通統合の `daily` は米国取得を待たず、その評価時点で使える入力を統合する。`screening_publications` で同じRunsの日米のGeneration・Selection・基準日・評価時刻・発行時刻を読む。米国は新規採用（`published`）・前回維持（`retained`、時刻も元のまま）・対象なし（`absent`、米国の組は `null`）を区別する。通知が `[OK]` でも新規採用とは限らず、基準日だけでは終値を確認できない。
 
 受入には同じrun/attemptの立会日、受領範囲・件数、新規採用か維持かを使う。過去の一覧や旧IDは要らない。選ばれた銘柄を提案にする場合は[米国株の調査と査読](../docs/reference/us-research-mvp.md)から[本番提案の受入](#production-proposal-acceptance)へ進む。モデル採用はApp保存・配信の証拠ではない。
 
@@ -558,13 +558,21 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 
 `--saved-input` を渡さない日足CLIは、開始時に現在のL1 headを一度固定する。`--work-directory` に置いた旧 `head.json` や過去のattemptは入力にならない。元の失敗attemptに結び付く保存InputSnapshotがなければ、元attemptの再現としてはそこで止める。現行headを診断する場合は別の新しい出力先を使い、同じ日付でも過去の選択に付け替えない。
 
-クラウドから原本に直接接続できない場合は、既存の市場取得workflowを読取専用で手動起動できる。対象日を必ず明示し、前6日を含む7日分の投影行数・受領状態だけをJob summaryまたはActionsのjob logで確認する。
+**日本株の日足を確認・更新する。** いま不足している工程だけを選ぶ。
+
+| 状況 | 次にすること |
+| --- | --- |
+| 保存済み日足の有無を確かめたい | 下の読取専用 `jquants-price-probe` で、指定日とその前6暦日の投影行数・受領状態を確認する。提供元への照会もR2への書込みもしない。 |
+| 引け後の対象立会の日足がまだ届いていない | 同じ取得が進行中でなければ、[市場取得](../.github/workflows/cloud-market-sources.yml)を `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-market -f "asof=${ASOF:?対象日を指定}"` で起動する。これは通常の市場取得枠で、日足1日だけを照会する診断ではない。 |
+| 日足は受領済みだが選抜は更新前 | 取得を繰り返さず、到着後の[共通統合](#daily)で反映する。米国入力を取り直す必要がなければ `scope=saved-inputs` を選ぶ。 |
+
+読取専用の確認例：
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-price-probe -f "asof=${ASOF:?確認日をYYYY-MM-DDで指定}"
 ```
 
-対象日の採用済み日足が非空で、投影・受領に未解決がない場合にのみprobeが成功する。空や未確認を欠損と断定せず、日次で必要な全収録窓の充足は通常の日次で別途確認する。provider取得・R2書込み・DBダウンロードは行わない。
+probeは7日分を表示するが、成否は指定日の受領と投影で決まる。ほかの6日や全収録期間の充足は保証しない。通常取得の `received_raw_rows` は対象日の原本行数であり、全銘柄に有効な終値があるという意味ではない。選抜への反映は、[公開中のRuns](#fixed-release-read)で日本株の世代・選抜と対象立会の価格を確かめる。
 
 <a id="financial-native-l1"></a>
 **財務。** [`rebuild-financial-native --saved-input`](src/baibai_jobs/integration/financial_native.py)は、同じ投影版の固定native入力から財務の派生表を再構築する。日次が採用した財務は、そのGenerationの `inputs["financial"]` に固定したnative入力で確認する。旧Parquet `jquants.fin_summaries` は現行Lakeの必須データではない。`--saved-input` なしの診断は起動時の固定原本を現行版で投影し、公開値の読戻しとは区別する。
