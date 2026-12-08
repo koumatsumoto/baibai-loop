@@ -572,7 +572,7 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-market-sources.yml --ref main -f source=jquants-price-probe -f "asof=${ASOF:?確認日をYYYY-MM-DDで指定}"
 ```
 
-probeは7日分を表示するが、成否は指定日の受領と投影で決まる。ほかの6日や全収録期間の充足は保証しない。通常取得の `received_raw_rows` は対象日の原本行数であり、全銘柄に有効な終値があるという意味ではない。選抜への反映は、[公開中のRuns](#fixed-release-read)で日本株の世代・選抜と対象立会の価格を確かめる。
+probeは7日分を表示する。集計が合格するのは、指定日に採用済みの日足があり、投影が正常かつ非空で、失敗・保留・不完全な応答がない場合だけ。ほかの6日や全収録期間の充足は保証しない。通常取得の `received_raw_rows` は対象日の原本行数であり、全銘柄に有効な終値があるという意味ではない。選抜への反映は、[公開中のRuns](#fixed-release-read)で日本株の世代・選抜と対象立会の価格を確かめる。
 
 <a id="financial-native-l1"></a>
 **財務。** [`rebuild-financial-native --saved-input`](src/baibai_jobs/integration/financial_native.py)は、同じ投影版の固定native入力から財務の派生表を再構築する。日次が採用した財務は、そのGenerationの `inputs["financial"]` に固定したnative入力で確認する。旧Parquet `jquants.fin_summaries` は現行Lakeの必須データではない。`--saved-input` なしの診断は起動時の固定原本を現行版で投影し、公開値の読戻しとは区別する。
