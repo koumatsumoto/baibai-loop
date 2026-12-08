@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from datetime import date, datetime
+from hashlib import sha256
 from itertools import groupby
 from operator import itemgetter
 from pathlib import Path
@@ -15,7 +16,6 @@ from baibai_engine.investment_judgment.company_research.document import (
     ResearchDraft,
     ResearchRecord,
     ResearchRef,
-    research_sha256,
 )
 from baibai_engine.investment_judgment.contracts import _datetime
 from baibai_engine.primitives.json import canonical_json
@@ -168,10 +168,9 @@ class ResearchStoreService:
                 <= (head_day, head_instant, expected.research_id)
             ):
                 raise ResearchConflictError("new Research must advance as_of/time/revision order")
+        digest = sha256(payload.encode()).hexdigest()
         record = ResearchRecord(
-            reference=ResearchRef(
-                research_id=draft.research_id, payload_sha256=research_sha256(draft.document)
-            ),
+            reference=ResearchRef(research_id=draft.research_id, payload_sha256=digest),
             recorded_at=now,
             prior_research_ref=None,
             document=draft.document,
@@ -186,7 +185,7 @@ class ResearchStoreService:
                 draft.document.as_of.isoformat(),
                 now.isoformat(),
                 payload,
-                record.reference.payload_sha256,
+                digest,
             ),
         )
         return record
