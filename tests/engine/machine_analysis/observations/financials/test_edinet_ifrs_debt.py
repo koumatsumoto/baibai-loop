@@ -1,11 +1,10 @@
 """IFRS aggregate debt includes explicit leases, without inferred missing balances."""
 
-import zipfile
 from datetime import date
-from io import BytesIO
 from pathlib import Path
 
 import pytest
+from tests.helpers.edinet_csv_zip import csv_archive
 
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
@@ -17,13 +16,6 @@ _COMPONENTS = (
     "LeaseLiabilitiesCLIFRS",
     "LeaseLiabilitiesNCLIFRS",
 )
-
-
-def _zip(text: str) -> bytes:
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16-le"))
-    return buffer.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -50,7 +42,7 @@ def test_native_ifrs_debt_includes_current_and_noncurrent_leases(
         ticker=ticker,
         doc_id=doc_id,
         doc_type_code=kind,
-        content=_zip(fixture.read_text()),
+        content=csv_archive(fixture.read_text(), encoding="utf-16-le"),
         period_start=period_start,
         period_end=period_end,
     )
@@ -72,7 +64,10 @@ def _parse(rows: list[tuple[str, str, str, str]]):
     text += "jpigp_cor:CashAndCashEquivalentsIFRS\tCurrentYearInstant\tJPY\t1000\n"
     text += "\n".join("\t".join(row) for row in rows)
     return parse_csv_zip_metric_record(
-        ticker="0000", doc_id="S100TEST", doc_type_code="120", content=_zip(text)
+        ticker="0000",
+        doc_id="S100TEST",
+        doc_type_code="120",
+        content=csv_archive(text, encoding="utf-16-le"),
     )
 
 
