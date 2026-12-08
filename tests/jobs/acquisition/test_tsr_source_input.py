@@ -103,16 +103,15 @@ def publish(remote, path, identity, monkeypatch, *, full_seed=False):
                     source, target, source_ids=[SOURCE], since=kwargs["since"]
                 ),
             )
-        result = inputs.publish_inputs(
+        result = inputs.publish_input(
             remote,
-            market=path.parent / "unused-market.sqlite",
             economic=path,
             identity=identity,
             asof=DAY,
             generations={"economic_etag": identity},
-            only_group=GROUP,
+            group=GROUP,
         )
-    assert result == {"updated": [GROUP], "failed": []}
+    assert result == f"{GROUP}-{identity}"
 
 
 def test_seed_is_empty_and_reusable_but_still_bound_to_current_canonical(tmp_path, monkeypatch):

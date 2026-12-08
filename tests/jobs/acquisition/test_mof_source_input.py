@@ -87,15 +87,15 @@ def acquire(directory, seed, mode, source, monkeypatch):
             import baibai_jobs.acquisition.economic_staging as staging
 
             patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        assert inputs.publish_inputs(
+        stage = inputs.publish_input(
             remote,
-            market=directory / "unused",
             economic=seed,
             identity="fixed",
             asof=DAY,
             generations={"economic_etag": "fixed-seed"},
-            only_group=GROUP,
-        ) == {"updated": [GROUP], "failed": []}
+            group=GROUP,
+        )
+        assert stage == f"{GROUP}-fixed"
     database = directory / "input.sqlite"
     metadata = inputs.load_input(remote, GROUP, database, directory / "loaded")
     assert metadata["canonical_generations"] == {"economic_etag": "fixed-seed"}

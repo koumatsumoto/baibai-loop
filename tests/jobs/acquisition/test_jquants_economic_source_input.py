@@ -209,15 +209,15 @@ def _input(directory, canonical, mode, monkeypatch, *, remote=None, identity="fi
                 ),
             )
             patch.delitem(staging._PLANNING_INPUT_FORMATS, GROUP)
-        assert inputs.publish_inputs(
+        stage = inputs.publish_input(
             remote,
-            market=directory / "unused",
             economic=canonical,
             identity=identity,
             asof=DAY,
             generations={"economic_etag": identity},
-            only_group=GROUP,
-        ) == {"updated": [GROUP], "failed": []}
+            group=GROUP,
+        )
+        assert stage == f"{GROUP}-{identity}"
     database = directory / "input.sqlite"
     inputs.load_input(remote, GROUP, database, directory / "loaded")
     assert canonical.read_bytes() == before

@@ -83,16 +83,15 @@ def publish(remote, database, identity, monkeypatch, *, legacy=False):
                     source, target, source_ids=[SOURCE], since=kwargs["since"]
                 ),
             )
-        result = inputs.publish_inputs(
+        result = inputs.publish_input(
             remote,
-            market=database.parent / "unused-market.sqlite",
             economic=database,
             identity=identity,
             asof=DAY,
             generations={"economic_etag": identity},
-            only_group=GROUP,
+            group=GROUP,
         )
-    assert result == {"updated": [GROUP], "failed": []}
+    assert result == f"{GROUP}-{identity}"
 
 
 def rows(path, table):

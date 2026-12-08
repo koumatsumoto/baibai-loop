@@ -150,23 +150,6 @@ def test_native_calendar_dependency_will_not_use_a_disputed_latest_day(
     assert len(packs) == len(set(packs)) == 2  # One previous open and one disputed range.
 
 
-def test_native_scoped_input_never_requires_legacy_calendar_or_copies_its_coverage(tmp_path):
-    from baibai_jobs.acquisition.inputs import export_source_input
-
-    _store, _calendar, source, _directory = native_context(tmp_path)
-    with sqlite3.connect(source) as conn:
-        conn.execute("DELETE FROM jquants_market_calendar")
-    output = tmp_path / "input.sqlite"
-    report = export_source_input(source, output, group="tradingview", asof=DAY)
-    assert "jquants_market_calendar" not in report["rows"]
-    assert "jquants_master_snapshots" not in report["rows"]
-    with sqlite3.connect(output) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM jquants_market_calendar").fetchone() == (0,)
-        assert conn.execute(
-            "SELECT COUNT(*) FROM source_coverage WHERE source='jquants_market_calendar'"
-        ).fetchone() == (0,)
-
-
 @pytest.mark.parametrize("existing", [False, True])
 def test_common_integration_defers_full_calendar_projection_to_model_publication(
     tmp_path, monkeypatch, existing

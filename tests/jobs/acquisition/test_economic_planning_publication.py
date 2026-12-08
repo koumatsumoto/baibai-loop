@@ -55,14 +55,13 @@ def _rows(path, table, source):
 
 
 def _publish(remote, canonical, case, identity):
-    return inputs.publish_inputs(
+    return inputs.publish_input(
         remote,
-        market=canonical.parent / "unused",
         economic=canonical,
         identity=identity,
         asof=DAY,
         generations={"economic_etag": identity},
-        only_group=case[0],
+        group=case[0],
     )
 
 
@@ -170,7 +169,7 @@ def test_new_publication_reuses_planning_blob_and_keeps_old_fixed_input(tmp_path
     save_handoff(remote, group + "-legacy", legacy, namespace="source-inputs")
     original = {key: value.body for key, value in remote.values.items()}
     for identity in ("one", "two"):
-        assert _publish(remote, canonical, case, identity) == {"updated": [group], "failed": []}
+        assert _publish(remote, canonical, case, identity) == f"{group}-{identity}"
         manifest = _manifest(remote, group, identity)
         assert manifest["receipt_format"] == receipt_format
         assert "receipt_key" not in manifest
@@ -212,7 +211,7 @@ def test_retired_planning_blob_is_recreated_without_touching_originals(tmp_path,
         del remote.values[key]
     else:
         remote.values[key].metadata["sha256"] = "bad"
-    assert _publish(remote, canonical, case, "two")["failed"] == []
+    assert _publish(remote, canonical, case, "two") == f"{group}-two"
     assert _manifest(remote, group, "two")["planning_key"] != key
     target = tmp_path / "loaded.sqlite"
     inputs.load_input(remote, group, target, tmp_path / "load")
@@ -220,43 +219,27 @@ def test_retired_planning_blob_is_recreated_without_touching_originals(tmp_path,
     assert canonical.read_bytes() == before
 
 
-def test_failed_group_retains_pointer_while_other_groups_progress(tmp_path, monkeypatch):
+def test_failed_export_preserves_selected_input_and_can_resume(tmp_path, monkeypatch):
+    case = CASES[1]
+    group, source, _, _ = case
     canonical = tmp_path / "canonical.sqlite"
     remote = MemoryR2Store()
-    for case in CASES:
-        _seed(canonical, case[1])
-        _publish(remote, canonical, case, "old")
-    previous = remote.values[inputs.input_key(CASES[1][0])].body
-    monkeypatch.setattr(inputs, "SOURCE_INPUT_GROUPS", ())
-    monkeypatch.setattr(
-        inputs, "economic_acquisition_groups", lambda: tuple(case[0][9:] for case in CASES)
-    )
-    actual = inputs.export_day_input
+    _seed(canonical, source)
+    _publish(remote, canonical, case, "old")
+    previous = remote.values[inputs.input_key(group)].body
 
-    def fail_umich(source, target, *, group):
-        if group == CASES[1][0]:
-            raise ValueError("unavailable planning source")
-        actual(source, target, group=group)
+    def fail_export(*_args, **_kwargs):
+        raise ValueError("unavailable planning source")
 
-    monkeypatch.setattr(inputs, "export_day_input", fail_umich)
-    args = dict(
-        market=tmp_path / "unused",
-        economic=canonical,
-        asof=DAY,
-        generations={"economic_etag": "next"},
-    )
-    result = inputs.publish_inputs(remote, **args, identity="partial")
-    assert result == {
-        "updated": [case[0] for case in CASES if case != CASES[1]],
-        "failed": [{"group": CASES[1][0], "reason": "ValueError"}],
-    }
-    assert remote.values[inputs.input_key(CASES[1][0])].body == previous
-    monkeypatch.setattr(inputs, "export_day_input", actual)
-    assert inputs.publish_inputs(remote, **args, identity="resumed")["failed"] == []
-    for number, case in enumerate(CASES):
-        target = tmp_path / f"loaded-{number}.sqlite"
-        inputs.load_input(remote, case[0], target, tmp_path / f"read-{number}")
-        assert _plans(target, case[1]) == _plans(canonical, case[1])
+    with monkeypatch.context() as patch:
+        patch.setattr(inputs, "export_day_input", fail_export)
+        with pytest.raises(ValueError, match="unavailable planning source"):
+            _publish(remote, canonical, case, "failed")
+    assert remote.values[inputs.input_key(group)].body == previous
+    assert _publish(remote, canonical, case, "resumed") == f"{group}-resumed"
+    target = tmp_path / "loaded.sqlite"
+    inputs.load_input(remote, group, target, tmp_path / "read")
+    assert _plans(target, source) == _plans(canonical, source)
 
 
 @pytest.mark.parametrize("point", ["blob", "manifest", "pointer"])
@@ -291,7 +274,7 @@ def test_interrupted_group_publication_keeps_previous_pointer_and_can_resume(
         _publish(remote, canonical, case, "failed")
     assert remote.values[inputs.input_key(group)].body == previous
     monkeypatch.setattr(remote, "put_file", actual)
-    assert _publish(remote, canonical, case, "resumed")["failed"] == []
+    assert _publish(remote, canonical, case, "resumed") == f"{group}-resumed"
     target = tmp_path / "loaded.sqlite"
     inputs.load_input(remote, group, target, tmp_path / "read")
     assert _plans(target, source) == _plans(canonical, source)
