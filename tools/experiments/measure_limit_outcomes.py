@@ -10,6 +10,7 @@ read-only。asofはJST日付で、ledgerとmarket storeを書き換えない。
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -31,6 +32,7 @@ from baibai_engine.portfolio.ledger.events import (
 )
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from baibai_engine.primitives.time import JST
+from baibai_engine.storage.filesystem import write_private_bytes_new
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
 from baibai_engine.storage.sqlite.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.schema import validate_current_schema
@@ -310,9 +312,7 @@ def main(argv: Sequence[str] | None = None, *, stdout: TextIO | None = None) -> 
     text = yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
     try:
         if args.out is not None:
-            # A report destination must not truncate an input store, including aliases.
-            with args.out.open("x", encoding="utf-8") as output:
-                output.write(text)
+            write_private_bytes_new(args.out, text.replace("\n", os.linesep).encode("utf-8"))
         else:
             print(text, file=stdout or sys.stdout, end="")
     except OSError as error:
