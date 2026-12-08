@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
+from datetime import date
 from pathlib import Path
 
 WEBHOOK_ENV_VAR = "DISCORD_WEBHOOK_URL"
@@ -201,6 +202,17 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
         if isinstance(us_status, str)
         else None
     )
+    if us_adoption is not None and us_status != "absent":
+        publications = notice.get("screening_publications")
+        header = publications.get("US") if isinstance(publications, Mapping) else None
+        day = header.get("model_as_of") if isinstance(header, Mapping) else None
+        if isinstance(day, str):
+            try:
+                price_session = date.fromisoformat(day)
+            except ValueError:
+                pass
+            else:
+                us_adoption += f" / 価格立会日: {price_session.isoformat()}"
     us_lines = [] if us_adoption is None else [f"米国株選抜（Runs）: {us_adoption}"]
     summary = notice.get("screening_summary")
     pool = summary.get("planned_stocks") if isinstance(summary, dict) else None
