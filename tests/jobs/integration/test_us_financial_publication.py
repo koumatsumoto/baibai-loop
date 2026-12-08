@@ -200,6 +200,7 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     (candidate,) = case["candidates"]
     assert candidate["symbol"] == "GOOG"
     assert candidate["price_ready"] is False
+    assert candidate["technical_state"] == "unavailable"
     assert (candidate["technical_model"] is not None) is has_adjusted_evidence
     assert case["missing_current_count"] == (1 if has_adjusted_evidence else 2)
     assert candidate["financial_screening"]["growth"]["matched_paths"] == ["operating_recovery"]
@@ -578,6 +579,7 @@ def test_cli_and_report_admission_use_same_saved_candidate_evidence(
     source = _read(writer)
     (expected,) = source["candidates"]
     assert expected["instrument_id"] == target.instrument_id
+    assert expected["technical_state"] == ready.technical.rows[0].technical.state
     assert (expected["technical_model"] is not None) is (reason != "financial_only")
     assert (expected.get("financial_model") is not None) is (reason != "technical_only")
 

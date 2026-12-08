@@ -206,6 +206,7 @@ def _read_page(
                 "instrument_id": row.instrument_id,
                 "primary_mic": row.primary_mic,
                 "symbol": row.symbol,
+                "technical_state": row.technical_state,
                 # A retained split mark does not establish a traded close.
                 "price_ready": row.price_ready,
                 "technical_model": model.model_dump(mode="json") if model else None,
