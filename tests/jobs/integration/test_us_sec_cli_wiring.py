@@ -498,6 +498,51 @@ def test_original_put_server_error_does_not_hide_rejected_readback(run, monkeypa
     assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.put_keys
 
 
+@pytest.mark.parametrize("status", [401, 403, 429, 503])
+def test_prepared_ack_readback_controls_remaining_identity_traffic(run, monkeypatch, status):
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    archive, operations, identity_reads = [], [], []
+
+    def seed(store):
+        archive.append(_seed_received_sec_archive(store))
+        put, get = store.put_file, store.get_checked_object
+
+        def lose_ack(key, path, **kwargs):
+            if key == CURRENT_PREPARED_US_FINANCIAL_KEY:
+                operations.append("put")
+                raise R2Error("unconfirmed prepared PUT") from ReadTimeoutError(
+                    endpoint_url="https://r2.test"
+                )
+            return put(key, path, **kwargs)
+
+        def read(key, **kwargs):
+            if key == CURRENT_PREPARED_US_FINANCIAL_KEY and operations:
+                operations.append("get")
+                raise R2Error("prepared readback failed", http_status=status)
+            if key == SEC_INTAKE_CURRENT_KEY and "get" in operations:
+                identity_reads.append(key)
+            return get(key, **kwargs)
+
+        monkeypatch.setattr(store, "put_file", lose_ack)
+        monkeypatch.setattr(store, "get_checked_object", read)
+
+    code, report, _, _ = run(
+        assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
+        bars_reply=lambda request, _: _whole(request, _payload(("GOOG",))),
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture([], expect_master=_MON, active_symbol="GOOG"),
+        seed_sec=seed,
+        sec_reply=lambda request, _store: archive[0].request(request),
+    )
+    assert code == 0
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["split_technical"] == "updated"
+    assert report["sec_prepared"] == "unavailable:R2Error"
+    assert operations == ["put", "get"]
+    assert report["sec_identity"] == ("updated" if status == 503 else "not_attempted:r2_rejected")
+    assert bool(identity_reads) == (status == 503)
+
+
 @pytest.mark.parametrize(
     ("injected", "expected_status", "expected_code", "last_timed_phase"),
     [

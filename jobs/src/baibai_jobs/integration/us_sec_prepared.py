@@ -2,7 +2,6 @@
 
 from base64 import b64encode
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -269,8 +268,13 @@ def save_prepared_us_financial(
             # A known transport failure can hide a committed PUT. Check the same
             # bounded snapshot that publication reads; never send another PUT.
             recovered = None
-            with suppress(LakePublishError, OSError, KeyError, ValueError):
+            try:
                 recovered = _checked_current(store)
+            except R2Error as read_error:
+                if read_error.http_status in {401, 403, 429}:
+                    raise  # Do not start the remaining SEC identity phase after refusal.
+            except (LakePublishError, OSError, KeyError, ValueError):
+                pass
             if recovered is None:
                 raise
             body, receipt = recovered
