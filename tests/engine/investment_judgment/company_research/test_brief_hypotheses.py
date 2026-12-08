@@ -1,11 +1,11 @@
-"""先頭だけの再訪表示を、未表示の反証がないことに置き換えない。"""
+"""仮説の件数・本文を限っても、反証・未解決・抜粋の意味を保持する。"""
 
 import pytest
-from tests.engine.investment_judgment.company_research.test_brief_evidence import (
+from tests.engine.investment_judgment.company_research.brief_data import (
     NOW,
-    _hypothesis,
-    _save,
-    _source,
+    make_hypothesis,
+    make_source,
+    save_evidence_context,
 )
 from tests.helpers.generated_selection import seed_generated_selection
 
@@ -19,7 +19,7 @@ from baibai_engine.investment_judgment.workflow.selection_query import (
 
 def _hypotheses(results):
     return [
-        _hypothesis(f"合成仮説{index}", ["same-source"], result=result)
+        make_hypothesis(f"合成仮説{index}", ["same-source"], result=result)
         for index, result in enumerate(results)
     ]
 
@@ -28,7 +28,7 @@ def _hypotheses(results):
 def test_later_refutation_and_unknown_are_excerpts_in_original_relative_order(tmp_path, kind):
     path = tmp_path / "app"
     hypotheses = _hypotheses(["supported"] * 3 + ["refuted", "unresolved"])
-    context = _save(path, kind, [_source("same-source")], hypotheses)
+    context = save_evidence_context(path, kind, [make_source("same-source")], hypotheses)
     original = context.model_dump_json()
     before = path.read_bytes()
     brief = company_context_brief(context)[kind]
@@ -53,7 +53,9 @@ def test_later_refutation_and_unknown_are_excerpts_in_original_relative_order(tm
 @pytest.mark.parametrize("kind", ["research", "assessment"])
 def test_omission_result_kinds_are_bounded_not_independent_votes(tmp_path, kind):
     results = ["supported"] * 3 + ["refuted"] * 20 + ["unresolved", "supported"]
-    context = _save(tmp_path / "app", kind, [_source("same-source")], _hypotheses(results))
+    context = save_evidence_context(
+        tmp_path / "app", kind, [make_source("same-source")], _hypotheses(results)
+    )
     brief = company_context_brief(context)[kind]
     assert len(brief["hypotheses"]) == 3
     assert brief["hypotheses_omitted"] == 22
@@ -65,8 +67,8 @@ def test_omission_result_kinds_are_bounded_not_independent_votes(tmp_path, kind)
 @pytest.mark.parametrize("kind", ["research", "assessment"])
 @pytest.mark.parametrize("count", [1, 3])
 def test_untruncated_old_record_does_not_get_synthetic_omission_fields(tmp_path, kind, count):
-    context = _save(
-        tmp_path / "app", kind, [_source("same-source")], _hypotheses(["unresolved"] * count)
+    context = save_evidence_context(
+        tmp_path / "app", kind, [make_source("same-source")], _hypotheses(["unresolved"] * count)
     )
     brief = company_context_brief(context)[kind]
     assert len(brief["hypotheses"]) == count
@@ -101,10 +103,10 @@ def test_partial_research_without_hypotheses_keeps_unknown_not_empty_clearance(t
 
 def test_same_selection_context_exposes_omission_without_changing_candidates_or_sources(tmp_path):
     app, runs = tmp_path / "app", tmp_path / "runs"
-    context = _save(
+    context = save_evidence_context(
         app,
         "research",
-        [_source("same-source")],
+        [make_source("same-source")],
         _hypotheses(["supported"] * 3 + ["refuted"]),
     )
     selection = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
@@ -141,10 +143,49 @@ def test_result_coverage_does_not_prioritize_a_result_or_count_votes(
     tmp_path, kind, results, indices
 ):
     hypotheses = _hypotheses(results)
-    context = _save(tmp_path / "app", kind, [_source("same-source")], hypotheses)
+    context = save_evidence_context(
+        tmp_path / "app", kind, [make_source("same-source")], hypotheses
+    )
     brief = company_context_brief(context)[kind]
     assert [row["statement"] for row in brief["hypotheses"]] == [
         hypotheses[i]["statement"] for i in indices
     ]
     assert {row["result"] for row in brief["hypotheses"]} == set(results)
     assert brief.get("hypotheses_omitted", 0) == len(results) - len(indices)
+
+
+@pytest.mark.parametrize("kind", ["research", "assessment"])
+@pytest.mark.parametrize("length", [239, 240, 241])
+def test_each_hypothesis_excerpt_reports_its_own_truncation_without_rewriting_evidence(
+    tmp_path, kind, length
+):
+    hypothesis = make_hypothesis("仮" * length, ["one"])
+    hypothesis["reason"] = "根" * (480 - length)
+    context = save_evidence_context(tmp_path / "app", kind, [make_source("one")], [hypothesis])
+    original = context.model_dump_json()
+    brief = company_context_brief(context)[kind]
+    item = brief["hypotheses"][0]
+    assert item["statement"] == hypothesis["statement"][:240]
+    assert item["reason"] == hypothesis["reason"][:240]
+    assert item["statement_truncated"] is (length > 240)
+    assert item["reason_truncated"] is (480 - length > 240)
+    assert item["result"] == "unresolved"
+    assert "exact reference" in brief["display"]
+    item["reason_truncated"] = not item["reason_truncated"]
+    assert context.model_dump_json() == original
+
+
+@pytest.mark.parametrize("kind", ["research", "assessment"])
+def test_unicode_excerpt_retains_existing_codepoint_boundary_without_fetching_more_sources(
+    tmp_path, kind
+):
+    hypothesis = make_hypothesis("株" * 239 + "😀末尾の限定", [])
+    hypothesis["reason"] = "未" * 239 + "株限定"
+    context = save_evidence_context(tmp_path / "app", kind, [], [hypothesis])
+    item = company_context_brief(context)[kind]["hypotheses"][0]
+    assert item["statement"] == "株" * 239 + "😀"
+    assert item["reason"] == "未" * 239 + "株"
+    assert item["statement_truncated"] is True
+    assert item["reason_truncated"] is True
+    assert item["sources"] == []
+    assert item["sources_omitted"] == 0
