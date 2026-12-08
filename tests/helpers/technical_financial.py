@@ -5,7 +5,7 @@ from baibai_engine.machine_analysis.generation.contracts import (
     GenerationSubject,
     ModelGeneration,
 )
-from tests.engine.machine_analysis.screening.test_financial_growth import payloads
+from tests.helpers.financial_growth import payloads
 from tests.helpers.model_generation import publish_generation
 from tests.helpers.technical_discovery import _metadata, _models
 
