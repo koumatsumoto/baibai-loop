@@ -155,3 +155,24 @@ it('distinguishes the saved cash comparison from a long authored reason or a mis
   expect(wait).not.toContain('基本 +6.50 USD')
   expect(renderUS(usProposalFixture)).toContain(saved.reason)
 })
+
+it.each([
+  ['price_watch', 'price_conditional_value', '価格条件付きの評価', '99.00', false],
+  ['price_watch', 'price_conditional_value', '価格条件付きの評価', '100.50', true],
+  ['buy', 'price_conditional_entry', '条件付き購入', '99.00', false],
+  ['buy', 'price_conditional_entry', '条件付き購入', '100.50', true],
+] as const)('shows the saved per-share ceiling for %s in the list, met=%s', (action, kind, label, ceiling, met) => {
+  const saved = usProposalFixture.proposal!
+  const proposal = {
+    ...saved, action, action_basis: { kind, valuation_ceiling_usd_per_share: ceiling, condition_met_at_recorded_close: met },
+    comparison_price: { ...saved.comparison_price!, origin: 'alpaca_sip_daily_close' as const },
+    reason: '営業利益の回復と価格の妥当性は別に確認する。'.repeat(10),
+  }
+  const list = renderUS({ ...usProposalFixture, proposal })
+  expect(list).toContain(label)
+  expect(list).toContain(`評価上限：USD ${ceiling} / 株（発注指値ではありません）。`)
+  expect(list).toContain(met ? '保存時の終値で価格条件を満たす' : '保存時の終値では価格条件は未達')
+  expect(list).toContain('基本 +6.50 USD')
+  expect(list.indexOf('評価上限：')).toBeLessThan(list.indexOf('基本 +6.50 USD'))
+  expect(list).not.toMatch(/<button|<form/)
+})

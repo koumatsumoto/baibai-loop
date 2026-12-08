@@ -320,8 +320,10 @@ function USProposalList({ row, generatedAt }: { row: USProposalView; generatedAt
         <p className="text-sm">
           {ACTION_LABELS[row.action]}
           {(row.action_basis?.kind === 'price_conditional_entry' || row.action_basis?.kind === 'price_conditional_value')
-            && !row.action_basis.condition_met_at_recorded_close
-            && <span className="ml-2 text-xs text-muted-foreground">保存時の価格条件は未達</span>}
+            && <span className="ml-2 text-xs text-muted-foreground">
+              評価上限：USD {row.action_basis.valuation_ceiling_usd_per_share} / 株（発注指値ではありません）。
+              {row.action_basis.condition_met_at_recorded_close ? '保存時の終値で価格条件を満たす' : '保存時の終値では価格条件は未達'}
+            </span>}
         </p>
         <p className="break-words text-sm leading-6 text-muted-foreground">{usReportListSummary(row)}</p>
         <dl className="grid gap-1 border-t pt-2 text-xs text-muted-foreground">
