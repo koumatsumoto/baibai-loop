@@ -333,10 +333,8 @@ class ReportDraft(_Record):
             or not self.session_close_at <= daily.observed_at <= self.cutoff_at
         ):
             raise ValueError("daily price requires one matching closed session at cutoff")
-        if isinstance(daily, _RetainedAlpacaSipDailyClose) and (
-            daily.venue != self.venue or self.screening_basis is None
-        ):
-            raise ValueError("retained daily price requires the selected US listing")
+        if isinstance(daily, _RetainedAlpacaSipDailyClose) and daily.venue != self.venue:
+            raise ValueError("retained daily price differs from the report's US venue")
         if close is not None:
             if (
                 close.session_et != self.expected_session_et
@@ -380,8 +378,6 @@ def _require_screening_basis(
 ) -> None:
     ref = draft.screening_basis
     if ref is None:
-        if isinstance(draft.daily_close, _RetainedAlpacaSipDailyClose):
-            raise ValueError("retained daily price requires the selected US listing")
         if path is not None:
             raise ValueError("a pinned Runs requires an explicit US report screening basis")
         return

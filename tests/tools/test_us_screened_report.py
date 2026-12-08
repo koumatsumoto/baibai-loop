@@ -300,8 +300,18 @@ def _retained_sip_fixture(screening):
     return runs, raw, day, bar
 
 
+def _native_sip_flags(runs, raw, *, screened):
+    flags = ["--native-daily-close"]
+    if screened:
+        flags.extend(("--runs-path", str(runs)))
+    else:
+        raw.pop("screening_basis")
+    return flags
+
+
+@pytest.mark.parametrize("screened", [True, False], ids=["screened", "targeted"])
 def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_alpaca(
-    tmp_path, capsys, monkeypatch, screening
+    tmp_path, capsys, monkeypatch, screening, screened
 ):
     runs, raw, day, bar = _retained_sip_fixture(screening)
     app = tmp_path / APPLICATION_DB_PATH
@@ -321,7 +331,7 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
     monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
     key = f"{PREFIX}{_DAY}.json"
     store.store_object(key, canonical_json(day).encode())
-    flags = ["--runs-path", str(runs), "--native-daily-close"]
+    flags = _native_sip_flags(runs, raw, screened=screened)
     draft = _write(tmp_path / "native-draft.json", raw)
     assert main(["draft-digest", draft, *flags]) == 0
     analysis_binding = json.loads(capsys.readouterr().out)
@@ -340,6 +350,8 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
     store.store_object(key, canonical_json(day).encode())
     analysis = str(tmp_path / "native-analysis.json")
     assert main(["save", draft, report_review, "--output", analysis, *flags]) == 0
+    saved_analysis = json.loads(Path(analysis).read_bytes())
+    assert ("screening_basis" in saved_analysis["draft"]) is screened
     assert main(["render", analysis]) == 0
     rendered = capsys.readouterr().out
     assert "Alpaca SIPの無調整日足終値: USD 119.94" in rendered
@@ -392,6 +404,8 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
         "proposal"
     ]
     assert served["draft_sha256"] == proposal_binding["draft_sha256"]
+    assert served["screening_session_et"] == (_DAY.isoformat() if screened else None)
+    assert (served["ticker"], served["venue"]) == ("GOOGL", "XNAS")
     assert served["comparison_price"] == {
         "origin": "alpaca_sip_daily_close",
         "price_usd": "119.94",
@@ -399,6 +413,7 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
     }
 
 
+@pytest.mark.parametrize("screened", [True, False], ids=["screened", "targeted"])
 @pytest.mark.parametrize(
     ("fault", "result"),
     [
@@ -410,9 +425,10 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
     ],
 )
 def test_native_daily_close_never_substitutes_for_a_missing_trade(
-    tmp_path, capsys, monkeypatch, screening, fault, result
+    tmp_path, capsys, monkeypatch, screening, fault, result, screened
 ):
     runs, raw, day, bar = _retained_sip_fixture(screening)
+    flags = _native_sip_flags(runs, raw, screened=screened)
     store = CheckedMemoryR2Store()
     monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
     day["bars"] = []
@@ -427,7 +443,7 @@ def test_native_daily_close_never_substitutes_for_a_missing_trade(
     if fault != "not saved":
         store.store_object(f"{PREFIX}{_DAY}.json", canonical_json(day).encode())
     draft = _write(tmp_path / "native-draft.json", raw)
-    assert main(["draft-digest", draft, "--runs-path", str(runs), "--native-daily-close"]) == 2
+    assert main(["draft-digest", draft, *flags]) == 2
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == f"FAIL US native daily close: {result}\n"
@@ -456,11 +472,13 @@ def test_native_close_distinguishes_unavailable_storage_from_invalid_draft(
     assert not store.put_keys
 
 
+@pytest.mark.parametrize("screened", [True, False], ids=["screened", "targeted"])
 @pytest.mark.parametrize("fault", ["wrong ticker", "wrong venue", "wrong session", "wrong SHA"])
 def test_native_daily_close_requires_the_exact_observed_listing_and_verified_day(
-    tmp_path, capsys, monkeypatch, screening, fault
+    tmp_path, capsys, monkeypatch, screening, fault, screened
 ):
     runs, raw, day, bar = _retained_sip_fixture(screening)
+    flags = _native_sip_flags(runs, raw, screened=screened)
     if fault == "wrong ticker":
         bar["symbol"] = "GOOG"
     elif fault == "wrong venue":
@@ -477,16 +495,21 @@ def test_native_daily_close_requires_the_exact_observed_listing_and_verified_day
         sha256="c" * 64 if fault == "wrong SHA" else None,
     )
     draft = _write(tmp_path / "native-draft.json", raw)
-    assert main(["draft-digest", draft, "--runs-path", str(runs), "--native-daily-close"]) == 2
+    assert main(["draft-digest", draft, *flags]) == 2
     assert capsys.readouterr().out == ""
 
 
-def test_typed_native_daily_report_cannot_bypass_candidate_admission(screening):
-    _, raw, _, _ = _retained_sip_fixture(screening)
-    draft = ReportDraft.model_validate(raw).model_copy(update={"screening_basis": None})
+def test_targeted_retained_daily_report_cannot_claim_a_pinned_selection(screening):
+    runs, raw, _, _ = _retained_sip_fixture(screening)
+    raw.pop("screening_basis")
+    draft = ReportDraft.model_validate(raw)
     checked = draft.prepared_at
-    with pytest.raises(ValueError, match="retained daily price requires the selected US listing"):
-        admit_new_us_report(draft, _synthetic_calendar(draft, checked), checked_at=checked)
+    with pytest.raises(
+        ValueError, match="a pinned Runs requires an explicit US report screening basis"
+    ):
+        admit_new_us_report(
+            draft, _synthetic_calendar(draft, checked), checked_at=checked, runs_path=runs
+        )
 
 
 @pytest.mark.parametrize(

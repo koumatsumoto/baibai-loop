@@ -21,7 +21,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 通常の比較基準は引け後に受領した **Alpaca SIPの無調整日足終値（USD/株）**。米東部の実際の引け（短縮日を含む）、現在調査する銘柄の記号、日付、完全な受領を確認する。取得に使った一覧の版は終値の証拠にしない。出来高ゼロの足は採用しない。[取引所の公式終値](#nasdaqの公式終値を固定受領から読む)・最終約定・注文値・分割調整済み日足とは別。別日、別の株式クラス、IEXで補完しない。IEX診断の翌日受領条件は適用しない。
 
-**通常の日次でL1に保存済みなら、日足を取り直さない。** [`read_alpaca_sip_day(store, session=価格立会日)`](../../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py) の `day.bars` から、固定した選抜と同じ銘柄の行を確認する。`daily_close` は `origin: "alpaca_sip_daily_close"`・`basis: "retained_l1_daily_aggregate_unadjusted"` とし、行の `instrument_id`・`symbol`、`mic` → `venue`、`close` → `price_usd`、`received_at` → `observed_at`、`receipt_sha256` → `native_response_sha256`、立会日 → `session_et` を記す。原応答を直接開く方式ではないため `source_json_pointer` は書かない。
+**通常の日次でL1に保存済みなら、日足を取り直さない。** [`read_alpaca_sip_day(store, session=価格立会日)`](../../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py) の `day.bars` から、調査対象と同じ主上場市場・ティッカー・証券IDの行を確認する。`daily_close` は `origin: "alpaca_sip_daily_close"`・`basis: "retained_l1_daily_aggregate_unadjusted"` とし、行の `instrument_id`・`symbol`、`mic` → `venue`、`close` → `price_usd`、`received_at` → `observed_at`、`receipt_sha256` → `native_response_sha256`、立会日 → `session_et` を記す。原応答を直接開く方式ではないため `source_json_pointer` は書かない。
 出来高ゼロや原稿締切後に受領した足は比較に使わない。
 
 ### 現行対象の日足を作業用に取得する
@@ -125,7 +125,7 @@ uv run --offline python -m tools.experiments.us_research_report save \
   --calendar-proof "$CALENDAR_PROOF"
 ```
 
-固定受領した日足原本で作った原稿なら、上の配列の `--native-daily-close` だけを `--daily-close-proof "$PRICE_PROOF"` に替える。通常選抜によらず銘柄を指定して調査する場合は、原稿の `screening_basis` と配列の `--runs-path "$PINNED_RUNS"` をともに省く。この場合、選抜を必要とする `--native-daily-close` は使わない。
+固定受領した日足原本で作った原稿なら、上の配列の `--native-daily-close` だけを `--daily-close-proof "$PRICE_PROOF"` に替える。通常選抜によらず銘柄を指定して調査する場合は、原稿の `screening_basis` と配列の `--runs-path "$PINNED_RUNS"` をともに省く。この場合も、同じ証券の保存済み価格があれば `--native-daily-close` を使える。発行体の一次資料で会社と株式クラスを確認し、価格は同一立会の実受領日時と原応答の指紋まで照合する。選抜経由としては表示しない。
 
 NYの日付が変わって取得時の暦が確認時刻をカバーしない場合、`draft-digest` / `save` に `--checked-calendar-proof "$CHECKED_CALENDAR_PROOF"` を追加できる。確認時点までに正規取得した別の暦で、最新の完了立会と引け時刻が変わっていないことだけを確認する。元の `--calendar-proof`、価格原本、原稿締切は置き換えない。提案の作成・保存入口は従来どおり、その時点の暦を `--calendar-proof` に渡す。
 

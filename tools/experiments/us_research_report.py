@@ -422,7 +422,7 @@ def build_parser() -> _Parser:
         sources.add_argument(
             "--native-daily-close",
             action="store_true",
-            help="use the same selected current L1 SIP day",
+            help="use the saved current L1 SIP day",
         )
     return parser
 
