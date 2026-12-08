@@ -303,19 +303,13 @@ class AssessmentStoreService:
         supersedes_id: str | None = None,
     ) -> ReviewedAssessment:
         initialize_database(self._db_path)
-        with closing(connect_existing(self._db_path)) as connection:
+        with closing(connect_existing(self._db_path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            try:
-                pair = publish_reviewed_assessment(
-                    connection,
-                    assessment_id,
-                    assessment_payload,
-                    review_payload,
-                    published_at=self._clock(),
-                    supersedes_id=supersedes_id,
-                )
-                connection.commit()
-                return pair
-            except BaseException:
-                connection.rollback()
-                raise
+            return publish_reviewed_assessment(
+                connection,
+                assessment_id,
+                assessment_payload,
+                review_payload,
+                published_at=self._clock(),
+                supersedes_id=supersedes_id,
+            )
