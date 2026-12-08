@@ -466,7 +466,7 @@ def _label_selected_annual_ratios(payload: dict[str, Any]) -> None:
         and period.get("start")
         and period.get("end")
     ):
-        # The multiple uses today's EV; only EBITDA is from this filing year.
+        # 選定時に使えるEVと組み合わせるが、書類の年度は分母のEBITDAだけに掛かる。
         financial["ev_ebitda_denominator"] = {
             "filing_fiscal_period": period,
             "reported_period_quality": financial.pop("ttm_quality_ev_ebitda", None),
