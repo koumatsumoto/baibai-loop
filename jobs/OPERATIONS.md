@@ -108,7 +108,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 `run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
-取得結果は次の順に読む。[価格と履歴の採用基準](../docs/reference/model-observations.md#us-current-price-policy)は日足の比較とテクニカルに共通で、銘柄一覧は照会する記号を選ぶためだけに使う。
+取得結果は次の順に読む。[認証情報と提供元の応答本文は公開しない](#actions-write-boundary)。[価格と履歴の採用基準](../docs/reference/model-observations.md#us-current-price-policy)は日足の比較とテクニカルに共通で、銘柄一覧は照会する記号を選ぶためだけに使う。
 
 1. **SIP日足**：現地暦で確定した立会の無調整足は価格比較用、分割調整済み足はテクニカル用。`pending_historical_sip` は照会可能時刻の前、`sip_request_end_at` は照会の終端で公式終値ではない。同じ立会・照会範囲で[再取得するのは未確認（`unverified`）だけ](src/baibai_jobs/integration/us_daily_prices.py)。応答が完了した未返却（`missing`）や出来高ゼロ（`zero_volume`）を埋めるために再実行しない。`no_observations` は受領範囲を確認済みだが採用できる取引足なし、`prices_unavailable` は取得できず全件未確認。直近SIPの明示拒否は `provider_reason=recent_sip_data_not_permitted` で識別し、403だけで理由を決めない。別日・IEXでは補完しない。
 2. **テクニカルと財務**：`split_technical` が不足なら成立しない指標を分ける。SECは発行体（`sec_identity`）・開示（`sec_filings`）・保存済み原本からの財務準備（`sec_prepared`）を別々に確認する。価格取得が成功しても、`not_attempted:r2_rejected` のSEC工程は未実行。これはR2の拒否で[残りのSEC処理を止めた結果](src/baibai_jobs/integration/us_market_daily.py)で、SECに開示がないという意味ではない。SEC照会は連絡先付きの `User-Agent` を使う。価格に依存する比較には引けまでの公表値を、それ以外の評価には調査締切までの公表値を使う。
