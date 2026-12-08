@@ -26,9 +26,7 @@ from baibai_jobs.integration.short_sale_reports_native import (
     materialize_saved_input,
     model_input,
 )
-from baibai_jobs.publication.l1_short_sale_reports_export import (
-    export_short_sale_reports_from_native_input,
-)
+from baibai_jobs.publication.l1_trading_activity_export import SHORT_SALE_REPORTS
 
 
 def rows(path):
@@ -81,7 +79,7 @@ def build(store, fixed, market, mirror, *, at=AT, previous=None):
         previous=previous,
     )
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as snapshot:
-        exported = export_short_sale_reports_from_native_input(
+        exported = SHORT_SALE_REPORTS.export(
             source_snapshot=snapshot,
             saved=saved,
             mirror_root=mirror,
@@ -180,7 +178,7 @@ def test_fixed_raw_short_sale_input_can_rebuild_with_current_code(tmp_path):
 def test_old_boolean_projection_is_rebuilt_once_then_reused(tmp_path, monkeypatch, boolean):
     from baibai_engine.machine_analysis.observations import jquants_writer
     from baibai_jobs.integration import short_sale_reports_native as projection
-    from baibai_jobs.publication import l1_short_sale_reports_export as exporter
+    from baibai_jobs.publication import l1_trading_activity_export as exporter
 
     store, owner, market, mirror, _, _ = fixture(tmp_path)
     owner.commit([attempt("boolean", at=AT + timedelta(hours=1), rows=records(ratio=boolean))])
@@ -238,7 +236,7 @@ def test_old_text_coercion_cache_rebuilds_same_fixed_report_without_changing_ori
     from baibai_engine.machine_analysis.observations import jquants_writer
     from baibai_engine.storage.snapshots.contracts import PROJECTION_REVISION_METADATA_KEY
     from baibai_jobs.integration import short_sale_reports_native as projection
-    from baibai_jobs.publication import l1_short_sale_reports_export as publication
+    from baibai_jobs.publication import l1_trading_activity_export as publication
 
     store, owner, market, mirror, _, _ = fixture(tmp_path)
     at = AT + timedelta(hours=1)
