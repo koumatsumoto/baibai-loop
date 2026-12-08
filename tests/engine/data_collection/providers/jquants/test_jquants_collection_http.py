@@ -318,10 +318,11 @@ def wire(monkeypatch):
     return value
 
 
-def test_job_cutoff_refuses_retry_after_without_another_request(wire, monkeypatch):
+@pytest.mark.parametrize(("headers", "remaining"), [({"Retry-After": "20"}, 10), ({}, 45)])
+def test_job_cutoff_refuses_retry_without_another_request(wire, monkeypatch, headers, remaining):
     monkeypatch.setattr("time.time", lambda: 100.0)
-    monkeypatch.setenv("BAIBAI_ACQUISITION_DEADLINE", "110")
-    wire.reply = lambda url: (429, {"Retry-After": "20"}, b"{}")
+    monkeypatch.setenv("BAIBAI_ACQUISITION_DEADLINE", str(100 + remaining))
+    wire.reply = lambda url: (429, headers, b"{}")
     client = JQuantsHTTP("synthetic-test-key")
     try:
         with pytest.raises(AcquisitionDeadlineExceeded):
@@ -356,7 +357,7 @@ def test_each_get_retries_independently_with_backoff_and_retry_after(wire):
 
 @pytest.mark.parametrize(
     ("retry_after", "waits"),
-    [("0", []), ("invalid", [30]), ("17", [17])],
+    [("0", []), ("invalid", [60]), ("17", [17])],
 )
 def test_retry_after_override_and_invalid_header_fallback(wire, retry_after, waits):
     def reply(url):
@@ -541,7 +542,7 @@ def test_second_get_exhausts_own_retry_budget_without_replaying_first(wire):
     finally:
         client.close()
     assert len(wire.calls) == 7
-    assert wire.waits == [30, 60, 120, 300, 600]
+    assert wire.waits == [60, 60, 120, 300, 600]
     assert sum("pagination_key" not in parse_qs(urlsplit(url).query) for _, url in wire.calls) == 1
     assert caught.value.__context__ is None
     assert caught.value.__cause__ is None
@@ -566,4 +567,4 @@ def test_final_status_survives_an_unreadable_error_body(wire, status):
     assert caught.value.__context__ is None
     assert caught.value.__cause__ is None
     assert len(wire.calls) == 6
-    assert wire.waits == [30, 60, 120, 300, 600]
+    assert wire.waits == [60 if status == 429 else 30, 60, 120, 300, 600]

@@ -149,7 +149,7 @@ def test_same_get_has_initial_plus_five_retries_and_keeps_success_value(wire, fa
         assert records[0].value == expected
     assert len(wire.calls) == min(failures + 1, 6)
     assert len(set(wire.calls)) == 1
-    assert wire.waits == [30, 60, 120, 300, 600][: min(failures, 5)]
+    assert wire.waits == [60, 60, 120, 300, 600][: min(failures, 5)]
 
 
 def test_three_readings_do_not_restart_a_failed_days_http_budget(wire):
@@ -158,7 +158,7 @@ def test_three_readings_do_not_restart_a_failed_days_http_budget(wire):
         wire.acquire()
     assert all(wire.read(series_id) == () for series_id in READINGS)
     assert len(wire.calls) == 6
-    assert wire.waits == [30, 60, 120, 300, 600]
+    assert wire.waits == [60, 60, 120, 300, 600]
 
 
 @pytest.mark.parametrize("status", [500, 502, 503, 504])
@@ -203,7 +203,7 @@ def test_status_and_body_timeout_use_one_initial_plus_five_budget(wire):
         wire.acquire()
     assert all(wire.read(series_id) == () for series_id in READINGS)
     assert len(wire.calls) == 6
-    assert wire.waits == [30, 60, 120, 300, 600]
+    assert wire.waits == [60, 60, 120, 300, 600]
 
 
 def test_body_timeout_consumes_the_same_elapsed_deadline(wire):
@@ -301,7 +301,7 @@ def test_proxied_body_read_has_the_same_retry_and_no_global_pool_patch(wire, mon
         ("0", 0),
         (format_datetime(datetime.fromtimestamp(BASE + 60, UTC), usegmt=True), 60),
         (format_datetime(datetime.fromtimestamp(BASE - 60, UTC), usegmt=True), 0),
-        ("invalid", 30),
+        ("invalid", 60),
     ],
 )
 def test_retry_after_seconds_or_date_precedes_fallback(wire, header, delay):
@@ -312,6 +312,15 @@ def test_retry_after_seconds_or_date_precedes_fallback(wire, header, delay):
     assert len(wire.read()) == 1
     assert len(wire.calls) == 2
     assert wire.waits == ([] if delay == 0 else [delay])
+
+
+def test_429_without_header_does_not_spend_another_get_when_45_seconds_remain(wire, monkeypatch):
+    monkeypatch.setenv("BAIBAI_ACQUISITION_DEADLINE", str(BASE + 45))
+    wire.reply = lambda url: (429, {}, {})
+    with pytest.raises(ProviderRateLimitError, match=r"HTTP 429.*deadline exhausted"):
+        wire.acquire()
+    assert len(wire.calls) == 1
+    assert wire.waits == []
 
 
 def test_sdk_retry_after_wait_is_inside_one_elapsed_deadline(wire):

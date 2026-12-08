@@ -13,6 +13,7 @@ from urllib3.connectionpool import ConnectionPool, HTTPConnectionPool, HTTPSConn
 from urllib3.exceptions import DecodeError, HTTPError, MaxRetryError, ProtocolError
 from urllib3.response import BaseHTTPResponse, HTTPResponse
 
+from baibai_engine.data_collection.providers.jquants.contracts import RATE_LIMIT_WINDOW_SECONDS
 from baibai_engine.data_collection.transport.context import (
     FetchContext,
     ProviderFetchStoppedError,
@@ -167,7 +168,12 @@ class _HTTPSReadPool(_ReadPool, HTTPSConnectionPool):
 
 class ReadAdapter(HTTPAdapter):
     def __init__(
-        self, original: HTTPAdapter, deadline: ReadDeadline, *, max_bytes: int | None = None
+        self,
+        original: HTTPAdapter,
+        deadline: ReadDeadline,
+        *,
+        max_bytes: int | None = None,
+        rate_limit_floor: float = 0,
     ) -> None:
         self.deadline = deadline
         self.max_bytes = max_bytes
@@ -177,6 +183,7 @@ class ReadAdapter(HTTPAdapter):
             pool_block=original._pool_block,
             max_retries=ReadRetry(
                 deadline=deadline,
+                rate_limit_floor=rate_limit_floor,
                 total=5,
                 allowed_methods=frozenset({"GET"}),
                 status_forcelist=_RETRYABLE_STATUSES,
@@ -236,6 +243,8 @@ def jquants_read_client(api_key: str, *, deadline: ReadDeadline) -> Any:
     client = jquantsapi.ClientV2(api_key=api_key)
     session = client._request_session()
     original = cast("HTTPAdapter", session.adapters["https://"])
-    session.mount("https://", ReadAdapter(original, deadline))
+    session.mount(
+        "https://", ReadAdapter(original, deadline, rate_limit_floor=RATE_LIMIT_WINDOW_SECONDS)
+    )
     original.close()
     return client

@@ -32,6 +32,8 @@ from baibai_engine.machine_analysis.observations.economic_indicators.definitions
     load_definitions,
 )
 
+FIRST_QUOTA_RETRY = {"jp.foreign_flows": 60, "jp.topix": 60, "vix": 30}
+
 SHARED_QUOTA_CASES = (
     pytest.param(
         ("fred-vixcls", "fred-bamlc0a0cm"),
@@ -70,7 +72,7 @@ def test_one_get_owns_the_initial_plus_five_attempts(wire, series_id, failures):
             assert records == [row for rows in expected.values() for row in rows]
     assert len(wire.calls) == min(failures + 1, 6)
     assert len(set(wire.calls)) == 1
-    assert wire.waits == [30, 60, 120, 300, 600][: min(failures, 5)]
+    assert wire.waits == [FIRST_QUOTA_RETRY[series_id], 60, 120, 300, 600][: min(failures, 5)]
 
 
 @pytest.mark.parametrize("series_id", IDS)
@@ -80,7 +82,7 @@ def test_one_get_owns_the_initial_plus_five_attempts(wire, series_id, failures):
         ("17", 17),
         ("0", 0),
         (format_datetime(datetime.fromtimestamp(BASE + 60, UTC), usegmt=True), 60),
-        ("invalid", 30),
+        ("invalid", None),
     ],
 )
 def test_retry_after_is_respected_by_sdk_and_plain_http(wire, series_id, header, seconds):
@@ -89,7 +91,9 @@ def test_retry_after_is_respected_by_sdk_and_plain_http(wire, series_id, header,
     )
     assert len(wire.fetch(series_id)) == 1
     assert len(wire.calls) == 2
-    assert wire.waits == ([] if seconds == 0 else [seconds])
+    assert wire.waits == (
+        [] if seconds == 0 else [FIRST_QUOTA_RETRY[series_id] if seconds is None else seconds]
+    )
 
 
 @pytest.mark.parametrize("series_id", IDS)
@@ -282,7 +286,7 @@ def test_status_and_body_failures_share_the_six_attempt_limit(wire, series_id):
     with pytest.raises(ProviderFetchStoppedError):
         wire.fetch(series_id)
     assert len(wire.calls) == 6
-    assert wire.waits == [30, 60, 120, 300, 600]
+    assert wire.waits == [FIRST_QUOTA_RETRY[series_id], 60, 120, 300, 600]
 
 
 @pytest.mark.parametrize("series_id", IDS[:2])

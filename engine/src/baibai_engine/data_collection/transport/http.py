@@ -8,6 +8,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from math import isfinite
+from typing import Any, Self
 
 from urllib3.exceptions import InvalidHeader
 from urllib3.response import BaseHTTPResponse
@@ -134,10 +135,18 @@ def retry_after_delay(value: str | None, *, fallback: float) -> float:
 class ReadRetry(Retry):
     """One GET owns its retries; Retry-After is never shortened to fit the job."""
 
+    def __init__(self, *, rate_limit_floor: float = 0, **kwargs: Any) -> None:
+        self.rate_limit_floor = rate_limit_floor
+        super().__init__(**kwargs)
+
+    def new(self, **kw: Any) -> Self:
+        return super().new(rate_limit_floor=self.rate_limit_floor, **kw)
+
     def get_backoff_time(self) -> float:
         if not self.history:
             return 0.0
-        return float(_BACKOFF_SECONDS[min(len(self.history), 5) - 1])
+        delay = float(_BACKOFF_SECONDS[min(len(self.history), 5) - 1])
+        return max(self.rate_limit_floor, delay) if self.history[-1].status == 429 else delay
 
     def sleep(self, response: BaseHTTPResponse | None = None) -> None:
         delay = self.get_backoff_time()

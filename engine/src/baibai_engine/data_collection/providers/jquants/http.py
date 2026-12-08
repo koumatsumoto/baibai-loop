@@ -9,6 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
+    RATE_LIMIT_WINDOW_SECONDS,
     JQuantsAcquisitionError,
     JQuantsPage,
     JQuantsRateLimitError,
@@ -54,6 +55,7 @@ class JQuantsHTTP:
                 "https://",
                 HTTPAdapter(
                     max_retries=ReadRetry(
+                        rate_limit_floor=RATE_LIMIT_WINDOW_SECONDS,
                         total=5,
                         allowed_methods=frozenset({"GET"}),
                         status_forcelist=(429, 500, 502, 503, 504),
