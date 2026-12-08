@@ -93,10 +93,12 @@ def parse_csv_zip_metric_record(
             details.update(_operating_cash_details(current_flows))
     if accounting_failure is None and consolidation_dei not in {"conflict", "invalid"}:
         if accounting_standard == "IFRS":
-            if interim and consolidation_dei in {"true", "false"} and basis is not None:
+            if (annual and consolidation_dei == "true" and basis == "consolidated") or (
+                interim and consolidation_dei in {"true", "false"} and basis is not None
+            ):
                 details.update(
-                    _ifrs_interim_cash_details(
-                        native_rows, rows, standalone=basis == "non_consolidated"
+                    _ifrs_cash_details(
+                        native_rows, rows, annual=annual, standalone=basis == "non_consolidated"
                     )
                 )
         elif not has_ifrs_core:
@@ -294,14 +296,17 @@ _FINANCING_CASH_TAGS = {
         "jppfs_cor:DividendsPaidToNonControllingInterestsFinCF"
     ),
 }
-_IFRS_INTERIM_CASH_TAGS = {
-    "ocf_contract_liabilities_cash_effect": (
-        "jpigp_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS"
-    ),
+_IFRS_FINANCING_CASH_TAGS = {
     "financing_lease_repayments_cash_effect": "jpigp_cor:RepaymentsOfLeaseObligationsFinCFIFRS",
     "financing_noncontrolling_dividends_cash_effect": (
         "jpigp_cor:DividendsPaidToNonControllingInterestsFinCFIFRS"
     ),
+}
+_IFRS_INTERIM_CASH_TAGS = {
+    "ocf_contract_liabilities_cash_effect": (
+        "jpigp_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS"
+    ),
+    **_IFRS_FINANCING_CASH_TAGS,
 }
 
 
@@ -322,12 +327,18 @@ def _financing_cash_flow_details(
     }
 
 
-def _ifrs_interim_cash_details(
+def _ifrs_cash_details(
     native_rows: Sequence[Mapping[str, str]],
     core_rows: Sequence[Mapping[str, str]],
     *,
+    annual: bool,
     standalone: bool,
 ) -> dict[str, float | None]:
+    duration, instant = (
+        ("CurrentYearDuration", "CurrentYearInstant")
+        if annual
+        else ("InterimDuration", "InterimInstant")
+    )
     suffix = "_NonConsolidatedMember" if standalone else ""
 
     def core(context: str, metric: str) -> bool:
@@ -336,13 +347,14 @@ def _ifrs_interim_cash_details(
         )
         return value is not None and isfinite(value)
 
-    has_ocf = core("InterimDuration", "ocf")
-    if not has_ocf and not core("InterimInstant", "total_assets"):
+    has_ocf = core(duration, "ocf")
+    if not has_ocf and not core(instant, "total_assets"):
         return {}
-    current = [row for row in native_rows if _row_context(row) == "InterimDuration" + suffix]
-    amounts = _metric_values(current, tuple(_IFRS_INTERIM_CASH_TAGS.values()))
+    current = [row for row in native_rows if _row_context(row) == duration + suffix]
+    tags = _IFRS_FINANCING_CASH_TAGS if annual else _IFRS_INTERIM_CASH_TAGS
+    amounts = _metric_values(current, tuple(tags.values()))
     result = {}
-    for name, tag in _IFRS_INTERIM_CASH_TAGS.items():
+    for name, tag in tags.items():
         if not has_ocf and name == "ocf_contract_liabilities_cash_effect":
             continue
         if standalone and name == "financing_noncontrolling_dividends_cash_effect":
