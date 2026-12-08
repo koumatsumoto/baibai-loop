@@ -7,6 +7,8 @@ from contextlib import closing
 from datetime import date
 from unittest import TestCase
 
+from tests.helpers.indicator_store import IndicatorWindow
+
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_engine.data_collection.providers.university_of_michigan.sentiment as umich_sca
 from baibai_engine.data_collection.providers.university_of_michigan.sentiment import (
@@ -20,9 +22,6 @@ from baibai_engine.machine_analysis.observations.economic_indicators.definitions
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.reader import (
     build_store_observation_reader,
-)
-from baibai_engine.machine_analysis.observations.economic_indicators.service import (
-    IndicatorsService,
 )
 
 
@@ -41,22 +40,14 @@ def test_blank_month_revises_value_but_header_only_history_keeps_confirmed_data(
         ]
     )
     monkeypatch.setattr(umich_sca, "fetch_text", lambda *args, **kwargs: next(replies))
-    service = IndicatorsService(path)
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    original = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in original.observations] == [
+    window = IndicatorWindow(path, series, first, second)
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [
         (first, 50.0),
         (second, 51.0),
     ]
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    corrected = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in corrected.observations] == [(second, 51.0)]
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [(second, 51.0)]
     with closing(db.open_read_only_connection(path)) as connection:
         reader = build_store_observation_reader(connection, series=load_definitions().series)
         assert reader(series.series_id, first, first) == ()
@@ -64,9 +55,7 @@ def test_blank_month_revises_value_but_header_only_history_keeps_confirmed_data(
         assert snapshot.records == (
             {"Month": "May", "YYYY": "2026", "ICS_ALL": "", "unused": "kept"},
         )
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
+    outcome = window.refresh()
     assert isinstance(outcome, acquisition.SourceRefreshFailure)
     assert "no dated observations" in outcome.message
     with closing(db.open_read_only_connection(path)) as connection:
@@ -74,15 +63,11 @@ def test_blank_month_revises_value_but_header_only_history_keeps_confirmed_data(
         assert snapshot.records == (
             {"Month": "June", "YYYY": "2026", "ICS_ALL": "51", "unused": "other"},
         )
-    kept = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in kept.observations] == [(second, 51.0)]
+    assert window.values() == [(second, 51.0)]
 
     # A real, dated full table can explicitly omit the requested range.
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    assert service.get_range(series.series_id, start=first, end=second).observations == ()
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == []
 
 
 class NativeParserTests(TestCase):

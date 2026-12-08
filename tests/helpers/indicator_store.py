@@ -8,6 +8,7 @@ from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from baibai_engine.data_collection.acquisition.refresh import SourceRefreshOutcome, refresh_sources
 from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 from baibai_engine.data_collection.receipts.native_sources.store import open_connection
 from baibai_engine.machine_analysis.observations.economic_indicators.contracts import (
@@ -19,6 +20,28 @@ from baibai_engine.machine_analysis.observations.economic_indicators.definitions
 from baibai_engine.machine_analysis.observations.economic_indicators.observations import (
     ObservationRecord,
 )
+from baibai_engine.machine_analysis.observations.economic_indicators.service import (
+    IndicatorsService,
+)
+
+
+class IndicatorWindow:
+    """同じ実SQLite・観測期間で、実際の取得と利用者の読む値を順に検証する。"""
+
+    def __init__(self, path: Path, series: SeriesDefinition, start: date, end: date) -> None:
+        self.service = IndicatorsService(path)
+        self.series = series
+        self.start, self.end = start, end
+
+    def refresh(self) -> SourceRefreshOutcome:
+        return refresh_sources(
+            [self.series.source_id], db_path=self.service.db_path, start=self.start, end=self.end
+        )[0]
+
+    def values(self) -> list[tuple[date, float]]:
+        result = self.service.get_range(self.series.series_id, start=self.start, end=self.end)
+        return [(row.observed_at, row.value) for row in result.observations]
+
 
 SOURCE_URL = "https://example.com/data.csv"
 _MULTPL_MONTHS = [
