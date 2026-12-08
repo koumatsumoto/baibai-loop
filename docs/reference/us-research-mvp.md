@@ -1,21 +1,10 @@
-# 米国株の固定受領から調査候補を作る
+# 米国株：保存済みの候補からUSD建ての提案を作る
 
 米国株も、銘柄・現地の立会日・価格基準・出典を分けて読む。条件付き購入・保有継続・売却検討・見送り・判断保留のうち、査読済みの判断を[Webの「売買提案」→「米国株」](../../web/README.md#表示の意味)で読む。原本や通貨は日本株と異なり、円台帳・注文・順位は共用しない。
 
 [日次の取得・再開とRunsへの採用](../../jobs/OPERATIONS.md#米国株の日次入力)は運用手順、[価格・履歴の採用基準](model-observations.md#us-current-price-policy)はモデル仕様を参照する。本書では、保存済みの原本からUSD建ての分析を作り、独立査読を経て判断を隔離Appに保存する。価格条件が成立しなくても、発行体・対象期・公表時点を確かめたSEC原本から財務・成長の調査は始められる。[本番Appへの反映と配信確認](../../jobs/OPERATIONS.md#production-proposal-acceptance)は保存後の別工程。
 
-リポジトリ直下で[開発環境](../development.md#手元で始める)を準備する。`uv --offline` は依存取得を止めるだけで、取得コマンドの通信を止めるものではない。ローカル取得は同じシェルにexportした `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` を使う。[認可済みの設定を読み込む手順](../../jobs/OPERATIONS.md#actions-write-boundary)に従い、同じAlpaca Paper口座でTrading CalendarとSIP Market Dataそれぞれの利用権を確認する。鍵・認証ヘッダー・原本はコミット、共有ログ、公開artifactに入れない。取得・保持・第三者配信は別の用途であり、認証Webであることだけで配信できるわけではない。[Alpacaの配信方針](https://alpaca.markets/support/redistribute-alpaca-api)
-
-## Alpaca Assetsを調査母集団にする
-
-Alpacaのactive US equity全件受領を起点にする。価格に使う現行US区画は、対応する上場市場・ティッカーが一意でSIP要求できる行の射影。OTC（別feed）や未対応市場・記号・重複を、対象内の日足欠測と分ける。楽天の取扱、価格の有無、商品種別、注文可否で母集団を作り直さない。現行一覧にあるAlpaca UUID・上場市場・ティッカーは現在の対象を記述する。過去の日足にUUIDを付与する根拠にしない。発行体（CIK）や株式クラスは別に確認する。
-
-```bash
-uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
-  --source alpaca-us-assets --directory "${PRIVATE_ASSETS:?新しい私有ディレクトリを指定}"
-```
-
-取得済みの現行一覧を引き継ぐ場合は `--current-listing-master "${CURRENT_LISTING_MASTER:?}"` を追加する。指定した一覧のJP区画はそのまま残る。初回に旧一覧を探す必要はない。未使用の私有ディレクトリに `assets.json`（全件原本）、`listing-master.json`（現行射影）、`result.json`（集計・実受領時刻とハッシュ）を出す。これだけでは定期実行、DB保存、配信をしない。価格取得では現行の要求記号をそのまま使う。改名前の別記号の足をつながず、一覧の初回受領時刻で同じ記号の履歴を切らない。
+リポジトリ直下で[開発環境](../development.md#手元で始める)を準備する。日次の入力が揃っているときは、Alpacaから取り直さず、保存済みの終値と選抜を使って[分析・査読](#usdの調査比較を査読して保存する正式提案は発行しない)から[提案の保存](#隔離appに米国株の判断を保存する)へ進む。必要な原本が足りないときだけ[手動取得](#手動で原本を用意するとき)を使う。
 
 ## Alpaca SIPの日足終値で比較する
 
@@ -23,52 +12,6 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 **通常の日次でL1に保存済みなら、日足を取り直さない。** [`read_alpaca_sip_day(store, session=価格立会日)`](../../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py) の `day.bars` から、調査対象と同じ主上場市場・ティッカー・証券IDの行を確認する。`daily_close` は `origin: "alpaca_sip_daily_close"`・`basis: "retained_l1_daily_aggregate_unadjusted"` とし、行の `instrument_id`・`symbol`、`mic` → `venue`、`close` → `price_usd`、`received_at` → `observed_at`、`receipt_sha256` → `native_response_sha256`、立会日 → `session_et` を記す。原応答を直接開く方式ではないため `source_json_pointer` は書かない。
 出来高ゼロや原稿締切後に受領した足は比較に使わない。
-
-### 現行対象の日足を作業用に取得する
-
-同じ銘柄・直近完了立会の保存済みL1か受領原本を優先する。XNAS・XNYSの一銘柄の終値だけが足りない場合は、[一銘柄用の `sip-close-proof`](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)を使う。`research_request` には私有の依頼のSHA-256を渡し、原稿には実行ステータスではなく受領した暦・日足の原本を使う。他の市場は[通常の日次入力](../../jobs/OPERATIONS.md#米国株の日次入力)の保存済みL1か `result.json` 付きの原本を使う。[暦だけが足りない場合](#暦だけが足りない場合)は日足を取り直さない。以下は対象全体を取得するCLIで、一銘柄の欠測を理由に再実行しない。
-
-```bash
-uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
-  --source alpaca-us-daily --current-listing-master "$CURRENT_LISTING_MASTER" \
-  --asof "$NY_PRICE_SESSION" --directory "$PRIVATE_DAILY"
-```
-
-`--asof` は銘柄一覧の版の日付ではなく、暦で確かめた価格の立会日。現在の比較では直近完了立会を使う。受領した `result.json`・`calendar.json`・元の応答・`batch-*/capture.json` は私有ディレクトリに残す。全体が揃わなければ終了は非0。受領済みの対象バッチ、欠測・未確認、全件の受入を分ける。
-
-調査原稿の `daily_close` は対象の `sip_daily_close_fields` から作り、`--daily-close-proof` にはその銘柄を含む `capture.json` を指定する。日次取得の受領バッチは、調査・提案の作成と保存のどちらでも、同じ `result.json` に載った原本を使う。同じ記号・立会の価格は受領原本で確認する。照会時の取扱銘柄一覧の記録がある場合も価格の証明には使わない。比較には一種類の価格だけを書く。別の許可済み手段で固定した原本を使う形も[取得から保存・読戻しの例](../../tests/tools/test_us_research_report_daily_close.py)にある。SIP利用権の否認や証拠不足はIEXで埋めない。
-
-### 暦だけが足りない場合
-
-必要な日付を含む暦の受領が手元にあれば、そのまま使う。なければ、原稿の情報締切を決める前に、Alpaca Paperの鍵を設定した環境で次を実行する。NY当日までの暦だけを新規の私有ファイルに保存し、日足・銘柄一覧・R2にはアクセスしない。
-
-```bash
-uv run --offline --no-sync python -m tools.experiments.us_research_report calendar-proof \
-  --output "$CALENDAR_PROOF"
-```
-
-この受領を過去の原稿締切に後付けしない。確認時にNY日付が変わった場合は、原稿の暦を残し、必要な新しい暦を別ファイルに取得する（後述の `--checked-calendar-proof`）。
-
-### 米国株テクニカルを隔離して計算する
-
-取得済みのpacketを同じ銘柄一覧で計算し直すだけなら、次の読取だけでよい。Alpacaには接続しない。
-
-```bash
-uv run --offline --no-sync python -m tools.experiments.us_technical_check \
-  --packet "${PRIVATE_TECHNICAL:?取得済みのpacketを指定}" --current-listing-master "${CURRENT_LISTING_MASTER:?取得時と同じ一覧を指定}"
-```
-
-必要な対象・立会日のpacketがない場合だけ、新しい保存先を指定して取得する。成功したら、そのpacketと同じ一覧で上の読取を実行する。
-
-```bash
-uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
-  --source alpaca-us-technical --current-listing-master "${CURRENT_LISTING_MASTER:?固定した一覧を指定}" \
-  --directory "${PRIVATE_TECHNICAL:?未使用の私有ディレクトリを指定}"
-```
-
-手動で固定した分割調整済みのSIP系列は直近完了NY立会まで最大253立会を対象にできる。読む側は通信しない。全ページの受領が確定しないと採用しない。受領済みの一部に最新足がない場合は `missing_current` としてモデル・探索を保留し、取得できた銘柄は計算する。全件に最新足がなければ `no_current_prices`。履歴が足りない個別指標は未算出。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
-
-1銘柄の試行では、現行一覧を変えずに取得・再読へ同じ `--technical-sample MIC=UUID` を渡し、`trial_complete` / `trial_admitted` を確認する。この結果は試行に限り、通常の日次入力には昇格させない。別の記号・分割基準の足はつながない。
 
 ## USDの調査・比較を査読して保存する（正式提案は発行しない）
 
@@ -211,6 +154,67 @@ uv run --offline python -m tools.experiments.us_research_report proposal-save \
 次のNY立会が始まっても、直近の完了立会が同じなら、同じ価格と根拠の査読を使う。新しい引けを確認した後は、その価格で分析し直す。
 
 後発の事実や価格を根拠に判断を変える場合は、その時点の根拠で分析と提案を別々に査読し、新しい提案IDで発行する。発行時点ですでにあった誤りが後から判明した場合は、判断の変更と区別し、元の提案ID・提案査読の `draft_sha256`・誤りの根拠を私有の作業記録に残す。米国株には正式な提案訂正の登録経路がなく、発行済み本文や査読は書き換えない。別IDで発行しても元の提案はAppに残り、訂正済みにはならない。
+
+## 手動で原本を用意するとき
+
+`uv --offline` は依存取得を止めるだけで、取得コマンドの通信を止めるものではない。ローカル取得は同じシェルにexportした `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` を使う。[認可済みの設定を読み込む手順](../../jobs/OPERATIONS.md#actions-write-boundary)に従い、同じAlpaca Paper口座でTrading CalendarとSIP Market Dataそれぞれの利用権を確認する。鍵・認証ヘッダー・原本はコミット、共有ログ、公開artifactに入れない。取得・保持・第三者配信は別の用途であり、認証Webであることだけで配信できるわけではない。[Alpacaの配信方針](https://alpaca.markets/support/redistribute-alpaca-api)
+
+### Alpaca Assetsを調査母集団にする
+
+Alpacaのactive US equity全件受領を起点にする。価格に使う現行US区画は、対応する上場市場・ティッカーが一意でSIP要求できる行の射影。OTC（別feed）や未対応市場・記号・重複を、対象内の日足欠測と分ける。楽天の取扱、価格の有無、商品種別、注文可否で母集団を作り直さない。現行一覧にあるAlpaca UUID・上場市場・ティッカーは現在の対象を記述する。過去の日足にUUIDを付与する根拠にしない。発行体（CIK）や株式クラスは別に確認する。
+
+```bash
+uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
+  --source alpaca-us-assets --directory "${PRIVATE_ASSETS:?新しい私有ディレクトリを指定}"
+```
+
+取得済みの現行一覧を引き継ぐ場合は `--current-listing-master "${CURRENT_LISTING_MASTER:?}"` を追加する。指定した一覧のJP区画はそのまま残る。初回に旧一覧を探す必要はない。未使用の私有ディレクトリに `assets.json`（全件原本）、`listing-master.json`（現行射影）、`result.json`（集計・実受領時刻とハッシュ）を出す。これだけでは定期実行、DB保存、配信をしない。価格取得では現行の要求記号をそのまま使う。改名前の別記号の足をつながず、一覧の初回受領時刻で同じ記号の履歴を切らない。
+
+### 現行対象の日足を作業用に取得する
+
+同じ銘柄・直近完了立会の保存済みL1か受領原本を優先する。XNAS・XNYSの一銘柄の終値だけが足りない場合は、[一銘柄用の `sip-close-proof`](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)を使う。`research_request` には私有の依頼のSHA-256を渡し、原稿には実行ステータスではなく受領した暦・日足の原本を使う。他の市場は[通常の日次入力](../../jobs/OPERATIONS.md#米国株の日次入力)の保存済みL1か `result.json` 付きの原本を使う。[暦だけが足りない場合](#暦だけが足りない場合)は日足を取り直さない。以下は対象全体を取得するCLIで、一銘柄の欠測を理由に再実行しない。
+
+```bash
+uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
+  --source alpaca-us-daily --current-listing-master "$CURRENT_LISTING_MASTER" \
+  --asof "$NY_PRICE_SESSION" --directory "$PRIVATE_DAILY"
+```
+
+`--asof` は銘柄一覧の版の日付ではなく、暦で確かめた価格の立会日。現在の比較では直近完了立会を使う。受領した `result.json`・`calendar.json`・元の応答・`batch-*/capture.json` は私有ディレクトリに残す。全体が揃わなければ終了は非0。受領済みの対象バッチ、欠測・未確認、全件の受入を分ける。
+
+調査原稿の `daily_close` は対象の `sip_daily_close_fields` から作り、`--daily-close-proof` にはその銘柄を含む `capture.json` を指定する。日次取得の受領バッチは、調査・提案の作成と保存のどちらでも、同じ `result.json` に載った原本を使う。同じ記号・立会の価格は受領原本で確認する。照会時の取扱銘柄一覧の記録がある場合も価格の証明には使わない。比較には一種類の価格だけを書く。別の許可済み手段で固定した原本を使う形も[取得から保存・読戻しの例](../../tests/tools/test_us_research_report_daily_close.py)にある。SIP利用権の否認や証拠不足はIEXで埋めない。
+
+### 暦だけが足りない場合
+
+必要な日付を含む暦の受領が手元にあれば、そのまま使う。なければ、原稿の情報締切を決める前に、Alpaca Paperの鍵を設定した環境で次を実行する。NY当日までの暦だけを新規の私有ファイルに保存し、日足・銘柄一覧・R2にはアクセスしない。
+
+```bash
+uv run --offline --no-sync python -m tools.experiments.us_research_report calendar-proof \
+  --output "$CALENDAR_PROOF"
+```
+
+この受領を過去の原稿締切に後付けしない。確認時にNY日付が変わった場合は、原稿の暦を残し、必要な新しい暦を別ファイルに取得する（後述の `--checked-calendar-proof`）。
+
+### 米国株テクニカルを隔離して計算する
+
+取得済みのpacketを同じ銘柄一覧で計算し直すだけなら、次の読取だけでよい。Alpacaには接続しない。
+
+```bash
+uv run --offline --no-sync python -m tools.experiments.us_technical_check \
+  --packet "${PRIVATE_TECHNICAL:?取得済みのpacketを指定}" --current-listing-master "${CURRENT_LISTING_MASTER:?取得時と同じ一覧を指定}"
+```
+
+必要な対象・立会日のpacketがない場合だけ、新しい保存先を指定して取得する。成功したら、そのpacketと同じ一覧で上の読取を実行する。
+
+```bash
+uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
+  --source alpaca-us-technical --current-listing-master "${CURRENT_LISTING_MASTER:?固定した一覧を指定}" \
+  --directory "${PRIVATE_TECHNICAL:?未使用の私有ディレクトリを指定}"
+```
+
+手動で固定した分割調整済みのSIP系列は直近完了NY立会まで最大253立会を対象にできる。読む側は通信しない。全ページの受領が確定しないと採用しない。受領済みの一部に最新足がない場合は `missing_current` としてモデル・探索を保留し、取得できた銘柄は計算する。全件に最新足がなければ `no_current_prices`。履歴が足りない個別指標は未算出。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
+
+1銘柄の試行では、現行一覧を変えずに取得・再読へ同じ `--technical-sample MIC=UUID` を渡し、`trial_complete` / `trial_admitted` を確認する。この結果は試行に限り、通常の日次入力には昇格させない。別の記号・分割基準の足はつながない。
 
 <a id="us-iex-live-acceptance"></a>
 ## Alpaca Paperの実接続を確認する
