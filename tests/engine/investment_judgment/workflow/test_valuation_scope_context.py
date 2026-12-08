@@ -3,9 +3,13 @@
 import json
 from datetime import UTC, date, datetime
 
+import pytest
+from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.model_generation import publish_generation
 
 from baibai_engine.cli.investment_judgment import main
+from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
+from baibai_engine.investment_judgment.workflow.selection_query import _model_context
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
     GenerationSubject,
@@ -133,3 +137,46 @@ def test_selection_context_warns_only_on_reported_scope_conflicts_with_present_r
         assert securities[model.subject]["models"]["company_financials"] == model.payload
     assert runs.read_bytes() == before
     assert not app.exists()
+
+
+@pytest.mark.parametrize(
+    ("sector", "scope", "value"),
+    [("機械", "non_consolidated", 0.16), ("銀行業", "consolidated", 0.0), ("機械", None, 0.02)],
+)
+def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
+    tmp_path, sector, scope, value
+):
+    financial = _financial_model("151A", edinet_scope="consolidated", book_scope="consolidated")
+    period = {"start": "2025-07-01", "end": "2026-06-30"}
+    financial.payload["financial"].update(
+        fcf_yield=value,
+        ttm_quality_fcf_yield="exact",
+        edinet_reported_flows={
+            "period_kind": "annual",
+            "filing_fiscal_period": period,
+            "consolidation_basis": scope,
+        },
+    )
+    market = GeneratedModel(
+        model_id="market_context",
+        subject="151A",
+        calculation_revision="fixture",
+        payload={"master": {"sector_33": sector, "snapshot_date": _DAY.isoformat()}},
+    )
+    selected = seed_generated_selection(
+        runs=tmp_path / "runs", now=_NOW, tickers=("151A",), models=(financial, market)
+    )
+    fixed = project_research_inputs(selected)
+    shown = _model_context(selected.inputs.generation, {"151A"})
+
+    def annual(view):
+        ratios = view["securities"]["151A"]["company_financials"]["financial"]
+        return ratios.get("reported_cash_flow_basis", ratios)["reported_annual_fcf_yield"]
+
+    assert annual(fixed) == {
+        "value": value,
+        "filing_fiscal_period": period,
+        "reported_period_quality": "exact",
+    }
+    assert annual(shown) == {**annual(fixed), **({"consolidation_basis": scope} if scope else {})}
+    assert project_research_inputs(selected) == fixed
