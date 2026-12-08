@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -41,7 +40,7 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsAdjustmentFactorEvent,
     PriceBar,
 )
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import normalize_json_object
 from baibai_engine.primitives.stocks import normalize_ticker
 
 
@@ -180,5 +179,5 @@ def _market_model(subject: str, payload: dict[str, object], revision: str) -> Ge
         model_id="market_context",
         subject=subject,
         calculation_revision=revision,
-        payload=json.loads(canonical_json(payload)),
+        payload=normalize_json_object(payload),
     )

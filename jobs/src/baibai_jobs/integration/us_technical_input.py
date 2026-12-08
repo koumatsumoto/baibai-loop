@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -50,7 +49,7 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import normalize_json_object
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_CLOSED_REQUEST_PREFIX,
     TECHNICAL_STARTER_SESSIONS,
@@ -474,29 +473,27 @@ def _technical_model(
         model_id="technical_analysis",
         subject=instrument_id,
         calculation_revision=US_TECHNICAL_CALCULATION_REVISION,
-        payload=json.loads(
-            canonical_json(
-                {
-                    **payload,
-                    "calculation_revision": US_TECHNICAL_CALCULATION_REVISION,
-                    "market": "US",
-                    "primary_mic": key[0],
-                    "ticker": key[1],
-                    "price_source": "alpaca_sip_daily_split",
-                    "price_unit": "USD_per_share",
-                    "rsi_seed_scope": "retained_ny_sessions",
-                    "read_semantics": _READ_SEMANTICS,
-                    "history_scope_start": (
-                        bars[0].traded_at if archive_extended else calendar.trading_dates[first]
-                    ),
-                    **(
-                        {"older_price_basis": "alpaca_sip_split_current_literal_ticker"}
-                        if archive_extended
-                        else {"max_split_history_sessions": TECHNICAL_STARTER_SESSIONS}
-                        if starter
-                        else {}
-                    ),
-                }
-            )
+        payload=normalize_json_object(
+            {
+                **payload,
+                "calculation_revision": US_TECHNICAL_CALCULATION_REVISION,
+                "market": "US",
+                "primary_mic": key[0],
+                "ticker": key[1],
+                "price_source": "alpaca_sip_daily_split",
+                "price_unit": "USD_per_share",
+                "rsi_seed_scope": "retained_ny_sessions",
+                "read_semantics": _READ_SEMANTICS,
+                "history_scope_start": (
+                    bars[0].traded_at if archive_extended else calendar.trading_dates[first]
+                ),
+                **(
+                    {"older_price_basis": "alpaca_sip_split_current_literal_ticker"}
+                    if archive_extended
+                    else {"max_split_history_sessions": TECHNICAL_STARTER_SESSIONS}
+                    if starter
+                    else {}
+                ),
+            }
         ),
     )
