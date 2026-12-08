@@ -46,7 +46,6 @@ from baibai_jobs.integration.us_split_wire import (
     decode_wire,
     encode_source,
     source_from_wire,
-    split_previous_session,
 )
 from baibai_jobs.integration.us_technical_input import admit_us_technical_input
 
@@ -179,14 +178,6 @@ def test_real_raw_friday_survives_holiday_and_fixed_source_replay():
     assert [item.listing_key for item in admitted.candidate_targets()] == [("XNAS", "AAPL")]
 
     wire = decode_wire(encode_source(source, raw=raw))
-    assert split_previous_session(wire) == prior
-    assert split_previous_session(wire.model_copy(update={"captures": ()})) == prior
-    assert (
-        split_previous_session(
-            wire.model_copy(update={"raw_closed_at": wire.raw_closed_at + timedelta(minutes=1)})
-        )
-        is None
-    )
     assert (
         replay_us_split_starter(
             source_from_wire(wire),
@@ -337,8 +328,9 @@ def test_split_retains_the_raw_session_when_a_later_market_closes_mid_acquisitio
     assert source is not None
     assert source.cutoff_at == instant > _CUTOFF
     assert requests[0][2] == source.session == _FRI
-    assert admit_us_split_starter(source, raw_day=raw) is not None
-    assert split_previous_session(decode_wire(encode_source(source, raw=raw))) == prior
+    admitted = admit_us_split_starter(source, raw_day=raw)
+    assert admitted is not None
+    assert (admitted.listing_session, admitted.price_session) == (prior, _FRI)
 
 
 @pytest.mark.parametrize("failure", ["bars_denied", "calendar_denied", "missing_terminal"])

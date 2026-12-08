@@ -76,21 +76,6 @@ def _calendar(data: _Calendar) -> tuple[AlpacaCalendarReading, AlpacaHTTPReceipt
     return reading, wire
 
 
-def split_previous_session(wire: SplitWire) -> date | None:
-    """Verify the roster's preceding NY session without opening split price pages."""
-    window = _verified_window(
-        (_calendar(row)[0] for row in wire.calendars),
-        cutoff=wire.cutoff,
-        expected_price_session=wire.session,
-    )
-    if window is None:
-        return None
-    calendar, closes, _, _ = window
-    if (calendar.as_of, closes[-1]) != (wire.session, wire.raw_closed_at):
-        return None
-    return calendar.trading_dates[-2]
-
-
 def retained_split_industry(wire: SplitWire, digest: str) -> USIndustryMarketObservation | None:
     """Project just the benchmark batches from bytes already admitted by the retained US head."""
     benchmarks = set(US_INDUSTRY_BENCHMARKS)
