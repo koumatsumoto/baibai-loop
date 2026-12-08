@@ -1,4 +1,4 @@
-"""Synthetic retained margin originals for unrelated integration boundaries."""
+"""Seed retained margin originals and committed L2 partitions for tests."""
 
 import sqlite3
 from contextlib import closing
@@ -11,7 +11,14 @@ from baibai_engine.data_collection.providers.jquants.short_sale_reports_native i
     HEAD_KEY,
     ShortSaleReportsL1,
 )
+from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from tests.helpers.short_sale_reports_native import attempt
+
+
+def seed_projected_partition(writer, path, records, **scope):
+    """Run one partition in its own transaction for independent reader tests."""
+    with closing(open_connection(path)) as connection, connection:
+        return writer(connection, records, **scope)
 
 
 def initialize_margin_sources(store, directory: Path) -> None:

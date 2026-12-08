@@ -4,6 +4,7 @@ from datetime import date
 
 import pyarrow.parquet as pq
 import pytest
+from tests.helpers.native_margin_sources import seed_projected_partition
 
 from baibai_engine.machine_analysis.observations.jquants_writer import (
     store_jquants_short_sale_reports,
@@ -32,7 +33,9 @@ def test_native_short_fields_survive_provider_sqlite_and_lake(tmp_path, missing)
         "Notes": "corrected report",
     }
     database = tmp_path / "market.sqlite"
-    store_jquants_short_sale_reports(database, [record], requested_start=day, requested_end=day)
+    seed_projected_partition(
+        store_jquants_short_sale_reports, database, [record], requested_start=day, requested_end=day
+    )
     mirror = tmp_path / "lake"
     with sealed_sqlite_snapshot(sqlite_path=database, mirror_root=mirror) as snapshot:
         report = export_dataset_snapshot(

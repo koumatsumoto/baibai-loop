@@ -3,6 +3,7 @@
 import gzip
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime
 
@@ -50,7 +51,7 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
         market = market_store(tmp_path / "market.sqlite")
         sources = ("margin_alerts", "short_sale_reports") if both else (native_source,)
         if "short_sale_reports" in sources:
-            with sqlite3.connect(market) as connection:
+            with closing(sqlite3.connect(market)) as connection, connection:
                 connection.execute("DELETE FROM jquants_short_sale_reports")
                 connection.execute(
                     "DELETE FROM source_coverage WHERE source='jquants_short_sale_reports'"
@@ -68,7 +69,7 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
             received = replace(received, attempted_at=None)
             if migrated:
                 owner.commit([received])
-            with sqlite3.connect(market) as connection:
+            with closing(sqlite3.connect(market)) as connection, connection:
                 for index, page in enumerate(received.pages):
                     connection.execute(
                         "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
@@ -82,14 +83,14 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
                             gzip.compress(page.body, mtime=0),
                         ),
                     )
-            writer(
-                market,
-                json.loads(received.pages[0].body)["data"],
-                requested_start=DAY,
-                requested_end=DAY,
-                fetched_at_utc=AT.isoformat(),
-            )
-        with sqlite3.connect(market) as connection:
+                writer(
+                    connection,
+                    json.loads(received.pages[0].body)["data"],
+                    requested_start=DAY,
+                    requested_end=DAY,
+                    fetched_at_utc=AT.isoformat(),
+                )
+        with closing(sqlite3.connect(market)) as connection, connection:
             for index, (source, received_on) in enumerate(remaining):
                 connection.execute(
                     "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
@@ -134,7 +135,7 @@ def native_margin_release(tmp_path, monkeypatch, native_source):
         from baibai_jobs.publication.snapshot_publication import _serving_pointer
 
         pointer = _serving_pointer(store).pointer
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             write_lake_store_origin(
                 connection,
                 LakeStoreOrigin(
@@ -159,7 +160,7 @@ def test_margin_cutover_exports_remaining_sources_and_preserves_originals(native
         )
         publication.publish_prepared_market_lake(prepared, store=store)
     assert all(store.values[key].body == body for key, body in originals.items())
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT source FROM jquants_source_pages").fetchall() == [
             ("financial_summaries",)
         ]
@@ -190,7 +191,7 @@ def test_unmigrated_margin_receipt_still_blocks_publication(native_margin_releas
     ):
         pytest.fail("an enabled flag does not prove the raw receipt was migrated")
     assert store.values[POINTER].body == pointer
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM jquants_source_pages WHERE source=?", (native_source,)
         ).fetchone() == (1,)

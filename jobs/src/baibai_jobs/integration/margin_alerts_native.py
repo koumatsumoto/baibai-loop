@@ -169,7 +169,7 @@ def materialize_saved_input(
     try:
         with closing(open_connection(output)) as connection:
             connection.execute("BEGIN")
-            scopes = _project_days(store, saved, connection, days=days, output=output)
+            scopes = _project_days(store, saved, connection, days=days)
             _record_unresolved(connection, scopes, evaluated_at)
             unresolved = uncovered_days(connection, MARGIN_ALERT_SOURCE, days)
             result = {
@@ -197,7 +197,6 @@ def _project_days(
     connection: sqlite3.Connection,
     *,
     days: tuple[date, ...],
-    output: Path,
 ) -> dict[str, Any]:
     """Replace only requested publication days; the caller owns the transaction."""
     if not days:
@@ -234,12 +233,11 @@ def _project_days(
         ):
             raise ValueError("margin alerts original differs from the fixed publication day")
         store_jquants_margin_alerts(
-            output,
+            connection,
             request.records(),
             requested_start=date.fromisoformat(day),
             requested_end=date.fromisoformat(day),
             fetched_at_utc=scopes[day].get("confirmed_at") or request.received_at.isoformat(),
-            connection=connection,
         )
         found.add(item.request_id)
     if found != set(adopted):
@@ -368,7 +366,6 @@ def model_input(
             saved,
             connection,
             days=tuple(day for day in days if day not in reusable),
-            output=market,
         )
         _record_unresolved(connection, scopes, evaluated_at)
         unresolved = uncovered_days(connection, MARGIN_ALERT_SOURCE, days)

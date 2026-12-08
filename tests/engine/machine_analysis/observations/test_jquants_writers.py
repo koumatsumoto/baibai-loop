@@ -24,6 +24,7 @@ from tests.helpers.jquants_receipts import (
 )
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.master_calendar_native import seed_calendar
+from tests.helpers.native_margin_sources import seed_projected_partition
 from tests.helpers.price_native import project_price_records
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -69,7 +70,7 @@ def db_path(tmp_path):
 
 
 def coverage(db_path, source):
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         return conn.execute(
             "SELECT coverage_key, coverage_start, coverage_end, fetched_at_utc, "
             "record_count, status, error FROM source_coverage WHERE source = ?",
@@ -131,7 +132,7 @@ def test_legacy_source_only_fixed_release_retains_raw_pages_without_projecting(
     )
     original = tmp_path / "source.sqlite"
     received = Session(body([record]))
-    with open_connection(original) as conn:
+    with closing(open_connection(original)) as conn, conn:
         request_id = acquire_request(
             conn,
             JQuantsHTTP("synthetic-test-key", session=received, clock=lambda: FIRST_AT),
@@ -139,7 +140,7 @@ def test_legacy_source_only_fixed_release_retains_raw_pages_without_projecting(
             query,
         )
     assert len(received.calls) == 1
-    with sqlite3.connect(original) as conn:
+    with closing(sqlite3.connect(original)) as conn:
         expected_request = read_complete_request(conn, request_id)
         if source == "master":
             assert (
@@ -191,7 +192,7 @@ def test_legacy_source_only_fixed_release_retains_raw_pages_without_projecting(
             catalog=LAKE_DATASETS,
         )
     assert report.rows == {"jquants.source_pages": 1}
-    with sqlite3.connect(rebuilt) as conn:
+    with closing(sqlite3.connect(rebuilt)) as conn:
         if source == "master":
             assert (
                 conn.execute("SELECT name FROM sqlite_schema WHERE name=?", (table,)).fetchone()
@@ -258,28 +259,37 @@ def test_complete_empty_receipt_projects_identically_with_or_without_old_rows(
     target_coverage = []
     for had_rows in (False, True):
         db = tmp_path / ("populated.sqlite" if had_rows else "fresh.sqlite")
-        if had_rows:
-            for day in (outside, target):
-                assert (
-                    writer(
-                        db,
-                        [source_record(source, day)],
-                        fetched_at_utc=FIRST_CLOCK,
-                        **dict.fromkeys(scope, date.fromisoformat(day)),
-                    )
-                    == 1
-                )
-        assert (
-            writer(
-                db,
-                [],
-                fetched_at_utc=CORRECTION_CLOCK,
-                **dict.fromkeys(scope, date.fromisoformat(target)),
-            )
-            == 0
-        )
 
-        with sqlite3.connect(db) as conn:
+        def scope_for(day):
+            return dict.fromkeys(scope, date.fromisoformat(day))
+
+        with closing(open_connection(db)) as conn:
+            if had_rows:
+                with conn:
+                    for day in (outside, target):
+                        assert (
+                            writer(
+                                conn,
+                                [source_record(source, day)],
+                                fetched_at_utc=FIRST_CLOCK,
+                                **scope_for(day),
+                            )
+                            == 1
+                        )
+            # A projection can succeed before another source fails. Only its caller
+            # may commit this replacement and its acquisition coverage.
+            before = coverage(db, coverage_source)
+            writer(conn, [], fetched_at_utc=CORRECTION_CLOCK, **scope_for(target))
+            conn.rollback()
+            assert coverage(db, coverage_source) == before
+            with closing(sqlite3.connect(db)) as reader:
+                assert reader.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE {date_column}=?", (target,)
+                ).fetchone() == (int(had_rows),)
+            with conn:
+                assert writer(conn, [], fetched_at_utc=CORRECTION_CLOCK, **scope_for(target)) == 0
+
+        with closing(sqlite3.connect(db)) as conn:
             assert conn.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE {date_column} = ?", (target,)
             ).fetchone() == (0,)
@@ -313,7 +323,9 @@ def test_invalid_margin_dates_do_not_certify_phantom_rows(db_path, field, bad):
         {**original, "Code": "72030", field: bad},
         {**original, "PubDate": DAY + "T00:00:00"},
     ]
-    count = store_jquants_margin_alerts(db_path, mixed, requested_start=day, requested_end=day)
+    count = seed_projected_partition(
+        store_jquants_margin_alerts, db_path, mixed, requested_start=day, requested_end=day
+    )
     assert count == 1
     with closing(sqlite3.connect(db_path)) as connection:
         assert connection.execute(
@@ -353,7 +365,12 @@ def test_credit_and_report_partitions_do_not_claim_malformed_required_days(
     db_path, source, writer, day, scope, malformed
 ):
     rejected = {**source_record(source, day), **malformed}
-    assert writer(db_path, [rejected], **dict.fromkeys(scope, date.fromisoformat(day))) == 0
+    assert (
+        seed_projected_partition(
+            writer, db_path, [rejected], **dict.fromkeys(scope, date.fromisoformat(day))
+        )
+        == 0
+    )
     with closing(sqlite3.connect(db_path)) as connection:
         assert connection.execute("SELECT record_count,status FROM source_coverage").fetchall() == [
             (0, "partial")
@@ -476,6 +493,7 @@ def _margin_alert_records_2018() -> list[dict[str, object]]:
 
 def test_margin_alert_offline_replay_keeps_distinct_application_dates(db_path, monkeypatch):
     write = partial(
+        seed_projected_partition,
         store_jquants_margin_alerts,
         db_path,
         requested_start=date(2018, 8, 10),
@@ -484,7 +502,7 @@ def test_margin_alert_offline_replay_keeps_distinct_application_dates(db_path, m
     records = _margin_alert_records_2018()
     raw = body([*records, records[0]])
     request_id = receive(db_path, "margin_alerts", {"date": "2018-08-10"}, raw, FIRST_AT)
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         request = read_complete_request(conn, request_id)
         assert [page.body for page in request.pages] == [raw]
         assert request.records() == [*records, records[0]]
@@ -497,7 +515,7 @@ def test_margin_alert_offline_replay_keeps_distinct_application_dates(db_path, m
     monkeypatch.setattr(requests.Session, "get", no_http)
     assert write(retained_records(db_path, request_id), fetched_at_utc=FIRST_CLOCK) == 2
     assert write(retained_records(db_path, request_id), fetched_at_utc=FIRST_CLOCK) == 2
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         rows = conn.execute(
             "SELECT ticker, applied_date, short_outstanding, publication_reason, "
             "short_ratio, long_ratio FROM jquants_margin_alerts ORDER BY applied_date"
@@ -515,7 +533,8 @@ def test_margin_alert_later_publication_retains_correction_to_old_application(db
         db_path, "margin_alerts", {"date": "2018-08-10"}, body([later, earlier]), FIRST_AT
     )
     assert (
-        store_jquants_margin_alerts(
+        seed_projected_partition(
+            store_jquants_margin_alerts,
             db_path,
             retained_records(db_path, first_id),
             requested_start=date(2018, 8, 10),
@@ -529,7 +548,8 @@ def test_margin_alert_later_publication_retains_correction_to_old_application(db
         db_path, "margin_alerts", {"date": "2018-08-11"}, body([correction]), CORRECTION_AT
     )
     assert (
-        store_jquants_margin_alerts(
+        seed_projected_partition(
+            store_jquants_margin_alerts,
             db_path,
             retained_records(db_path, correction_id),
             requested_start=date(2018, 8, 11),
@@ -538,7 +558,7 @@ def test_margin_alert_later_publication_retains_correction_to_old_application(db
         )
         == 3
     )
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         rows = conn.execute(
             "SELECT publication_date, applied_date, long_outstanding FROM jquants_margin_alerts "
             "ORDER BY publication_date, applied_date"
@@ -552,6 +572,7 @@ def test_margin_alert_later_publication_retains_correction_to_old_application(db
 
 def test_margin_alert_same_three_column_identity_conflict_preserves_stored_rows(db_path):
     write = partial(
+        seed_projected_partition,
         store_jquants_margin_alerts,
         db_path,
         requested_start=date(2018, 8, 10),
@@ -562,7 +583,7 @@ def test_margin_alert_same_three_column_identity_conflict_preserves_stored_rows(
         db_path, "margin_alerts", {"date": "2018-08-10"}, body([later, earlier]), FIRST_AT
     )
     assert write(retained_records(db_path, first_id), fetched_at_utc=FIRST_CLOCK) == 2
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         before_rows = conn.execute(
             "SELECT * FROM jquants_margin_alerts ORDER BY applied_date"
         ).fetchall()
@@ -580,7 +601,7 @@ def test_margin_alert_same_three_column_identity_conflict_preserves_stored_rows(
             retained_records(db_path, conflict_id),
             fetched_at_utc=CORRECTION_CLOCK,
         )
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn:
         assert (
             conn.execute("SELECT * FROM jquants_margin_alerts ORDER BY applied_date").fetchall()
             == before_rows
@@ -598,7 +619,8 @@ def test_margin_alert_lake_round_trip_preserves_three_column_identity(
     records = _margin_alert_records_2018()
     request_id = receive(db_path, "margin_alerts", {"date": "2018-08-10"}, body(records), FIRST_AT)
     assert (
-        store_jquants_margin_alerts(
+        seed_projected_partition(
+            store_jquants_margin_alerts,
             db_path,
             retained_records(db_path, request_id),
             requested_start=date(2018, 8, 10),
@@ -650,7 +672,10 @@ def test_margin_alert_lake_round_trip_preserves_three_column_identity(
             catalog=LAKE_DATASETS,
         )
     assert report.rows == {"jquants.margin_alerts": 2}
-    with sqlite3.connect(db_path) as original, sqlite3.connect(rebuilt) as hydrated:
+    with (
+        closing(sqlite3.connect(db_path)) as original,
+        closing(sqlite3.connect(rebuilt)) as hydrated,
+    ):
         assert (
             hydrated.execute("SELECT * FROM jquants_margin_alerts ORDER BY applied_date").fetchall()
             == original.execute(

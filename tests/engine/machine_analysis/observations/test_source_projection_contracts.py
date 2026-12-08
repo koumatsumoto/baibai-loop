@@ -14,6 +14,7 @@ from pathlib import Path
 import pandas as pd
 from tests.helpers.edinet_documents import store_edinet_documents
 from tests.helpers.financial_documents import seed_legacy_financial_sqlite
+from tests.helpers.native_margin_sources import seed_projected_partition
 
 from baibai_engine.machine_analysis.observations.disclosures.jpx_models import (
     JPXEarningsCalendarEntry,
@@ -122,11 +123,8 @@ class SourceProjectionTests(unittest.TestCase):
                 requested_start=date(2024, 8, 14),
                 requested_end=date(2024, 8, 14),
             )
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 row = conn.execute("SELECT document_payload FROM jquants_fin_summaries").fetchone()
-            finally:
-                conn.close()
 
             raw = json.loads(row[0])
             self.assertNotIn("ShOutFY", raw)
@@ -161,15 +159,12 @@ class SourceProjectionTests(unittest.TestCase):
                 requested_start=date(2026, 4, 30),
                 requested_end=date(2026, 5, 13),
             )
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 stored = dict(
                     conn.execute(
                         "SELECT ticker, document_payload FROM jquants_fin_summaries"
                     ).fetchall()
                 )
-            finally:
-                conn.close()
             first, second = json.loads(stored["9715"]), json.loads(stored["7203"])
             self.assertEqual((first["FEPS"], first["NxFEPS"]), ("", "360.26"))
             self.assertEqual((second["FEPS"], second["NxFEPS"]), ("306.89", ""))
@@ -375,8 +370,7 @@ class SourceProjectionTests(unittest.TestCase):
                 requested_start=date(2026, 5, 19),
                 requested_end=date(2026, 6, 5),
             )
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 covered = range_covered(
                     conn, "jquants_fin_summaries", date(2026, 5, 12), date(2026, 6, 5)
                 )
@@ -384,8 +378,6 @@ class SourceProjectionTests(unittest.TestCase):
                     "SELECT coverage_start, coverage_end, record_count FROM source_coverage "
                     "WHERE source = 'jquants_fin_summaries' ORDER BY coverage_start"
                 ).fetchall()
-            finally:
-                conn.close()
             self.assertTrue(covered)
             self.assertEqual(windows, [("2026-05-12", "2026-06-05", 3)])
 
@@ -437,8 +429,7 @@ class SourceProjectionTests(unittest.TestCase):
                 requested_start=date(2025, 3, 1),
                 requested_end=date(2025, 3, 31),
             )
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 windows = conn.execute(
                     "SELECT coverage_start, coverage_end, status FROM source_coverage "
                     "WHERE source = 'jquants_fin_summaries' ORDER BY coverage_start"
@@ -452,8 +443,6 @@ class SourceProjectionTests(unittest.TestCase):
                 across_covered = range_covered(
                     conn, "jquants_fin_summaries", date(2021, 8, 2), date(2026, 7, 16)
                 )
-            finally:
-                conn.close()
             self.assertEqual(
                 windows,
                 [
@@ -495,14 +484,11 @@ class SourceProjectionTests(unittest.TestCase):
                 requested_start=date(2025, 2, 1),
                 requested_end=date(2025, 4, 30),
             )
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 windows = conn.execute(
                     "SELECT coverage_start, coverage_end, status FROM source_coverage "
                     "WHERE source = 'jquants_fin_summaries' ORDER BY coverage_start"
                 ).fetchall()
-            finally:
-                conn.close()
             self.assertEqual(windows, [("2025-02-01", "2025-04-30", "ok")])
 
     def test_a_narrower_failure_does_not_shrink_a_wider_complaint(self) -> None:
@@ -524,14 +510,11 @@ class SourceProjectionTests(unittest.TestCase):
                 requested_start=date(2025, 3, 1),
                 requested_end=date(2025, 3, 31),
             )
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 windows = conn.execute(
                     "SELECT coverage_start, coverage_end, status FROM source_coverage "
                     "WHERE source = 'jquants_fin_summaries' ORDER BY coverage_start"
                 ).fetchall()
-            finally:
-                conn.close()
             self.assertEqual(
                 windows,
                 [
@@ -600,8 +583,7 @@ class SourceProjectionTests(unittest.TestCase):
                 1,
             )
 
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 coverage = dict(
                     conn.execute(
                         "SELECT source, record_count FROM source_coverage "
@@ -611,8 +593,6 @@ class SourceProjectionTests(unittest.TestCase):
                         "'jpx_regulation_flags')"
                     ).fetchall()
                 )
-            finally:
-                conn.close()
 
             self.assertEqual(
                 coverage,
@@ -661,14 +641,11 @@ class SourceProjectionTests(unittest.TestCase):
                         [{"seqNumber": invalid_sequence, "docID": "S100INVALID"}],
                     )
 
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 rows = conn.execute(
                     "SELECT sequence_number, doc_id FROM edinet_documents "
                     "WHERE doc_date = '2026-05-08'"
                 ).fetchall()
-            finally:
-                conn.close()
             self.assertEqual(rows, [(1, "S100KEPT")])
 
     def test_edinet_metric_store_round_trips_extraction_and_document_revisions(self) -> None:
@@ -701,8 +678,7 @@ class SourceProjectionTests(unittest.TestCase):
                     [{"ticker": "7203", "sales_ttm": 200}],
                 )
 
-            conn = sqlite3.connect(db)
-            try:
+            with closing(sqlite3.connect(db)) as conn:
                 row = conn.execute(
                     "SELECT sales_ttm, investment_securities, ocf_receivables_cash_effect, "
                     "ocf_inventories_cash_effect, capex_ppe_reported, "
@@ -712,8 +688,6 @@ class SourceProjectionTests(unittest.TestCase):
                     "WHERE asof_date = ? AND ticker = '7203'",
                     (asof.isoformat(),),
                 ).fetchone()
-            finally:
-                conn.close()
             self.assertEqual(
                 row,
                 (100.0, 250.0, -10.0, 20.0, 30.0, None, revision, source_revision),
@@ -772,7 +746,13 @@ class RepeatedObservationTest(unittest.TestCase):
                     0,
                 ),
             }
-            store = partial(store_jquants_margin_alerts, db, requested_start=day, requested_end=day)
+            store = partial(
+                seed_projected_partition,
+                store_jquants_margin_alerts,
+                db,
+                requested_start=day,
+                requested_end=day,
+            )
             return store, record, "LongOut", "jquants_margin_alerts", "long_outstanding", 10
         record.update(
             LongVol=5000,
@@ -784,9 +764,11 @@ class RepeatedObservationTest(unittest.TestCase):
             IssType="2",
         )
         if kind == "weekly":
-            store = partial(store_jquants_weekly_margin, db, week_end=day)
+            store = partial(seed_projected_partition, store_jquants_weekly_margin, db, week_end=day)
             return store, record, "LongVol", "jquants_weekly_margin", "long_vol", 5100
-        store = partial(store_jquants_all_issues_daily_margin, db, balance_date=day)
+        store = partial(
+            seed_projected_partition, store_jquants_all_issues_daily_margin, db, balance_date=day
+        )
         return store, record, "LongVol", "jquants_all_issues_daily_margin", "long_vol", 5100
 
     def test_required_margin_booleans_are_rejected_and_literal_zero_is_usable(self):

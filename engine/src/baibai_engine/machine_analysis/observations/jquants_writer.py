@@ -1,4 +1,4 @@
-"""Replace J-Quants L2 partitions and their acquisition coverage."""
+"""Replace J-Quants L2 partitions and their coverage in the caller's transaction."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from datetime import date, timedelta
 from math import isfinite
-from pathlib import Path
 from typing import Any
 
 from baibai_engine.machine_analysis.observations.normalization import (
@@ -34,16 +33,14 @@ from baibai_engine.storage.sqlite.source_cache.coverage import (
     record_range_source_coverage,
     record_source_coverage,
 )
-from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 
 
 def store_jquants_weekly_margin(
-    db_path: Path,
+    conn: sqlite3.Connection,
     records: Iterable[Mapping[str, Any]],
     *,
     week_end: date,
     fetched_at_utc: str | None = None,
-    connection: sqlite3.Connection | None = None,
 ) -> int:
     """Persist one weekly balance date, including the fact that it was empty.
 
@@ -57,180 +54,137 @@ def store_jquants_weekly_margin(
     require_weekly_series_balance_date(week_end)
     normalized = _weekly_margin_rows_with_quality(records, week_end)
     rows = normalized.rows
-    conn = connection if connection is not None else open_connection(db_path)
-    try:
-        iso = week_end.isoformat()
-        if not conn.in_transaction:
-            conn.execute("BEGIN")
-        conn.execute("DELETE FROM jquants_weekly_margin WHERE week_end = ?", (iso,))
-        if rows:
-            conn.executemany(
-                """
-                INSERT INTO jquants_weekly_margin(
-                  week_end, ticker, long_vol, short_vol, long_std_vol, long_neg_vol,
-                  short_std_vol, short_neg_vol, issue_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                rows,
-            )
-        persisted_count = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM jquants_weekly_margin WHERE week_end = ?", (iso,)
-            ).fetchone()[0]
-            or 0
+    iso = week_end.isoformat()
+    conn.execute("DELETE FROM jquants_weekly_margin WHERE week_end = ?", (iso,))
+    if rows:
+        conn.executemany(
+            """
+            INSERT INTO jquants_weekly_margin(
+              week_end, ticker, long_vol, short_vol, long_std_vol, long_neg_vol,
+              short_std_vol, short_neg_vol, issue_type
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
         )
-        record_source_coverage(
-            conn,
-            source=WEEKLY_MARGIN_SOURCE,
-            coverage_key=weekly_margin_coverage_key(week_end),
-            coverage_start=iso,
-            coverage_end=iso,
-            record_count=persisted_count,
-            status=normalized.status,
-            error=normalized.error,
-            fetched_at_utc=fetched_at_utc,
-        )
-        if connection is None:
-            conn.commit()
-        return persisted_count
-    except Exception:
-        if connection is None:
-            conn.rollback()
-        raise
-    finally:
-        if connection is None:
-            conn.close()
+    persisted_count = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM jquants_weekly_margin WHERE week_end = ?", (iso,)
+        ).fetchone()[0]
+        or 0
+    )
+    record_source_coverage(
+        conn,
+        source=WEEKLY_MARGIN_SOURCE,
+        coverage_key=weekly_margin_coverage_key(week_end),
+        coverage_start=iso,
+        coverage_end=iso,
+        record_count=persisted_count,
+        status=normalized.status,
+        error=normalized.error,
+        fetched_at_utc=fetched_at_utc,
+    )
+    return persisted_count
 
 
 def store_jquants_margin_alerts(
-    db_path: Path,
+    conn: sqlite3.Connection,
     records: Iterable[Mapping[str, Any]],
     *,
     requested_start: date,
     requested_end: date,
     fetched_at_utc: str | None = None,
-    connection: sqlite3.Connection | None = None,
 ) -> int:
     """Persist the daily designated-issue dataset by publication date."""
     normalized = _margin_alert_rows_with_quality(records, requested_start, requested_end)
-    conn = connection if connection is not None else open_connection(db_path)
-    try:
-        if not conn.in_transaction:
-            conn.execute("BEGIN")
-        delete_date_range(
-            conn,
-            "jquants_margin_alerts",
-            "publication_date",
-            requested_start,
-            requested_end,
+    delete_date_range(
+        conn,
+        "jquants_margin_alerts",
+        "publication_date",
+        requested_start,
+        requested_end,
+    )
+    if normalized.rows:
+        conn.executemany(
+            """
+            INSERT INTO jquants_margin_alerts(
+              publication_date, ticker, applied_date, publication_reason,
+              short_outstanding, short_change, short_ratio,
+              long_outstanding, long_change, long_ratio, short_long_ratio,
+              short_negotiable_outstanding, short_negotiable_change,
+              short_standard_outstanding, short_standard_change,
+              long_negotiable_outstanding, long_negotiable_change,
+              long_standard_outstanding, long_standard_change,
+              tse_margin_regulation_classification
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            normalized.rows,
         )
-        if normalized.rows:
-            conn.executemany(
-                """
-                INSERT INTO jquants_margin_alerts(
-                  publication_date, ticker, applied_date, publication_reason,
-                  short_outstanding, short_change, short_ratio,
-                  long_outstanding, long_change, long_ratio, short_long_ratio,
-                  short_negotiable_outstanding, short_negotiable_change,
-                  short_standard_outstanding, short_standard_change,
-                  long_negotiable_outstanding, long_negotiable_change,
-                  long_standard_outstanding, long_standard_change,
-                  tse_margin_regulation_classification
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                normalized.rows,
-            )
-        persisted = record_range_source_coverage(
-            conn,
-            source=MARGIN_ALERT_SOURCE,
-            operation=MARGIN_ALERT_OPERATION,
-            table="jquants_margin_alerts",
-            date_column="publication_date",
-            requested_start=requested_start,
-            requested_end=requested_end,
-            status=normalized.status,
-            error=normalized.error,
-            fetched_at_utc=fetched_at_utc,
-        )
-        if connection is None:
-            conn.commit()
-        return persisted
-    except Exception:
-        if connection is None:
-            conn.rollback()
-        raise
-    finally:
-        if connection is None:
-            conn.close()
+    return record_range_source_coverage(
+        conn,
+        source=MARGIN_ALERT_SOURCE,
+        operation=MARGIN_ALERT_OPERATION,
+        table="jquants_margin_alerts",
+        date_column="publication_date",
+        requested_start=requested_start,
+        requested_end=requested_end,
+        status=normalized.status,
+        error=normalized.error,
+        fetched_at_utc=fetched_at_utc,
+    )
 
 
 def store_jquants_all_issues_daily_margin(
-    db_path: Path,
+    conn: sqlite3.Connection,
     records: Iterable[Mapping[str, Any]],
     *,
     balance_date: date,
     fetched_at_utc: str | None = None,
-    connection: sqlite3.Connection | None = None,
 ) -> int:
     """Persist one post-transition all-issues daily balance date."""
     require_all_issues_daily_balance_date(balance_date)
     normalized = _all_issues_daily_margin_rows_with_quality(records, balance_date)
-    conn = connection if connection is not None else open_connection(db_path)
-    try:
-        iso = balance_date.isoformat()
-        if not conn.in_transaction:
-            conn.execute("BEGIN")
-        conn.execute("DELETE FROM jquants_all_issues_daily_margin WHERE balance_date = ?", (iso,))
-        if normalized.rows:
-            conn.executemany(
-                """
-                INSERT INTO jquants_all_issues_daily_margin(
-                  balance_date, ticker, long_vol, short_vol, long_std_vol, long_neg_vol,
-                  short_std_vol, short_neg_vol, issue_type, publication_date,
-                  long_value, short_value, long_std_value, long_neg_value,
-                  short_std_value, short_neg_value
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                normalized.rows,
-            )
-        persisted = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM jquants_all_issues_daily_margin WHERE balance_date = ?",
-                (iso,),
-            ).fetchone()[0]
-            or 0
+    iso = balance_date.isoformat()
+    conn.execute("DELETE FROM jquants_all_issues_daily_margin WHERE balance_date = ?", (iso,))
+    if normalized.rows:
+        conn.executemany(
+            """
+            INSERT INTO jquants_all_issues_daily_margin(
+              balance_date, ticker, long_vol, short_vol, long_std_vol, long_neg_vol,
+              short_std_vol, short_neg_vol, issue_type, publication_date,
+              long_value, short_value, long_std_value, long_neg_value,
+              short_std_value, short_neg_value
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            normalized.rows,
         )
-        record_source_coverage(
-            conn,
-            source=ALL_ISSUES_DAILY_MARGIN_SOURCE,
-            coverage_key=all_issues_daily_margin_coverage_key(balance_date),
-            coverage_start=iso,
-            coverage_end=iso,
-            record_count=persisted,
-            status=normalized.status,
-            error=normalized.error,
-            fetched_at_utc=fetched_at_utc,
-        )
-        if connection is None:
-            conn.commit()
-        return persisted
-    except Exception:
-        if connection is None:
-            conn.rollback()
-        raise
-    finally:
-        if connection is None:
-            conn.close()
+    persisted = int(
+        conn.execute(
+            "SELECT COUNT(*) FROM jquants_all_issues_daily_margin WHERE balance_date = ?",
+            (iso,),
+        ).fetchone()[0]
+        or 0
+    )
+    record_source_coverage(
+        conn,
+        source=ALL_ISSUES_DAILY_MARGIN_SOURCE,
+        coverage_key=all_issues_daily_margin_coverage_key(balance_date),
+        coverage_start=iso,
+        coverage_end=iso,
+        record_count=persisted,
+        status=normalized.status,
+        error=normalized.error,
+        fetched_at_utc=fetched_at_utc,
+    )
+    return persisted
 
 
 def store_jquants_short_sale_reports(
-    db_path: Path,
+    conn: sqlite3.Connection,
     records: Iterable[Mapping[str, Any]],
     *,
     requested_start: date,
     requested_end: date,
     fetched_at_utc: str | None = None,
-    connection: sqlite3.Connection | None = None,
 ) -> int:
     """Persist a complete disclosure-date range without inventing missing reports.
 
@@ -239,70 +193,57 @@ def store_jquants_short_sale_reports(
     """
     normalized = _short_sale_report_rows_with_quality(records)
     rows = normalized.rows
-    conn = connection if connection is not None else open_connection(db_path)
-    try:
-        by_date: dict[str, list[tuple[Any, ...]]] = {}
-        for row in rows:
-            disclosed_at = str(row[0])
-            if not requested_start.isoformat() <= disclosed_at <= requested_end.isoformat():
-                raise ValueError(
-                    "short-sale report response contains a disclosure date outside the request"
-                )
-            by_date.setdefault(disclosed_at, []).append(row)
-        cursor = requested_start
-        while cursor <= requested_end:
-            iso = cursor.isoformat()
-            day_rows = by_date.get(iso, [])
-            delete_date_range(
-                conn,
-                "jquants_short_sale_reports",
-                "disclosed_at",
-                cursor,
-                cursor,
+    by_date: dict[str, list[tuple[Any, ...]]] = {}
+    for row in rows:
+        disclosed_at = str(row[0])
+        if not requested_start.isoformat() <= disclosed_at <= requested_end.isoformat():
+            raise ValueError(
+                "short-sale report response contains a disclosure date outside the request"
             )
-            if day_rows:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO jquants_short_sale_reports(
-                      disclosed_at, source_ordinal, calculated_at, ticker, short_seller_name,
-                      discretionary_investment_contractor_name, investment_fund_name,
-                      short_ratio, short_shares, short_trading_units,
-                      previous_reported_at, previous_short_ratio, notes,
-                      short_seller_address, discretionary_investment_contractor_address
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    day_rows,
-                )
-            record_source_coverage(
-                conn,
-                source=SHORT_SALE_REPORT_SOURCE,
-                coverage_key=f"{SHORT_SALE_REPORT_OPERATION}:{iso}..{iso}",
-                coverage_start=iso,
-                coverage_end=iso,
-                record_count=len(day_rows),
-                status=normalized.status,
-                error=normalized.error,
-                fetched_at_utc=fetched_at_utc,
-            )
-            cursor += timedelta(days=1)
-        persisted_count = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM jquants_short_sale_reports "
-                "WHERE disclosed_at BETWEEN ? AND ?",
-                (requested_start.isoformat(), requested_end.isoformat()),
-            ).fetchone()[0]
-            or 0
+        by_date.setdefault(disclosed_at, []).append(row)
+    cursor = requested_start
+    while cursor <= requested_end:
+        iso = cursor.isoformat()
+        day_rows = by_date.get(iso, [])
+        delete_date_range(
+            conn,
+            "jquants_short_sale_reports",
+            "disclosed_at",
+            cursor,
+            cursor,
         )
-        if connection is None:
-            conn.commit()
-        return persisted_count
-    except Exception:
-        if connection is None:
-            conn.rollback()
-        raise
-    finally:
-        if connection is None:
-            conn.close()
+        if day_rows:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO jquants_short_sale_reports(
+                  disclosed_at, source_ordinal, calculated_at, ticker, short_seller_name,
+                  discretionary_investment_contractor_name, investment_fund_name,
+                  short_ratio, short_shares, short_trading_units,
+                  previous_reported_at, previous_short_ratio, notes,
+                  short_seller_address, discretionary_investment_contractor_address
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                day_rows,
+            )
+        record_source_coverage(
+            conn,
+            source=SHORT_SALE_REPORT_SOURCE,
+            coverage_key=f"{SHORT_SALE_REPORT_OPERATION}:{iso}..{iso}",
+            coverage_start=iso,
+            coverage_end=iso,
+            record_count=len(day_rows),
+            status=normalized.status,
+            error=normalized.error,
+            fetched_at_utc=fetched_at_utc,
+        )
+        cursor += timedelta(days=1)
+    return int(
+        conn.execute(
+            "SELECT COUNT(*) FROM jquants_short_sale_reports WHERE disclosed_at BETWEEN ? AND ?",
+            (requested_start.isoformat(), requested_end.isoformat()),
+        ).fetchone()[0]
+        or 0
+    )
 
 
 def _short_sale_report_rows_with_quality(
