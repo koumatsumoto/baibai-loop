@@ -4,75 +4,30 @@ from __future__ import annotations
 
 import argparse
 import os
-from collections.abc import Callable, Sequence
-from contextlib import closing
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from httpx2 import BaseTransport, HTTPTransport, Request, StreamError, TransportError
-from tools.experiments.us_research_mvp import _observed_prices, _whole_identity_headers
+from httpx2 import HTTPTransport, StreamError, TransportError
+from tools.experiments.us_research_mvp import _observed_prices
 
 from baibai_engine.data_collection.providers.alpaca import (
-    BarsResponse,
     DailyBarsQuery,
     capture_daily_bars,
 )
+from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials, receive_alpaca
+from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
 )
 
 _SYMBOLS = ("AAPL", "GOOG", "GOOGL", "NVDA")
 _NY = ZoneInfo("America/New_York")
-_MAX_BYTES = 128 * 1024
-_TIMEOUT = {"connect": 10.0, "read": 15.0, "write": 10.0, "pool": 10.0}
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def _credentials() -> dict[str, str] | None:
-    headers = {
-        "APCA-API-KEY-ID": os.environ.get("APCA_API_KEY_ID", ""),
-        "APCA-API-SECRET-KEY": os.environ.get("APCA_API_SECRET_KEY", ""),
-    }
-    if not all(
-        value and value.isascii() and value.isprintable() and " " not in value
-        for value in headers.values()
-    ):
-        return None
-    return headers
-
-
-def _read_page(
-    transport: BaseTransport,
-    url: str,
-    credentials: dict[str, str],
-    clock: Callable[[], datetime],
-) -> BarsResponse:
-    request = Request(
-        "GET",
-        url,
-        headers={"Accept": "application/json", "Accept-Encoding": "identity", **credentials},
-        extensions={"timeout": dict(_TIMEOUT)},
-    )
-    # The low-level transport has no redirect, cookie, or proxy client policies.
-    try:
-        with closing(transport.handle_request(request)) as response:
-            original = bytearray()
-            for chunk in response.iter_raw():
-                if len(original) + len(chunk) > _MAX_BYTES:
-                    raise OSError("Alpaca daily response exceeds the byte bound")
-                original.extend(chunk)
-            received_at = clock()
-            body = bytes(original)
-            if response.status_code == 200:
-                _whole_identity_headers({"headers": dict(response.headers)}, body)
-            return BarsResponse(response.status_code, received_at, body)
-    except (StreamError, TransportError, ValueError):
-        # Never propagate provider messages, URLs, body text or request headers to output.
-        raise OSError("Alpaca daily response could not be fully read") from None
 
 
 def _result(
@@ -106,8 +61,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if expected >= _now().astimezone(_NY).date():
         return _result(expected, "awaiting_ny_date", code=2)
-    credentials = _credentials()
-    if credentials is None:
+    try:
+        credentials = AlpacaCredentials(
+            os.environ.get("APCA_API_KEY_ID", ""), os.environ.get("APCA_API_SECRET_KEY", "")
+        )
+    except ValueError:
         return _result(expected, "missing_credentials", code=2)
 
     # The next date boundary keeps the target NY midnight within Alpaca's inclusive
@@ -118,8 +76,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             capture = capture_daily_bars(
                 query,
                 request_id=f"iex-accept-{uuid4()}",
-                transport=lambda url: _read_page(transport, url, credentials, _now),
+                transport=lambda url: (
+                    receive_alpaca(
+                        url,
+                        endpoint="bars",
+                        credentials=credentials,
+                        transport=transport,
+                        clock=_now,
+                    ).response
+                ),
             )
+    except AcquisitionDeadlineExceeded:
+        return _result(expected, "deadline_exhausted")
     except (OSError, StreamError, TransportError, ValueError):
         return _result(expected, "transport_error")
     if capture.failure == "http_status":
