@@ -57,6 +57,7 @@ from baibai_engine.investment_judgment.us_proposal import (
     save_us_proposal,
 )
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.storage.filesystem import write_private_bytes_new
 from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationStopped
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_jobs.integration.us_daily_handoff import receive_us_daily_calendar, write_calendar_proof
@@ -305,13 +306,7 @@ def _save(
         raise ValueError("US Research review is after the admission instant")
     saved = reviewed_report(draft, review, sip_proof=sip_proof)
     content = canonical_json(saved.model_dump(mode="json")).encode() + b"\n"
-    _write_private(path, content)
-
-
-def _write_private(path: Path, content: bytes) -> None:
-    # Never replace an existing private document or follow a symlink.
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
-        stream.write(content)
+    write_private_bytes_new(path, content)
 
 
 def _capture_calendar(output: Path, clock: Callable[[], datetime]) -> None:
@@ -339,7 +334,7 @@ def _capture_calendar(output: Path, clock: Callable[[], datetime]) -> None:
         payload = receipt.read_bytes()
         if calendar_proof_from_bytes(payload) != reading:
             raise ValueError("US trading calendar receipt differs")
-        _write_private(output, payload)
+        write_private_bytes_new(output, payload)
 
 
 class _Parser(argparse.ArgumentParser):
@@ -474,7 +469,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 }
             )
             stage = "retained SEC output"
-            _write_private(args.output, (filing_json + "\n").encode())
+            write_private_bytes_new(args.output, (filing_json + "\n").encode())
         elif args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
             proof = _proof(draft, args)

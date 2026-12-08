@@ -28,6 +28,12 @@ def write_text_new(path: Path, content: str) -> None:
         stream.write(content)
 
 
+def write_private_bytes_new(path: Path, content: bytes) -> None:
+    """Create a private export without replacing an existing destination."""
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+        stream.write(content)
+
+
 def write_bytes_atomic(path: Path, payload: bytes) -> None:
     """Replace ``path`` with ``payload`` in one visible step.
 

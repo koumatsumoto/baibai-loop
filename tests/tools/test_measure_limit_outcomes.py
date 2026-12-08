@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
+from stat import S_IMODE
 
 import pytest
 import yaml
@@ -350,21 +352,14 @@ def test_cli_writes_yaml_and_reports_an_unreadable_ledger(tmp_path: Path) -> Non
     _market(market, [("2026-07-02", 990.0, 1000.0)])
     out = tmp_path / "limits.yaml"
 
-    assert (
-        main(
-            [
-                "--db",
-                str(app_db),
-                "--sqlite-path",
-                str(market),
-                "--asof",
-                ASOF.isoformat(),
-                "--out",
-                str(out),
-            ]
-        )
-        == 0
-    )
+    args = ["--db", str(app_db), "--sqlite-path", str(market), "--asof", ASOF.isoformat()]
+    previous_mask = os.umask(0o022)
+    try:
+        assert main([*args, "--out", str(out)]) == 0
+    finally:
+        os.umask(previous_mask)
+    if os.name == "posix":
+        assert S_IMODE(out.stat().st_mode) == 0o600
     payload = yaml.safe_load(out.read_text(encoding="utf-8"))
     assert payload["kind"] == "limit-outcome-aggregate"
 
