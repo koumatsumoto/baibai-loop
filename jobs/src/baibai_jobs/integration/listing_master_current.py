@@ -35,7 +35,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     decode_current_listing_market,
     decode_current_listing_master,
     encode_current_listing_master,
-    read_bound_rakuten_scope,
 )
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     RakutenOrdinaryRow,
@@ -344,37 +343,6 @@ def _bound_rakuten_rows(
             )
         )
     return tuple(sorted(rows, key=lambda row: row.listing_key))
-
-
-def read_current_rakuten_scope(
-    current: CurrentListingMarket | None, *, expected_session: date, cutoff: datetime
-) -> CurrentRakutenScope | None:
-    """Return a complete broker intersection for this active US listing set or None."""
-    if cutoff.utcoffset() is None:
-        raise ValueError("Rakuten cutoff requires a timezone")
-    if cutoff.astimezone(RAKUTEN_SCOPE_ZONE).date() != expected_session:
-        return None
-    return read_bound_rakuten_scope(current, session=expected_session, cutoff=cutoff)
-
-
-def refresh_current_us_rakuten_scope(
-    store: ListingMasterStore,
-    *,
-    snapshot: RakutenOrdinarySnapshot | None,
-    catalog_venue_counts: Mapping[str, int],
-    bindings: Iterable[RakutenListingBinding],
-    expected_session: date,
-    cutoff: datetime,
-) -> ListingUpdateStatus:
-    """Replace only broker facts from a complete current pair; never create exchange listings."""
-    prepare = prepare_rakuten_scope_update(
-        snapshot=snapshot,
-        catalog_venue_counts=catalog_venue_counts,
-        bindings=bindings,
-        expected_session=expected_session,
-        cutoff=cutoff,
-    )
-    return apply_listing_market_update(store, "US", prepare)
 
 
 def prepare_rakuten_scope_update(
