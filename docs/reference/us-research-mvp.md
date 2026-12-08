@@ -114,6 +114,9 @@ uv run --offline python -m tools.experiments.us_research_report draft-digest \
   --calendar-proof "$CALENDAR_PROOF"
 ```
 
+`--native-daily-close` は、分析・提案の作成と保存のたびにR2から対象立会の保存済み日足を読む。
+`FAIL US native daily close storage` なら、原稿を書き直したりAlpacaから取り直したりせず、このシェルの認可済みR2読取設定と保存原本を確認する。
+
 この時点では保存しない。別担当が原稿と出力を照合し、`ANALYSIS_REVIEW` を作成したら、同じBashで次を実行する。
 
 ```bash

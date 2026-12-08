@@ -58,7 +58,12 @@ from baibai_engine.investment_judgment.us_proposal import (
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.filesystem import write_private_bytes_new
-from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error, R2OperationStopped
+from baibai_engine.storage.objects.r2 import (
+    Boto3R2Store,
+    LakePublishError,
+    R2Error,
+    R2OperationStopped,
+)
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_jobs.integration.us_daily_handoff import receive_us_daily_calendar, write_calendar_proof
 from baibai_jobs.integration.us_sec_source import read_retained_sec_filing
@@ -571,7 +576,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    except (OSError, ValueError, TypeError, ArithmeticError, RuntimeError, sqlite3.Error):
+    except (OSError, ValueError, TypeError, ArithmeticError, RuntimeError, sqlite3.Error) as error:
+        if isinstance(error, LakePublishError) and getattr(args, "native_daily_close", False):
+            stage = "US native daily close storage"
         print(f"FAIL {stage}", file=sys.stderr)
         return 2
     return 0
