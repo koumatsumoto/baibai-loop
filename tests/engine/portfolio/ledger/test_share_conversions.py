@@ -16,7 +16,7 @@ from tests.helpers.screening_sqlite import seed_daily_bars
 from baibai_engine.cli.portfolio import main
 from baibai_engine.investment_judgment.trade_proposal.inputs import collect_proposal_inputs
 from baibai_engine.machine_analysis.observations.prices.price_models import JQuantsDailyBar
-from baibai_engine.portfolio.holdings.valuation import current_portfolio, holding_episode
+from baibai_engine.portfolio.holdings.valuation import current_portfolio, prepare_holding_history
 from baibai_engine.portfolio.ledger.drafts import (
     apply_draft,
     build_sell_execution_draft,
@@ -122,7 +122,7 @@ def _sell(service, quantity, identity, *, when=NOW):
 def test_conversion_keeps_cash_total_cost_and_old_prefix(tmp_path, n, d, after):
     service = _service(tmp_path)
     source, head = service.load_with_head()
-    with sqlite3.connect(tmp_path / "app.sqlite") as connection:
+    with closing(sqlite3.connect(tmp_path / "app.sqlite")) as connection:
         before = connection.execute(
             "SELECT append_seq,event_id,payload FROM ledger_event ORDER BY append_seq"
         ).fetchall()
@@ -137,7 +137,7 @@ def test_conversion_keeps_cash_total_cost_and_old_prefix(tmp_path, n, d, after):
         state.confirmed_income_yen,
     ) == (900000, 0, 0, 0)
     assert document.schema_version == 4
-    with sqlite3.connect(tmp_path / "app.sqlite") as connection:
+    with closing(sqlite3.connect(tmp_path / "app.sqlite")) as connection:
         assert (
             connection.execute(
                 "SELECT append_seq,event_id,payload FROM ledger_event WHERE append_seq<=? ORDER BY append_seq",
@@ -147,7 +147,10 @@ def test_conversion_keeps_cash_total_cost_and_old_prefix(tmp_path, n, d, after):
         )
         assert load_ledger_events(connection, append_head=head) == source.events
     assert source.schema_version == 3
-    assert holding_episode(document, "1234", NOW)[0] == source.events[1]
+    assert (
+        prepare_holding_history(document, now=NOW).open_by_ticker["1234"].first_buy
+        == source.events[1]
+    )
 
 
 @pytest.mark.parametrize("chunks", [(100, 100, 100), (200, 100), (300,)])
@@ -189,7 +192,10 @@ def test_late_conversion_precedes_existing_same_day_sale_without_rewriting_it(tm
     assert sum(lot.quantity for lot in state.lots["1234"]) == 100
     assert state.realized_gross_pnl_yen == 5000
     assert all(event in service.load().events for event in before)
-    assert holding_episode(service.load(), "1234", NOW)[0].event_id == "buy-0"
+    assert (
+        prepare_holding_history(service.load(), now=NOW).open_by_ticker["1234"].first_buy.event_id
+        == "buy-0"
+    )
 
 
 def test_retry_normalization_and_conflicts_do_not_apply_twice(tmp_path):
@@ -290,7 +296,7 @@ def _market(tmp_path):
         ],
     )
     _seed_calendar(path, date(2026, 10, 1), date(2026, 10, 5))
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "UPDATE jquants_daily_bars SET ex_right_type='1' WHERE traded_at='2026-10-02'"
         )
@@ -343,7 +349,7 @@ def test_confirmation_does_not_hide_other_basis_or_price_gaps(tmp_path, damage):
     service = _service(tmp_path)
     market = _market(tmp_path)
     _apply(service)
-    with sqlite3.connect(market) as c:
+    with closing(sqlite3.connect(market)) as c, c:
         if damage == "different-ratio":
             c.execute(
                 "UPDATE jquants_daily_bars SET adjustment_factor=.25 WHERE traded_at='2026-10-02'"
@@ -633,7 +639,7 @@ def test_closed_position_keeps_received_contradiction_after_confirmed_conversion
     market = _market(tmp_path)
     _apply(service)
     _sell(service, 200, "full-sale")
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "UPDATE jquants_daily_bars SET adjustment_factor=1 WHERE traded_at='2026-10-02'"
         )

@@ -16,7 +16,6 @@ from baibai_engine.portfolio.holdings.market_observations import (
     UnadjustedCloseObservation,
     has_received_share_action,
     market_basis_is_confirmed,
-    read_unadjusted_close,
     read_unadjusted_closes,
 )
 from baibai_engine.portfolio.ledger.events import (
@@ -69,24 +68,6 @@ def prepare_holding_history(ledger: PortfolioLedgerDocument, *, now: datetime) -
     )
 
 
-def holding_episode(
-    ledger: PortfolioLedgerDocument, ticker: str, now: datetime
-) -> tuple[ExecutionEvent | None, datetime | None]:
-    """Return the first buy of the open episode and the most recent trade."""
-    history = prepare_holding_history(ledger, now=now)
-    episode = history.open_by_ticker.get(ticker)
-    if episode is not None:
-        return episode.first_buy, episode.last_trade.occurred_at
-    return None, next(
-        (
-            item.last_trade.occurred_at
-            for item in reversed(history.closed_episodes)
-            if item.first_buy.ticker == ticker
-        ),
-        None,
-    )
-
-
 class UnresolvedHoldingQuantityError(ValueError):
     """A received share action contradicts an apparently closed ledger holding."""
 
@@ -109,41 +90,6 @@ def require_closed_holding_basis(
                 "全売却後の数量を確認できません。"
                 "分割・併合後の確認済み数量の記帳が必要です。"
             )
-
-
-def holding_quote(
-    ledger: PortfolioLedgerDocument,
-    *,
-    ticker: str,
-    sqlite_path: Path,
-    now: datetime,
-    connection: sqlite3.Connection | None = None,
-) -> tuple[UnadjustedCloseObservation | None, bool]:
-    """Check current holding units without requiring old closes.
-
-    A supplied connection and its read transaction remain owned by the caller.
-    """
-    owns_connection = connection is None
-    if connection is None:
-        if not sqlite_path.exists():
-            return None, False
-        connection = connect_read_only(sqlite_path)
-    try:
-        if owns_connection:
-            connection.execute("BEGIN")
-        quote = read_unadjusted_close(
-            sqlite_path=sqlite_path, ticker=ticker, at=now, connection=connection
-        )
-        return quote, holding_quote_basis_is_confirmed(
-            prepare_holding_history(ledger, now=now),
-            quote=quote,
-            ticker=ticker,
-            sqlite_path=sqlite_path,
-            connection=connection,
-        )
-    finally:
-        if owns_connection:
-            connection.close()
 
 
 def holding_quote_basis_is_confirmed(
