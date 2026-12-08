@@ -100,6 +100,14 @@ def read_exact(database: Path, receipt_id: str, digest: str) -> dict[str, object
         with database.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != origin["receipt_sha256"]:
                 raise ValueError("market local copy differs from retained handoff")
+    if observation["status"] == "failed":
+        input_status = "failed"
+    elif observation.get("bars") or any(
+        item["status"] == "received" for item in observation.get("observations", ())
+    ):
+        input_status = "ok"
+    else:
+        input_status = "missing"
     return {
         "observation": observation,
         "retention": origin or {"status": "local_only"},
@@ -113,7 +121,7 @@ def read_exact(database: Path, receipt_id: str, digest: str) -> dict[str, object
             "layer": "L1",
             "observation_as_of": None,
             "available_at": capture.received_at_utc.isoformat(),
-            "status": "failed" if observation["status"] == "failed" else "ok",
+            "status": input_status,
         }
         if origin is not None
         else None,
