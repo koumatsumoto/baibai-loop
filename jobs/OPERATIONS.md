@@ -741,10 +741,11 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 新しいrunはその時点の正本Appを取り直すため、途中でAppの版が進んでいれば、前の版を再配信したとはみなさない。新しいrunが読んだAppの版を固定し、対象の提案IDと査読SHA、および下記の認証済み配信を照合する。配信が成功しても、照合前は対象提案の表示確認済みとはしない。
 
 ```bash
-LOCAL_VIEWS="$(mktemp -d)" && uv run python -m baibai_web.materialize --output-dir "$LOCAL_VIEWS"
+LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize \
+  --root "${INPUT_WORKTREE:?確認するAppを置いた作業ツリーのルートを指定}" --output-dir "$LOCAL_VIEWS"
 ```
 
-これはローカルの新規ディレクトリに表示を生成するだけで、本番には送らない。[現在の取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。本番は[表示生成workflow](../.github/workflows/cloud-materialize.yml)が正本から生成し、同じlease内でアップロードと読戻しを行う。
+`--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。`APP_COPY` を設定しただけでは入力は切り替わらず、省略すると現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。[取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。本番のアップロードと読戻しは[表示生成workflow](../.github/workflows/cloud-materialize.yml)が同じlease内で行う。
 
 <a id="proposal-delivery-readback"></a>
 ### 配信された提案を正本と照合する
