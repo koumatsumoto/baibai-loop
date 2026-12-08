@@ -183,7 +183,8 @@ def test_native_facts_match_legacy_results_and_rows_without_sql_zip(work, monkey
         assert connection.execute("SELECT count(*) FROM edinet_source_archives").fetchone() == (0,)
     if mode in {"partial", "all_missing"}:
         facts = actual["edinet-facts"]
-        assert facts["status"] == "completed"  # Preserve the existing report contract.
+        assert facts["status"] == ("partial" if mode == "partial" else "deferred_input")
+        assert facts["exit_code"] == 0
         assert "xbrl_archives_unavailable" in facts["deferred_inputs"]
         missing = "S100FACT2"
         assert missing not in extraction_status(native)
@@ -398,7 +399,7 @@ def test_cached_status_does_not_replace_saved_partial_inventory(work, monkeypatc
     monkeypatch.setattr(FixedEdinetArchives, "read_xbrl_zip", forbid_sql)
     report = run(path, fixed)["edinet-facts"]
     assert report["exit_code"] == 0
-    assert report["status"] == "completed"  # Existing facts report, not metrics semantics.
+    assert report["status"] == ("completed" if cached == "matching" else "partial")
     if cached == "matching":
         assert report["counts"]["reused"] == 2
         assert "missing_archive_count" not in report

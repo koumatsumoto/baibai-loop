@@ -256,7 +256,10 @@ def _extract_saved_facts(
             reasons=reasons,
             stdout=sys.stdout,
         )
-        result.update(exit_code=code, status="failed" if code else "completed", counts=dict(counts))
+        status = "completed"
+        if missing:
+            status = "partial" if counts["extracted"] or counts["reused"] else "deferred_input"
+        result.update(exit_code=code, status="failed" if code else status, counts=dict(counts))
     if missing:
         result["deferred_inputs"].append("xbrl_archives_unavailable")
         result["missing_archive_count"] = missing
