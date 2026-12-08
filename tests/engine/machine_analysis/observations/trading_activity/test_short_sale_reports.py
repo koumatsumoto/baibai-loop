@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import date
 
 import pytest
+from tests.helpers.native_margin_sources import seed_projected_partition
 
 from baibai_engine.machine_analysis.observations.jquants_writer import (
     store_jquants_short_sale_reports,
@@ -50,7 +51,8 @@ def test_same_date_reporter_rows_preserve_distinct_values(tmp_path) -> None:
             ratio=0.007,
         ),
     ]
-    store_jquants_short_sale_reports(
+    seed_projected_partition(
+        store_jquants_short_sale_reports,
         sqlite_path,
         records,
         requested_start=date(2019, 1, 1),
@@ -67,7 +69,8 @@ def test_empty_refetch_replaces_short_sale_rows(tmp_path) -> None:
     sqlite_path = tmp_path / "market.sqlite"
     start = date(2019, 1, 1)
     end = date(2019, 1, 31)
-    store_jquants_short_sale_reports(
+    seed_projected_partition(
+        store_jquants_short_sale_reports,
         sqlite_path,
         [_report(disclosed_at="2019-01-10", calculated_at="2019-01-08")],
         requested_start=start,
@@ -75,15 +78,18 @@ def test_empty_refetch_replaces_short_sale_rows(tmp_path) -> None:
     )
 
     assert (
-        store_jquants_short_sale_reports(sqlite_path, [], requested_start=start, requested_end=end)
+        seed_projected_partition(
+            store_jquants_short_sale_reports,
+            sqlite_path,
+            [],
+            requested_start=start,
+            requested_end=end,
+        )
         == 0
     )
 
-    conn = open_connection(sqlite_path)
-    try:
+    with closing(open_connection(sqlite_path)) as conn:
         count = conn.execute("SELECT COUNT(*) FROM jquants_short_sale_reports").fetchone()[0]
-    finally:
-        conn.close()
     assert count == 0
 
 
@@ -97,7 +103,8 @@ def test_provider_nan_values_are_normalized_as_missing(tmp_path) -> None:
             "PrevRptDate": float("nan"),
         }
     )
-    store_jquants_short_sale_reports(
+    seed_projected_partition(
+        store_jquants_short_sale_reports,
         sqlite_path,
         [record],
         requested_start=date(2019, 1, 10),
@@ -120,7 +127,8 @@ def test_unusable_latest_ratio_is_not_inferred_as_zero(tmp_path, ratio, notes) -
         _report(disclosed_at="2019-01-12", calculated_at="2019-01-11", ratio=ratio, notes=notes),
         _report(disclosed_at="2019-01-12", calculated_at="2019-01-11", code="67580"),
     ]
-    store_jquants_short_sale_reports(
+    seed_projected_partition(
+        store_jquants_short_sale_reports,
         path,
         records,
         requested_start=date(2019, 1, 1),
@@ -144,7 +152,8 @@ def test_numeric_correction_uses_reported_value_not_notes(tmp_path, ratio) -> No
             notes="correction of the earlier report",
         ),
     ]
-    store_jquants_short_sale_reports(
+    seed_projected_partition(
+        store_jquants_short_sale_reports,
         path,
         records,
         requested_start=date(2019, 1, 1),

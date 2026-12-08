@@ -6,6 +6,7 @@ from datetime import date
 
 import pyarrow.parquet as pq
 import pytest
+from tests.helpers.native_margin_sources import seed_projected_partition
 
 from baibai_engine.machine_analysis.observations.jquants_writer import (
     store_jquants_all_issues_daily_margin,
@@ -51,7 +52,9 @@ def test_daily_margin_publication_and_values_survive_sqlite_and_lake(tmp_path, m
         "short_neg_value",
     )
     database = tmp_path / "market.sqlite"
-    store_jquants_all_issues_daily_margin(database, [record], balance_date=day)
+    seed_projected_partition(
+        store_jquants_all_issues_daily_margin, database, [record], balance_date=day
+    )
     with closing(sqlite3.connect(database)) as connection:
         row = connection.execute(
             "SELECT publication_date, long_value, short_value, long_std_value, "
@@ -81,7 +84,12 @@ def test_weekly_margin_does_not_invent_requested_balance_date(tmp_path, source_d
     requested = date(2026, 7, 24)
     record = {"Date": source_date, "Code": "13010", "LongVol": 30, "ShrtVol": 0}
     database = tmp_path / "market.sqlite"
-    assert store_jquants_weekly_margin(database, [record], week_end=requested) == 0
+    assert (
+        seed_projected_partition(
+            store_jquants_weekly_margin, database, [record], week_end=requested
+        )
+        == 0
+    )
     with closing(sqlite3.connect(database)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM jquants_weekly_margin").fetchone() == (0,)
         assert connection.execute(
@@ -93,7 +101,9 @@ def test_weekly_native_zero_balance_is_not_missing(tmp_path):
     day = date(2026, 7, 24)
     record = {"Date": day.isoformat(), "Code": "13010", "LongVol": 30, "ShrtVol": 0}
     database = tmp_path / "market.sqlite"
-    assert store_jquants_weekly_margin(database, [record], week_end=day) == 1
+    assert (
+        seed_projected_partition(store_jquants_weekly_margin, database, [record], week_end=day) == 1
+    )
     with closing(sqlite3.connect(database)) as conn:
         assert conn.execute("SELECT week_end, short_vol FROM jquants_weekly_margin").fetchone() == (
             day.isoformat(),

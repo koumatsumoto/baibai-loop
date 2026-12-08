@@ -196,7 +196,6 @@ def materialize_saved_input(
                 store,
                 saved,
                 connection,
-                output=output,
                 start=start,
                 end=end,
                 calendar_result=calendar_result,
@@ -212,7 +211,6 @@ def _project_selection(
     saved: InputSnapshot,
     connection: sqlite3.Connection,
     *,
-    output: Path,
     start: date,
     end: date,
     calendar_result: dict[str, Any],
@@ -278,19 +276,17 @@ def _project_selection(
         fetched_at = scopes[day].get("confirmed_at") or request.received_at.isoformat()
         if balance <= WEEKLY_SERIES_LAST_BALANCE_DATE:
             store_jquants_weekly_margin(
-                output,
+                connection,
                 request.records(),
                 week_end=balance,
                 fetched_at_utc=fetched_at,
-                connection=connection,
             )
         else:
             store_jquants_all_issues_daily_margin(
-                output,
+                connection,
                 request.records(),
                 balance_date=balance,
                 fetched_at_utc=fetched_at,
-                connection=connection,
             )
     if found != set(adopted):
         raise ValueError("margin selection lacks an adopted original")
