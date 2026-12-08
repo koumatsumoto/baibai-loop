@@ -22,7 +22,7 @@ def _no_match(models):
     market.payload["price"]["turnover_activity_20d"]["current_to_prior_mean_ratio"] = 0.5
 
 
-def _seed(path):
+def build_generation():
     metadata = _metadata().model_copy(
         update={
             "subject_plan": {
@@ -53,6 +53,10 @@ def _seed(path):
             )
             for name, value in financial.items()
         )
-    fixed = ModelGeneration(**dict(metadata), models=tuple(models))
+    return ModelGeneration(**dict(metadata), models=tuple(models))
+
+
+def _seed(path):
+    fixed = build_generation()
     publish_generation(fixed, path=path)
     return fixed

@@ -3,14 +3,8 @@
 from datetime import timedelta
 
 import pytest
-from tests.helpers.archived_technical_financial import (
-    SIX_STOCK_ORDER,
-    stored_publication,
-    stored_row,
-)
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.archived_technical_financial import archived_context_args, seed_archived_context
 from tests.helpers.research_selection import selected_target
-from tests.helpers.technical_financial import _seed
 
 from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
 from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
@@ -31,79 +25,12 @@ from baibai_engine.machine_analysis.screening.selection_query import read_public
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 
-def seed(path):
-    fixed = _seed(path)
-    fixed = fixed.model_copy(deep=True, update={"generation_id": "technical-context-fixed"})
-    for model in fixed.models:
-        if model.model_id == "company_growth":
-            for period in model.payload["periods"]:
-                for observation in period["observations"]:
-                    if observation["measurement"] == "reported":
-                        for metric in (
-                            "parent_profit",
-                            "reported_basic_eps",
-                            "operating_cash_flow",
-                        ):
-                            observation["metrics"].setdefault(
-                                metric, {"value": None, "reason": "not_observed", "documents": []}
-                            )
-    publish_generation(fixed, path=path)
-    # Synthetic *published* facts, independent of the models returned on an explicit detail read.
-    common = {
-        "observation_failures": {},
-        "market_relative_benchmark": "1321",
-        "price_context": {"ready": True},
-        "expected_price_date": "2026-11-13",
-    }
-    matched = {**common, "state": "matched", "matched_routes": ["trend_continuation"]}
-    growth = {"state": "research_candidate"}
-    excluded = {
-        "state": "not_selected",
-        "checks": {"positive_net_assets": {"value": -10.0, "state": "not_met"}},
-    }
-    rows = (
-        stored_row("1234", lane="growth_research", technical=matched, gate=growth),
-        stored_row("2345", lane="no_current_hypothesis", technical=matched, gate=excluded),
-        stored_row(
-            "3456",
-            lane="input_review",
-            technical=matched,
-            gate={"missing_models": ["company_growth"]},
-        ),
-        stored_row("4567", lane="growth_research", technical=common, gate=growth),
-        stored_row("5678", lane="growth_research", technical=common, gate=growth),
-        stored_row(
-            "6789",
-            lane="input_review",
-            technical=matched,
-            gate={"missing_models": ["company_financials", "company_growth"]},
-        ),
-    )
-    selected = stored_publication(fixed.generation_id, rows, order=SIX_STOCK_ORDER)
-    ScreeningSelectionStore(path).publish("technical-policy", selected)
-    publication = read_publication(path=path, selection_id="technical-policy")
-    now = publication.published_at + timedelta(seconds=1)
-    return fixed, selected, now
-
-
-def args(path, now):
-    return dict(
-        request=ResearchRequest(text="Tから深掘り", scope="discover_new"),
-        generation_id=None,
-        screening_selection_id="technical-policy",
-        research_as_of=None,
-        known_at=now,
-        runs_path=path,
-        db_path=path.parent / "absent-app",
-    )
-
-
 def test_nonselected_and_capacity_outside_detail_reads_original_policy_and_full_models(tmp_path):
     path = tmp_path / "runs"
-    fixed, _, now = seed(path)
+    fixed, _, now = seed_archived_context(path)
 
     context = load_generated_selection_context(
-        **args(path, now), comparison_tickers=("2345", "6789")
+        **archived_context_args(path, now), comparison_tickers=("2345", "6789")
     )
     records = {row["ticker"]: row for row in context["screening"]["comparison_rows"]}
     assert records["2345"]["financial_gate"]["state"] == "not_selected"
@@ -124,7 +51,7 @@ def test_new_selection_prepares_and_resumes_from_saved_inputs_without_run_store(
     tmp_path, target, state
 ):
     path = tmp_path / "runs"
-    fixed, _, now = seed(path)
+    fixed, _, now = seed_archived_context(path)
     draft = GeneratedResearchSelectionDraft(
         schema_version=2,
         request=ResearchRequest(text="未確定の比較理由を調べる", scope="discover_new"),
@@ -170,18 +97,18 @@ def test_new_selection_prepares_and_resumes_from_saved_inputs_without_run_store(
 
 def test_publication_cutoff_generation_and_page_are_enforced(tmp_path):
     path = tmp_path / "runs"
-    _, _, now = seed(path)
+    _, _, now = seed_archived_context(path)
     publication = read_publication(path=path, selection_id="technical-policy")
     with pytest.raises(ValueError, match="not yet published"):
         load_generated_selection_context(
-            **args(path, publication.published_at - timedelta(microseconds=1))
+            **archived_context_args(path, publication.published_at - timedelta(microseconds=1))
         )
-    changed = args(path, now)
+    changed = archived_context_args(path, now)
     changed["generation_id"] = "another-generation"
     with pytest.raises(ValueError, match="differs"):
         load_generated_selection_context(**changed)
     with pytest.raises(ValueError, match="nonnegative"):
-        load_generated_selection_context(**args(path, now), screening_page=-1)
+        load_generated_selection_context(**archived_context_args(path, now), screening_page=-1)
 
 
 @pytest.mark.parametrize("indexed", [False, True])
@@ -200,7 +127,7 @@ def test_case_pins_explicit_contrast_and_scope_without_promoting_or_using_later_
     from baibai_engine.investment_judgment.workflow.operation.service import OperationConflictError
 
     runs, app, workspace = tmp_path / "runs", tmp_path / "app", tmp_path / "case"
-    fixed, source, now = seed(runs)
+    fixed, source, now = seed_archived_context(runs)
     selection_id = "technical-policy"
     if indexed:
         from baibai_engine.machine_analysis.screening.policies.discovery import (
