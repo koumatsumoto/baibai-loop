@@ -8,9 +8,8 @@ from decimal import Decimal
 from typing import Literal
 
 from baibai_engine.investment_judgment.stock_assessment.document import (
+    CurrentPriceProjectionInputs,
     StockAssessmentDocument,
-    current_derived_metric_errors,
-    current_price_projection,
 )
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     ConditionalRecovery,
@@ -125,12 +124,13 @@ def evaluate_holding_proposal(
     if conditional_recovery is not None:
         # 比較の時点と査読を確認する。売れる株数、指値や見返り不足は推認しない。
         return HoldingProposalEvaluation("sell", conditional_recovery, (), None, None, None, None)
+    valuation = CurrentPriceProjectionInputs(assessment)
     unavailable_code: HoldingGateCode | None = None
     if assessment.valuation.status != "resolved":
         unavailable_code = "valuation_unresolved"
     elif assessment.input_snapshot.as_of != as_of:
         unavailable_code = "valuation_basis_requires_refresh"
-    elif current_derived_metric_errors(assessment):
+    elif valuation.derived_metric_errors:
         unavailable_code = "valuation_inputs_require_refresh"
     elif quote is None or not 0 <= (as_of - quote.price_as_of).days <= max_quote_age_days:
         unavailable_code = "quote_missing_or_stale"
@@ -138,15 +138,18 @@ def evaluate_holding_proposal(
         unavailable_code = "quantity_basis_unconfirmed"
     elif not price_basis_confirmed:
         unavailable_code = "corporate_action_unresolved"
-    projection = current_price_projection(
-        assessment,
-        price_yen=None if quote is None else quote.price_yen,
-        price_as_of=None if quote is None else quote.price_as_of,
-        as_of=as_of,
-        basis_confirmed=unavailable_code is None,
-        max_quote_age_days=max_quote_age_days,
-        price_basis="last_close_unadjusted" if quote is None else quote.price_basis,
+    project = (
+        None
+        if unavailable_code is not None or quote is None
+        else valuation.for_quote(
+            price_as_of=quote.price_as_of,
+            as_of=as_of,
+            basis_confirmed=True,
+            max_quote_age_days=max_quote_age_days,
+            price_basis=quote.price_basis,
+        )
     )
+    projection = project(quote.price_yen) if project is not None and quote is not None else None
     if remaining_reward is None:
         return HoldingProposalEvaluation(
             "hold",
@@ -179,28 +182,19 @@ def evaluate_holding_proposal(
             None,
         )
     sell_projection = None
-    if proposed_sell_limit_yen is not None:
+    if proposed_sell_limit_yen is not None and project is not None and quote is not None:
         # The actual quote establishes freshness/basis; the author's floor is not an observation.
-        limit_projection = current_price_projection(
-            assessment,
-            price_yen=proposed_sell_limit_yen,
-            price_as_of=None if quote is None else quote.price_as_of,
-            as_of=as_of,
-            basis_confirmed=unavailable_code is None,
-            max_quote_age_days=max_quote_age_days,
-            price_basis="last_close_unadjusted" if quote is None else quote.price_basis,
+        limit_projection = project(proposed_sell_limit_yen)
+        sell_projection = {
+            key: value
+            for key, value in limit_projection.items()
+            if key not in {"price_yen", "price_as_of", "price_basis"}
+        }
+        sell_projection.update(
+            price_context="author_sell_minimum",
+            calculation_price_yen=str(proposed_sell_limit_yen),
+            observed_quote=quote.model_dump(mode="json"),
         )
-        if limit_projection is not None:
-            sell_projection = {
-                key: value
-                for key, value in limit_projection.items()
-                if key not in {"price_yen", "price_as_of", "price_basis"}
-            }
-            sell_projection.update(
-                price_context="author_sell_minimum",
-                calculation_price_yen=str(proposed_sell_limit_yen),
-                observed_quote=None if quote is None else quote.model_dump(mode="json"),
-            )
     return HoldingProposalEvaluation(
         "sell",
         "insufficient_remaining_reward",
