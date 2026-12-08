@@ -818,6 +818,36 @@ def test_non_original_or_unavailable_archive_never_completes_an_accession(target
     assert _FACTS not in wire.starts
 
 
+def test_failed_submissions_refresh_keeps_known_filing_but_does_not_dispute_new_one(
+    target, monkeypatch
+):
+    respond = _ExpectedArchive.request
+
+    def reject_refresh(archive, request):
+        if str(request.url) == _SUBMISSIONS and _SUBMISSIONS in archive.starts:
+            archive.starts.append(_SUBMISSIONS)
+            return _whole(request, {}, status=503)
+        return respond(archive, request)
+
+    with monkeypatch.context() as active:
+        active.setattr(_ExpectedArchive, "request", reject_refresh)
+        wire = _native(
+            _Store(),
+            target,
+            preclose_recent=True,
+            rows={_ACC_A: ("10-K", _ACCEPTED, "2025-12-31", "annual.htm")},
+        )
+    # The daily index announces B after the retained Submissions was received.
+    wire.rows[_ACC_B] = ("10-Q", _ACCEPTED_2, "2026-09-30", "quarter.htm")
+    result = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=2
+    )
+    assert wire.starts.count(_SUBMISSIONS) == 2
+    assert result.outcomes == {(_CIK, _ACC_A): "ready", (_CIK, _ACC_B): "submissions_unavailable"}
+    assert result.checkpoint.checkpoint.pending == ((_CIK, _ACC_B),)
+    assert SecFilingDocumentQuery(_CIK, _ACC_B).url not in wire.starts
+
+
 def test_wrong_native_primary_filename_does_not_start_an_archive_request(target):
     store = _Store()
     wire = _native(
