@@ -50,6 +50,7 @@ from baibai_engine.machine_analysis.screening.contracts import (
 )
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
+from baibai_engine.storage.objects.r2 import R2Error
 from baibai_engine.storage.paths import APPLICATION_DB_PATH
 from baibai_engine.storage.sqlite.application.write import initialize_database
 from baibai_web.materialize import export_read_models
@@ -430,6 +431,29 @@ def test_native_daily_close_never_substitutes_for_a_missing_trade(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == f"FAIL US native daily close: {result}\n"
+
+
+def test_native_close_distinguishes_unavailable_storage_from_invalid_draft(
+    tmp_path, capsys, monkeypatch, screening
+):
+    runs, raw, _, _ = _retained_sip_fixture(screening)
+    draft = _write(tmp_path / "draft.json", raw)
+    args = ["draft-digest", draft, "--runs-path", str(runs), "--native-daily-close"]
+    monkeypatch.delenv("R2_ACCOUNT_ID", raising=False)
+    assert main(args) == 2
+    assert capsys.readouterr() == ("", "FAIL US native daily close storage\n")
+
+    class ReadDenied(CheckedMemoryR2Store):
+        def get_checked_object(self, key, *, max_bytes):
+            self.get_keys.append(key)
+            raise R2Error("private R2 response", http_status=403)
+
+    store = ReadDenied()
+    monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
+    assert main(args) == 2
+    assert capsys.readouterr() == ("", "FAIL US native daily close storage\n")
+    assert store.get_keys == [f"{PREFIX}{_DAY}.json"]
+    assert not store.put_keys
 
 
 @pytest.mark.parametrize("fault", ["wrong ticker", "wrong venue", "wrong session", "wrong SHA"])
