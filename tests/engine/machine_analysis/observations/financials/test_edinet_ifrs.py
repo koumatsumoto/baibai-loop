@@ -1,12 +1,11 @@
 """Native standard IFRS facts, without issuer-specific or standalone substitutes."""
 
-import zipfile
 from dataclasses import replace
 from datetime import date
-from io import BytesIO
 from pathlib import Path
 
 import pytest
+from tests.helpers.edinet_csv_zip import csv_archive
 
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
     parse_csv_zip_metric_record,
@@ -55,16 +54,15 @@ def test_native_ifrs_facts_keep_scope_and_period(
     doc_id, ticker, kind, year, sales, ocf, cash, assets, capex
 ):
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / f"{doc_id}.tsv"
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr(
-            "XBRL_TO_CSV/facts.csv", fixture.read_text(encoding="utf-8").encode("utf-16-le")
-        )
     record = parse_csv_zip_metric_record(
         ticker=ticker,
         doc_id=doc_id,
         doc_type_code=kind,
-        content=buffer.getvalue(),
+        content=csv_archive(
+            fixture.read_text(encoding="utf-8"),
+            encoding="utf-16-le",
+            member="XBRL_TO_CSV/facts.csv",
+        ),
         period_start=date(year, 1, 1),
         # EDINET interim document metadata describes the fiscal year, not the
         # six-month fact. It must not upgrade that flow to twelve-month exact.
@@ -98,11 +96,11 @@ def test_native_mixed_standard_filing_uses_declared_ifrs_not_japanese_gaap(
     doc_id, ticker, ocf, assets, equity, operating_profit, depreciation
 ):
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / f"{doc_id}.tsv"
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("facts.csv", fixture.read_text(encoding="utf-8").encode("utf-16-le"))
     record = parse_csv_zip_metric_record(
-        ticker=ticker, doc_id=doc_id, doc_type_code="120", content=buffer.getvalue()
+        ticker=ticker,
+        doc_id=doc_id,
+        doc_type_code="120",
+        content=csv_archive(fixture.read_text(encoding="utf-8"), encoding="utf-16-le"),
     )
     assert record.consolidation_basis == "non_consolidated"
     assert record.ocf_ttm == ocf
@@ -117,14 +115,11 @@ def test_native_mixed_standard_filing_uses_declared_ifrs_not_japanese_gaap(
 
 def test_native_ifrs_combined_capex_keeps_annual_period_and_missing_components():
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / "S100YG7Z.tsv"
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("facts.csv", fixture.read_text(encoding="utf-8").encode("utf-16-le"))
     record = parse_csv_zip_metric_record(
         ticker="6803",
         doc_id="S100YG7Z",
         doc_type_code="120",
-        content=buffer.getvalue(),
+        content=csv_archive(fixture.read_text(encoding="utf-8"), encoding="utf-16-le"),
         period_start=date(2025, 4, 1),
         period_end=date(2026, 3, 31),
         submit_datetime="2026-06-25 13:08",
@@ -154,11 +149,11 @@ def test_ifrs_combined_capex_non_jpy_total_does_not_fall_back_to_components():
         f"{prefix}PropertyPlantAndEquipmentInvCFIFRS\tCurrentYearDuration\tJPY\t-100\n"
         f"{prefix}IntangibleAssetsInvCFIFRS\tCurrentYearDuration\tJPY\t-51\n"
     )
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16-le"))
     record = parse_csv_zip_metric_record(
-        ticker="0000", doc_id="S100TEST", doc_type_code="120", content=buffer.getvalue()
+        ticker="0000",
+        doc_id="S100TEST",
+        doc_type_code="120",
+        content=csv_archive(text, encoding="utf-16-le"),
     )
     assert record.capex_ttm is None
     assert record.fcf_ttm is None
@@ -178,11 +173,11 @@ def test_ifrs_combined_capex_non_jpy_total_does_not_fall_back_to_components():
 )
 def test_ifrs_aliases_do_not_guess_issuer_or_other_namespace(namespace, concept, kind, context):
     text = f"要素ID\tコンテキストID\tユニットID\t値\n{namespace}:{concept}\t{context}\tJPY\t999\n"
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16-le"))
     record = parse_csv_zip_metric_record(
-        ticker="0000", doc_id="S100TEST", doc_type_code=kind, content=buffer.getvalue()
+        ticker="0000",
+        doc_id="S100TEST",
+        doc_type_code=kind,
+        content=csv_archive(text, encoding="utf-16-le"),
     )
     assert record.ocf_inventories_cash_effect is None
     assert record.sales_ttm is None
@@ -207,14 +202,11 @@ def test_native_ifrs_inventory_cash_effect_only_adds_reported_detail(
     text = fixture.read_text(encoding="utf-8")
 
     def parse(content):
-        buffer = BytesIO()
-        with zipfile.ZipFile(buffer, "w") as archive:
-            archive.writestr("facts.csv", content.encode("utf-16-le"))
         return parse_csv_zip_metric_record(
             ticker=ticker,
             doc_id=doc_id,
             doc_type_code=kind,
-            content=buffer.getvalue(),
+            content=csv_archive(content, encoding="utf-16-le"),
             period_start=period_start,
             period_end=period_end,
         )
@@ -259,11 +251,11 @@ def test_ifrs_inventory_cash_effect_keeps_sign_missingness_and_scope(rows, expec
     )
     text += "jppfs_cor:DecreaseIncreaseInInventoriesOpeCF\tCurrentYearDuration\tJPY\t999\n"
     text += "\n".join("\t".join((_INVENTORY, *row)) for row in rows)
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16-le"))
     record = parse_csv_zip_metric_record(
-        ticker="0000", doc_id="S100TEST", doc_type_code="120", content=buffer.getvalue()
+        ticker="0000",
+        doc_id="S100TEST",
+        doc_type_code="120",
+        content=csv_archive(text, encoding="utf-16-le"),
     )
     assert record.ocf_inventories_cash_effect == expected
     assert record.ocf_ttm == 100
@@ -277,11 +269,11 @@ def test_ifrs_inventory_alias_does_not_expand_interim_details(kind):
         "jpigp_cor:NetCashProvidedByUsedInOperatingActivitiesIFRS\tInterimDuration\tJPY\t100\n"
         f"{_INVENTORY}\tInterimDuration\tJPY\t10\n"
     )
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16-le"))
     record = parse_csv_zip_metric_record(
-        ticker="0000", doc_id="S100TEST", doc_type_code=kind, content=buffer.getvalue()
+        ticker="0000",
+        doc_id="S100TEST",
+        doc_type_code=kind,
+        content=csv_archive(text, encoding="utf-16-le"),
     )
     assert record.ocf_ttm == 100
     assert record.ocf_inventories_cash_effect is None
