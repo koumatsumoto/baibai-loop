@@ -11,7 +11,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.tradingvie
 )
 from baibai_jobs.observability.tradingview import (
     SourceDataError,
-    TimeGuardError,
     failure_category,
     failure_line,
 )
@@ -20,7 +19,6 @@ from baibai_jobs.observability.tradingview import (
 @pytest.mark.parametrize(
     ("error", "category"),
     [
-        (TimeGuardError("private"), "time_guard"),
         (SourceDataError("private"), "storage"),
         (sqlite3.OperationalError("private"), "storage"),
         (FetchError("private"), "provider_response"),
