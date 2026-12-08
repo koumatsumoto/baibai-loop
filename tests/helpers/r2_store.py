@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event, Lock, get_ident
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from uuid import uuid4
 
 from baibai_engine.storage.objects.r2 import (
@@ -43,6 +46,35 @@ class StoredObject:
     etag: str
     metadata: dict[str, str]
     content_type: str
+
+
+@contextmanager
+def expect_parallel_reads(store, method: str, *, max_workers: int):
+    """Observe simultaneous worker calls, without guessing the scheduler's time slice."""
+    original = getattr(store, method)
+    owner = get_ident()
+    overlap, lock = Event(), Lock()
+    active = peak = 0
+
+    def measured(*args, **kwargs):
+        nonlocal active, peak
+        if get_ident() == owner:
+            return original(*args, **kwargs)
+        with lock:
+            active += 1
+            peak = max(peak, active)
+            if active >= 2:
+                overlap.set()
+        try:
+            assert overlap.wait(5), f"{method} did not overlap another worker"
+            return original(*args, **kwargs)
+        finally:
+            with lock:
+                active -= 1
+
+    with patch.object(store, method, measured):
+        yield
+    assert 2 <= peak <= max_workers
 
 
 class MemoryR2Store:
