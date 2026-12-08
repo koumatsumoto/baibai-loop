@@ -13,7 +13,11 @@ import pytest
 import yaml
 from tests.helpers.workflow_schedule import declared_schedule
 
-from baibai_jobs.schedule import MARKET_SOURCE_SCHEDULES, market_source_target_date
+from baibai_jobs.schedule import (
+    MARKET_SCHEDULE_SCOPES,
+    MARKET_SCOPE_TIMES,
+    market_source_run_slot,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/cloud-market-sources.yml"
@@ -122,7 +126,7 @@ def _run_plan(
 
 def test_workflow_crons_match_supported_market_source_slots():
     crons = {slot["cron"] for slot in declared_schedule(WORKFLOW.read_text())}
-    assert crons == set(MARKET_SOURCE_SCHEDULES)
+    assert crons == set(MARKET_SCHEDULE_SCOPES)
 
 
 @pytest.mark.parametrize(
@@ -154,12 +158,12 @@ def test_delayed_schedule_preserves_slot_date_and_weekday(
 def test_financial_moves_to_existing_evening_slot_without_extra_acquisition(tmp_path, day):
     target = date.fromisoformat(day)
     planned = {}
-    for index, (schedule, fire_time) in enumerate(MARKET_SOURCE_SCHEDULES.items()):
+    for index, (schedule, scope) in enumerate(MARKET_SCHEDULE_SCOPES.items()):
         directory = tmp_path / str(index)
         directory.mkdir()
         result, output = _run_plan(
             directory,
-            created_at=datetime.combine(target, fire_time).isoformat(),
+            created_at=datetime.combine(target, MARKET_SCOPE_TIMES[scope]).isoformat(),
             schedule=schedule,
         )
         assert result.returncode == 0, result.stderr
@@ -183,7 +187,7 @@ def test_weekend_market_receipts_are_acquired_before_daily_publication(tmp_path,
 
 
 @pytest.mark.parametrize("attempt", ["1", "2"])
-@pytest.mark.parametrize("schedule", MARKET_SOURCE_SCHEDULES)
+@pytest.mark.parametrize("schedule", MARKET_SCHEDULE_SCOPES)
 def test_original_clock_survives_queue_wait_and_rerun(tmp_path, attempt, schedule):
     result, output = _run_plan(
         tmp_path,
@@ -198,16 +202,18 @@ def test_original_clock_survives_queue_wait_and_rerun(tmp_path, attempt, schedul
         assert _planned_sources(output) == ["jquants-financial", "edinet-facts"]
 
 
-@pytest.mark.parametrize("schedule", MARKET_SOURCE_SCHEDULES)
+@pytest.mark.parametrize("schedule", MARKET_SCHEDULE_SCOPES)
 @pytest.mark.parametrize("offset", [-1, 0, 1])
 def test_each_cron_boundary_uses_latest_own_slot(schedule, offset):
-    fire = datetime.combine(date(2026, 10, 26), MARKET_SOURCE_SCHEDULES[schedule])
+    fire = datetime.combine(
+        date(2026, 10, 26), MARKET_SCOPE_TIMES[MARKET_SCHEDULE_SCOPES[schedule]]
+    )
     expected = date(2026, 10, 25) if offset < 0 else date(2026, 10, 26)
-    target = market_source_target_date(fire + timedelta(seconds=offset), schedule=schedule)
-    assert target == expected
+    scope, target = market_source_run_slot(fire + timedelta(seconds=offset), schedule=schedule)
+    assert (scope, target) == (MARKET_SCHEDULE_SCOPES[schedule], expected)
 
 
-@pytest.mark.parametrize("schedule", MARKET_SOURCE_SCHEDULES)
+@pytest.mark.parametrize("schedule", MARKET_SCHEDULE_SCOPES)
 @pytest.mark.parametrize(
     ("created_at", "expected"),
     [
@@ -219,7 +225,10 @@ def test_each_cron_boundary_uses_latest_own_slot(schedule, offset):
 )
 def test_jst_and_utc_date_boundaries_keep_slot_date(schedule, created_at, expected):
     created = datetime.fromisoformat(created_at)
-    assert market_source_target_date(created, schedule=schedule) == expected
+    assert market_source_run_slot(created, schedule=schedule) == (
+        MARKET_SCHEDULE_SCOPES[schedule],
+        expected,
+    )
 
 
 @pytest.mark.parametrize(

@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from baibai_jobs.schedule import (
-    MARKET_SOURCE_SCHEDULES,
+    MARKET_SCHEDULE_SCOPES,
     US_MASTER_SCHEDULED_FIRE_TIME,
     us_master_refresh_date,
 )
@@ -79,4 +79,4 @@ def test_no_naive_or_future_run_clock():
 
 
 def test_us_origin_does_not_add_a_jst_source_slot():
-    assert "43 13 * * *" not in MARKET_SOURCE_SCHEDULES
+    assert "43 13 * * *" not in MARKET_SCHEDULE_SCOPES
