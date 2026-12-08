@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import sys
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -13,9 +14,12 @@ from typing import get_args
 import pytest
 from tests.helpers.outcome_publication import _publication
 from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
+from tests.helpers.proposal_records import records_case as records_case
+from tests.helpers.proposal_records import ref
 from tests.helpers.screening_sqlite import seed_daily_bars
 from tests.helpers.us_research_admission import write_sip_daily_price
 
+from baibai_engine.cli.app_publish_preflight import main as preflight
 from baibai_engine.data_collection.providers.alpaca_auctions import (
     NasdaqOfficialCloseQuery,
     SipAuctionReceipt,
@@ -851,3 +855,43 @@ def test_invalid_old_us_body_is_never_read_in_current_projection(tmp_path):
     assert view.proposal.proposal_id == current.decision.proposal_id
     assert "history" not in json.loads(view.model_dump_json())
     assert app.read_bytes() == before
+
+
+def _check_proposal_preflight(monkeypatch, app, proposal_id):
+    monkeypatch.setattr(sys, "argv", ["app_publish_preflight", str(app), proposal_id])
+    return preflight()
+
+
+def test_publish_preflight_requires_current_jp_after_correction(records_case, capsys, monkeypatch):
+    case, original, superseding, recorder, correction = records_case
+
+    def assert_current(current, excluded):
+        before = case.app.read_bytes()
+        assert _check_proposal_preflight(monkeypatch, case.app, current.proposal_id) == 0
+        assert _check_proposal_preflight(monkeypatch, case.app, excluded.proposal_id) == 1
+        assert "not the current decision for its market" in capsys.readouterr().err
+        assert case.app.read_bytes() == before
+
+    assert_current(superseding, original)
+    recorder.correct(correction, expected_latest_ref=ref(superseding))
+    assert_current(original, superseding)
+
+
+def test_publish_preflight_requires_current_us_without_blocking_current_jp(
+    records_case, capsys, monkeypatch
+):
+    case, _, japan, _, _ = records_case
+    old_id = "us-proposal-first-preflight"
+    current_id = "us-proposal-later-preflight"
+    _save_us(case.app, old_id)
+    _save_us(case.app, current_id, published_at=PUBLISHED_US + timedelta(minutes=1))
+
+    def check(proposal_id):
+        return _check_proposal_preflight(monkeypatch, case.app, proposal_id)
+
+    assert check(current_id) == 0
+    assert check(japan.proposal_id) == 0
+    assert check(old_id) == 1
+    assert "not the current decision for its market" in capsys.readouterr().err
+    assert check("absent-proposal") == 1
+    assert "not found" in capsys.readouterr().err
