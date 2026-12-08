@@ -17,8 +17,16 @@ from baibai_engine.investment_judgment.trade_proposal.preview import preview_cur
 from baibai_engine.portfolio.holdings.market_observations import read_order_session_bounds
 
 
-def _author(tmp_path, *, gap="session", ceiling="1000", report_session_gap=True, price_only=False):
-    case = backend_case(tmp_path)
+def _author(
+    tmp_path,
+    *,
+    gap="session",
+    ceiling="1000",
+    report_session_gap=True,
+    price_only=False,
+    cash_yen=300000,
+):
+    case = backend_case(tmp_path, cash_yen=cash_yen)
     if gap in {"rights", "rights_expired"} or price_only:
         document, review = pair_payload(
             review_number=91,
@@ -56,8 +64,7 @@ def _author(tmp_path, *, gap="session", ceiling="1000", report_session_gap=True,
         case.operations.record_assessment(
             case.operation.operation_id, case.pair.assessment_id, now=PREPARED
         )
-    concrete = reviewed_proposal(case)
-    raw = concrete.payload()
+    raw = reviewed_proposal(case, action="defer").payload()
     with closing(sqlite3.connect(case.market)) as db, db:
         if gap in {"session", "quote", "rights", "classification"}:
             db.execute("DELETE FROM jquants_market_calendar WHERE day > '2026-10-14'")
@@ -67,7 +74,11 @@ def _author(tmp_path, *, gap="session", ceiling="1000", report_session_gap=True,
     if gap in {"classification", "classification_only"}:
         case.listing_path.unlink()
         raw["inputs"]["security_classification"] = []
-    raw["items"][0].update(
+    item = raw["items"][0]
+    del item["blockers"], item["resume_conditions"]
+    item.update(
+        action="buy",
+        timing="wait_limit",
         terms=None,
         proposed_limit_yen=ceiling,
         terms_unavailable_reasons=[
@@ -101,15 +112,18 @@ def _ledger_bytes(db):
         return connection.execute("SELECT * FROM ledger_event ORDER BY rowid").fetchall()
 
 
-@pytest.mark.parametrize("session_confirmed", [True, False])
+@pytest.mark.parametrize(
+    ("session_confirmed", "cash_yen"), [(True, 300000), (False, 300000), (True, 95000)]
+)
 def test_reviewed_economic_advice_can_publish_without_generating_an_order(
-    tmp_path, capsys, session_confirmed
+    tmp_path, capsys, session_confirmed, cash_yen
 ):
     case, draft, path = _author(
         tmp_path,
         gap="none" if session_confirmed else "session",
         report_session_gap=not session_confirmed,
         price_only=session_confirmed,
+        cash_yen=cash_yen,
     )
     bounds = read_order_session_bounds(sqlite_path=case.market, now=PUBLISHED)
     assert bounds.confirmed_session == (date(2026, 10, 15) if session_confirmed else None)
@@ -117,13 +131,15 @@ def test_reviewed_economic_advice_can_publish_without_generating_an_order(
     assert main(_args("trade-proposal-check", path, case), now=PUBLISHED) == 0
     checked = yaml.safe_load(capsys.readouterr().out)
     assert checked["review_binding"] == "match"
+    assert checked["blockers"] == []
     calculation = checked["calculations"]["1234"]
     assert calculation["quantity"] == 0
     assert calculation["maximum_quantity"] is None
     assert calculation["capital_comparison"] is None
     assert calculation["maximum_price_yen"] is not None
+    funds_blockers = {"available_cash_below_board_lot"} if cash_yen < 100000 else set()
     if session_confirmed:
-        assert not calculation["hard_blockers"]
+        assert {b["code"] for b in calculation["hard_blockers"]} == funds_blockers
         assert calculation["current_price_above_maximum"] is True
     assert main(_args("trade-proposal-publish", path, case), now=PUBLISHED) == 0
     saved = yaml.safe_load(capsys.readouterr().out)
@@ -170,7 +186,7 @@ def test_reviewed_economic_advice_can_publish_without_generating_an_order(
         assert row[preview_calculation]["maximum_quantity"] is None
         assert row[preview_calculation]["capital_comparison"] is None
     assert row["saved_limit_revalidation"] is None
-    assert {b["code"] for b in row["blockers"]} == {"order_terms_unconfirmed"}
+    assert {b["code"] for b in row["blockers"]} == {"order_terms_unconfirmed"} | funds_blockers
     assert _ledger_bytes(case.app) == stored_ledger
 
 
