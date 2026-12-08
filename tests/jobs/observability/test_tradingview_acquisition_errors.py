@@ -13,7 +13,7 @@ from baibai_engine.data_collection.providers.tradingview.auth import (
 from baibai_engine.machine_analysis.observations.external_assessments.tradingview.observations import (
     FetchError,
 )
-from baibai_jobs.observability.tradingview import SourceDataError, TimeGuardError
+from baibai_jobs.observability.tradingview import SourceDataError
 
 
 @pytest.mark.parametrize(
@@ -22,7 +22,6 @@ from baibai_jobs.observability.tradingview import SourceDataError, TimeGuardErro
         (AuthenticationError("private"), "auth"),
         (OAuthTokenError("private"), "auth"),
         (SecretPersistenceError("private"), "secret_persistence"),
-        (TimeGuardError("private"), "time_guard"),
         (SourceDataError("private"), "storage"),
         (sqlite3.OperationalError("private"), "storage"),
         (FetchError("private"), "provider_response"),

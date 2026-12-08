@@ -22,10 +22,6 @@ from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsPr
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 
 
-class TimeGuardError(observations_owner.FetchError):
-    """Observation is outside the allowed date or close time."""
-
-
 class SourceDataError(observations_owner.FetchError):
     """Required local source data is unavailable or invalid."""
 
@@ -38,7 +34,6 @@ def failure_category(exc: BaseException) -> str:
         for category in (
             "secret_persistence",
             "auth",
-            "time_guard",
             "storage",
             "provider_rate_limit",
             "provider_response",
@@ -51,8 +46,6 @@ def failure_category(exc: BaseException) -> str:
         return "secret_persistence"
     if isinstance(exc, (AuthenticationError, OAuthFlowError)):
         return "auth"
-    if isinstance(exc, TimeGuardError):
-        return "time_guard"
     if isinstance(exc, (SourceDataError, SQLiteSchemaError, JQuantsProviderError, sqlite3.Error)):
         return "storage"
     if isinstance(exc, (httpx2.HTTPStatusError, observations_owner.ProviderHTTPError)):
