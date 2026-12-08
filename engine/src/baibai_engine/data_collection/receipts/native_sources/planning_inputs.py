@@ -14,72 +14,82 @@ from baibai_engine.data_collection.receipts.native_sources.documents import (
     PMI_INPUT_TABLE,
 )
 
+
+def _day_tables(*source_ids: str) -> tuple[tuple[str, str], ...]:
+    """Standard v1 table names for the source IDs explicitly registered below."""
+    return tuple(
+        (source_id, f"economic_{source_id.replace('-', '_')}_input_days")
+        for source_id in source_ids
+    )
+
+
 _DAY_INPUTS = {
-    "economic-boj": (
-        ("boj-bank-lending-yoy", "economic_boj_bank_lending_yoy_input_days"),
-        ("boj-cai", "economic_boj_cai_input_days"),
-        ("boj-cgpi", "economic_boj_cgpi_input_days"),
-        ("boj-export-price", "economic_boj_export_price_input_days"),
-        ("boj-import-price", "economic_boj_import_price_input_days"),
-        ("boj-mblong", "economic_boj_mblong_input_days"),
-        ("boj-reri", "economic_boj_reri_input_days"),
-        ("boj-tankan-lmfg", "economic_boj_tankan_lmfg_input_days"),
-        ("boj-tankan-lnonmfg", "economic_boj_tankan_lnonmfg_input_days"),
-        ("boj-timeseries-strdclucon", "economic_boj_timeseries_strdclucon_input_days"),
+    "economic-boj": _day_tables(
+        "boj-bank-lending-yoy",
+        "boj-cai",
+        "boj-cgpi",
+        "boj-export-price",
+        "boj-import-price",
+        "boj-mblong",
+        "boj-reri",
+        "boj-tankan-lmfg",
+        "boj-tankan-lnonmfg",
+        "boj-timeseries-strdclucon",
     ),
     "economic-umich_sca": (("umich-sca-ics", "economic_umich_input_days"),),
     "economic-ecb_fx": (("ecb-fx", "economic_ecb_input_days"),),
-    "economic-estat": (
-        ("estat-consumer-confidence-ci", "economic_estat_consumer_confidence_ci_input_days"),
-        ("estat-cpi", "economic_estat_cpi_input_days"),
-        ("estat-cpi-core", "economic_estat_cpi_core_input_days"),
-        ("estat-cpi-core-yoy", "economic_estat_cpi_core_yoy_input_days"),
-        ("estat-cpi-services", "economic_estat_cpi_services_input_days"),
-        (
-            "estat-dashboard-nominal-wage-index",
-            "economic_estat_dashboard_nominal_wage_index_input_days",
-        ),
-        ("estat-dashboard-real-wage-index", "economic_estat_dashboard_real_wage_index_input_days"),
-        ("estat-dashboard-unemployment-sa", "economic_estat_dashboard_unemployment_sa_input_days"),
-        ("estat-iip-ci", "economic_estat_iip_ci_input_days"),
-        ("estat-job-openings-ci", "economic_estat_job_openings_ci_input_days"),
-        ("estat-machinery-orders-core", "economic_estat_machinery_orders_core_input_days"),
-        ("estat-watcher-current-di", "economic_estat_watcher_current_di_input_days"),
+    "economic-estat": _day_tables(
+        "estat-consumer-confidence-ci",
+        "estat-cpi",
+        "estat-cpi-core",
+        "estat-cpi-core-yoy",
+        "estat-cpi-services",
+        "estat-dashboard-nominal-wage-index",
+        "estat-dashboard-real-wage-index",
+        "estat-dashboard-unemployment-sa",
+        "estat-iip-ci",
+        "estat-job-openings-ci",
+        "estat-machinery-orders-core",
+        "estat-watcher-current-di",
     ),
-    "economic-jquants": (
-        ("jquants-indices-topix", "economic_jquants_indices_topix_input_days"),
-        ("jquants-options-n225", "economic_jquants_options_n225_input_days"),
-        ("jquants-trades-spec", "economic_jquants_trades_spec_input_days"),
+    "economic-jquants": _day_tables(
+        "jquants-indices-topix",
+        "jquants-options-n225",
+        "jquants-trades-spec",
     ),
     "economic-mof_jgb": (("mof-jgbcm-all", "economic_mof_jgb_input_days"),),
     "economic-frb_h15": (("fed-h15", "economic_frb_h15_input_days"),),
-    "economic-cftc": (
-        ("cftc-cot-jpy", "economic_cftc_cot_jpy_input_days"),
-        ("cftc-cot-sp500", "economic_cftc_cot_sp500_input_days"),
-        ("cftc-cot-ust10y", "economic_cftc_cot_ust10y_input_days"),
+    "economic-cftc": _day_tables(
+        "cftc-cot-jpy",
+        "cftc-cot-sp500",
+        "cftc-cot-ust10y",
     ),
-    "economic-multpl": (
-        ("multpl-shiller-pe", "economic_multpl_shiller_pe_input_days"),
-        ("multpl-sp500-ey", "economic_multpl_sp500_ey_input_days"),
-        ("multpl-sp500-pe", "economic_multpl_sp500_pe_input_days"),
+    "economic-multpl": _day_tables(
+        "multpl-shiller-pe",
+        "multpl-sp500-ey",
+        "multpl-sp500-pe",
     ),
-    "economic-nikkei_indexes": (
-        ("nikkei-pbr", "economic_nikkei_pbr_input_days"),
-        ("nikkei-per", "economic_nikkei_per_input_days"),
+    "economic-nikkei_indexes": _day_tables(
+        "nikkei-pbr",
+        "nikkei-per",
     ),
-    "economic-yahoo": (
-        ("yahoo-2516t", "economic_yahoo_2516t_input_days"),
-        ("yahoo-acwx", "economic_yahoo_acwx_input_days"),
-        ("yahoo-eem", "economic_yahoo_eem_input_days"),
-        ("yahoo-gc-f", "economic_yahoo_gc_f_input_days"),
-        ("yahoo-hg-f", "economic_yahoo_hg_f_input_days"),
-        ("yahoo-move", "economic_yahoo_move_input_days"),
-        ("yahoo-rut", "economic_yahoo_rut_input_days"),
-        ("yahoo-si-f", "economic_yahoo_si_f_input_days"),
-        ("yahoo-sox", "economic_yahoo_sox_input_days"),
-        ("yahoo-stoxx600", "economic_yahoo_stoxx600_input_days"),
+    "economic-yahoo": _day_tables(
+        "yahoo-2516t",
+        "yahoo-acwx",
+        "yahoo-eem",
+        "yahoo-gc-f",
+        "yahoo-hg-f",
+        "yahoo-move",
+        "yahoo-rut",
+        "yahoo-si-f",
+        "yahoo-sox",
+        "yahoo-stoxx600",
     ),
 }
+
+
+def has_day_input(group: str) -> bool:
+    return group in _DAY_INPUTS
 
 
 def export_day_input(source: Path, output: Path, *, group: str) -> None:

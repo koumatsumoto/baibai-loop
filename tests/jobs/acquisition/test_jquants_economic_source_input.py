@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tests.helpers.native_handoff import accept_and_merge, receipt_state, recovery_plans
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -19,9 +20,7 @@ import baibai_jobs.acquisition.economic_staging as staging
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
 from baibai_engine.data_collection.acquisition.policy import (
-    explicit_recovery_ranges,
     recent_start,
-    recovery_ranges,
     source_policy,
 )
 from baibai_engine.data_collection.catalog import load_sources
@@ -29,7 +28,6 @@ from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.confirmations import confirm_snapshot
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
-    accept_rechecks,
     export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.planning_inputs import (
@@ -41,7 +39,6 @@ from baibai_engine.data_collection.receipts.native_sources.records import (
     store_snapshot,
     stored_days,
 )
-from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 GROUP = "economic-jquants"
 INDICES, OPTIONS, FLOWS = (
@@ -84,25 +81,6 @@ def _native(source, day, *, value="20.0", unit="native"):
         {"Date": str(day), "Code": code, "IV": value, "ContractUnit": unit}
         for code in ("synthetic-call", "synthetic-put")
     ]
-
-
-def _state(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            table: sorted(tuple(row) for row in connection.execute(f"SELECT * FROM {table}"))
-            for table in (*store.RECEIPT_KEYS, *store.CONFIRMATION_TABLES)
-        }
-
-
-def _plans(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            item.source_id: (
-                recovery_ranges(connection, item, DAY),
-                explicit_recovery_ranges(connection, item, DAY),
-            )
-            for item in SOURCES
-        }
 
 
 def _seed(path):
@@ -243,7 +221,7 @@ def _input(directory, canonical, mode, monkeypatch, *, remote=None, identity="fi
     database = directory / "input.sqlite"
     inputs.load_input(remote, GROUP, database, directory / "loaded")
     assert canonical.read_bytes() == before
-    assert _plans(database) == _plans(canonical)
+    assert recovery_plans(database, SOURCES, DAY) == recovery_plans(canonical, SOURCES, DAY)
     return database, remote
 
 
@@ -263,9 +241,7 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
 
 def _integrate(raw, canonical, accepted):
     before = raw.read_bytes()
-    result = accept_rechecks(raw, canonical, accepted)
-    merge_stores(accepted, canonical)
-    verify_stores(accepted, canonical)
+    result = accept_and_merge(raw, canonical, accepted)
     assert raw.read_bytes() == before
     return result
 
@@ -293,12 +269,12 @@ def test_group_export_keeps_only_exact_days_runs_and_confirmations(tmp_path):
             fetched_at=WHEN,
             records=[{"unrelated": "never copy this source"}],
         )
-    before, original = canonical.read_bytes(), _state(canonical)
+    before, original = canonical.read_bytes(), receipt_state(canonical)
     export_day_input(canonical, target, group=GROUP)
     validate_planning_input(target, GROUP)
     assert canonical.read_bytes() == before
     assert target.stat().st_size < len(before) / 2
-    actual = _state(target)
+    actual = receipt_state(target)
     assert not actual["economic_source_records"]
     assert not actual["economic_source_documents"]
     for metadata in ("economic_source_runs", *store.CONFIRMATION_TABLES):
@@ -367,7 +343,7 @@ def test_group_http_requests_receipts_recovery_and_a_b_a_match_full_seed(
             root = Path(temporary)
             canonical = root / "canonical.sqlite"
             _seed(canonical)
-            original, initial = _state(canonical), _plans(canonical)
+            original, initial = receipt_state(canonical), recovery_plans(canonical, SOURCES, DAY)
             phases = []
             for phase in (1, 2, 3):
                 source.clock, source.serial = WHEN + timedelta(days=phase), 0
@@ -389,20 +365,26 @@ def test_group_http_requests_receipts_recovery_and_a_b_a_match_full_seed(
                     assert not accepted["late_recovery_required"]
                     assert {call[0] for call in source.calls} == set(TABLES)
                     assert any("pagination_key" in call[2] for call in source.calls)
-                    for row in _state(raw)["economic_source_records"]:
+                    for row in receipt_state(raw)["economic_source_records"]:
                         assert row[2] in {
                             call[3].isoformat(timespec="microseconds")
                             for call in source.calls
                             if call[0] == row[0]
                         }
                     assert all(row["history_recovery_required"] for row in report["sources"])
-                    for owner, plan in _plans(canonical).items():
+                    for owner, plan in recovery_plans(canonical, SOURCES, DAY).items():
                         assert plan == (
                             initial[owner][0] if phase == 1 and owner == OPTIONS else (),
                             initial[owner][1],
                         )
                     phases.append(
-                        (_state(raw), _state(canonical), report, accepted, source.calls[:])
+                        (
+                            receipt_state(raw),
+                            receipt_state(canonical),
+                            report,
+                            accepted,
+                            source.calls[:],
+                        )
                     )
                 if phase == 2:
                     with closing(store.open_read_only_connection(canonical)) as connection:
@@ -415,7 +397,7 @@ def test_group_http_requests_receipts_recovery_and_a_b_a_match_full_seed(
                             )
                             assert snapshot.records == tuple(expected)
                             assert snapshot.fetched_at > WHEN
-            current = _state(canonical)
+            current = receipt_state(canonical)
             assert set(original["economic_source_records"]) <= set(
                 current["economic_source_records"]
             )
@@ -489,7 +471,7 @@ def test_options_request_days_match_full_seed_including_known_empty_and_unknown(
                 assert recent - timedelta(days=15) not in calls  # retained empty 2026-10-08
                 assert date(2026, 10, 6) in calls  # no successful receipt
                 assert not isinstance(outcomes[0], acquisition.SourceRefreshFailure)
-            results.append((outcomes, source.calls[:], _plans(database)))
+            results.append((outcomes, source.calls[:], recovery_plans(database, SOURCES, DAY)))
             with closing(store.open_read_only_connection(database)) as connection:
                 assert old_empty in stored_days(connection, old_empty, DAY, source_id=OPTIONS)
                 if mode != "recent":
@@ -522,7 +504,7 @@ def test_stale_input_cannot_roll_back_or_conflict_with_fresh_canonical(
                     directory = Path(work)
                     raw, status, _ = _acquire(directory, original, mode, source, monkeypatch, owner)
                     assert status == 0
-                    current = _state(canonical)
+                    current = receipt_state(canonical)
                     if index == 1 and hour == 2:
                         with pytest.raises(EconomicReceiptConflict):
                             _integrate(raw, canonical, directory / "accepted.sqlite")
@@ -531,7 +513,7 @@ def test_stale_input_cannot_roll_back_or_conflict_with_fresh_canonical(
                         assert bool(accepted["late_recovery_required"]) == (index == 1)
                     if index == 1:
                         assert (
-                            _state(canonical)["economic_source_records"]
+                            receipt_state(canonical)["economic_source_records"]
                             == current["economic_source_records"]
                         )
     assert original.read_bytes() == before
@@ -556,7 +538,7 @@ def test_old_new_old_inputs_and_planning_blob_reuse_keep_original_bytes(
             )
         )
         if mode == "full":
-            assert _state(database) == _state(canonical)
+            assert receipt_state(database) == receipt_state(canonical)
             assert "receipt_key" in manifests[-1]
             assert "planning_key" not in manifests[-1]
         else:

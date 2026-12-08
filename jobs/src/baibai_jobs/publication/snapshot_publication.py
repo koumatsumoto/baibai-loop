@@ -84,11 +84,8 @@ from baibai_jobs.integration.short_sale_reports_native import (
 )
 from baibai_jobs.publication.datasets import LAKE_DATASETS, NON_DAILY_DATASETS
 from baibai_jobs.publication.l1_calendar_export import export_calendar_from_native_input
-from baibai_jobs.publication.l1_margin_alerts_export import export_margin_alerts_from_native_input
 from baibai_jobs.publication.l1_price_export import export_prices_from_native_input
-from baibai_jobs.publication.l1_short_sale_reports_export import (
-    export_short_sale_reports_from_native_input,
-)
+from baibai_jobs.publication.l1_trading_activity_export import MARGIN_ALERTS, SHORT_SALE_REPORTS
 from baibai_jobs.publication.policy import release_policy_for_profile
 from baibai_jobs.publication.snapshot_release import (
     PointerSnapshot,
@@ -169,9 +166,12 @@ def prepare_market_lake(
     """一回のseal/exportから新releaseを固定する。公開pointer/originは動かさない。"""
     as_of = _publication_day(as_of, datetime.now(UTC))
     policy = release_policy_for_profile("production")
-    policy_names = {item.dataset for item in policy.datasets}
-    native_alerts = "jquants.margin_alerts" in policy_names
-    native_shorts = "jquants.short_sale_reports" in policy_names
+    derived_names = {item.dataset for item in policy.datasets} & {
+        "jquants.daily_bars",
+        "jquants.market_calendar",
+        MARGIN_ALERTS.dataset.name,
+        SHORT_SALE_REPORTS.dataset.name,
+    }
     started = time.perf_counter()
     phase_started = _phase_progress("base_resolve")
     serving = _serving_pointer(store) if base is None else base
@@ -227,13 +227,13 @@ def prepare_market_lake(
         kept_small_slack = bool(archive_report["kept_small_slack"])
         _phase_progress("retain_edinet_archives", phase_started)
     alerts_identity = None
-    if native_alerts:
+    if MARGIN_ALERTS.dataset.name in derived_names:
         phase_started = _phase_progress("native_margin_alerts")
         previous_alerts = None
         if serving_release is not None and read_lake_store_origin(sqlite_path) == _pointer_origin(
             previous
         ):
-            previous_alerts = serving_release.dataset_manifests.get("jquants.margin_alerts")
+            previous_alerts = serving_release.dataset_manifests.get(MARGIN_ALERTS.dataset.name)
         fixed_alerts = MarginAlertsL1(
             cast(FullDayObjectStore, store), mirror_root / "margin-alerts-native"
         ).fixed()
@@ -249,13 +249,13 @@ def prepare_market_lake(
         )
         _phase_progress("native_margin_alerts", phase_started)
     shorts_identity = None
-    if native_shorts:
+    if SHORT_SALE_REPORTS.dataset.name in derived_names:
         phase_started = _phase_progress("native_short_sale_reports")
         previous_shorts = None
         if serving_release is not None and read_lake_store_origin(sqlite_path) == _pointer_origin(
             previous
         ):
-            previous_shorts = serving_release.dataset_manifests.get("jquants.short_sale_reports")
+            previous_shorts = serving_release.dataset_manifests.get(SHORT_SALE_REPORTS.dataset.name)
         fixed_shorts = ShortSaleReportsL1(
             cast(FullDayObjectStore, store), mirror_root / "short-sale-reports-native"
         ).fixed()
@@ -278,20 +278,6 @@ def prepare_market_lake(
                 connection.execute("VACUUM")
     base_finished = time.perf_counter()
     with sealed_sqlite_snapshot(sqlite_path=sqlite_path, mirror_root=mirror_root) as snapshot:
-        native_calendar_enabled = "jquants.market_calendar" in policy_names
-        native_price_enabled = "jquants.daily_bars" in policy_names
-        native_alerts_enabled = native_alerts and "jquants.margin_alerts" in policy_names
-        native_shorts_enabled = native_shorts and "jquants.short_sale_reports" in policy_names
-        derived_names = {
-            name
-            for name, enabled in (
-                ("jquants.market_calendar", native_calendar_enabled),
-                ("jquants.margin_alerts", native_alerts_enabled),
-                ("jquants.short_sale_reports", native_shorts_enabled),
-                ("jquants.daily_bars", native_price_enabled),
-            )
-            if enabled
-        }
         catalog = {
             name: item
             for name, item in LAKE_DATASETS.items()
@@ -311,45 +297,36 @@ def prepare_market_lake(
             expected_store_origin=_pointer_origin(previous),
             catalog=catalog,
             previous=serving_release.dataset_manifests if serving_release is not None else None,
-            allow_empty=native_calendar_enabled
-            or native_price_enabled
-            or native_alerts_enabled
-            or native_shorts_enabled,
+            allow_empty=bool(derived_names),
         )
         if derived_names:
             datasets = dict(export.datasets)
-            if native_price_enabled:
+            if "jquants.daily_bars" in derived_names:
                 datasets["jquants.daily_bars"] = export_prices_from_native_input(
                     source_snapshot=snapshot,
                     saved=price_identity,
                     mirror_root=mirror_root,
                     producer_git_commit=git_commit,
                 )
-            if native_calendar_enabled:
+            if "jquants.market_calendar" in derived_names:
                 datasets["jquants.market_calendar"] = export_calendar_from_native_input(
                     source_snapshot=snapshot,
                     saved=calendar_identity,
                     mirror_root=mirror_root,
                     producer_git_commit=git_commit,
                 )
-            if native_alerts_enabled:
-                assert alerts_identity is not None
-                datasets["jquants.margin_alerts"] = export_margin_alerts_from_native_input(
-                    source_snapshot=snapshot,
-                    saved=alerts_identity,
-                    mirror_root=mirror_root,
-                    producer_git_commit=git_commit,
-                )
-            if native_shorts_enabled:
-                assert shorts_identity is not None
-                datasets["jquants.short_sale_reports"] = (
-                    export_short_sale_reports_from_native_input(
+            for selection, activity in (
+                (alerts_identity, MARGIN_ALERTS),
+                (shorts_identity, SHORT_SALE_REPORTS),
+            ):
+                if activity.dataset.name in derived_names:
+                    assert selection is not None
+                    datasets[activity.dataset.name] = activity.export(
                         source_snapshot=snapshot,
-                        saved=shorts_identity,
+                        saved=selection,
                         mirror_root=mirror_root,
                         producer_git_commit=git_commit,
                     )
-                )
             export = replace(export, datasets=datasets)
         phase_started = _phase_progress("release_prepare")
         export_finished = time.perf_counter()

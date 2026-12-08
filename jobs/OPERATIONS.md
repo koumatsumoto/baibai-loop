@@ -753,7 +753,7 @@ LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize 
   --root "${INPUT_WORKTREE:?確認するAppを置いた作業ツリーのルートを指定}" --output-dir "$LOCAL_VIEWS"
 ```
 
-`--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。`APP_COPY` を設定しただけでは入力は切り替わらず、省略すると現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。[取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。本番のアップロードと読戻しは[表示生成workflow](../.github/workflows/cloud-materialize.yml)が同じlease内で行う。
+`--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。`APP_COPY` を設定しただけでは入力は切り替わらず、省略すると現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。[取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。[表示生成workflow](../.github/workflows/cloud-materialize.yml)は同じlease内でR2へ表示をアップロードし、取得し直した内容と生成物を照合する。認証Webが対象の提案を返したことは、次節で別に確認する。
 
 <a id="proposal-delivery-readback"></a>
 ### 配信された提案を正本と照合する

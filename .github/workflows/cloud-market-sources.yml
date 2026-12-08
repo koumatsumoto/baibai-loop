@@ -53,10 +53,10 @@ jobs:
           import json
           import os
           from datetime import datetime
-          from baibai_jobs.schedule import market_source_target_date
+          from baibai_jobs.schedule import market_source_run_slot
           all_sources = ['jquants-market', 'jquants-financial', 'jpx-earnings', 'jpx-regulations', 'edinet-list', 'edinet-metrics', 'edinet-facts']
           clock = os.environ['RUN_CREATED_AT']
-          day = market_source_target_date(
+          slot, day = market_source_run_slot(
               datetime.fromisoformat(clock) if clock else None,
               schedule=os.environ['SCHEDULE'],
               asof=os.environ['ASOF'],
@@ -64,15 +64,14 @@ jobs:
           source = os.environ['SOURCE']
           if source != 'all' and source not in all_sources:
               raise ValueError('unknown source acquisition group')
-          slot = os.environ['SCHEDULE']
-          if slot == '43 8 * * *':
+          if slot == 'edinet-metrics':
               selected = ['edinet-metrics']
-          elif slot == '13 9 * * *':
+          elif slot == 'financial-edinet-facts':
               selected = ['edinet-facts']
               # Non-Premium financial summaries arrive around 18:00 JST, after prices.
               if day.weekday() < 5:
                   selected.insert(0, 'jquants-financial')
-          elif slot == '43 7 * * *':
+          elif slot == 'inputs':
               selected = ['jquants-market']
               if day.weekday() < 5:
                   selected += ['jpx-earnings', 'jpx-regulations']
