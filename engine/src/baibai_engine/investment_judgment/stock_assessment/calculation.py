@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, localcontext
 from typing import Annotated, Literal
@@ -92,70 +93,49 @@ class CalculationInput(BaseModel):
     price_comparison: PriceComparisonInput | None = None
 
 
-def _projection_numbers(
-    projection: Projection, *, price: Decimal, months: int, rate: Decimal
-) -> dict[str, object]:
-    returns = project_return(projection, price_yen=price, horizon_months=months)
-    return {
-        "total_value_yen": decimal_to_number(returns.total_value_yen),
-        "total_return_pct": decimal_to_number(returns.total_return_pct),
-        "annualized_return_pct": decimal_to_number(returns.annualized_return_pct),
-        "pmax_raw_yen": decimal_to_number(
-            maximum_entry_price(projection, horizon_months=months, required_annual_return_pct=rate)
-        ),
-    }
+def _scenarios_at_price(
+    base: Projection, downside: Projection, months: int, rate: Decimal
+) -> Callable[[Decimal, int | None], dict[str, object]]:
+    """価値の仮定とPmaxは同じまま、観測価格と仮の買値を別に比べる。"""
+    caps: dict[str, float | int] = {}
 
-
-def _price_comparison(inputs: CalculationInput) -> dict[str, object]:
-    comparison, valuation = inputs.price_comparison, inputs.valuation
-    assert comparison is not None
-    assert valuation is not None
-    assert valuation.horizon_months is not None
-    assert valuation.required_annual_return_pct is not None
-    result: dict[str, object] = {
-        "price_context": "hypothetical_entry",
-        "valuation_as_of": inputs.input_snapshot.as_of.isoformat(),
-        "price_yen": decimal_to_number(comparison.price_yen),
-        "horizon_months": valuation.horizon_months,
-        "required_annual_return_pct": decimal_to_number(valuation.required_annual_return_pct),
-        "return_basis": "conditional_pretax_without_reinvestment",
-        "execution_assumption": "full_fill_at_comparison_price",
-        "investor_taxes_and_fees_included": False,
-        "order_readiness_assessed": False,
-    }
-    quantity = comparison.hypothetical_quantity
-    with localcontext() as arithmetic:
-        arithmetic.prec = 50
-        if quantity is not None:
-            result["hypothetical_quantity"] = quantity
-            result["hypothetical_outlay_yen"] = str(comparison.price_yen * quantity)
-        for name, projection in (("base", valuation.base), ("downside", valuation.downside)):
-            assert projection is not None
-            row = _projection_numbers(
-                projection,
-                price=comparison.price_yen,
-                months=valuation.horizon_months,
-                rate=valuation.required_annual_return_pct,
-            )
+    def at_price(price: Decimal, quantity: int | None) -> dict[str, object]:
+        result: dict[str, object] = {}
+        with localcontext() as arithmetic:
+            arithmetic.prec = 50
             if quantity is not None:
-                # 仮の必要資金と損益だけ。口座cash・単元・購入可能量は推定しない。
-                total = (
-                    projection.terminal_value_per_share_yen
-                    + projection.cash_distribution_per_share_yen
-                ) * quantity
-                row["investment_total_value_yen"] = str(total)
-                row["profit_loss_yen"] = str(total - comparison.price_yen * quantity)
-            result[name] = row
-        assert valuation.base is not None
-        assert valuation.downside is not None
-        result["two_case_balance"] = two_case_balance(
-            valuation.base,
-            valuation.downside,
-            price_yen=comparison.price_yen,
-            horizon_months=valuation.horizon_months,
-            required_annual_return_pct=valuation.required_annual_return_pct,
-        )
-    return result
+                result.update(
+                    hypothetical_quantity=quantity, hypothetical_outlay_yen=str(price * quantity)
+                )
+            for name, case in (("base", base), ("downside", downside)):
+                returns = project_return(case, price_yen=price, horizon_months=months)
+                if name not in caps:
+                    caps[name] = decimal_to_number(
+                        maximum_entry_price(
+                            case, horizon_months=months, required_annual_return_pct=rate
+                        )
+                    )
+                row: dict[str, object] = {
+                    "total_value_yen": decimal_to_number(returns.total_value_yen),
+                    "total_return_pct": decimal_to_number(returns.total_return_pct),
+                    "annualized_return_pct": decimal_to_number(returns.annualized_return_pct),
+                    "pmax_raw_yen": caps[name],
+                }
+                if quantity is not None:
+                    total = returns.total_value_yen * quantity
+                    row["investment_total_value_yen"] = str(total)
+                    row["profit_loss_yen"] = str(total - price * quantity)
+                result[name] = row
+            result["two_case_balance"] = two_case_balance(
+                base,
+                downside,
+                price_yen=price,
+                horizon_months=months,
+                required_annual_return_pct=rate,
+            )
+        return result
+
+    return at_price
 
 
 def calculate(inputs: CalculationInput) -> dict[str, object]:
@@ -220,27 +200,30 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
         "required_annual_return_pct": decimal_to_number(valuation.required_annual_return_pct),
         "return_basis": "conditional_pretax_without_reinvestment",
     }
-    for name, projection in (("base", valuation.base), ("downside", valuation.downside)):
-        assert projection is not None
-        context[name] = _projection_numbers(
-            projection,
-            price=price,
-            months=valuation.horizon_months,
-            rate=valuation.required_annual_return_pct,
-        )
     assert valuation.base is not None
     assert valuation.downside is not None
-    context["two_case_balance"] = two_case_balance(
+    at_price = _scenarios_at_price(
         valuation.base,
         valuation.downside,
-        price_yen=price,
-        horizon_months=valuation.horizon_months,
-        required_annual_return_pct=valuation.required_annual_return_pct,
+        valuation.horizon_months,
+        valuation.required_annual_return_pct,
     )
+    context.update(at_price(price, None))
     result_payload["projection_numbers"] = context
-    if inputs.price_comparison is not None:
-        result_payload["price_comparison_numbers"] = _price_comparison(inputs)
-        if terms := inputs.price_comparison.waiting_terms:
+    if comparison := inputs.price_comparison:
+        result_payload["price_comparison_numbers"] = {
+            "price_context": "hypothetical_entry",
+            "valuation_as_of": snapshot.as_of.isoformat(),
+            "price_yen": decimal_to_number(comparison.price_yen),
+            "horizon_months": valuation.horizon_months,
+            "required_annual_return_pct": decimal_to_number(valuation.required_annual_return_pct),
+            "return_basis": "conditional_pretax_without_reinvestment",
+            "execution_assumption": "full_fill_at_comparison_price",
+            "investor_taxes_and_fees_included": False,
+            "order_readiness_assessed": False,
+            **at_price(comparison.price_yen, comparison.hypothetical_quantity),
+        }
+        if terms := comparison.waiting_terms:
             sources = {source.source_id: source for source in snapshot.sources}
             if price_fact.observed_at is not None and (
                 price_fact.observed_at.astimezone(JST).date() != price_fact.as_of
@@ -258,8 +241,8 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
                 terms,
                 reference_price=price,
                 reference_price_as_of=price_fact.as_of,
-                limit=inputs.price_comparison.price_yen,
-                quantity=inputs.price_comparison.hypothetical_quantity,
+                limit=comparison.price_yen,
+                quantity=comparison.hypothetical_quantity,
                 as_of=snapshot.as_of,
                 horizon_months=valuation.horizon_months,
                 required_annual_return_pct=valuation.required_annual_return_pct,
