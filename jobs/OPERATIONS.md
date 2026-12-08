@@ -746,7 +746,7 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 
 **生成中に `main` が更新された場合:** `Confirm the generated views are from current main` が `main changed` で失敗し、`Upload serving objects` がスキップされたら、生成済みの表示は公開されていない。[Re-run jobsや `gh run rerun` は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、上記の表示生成だけを現行の `main` で新規起動する。成功済みのApp PUT・提案の再発行・日次の再実行は不要。ガードやleaseを迂回せず、新しいrunの現在版確認・表示アップロード・lease返却がすべて成功したことを確認する。
 
-新しいrunはその時点の正本Appを取り直すため、途中でAppの版が進んでいれば、前の版を再配信したとはみなさない。新しいrunが読んだAppの版を固定し、対象の提案IDと査読SHA、および下記の認証済み配信を照合する。配信が成功しても、照合前は対象提案の表示確認済みとはしない。
+日米の提案配信の受入も兼ねるときだけ、再起動前に現在のAppのETagと、保存時に得た日米の提案IDを手元に控える。控えがなくても復旧は止めない。新しいrunはその時点の正本Appを取り直す。版が進んだら旧版を復元せず、新しいrunが読んだ版で[日米の正式ID・査読SHA・本文を認証済み配信と照合する](#proposal-delivery-readback)。アップロード成功だけでは表示確認済みとしない。
 
 ```bash
 LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize \
