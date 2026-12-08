@@ -105,6 +105,12 @@ def _observe(
         ("Nonvoting Common Stock, without par value", True),
         ("Class B Ordinary Shares of US$0.00001 par value each", True),
         ("Common Stock, $0.01 par value", True),
+        ("Common Stock \u2011 $2.50 Par Value", True),  # NJR: nonbreaking hyphen.
+        ("Ordinary Shares, nominal value $0.01 per share", True),  # PNR
+        ("Common Stock, par value $1.66 2/3", True),  # PPG
+        ("Common Stock, $1.66 2/3 Par Value", True),  # NTRS
+        ("Common Stock, par value $1.66 2/0", None),
+        ("Ordinary Shares, nominal value $0.01 per share and warrants", None),
         ("Common Stock ($1.00 par value)", True),  # LUV 2026 Q3 tagged 12(b) title.
         ("Common Stock ($1.00 par value) and warrants", None),
         ("Common Stock ($1.00 par value and warrants)", None),

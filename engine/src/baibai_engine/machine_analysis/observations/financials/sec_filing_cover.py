@@ -71,11 +71,15 @@ _NON_COMMON = re.compile(
     r"\b(?:adrs?|adss?|deposit(?:ary|ory) (?:shares?|receipts?)|"
     r"preferred (?:shares?|stock)|preference shares?)\b"
 )
-_AMOUNT = r"(?:[a-z]{2,3}\s*)?[$€£¥]?\s*(?:[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+)"
-_FRACTIONAL_CENTS = r"(?:[0-9]+-)?[1-9][0-9]*/[1-9][0-9]*\s+cents?"
+_FRACTION = r"[1-9][0-9]*/[1-9][0-9]*"
+_AMOUNT = (
+    r"(?:[a-z]{2,3}\s*)?[$€£¥]?\s*(?:[0-9][0-9,]*(?:\.[0-9]+)?|\.[0-9]+)"
+    rf"(?:\s+{_FRACTION})?"
+)
+_FRACTIONAL_CENTS = rf"(?:[0-9]+-)?{_FRACTION}\s+cents?"
 _PAR_CLAUSE = (
     rf"(?:(?:no|without) par value(?: per share)?|"
-    rf"par value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS})(?: per share| each)?|"
+    rf"(?:par|nominal) value(?: of)?\s+(?:{_AMOUNT}|{_FRACTIONAL_CENTS})(?: per share| each)?|"
     rf"(?:of\s+)?{_AMOUNT}(?:\s+(?:par|nominal) value)(?: per share| each)?|"
     rf"of\s+{_AMOUNT}(?: per share| each))"
 )
@@ -204,7 +208,7 @@ def _venue(label: str) -> PrimaryUSVenue | None:
 def _common_stock(title: str) -> bool | None:
     label = title.casefold()
     if match := _COMMON.match(label):
-        suffix = label[match.end() :].lstrip(" ,;:–—-")
+        suffix = label[match.end() :].lstrip(" ,;:–—-\u2011")
         return True if _PAR_VALUE.fullmatch(suffix) else None
     return False if _NON_COMMON.search(label) else None
 
