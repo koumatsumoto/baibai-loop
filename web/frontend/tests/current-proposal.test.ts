@@ -8,7 +8,7 @@ import { currentProposalHref } from '../src/lib/current-proposal'
 import { reportListSummary } from '../src/lib/proposal-report'
 import { CurrentJPProposal } from '../src/pages/LatestJPProposalPage'
 import { CurrentUSProposal } from '../src/pages/USProposalPage'
-import { buyFixture, newProposalFixture, reviewedDeferFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { buyFixture, newProposalFixture, partialBuyFixture, reviewedDeferFixture, unassessedDeferFixture } from './fixtures/proposals'
 import { usProposalFixture } from './fixtures/us-proposal'
 
 const jp: LatestProposalView = {
@@ -32,6 +32,25 @@ it('offers every current JP item by exact report link and keeps the matching rep
   }
   expect(list).toContain('表示データ生成')
   expect(list).not.toContain('過去のレポート')
+})
+
+it('shows the signed JP buy size and notional with its limit, without inferring them for an advisory', () => {
+  const terms = buyFixture.terms!
+  const summary = `${terms.limit_price_yen} 円 × ${terms.quantity} 株（想定金額 ${terms.notional_yen} 円）`
+  const advisory = { ...partialBuyFixture, economic_decision: 'price_conditional_allocation' as const, terms_unavailable_reasons: [] }
+  for (const item of [buyFixture, advisory]) {
+    const proposal = { ...newProposalFixture, items: [item] }
+    const data = { ...jp, proposal }
+    const query = new URLSearchParams({ proposal: proposal.proposal_id, ticker: item.ticker }).toString()
+    for (const visible of [renderJP(data), renderJP(data, query).split('data-proposal-details')[0]]) {
+      expect(visible).toContain(item.rationale)
+      if (item.terms) expect(visible).toContain(summary)
+      else {
+        expect(visible).toContain('価格条件付きの買付方針')
+        expect(visible).not.toContain('想定金額')
+      }
+    }
+  }
 })
 
 it('keeps unfinished research, reviewed defer and economic no_action distinct in JP listings', () => {
