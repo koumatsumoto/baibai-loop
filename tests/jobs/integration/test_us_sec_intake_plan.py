@@ -29,7 +29,7 @@ def test_stops_before_an_unpublished_day_even_if_a_later_day_arrived():
 
     assert plan.scanned_through == MONDAY
     assert plan.requested == (OLD,)
-    assert plan.pending_after(set()) == (OLD,)
+    assert plan.pending_after(attempted=set(), completed=set()) == (OLD,)
 
 
 def test_records_a_received_empty_index_and_skips_non_index_days():
@@ -88,19 +88,19 @@ def test_resumes_after_a_partial_run_without_discarding_failed_requests():
     assert plan.scanned_through == TUESDAY
     assert plan.requested == (OLD,)
     assert plan.deferred == (NEW, LATER)
-    assert plan.pending_after({OLD}) == (NEW, LATER)
+    assert plan.pending_after(attempted={OLD}, completed={OLD}) == (NEW, LATER)
     # The failed request is still queued without starving the deferred filings.
     resumed = plan_us_sec_intake(
         scanned_through=plan.scanned_through,
         filings_by_index_day={TUESDAY: (LATER, NEW)},
         usable_ciks={ISSUER, OTHER},
         completed=set(),
-        previous_pending=plan.pending_after(set()),
+        previous_pending=plan.pending_after(attempted={OLD}, completed=set()),
         max_filings=2,
     )
 
     assert resumed.requested == (NEW, LATER)
-    assert resumed.pending_after({LATER}) == (OLD, NEW)
+    assert resumed.pending_after(attempted={NEW, LATER}, completed={LATER}) == (OLD, NEW)
 
 
 def test_unavailable_roster_does_not_advance_or_discard_previous_work():
@@ -115,7 +115,7 @@ def test_unavailable_roster_does_not_advance_or_discard_previous_work():
 
     assert plan.scanned_through == MONDAY
     assert plan.requested == ()
-    assert plan.pending_after(set()) == (OLD, NEW)
+    assert plan.pending_after(attempted=set(), completed=set()) == (OLD, NEW)
 
 
 def test_zero_budget_records_all_new_work_without_attempting_any():
@@ -130,7 +130,7 @@ def test_zero_budget_records_all_new_work_without_attempting_any():
 
     assert plan.scanned_through == MONDAY
     assert plan.requested == ()
-    assert plan.pending_after(set()) == (OLD, LATER)
+    assert plan.pending_after(attempted=set(), completed=set()) == (OLD, LATER)
 
 
 @pytest.mark.parametrize("limit", [-1, True])

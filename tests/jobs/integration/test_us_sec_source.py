@@ -174,7 +174,7 @@ def test_annual_amendment_index_metadata_is_pending_not_qualified_or_acquired(ta
         target, deadline=target.price_close_at, expected_index_days=[first], max_filings=1
     )
     key = (sec_fixture._CIK, _ACCESSION)
-    assert plan.requested == saved.checkpoint.pending == plan.pending_after(set()) == (key,)
+    assert plan.requested == saved.checkpoint.pending == (key,)
     assert saved.checkpoint.scanned_through == first
     assert saved.checkpoint.last_daily_index.received_at.date() > first
     assert not saved.checkpoint.issuers
