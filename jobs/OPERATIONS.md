@@ -108,10 +108,10 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 `run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
-取得結果は次の順に読む。[価格と履歴の採用基準](../docs/reference/model-observations.md#us-current-price-policy)は日足の比較とテクニカルに共通で、銘柄一覧は照会する記号を選ぶためだけに使う。
+取得結果は次の順に読む。[認証情報と提供元の応答本文は公開しない](#actions-write-boundary)。[価格と履歴の採用基準](../docs/reference/model-observations.md#us-current-price-policy)は日足の比較とテクニカルに共通で、銘柄一覧は照会する記号を選ぶためだけに使う。
 
-1. **SIP日足**：暦で確定した立会と受領範囲を確認する。無調整は価格比較用、分割調整済みはテクニカル用。`pending_historical_sip` は照会可能時刻の前で、`sip_request_end_at` は照会の終端であり公式終値ではない。未返却（`missing`）、出来高ゼロ（`zero_volume`）、照会未完了を分ける。`no_observations` は取引足の確認ではなく、`prices_unavailable` は全件未確認。`provider_reason=recent_sip_data_not_permitted` は直近SIPの明示拒否、HTTP 403だけでは理由不明。認証情報・応答本文を公開せず、別日・IEXで埋めない。必要な記号・区間だけ再開し、既保存の足は取り直さない。
-2. **テクニカルと財務**：`split_technical` が不足なら成立しない指標を分ける。SECは `sec_identity`、`sec_filings`、`sec_prepared` を別に確認する。価格に依存する比較には引けまでの公表値を使い、価格に依存しない評価はその情報締切に従う。SECには運用連絡先付きの `User-Agent` を使う。取得・保存済み原本からの準備は[日次処理](src/baibai_jobs/integration/us_market_daily.py)が定めた各期限とR2停止条件に従う。
+1. **SIP日足**：現地暦で確定した立会の無調整足は価格比較用、分割調整済み足はテクニカル用。`pending_historical_sip` は照会可能時刻の前、`sip_request_end_at` は照会の終端で公式終値ではない。同じ立会・照会範囲で[再取得するのは未確認（`unverified`）だけ](src/baibai_jobs/integration/us_daily_prices.py)。応答が完了した未返却（`missing`）や出来高ゼロ（`zero_volume`）を埋めるために再実行しない。`no_observations` は受領範囲を確認済みだが採用できる取引足なし、`prices_unavailable` は取得できず全件未確認。直近SIPの明示拒否は `provider_reason=recent_sip_data_not_permitted` で識別し、403だけで理由を決めない。別日・IEXでは補完しない。
+2. **テクニカルと財務**：`split_technical` が不足なら成立しない指標を分ける。SECは発行体（`sec_identity`）・開示（`sec_filings`）・保存済み原本からの財務準備（`sec_prepared`）を別々に確認する。価格取得が成功しても、`not_attempted:r2_rejected` のSEC工程は未実行。これはR2の拒否で[残りのSEC処理を止めた結果](src/baibai_jobs/integration/us_market_daily.py)で、SECに開示がないという意味ではない。SEC照会は連絡先付きの `User-Agent` を使う。価格に依存する比較には引けまでの公表値を、それ以外の評価には調査締切までの公表値を使う。
 3. **Runsへの採用**：米国専用の `acquire` はRunsを公開しない。保存済み入力を採用する場合は[共通日次の `saved-inputs`](#daily)を使う。共通統合の `daily` は米国取得を待たず、その評価時点で使える入力を統合する。`screening_publications` で同じRunsの日米のGeneration・Selection・基準日・評価時刻・発行時刻を読む。米国は新規採用（`published`）・前回維持（`retained`、時刻も元のまま）・対象なし（`absent`、米国の組は `null`）を区別する。通知が `[OK]` でも新規採用とは限らず、基準日だけでは終値を確認できない。
 
 受入には同じrun/attemptの立会日、受領範囲・件数、新規採用か維持かを使う。過去の一覧や旧IDは要らない。選ばれた銘柄を提案にする場合は[米国株の調査と査読](../docs/reference/us-research-mvp.md)から[本番提案の受入](#production-proposal-acceptance)へ進む。モデル採用はApp保存・配信の証拠ではない。
@@ -604,7 +604,7 @@ masterは明示した日付を取得し、過去L2を使わない。`jquants-mas
 
 日付不正で利用できないcalendar原本も残す。新しい価格の休場証拠は対象日・日別内容SHA・区分を採用原本と照合し、旧Selectionの再生は休場判定の要件にしない。日付契約の切替時は、既存headを固定して有効な採用日をすべて原本と照合する。価格の休場候補だけでなく、取引日を使う信用・取扱銘柄一覧等の経路も同じ暦を参照するため。旧取得処理が残っていないこととhead同一性を確認し、不一致があれば該当期間だけ新しい受領として明示訂正する。通常dailyで全期間は再取得しない。
 
-新しく固定する暦の投影は、採用rangeの同じ読取で対象日・内容SHA・区分・受領時計を照合する。不一致は元の受領を保ち、休場ではなく不明とする。日次の価格証明・信用残の対象日判定は同じ検証結果を使い、信用残は週内の金曜まで必要な場合だけ参照する。版記録のない既存の固定暦は明示再生で当時の採用値を保つ。
+新しく固定する暦の投影は、採用rangeの同じ読取で対象日・内容SHA・区分・受領時計を照合する。不一致は元の受領を保ち、休場ではなく不明とする。日次の価格証明・信用残の対象日判定は同じ検証結果を使い、信用残は週内の金曜まで必要な場合だけ参照する。保存済みの暦は現行の投影版だけを読み戻す。版の記録がない入力は再生せず、通常のモデル生成で、保持している原本から現行の暦を固定し直す。
 
 保存済み入力で指定した取引暦を、新しい出力先に再構成する。銘柄一覧の取得は不要。
 

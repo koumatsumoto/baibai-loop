@@ -22,7 +22,6 @@ from baibai_engine.data_collection.providers.jquants.calendar_native import (
 )
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
 from baibai_engine.data_collection.providers.jquants.price_native import PriceAttempt, PriceL1
-from baibai_engine.machine_analysis.generation import price_inputs
 from baibai_engine.machine_analysis.generation.calendar_inputs import (
     read_calendar_input,
     retain_calendar_input,
@@ -44,7 +43,6 @@ from baibai_jobs.acquisition.calendar_dependencies import (
     saved_calendar_context,
 )
 from baibai_jobs.integration.calendar_native import fixed_input, materialize_saved_input
-from baibai_jobs.integration.calendar_native import rebuild_saved_input as rebuild_saved_calendar
 from baibai_jobs.integration.price_native import model_input, rebuild, rebuild_saved_input
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.l1_price_export import export_prices_from_native_input
@@ -458,9 +456,6 @@ def test_unproved_calendar_day_remains_missing_from_acquisition_basis_and_price_
     selected = read_calendar_input(store, original.descriptor, days=DAYS)
     selected["scopes"][SATURDAY.isoformat()]["valid"] = invalid_flag
     descriptor = retain_calendar_input(store, {**original.descriptor, **selected})
-    # A saved calendar without a projection revision is materialized without reclassifying raw days.
-    descriptor["summary"] = dict(descriptor["summary"])
-    descriptor["summary"].pop("projection_revision")
     digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
     saved = InputSnapshot(
         kind="native_l1",
@@ -476,10 +471,14 @@ def test_unproved_calendar_day_remains_missing_from_acquisition_basis_and_price_
         read_closed_price_days(store, {SATURDAY.isoformat(): proof})
     assert read_closed_price_days(store, {SUNDAY.isoformat(): proof}) == {SUNDAY}
 
-    summary = materialize_saved_input(store, saved, market=market, days=(SATURDAY, SUNDAY))
-    assert summary["rows"] == summary["invalid_days"] == 1
-    assert summary["unknown_division_days"] == 0
-    assert summary["raw_coverage_status"] == summary["coverage_status"] == "partial"
+    if invalid_flag is False:
+        summary = materialize_saved_input(store, saved, market=market, days=(SATURDAY, SUNDAY))
+        assert summary["rows"] == summary["invalid_days"] == 1
+        assert summary["unknown_division_days"] == 0
+        assert summary["raw_coverage_status"] == summary["coverage_status"] == "partial"
+    else:
+        with pytest.raises(ValueError, match="original day proof"):
+            materialize_saved_input(store, saved, market=market, days=(SATURDAY, SUNDAY))
 
     head = calendar.fixed().value()
     head["days"][SATURDAY.isoformat()]["valid"] = invalid_flag
@@ -487,82 +486,23 @@ def test_unproved_calendar_day_remains_missing_from_acquisition_basis_and_price_
     assert calendar.fixed().plan(start=FIRST, end=LAST) == (SATURDAY,)
 
 
-def test_historical_closure_replays_but_cannot_be_minted_again(tmp_path, monkeypatch):
-    store, price, calendar, market = source_fixture(tmp_path)
-    rows = [
-        {"Date": day.isoformat(), "HolDiv": "0" if day in (SATURDAY, SUNDAY) else "1"}
-        for day in DAYS
-    ]
-    rows[1]["Date"] += "junk"
-    recorded_at = AT + timedelta(hours=1)
-    old_attempt = calendar_attempt(identity="pre-fix", at=recorded_at, rows=rows)
-    with monkeypatch.context() as old:
-        # Produce an actual v1 selection and price proof with the former admission rule.
-        old.setattr(native_calendar, "_response_day", lambda raw: date.fromisoformat(raw[:10]))
-        old.setattr(price_inputs, "verify_calendar_selection", lambda store, *, scopes, **_: scopes)
-        calendar.commit([old_attempt])
-        original = fixed_input(store, calendar.fixed(), as_of=LAST, evaluated_at=recorded_at)
-        # The pre-proof calendar producer did not record a projection revision.
-        descriptor = original.model_dump(mode="json")["descriptor"]
-        descriptor["summary"].pop("projection_revision", None)
-        digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
-        retained = InputSnapshot(
-            kind="native_l1",
-            reference="jquants-market-calendar-" + digest,
-            sha256=digest,
-            descriptor=descriptor,
-        )
-        saved = model_input(
-            store,
-            price.fixed(),
-            as_of=LAST,
-            evaluated_at=recorded_at,
-            market=market,
-            calendar_input=retained,
-        )
-    assert saved.descriptor["summary"]["coverage_status"] == "complete"
-    legacy_head = calendar.fixed()
-    assert calendar.commit([old_attempt])["retried"] == ["pre-fix"]
-    assert calendar.fixed().payload == legacy_head.payload
-
-    new_price = model_input(
-        store,
-        price.fixed(),
-        as_of=LAST,
-        evaluated_at=recorded_at,
-        market=market,
-        calendar_input=retained,
+def test_saved_calendar_without_current_revision_requires_rebuild(tmp_path):
+    store, _, calendar, market = source_fixture(tmp_path)
+    current = fixed_input(store, calendar.fixed(), as_of=LAST, evaluated_at=AT)
+    descriptor = current.model_dump(mode="json")["descriptor"]
+    descriptor["summary"].pop("projection_revision")
+    digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
+    obsolete = InputSnapshot(
+        kind="native_l1",
+        reference="jquants-market-calendar-" + digest,
+        sha256=digest,
+        descriptor=descriptor,
     )
-    assert new_price.descriptor["summary"]["coverage_status"] == "partial"
-    assert new_price.descriptor["summary"]["closed_unrequested_days"] == 0
-    fresh_calendar = fixed_input(store, legacy_head, as_of=LAST, evaluated_at=recorded_at)
-    assert fresh_calendar.descriptor["summary"]["invalid_days"] == len(DAYS)
-    assert fresh_calendar.descriptor["summary"]["coverage_status"] == "partial"
-    assert (
-        read_calendar_input(store, fresh_calendar.descriptor, days=DAYS)["scopes"][
-            SATURDAY.isoformat()
-        ]["valid"]
-        is False
-    )
-
-    new_attempt = calendar_attempt(
-        identity="post-fix", at=recorded_at + timedelta(hours=1), rows=rows
-    )
-    assert calendar.commit([new_attempt])["changed"] == ["post-fix"]
-    current = calendar.fixed()
-    assert (
-        current.value()["ranges"][f"{FIRST}/{LAST}"]["content_id"]
-        == (legacy_head.value()["ranges"][f"{FIRST}/{LAST}"]["content_id"])
-    )
-    assert current.plan(start=FIRST, end=LAST) == DAYS
-    assert next(current.requests(store)).value() == new_attempt.value()
-    assert next(legacy_head.requests(store)).value() == old_attempt.value()
-
-    store.values.pop(native_calendar.HEAD_KEY)
-    assert rebuild_saved_calendar(store, retained, output=tmp_path / "old-calendar")["rows"] == 4
-    result = rebuild_saved_input(store, saved, start=FIRST, end=LAST, output=tmp_path / "old")
-    assert result["coverage_status"] == "complete"
-    assert result["closed_unrequested"] == 2
+    store.get_keys.clear()
+    with pytest.raises(ValueError, match="projection revision"):
+        materialize_saved_input(store, obsolete, market=market)
+    assert store.get_keys == []
+    assert materialize_saved_input(store, current, market=market)["rows"] == len(DAYS)
 
 
 @pytest.mark.parametrize("problem", ["failed", "partial", "held", "invalid-row"])

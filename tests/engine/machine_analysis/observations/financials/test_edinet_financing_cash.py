@@ -1,12 +1,11 @@
 """Reported cash details are observations, never a common-equity FCF rewrite."""
 
-import zipfile
 from dataclasses import asdict
 from datetime import date
-from io import BytesIO
 from pathlib import Path
 
 import pytest
+from tests.helpers.edinet_csv_zip import csv_archive
 
 from baibai_engine.machine_analysis.models.company_financials.reported_flows import _reported_flows
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
@@ -25,13 +24,6 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.write
 CONSOLIDATED = "jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI"
 STANDARD = "jpdei_cor:AccountingStandardsDEI"
 OCF = "jppfs_cor:NetCashProvidedByUsedInOperatingActivities"
-
-
-def zipped(text):
-    out = BytesIO()
-    with zipfile.ZipFile(out, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16"))
-    return out.getvalue()
 
 
 LEASE = "jppfs_cor:RepaymentsOfLeaseObligationsFinCF"
@@ -81,7 +73,7 @@ def parse(
         ticker="0000",
         doc_id="S100TEST",
         doc_type_code=kind,
-        content=zipped(
+        content=csv_archive(
             "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(row) for row in data)
         ),
     )
@@ -322,7 +314,7 @@ def test_interim_contract_liability_contribution_is_inside_ocf(
 ):
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / f"{doc}.tsv"
     record = parse_csv_zip_metric_record(
-        ticker=ticker, doc_id=doc, doc_type_code="160", content=zipped(fixture.read_text())
+        ticker=ticker, doc_id=doc, doc_type_code="160", content=csv_archive(fixture.read_text())
     )
     assert record.consolidation_basis == basis
     flows = _reported_flows(record)
@@ -353,7 +345,10 @@ def test_interim_contract_liability_requires_its_own_period_operating_cash_flow(
 def test_native_ifrs_standalone_interim_lease_preserves_reported_fcf():
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / "S100ZLS0.tsv"
     record = parse_csv_zip_metric_record(
-        ticker="436A", doc_id="S100ZLS0", doc_type_code="160", content=zipped(fixture.read_text())
+        ticker="436A",
+        doc_id="S100ZLS0",
+        doc_type_code="160",
+        content=csv_archive(fixture.read_text()),
     )
     assert record.consolidation_basis == "non_consolidated"
     assert record.financing_lease_repayments_cash_effect == -43_822_000

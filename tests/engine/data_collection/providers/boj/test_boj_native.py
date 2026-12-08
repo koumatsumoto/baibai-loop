@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import date
 from unittest import TestCase
 
+from tests.helpers.indicator_store import IndicatorWindow
 from tests.helpers.provider_fixtures import _source
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -20,9 +21,6 @@ from baibai_engine.machine_analysis.observations.economic_indicators.definitions
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.reader import (
     build_store_observation_reader,
-)
-from baibai_engine.machine_analysis.observations.economic_indicators.service import (
-    IndicatorsService,
 )
 
 
@@ -54,22 +52,14 @@ def test_null_revision_does_not_restore_prior_value_and_retains_metadata(tmp_pat
 
     replies = iter([reply([0.5, 0.6]), reply([None, 0.6])])
     monkeypatch.setattr(boj_timeseries, "fetch_text", lambda *args, **kwargs: next(replies))
-    service = IndicatorsService(path)
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    original = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in original.observations] == [
+    window = IndicatorWindow(path, series, first, second)
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [
         (first, 0.5),
         (second, 0.6),
     ]
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    corrected = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in corrected.observations] == [(second, 0.6)]
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [(second, 0.6)]
     with closing(db.open_read_only_connection(path)) as connection:
         reader = build_store_observation_reader(connection, series=load_definitions().series)
         assert reader(series.series_id, first, first) == ()

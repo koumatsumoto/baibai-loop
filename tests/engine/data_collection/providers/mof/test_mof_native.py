@@ -8,6 +8,7 @@ from datetime import date
 from unittest import TestCase
 from urllib.parse import urljoin
 
+from tests.helpers.indicator_store import IndicatorWindow
 from tests.helpers.provider_fixtures import _source
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -20,9 +21,6 @@ from baibai_engine.machine_analysis.observations.economic_indicators.definitions
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.reader import (
     build_store_observation_reader,
-)
-from baibai_engine.machine_analysis.observations.economic_indicators.service import (
-    IndicatorsService,
 )
 
 
@@ -50,22 +48,14 @@ def test_current_month_missing_cell_overrides_history_and_prior_value(tmp_path, 
         return next(replies).encode("cp932")
 
     monkeypatch.setattr(mof_jgb, "fetch_bytes", fetch)
-    service = IndicatorsService(path)
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    original = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in original.observations] == [
+    window = IndicatorWindow(path, series, first, second)
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [
         (first, 1.2),
         (second, 1.1),
     ]
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    corrected = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in corrected.observations] == [(second, 1.1)]
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [(second, 1.1)]
     current_url = urljoin(series.source_url, "../jgbcm.csv")
     with closing(db.open_read_only_connection(path)) as connection:
         reader = build_store_observation_reader(connection, series=load_definitions().series)
@@ -84,23 +74,17 @@ def test_current_month_missing_cell_overrides_history_and_prior_value(tmp_path, 
                 "preamble": [["synthetic rates", "unit percent"]],
             },
         )
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
+    outcome = window.refresh()
     assert isinstance(outcome, acquisition.SourceRefreshFailure)
     assert "no dated observations" in outcome.message
-    after_bad_history = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in after_bad_history.observations] == [
+    assert window.values() == [
         (second, 1.1),
     ]
 
     # Genuine history has a dated row outside this range, and the current-month
     # file may be header-only. Neither must fabricate an in-window observation.
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    assert service.get_range(series.series_id, start=first, end=second).observations == ()
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == []
     assert urls == [series.source_url, current_url] * 2 + [
         series.source_url,
         series.source_url,

@@ -8,10 +8,7 @@ from pathlib import Path
 import pytest
 from tests.jobs.integration.test_listing_master_current import _JP, _US, _refresh
 from tests.jobs.integration.test_listing_master_rakuten import (
-    _CATALOG_VENUE_COUNTS,
-    _CUTOFF,
-    _DAY,
-    _bindings,
+    _attach,
     _snapshot,
     _Store,
     _store,
@@ -31,24 +28,12 @@ from baibai_jobs.integration.listing_master_current import (
     pin_current_listing_master,
     read_current_listing_market,
     read_current_listing_master,
-    refresh_current_us_rakuten_scope,
 )
 
 
 def _mixed() -> _Store:
     store = _store()
-    snapshot = _snapshot()
-    assert (
-        refresh_current_us_rakuten_scope(
-            store,
-            snapshot=snapshot,
-            catalog_venue_counts=_CATALOG_VENUE_COUNTS,
-            bindings=_bindings(store, snapshot),
-            expected_session=_DAY,
-            cutoff=_CUTOFF,
-        )
-        == "updated"
-    )
+    assert _attach(store, _snapshot()) == "updated"
     return store
 
 

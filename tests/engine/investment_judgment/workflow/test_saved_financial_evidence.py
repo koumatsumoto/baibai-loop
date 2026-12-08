@@ -5,8 +5,12 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from tests.engine.investment_judgment.workflow.test_technical_financial_context import args, seed
-from tests.helpers.archived_technical_financial import stored_publication, stored_row
+from tests.helpers.archived_technical_financial import (
+    archived_context_args,
+    seed_archived_context,
+    stored_publication,
+    stored_row,
+)
 from tests.helpers.discovery_source_examples import BOOK, CASH_FLOW, FORECAST, NOTICE
 from tests.helpers.model_generation import publish_generation
 from tests.helpers.research_selection import selected_target
@@ -35,7 +39,7 @@ from baibai_engine.machine_analysis.screening.selection_store import ScreeningSe
 @pytest.mark.parametrize("recorded", [False, True], ids=["never-recorded", "archived-observation"])
 def test_legacy_observation_is_not_a_recomputed_common_share_fact(tmp_path, recorded):
     source_path, app, workspace = tmp_path / "runs", tmp_path / "app", tmp_path / "workspace"
-    fixed, _, _ = seed(source_path)
+    fixed, _, _ = seed_archived_context(source_path)
     fixed = fixed.model_copy(deep=True, update={"generation_id": "fixed-financial-evidence"})
     ticker = "1234"
     model = fixed.result("company_financials", ticker)
@@ -94,7 +98,7 @@ def test_legacy_observation_is_not_a_recomputed_common_share_fact(tmp_path, reco
     ScreeningSelectionStore(source_path).publish(sid, publication)
     now = read_publication(path=source_path, selection_id=sid).published_at + timedelta(seconds=1)
     original = source_path.read_bytes()
-    arguments = args(source_path, now) | {"screening_selection_id": sid}
+    arguments = archived_context_args(source_path, now) | {"screening_selection_id": sid}
     detail = load_generated_selection_context(**arguments, comparison_tickers=(ticker,))
     archive = detail["screening"]["comparison_rows"][0]
     assert archive["financial_gate"] == row.financial_gate

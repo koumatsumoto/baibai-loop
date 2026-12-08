@@ -4,14 +4,21 @@ import zipfile
 from io import BytesIO
 
 
-def _edinet_csv_zip(rows: list[tuple[str, str, str]]) -> bytes:
+def csv_archive(text: str, *, encoding: str = "utf-16", member: str = "facts.csv") -> bytes:
+    """Wrap the exact text and encoding expected by a single-member EDINET fixture."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(member, text.encode(encoding))
+    return buffer.getvalue()
+
+
+def _edinet_csv_zip(
+    rows: list[tuple[str, str, str]], *, member: str = "XBRL_TO_CSV/sample.csv"
+) -> bytes:
     csv_text = "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join(
         f"{element}\t{context}\tJPY\t{value}" for element, context, value in rows
     )
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("XBRL_TO_CSV/sample.csv", csv_text.encode("utf-16"))
-    return buffer.getvalue()
+    return csv_archive(csv_text, member=member)
 
 
 def damaged_archive_directory() -> bytes:

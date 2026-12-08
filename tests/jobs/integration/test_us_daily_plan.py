@@ -30,8 +30,9 @@ from baibai_engine.machine_analysis.observations.stocks.us_universe import (
 )
 from baibai_jobs.integration.listing_master_current import (
     RakutenListingBinding,
+    apply_listing_market_update,
+    prepare_rakuten_scope_update,
     read_current_listing_master,
-    refresh_current_us_rakuten_scope,
 )
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
@@ -122,17 +123,14 @@ def _attach(store, *, catalog=None, venue_counts=None, restrictions=None, clock=
         for row in (*snapshot.rows, *snapshot.restriction_only)
         if (key := rakuten_listing_key(row.ticker, row.exchange)) in ids
     )
-    assert (
-        refresh_current_us_rakuten_scope(
-            store,
-            snapshot=snapshot,
-            catalog_venue_counts=venue_counts,
-            bindings=bindings,
-            expected_session=_MON,
-            cutoff=_CUTOFF,
-        )
-        == "updated"
+    prepare = prepare_rakuten_scope_update(
+        snapshot=snapshot,
+        catalog_venue_counts=venue_counts,
+        bindings=bindings,
+        expected_session=_MON,
+        cutoff=_CUTOFF,
     )
+    assert apply_listing_market_update(store, "US", prepare) == "updated"
     return read_current_listing_master(store)["US"]
 
 
