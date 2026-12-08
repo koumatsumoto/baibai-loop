@@ -13,7 +13,7 @@ from datetime import date, timedelta
 
 from baibai_engine.data_collection.catalog import SourceDefinition, load_sources
 from baibai_engine.data_collection.receipts.native_sources.documents import read_document_metadata
-from baibai_engine.data_collection.receipts.native_sources.planning_inputs import covered_input_days
+from baibai_engine.data_collection.receipts.native_sources.records import stored_days
 
 DEFAULT_LATEST_LOOKBACK_DAYS = 370
 LATEST_FETCH_LOOKBACK_DAYS = {"daily": 14, "weekly": 60, "monthly": 370, "quarterly": 370}
@@ -139,15 +139,8 @@ def _missing_ranges(
                 (source.source_id, last.isoformat(), first.isoformat()),
             )
         )
-    for (observed,) in connection.execute(
-        "SELECT DISTINCT observed_at FROM economic_source_records "
-        "WHERE source_id = ? AND observed_at BETWEEN ? AND ?",
-        (source.source_id, first.isoformat(), last.isoformat()),
-    ):
-        day = date.fromisoformat(observed)
-        covered.append((day, day))
     covered.extend(
-        (day, day) for day in covered_input_days(connection, source.source_id, first, last)
+        (day, day) for day in stored_days(connection, first, last, source_id=source.source_id)
     )
     if source.provider == "spglobal_pmi":
         for document in read_document_metadata(connection, source.source_id):
