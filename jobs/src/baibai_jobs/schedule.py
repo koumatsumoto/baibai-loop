@@ -15,10 +15,14 @@ BATCH_SCHEDULED_FIRE_TIME = time(13, 43, tzinfo=UTC)
 US_MASTER_SCHEDULED_FIRE_TIME = BATCH_SCHEDULED_FIRE_TIME
 ECONOMIC_SCHEDULED_FIRE_TIME = time(7, 43, tzinfo=UTC)
 EXTERNAL_ASSESSMENT_SCHEDULED_FIRE_TIME = time(10, 13, tzinfo=UTC)
-MARKET_SOURCE_SCHEDULES = {
-    "43 7 * * *": time(7, 43, tzinfo=UTC),
-    "43 8 * * *": time(8, 43, tzinfo=UTC),
-    "13 9 * * *": time(9, 13, tzinfo=UTC),
+# The producer and its watchdog use the same named UTC slots. GitHub sends the cron string.
+MARKET_SCOPE_TIMES = {
+    "inputs": time(7, 43, tzinfo=UTC),
+    "edinet-metrics": time(8, 43, tzinfo=UTC),
+    "financial-edinet-facts": time(9, 13, tzinfo=UTC),
+}
+MARKET_SCHEDULE_SCOPES = {
+    f"{fire.minute} {fire.hour} * * *": scope for scope, fire in MARKET_SCOPE_TIMES.items()
 }
 
 
@@ -50,12 +54,12 @@ def acquisition_target_date(
     return fired.astimezone(_JST).date()
 
 
-def market_source_target_date(
+def market_source_run_slot(
     created_at: datetime | None, *, schedule: str, asof: str = ""
-) -> date:
-    """Use the requested date, or resolve it from the original run clock and cron slot."""
-    fire_time = MARKET_SOURCE_SCHEDULES.get(schedule)
-    if schedule and fire_time is None:
+) -> tuple[str | None, date]:
+    """Resolve the named acquisition scope and the date it serves; manual runs have no slot."""
+    scope = MARKET_SCHEDULE_SCOPES.get(schedule)
+    if schedule and scope is None:
         raise ValueError("unknown market source schedule")
     if asof:
         try:
@@ -64,12 +68,12 @@ def market_source_target_date(
             raise ValueError("asof must use YYYY-MM-DD") from None
         if explicit_day.isoformat() != asof:
             raise ValueError("asof must use YYYY-MM-DD")
-        return explicit_day
+        return scope, explicit_day
     if created_at is None or created_at.utcoffset() is None:
         raise ValueError("timezone-aware market source run clock required")
-    if fire_time is not None:
-        return acquisition_target_date(created_at, fire_time)
-    return created_at.astimezone(_JST).date()
+    if scope is not None:
+        return scope, acquisition_target_date(created_at, MARKET_SCOPE_TIMES[scope])
+    return None, created_at.astimezone(_JST).date()
 
 
 class USMarketRunOriginExpired(ValueError):

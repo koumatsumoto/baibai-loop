@@ -34,11 +34,8 @@ def _display_name(raw: object) -> str | None:
     if isinstance(raw, str):
         # The display label is optional; the receipt still retains the original bytes.
         name = raw if raw.isprintable() else "".join(char for char in raw if category(char) != "Cf")
-        visible = bool(name.strip())
-        if (visible or name != raw) and all(
-            char.isprintable() or category(char) == "Zs" for char in name
-        ):
-            return name if visible else None
+        if all(char.isprintable() or category(char) == "Zs" for char in name):
+            return name if name.strip() else None
     raise ValueError("Alpaca Assets contains an invalid asset name")
 
 

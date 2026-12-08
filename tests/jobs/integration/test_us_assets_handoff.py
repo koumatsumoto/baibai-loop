@@ -37,7 +37,7 @@ def test_private_cli_uses_full_assets_original_and_same_sip_daily_transport(
     daily = tmp_path / "daily"
     rows = [
         _asset(1, "AAPL", name="fixture-name-not-a-log"),
-        _asset(2, "ETF", "ARCA", tradable=False),
+        _asset(2, "ETF", "ARCA", name="   ", tradable=False),
         _asset(3, "OTC3", "OTC"),
     ]
     calls = []

@@ -89,7 +89,7 @@ def _small_pilot_release_policy(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _fixed_publication_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     fixed_now = datetime(2026, 1, 7, tzinfo=UTC)
-    from baibai_jobs.publication import l1_price_export, l1_short_sale_reports_export
+    from baibai_jobs.publication import l1_price_export, l1_trading_activity_export
 
     export_price = l1_price_export.export_dataset_snapshot
     monkeypatch.setattr(
@@ -98,9 +98,9 @@ def _fixed_publication_clock(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda **kwargs: export_price(**{**kwargs, "created_at": fixed_now}),
     )
 
-    export_native = l1_short_sale_reports_export.export_dataset_snapshot
+    export_native = l1_trading_activity_export.export_dataset_snapshot
     monkeypatch.setattr(
-        l1_short_sale_reports_export,
+        l1_trading_activity_export,
         "export_dataset_snapshot",
         lambda **kwargs: export_native(created_at=fixed_now, **kwargs),
     )

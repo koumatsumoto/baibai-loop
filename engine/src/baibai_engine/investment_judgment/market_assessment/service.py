@@ -55,80 +55,75 @@ class AssessmentService:
             document.validate_new_change_evidence()
         initialize_database(self._db_path)
         payload = canonical_json(document.payload())
-        with closing(connect_existing(self._db_path)) as connection:
+        with closing(connect_existing(self._db_path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            try:
-                row = connection.execute(
-                    "SELECT context_id FROM market_context_assessment_head WHERE singleton=1"
-                ).fetchone()
-                current = None if row is None else str(row[0])
-                saved = connection.execute(
-                    "SELECT context_id,schema_version,as_of,published_at,payload,supersedes_id "
-                    "FROM market_context_assessment "
-                    "WHERE context_id=?",
-                    (document.context_id,),
-                ).fetchone()
-                if saved is not None:
-                    if (
-                        str(saved["payload"]) == payload
-                        and saved["supersedes_id"] == expected_head
-                        and current == document.context_id
-                    ):
-                        stored_assessment_from_row(saved)
-                        connection.rollback()
-                        return document
-                    raise AssessmentConflictError(
-                        "context_id already has a different publication state"
-                    )
-                if current != expected_head:
-                    raise AssessmentConflictError(
-                        f"assessment head changed: expected={expected_head!r}, actual={current!r}"
-                    )
-                document.validate_new_change_evidence()
-                # Legacy rows carry an author's claim, not a receipt. Compare against
-                # the nearest receipted ancestor, never against a legacy clock.
-                prior_receipt = connection.execute(
-                    "WITH RECURSIVE lineage(id,parent,version,stamp) AS ("
-                    "SELECT context_id,supersedes_id,schema_version,published_at FROM "
-                    "market_context_assessment WHERE context_id=? UNION SELECT "
-                    "m.context_id,m.supersedes_id,m.schema_version,m.published_at FROM "
-                    "market_context_assessment m JOIN lineage p ON m.context_id=p.parent "
-                    "WHERE p.version<>?) SELECT stamp FROM lineage WHERE version=?",
-                    (current, RECEIPTED_ENVELOPE_VERSION, RECEIPTED_ENVELOPE_VERSION),
-                ).fetchone()
-                recorded_at = require_aware(self._clock())
-                if document.published_at.astimezone(UTC) > recorded_at.astimezone(UTC):
-                    raise ValueError("declared market publication follows its actual receipt")
-                if prior_receipt is not None and recorded_at <= require_aware(
-                    datetime.fromisoformat(str(prior_receipt[0]))
+            row = connection.execute(
+                "SELECT context_id FROM market_context_assessment_head WHERE singleton=1"
+            ).fetchone()
+            current = None if row is None else str(row[0])
+            saved = connection.execute(
+                "SELECT context_id,schema_version,as_of,published_at,payload,supersedes_id "
+                "FROM market_context_assessment "
+                "WHERE context_id=?",
+                (document.context_id,),
+            ).fetchone()
+            if saved is not None:
+                if (
+                    str(saved["payload"]) == payload
+                    and saved["supersedes_id"] == expected_head
+                    and current == document.context_id
                 ):
-                    raise AssessmentConflictError("market writer receipt did not advance")
+                    stored_assessment_from_row(saved)
+                    connection.rollback()
+                    return document
+                raise AssessmentConflictError(
+                    "context_id already has a different publication state"
+                )
+            if current != expected_head:
+                raise AssessmentConflictError(
+                    f"assessment head changed: expected={expected_head!r}, actual={current!r}"
+                )
+            document.validate_new_change_evidence()
+            # Legacy rows carry an author's claim, not a receipt. Compare against
+            # the nearest receipted ancestor, never against a legacy clock.
+            prior_receipt = connection.execute(
+                "WITH RECURSIVE lineage(id,parent,version,stamp) AS ("
+                "SELECT context_id,supersedes_id,schema_version,published_at FROM "
+                "market_context_assessment WHERE context_id=? UNION SELECT "
+                "m.context_id,m.supersedes_id,m.schema_version,m.published_at FROM "
+                "market_context_assessment m JOIN lineage p ON m.context_id=p.parent "
+                "WHERE p.version<>?) SELECT stamp FROM lineage WHERE version=?",
+                (current, RECEIPTED_ENVELOPE_VERSION, RECEIPTED_ENVELOPE_VERSION),
+            ).fetchone()
+            recorded_at = require_aware(self._clock())
+            if document.published_at.astimezone(UTC) > recorded_at.astimezone(UTC):
+                raise ValueError("declared market publication follows its actual receipt")
+            if prior_receipt is not None and recorded_at <= require_aware(
+                datetime.fromisoformat(str(prior_receipt[0]))
+            ):
+                raise AssessmentConflictError("market writer receipt did not advance")
 
-                connection.execute(
-                    (
-                        "INSERT INTO market_context_assessment("
-                        "context_id,schema_version,as_of,published_at,"
-                        "supersedes_id,payload) VALUES(?,?,?,?,?,?)"
-                    ),
-                    (
-                        document.context_id,
-                        RECEIPTED_ENVELOPE_VERSION,
-                        document.as_of.isoformat(),
-                        recorded_at.isoformat(),
-                        current,
-                        payload,
-                    ),
-                )
-                connection.execute(
-                    (
-                        "INSERT INTO market_context_assessment_head(singleton,context_id) "
-                        "VALUES(1,?) "
-                        "ON CONFLICT(singleton) DO UPDATE SET context_id=excluded.context_id"
-                    ),
-                    (document.context_id,),
-                )
-                connection.commit()
-            except BaseException:
-                connection.rollback()
-                raise
+            connection.execute(
+                (
+                    "INSERT INTO market_context_assessment("
+                    "context_id,schema_version,as_of,published_at,"
+                    "supersedes_id,payload) VALUES(?,?,?,?,?,?)"
+                ),
+                (
+                    document.context_id,
+                    RECEIPTED_ENVELOPE_VERSION,
+                    document.as_of.isoformat(),
+                    recorded_at.isoformat(),
+                    current,
+                    payload,
+                ),
+            )
+            connection.execute(
+                (
+                    "INSERT INTO market_context_assessment_head(singleton,context_id) "
+                    "VALUES(1,?) "
+                    "ON CONFLICT(singleton) DO UPDATE SET context_id=excluded.context_id"
+                ),
+                (document.context_id,),
+            )
         return document

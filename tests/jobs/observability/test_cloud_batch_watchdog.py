@@ -27,7 +27,11 @@ from baibai_jobs.observability.watchdog import (
     resolve_run_results,
     resolve_window_end,
 )
-from baibai_jobs.schedule import BATCH_SCHEDULED_FIRE_TIME, batch_target_date
+from baibai_jobs.schedule import (
+    BATCH_SCHEDULED_FIRE_TIME,
+    MARKET_SCHEDULE_SCOPES,
+    batch_target_date,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 WATCHDOG_WORKFLOW = ROOT / ".github/workflows/cloud-batch-watchdog.yml"
@@ -778,11 +782,12 @@ def test_the_batch_run_name_is_the_one_the_watchdog_parses() -> None:
     assert run_name == "${{ format('daily {0}', inputs.asof || '') }}"
 
 
-def test_financial_evening_scope_matches_the_workflow_run_name() -> None:
+def test_market_scopes_match_the_workflow_run_name() -> None:
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/cloud-market-sources.yml").read_text(encoding="utf-8")
     )
-    assert "'13 9 * * *' && 'financial-edinet-facts'" in workflow["run-name"]
+    for cron, scope in MARKET_SCHEDULE_SCOPES.items():
+        assert f"'{cron}' && '{scope}'" in workflow["run-name"]
 
 
 def test_daily_queue_age_reference_matches_the_existing_job_budget():

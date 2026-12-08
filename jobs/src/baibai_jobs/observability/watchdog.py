@@ -35,11 +35,10 @@ from baibai_jobs.observability.discord import (
     sanitize_one_line,
 )
 from baibai_jobs.schedule import (
-    MARKET_SOURCE_SCHEDULES,
+    MARKET_SCOPE_TIMES,
     acquisition_target_date,
     batch_target_date,
     integration_target_date,
-    market_source_target_date,
 )
 
 WATCHED_WORKFLOW = "cloud-daily-batch"
@@ -61,11 +60,6 @@ DAILY_QUEUED_ALERT_AFTER = timedelta(minutes=210)
 # Success is bound to the notice as-of carried by the actual terminal step result.
 RESULT_STEP_PREFIX = "Notify Discord #batch-runs for "
 US_ONLY_RUN_TITLE = "us-market-only"
-MARKET_SCOPE_SCHEDULES = {
-    "inputs": "43 7 * * *",
-    "edinet-metrics": "43 8 * * *",
-    "financial-edinet-facts": "13 9 * * *",
-}
 
 
 class WatchdogInputError(ValueError):
@@ -91,8 +85,8 @@ def run_target_date(*, event: str, display_title: str, created_at: datetime) -> 
                 return integration_target_date(created_at, scheduled=True)
             case ["economic", "all", "all"]:
                 return acquisition_target_date(created_at)
-            case ["market-acquisition", scope] if scope in MARKET_SCOPE_SCHEDULES:
-                return market_source_target_date(created_at, schedule=MARKET_SCOPE_SCHEDULES[scope])
+            case ["market-acquisition", scope] if scope in MARKET_SCOPE_TIMES:
+                return acquisition_target_date(created_at, MARKET_SCOPE_TIMES[scope])
     return None
 
 
@@ -535,7 +529,7 @@ def main(
             retained = []
             for row in payload["workflow_runs"]:
                 title = str(row.get("display_title", ""))
-                for scope in (*MARKET_SCOPE_SCHEDULES, "all"):
+                for scope in (*MARKET_SCOPE_TIMES, "all"):
                     if title.startswith("market-acquisition " + scope):
                         scopes[row["id"]] = scope
                         retained.append(row)
@@ -573,11 +567,9 @@ def main(
                     tuple(run for run in runs if scopes.get(run.run_id) in {scope, "all"}),
                     window_end=window_end,
                     window_hours=args.window_hours,
-                    target_date=acquisition_target_date(
-                        window_end, MARKET_SOURCE_SCHEDULES[schedule]
-                    ),
+                    target_date=acquisition_target_date(window_end, fire_time),
                 )
-                for scope, schedule in MARKET_SCOPE_SCHEDULES.items()
+                for scope, fire_time in MARKET_SCOPE_TIMES.items()
             }
             missing_market_slots = tuple(
                 (scope, item.check_date) for scope, item in verdicts.items() if item.alerting

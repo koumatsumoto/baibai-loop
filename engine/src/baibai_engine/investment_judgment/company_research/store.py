@@ -105,15 +105,9 @@ class ResearchStoreService:
         # model_copy/model_construct can bypass nested document/source validation.
         draft = ResearchDraft.model_validate(draft.model_dump(mode="python"))
         initialize_database(self._db_path)
-        with closing(connect_existing(self._db_path)) as connection:
+        with closing(connect_existing(self._db_path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            try:
-                result = self._save(connection, draft)
-                connection.commit()
-                return result
-            except BaseException:
-                connection.rollback()
-                raise
+            return self._save(connection, draft)
 
     def _save(self, connection: sqlite3.Connection, draft: ResearchDraft) -> ResearchRecord:
         payload = canonical_json(draft.document.model_dump(mode="json"))

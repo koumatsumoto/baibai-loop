@@ -94,15 +94,9 @@ class RetrospectiveStoreService:
 
     def save(self, draft: RetrospectiveDraft) -> RetrospectiveRecord:
         draft = RetrospectiveDraft.model_validate(draft.model_dump(mode="python"))
-        with closing(connect_existing(self._db_path)) as connection:
+        with closing(connect_existing(self._db_path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            try:
-                result = self._save(connection, draft)
-                connection.commit()
-                return result
-            except BaseException:
-                connection.rollback()
-                raise
+            return self._save(connection, draft)
 
     def _save(
         self, connection: sqlite3.Connection, draft: RetrospectiveDraft
