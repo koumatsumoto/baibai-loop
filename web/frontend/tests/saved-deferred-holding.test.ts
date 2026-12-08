@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedDeferItemView, SavedHoldingPositionView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { reviewedDeferFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const position: SavedHoldingPositionView = {
   quantity: 100,
@@ -13,7 +11,7 @@ const position: SavedHoldingPositionView = {
   inputs_checked_at: '2026-10-27T16:10:00+09:00',
   ledger_as_of: '2026-10-26T17:00:00+09:00',
 }
-const render = (item: SavedDeferItemView) => renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+const render = (item: SavedDeferItemView) => renderProposalItem(item)
 
 describe('判断保留にも残る保存保有', () => {
   it.each([reviewedDeferFixture, unassessedDeferFixture])('評価有無と独立に保存数量・原価・時計を残す', item => {

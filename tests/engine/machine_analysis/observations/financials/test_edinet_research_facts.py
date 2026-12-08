@@ -14,7 +14,6 @@ from tests.jobs.acquisition.test_edinet_archive_native_acquisition import DAY, f
 
 from baibai_engine.data_collection.providers.edinet.annual_filings import (
     annual_documents,
-    latest_annual_filing,
     usable_document,
 )
 from baibai_engine.data_collection.providers.edinet.archives import retain_source_archive
@@ -520,13 +519,15 @@ def test_new_correction_failure_preserves_original_and_does_not_reuse_it(tmp_pat
 
 
 def selected_filing(path, cutoff):
-    doc = latest_annual_filing(document_inventory(path, date.fromisoformat(cutoff)), "1873")
-    if doc is None:
+    # These saved fixtures contain one issuer. Inspect its actual selected final revision.
+    filings = annual_documents(document_inventory(path, date.fromisoformat(cutoff)))
+    if not filings:
         return None
+    doc = filings[-1]
     return (
         doc["docID"],
         doc.get("submitDateTime"),
-        doc["_research_annual_period_end"],
+        doc["periodEnd"],
         "usable" if usable_document(doc) else "validity_unknown",
     )
 
@@ -542,7 +543,7 @@ def test_query_selects_latest_before_validity_and_handles_events(tmp_path):
     assert selected_filing(path, "2026-08-01") == (
         "S100CORR",
         "2026-08-01 10:00",
-        "2026-03-31",
+        None,  # the correction did not disclose a period end of its own
         "validity_unknown",
     )
     correction.update(xbrlFlag="1", parentDocID="S100LOST")
@@ -949,7 +950,7 @@ def test_orphan_correction_is_scoped_to_its_fiscal_period(tmp_path, description_
     insert_documents(path, documents)
     selected = selected_filing(path, "2024-12-21")
     if expected:
-        assert selected == ("S100UZ4I", "2024-12-20 11:36", "2024-03-31", "usable")
+        assert selected == ("S100UZ4I", "2024-12-20 11:36", None, "usable")
     else:
         assert selected is None
 
@@ -1026,7 +1027,6 @@ def test_quarantined_latest_family_cannot_make_previous_annual_current(tmp_path,
     assert selected_filing(path, "2027-06-30")[0] == "S100NEW1"
     insert_documents(path, [event])
     assert annual_documents([old, new, event]) == []
-    assert latest_annual_filing([old, new, event], "1873") is None
     assert selected_filing(path, "2027-07-02") is None
     # Explicit retained history can still be maintained; it is not selected as current.
     assert [

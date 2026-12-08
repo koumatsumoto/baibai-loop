@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedBuyCapitalComparisonView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { buyFixture, holdFixture, partialBuyFixture, reviewedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const comparison: SavedBuyCapitalComparisonView = {
   scope: 'available_cash_only', execution_assumption: 'full_fill_at_limit',
@@ -22,7 +20,7 @@ const comparison: SavedBuyCapitalComparisonView = {
 }
 
 function render(value = comparison) {
-  return renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...buyFixture, saved_buy_comparison: value } }))
+  return renderProposalItem({ ...buyFixture, saved_buy_comparison: value })
 }
 
 describe('指値の年率と固定価値の遅延感応度', () => {
@@ -49,7 +47,7 @@ describe('指値の年率と固定価値の遅延感応度', () => {
   })
 
   it.each([holdFixture, reviewedDeferFixture, partialBuyFixture])('対象外/条件不足へ時間算術を足さない: $action', item => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html).not.toContain('保存指値での年率と遅延感応度')
     expect(html).not.toContain('4.8809 %')
   })

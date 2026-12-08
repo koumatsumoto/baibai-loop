@@ -13,7 +13,7 @@ from tests.engine.investment_judgment.workflow.test_economic_screening_context i
     NOW,
     seed_economic_generation,
 )
-from tests.engine.investment_judgment.workflow.test_technical_financial_context import seed
+from tests.helpers.archived_technical_financial import seed_archived_context
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
 
@@ -75,7 +75,7 @@ def test_explicit_legacy_detail_has_only_requested_original_rows_no_ledger(
 ):
     runs, app = tmp_path / "runs", tmp_path / "app"
     if edition == "technical":
-        _, pub, now = seed(runs)
+        _, pub, now = seed_archived_context(runs)
         identity, wanted, absent = "technical-policy", "2345", "9999"
     else:
         _, pub = seed_economic_generation(runs)
@@ -132,7 +132,7 @@ def test_implicit_unindexed_publication_does_not_authorize_archived_evidence(
     tmp_path, monkeypatch, capsys, scope, with_earlier_index
 ):
     runs, app = tmp_path / "runs", tmp_path / "app"
-    gen, archive, now = seed(runs)
+    gen, archive, now = seed_archived_context(runs)
     archived_at = read_publication(path=runs, selection_id="technical-policy").published_at
     if with_earlier_index:
         identity = discovery_publication_id(gen.generation_id)
@@ -182,7 +182,7 @@ def test_all_selection_editions_keep_portfolio_replay_opt_in(
     tmp_path, monkeypatch, capsys, holdings
 ):
     runs, app = tmp_path / "runs", tmp_path / "app"
-    gen, old, _ = seed(runs)
+    gen, old, _ = seed_archived_context(runs)
     identity = discovery_publication_id(gen.generation_id)
     indexed = ScreeningSelection(
         gen.generation_id,

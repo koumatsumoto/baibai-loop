@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from datetime import date
@@ -51,7 +50,7 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsAdjustmentFactorEvent,
     PriceBar,
 )
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import normalize_json_object
 from baibai_engine.primitives.stocks import normalize_ticker
 
 
@@ -162,25 +161,23 @@ def generate_financial_and_price_models(
             + "-accounting-flags-v2-provider-capital-v1"
             "-cf-details-v2-book-source-v2-balance-context-v3-cfo-source-v1"
             f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2",
-            payload=json.loads(
-                canonical_json(
-                    {
-                        "as_of": as_of,
-                        "read_semantics": "retained_disclosures_through_as_of_not_receipt_vintage",
-                        "earnings_price": asdict(earnings),
-                        "capital_action_evidence": [asdict(action) for action in capital_actions],
-                        "provider_capital_observation": provider_capital,
-                        "earnings_basis": REPORTED_PROFIT_BASIS,
-                        "earnings_composition_basis": (
-                            "selected_retained_pdf_restated_display_amounts"
-                            if pdf_selection is not None and pdf_selection.current is not None
-                            else "latest_reported_period_amounts_not_restatement_reconciled"
-                        ),
-                        "expected_price_date": expected_price_date,
-                        "financial": financial,
-                        "ttm_rules": ttm_rules.model_dump(mode="json"),
-                    }
-                )
+            payload=normalize_json_object(
+                {
+                    "as_of": as_of,
+                    "read_semantics": "retained_disclosures_through_as_of_not_receipt_vintage",
+                    "earnings_price": asdict(earnings),
+                    "capital_action_evidence": [asdict(action) for action in capital_actions],
+                    "provider_capital_observation": provider_capital,
+                    "earnings_basis": REPORTED_PROFIT_BASIS,
+                    "earnings_composition_basis": (
+                        "selected_retained_pdf_restated_display_amounts"
+                        if pdf_selection is not None and pdf_selection.current is not None
+                        else "latest_reported_period_amounts_not_restatement_reconciled"
+                    ),
+                    "expected_price_date": expected_price_date,
+                    "financial": financial,
+                    "ttm_rules": ttm_rules.model_dump(mode="json"),
+                }
             ),
         ),
         GeneratedModel(
@@ -193,6 +190,6 @@ def generate_financial_and_price_models(
             model_id="technical_analysis",
             subject=ticker,
             calculation_revision=TECHNICAL_CALCULATION_REVISION,
-            payload=json.loads(canonical_json(technical)),
+            payload=normalize_json_object(technical),
         ),
     )

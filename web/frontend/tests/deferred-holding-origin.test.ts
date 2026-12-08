@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedDeferItemView, SavedHoldingOriginView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { assessmentFixture, reviewedDeferFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const original = assessmentFixture('original-a')
 const origin: SavedHoldingOriginView = {
@@ -17,7 +15,7 @@ const position = {
   quantity: 100, quantity_basis_confirmed: false, cost_yen: '90000',
   inputs_checked_at: '2026-10-27T16:10:00+09:00', ledger_as_of: '2026-10-26T17:00:00+09:00',
 }
-const render = (item: SavedDeferItemView) => renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+const render = (item: SavedDeferItemView) => renderProposalItem(item)
 
 describe('判断保留の当初理由は現在の採用仮説ではない', () => {
   it.each([reviewedDeferFixture, unassessedDeferFixture])('今回評価の有無と別に当初理由と反証条件を残す', item => {

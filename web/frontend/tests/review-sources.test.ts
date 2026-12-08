@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedAssessmentView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { assessmentFixture, buyFixture, holdFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 function assessment(label = 'current'): SavedAssessmentView {
   const pair = assessmentFixture(label)
@@ -18,7 +16,7 @@ function assessment(label = 'current'): SavedAssessmentView {
   return pair
 }
 function render(pair: SavedAssessmentView) {
-  return renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...buyFixture, assessment: pair } }))
+  return renderProposalItem({ ...buyFixture, assessment: pair })
 }
 function reviewSection(html: string) {
   return html.split('独立検証の保存確認資料')[1].split('作者の最も強い反対論')[0]
@@ -52,7 +50,7 @@ describe('独立Reviewの保存確認資料', () => {
 
   it('当初と今回の検証対象を別々に表示する', () => {
     const item = { ...holdFixture, original_assessment: assessment('original'), assessment: assessment('current') }
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html.match(/独立検証の保存確認資料/g)).toHaveLength(2)
     for (const label of ['original', 'current']) {
       const section = reviewSection(html.split(`${label}の検証範囲`)[1])
@@ -96,7 +94,7 @@ describe('独立Reviewの保存確認資料', () => {
   })
 
   it('未評価deferへReviewや資料を作らない', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: unassessedDeferFixture }))
+    const html = renderProposalItem(unassessedDeferFixture)
     expect(html).toContain('判断保留 · defer')
     expect(html).not.toContain('独立検証の保存確認資料')
   })

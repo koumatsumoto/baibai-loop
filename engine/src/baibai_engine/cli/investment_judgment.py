@@ -8,13 +8,14 @@ read-only stock-assessment-evaluate and calculate commands retain their own exit
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import sqlite3
 import sys
 from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, TextIO, cast
 
 import yaml
 from pydantic import ValidationError
@@ -110,26 +111,33 @@ def _proposal_listing_reader(path: Path | None) -> ProposalListingReader | None:
     return read
 
 
+# 実行と help/手順書の検証は同じ委譲先をたどる。固定時計を受ける入口だけ now を渡す。
+_DELEGATES = {
+    "proposal-records": ("baibai_engine.cli.proposal_records", False),
+    "company-research": ("baibai_engine.cli.company_research", True),
+    "judgment-retrospective": ("baibai_engine.cli.judgment_retrospective", True),
+    "market-context": ("baibai_engine.cli.market_assessment", True),
+    "shared-context": ("baibai_engine.cli.shared_model_context", False),
+    "calculate": ("baibai_engine.cli.assessment_calculation", False),
+    "stock-assessment-evaluate": ("baibai_engine.cli.stock_assessment", True),
+}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-engine investment-judgment")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser(
-        "proposal-records", help="proposal corrections and human reports", add_help=False
-    )
-    subparsers.add_parser(
-        "market-context", help="explicit market judgment and saved history", add_help=False
-    )
-    subparsers.add_parser(
-        "company-research", help="save/revisit partial company research", add_help=False
-    )
-    subparsers.add_parser(
-        "judgment-retrospective",
-        help="compare a saved judgment with later evidence",
-        add_help=False,
-    )
-    subparsers.add_parser(
-        "shared-context", help="discover/read fixed shared model subjects", add_help=False
-    )
+
+    def delegate(name: str, description: str) -> None:
+        module, _ = _DELEGATES[name]
+        subparsers.add_parser(name, help=description, add_help=False).set_defaults(
+            delegated_module=module
+        )
+
+    delegate("proposal-records", "proposal corrections and human reports")
+    delegate("market-context", "explicit market judgment and saved history")
+    delegate("company-research", "save/revisit partial company research")
+    delegate("judgment-retrospective", "compare a saved judgment with later evidence")
+    delegate("shared-context", "discover/read fixed shared model subjects")
     context_parser = subparsers.add_parser(
         "selection-context", help="read saved inputs for AI target selection"
     )
@@ -231,16 +239,8 @@ def build_parser() -> argparse.ArgumentParser:
     review_parser.add_argument("--ticker", required=True)
     review_parser.add_argument("--force", action="store_true")
 
-    subparsers.add_parser(
-        "stock-assessment-evaluate",
-        help="evaluate a Stock Assessment draft (read-only)",
-        add_help=False,
-    )
-    subparsers.add_parser(
-        "calculate",
-        help="calculate draft numbers from typed inputs (JSON, no writes)",
-        add_help=False,
-    )
+    delegate("stock-assessment-evaluate", "evaluate a Stock Assessment draft (read-only)")
+    delegate("calculate", "calculate draft numbers from typed inputs (JSON, no writes)")
     promote_parser = subparsers.add_parser(
         "stock-assessment-promote", help="publish the immutable Stock Assessment/Review pair"
     )
@@ -281,36 +281,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else list(argv)
-    if arguments and arguments[0] == "proposal-records":
-        from baibai_engine.cli.proposal_records import main as proposal_records_main
-
-        return proposal_records_main(arguments[1:])
-    if arguments and arguments[0] == "company-research":
-        from baibai_engine.cli.company_research import main as company_research_main
-
-        return company_research_main(arguments[1:], now=now)
-    if arguments and arguments[0] == "judgment-retrospective":
-        from baibai_engine.cli.judgment_retrospective import main as judgment_retrospective_main
-
-        return judgment_retrospective_main(arguments[1:], now=now)
-    if arguments and arguments[0] == "market-context":
-        from baibai_engine.cli.market_assessment import main as market_context_main
-
-        return market_context_main(arguments[1:], now=now)
-    if arguments and arguments[0] == "shared-context":
-        from baibai_engine.cli.shared_model_context import main as shared_context_main
-
-        return shared_context_main(arguments[1:])
-    if arguments and arguments[0] == "calculate":
-        from baibai_engine.cli.assessment_calculation import main as calculate_main
-
-        return calculate_main(arguments[1:])
-    if arguments and arguments[0] == "stock-assessment-evaluate":
-        # Returned unwrapped: evaluation reports "not assessment-ready" as exit 2,
-        # which is not this CLI's usage/data/conflict code set.
-        from baibai_engine.cli.stock_assessment import main as evaluate_main
-
-        return evaluate_main(arguments[1:], now=now)
+    if arguments and (delegate := _DELEGATES.get(arguments[0])) is not None:
+        module, receives_clock = delegate
+        run = importlib.import_module(module).main
+        # 子コマンドの終了コードは親のエラーに読み替えない。
+        return cast(int, run(arguments[1:], now=now) if receives_clock else run(arguments[1:]))
     parser = build_parser()
     args = parser.parse_args(arguments)
     out = sys.stdout

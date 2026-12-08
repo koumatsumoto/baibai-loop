@@ -5,13 +5,9 @@ from datetime import UTC, date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from tests.jobs.integration.test_alpaca_research_scope import (
-    _CLOSE as _ALPACA_CLOSE,
-)
-from tests.jobs.integration.test_alpaca_research_scope import (
-    _asset,
-    _receipt,
-)
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _ALPACA_CLOSE
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.jobs.integration.test_listing_master_current import _refresh, _Store
 from tests.jobs.integration.test_us_technical_input import _CUTOFF as _TECHNICAL_CUTOFF
 from tests.jobs.integration.test_us_technical_input import _DAYS, _calendars
@@ -30,8 +26,9 @@ from baibai_engine.machine_analysis.observations.stocks.us_universe import (
 )
 from baibai_jobs.integration.listing_master_current import (
     RakutenListingBinding,
+    apply_listing_market_update,
+    prepare_rakuten_scope_update,
     read_current_listing_master,
-    refresh_current_us_rakuten_scope,
 )
 from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
@@ -122,17 +119,14 @@ def _attach(store, *, catalog=None, venue_counts=None, restrictions=None, clock=
         for row in (*snapshot.rows, *snapshot.restriction_only)
         if (key := rakuten_listing_key(row.ticker, row.exchange)) in ids
     )
-    assert (
-        refresh_current_us_rakuten_scope(
-            store,
-            snapshot=snapshot,
-            catalog_venue_counts=venue_counts,
-            bindings=bindings,
-            expected_session=_MON,
-            cutoff=_CUTOFF,
-        )
-        == "updated"
+    prepare = prepare_rakuten_scope_update(
+        snapshot=snapshot,
+        catalog_venue_counts=venue_counts,
+        bindings=bindings,
+        expected_session=_MON,
+        cutoff=_CUTOFF,
     )
+    assert apply_listing_market_update(store, "US", prepare) == "updated"
     return read_current_listing_master(store)["US"]
 
 

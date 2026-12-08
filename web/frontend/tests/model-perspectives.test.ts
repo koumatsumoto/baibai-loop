@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { EstimatedPerspectiveView, SavedModelPerspectiveView, SavedAssessmentView } from '../src/api/types'
 import { ModelPerspectives } from '../src/components/ModelPerspectives'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { assessmentFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 function render(assessment: SavedAssessmentView) {
   return renderToStaticMarkup(createElement(ModelPerspectives, { assessment }))
@@ -210,9 +210,7 @@ it('合成対照で49明細の作者105・固定観測238を保ち、評価な�
 })
 
 function assertNoAssessment(ticker: string) {
-  const html = renderToStaticMarkup(createElement(ProposalItemCard, {
-    item: { ...unassessedDeferFixture, ticker },
-  }))
+  const html = renderProposalItem({ ...unassessedDeferFixture, ticker })
   expect(html).toContain(ticker)
   expect(html).not.toContain('売買判断の7つの観点')
   expect(html).not.toContain('data-evidence="observation"')

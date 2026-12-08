@@ -20,7 +20,9 @@ from baibai_engine.data_collection.providers.jquants.short_sale_reports_native i
     PREFIX,
     ShortSaleReportsL1,
 )
-from baibai_engine.machine_analysis.generation.short_sale_reports_inputs import INPUT_PREFIX
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import (
+    SHORT_SALE_REPORTS_INPUT,
+)
 from baibai_jobs.acquisition.jquants_short_sale_reports_native import (
     acquire_short_sale_reports_native,
 )
@@ -251,7 +253,9 @@ def test_monthly_fixed_input_reuses_old_metadata_and_no_whole_history_body(tmp_p
     old_day = DAY.replace(month=9, day=1)
     owner.commit([attempt("old", day=old_day), attempt("new")])
     saved = fixed_input(store, owner.fixed(), start=old_day, end=DAY, evaluated_at=AT)
-    months = {key for key in store.values if key.startswith(INPUT_PREFIX + "months/")}
+    months = {
+        key for key in store.values if key.startswith(SHORT_SALE_REPORTS_INPUT.prefix + "months/")
+    }
     assert len(months) == 2
     before = len(store.put_keys)
     owner.commit([attempt("equal", at=AT + timedelta(hours=1))])
@@ -259,7 +263,9 @@ def test_monthly_fixed_input_reuses_old_metadata_and_no_whole_history_body(tmp_p
         store, owner.fixed(), start=old_day, end=DAY, evaluated_at=AT + timedelta(hours=2)
     )
     new_months = [
-        key for key in store.put_keys[before:] if key.startswith(INPUT_PREFIX + "months/")
+        key
+        for key in store.put_keys[before:]
+        if key.startswith(SHORT_SALE_REPORTS_INPUT.prefix + "months/")
     ]
     assert len(new_months) == 1
     assert saved.sha256 != newer.sha256

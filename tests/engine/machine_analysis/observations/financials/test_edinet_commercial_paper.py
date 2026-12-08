@@ -1,11 +1,10 @@
 """CP残高を借入・社債と区別し、CFの純増減や他scopeを加算しない。"""
 
-import zipfile
 from datetime import date
-from io import BytesIO
 from pathlib import Path
 
 import pytest
+from tests.helpers.edinet_csv_zip import csv_archive
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     build_financial_snapshot,
@@ -23,20 +22,13 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv i
 CP = "jppfs_cor:CommercialPapersLiabilities"
 
 
-def zipped(text):
-    body = BytesIO()
-    with zipfile.ZipFile(body, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16"))
-    return body.getvalue()
-
-
 def test_native_commercial_paper_reaches_reported_balances_without_changing_period_identity():
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / "S100ZEFD.tsv"
     record = parse_csv_zip_metric_record(
         ticker="5803",
         doc_id="S100ZEFD",
         doc_type_code="160",
-        content=zipped(fixture.read_text()),
+        content=csv_archive(fixture.read_text()),
         submit_datetime="2026-11-11 10:55",
         period_start=date(2026, 4, 1),
         period_end=date(2027, 3, 31),
@@ -84,7 +76,7 @@ def parse(rows, *, kind="160", context="InterimInstant"):
         ]
     )
     return parse_csv_zip_metric_record(
-        ticker="0000", doc_id="S100TEST", doc_type_code=kind, content=zipped(text)
+        ticker="0000", doc_id="S100TEST", doc_type_code=kind, content=csv_archive(text)
     )
 
 

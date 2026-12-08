@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
@@ -46,19 +45,15 @@ _CONTRACT = FullDayInputContract(
     "jquants-price-selection-v1",
     "jquants-price-month-v1",
 )
-_PRE_CALENDAR_PROOF_CONTRACT = replace(_CONTRACT, input_format="jquants-price-input-v1")
 
 
 class SavedPriceProjectionRevisionMismatch(ValueError):
     """This code cannot reproduce the finalized price projection claimed by the input."""
 
 
-def _price_selection_contract(input_format: object) -> FullDayInputContract:
-    if input_format == _CONTRACT.input_format:
-        return _CONTRACT
-    if input_format == _PRE_CALENDAR_PROOF_CONTRACT.input_format:
-        return _PRE_CALENDAR_PROOF_CONTRACT
-    raise ValueError("unsupported fixed price input format")
+def _require_price_format(input_format: object) -> None:
+    if input_format != INPUT_FORMAT:
+        raise ValueError("unsupported fixed price input format")
 
 
 def with_calendar_closures(
@@ -169,7 +164,7 @@ def rehydrate_price_input(
 ) -> tuple[VerifiedNativeInput, tuple[date, date]]:
     """Verify the finalized envelope, projection recipe and interval without reading L1."""
     fixed = rehydrate_native_input(saved, source="price")
-    _price_selection_contract(fixed.descriptor.get("format"))
+    _require_price_format(fixed.descriptor.get("format"))
     summary = fixed.descriptor.get("summary")
     if not isinstance(summary, Mapping):
         raise ValueError("native price input requires a selection summary")
@@ -192,5 +187,5 @@ def read_price_input(
     store: ObjectStore, descriptor: dict[str, JsonValue], *, days: Sequence[date]
 ) -> dict[str, Any]:
     """Read the raw selection independently of the code that projected it."""
-    contract = _price_selection_contract(descriptor.get("format"))
-    return read_full_day_input(store, descriptor, days=days, contract=contract)
+    _require_price_format(descriptor.get("format"))
+    return read_full_day_input(store, descriptor, days=days, contract=_CONTRACT)

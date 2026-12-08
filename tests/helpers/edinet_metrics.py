@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import zipfile
 from dataclasses import dataclass, field
 from datetime import date
-from io import BytesIO
 
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
+from tests.helpers.edinet_csv_zip import _edinet_csv_zip as archive_from_rows
 
 
 @dataclass
@@ -56,13 +55,7 @@ def _edinet_csv_zip(*, include_debt: bool = True) -> bytes:
                 ("jppfs_cor:LongTermLoansPayable", "CurrentYearInstant", "300"),
             ]
         )
-    text = "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join(
-        f"{element}\t{context}\tJPY\t{value}" for element, context, value in rows
-    )
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("XBRL_TO_CSV/test.csv", text.encode("utf-16"))
-    return buffer.getvalue()
+    return archive_from_rows(rows, member="XBRL_TO_CSV/test.csv")
 
 
 def _edinet_document(

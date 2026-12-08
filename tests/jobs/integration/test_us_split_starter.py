@@ -8,7 +8,9 @@ from uuid import UUID
 
 import pytest
 from httpx2 import MockTransport
-from tests.jobs.integration.test_alpaca_research_scope import _CLOSE, _asset, _receipt
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.jobs.integration.test_listing_master_current import _Store
 from tests.jobs.integration.test_us_technical_handoff import (
     _AUTH,

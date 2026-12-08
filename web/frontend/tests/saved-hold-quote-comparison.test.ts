@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedHoldItemView, SavedHoldQuoteComparisonView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { buyFixture, holdFixture, sellFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const comparison: SavedHoldQuoteComparisonView = {
   price_context: 'saved_hold_quote',
@@ -30,7 +28,7 @@ const item: SavedHoldItemView = {
     downside: { terminal_value_per_share_yen: '700', cash_distribution_per_share_yen: '0', annualized_return_pct: '-36.3636', calculation: '合成の下方。', source_ids: [], sources: [] },
   } },
 }
-const render = (value: SavedHoldItemView) => renderToStaticMarkup(createElement(ProposalItemCard, { item: value }))
+const render = (value: SavedHoldItemView) => renderProposalItem(value)
 
 describe('十分性を確認した保存 hold の終値比較', () => {
   it('元評価価格・保存終値と今後の条件付き見返りを分ける', () => {
@@ -60,6 +58,6 @@ describe('十分性を確認した保存 hold の終値比較', () => {
     expect(html).not.toContain('<script>escape')
   })
   it('buyとsellへhold比較を追加しない', () => {
-    for (const value of [buyFixture, sellFixture]) expect(renderToStaticMarkup(createElement(ProposalItemCard, { item: value }))).not.toContain('保存終値で確認した保有の見返り')
+    for (const value of [buyFixture, sellFixture]) expect(renderProposalItem(value)).not.toContain('保存終値で確認した保有の見返り')
   })
 })

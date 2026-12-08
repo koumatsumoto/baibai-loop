@@ -1,11 +1,10 @@
 """中間の報告CFを、完全FCF・年次・別scopeへ昇格せず保持する。"""
 
-import zipfile
 from datetime import date
-from io import BytesIO
 from pathlib import Path
 
 import pytest
+from tests.helpers.edinet_csv_zip import csv_archive
 
 from baibai_engine.machine_analysis.models.company_financials.reported_flows import (
     _reported_flows,
@@ -21,13 +20,6 @@ CONSOLIDATED = "jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI"
 STANDARD = "jpdei_cor:AccountingStandardsDEI"
 
 
-def zipped(text):
-    body = BytesIO()
-    with zipfile.ZipFile(body, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16"))
-    return body.getvalue()
-
-
 def parse(rows, *, kind="160", consolidated="true", standard="Japan GAAP"):
     context = "InterimDuration" if kind in {"160", "170"} else "CurrentYTDDuration"
     text = "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join(
@@ -40,7 +32,7 @@ def parse(rows, *, kind="160", consolidated="true", standard="Japan GAAP"):
         ]
     )
     return parse_csv_zip_metric_record(
-        ticker="0000", doc_id="S100TEST", doc_type_code=kind, content=zipped(text)
+        ticker="0000", doc_id="S100TEST", doc_type_code=kind, content=csv_archive(text)
     )
 
 
@@ -88,7 +80,7 @@ def test_native_interim_parts_keep_period_scope_and_unknown_total(
         ticker=ticker,
         doc_id=doc,
         doc_type_code=kind,
-        content=zipped(fixture.read_text()),
+        content=csv_archive(fixture.read_text()),
         period_start=start,
         period_end=end,
     )
@@ -198,7 +190,10 @@ def test_ifrs_parts_do_not_double_count_total_or_upgrade_interim(combined):
 def test_native_interim_working_capital_is_a_breakdown_not_annual_fcf():
     fixture = Path(__file__).parents[4] / "fixtures" / "edinet" / "S100ZEFD.tsv"
     record = parse_csv_zip_metric_record(
-        ticker="5803", doc_id="S100ZEFD", doc_type_code="160", content=zipped(fixture.read_text())
+        ticker="5803",
+        doc_id="S100ZEFD",
+        doc_type_code="160",
+        content=csv_archive(fixture.read_text()),
     )
     flows = _reported_flows(record)
     amounts = flows["amounts"]
@@ -229,7 +224,7 @@ def test_interim_working_capital_requires_operating_cash_in_the_same_period_and_
             "\t".join(row) for row in [*main, *other]
         )
         record = parse_csv_zip_metric_record(
-            ticker="0000", doc_id="S100TEST", doc_type_code="160", content=zipped(text)
+            ticker="0000", doc_id="S100TEST", doc_type_code="160", content=csv_archive(text)
         )
         assert record.ocf_ttm is None
         assert record.ocf_receivables_cash_effect is None

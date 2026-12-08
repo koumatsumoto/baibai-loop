@@ -47,6 +47,10 @@ def _require_schema(connection: sqlite3.Connection) -> bool:
 def ledger_append_head(connection: sqlite3.Connection) -> int:
     if not _require_schema(connection):
         raise LedgerConflictError("ledger has not been imported")
+    return _append_head(connection)
+
+
+def _append_head(connection: sqlite3.Connection) -> int:
     return int(
         connection.execute("SELECT coalesce(max(append_seq), 0) FROM ledger_event").fetchone()[0]
     )
@@ -109,7 +113,7 @@ def load_ledger_in_transaction(
     document = load_ledger_document(connection)
     if document is None:
         raise LedgerConflictError("ledger has not been imported")
-    return document, ledger_append_head(connection)
+    return document, _append_head(connection)
 
 
 def optional_ledger_head(connection: sqlite3.Connection) -> int | None:
@@ -117,10 +121,10 @@ def optional_ledger_head(connection: sqlite3.Connection) -> int | None:
     if not _require_schema(connection):
         return None
     if connection.execute("SELECT 1 FROM ledger_meta WHERE singleton=1").fetchone() is None:
-        if ledger_append_head(connection):
+        if _append_head(connection):
             raise LedgerConflictError("ledger rows exist without metadata")
         return None
-    return ledger_append_head(connection)
+    return _append_head(connection)
 
 
 def load_ledger_events(
@@ -141,7 +145,7 @@ def load_ledger_events(
                 "FROM ledger_event WHERE append_seq<=? "
                 "ORDER BY occurred_at,same_instant_order,append_seq",
                 (append_head,),
-            ).fetchall()
+            )
         )
     else:
         selected = []

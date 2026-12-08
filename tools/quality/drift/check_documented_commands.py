@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import cast
 
 # CI は各 gate を module として起動し、共通のparser解決を再利用する。
-from tools.quality.drift.check_cli_help import DELEGATED_GROUPS, build_parser
+from tools.quality.drift.check_cli_help import build_parser, delegated_parser
 
 _SCAN_DIRECTORIES = (".agents/skills",)
 # Also check readback, holding comparison and the standalone offline Research runbook.
@@ -166,10 +166,10 @@ def _descend(
         prog = f"{prog} {name}"
         remaining = remaining[index + 1 :]
         if not child._actions:
-            module = DELEGATED_GROUPS.get(prog)
-            if module is None:
-                raise _Unresolvable(f"{prog}: delegating stub is not registered")
-            child = build_parser(module)
+            target = delegated_parser(child)
+            if target is None:
+                raise _Unresolvable(f"{prog}: delegating stub has no parser target")
+            child = target
         parser = child
     return parser, remaining
 

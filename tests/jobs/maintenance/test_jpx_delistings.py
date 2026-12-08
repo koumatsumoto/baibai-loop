@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from tests.helpers.http_doubles import FakeSession, html_response, response
+from tests.helpers.jpx_source_store import bundle_ids, copy_jpx_sources
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.lake_release import market_store
 
@@ -84,25 +86,6 @@ def _session(
     for url, answer in answers.items():
         answer.url = url
     return FakeSession(by_url=answers)
-
-
-def _bundle_ids(path: Path) -> list[str]:
-    with sqlite3.connect(path) as conn:
-        return [
-            row[0]
-            for row in conn.execute("SELECT bundle_id FROM jpx_source_bundles ORDER BY rowid")
-        ]
-
-
-def _copy_raw_only(source: Path, target: Path) -> None:
-    with sqlite3.connect(source) as src, open_connection(target) as dst:
-        for table in ("jpx_source_bundles", "jpx_source_responses"):
-            rows = src.execute(f"SELECT * FROM {table}").fetchall()
-            count = len(src.execute(f"PRAGMA table_info({table})").fetchall())
-            dst.executemany(
-                f"INSERT INTO {table} VALUES ({','.join('?' for _ in range(count))})", rows
-            )
-        dst.commit()
 
 
 def _record(
@@ -229,8 +212,8 @@ def test_refresh_replaces_observed_pages_and_old_bundle_can_be_replayed(tmp_path
     first = JPXRefresh(sqlite_path=path, session=first_session).refresh_delistings_snapshot(ASOF)
     assert first_session.calls == [JPX_DELISTING_INDEX_URL, ARCHIVE]
     assert [row.ticker for row in first] == ["1000", "2000"]
-    with sqlite3.connect(path) as conn:
-        first_bundle = read_complete_bundle(conn, _bundle_ids(path)[0])
+    with closing(sqlite3.connect(path)) as conn:
+        first_bundle = read_complete_bundle(conn, bundle_ids(conn)[0])
     assert first_bundle.expected_resources == (
         ("index", JPX_DELISTING_INDEX_URL),
         ("page:0", ARCHIVE),
@@ -250,12 +233,12 @@ def test_refresh_replaces_observed_pages_and_old_bundle_can_be_replayed(tmp_path
     )
     assert [(row.ticker, row.reason) for row in second] == [("2000", "訂正買収")]
     assert read_jpx_delistings(path) == second
-    with sqlite3.connect(path) as conn:
-        second_bundle = read_complete_bundle(conn, _bundle_ids(path)[1])
+    with closing(sqlite3.connect(path)) as conn:
+        second_bundle = read_complete_bundle(conn, bundle_ids(conn)[1])
     assert second_bundle.expected_resources == (("index", JPX_DELISTING_INDEX_URL),)
 
     clean = tmp_path / "clean.sqlite"
-    _copy_raw_only(path, clean)
+    copy_jpx_sources(path, clean)
     assert rebuild_jpx_snapshot(clean, second_bundle.bundle_id) == second
     assert read_jpx_delistings(clean) == second
     assert rebuild_jpx_snapshot(path, second_bundle.bundle_id) == second
@@ -274,8 +257,8 @@ def test_archive_http_failure_and_malformed_200_keep_previous_view(tmp_path: Pat
     failing = _session(_index(), b"unavailable", archive_status=503)
     with pytest.raises(JPXProviderError, match="HTTP 503"):
         JPXRefresh(sqlite_path=path, session=failing).refresh_delistings_snapshot(ASOF)
-    with sqlite3.connect(path) as conn:
-        partial = read_bundle(conn, _bundle_ids(path)[1])
+    with closing(sqlite3.connect(path)) as conn:
+        partial = read_bundle(conn, bundle_ids(conn)[1])
     assert partial.completed_at is None
     assert partial.expected_resources == (("index", JPX_DELISTING_INDEX_URL), ("page:0", ARCHIVE))
     assert [(r.resource_name, r.response.body) for r in partial.responses] == [("index", _index())]
@@ -286,8 +269,8 @@ def test_archive_http_failure_and_malformed_200_keep_previous_view(tmp_path: Pat
         JPXRefresh(
             sqlite_path=path, session=_session(_index(), malformed)
         ).refresh_delistings_snapshot(ASOF)
-    with sqlite3.connect(path) as conn:
-        completed = read_complete_bundle(conn, _bundle_ids(path)[2])
+    with closing(sqlite3.connect(path)) as conn:
+        completed = read_complete_bundle(conn, bundle_ids(conn)[2])
     assert (
         next(r.response.body for r in completed.responses if r.resource_name == "page:0")
         == malformed
@@ -319,7 +302,7 @@ def test_retained_manifest_must_match_index_links(tmp_path: Path) -> None:
 
     path = tmp_path / "market.sqlite"
     now = datetime.now(UTC)
-    with open_connection(path) as conn:
+    with closing(open_connection(path)) as conn, conn:
         bundle_id = create_bundle(
             conn, "delistings", ASOF, now, (("index", JPX_DELISTING_INDEX_URL),)
         )
@@ -343,11 +326,10 @@ def test_store_replaces_and_rolls_back_duplicate_or_sql_failure(tmp_path: Path) 
     with pytest.raises(sqlite3.IntegrityError):
         store_jpx_delistings(path, (newer, newer))
     assert read_jpx_delistings(path) == (old,)
-    with open_connection(path) as conn:
+    with closing(open_connection(path)) as conn, conn:
         conn.execute(
             "CREATE TRIGGER stop_delisting_insert BEFORE INSERT ON jpx_delistings BEGIN SELECT RAISE(ABORT, 'test failure'); END"
         )
-        conn.commit()
     with pytest.raises(sqlite3.IntegrityError, match="test failure"):
         store_jpx_delistings(path, (newer,))
     assert read_jpx_delistings(path) == (old,)
@@ -362,9 +344,10 @@ def test_rebuild_cli_and_reader_are_offline(
     JPXRefresh(
         sqlite_path=path, session=_session(_index(), _archive())
     ).refresh_delistings_snapshot(ASOF)
-    bundle_id = _bundle_ids(path)[0]
+    with closing(sqlite3.connect(path)) as conn:
+        bundle_id = bundle_ids(conn)[0]
     clean = tmp_path / "clean.sqlite"
-    _copy_raw_only(path, clean)
+    copy_jpx_sources(path, clean)
     with (
         patch.object(app, "load_project_env", side_effect=AssertionError("env")),
         patch("requests.Session", side_effect=AssertionError("HTTP")),
@@ -400,7 +383,8 @@ def test_fixed_release_roundtrip_and_rebuild_from_retained_bundle(
     ).refresh_delistings_snapshot(ASOF)
     body = _index(linked=False)
     JPXRefresh(sqlite_path=source_path, session=_session(body)).refresh_delistings_snapshot(ASOF)
-    bundle_id = _bundle_ids(source_path)[1]
+    with closing(sqlite3.connect(source_path)) as conn:
+        bundle_id = bundle_ids(conn)[1]
     expected = read_jpx_delistings(source_path)
     assert [row.ticker for row in expected] == ["2000"]
     dataset = LAKE_DATASETS["jpx.delistings"]
@@ -435,7 +419,7 @@ def test_fixed_release_roundtrip_and_rebuild_from_retained_bundle(
     )
     destination = tmp_path / "hydrated.sqlite"
     shutil.copyfile(source_path, destination)
-    with open_connection(destination) as conn:
+    with closing(open_connection(destination)) as conn, conn:
         for table in ("jpx_source_responses", "jpx_source_bundles", "jpx_delistings"):
             conn.execute(f"DELETE FROM {table}")
         conn.execute(
@@ -443,7 +427,6 @@ def test_fixed_release_roundtrip_and_rebuild_from_retained_bundle(
             "VALUES ('2024-05-01', '1000', '旧会社', 'スタンダード', '株式併合')"
         )
         write_lake_store_origin(conn, LakeStoreOrigin(release.release_id, release.manifest_sha256))
-        conn.commit()
     cache = LakeObjectCache(root=tmp_path / "cache", source=source)
     with lake_session() as lake:
         report = hydrate_market_store(
@@ -456,11 +439,10 @@ def test_fixed_release_roundtrip_and_rebuild_from_retained_bundle(
         )
     assert report.rows["jpx.delistings"] == 1
     assert read_jpx_delistings(destination) == expected
-    with sqlite3.connect(destination) as conn:
+    with closing(sqlite3.connect(destination)) as conn:
         retained = read_complete_bundle(conn, bundle_id)
     assert retained.responses[0].response.body == body
-    with open_connection(destination) as conn:
+    with closing(open_connection(destination)) as conn, conn:
         conn.execute("DELETE FROM jpx_delistings")
-        conn.commit()
     rebuild_jpx_snapshot(destination, bundle_id)
     assert read_jpx_delistings(destination) == expected

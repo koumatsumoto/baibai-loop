@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { AssessmentValueGap } from '../src/components/AssessmentValueGap'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { assessmentFixture, buyFixture, holdFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 function fixture() {
   const assessment = assessmentFixture('value-gap')
@@ -54,20 +54,20 @@ describe('価値差の保存説明', () => {
     holding.original_assessment.as_of = '2026-07-01'
     holding.original_assessment.value_gap!.explanation = '当初評価だけの比較条件'
     const before = JSON.stringify(holding)
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: holding }))
+    const html = renderProposalItem(holding)
     expect(html).toContain('当初評価だけの比較条件')
     expect(html).toContain('末尾の留保：会社予想の再利用を独立票とせず')
     expect(html).toContain('dateTime="2026-07-01"')
     expect(JSON.stringify(holding)).toBe(before)
     const buy = { ...buyFixture, assessment: fixture() }
-    const buyHtml = renderToStaticMarkup(createElement(ProposalItemCard, { item: buy }))
+    const buyHtml = renderProposalItem(buy)
     expect(buyHtml).toContain('買付（指値） · buy')
     expect(buyHtml).toContain('観点別の判断は保存されていません。')
     expect(buyHtml).not.toContain('当初評価だけの比較条件')
   })
 
   it('未評価の保留に価値差や説明を作らない', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: unassessedDeferFixture }))
+    const html = renderProposalItem(unassessedDeferFixture)
     expect(html).toContain('判断保留 · defer')
     expect(html).not.toContain('価値と市場評価のずれ')
   })

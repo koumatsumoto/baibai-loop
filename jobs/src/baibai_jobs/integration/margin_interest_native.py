@@ -36,11 +36,11 @@ from baibai_engine.data_collection.providers.jquants.market_rules import (
     WEEKLY_SERIES_LAST_PUBLICATION_DATE,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
-from baibai_engine.machine_analysis.generation.margin_interest_inputs import (
-    INPUT_FORMAT,
-    read_margin_interest_input,
-    retain_margin_interest_input,
+from baibai_engine.machine_analysis.generation.full_day_inputs import (
+    read_full_day_input,
+    retain_full_day_input,
 )
+from baibai_engine.machine_analysis.generation.trading_activity_inputs import MARGIN_INTEREST_INPUT
 from baibai_engine.machine_analysis.observations.jquants_writer import (
     store_jquants_all_issues_daily_margin,
     store_jquants_weekly_margin,
@@ -104,7 +104,7 @@ def fixed_input(
         "unknown_calendar_requests": list(incomplete),
         "calendar_input": prepared_calendar.snapshot.model_dump(mode="json"),
     }
-    descriptor = retain_margin_interest_input(
+    descriptor = retain_full_day_input(
         store,
         {
             "head_sha256": fixed.content_id,
@@ -113,6 +113,7 @@ def fixed_input(
             "receipts": head["receipts"],
             "summary": summary,
         },
+        contract=MARGIN_INTEREST_INPUT,
     )
     digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
     return InputSnapshot(
@@ -128,7 +129,7 @@ def _descriptor(saved: InputSnapshot) -> dict[str, JsonValue]:
     if (
         saved.kind != "native_l1"
         or saved.descriptor is None
-        or saved.descriptor.get("format") != INPUT_FORMAT
+        or saved.descriptor.get("format") != MARGIN_INTEREST_INPUT.input_format
     ):
         raise ValueError("a digest-verified native margin interest input is required")
     return saved.descriptor
@@ -232,7 +233,7 @@ def _project_selection(
         evaluated_at.astimezone(timezone(timedelta(hours=9))).date()
         >= WEEKLY_SERIES_LAST_PUBLICATION_DATE
     )
-    selected = read_margin_interest_input(store, descriptor, days=days)
+    selected = read_full_day_input(store, descriptor, days=days, contract=MARGIN_INTEREST_INPUT)
     scopes = selected["scopes"]
     require_visible_full_day_scopes(scopes.values(), evaluated_at)
     expected = {
