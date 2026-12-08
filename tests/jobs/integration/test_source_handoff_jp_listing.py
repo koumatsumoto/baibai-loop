@@ -18,6 +18,7 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
 )
 from baibai_engine.data_collection.providers.jquants.master_native import PREFIX, MasterL1
 from baibai_engine.data_collection.providers.jquants.price_native import PriceL1
+from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_engine.storage.snapshots import objects
 from baibai_jobs.acquisition import (
     jquants_calendar_native,
@@ -125,6 +126,11 @@ class _Client:
         ("authorization", "unavailable", 0),
         ("quota", "provider_halted", 0),
         ("historical", "not_current_session", 0),
+        ("credit-incomplete", "updated", 0),
+        ("credit-failed", "updated", 1),
+        ("credit-held", "updated", 1),
+        ("credit-quota", "updated", 1),
+        ("credit-store-stop", "updated", 1),
     ],
 )
 def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
@@ -162,10 +168,14 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
 
         def done(*_args, name=name, **_kwargs):
             observed.append(name)
+            credit = name == "acquire_margin_interest_native"
+            if credit and case == "credit-store-stop":
+                raise R2OperationStopped("private test body", http_status=403)
             return {
-                "failed": 0,
-                "held": 0,
-                "incomplete": 0,
+                "failed": int(credit and case in {"credit-failed", "credit-quota"}),
+                "held": int(credit and case == "credit-held"),
+                "halted": int(credit and case == "credit-quota"),
+                "incomplete": int(credit and case.startswith("credit-")),
                 "remaining": {"unknown_calendar_days": [], "unknown_incomplete_requests": []},
             }
 
@@ -197,6 +207,13 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         )
 
     directory = tmp_path / "route"
+    if case == "credit-store-stop":
+        with pytest.raises(R2OperationStopped) as stopped:
+            run(directory)
+        assert stopped.value.http_status == 403
+        assert observed[-1] == "acquire_margin_interest_native"
+        assert not (directory / "result.json").exists()
+        return
     assert run(directory) == code
     report = json.loads((directory / "result.json").read_bytes())
     assert report["listing_master_current"]["status"] == status
@@ -208,7 +225,13 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert len(examined) == int(case not in {"quota", "historical"})
     assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
     assert not store.delete_keys
-    assert "private test body" not in capsys.readouterr().err
+    diagnostic = capsys.readouterr().err
+    assert "private test body" not in diagnostic
+    assert ("optional J-Quants margin balance coverage is incomplete" in diagnostic) == (
+        case == "credit-incomplete"
+    )
+    if case.startswith("credit-"):
+        assert report["independent_l1"]["margin_interest"]["incomplete"] == 1
     assert len(observed) == (0 if case == "quota" else 3)
     retained = tuple(
         PriceL1(store, tmp_path / "read-price").fixed().requests(store, days=[session])
@@ -236,7 +259,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
 
         monkeypatch.setattr(jquants_price_native, "datetime", RetryClock)
         store.get_keys.clear()
-        assert run(second) == 0
+        assert run(second) == code
         assert len([key for key in store.get_keys if key.startswith(PREFIX + "packs/")]) == 1
         assert json.loads((second / "result.json").read_bytes())["listing_master_current"] == {
             "status": "unchanged"
