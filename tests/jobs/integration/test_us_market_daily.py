@@ -1326,7 +1326,7 @@ def test_current_only_new_raw_accepts_actual_postclose_roster(run):
     assert calls == ["/v2/calendar", "/v2/stocks/bars"]
 
 
-@pytest.mark.parametrize("answer", ["denied", "new_only", "complete"])
+@pytest.mark.parametrize("answer", ["denied", "all_missing", "sparse", "later_denied", "complete"])
 def test_current_only_partial_collects_changed_targets_without_relabeling(run, partial_day, answer):
     _stamp, assets, store, _saved = partial_day
     saved = read_alpaca_sip_day(store, session=_FRI)
@@ -1334,16 +1334,29 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
     assert saved.day.bars
     assert saved.day.unverified
     original = store.values[f"{PREFIX}{_FRI.isoformat()}.json"].body
-    changed = [*(row for row in assets if row["symbol"] != "S00"), _asset(200, "NEW")]
+    changed = [
+        *(row for row in assets if row["symbol"] not in {"S00", "S01", "S02", "S03"}),
+        _asset(201, "S01"),  # Same ticker, different asset.
+        _asset(3, "S02", "NYSE"),  # Same asset and ticker, different market.
+        _asset(4, "RENAMED"),  # Same asset, different ticker.
+        _asset(200, "NEW"),
+    ]
     seen = []
 
     def reply(request, symbols):
         seen.extend(symbols)
-        if answer == "denied":
+        if answer == "denied" or (answer == "later_denied" and "S27" in symbols):
             return _whole(request, {}, status=403)
-        return _whole(
-            request, _payload(symbols if answer == "complete" else set(symbols) & {"NEW"})
-        )
+        if answer == "complete":
+            return _whole(request, _payload(symbols))
+        if answer == "all_missing":
+            return _whole(request, _payload(()))
+        payload = _payload(set(symbols) & {"NEW", "S04", "S06"})
+        if "S04" in symbols:
+            payload["bars"]["S04"] = [{**payload["bars"]["S04"][0], "v": 0}]
+        if "S06" in symbols:
+            payload["bars"]["S06"] = [{**payload["bars"]["S06"][0], "c": 11}]
+        return _whole(request, payload)
 
     code, report, calls, _ = run(received_at=None, assets=changed, bars_reply=reply)
     assert code == 0
@@ -1351,7 +1364,7 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
     assert "/v2/stocks/bars" in calls
     assert "NEW" in seen
     current = read_alpaca_sip_day(store, session=_FRI)
-    if answer == "denied":
+    if answer in {"denied", "all_missing"}:
         assert report["sip_prices"]["status"] == "partial"
         assert (
             report["sip_prices"]["retry_status"]
@@ -1362,11 +1375,36 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
         assert current is not None
         assert current.day.scope_sha256 != saved.day.scope_sha256
         assert current.day.expected == 41
-        assert set(seen) == {row["symbol"] for row in changed}
-        assert not current.day.unverified
-        assert {bar.symbol for bar in current.day.bars} == (
-            {"NEW"} if answer == "new_only" else set(seen)
-        )
+        expected_symbols = {row["symbol"] for row in changed}
+        if answer == "later_denied":
+            assert report["sip_prices"]["status"] == "partial"
+            assert report["sip_prices"]["http_errors"] == [403]
+            assert report["sip_prices"]["unverified"] == 21
+            assert set(seen) == expected_symbols - {"S40"}
+            assert current.day.unverified == tuple(UUID(int=i) for i in range(21, 42))
+            assert calls.count("/v2/stocks/bars") == 2
+        else:
+            assert set(seen) == expected_symbols
+            assert not current.day.unverified
+        by_symbol = {bar.symbol: bar for bar in current.day.bars}
+        if answer in {"sparse", "later_denied"}:
+            retained = {
+                bar.symbol: bar
+                for bar in saved.day.bars
+                if bar.symbol not in {"S00", "S01", "S02", "S03", "S04", "S06"}
+            }
+            if answer == "later_denied":
+                assert retained.pop("S40").asset_id in current.day.unverified
+            assert set(by_symbol) == {"NEW", "S06"} | retained.keys()
+            assert {symbol: by_symbol[symbol] for symbol in retained} == retained
+            assert by_symbol["S06"].close == 11
+            assert [bar.symbol for bar in current.day.zero_volume] == ["S04"]
+            assert UUID(int=201) in current.day.missing
+            assert UUID(int=3) in current.day.missing
+            assert UUID(int=4) in current.day.missing
+            assert UUID(int=1) not in current.day.missing
+        else:
+            assert set(by_symbol) == set(seen)
         assert len(saved.day.bars) == 20
         assert store.values[f"l1/alpaca/sip-captures/v1/{saved.sha256}.json"].body == original
 
