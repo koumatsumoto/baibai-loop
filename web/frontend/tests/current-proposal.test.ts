@@ -48,6 +48,34 @@ it('keeps unfinished research, reviewed defer and economic no_action distinct in
   expect(detail).toContain(unfinished.unfinished!.reason)
 })
 
+it('shows a JP no_action report with saved reconsideration conditions before the closed details', () => {
+  const item = newProposalFixture.items.find(item => item.action === 'no_action')!
+  const detail = renderJP(jp, new URLSearchParams({ proposal: newProposalFixture.proposal_id, ticker: item.ticker }).toString())
+  const rationale = detail.indexOf(item.rationale)
+  const conditions = detail.indexOf('>再確認条件<')
+  const appendix = detail.indexOf('data-proposal-details')
+  expect(rationale).toBeGreaterThan(-1)
+  expect(conditions).toBeGreaterThan(rationale)
+  expect(conditions).toBeLessThan(appendix)
+  const savedCondition = item.review_conditions[0]
+  expect(detail.slice(conditions, appendix)).toContain(savedCondition)
+  expect(detail.split(savedCondition)).toHaveLength(2)
+  expect(detail).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/)
+  expect(renderJP(jp)).not.toContain(savedCondition)
+})
+
+it('keeps JP defer resume and reconsideration conditions distinct in the details', () => {
+  const item = reviewedDeferFixture
+  const detail = renderJP(jp, new URLSearchParams({ proposal: newProposalFixture.proposal_id, ticker: item.ticker }).toString())
+  const appendix = detail.indexOf('data-proposal-details')
+  expect(appendix).toBeGreaterThan(-1)
+  expect(detail.slice(0, appendix)).not.toMatch(/>再開条件<|>再確認条件</)
+  expect(detail.slice(appendix)).toContain('>再開条件<')
+  expect(detail.slice(appendix)).toContain(item.resume_conditions[0])
+  expect(detail.slice(appendix)).toContain('>再確認条件<')
+  expect(detail.slice(appendix)).toContain(item.review_conditions[0])
+})
+
 it('does not replace unfinished JP research with an overall headline, even for a single item', () => {
   const original = unassessedDeferFixture
   const reason = '一次資料の照合が終わっていない。'.repeat(10) + '最後の確認事項。'
