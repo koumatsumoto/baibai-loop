@@ -36,7 +36,7 @@ it('offers every current JP item by exact report link and keeps the matching rep
 
 it('shows the signed JP buy size and notional with its limit, without inferring them for an advisory', () => {
   const terms = buyFixture.terms!
-  const summary = `${terms.limit_price_yen} 円 × ${terms.quantity} 株（想定金額 ${terms.notional_yen} 円）`
+  const summary = `${terms.limit_price_yen} 円 × ${terms.quantity} 株（想定元本 ${terms.notional_yen} 円・手数料別）`
   const advisory = { ...partialBuyFixture, economic_decision: 'price_conditional_allocation' as const, terms_unavailable_reasons: [] }
   for (const item of [buyFixture, advisory]) {
     const proposal = { ...newProposalFixture, items: [item] }
@@ -47,10 +47,21 @@ it('shows the signed JP buy size and notional with its limit, without inferring 
       if (item.terms) expect(visible).toContain(summary)
       else {
         expect(visible).toContain('価格条件付きの買付方針')
-        expect(visible).not.toContain('想定金額')
+        expect(visible).not.toContain('想定元本')
       }
     }
   }
+})
+
+it('does not repeat signed quantity when a long reason is left in full on the JP detail page', () => {
+  const item = { ...buyFixture, rationale: 'この条件で価格と企業価値を比較する。'.repeat(8) + 'ただし最新開示で前提が変われば再確認する。' }
+  const proposal = { ...newProposalFixture, headline: item.rationale, items: [item] }
+  const data = { ...jp, proposal }
+  const list = renderJP(data)
+  expect(list.match(/100\s*株/g)).toHaveLength(1)
+  expect(list).not.toContain(item.rationale)
+  const query = new URLSearchParams({ proposal: proposal.proposal_id, ticker: item.ticker }).toString()
+  expect(renderJP(data, query)).toContain(item.rationale)
 })
 
 it('keeps unfinished research, reviewed defer and economic no_action distinct in JP listings', () => {
