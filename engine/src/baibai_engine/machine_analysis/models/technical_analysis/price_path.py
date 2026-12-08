@@ -56,12 +56,15 @@ def observe_price_path(
     prices = {day: value for day, value in retained.items() if day_states.get(day) == "priced"}
     expected = calendar.expected_price_date
     current = None if expected is None else prices.get(expected)
+    current_state = None if expected is None else _state(expected, day_states, prices)
+    has_no_trade = current_state == "no_trade"
     latest = max(retained, default=None)
     observations: dict[str, object] = {}
     pairs: list[PriceComparisonPair] = []
     for differences, window in calendar.windows.items():
         ref = f"R{differences}" if differences in (1, 20) else f"G{differences}"
-        coverage = _coverage(window, day_states=day_states, prices=prices)
+        coverage, window_no_trade = _coverage(window, day_states=day_states, prices=prices)
+        has_no_trade |= window_no_trade
         item: dict[str, object] = {
             "kind": "endpoint_return" if ref.startswith("R") else "observed_peak_to_current",
             "calendar_differences": differences,
@@ -124,12 +127,16 @@ def observe_price_path(
             "price_basis": "price_adjusted_close",
             "adjustment_as_of": calendar.as_of.isoformat(),
             "row_state_basis": "canonical_daily_ohlcv_all_six",
-            "no_trade_reason": "no_executions_ordinary_no_trade_or_full_day_suspension_unresolved",
+            "no_trade_reason": (
+                "no_executions_ordinary_no_trade_or_full_day_suspension_unresolved"
+                if has_no_trade
+                else None
+            ),
             "read_semantics": "retained_prices_at_date_cutoff_not_original_publication_vintage",
             "expected_price_date": None if expected is None else expected.isoformat(),
             "latest_observed_price_date": None if latest is None else latest.isoformat(),
             "current_price": current,
-            "current_row_state": None if expected is None else _state(expected, day_states, prices),
+            "current_row_state": current_state,
             "freshness": "unknown_calendar"
             if expected is None
             else "current"
@@ -157,9 +164,9 @@ def _coverage(
     *,
     day_states: Mapping[date, PriceDayState],
     prices: Mapping[date, float],
-) -> dict[str, object]:
+) -> tuple[dict[str, object], bool]:
     if window is None:
-        return {"calendar_status": "unavailable", "row_counts": None, "complete": False}
+        return {"calendar_status": "unavailable", "row_counts": None, "complete": False}, False
     states = {day: _state(day, day_states, prices) for day in window}
     counts = Counter(states.values())
     return {
@@ -172,4 +179,4 @@ def _coverage(
             if counts[state]
         },
         "complete": not any(counts[state] for state in ("absent", "mixed", "invalid")),
-    }
+    }, bool(counts["no_trade"])

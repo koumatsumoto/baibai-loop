@@ -158,6 +158,8 @@ def test_concurrent_split_correction_cannot_mix_closes_and_row_states(
             patch.setattr(runner, "read_price_calendar", correct_during_read)
             result = technical_analysis(path, ticker="1234", as_of=ASOF)
         after = technical_analysis(path, ticker="1234", as_of=ASOF)
+    assert before["price_path"]["no_trade_reason"] is None
+    assert after["price_path"]["no_trade_reason"] is not None
     assert before["price_path"]["current_row_state"] == "priced"
     assert after["price_path"]["current_row_state"] == "no_trade"
     assert before["history_end_date"] == ASOF.isoformat()

@@ -71,6 +71,7 @@ def test_both_observed_endpoints_and_peak_keep_their_value_across_an_interior_ho
         states[hole] = state
     result = observe(prices, states=states).payload
     r20 = result["observations"]["R20"]
+    assert (result["no_trade_reason"] is not None) is (state == "no_trade")
     assert r20["value"] == pytest.approx(-0.1)
     g60 = result["observations"]["G60"]
     assert g60["value"] == pytest.approx(-0.1)
@@ -98,9 +99,26 @@ def test_expected_current_no_trade_never_carries_old_close_forward():
     assert result["latest_observed_price_date"] == last.isoformat()
     assert result["expected_price_date"] == ASOF.isoformat()
     assert result["current_row_state"] == "no_trade"
+    assert (
+        result["no_trade_reason"]
+        == "no_executions_ordinary_no_trade_or_full_day_suspension_unresolved"
+    )
     assert result["current_price"] is None
     assert result["freshness"] == "missing_expected_close"
     assert all(item["value"] is None for item in result["observations"].values())
+
+
+def test_no_trade_reason_is_limited_to_the_reported_sessions():
+    outside = DATES[-254]
+    states = {outside: "no_trade", ASOF: "priced"}
+    assert observe({ASOF: 150}, states=states).payload["no_trade_reason"] is None
+    # A first session is visible even before any comparison window exists.
+    result = observe({}, states={ASOF: "no_trade"}, calendar={ASOF: True}).payload
+    assert result["current_row_state"] == "no_trade"
+    assert (
+        result["no_trade_reason"]
+        == "no_executions_ordinary_no_trade_or_full_day_suspension_unresolved"
+    )
 
 
 def test_calendar_window_does_not_extend_to_old_2023_prices_and_tie_anchor_is_latest():
