@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_val
 from baibai_engine.investment_judgment.company_research.document import ResearchRef
 from baibai_engine.investment_judgment.contracts import (
     _CONFIG,
+    INTEGER_VERSION,
     NonEmptyStr,
     Ticker,
     _date,
@@ -82,7 +83,7 @@ class RetrospectiveLesson(BaseModel):
 class RetrospectiveDocument(BaseModel):
     model_config = _CONFIG
     kind: Literal["judgment_retrospective"] = "judgment_retrospective"
-    schema_version: Literal[1] = 1
+    schema_version: Annotated[Literal[1], INTEGER_VERSION] = 1
     ticker: Ticker
     as_of: date
     milestone: NonEmptyStr
@@ -90,13 +91,6 @@ class RetrospectiveDocument(BaseModel):
     comparisons: tuple[RetrospectiveComparison, ...] = ()
     lesson: RetrospectiveLesson | None = None
     corrects_ref: RetrospectiveRef | None = None
-
-    @field_validator("schema_version", mode="before")
-    @classmethod
-    def version(cls, value: object) -> object:
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError("schema_version must be an integer")
-        return value
 
     @field_validator("as_of", mode="before")
     @classmethod
