@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 from pydantic import TypeAdapter
-from tests.engine.machine_analysis.screening.test_financial_growth import (
+from tests.helpers.financial_growth import (
     change,
     current,
     models,

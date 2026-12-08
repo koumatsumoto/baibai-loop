@@ -2,7 +2,7 @@
 
 import pytest
 from tests.engine.machine_analysis.screening.test_activity_context import no_other_match
-from tests.engine.machine_analysis.screening.test_financial_growth import models, payloads
+from tests.helpers.financial_growth import models, payloads
 from tests.helpers.technical_discovery import _metadata
 
 from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row

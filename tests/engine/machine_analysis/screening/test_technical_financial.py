@@ -94,7 +94,7 @@ def test_each_stock_uses_its_own_financial_observations_even_without_technical_d
 def test_discovery_is_not_audit_of_an_entire_company_history(fault, used_by_discovery):
     from copy import deepcopy
 
-    from tests.engine.machine_analysis.screening.test_financial_growth import (
+    from tests.helpers.financial_growth import (
         change,
         metadata,
         models,
