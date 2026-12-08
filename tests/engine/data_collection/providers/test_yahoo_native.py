@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 from unittest import TestCase
 
 import pytest
+from tests.helpers.indicator_store import IndicatorWindow
 from tests.helpers.provider_fixtures import _source
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -75,22 +76,14 @@ def test_null_close_revision_preserves_source_fields_and_removes_prior_value(tmp
         return next(replies)
 
     monkeypatch.setattr(yahoo, "fetch_text", fetch)
-    service = IndicatorsService(path)
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    original = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in original.observations] == [
+    window = IndicatorWindow(path, series, first, second)
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [
         (first, 4000.0),
         (second, 4050.0),
     ]
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    corrected = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in corrected.observations] == [(second, 4050.0)]
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [(second, 4050.0)]
     with closing(db.open_read_only_connection(path)) as connection:
         reader = build_store_observation_reader(connection, series=load_definitions().series)
         assert reader(series.series_id, first, first) == ()

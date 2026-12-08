@@ -8,6 +8,7 @@ from unittest import TestCase
 
 import pytest
 from requests import Session
+from tests.helpers.indicator_store import IndicatorWindow
 from tests.helpers.provider_fixtures import _FakeResponse, _RaisingSession, _source, _StaticSession
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -41,22 +42,14 @@ def test_missing_cell_is_retained_but_empty_full_history_does_not_erase_prior_va
         ]
     )
     monkeypatch.setattr(fred, "fetch_bytes", lambda *args, **kwargs: next(replies).encode())
-    service = IndicatorsService(path)
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    original = service.get_range("vix", start=first, end=second)
-    assert [(row.observed_at, row.value) for row in original.observations] == [
+    window = IndicatorWindow(path, series, first, second)
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [
         (first, 20.0),
         (second, 21.0),
     ]
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    corrected = service.get_range("vix", start=first, end=second)
-    assert [(row.observed_at, row.value) for row in corrected.observations] == [(second, 21.0)]
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [(second, 21.0)]
     with closing(db.open_read_only_connection(path)) as connection:
         reader = build_store_observation_reader(connection, series=load_definitions().series)
         assert reader("vix", first, first) == ()
@@ -64,14 +57,9 @@ def test_missing_cell_is_retained_but_empty_full_history_does_not_erase_prior_va
         assert snapshot.records == (
             {"observation_date": "2026-07-24", "VIXCLS": ".", "unused": "kept"},
         )
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
+    outcome = window.refresh()
     assert isinstance(outcome, acquisition.SourceRefreshFailure)
-    assert [
-        (row.observed_at, row.value)
-        for row in service.get_range("vix", start=first, end=second).observations
-    ] == [(second, 21.0)]
+    assert window.values() == [(second, 21.0)]
 
 
 @pytest.mark.parametrize(("status", "range_header"), [(206, True), (206, False), (200, True)])
