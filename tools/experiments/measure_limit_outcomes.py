@@ -214,18 +214,19 @@ def _order_outcome(
         # 遅れて記帳した解放やcash拘束の終了は、注文期限を延ばさない。
         window_end = min(window_end, reservation.expires_at.astimezone(JST).date())
     lows = _order_lows(connection, reservation.ticker, placed_on, window_end)
-    window_low = min((low for _, low in lows), default=None)
-    through_date = lows[-1][0] if lows else None
-    comparable = through_date is not None and market_basis_is_confirmed(
+    unavailable_reason = None
+    if not lows:
+        unavailable_reason = "order_window_low_unobserved"
+    elif not market_basis_is_confirmed(
         basis="price",
         sqlite_path=market_db,
         ticker=reservation.ticker,
         from_date=placed_on,
-        through_date=through_date,
+        through_date=lows[-1][0],
         connection=connection,
-    )
-    if not comparable:
-        window_low = None
+    ):
+        unavailable_reason = "price_basis_unconfirmed"
+    window_low = None if unavailable_reason else min(low for _, low in lows)
     return OrderOutcome(
         reservation_id=reservation.reservation_id,
         ticker=reservation.ticker,
@@ -233,7 +234,7 @@ def _order_outcome(
         limit_yen=reservation.price_guard_yen,
         quantity=reservation.quantity,
         outcome="expired",
-        price_comparison_unavailable_reason=None if comparable else "price_basis_unconfirmed",
+        price_comparison_unavailable_reason=unavailable_reason,
         filled_quantity=filled_quantity,
         remaining_quantity=0,
         release_reason=release.reason,

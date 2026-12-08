@@ -496,20 +496,28 @@ def _expired_case(tmp_path):
     return app, market
 
 
-@pytest.mark.parametrize("factor", [0.5, None])
-def test_changed_or_unknown_price_basis_keeps_order_facts_without_price_comparison(
-    tmp_path, factor
+@pytest.mark.parametrize(
+    ("low", "factor", "reason"),
+    [
+        (None, 1.0, "order_window_low_unobserved"),
+        (1050.0, 0.5, "price_basis_unconfirmed"),
+        (1050.0, None, "price_basis_unconfirmed"),
+    ],
+)
+def test_missing_order_low_and_unconfirmed_basis_keep_their_own_reason(
+    tmp_path, low, factor, reason
 ):
     app, market = _expired_case(tmp_path)
     with closing(open_connection(market)) as connection, connection:
         connection.execute(
-            "UPDATE jquants_daily_bars SET adjustment_factor=? WHERE traded_at='2026-07-02'",
-            (factor,),
+            "UPDATE jquants_daily_bars SET low=?, adjustment_factor=? WHERE traded_at='2026-07-02'",
+            (low, factor),
         )
     payload = build_limit_outcomes(app_db=app, market_db=market, asof=date(2026, 8, 1))
     order = payload["orders"][0]
     assert order["outcome"] == "expired"
-    assert order["price_comparison_unavailable_reason"] == "price_basis_unconfirmed"
+    assert order["price_comparison_unavailable_reason"] == reason
+    assert order["window_low_yen"] is None
     assert order["distance_to_limit_pct"] is None
     assert payload["summary"]["all_ledger_orders"]["price_incomparable_orders"] == 1
 
