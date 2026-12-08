@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import date, timedelta
 from types import SimpleNamespace
 
@@ -111,7 +112,7 @@ def test_month_objects_reuse_equal_and_correct_only_changed_month_from_same_seal
         )
         with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as seal:
             store.get_keys.clear()
-            with sqlite3.connect(market) as connection:
+            with closing(sqlite3.connect(market)) as connection, connection:
                 connection.execute("DELETE FROM jquants_market_calendar")
             report = export_calendar_from_native_input(
                 source_snapshot=seal, saved=saved, mirror_root=mirror, producer_git_commit="a" * 40
@@ -169,7 +170,7 @@ def test_generation_uses_current_listing_and_preserves_native_calendar_identity(
     )
     native_dependencies(store, tmp_path, day=friday, holiday=sunday, request_closed=False)
     market = market_store(tmp_path / "market.sqlite", short_sale_reports=())
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_market_calendar VALUES (?,?)", (sunday.isoformat(), "1")
         )
