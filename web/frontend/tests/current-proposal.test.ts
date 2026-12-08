@@ -64,16 +64,20 @@ it('shows a JP no_action report with saved reconsideration conditions before the
   expect(renderJP(jp)).not.toContain(savedCondition)
 })
 
-it('keeps JP defer resume and reconsideration conditions distinct in the details', () => {
-  const item = reviewedDeferFixture
+it.each([reviewedDeferFixture, unassessedDeferFixture])('shows the signed JP defer resume condition for $ticker before closed details', (item) => {
   const detail = renderJP(jp, new URLSearchParams({ proposal: newProposalFixture.proposal_id, ticker: item.ticker }).toString())
+  const rationale = detail.indexOf(item.rationale)
+  const resume = detail.indexOf('>再開条件<')
   const appendix = detail.indexOf('data-proposal-details')
-  expect(appendix).toBeGreaterThan(-1)
-  expect(detail.slice(0, appendix)).not.toMatch(/>再開条件<|>再確認条件</)
-  expect(detail.slice(appendix)).toContain('>再開条件<')
-  expect(detail.slice(appendix)).toContain(item.resume_conditions[0])
+  expect(rationale).toBeGreaterThan(-1)
+  expect(resume).toBeGreaterThan(rationale)
+  expect(resume).toBeLessThan(appendix)
+  expect(detail.slice(resume, appendix)).toContain(item.resume_conditions[0])
+  expect(detail.split(item.resume_conditions[0])).toHaveLength(2)
+  expect(detail.slice(0, appendix)).not.toContain('>再確認条件<')
   expect(detail.slice(appendix)).toContain('>再確認条件<')
   expect(detail.slice(appendix)).toContain(item.review_conditions[0])
+  expect(detail).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/)
 })
 
 it('does not replace unfinished JP research with an overall headline, even for a single item', () => {
