@@ -19,6 +19,7 @@ from baibai_engine.data_collection.providers.edinet.fields import (
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.data_collection.providers.edinet.selection import (
     TARGET_DOC_TYPE_CODES,
+    metric_event_may_affect_current,
     select_document_candidates,
 )
 
@@ -33,7 +34,9 @@ def select_metric_archives(
     quarantined = {
         event.ticker
         for event in selection.quarantined_events
-        if event.ticker is not None and event.document_type in TARGET_DOC_TYPE_CODES
+        if event.ticker is not None
+        and event.document_type in TARGET_DOC_TYPE_CODES
+        and metric_event_may_affect_current(event, selection.candidates.get(event.ticker))
     }
     return (
         [

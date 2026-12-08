@@ -12,6 +12,7 @@ from pydantic.dataclasses import dataclass
 from baibai_engine.data_collection.providers.edinet.fields import (
     DocumentOperation,
     coalesce_field,
+    explicit_document_period,
     parse_sec_code,
     safe_error_value,
     text_or_none,
@@ -41,6 +42,7 @@ class QuarantinedDocumentEvent:
     event_type: str
     document_type: str | None = None
     ticker: str | None = None
+    edited_period_end: str | None = None
 
 
 def canonicalize_document_events(
@@ -164,6 +166,7 @@ def canonicalize_document_events(
                 item.event_type,
                 item.target_doc_id or "",
                 item.ticker or "",
+                item.edited_period_end or "",
             ),
         )
     )
@@ -191,12 +194,20 @@ def _quarantined_document_event(
         len(document_type) != 3 or not document_type.isascii() or not document_type.isdigit()
     ):
         document_type = None
+    period = (
+        explicit_document_period(event)
+        if event_type == "edit"
+        and text_or_none(coalesce_field(event, "disclosureStatus", "disclosure_status")) == "0"
+        and text_or_none(coalesce_field(event, "withdrawalStatus", "withdrawal_status")) == "0"
+        else None
+    )
     return QuarantinedDocumentEvent(
         doc_id=doc_id,
         target_doc_id=target_doc_id,
         event_type=event_type,
         document_type=document_type,
         ticker=ticker,
+        edited_period_end=period[1].isoformat() if period is not None else None,
     )
 
 

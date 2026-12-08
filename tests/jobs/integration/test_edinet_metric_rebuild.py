@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 import pytest
+from tests.helpers.edinet_csv_zip import _edinet_csv_zip as _csv_rows_zip
 from tests.helpers.edinet_metrics import _edinet_csv_zip, _edinet_document
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -17,6 +18,7 @@ from baibai_engine.data_collection.providers.edinet.archive_native import (
     EdinetArchiveL1,
     NativeArchive,
 )
+from baibai_engine.data_collection.providers.edinet.archive_plan import select_metric_archives
 from baibai_engine.data_collection.providers.edinet.list_native import HEAD_KEY as LIST_HEAD
 from baibai_engine.data_collection.providers.edinet.list_native import (
     EdinetListL1,
@@ -66,13 +68,13 @@ def receipt(day, documents, number, *, count=None, received_at=AT):
     )
 
 
-def sources(tmp_path, *, days=None, bodies=None):
+def sources(tmp_path, *, days=None, bodies=None, received_at=AT):
     store = MemoryR2Store()
     list_owner = EdinetListL1(store, tmp_path / "lists")
     list_owner.freeze(require_existing=False)
     lists = list_owner.publish(
         [
-            receipt(day, docs, n)
+            receipt(day, docs, n, received_at=received_at)
             for n, (day, docs) in enumerate(
                 ({BASE: [document()]} if days is None else days).items(), 1
             )
@@ -85,7 +87,7 @@ def sources(tmp_path, *, days=None, bodies=None):
     if bodies:
         archives = archive_owner.publish(
             [
-                NativeArchive.from_response(doc_id, kind, EdinetResponse(AT, body))
+                NativeArchive.from_response(doc_id, kind, EdinetResponse(received_at, body))
                 for (doc_id, kind), body in bodies.items()
             ]
         )
@@ -369,6 +371,98 @@ def test_operation_identity_comes_only_from_retained_lists(tmp_path, origin):
                 "ticker": "7203" if origin == "known_ticker" else None,
             }
         ]
+
+
+@pytest.mark.parametrize("changed", ["disjoint", "overlap", "unreported", "current_correction"])
+def test_native_metadata_edit_does_not_hide_independent_current_period(tmp_path, changed):
+    # Doc IDs/periods use the Dec 7 operation sample and current publications.
+    # The edit rows/ZIP containers are synthetic, not copies of live receipts.
+    filings = (
+        ("71280", "S100YVJ6", "2026-08-10 16:17", "S100NS9Y", "120", "2021-10-01", "2021-12-31"),
+        ("73590", "S100YVSL", "2026-08-12 16:02", "S100QPY4", "140", "2023-01-01", "2023-03-31"),
+    )
+    current, operations = [], []
+    for code, doc_id, submitted, edited_id, kind, old_start, old_end in filings:
+        current.append(
+            document(
+                doc_id,
+                code,
+                docTypeCode="160",
+                periodStart="2026-01-01",
+                periodEnd="2026-12-31",
+                submitDateTime=submitted,
+                parentDocID=None,
+            )
+        )
+        operations.append(
+            document(
+                edited_id,
+                code,
+                docTypeCode=kind,
+                docInfoEditStatus="1",
+                periodStart=old_start,
+                periodEnd=old_end,
+                opeDateTime="2026-08-13 12:00",
+            )
+        )
+    if changed == "overlap":
+        operations[0]["periodEnd"] = "2026-06-30"
+    elif changed == "unreported":
+        operations[0]["periodEnd"] = None
+        operations[0]["docDescription"] = "原文の表題（2021/10/01－2021/12/31）"
+    elif changed == "current_correction":
+        current[0].update(docTypeCode="170", parentDocID="S100NS9Y")
+
+    docs = [
+        {**current[0], "doc_date": "2026-08-10"},
+        {**current[1], "doc_date": "2026-08-12"},
+        *[{**operation, "doc_date": "2026-08-13"} for operation in operations],
+    ]
+    start, end = date(2026, 8, 10), date(2026, 8, 13)
+    wanted = {"7128", "7359"} if changed == "disjoint" else {"7359"}
+    selected_ids = [item["docID"] for item in current if item["secCode"][:4] in wanted]
+    assert select_metric_archives(docs, origin_start=start) == (selected_ids, 2)
+    days = {
+        start: [current[0]],
+        start + timedelta(days=1): [],
+        start + timedelta(days=2): [current[1]],
+        end: operations,
+    }
+    # Public 2026 H1 operating cash flow in JPY (7128 publishes JPY millions).
+    reported_ocf = {"S100YVJ6": 1_228_000_000, "S100YVSL": 172_343_000}
+    store, _, _, lists, archives = sources(
+        tmp_path,
+        days=days,
+        received_at=datetime(2026, 8, 13, 8, tzinfo=UTC),
+        bodies={
+            (doc_id, 5): _csv_rows_zip(
+                [
+                    (
+                        "jppfs_cor:NetCashProvidedByUsedInOperatingActivities",
+                        "InterimDuration",
+                        str(ocf),
+                    )
+                ]
+            )
+            for doc_id, ocf in reported_ocf.items()
+        },
+    )
+    output = tmp_path / "candidate.sqlite"
+    report = run(lists, archives, output, asof=end, lookback_days=3)
+    assert report["edinet-metrics"]["status"] == "completed"
+    assert [event["doc_id"] for event in report["edinet-metrics"]["quarantined_events"]] == [
+        "S100NS9Y",
+        "S100QPY4",
+    ]
+    observed = EDINETReader(output).load_metric_records(end)
+    assert set(observed) == wanted
+    assert {record.source_doc_id: record.ocf_ttm for record in observed.values()} == {
+        doc_id: reported_ocf[doc_id] for doc_id in selected_ids
+    }
+    assert [key for key in store.get_keys if key.endswith(".zip")] == [
+        f"l1/edinet/archives/v1/objects/{archives.metadata(doc_id, 5).sha256}.zip"
+        for doc_id in selected_ids
+    ]
 
 
 def test_invalid_later_list_remains_failed_and_keeps_valid_prior(tmp_path):

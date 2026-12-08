@@ -28,6 +28,7 @@ from baibai_engine.data_collection.providers.edinet.selection import (
     TARGET_DOC_TYPE_CODES,
     DocumentSelection,
     EdinetDocumentCandidate,
+    metric_event_may_affect_current,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
     DEFERRED_CSV_REASON,
@@ -146,7 +147,11 @@ def make_metric_extraction_plan(
 ) -> MetricExtractionPlan:
     events: dict[str, set[QuarantinedDocumentEvent]] = {}
     for event in selection.quarantined_events:
-        if event.ticker is not None and event.document_type in TARGET_DOC_TYPE_CODES:
+        if (
+            event.ticker is not None
+            and event.document_type in TARGET_DOC_TYPE_CODES
+            and metric_event_may_affect_current(event, selection.candidates.get(event.ticker))
+        ):
             events.setdefault(event.ticker, set()).add(event)
     tickers_by_doc = {
         doc_id: set(values) for doc_id, values in (retained_tickers_by_doc or {}).items()
@@ -161,7 +166,8 @@ def make_metric_extraction_plan(
     for event in selection.quarantined_events:
         if event.target_doc_id is not None:
             for ticker in tickers_by_doc.get(event.target_doc_id, ()):
-                events.setdefault(ticker, set()).add(event)
+                if metric_event_may_affect_current(event, selection.candidates.get(ticker)):
+                    events.setdefault(ticker, set()).add(event)
     return MetricExtractionPlan(
         selection=selection,
         baseline=baseline,
