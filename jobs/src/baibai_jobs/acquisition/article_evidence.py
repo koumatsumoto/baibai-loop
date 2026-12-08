@@ -21,8 +21,8 @@ from typing import Any
 from baibai_engine.data_collection.providers.articles.contracts import SOURCES as ARTICLE_SOURCES
 from baibai_engine.data_collection.receipts.articles.store import (
     connect_read_only,
-    read_body,
     read_receipt,
+    read_receipt_body,
 )
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.json import read_private
@@ -86,9 +86,10 @@ def export_evidence(
             receipt = read_receipt(conn, identity, receipt_sha256=digest)
             if receipt.source != source:
                 raise ValueError("requested receipt belongs to another source")
-            body = read_body(conn, receipt.body_ref) if receipt.body_ref is not None else None
-            filename = f"body-{index}.bin" if body is not None else None
-            if body is not None and filename is not None:
+            filename = None
+            if receipt.body_ref is not None:
+                _, body = read_receipt_body(conn, receipt)
+                filename = f"body-{index}.bin"
                 with (directory / filename).open("xb") as output:
                     output.write(body)
             outputs.append(
