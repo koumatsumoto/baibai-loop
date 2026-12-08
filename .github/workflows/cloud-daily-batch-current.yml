@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       scope:
-        description: "daily: 通常の日米日次。saved-inputs: 米国の取得を起動せず、保存済み入力で統合・公開"
+        description: "daily: 通常の日米日次。saved-inputs: 米国取得を起動せず保存済み入力を統合。候補を更新し、画面には保存済み提案を反映します。新規提案は作りません。"
         required: true
         type: choice
         default: daily
