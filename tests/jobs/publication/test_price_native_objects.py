@@ -219,7 +219,7 @@ def test_actual_publication_keeps_old_month_and_reuses_daily_objects(tmp_path, m
     assert {key: store.values[key].body for key in original_bytes} == original_bytes
     assert read_rows(mirror, original, tmp_path / "still-old") == original_rows
     final = manifests[-1]
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         expected = connection.execute(
             "SELECT * FROM jquants_daily_bars ORDER BY ticker,traded_at"
         ).fetchall()
@@ -266,7 +266,7 @@ def test_actual_publication_keeps_old_month_and_reuses_daily_objects(tmp_path, m
             store=hydrated,
             dataset_names=(DATASET.name,),
         )
-    with sqlite3.connect(hydrated) as connection:
+    with closing(sqlite3.connect(hydrated)) as connection, connection:
         assert (
             connection.execute(
                 "SELECT * FROM jquants_daily_bars ORDER BY ticker,traded_at"
@@ -366,7 +366,7 @@ def test_publication_uses_native_price_input_without_rollout_mode(tmp_path, monk
         manifest = prepared.export.datasets[DATASET.name].manifest
         assert manifest.contract_version == 2
         assert all(ref.kind == "native_l1" for part in manifest.partitions for ref in part.sources)
-        with sqlite3.connect(prepared.sqlite_path) as connection:
+        with closing(sqlite3.connect(prepared.sqlite_path)) as connection, connection:
             assert connection.execute(
                 "SELECT close, adjustment_factor, volume, ex_right_type FROM jquants_daily_bars"
             ).fetchall() == [(100.0, 0.5, None, "1")]

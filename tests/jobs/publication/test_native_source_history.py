@@ -2,6 +2,7 @@
 
 import gzip
 import sqlite3
+from contextlib import closing
 from datetime import date
 
 import pytest
@@ -39,7 +40,7 @@ def mixed_release(tmp_path, monkeypatch):
             owner.initialize()
             owner.commit([received])
         market = market_store(tmp_path / "market.sqlite")
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             for index, (source, received) in enumerate(rows):
                 connection.execute(
                     "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
@@ -83,7 +84,7 @@ def mixed_release(tmp_path, monkeypatch):
         )
         publish_release(mirror_root=mirror, release_manifest_path=release_path, store=store)
         pointer = publication._serving_pointer(store).pointer
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             write_lake_store_origin(
                 connection,
                 LakeStoreOrigin(
@@ -112,7 +113,7 @@ def test_cutover_exports_remaining_sources_and_keeps_originals(mixed_release, so
     assert all(store.values[key].body == body for key, body in before.items())
     # Normal Market publication needs neither a retired master head nor its packs.
     assert not any(key.startswith("l1/jquants/master/") for key in store.get_keys)
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         assert connection.execute("SELECT source FROM jquants_source_pages").fetchall() == [
             ("margin_alerts",)
         ]
