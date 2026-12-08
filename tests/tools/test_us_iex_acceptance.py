@@ -168,16 +168,27 @@ def test_adjacent_day_cannot_replace_missing_target_or_share_class(run_operator)
 
 @pytest.mark.parametrize("status", [206, 302, 401, 403, 429, 503])
 def test_non_200_surfaces_only_status_never_follows_or_retries(run_operator, status):
+    class UnreadErrorBody(SyncByteStream):
+        def __iter__(self):
+            raise AssertionError("an IEX rejection body is never needed")
+
     code, output, calls = run_operator(
-        _response(
-            {"message": _SENTINEL}, status=status, headers={"Location": "https://elsewhere.test"}
-        ),
+        Response(status, headers={"Location": "https://elsewhere.test"}, stream=UnreadErrorBody()),
     )
     assert code == 1
     assert (
         output == f"iex_session=2026-11-27 status=http_status symbols_ok=0/4 http_status={status}\n"
     )
     assert len(calls) == 1
+
+
+def test_existing_job_deadline_stops_before_a_read(run_operator, monkeypatch):
+    monkeypatch.setenv("BAIBAI_ACQUISITION_DEADLINE", "0")
+    assert run_operator() == (
+        1,
+        "iex_session=2026-11-27 status=deadline_exhausted symbols_ok=0/4\n",
+        [],
+    )
 
 
 @pytest.mark.parametrize(
