@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedAssessmentSourceView, SavedResolvedValuationView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { buyFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const source = (id: string): SavedAssessmentSourceView => ({
   source_id: id, source_tier: 'primary', ref: `https://example.com/${id}.pdf`,
@@ -18,9 +16,9 @@ const valuation: SavedResolvedValuationView = {
   downside: { terminal_value_per_share_yen: '600', cash_distribution_per_share_yen: '10', annualized_return_pct: '-21.8975', calculation: '合成Downsideの将来仮定。', source_ids: ['downside-only'], sources: [source('downside-only')] },
 }
 function render(value: SavedResolvedValuationView) {
-  return renderToStaticMarkup(createElement(ProposalItemCard, { item: {
+  return renderProposalItem({
     ...buyFixture, assessment: { ...buyFixture.assessment!, valuation: value },
-  } }))
+  })
 }
 
 describe('価値ケースごとの保存引用', () => {

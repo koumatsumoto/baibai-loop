@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedHoldItemView, SavedHoldingPositionView, SavedSellItemView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { buyFixture, holdFixture, sellFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const position: SavedHoldingPositionView = {
   quantity: 200,
@@ -13,7 +11,7 @@ const position: SavedHoldingPositionView = {
   inputs_checked_at: '2026-10-27T16:10:00+09:00',
   ledger_as_of: '2026-10-26T17:00:00+09:00',
 }
-const render = (item: SavedHoldItemView | SavedSellItemView) => renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+const render = (item: SavedHoldItemView | SavedSellItemView) => renderProposalItem(item)
 
 describe('保有判断の保存数量・原価と確認状態', () => {
   it.each([holdFixture, sellFixture])('$action の保存規模と時計を将来見返りから分ける', item => {
@@ -44,6 +42,6 @@ describe('保有判断の保存数量・原価と確認状態', () => {
     expect(html).not.toContain('<script>bad')
   })
   it('未保有buyへ保有規模を足さない', () => {
-    expect(renderToStaticMarkup(createElement(ProposalItemCard, { item: buyFixture }))).not.toContain('判断対象の保存保有')
+    expect(renderProposalItem(buyFixture)).not.toContain('判断対象の保存保有')
   })
 })

@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedResolvedValuationView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { buyFixture, holdFixture, reviewedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const value: SavedResolvedValuationView = {
   status: 'resolved',
@@ -26,7 +24,7 @@ function withValue() {
 
 describe('保存評価の見返り', () => {
   it('評価の価格・時計・期間・要求率と中心/下方の前提を示し、提案価格と区別する', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: withValue() }))
+    const html = renderProposalItem(withValue())
     for (const text of ['保存評価の見返り', '評価に用いた株価', '1000.0000000000000001 円', '24 か月', '9.5 %', '中心ケース（Base）', '下方ケース（Downside）', '10.0000%', '-10.0000%', '総受取額の年率換算', '1210.0000000000000001 円', value.base.calculation, value.downside.calculation]) expect(html).toContain(text)
     expect(html).toContain('dateTime="2026-10-23T15:30:00+09:00"')
     expect(html).toContain('dateTime="2026-10-23"')
@@ -47,7 +45,7 @@ describe('保存評価の見返り', () => {
       base: { ...value.base, terminal_value_per_share_yen: '1094.999', annualized_return_pct: '9.4999' },
       downside: { ...value.downside, terminal_value_per_share_yen: '999.951', annualized_return_pct: '-0.0049' },
     }
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     for (const text of ['9.5 %', '9.4999%', '-0.0049%']) expect(html).toContain(text)
     expect(html).not.toContain('9.50%')
     expect(html).not.toContain('-0.00%')
@@ -56,7 +54,7 @@ describe('保存評価の見返り', () => {
   it('見返りが未記録でもゼロや評価未確定とは表示しない', () => {
     const item = withValue()
     item.assessment!.valuation = null
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html).toContain('この表示データには評価の見返りが含まれていません。')
     expect(html).not.toContain('価値評価は未確定')
     expect(html).not.toContain('総受取額の年率換算')
@@ -67,7 +65,7 @@ describe('保存評価の見返り', () => {
   it('評価未確定の理由を表示し、保留を経済的見送りに変えない', () => {
     const item = structuredClone(reviewedDeferFixture)
     item.assessment!.valuation = { status: 'unresolved', reason: '回収時期を確定できない。' }
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html).toContain('価値評価は未確定')
     expect(html).toContain('回収時期を確定できない。')
     expect(html).toContain('判断保留 · defer')
@@ -78,7 +76,7 @@ describe('保存評価の見返り', () => {
   it('保有の見返りは今回の評価だけを使い、当初の反対論も保持する', () => {
     const item = structuredClone(holdFixture)
     item.assessment!.valuation = value
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html.match(/総受取額の年率換算/g)).toHaveLength(2)
     expect(html).toContain('current-bの反対論')
     expect(html).toContain('original-aの反対論')
@@ -88,7 +86,7 @@ describe('保存評価の見返り', () => {
   it('ゼロ分配・全損を欠測にせず、保存前提をHTMLとして解釈しない', () => {
     const item = withValue()
     item.assessment!.valuation = { ...value, price_observed_at: null, downside: { ...value.downside, terminal_value_per_share_yen: '0', annualized_return_pct: '-100.0000', calculation: '<script>bad()</script>\n保存された条件。' } }
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html).toContain('-100.0000%')
     expect(html).toContain('0 円')
     expect(html).toContain('&lt;script&gt;bad()&lt;/script&gt;\n保存された条件。')

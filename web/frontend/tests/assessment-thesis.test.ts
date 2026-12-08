@@ -1,9 +1,7 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { assessmentFixture, buyFixture, holdFixture, reviewedDeferFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 function assessment(label = '今回') {
   const result = assessmentFixture(label)
@@ -29,7 +27,7 @@ describe('保存評価の作者反証と価値実現条件', () => {
     pair.realization!.timing = timing
     const item = { ...buyFixture, assessment: pair }
     const before = JSON.stringify(item)
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html).toContain(pair.strongest_countercase)
     expect(html).toContain(pair.review.strongest_countercase)
     expect(html).toContain('評価作者の最も強い反対論')
@@ -47,7 +45,7 @@ describe('保存評価の作者反証と価値実現条件', () => {
     const pair = assessment()
     pair.strongest_countercase = null
     pair.realization = null
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...buyFixture, assessment: pair } }))
+    const html = renderProposalItem({ ...buyFixture, assessment: pair })
     expect(html).toContain('この表示データには評価作者の反対論が含まれていません。反証がないことを示しません。')
     expect(html).toContain('この表示データには価値実現の条件が含まれていません。遅延リスクがないことを示しません。')
     expect(html).toContain(pair.review.strongest_countercase)
@@ -59,7 +57,7 @@ describe('保存評価の作者反証と価値実現条件', () => {
     item.assessment = assessment('今回')
     item.original_assessment = assessment('当初')
     item.original_assessment.as_of = '2026-07-01'
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     for (const pair of [item.assessment, item.original_assessment]) {
       expect(html).toContain(pair.strongest_countercase)
       expect(html).toContain(pair.realization!.mechanism)
@@ -77,7 +75,7 @@ describe('保存評価の作者反証と価値実現条件', () => {
     pair.valuation = { status: 'unresolved', reason: '追加資本の条件が未確定。' }
     pair.strongest_countercase = '<script>bad()</script>\n作者の留保'
     pair.realization!.mechanism = '<img src=x>現金回収を保証しない'
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...reviewedDeferFixture, assessment: pair } }))
+    const html = renderProposalItem({ ...reviewedDeferFixture, assessment: pair })
     expect(html).toContain('&lt;script&gt;bad()&lt;/script&gt;\n作者の留保')
     expect(html).toContain('&lt;img src=x&gt;現金回収を保証しない')
     expect(html).not.toContain('<script>')
@@ -88,7 +86,7 @@ describe('保存評価の作者反証と価値実現条件', () => {
   })
 
   it('未評価deferに作者仮説や反証を創作しない', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: unassessedDeferFixture }))
+    const html = renderProposalItem(unassessedDeferFixture)
     expect(html).toContain('判断保留 · defer')
     expect(html).not.toContain('評価作者の最も強い反対論')
     expect(html).not.toContain('価値実現の機序と時間')
