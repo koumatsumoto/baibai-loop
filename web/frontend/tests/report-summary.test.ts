@@ -2,8 +2,9 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { ProposalItemCard, ProposalReport } from '../src/pages/ProposalPage'
+import { ProposalReport } from '../src/pages/ProposalPage'
 import { buyFixture, newProposalFixture, reportProps } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const reserved = '利益率は回復した。売上も増えた。市場環境は好転した。ただし借換の成立は未確認であり、1,200.50円以下でも成立確認までは買わない。'
 const reversed = '利益率は回復した。売上も増えた。市場環境は好転した。しかし返済資金が足りないため、今回は見送る。'
@@ -11,14 +12,14 @@ const reversed = '利益率は回復した。売上も増えた。市場環境�
 describe('読みやすい提案レポート', () => {
   it('短い保存原文は水増し・再要約せず、文字列をescapeして表示する', () => {
     const text = 'Price is 12.50 yen. 条件付きの判断。<script>alert(1)</script>'
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...buyFixture, rationale: text } }))
+    const html = renderProposalItem({ ...buyFixture, rationale: text })
     expect(html).toContain('Price is 12.50 yen. 条件付きの判断。&lt;script&gt;alert(1)&lt;/script&gt;')
     expect(html).not.toContain('<script>')
   })
 
   it.each([reserved, reversed])('留保・反対結論を含む全文→七つの観点→閉じた詳細を表示する: %s', rationale => {
     const item = { ...buyFixture, rationale }
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     const summary = html.indexOf('data-report-summary')
     const chart = html.indexOf('観点別の評価表')
     const detail = html.indexOf('data-proposal-details')

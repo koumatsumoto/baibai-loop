@@ -27,8 +27,10 @@ _COMMANDS = {
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-engine market-context")
     groups = parser.add_subparsers(dest="group", required=True)
-    for name, (_, description) in _COMMANDS.items():
-        groups.add_parser(name, help=description, add_help=False)
+    for name, (module, description) in _COMMANDS.items():
+        groups.add_parser(name, help=description, add_help=False).set_defaults(
+            delegated_module=module
+        )
     return parser
 
 

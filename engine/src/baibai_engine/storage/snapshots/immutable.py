@@ -30,8 +30,10 @@ def install_immutable_bytes(
             target.write(payload)
             target.flush()
             os.fsync(target.fileno())
-        if validate is not None:
-            validate(temporary.read_bytes())
+        if validate is not None and (staged := temporary.read_bytes()) != payload:
+            # Preserve the more specific parse error if the readback is itself malformed.
+            validate(staged)
+            raise ImmutableInstallError(f"staged bytes differ before install: {path}")
         try:
             os.link(temporary, path)
             fsync_directory(path.parent)

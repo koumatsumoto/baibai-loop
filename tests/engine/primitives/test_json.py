@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from baibai_engine.primitives.json import canonical_json, encode_json
+from baibai_engine.primitives.json import canonical_json, encode_json, normalize_json_object
 
 
 def test_canonical_json_normalizes_supported_representations() -> None:
@@ -16,16 +16,20 @@ def test_canonical_json_normalizes_supported_representations() -> None:
         "decimal": Decimal("1.20"),
         "tuple": (1, None),
     }
-    assert json.loads(canonical_json(value)) == {
-        "date": "2026-07-19",
-        "datetime": "2026-07-19T12:00:00+09:00",
-        "decimal": "1.20",
-        "tuple": [1, None],
-    }
+    assert (
+        normalize_json_object(value)
+        == json.loads(canonical_json(value))
+        == {
+            "date": "2026-07-19",
+            "datetime": "2026-07-19T12:00:00+09:00",
+            "decimal": "1.20",
+            "tuple": [1, None],
+        }
+    )
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
-@pytest.mark.parametrize("encode", [canonical_json, encode_json])
+@pytest.mark.parametrize("encode", [canonical_json, encode_json, normalize_json_object])
 def test_nonfinite_float_cannot_enter_canonical_identity(value, encode):
     with pytest.raises(ValueError, match="Out of range float"):
         encode({"nested": [value]})
@@ -39,14 +43,16 @@ def test_key_order_is_canonical_without_collapsing_null_zero_false_or_text(encod
     assert encode(first) == encode(second) == expected
 
 
-def test_unsupported_bytes_are_not_silently_decoded_or_stringified():
+@pytest.mark.parametrize("encode", [canonical_json, normalize_json_object])
+def test_unsupported_bytes_are_not_silently_decoded_or_stringified(encode):
     with pytest.raises(TypeError, match="unsupported canonical JSON value: bytes"):
-        canonical_json({"raw": b"source"})
+        encode({"raw": b"source"})
 
 
 @pytest.mark.parametrize("mapping", [{1: "integer", "1": "text"}, {"1": "text", 1: "integer"}])
-def test_canonical_json_rejects_normalized_mapping_key_collision(mapping):
+@pytest.mark.parametrize("encode", [canonical_json, normalize_json_object])
+def test_canonical_json_rejects_normalized_mapping_key_collision(mapping, encode):
     with pytest.raises(ValueError, match=r"^duplicate canonical JSON mapping key$"):
-        canonical_json({"nested": mapping})
+        encode({"nested": mapping})
 
     assert canonical_json({1: "one", "2": "two"}) == '{"1":"one","2":"two"}'

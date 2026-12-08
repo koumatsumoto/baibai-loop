@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedSellItemView, SavedSellLimitComparisonView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { buyFixture, holdFixture, sellFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 const comparison: SavedSellLimitComparisonView = {
   price_context: 'author_sell_minimum',
@@ -29,7 +27,7 @@ const item: SavedSellItemView = {
   remaining_reward: { status: 'insufficient', reason: '合成の観測終値での残存見返りが不足。' },
   saved_sell_limit_comparison: comparison,
 }
-const render = (value: SavedSellItemView) => renderToStaticMarkup(createElement(ProposalItemCard, { item: value }))
+const render = (value: SavedSellItemView) => renderProposalItem(value)
 
 describe('保存売却下限の保有機会費用', () => {
   it('作者下限・元評価株価・終値を別にし、下方見返りを保持する', () => {
@@ -61,6 +59,6 @@ describe('保存売却下限の保有機会費用', () => {
     expect(html).not.toContain('<img src=x')
   })
   it('buy/holdへ売却比較を追加しない', () => {
-    for (const value of [buyFixture, holdFixture]) expect(renderToStaticMarkup(createElement(ProposalItemCard, { item: value }))).not.toContain('保存売却下限と保有継続の比較')
+    for (const value of [buyFixture, holdFixture]) expect(renderProposalItem(value)).not.toContain('保存売却下限と保有継続の比較')
   })
 })

@@ -46,13 +46,11 @@ def prepare_alpaca_research_inventory(
     """Keep native identity; do not infer product type, SIP success or order eligibility."""
     instant = receipt.received_at
     day = instant.astimezone(_NY).date()
-    prior = {}
     if previous is not None and previous.source == ALPACA_ASSETS_SOURCE:
         if instant < previous.received_at:
             raise ValueError("Alpaca inventory receipt is older than the current scope")
         if instant == previous.received_at and receipt.body_sha256 != previous.alpaca_assets_sha256:
             raise ValueError("different Alpaca assets claim the same receipt clock")
-        prior = {row.key: row for row in previous.slice.rows}
 
     by_exchange = Counter(row.exchange for row in receipt.assets)
     symbols = Counter(row.symbol for row in receipt.assets)
@@ -74,13 +72,6 @@ def prepare_alpaca_research_inventory(
         else:
             key = (venue, asset.symbol)
             instrument_id = f"us:alpaca:{asset.id}"
-            existing = prior.get(key)
-            observed_at = (
-                existing.identity_observed_at
-                if existing is not None and existing.instrument_id == instrument_id
-                else instant
-            )
-            assert observed_at is not None  # Validated by CurrentListingMarket.
             rows.append(
                 ListingMasterRow(
                     key=key,
@@ -88,8 +79,6 @@ def prepare_alpaca_research_inventory(
                     issue_type=None,  # us_equity covers products other than common stock.
                     listing_state="listed",
                     instrument_id=instrument_id,
-                    identity_since=observed_at.astimezone(_NY).date(),
-                    identity_observed_at=observed_at,
                 )
             )
             eligible.append(
