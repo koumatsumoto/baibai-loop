@@ -3,8 +3,14 @@
 import json
 from contextlib import closing
 
-from baibai_engine.data_collection.receipts.native_sources.store import initialize_database
+from baibai_engine.data_collection.acquisition.policy import (
+    explicit_recovery_ranges,
+    recovery_ranges,
+)
+from baibai_engine.data_collection.receipts.native_sources import store as native_store
+from baibai_engine.data_collection.receipts.native_sources.handoff import accept_rechecks
 from baibai_jobs.acquisition.economic_staging import save_fred_handoff, save_handoff
+from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 
 def stage(
@@ -15,7 +21,7 @@ def stage(
 
     from baibai_engine.data_collection.receipts.native_sources.records import store_snapshot
 
-    with closing(initialize_database(directory / "receipts.sqlite")) as conn, conn:
+    with closing(native_store.initialize_database(directory / "receipts.sqlite")) as conn, conn:
         if value is not None:
             store_snapshot(
                 conn,
@@ -63,3 +69,29 @@ def integrate_economic(store, work, database, asof):
         return report
     finally:
         release(store, handle)
+
+
+def receipt_state(path):
+    with closing(native_store.open_read_only_connection(path)) as connection:
+        return {
+            table: sorted(tuple(row) for row in connection.execute(f"SELECT * FROM {table}"))
+            for table in (*native_store.RECEIPT_KEYS, *native_store.CONFIRMATION_TABLES)
+        }
+
+
+def recovery_plans(path, sources, day):
+    with closing(native_store.open_read_only_connection(path)) as connection:
+        return {
+            item.source_id: (
+                recovery_ranges(connection, item, day),
+                explicit_recovery_ranges(connection, item, day),
+            )
+            for item in sources
+        }
+
+
+def accept_and_merge(raw, canonical, accepted):
+    result = accept_rechecks(raw, canonical, accepted)
+    merge_stores(accepted, canonical)
+    verify_stores(accepted, canonical)
+    return result

@@ -43,99 +43,84 @@ class ProposalRecordService:
         self, draft: ProposalCorrectionDraft, *, expected_latest_ref: ProposalReference
     ) -> ProposalCorrection:
         draft = ProposalCorrectionDraft.model_validate(draft.model_dump())
-        with closing(connect_existing(self._db_path)) as connection:
+        with closing(connect_existing(self._db_path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            try:
-                existing = connection.execute(
-                    "SELECT erroneous_proposal_id FROM proposal_correction WHERE correction_id=?",
-                    (draft.correction_id,),
-                ).fetchone()
-                if existing is not None:
-                    saved = ProposalRecordReader(connection).erroneous_correction(existing[0])
-                    if (
-                        saved is None
-                        or saved.model_dump(exclude={"recorded_at"}) != draft.model_dump()
-                    ):
-                        raise ProposalConflictError("immutable proposal correction differs")
-                    _require_ref(connection, draft.erroneous_ref)
-                    _require_ref(connection, draft.replacement_ref)
-                    connection.rollback()
-                    return saved
-                latest = load_latest_investment_proposal(connection)
-                if (
-                    latest is None
-                    or ProposalReference(
-                        proposal_id=latest.proposal_id, draft_sha256=latest.review.draft_sha256
-                    )
-                    != expected_latest_ref
-                ):
-                    raise ProposalConflictError("proposal latest changed; reload before correction")
+            existing = connection.execute(
+                "SELECT erroneous_proposal_id FROM proposal_correction WHERE correction_id=?",
+                (draft.correction_id,),
+            ).fetchone()
+            if existing is not None:
+                saved = ProposalRecordReader(connection).erroneous_correction(existing[0])
+                if saved is None or saved.model_dump(exclude={"recorded_at"}) != draft.model_dump():
+                    raise ProposalConflictError("immutable proposal correction differs")
                 _require_ref(connection, draft.erroneous_ref)
                 _require_ref(connection, draft.replacement_ref)
-                record = ProposalCorrection(**draft.model_dump(), recorded_at=self._clock())
-                connection.execute(
-                    "INSERT INTO proposal_correction VALUES (?,?,?,?,?)",
-                    (
-                        record.correction_id,
-                        record.erroneous_ref.proposal_id,
-                        record.replacement_ref.proposal_id,
-                        record.recorded_at.isoformat(),
-                        canonical_json(record.model_dump(mode="json")),
-                    ),
-                )
-                if (
-                    ProposalRecordReader(connection).erroneous_correction(
-                        record.erroneous_ref.proposal_id
-                    )
-                    != record
-                ):
-                    raise ProposalConflictError(
-                        "stored proposal correction differs from new record"
-                    )
-                connection.commit()
-                return record
-            except BaseException:
                 connection.rollback()
-                raise
+                return saved
+            latest = load_latest_investment_proposal(connection)
+            if (
+                latest is None
+                or ProposalReference(
+                    proposal_id=latest.proposal_id, draft_sha256=latest.review.draft_sha256
+                )
+                != expected_latest_ref
+            ):
+                raise ProposalConflictError("proposal latest changed; reload before correction")
+            _require_ref(connection, draft.erroneous_ref)
+            _require_ref(connection, draft.replacement_ref)
+            record = ProposalCorrection(**draft.model_dump(), recorded_at=self._clock())
+            connection.execute(
+                "INSERT INTO proposal_correction VALUES (?,?,?,?,?)",
+                (
+                    record.correction_id,
+                    record.erroneous_ref.proposal_id,
+                    record.replacement_ref.proposal_id,
+                    record.recorded_at.isoformat(),
+                    canonical_json(record.model_dump(mode="json")),
+                ),
+            )
+            if (
+                ProposalRecordReader(connection).erroneous_correction(
+                    record.erroneous_ref.proposal_id
+                )
+                != record
+            ):
+                raise ProposalConflictError("stored proposal correction differs from new record")
+            return record
 
     def report(self, draft: HumanProposalReportDraft) -> HumanProposalReport:
         draft = HumanProposalReportDraft.model_validate(draft.model_dump())
-        with closing(connect_existing(self._db_path)) as connection:
+        with closing(connect_existing(self._db_path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
-            try:
-                proposal = _require_ref(connection, draft.proposal_ref)
-                existing = connection.execute(
-                    "SELECT report_id,recorded_at,payload,proposal_id FROM proposal_human_report "
-                    "WHERE report_id=?",
-                    (draft.report_id,),
-                ).fetchone()
-                if existing is not None:
-                    if existing[3] != draft.proposal_ref.proposal_id:
-                        raise ProposalConflictError("immutable human proposal report differs")
-                    saved = verified_human_report(proposal, existing)
-                    if saved.model_dump(exclude={"recorded_at"}) != draft.model_dump():
-                        raise ProposalConflictError("immutable human proposal report differs")
-                    connection.rollback()
-                    return saved
-                record = HumanProposalReport(**draft.model_dump(), recorded_at=self._clock())
-                if not proposal.published_at <= record.reported_at <= record.recorded_at:
-                    raise ProposalConflictError(
-                        "human report time precedes proposal or follows receipt"
-                    )
-                connection.execute(
-                    "INSERT INTO proposal_human_report VALUES (?,?,?,?)",
-                    (
-                        record.report_id,
-                        record.proposal_ref.proposal_id,
-                        record.recorded_at.isoformat(),
-                        canonical_json(record.model_dump(mode="json")),
-                    ),
-                )
-                connection.commit()
-                return record
-            except BaseException:
+            proposal = _require_ref(connection, draft.proposal_ref)
+            existing = connection.execute(
+                "SELECT report_id,recorded_at,payload,proposal_id FROM proposal_human_report "
+                "WHERE report_id=?",
+                (draft.report_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing[3] != draft.proposal_ref.proposal_id:
+                    raise ProposalConflictError("immutable human proposal report differs")
+                saved = verified_human_report(proposal, existing)
+                if saved.model_dump(exclude={"recorded_at"}) != draft.model_dump():
+                    raise ProposalConflictError("immutable human proposal report differs")
                 connection.rollback()
-                raise
+                return saved
+            record = HumanProposalReport(**draft.model_dump(), recorded_at=self._clock())
+            if not proposal.published_at <= record.reported_at <= record.recorded_at:
+                raise ProposalConflictError(
+                    "human report time precedes proposal or follows receipt"
+                )
+            connection.execute(
+                "INSERT INTO proposal_human_report VALUES (?,?,?,?)",
+                (
+                    record.report_id,
+                    record.proposal_ref.proposal_id,
+                    record.recorded_at.isoformat(),
+                    canonical_json(record.model_dump(mode="json")),
+                ),
+            )
+            return record
 
     def read(self, proposal_id: str) -> ProposalRecords:
         with closing(connect_read_only(self._db_path)) as connection:

@@ -1,11 +1,10 @@
 """Unsupported current debt is not silently omitted from exact net cash (#2196)."""
 
-import zipfile
 from dataclasses import replace
 from datetime import date
-from io import BytesIO
 
 import pytest
+from tests.helpers.edinet_csv_zip import csv_archive
 
 from baibai_engine.machine_analysis.models.company_financials.metrics.financial_snapshot import (
     build_financial_snapshot,
@@ -45,14 +44,11 @@ def parse(
         *rows,
     ]
     text = "要素ID\tコンテキストID\tユニットID\t値\n" + "\n".join("\t".join(r) for r in rows)
-    buffer = BytesIO()
-    with zipfile.ZipFile(buffer, "w") as archive:
-        archive.writestr("facts.csv", text.encode("utf-16-le"))
     return parse_csv_zip_metric_record(
         ticker="8306",
         doc_id="S100TEST",
         doc_type_code=kind,
-        content=buffer.getvalue(),
+        content=csv_archive(text, encoding="utf-16-le"),
         submit_datetime="2026-06-24 15:39",
         period_start=date(2025, 4, 1),
         period_end=date(2026, 3, 31),

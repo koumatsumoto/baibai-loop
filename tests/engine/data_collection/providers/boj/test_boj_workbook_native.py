@@ -3,6 +3,7 @@
 from contextlib import closing
 from datetime import date
 
+from tests.helpers.indicator_store import IndicatorWindow
 from tests.helpers.provider_fixtures import _boj_workbook_bytes
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
@@ -14,9 +15,6 @@ from baibai_engine.machine_analysis.observations.economic_indicators.definitions
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.reader import (
     build_store_observation_reader,
-)
-from baibai_engine.machine_analysis.observations.economic_indicators.service import (
-    IndicatorsService,
 )
 
 
@@ -38,22 +36,14 @@ def test_null_revision_and_all_null_workbook_leave_no_stale_reading(tmp_path, mo
         ]
     )
     monkeypatch.setattr(boj, "fetch_bytes", lambda *args, **kwargs: next(replies))
-    service = IndicatorsService(path)
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    original = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in original.observations] == [
+    window = IndicatorWindow(path, series, first, second)
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [
         (first, 350000.0),
         (second, 360000.0),
     ]
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    corrected = service.get_range(series.series_id, start=first, end=second)
-    assert [(row.observed_at, row.value) for row in corrected.observations] == [(second, 360000.0)]
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == [(second, 360000.0)]
     with closing(db.open_read_only_connection(path)) as connection:
         reader = build_store_observation_reader(connection, series=load_definitions().series)
         assert reader(series.series_id, first, first) == ()
@@ -63,8 +53,5 @@ def test_null_revision_and_all_null_workbook_leave_no_stale_reading(tmp_path, mo
         assert row["preamble"][0][2] == "Monetary Base"
         assert row["preamble"][1][7] == "Unit: 100 million yen"
         assert row["sheet"] == "Sheet"
-    outcome = acquisition.refresh_sources(
-        [series.source_id], db_path=path, start=first, end=second
-    )[0]
-    assert isinstance(outcome, acquisition.SourceRefreshSuccess)
-    assert service.get_range(series.series_id, start=first, end=second).observations == ()
+    assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
+    assert window.values() == []

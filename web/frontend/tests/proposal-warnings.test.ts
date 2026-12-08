@@ -2,14 +2,15 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { ProposalItemCard, ProposalReport } from '../src/pages/ProposalPage'
+import { ProposalReport } from '../src/pages/ProposalPage'
 import { buyFixture, holdingProposalFixture, newProposalFixture, reportProps, sellFixture, termsFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 function renderTerms(warnings: string[], sell = false) {
   const item = sell
     ? { ...sellFixture, terms: { ...termsFixture, maximum_entry_price_yen: null, warnings }, terms_unavailable_reasons: [] }
     : { ...buyFixture, terms: { ...termsFixture, warnings } }
-  return renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+  return renderProposalItem(item)
 }
 
 describe('保存注意の意味と元記録', () => {

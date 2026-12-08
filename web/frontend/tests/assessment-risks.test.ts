@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { SavedAssessmentView } from '../src/api/types'
 import { AssessmentRisks } from '../src/components/AssessmentRisks'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { assessmentFixture, buyFixture, holdFixture, unassessedDeferFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 function fixture(): SavedAssessmentView {
   const assessment = assessmentFixture('cash')
@@ -85,7 +85,7 @@ describe('保存リスクと未解決の問い', () => {
     const buy = structuredClone(buyFixture)
     buy.assessment = fixture()
     const before = JSON.stringify(buy)
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: buy }))
+    const html = renderProposalItem(buy)
     expect(html).toContain('買付（指値） · buy')
     expect(html).toContain('リスクと未解決の問い')
     expect(html).toContain('不明（unknown）')
@@ -96,14 +96,14 @@ describe('保存リスクと未解決の問い', () => {
     holding.original_assessment = fixture()
     holding.original_assessment.as_of = '2026-07-01'
     holding.original_assessment.risk_analysis!.unresolved_questions = ['当初評価だけの問い']
-    const holdingHtml = renderToStaticMarkup(createElement(ProposalItemCard, { item: holding }))
+    const holdingHtml = renderProposalItem(holding)
     expect(holdingHtml).toContain('当初評価だけの問い')
     expect(holdingHtml).toContain('同じcashを還元と元本返済へ二重使用していないか。')
     expect(holdingHtml).toContain('dateTime="2026-07-01"')
   })
 
   it('未評価のdeferに評価リスクを合成しない', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: unassessedDeferFixture }))
+    const html = renderProposalItem(unassessedDeferFixture)
     expect(html).toContain('判断保留 · defer')
     expect(html).not.toContain('リスクと未解決の問い')
   })

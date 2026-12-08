@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from tests.helpers.native_handoff import accept_and_merge, receipt_state, recovery_plans
 from tests.helpers.provider_fixtures import _FakeResponse
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -16,15 +17,10 @@ import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_jobs.acquisition.economic_staging as staging
 import baibai_jobs.acquisition.source_inputs as inputs
 import baibai_jobs.integration.economic_handoff as handoff
-from baibai_engine.data_collection.acquisition.policy import (
-    explicit_recovery_ranges,
-    recovery_ranges,
-)
 from baibai_engine.data_collection.catalog import load_sources
 from baibai_engine.data_collection.receipts.native_sources import store
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     EconomicReceiptConflict,
-    accept_rechecks,
     export_receipts,
 )
 from baibai_engine.data_collection.receipts.native_sources.records import (
@@ -32,7 +28,6 @@ from baibai_engine.data_collection.receipts.native_sources.records import (
     store_snapshot,
 )
 from baibai_engine.data_collection.transport.context import FetchContext
-from baibai_jobs.integration.native_source_merge import merge_stores, verify_stores
 
 SOURCES = sorted(
     (item for item in load_sources().values() if item.provider == "cftc"),
@@ -43,25 +38,6 @@ DAY = date(2026, 11, 6)
 REPORT = date(2026, 11, 3)
 WHEN = datetime(2026, 11, 5, tzinfo=UTC)
 JPY, SP500, UST = (item.source_id for item in SOURCES)
-
-
-def _state(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            table: sorted(tuple(row) for row in connection.execute(f"SELECT * FROM {table}"))
-            for table in (*store.RECEIPT_KEYS, *store.CONFIRMATION_TABLES)
-        }
-
-
-def _plans(path):
-    with closing(store.open_read_only_connection(path)) as connection:
-        return {
-            item.source_id: (
-                recovery_ranges(connection, item, DAY),
-                explicit_recovery_ranges(connection, item, DAY),
-            )
-            for item in SOURCES
-        }
 
 
 def _seed(path):
@@ -225,9 +201,9 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
     metadata = inputs.load_input(remote, GROUP, database, directory / "loaded")
     assert metadata["canonical_generations"] == {"economic_etag": "fixed-seed"}
     assert canonical.read_bytes() == before
-    assert _plans(database) == _plans(canonical)
+    assert recovery_plans(database, SOURCES, DAY) == recovery_plans(canonical, SOURCES, DAY)
     if mode == "planning":
-        actual, original = _state(database), _state(canonical)
+        actual, original = receipt_state(database), receipt_state(canonical)
         assert not actual["economic_source_records"]
         for table in ("economic_source_runs", *store.CONFIRMATION_TABLES):
             assert actual[table] == original[table]
@@ -249,13 +225,6 @@ def _acquire(directory, canonical, mode, source, monkeypatch, selected=""):
     return raw, status, json.loads((packet / "result.json").read_text())
 
 
-def _integrate(raw, canonical, accepted):
-    result = accept_rechecks(raw, canonical, accepted)
-    merge_stores(accepted, canonical)
-    verify_stores(accepted, canonical)
-    return result
-
-
 def test_group_plans_originals_and_partial_failure_recovery_match_full_input(
     tmp_path, source, monkeypatch
 ):
@@ -265,7 +234,7 @@ def test_group_plans_originals_and_partial_failure_recovery_match_full_input(
             root = Path(temporary)
             canonical = root / "canonical.sqlite"
             _seed(canonical)
-            original, initial = _state(canonical), _plans(canonical)
+            original, initial = receipt_state(canonical), recovery_plans(canonical, SOURCES, DAY)
             assert len(set(initial.values())) == 3
             phases = []
             for phase in (1, 2, 3):
@@ -278,17 +247,23 @@ def test_group_plans_originals_and_partial_failure_recovery_match_full_input(
                     assert status == int(phase == 1)
                     assert len(source.calls) == (10, 6, 3)[phase - 1]
                     raw_bytes = raw.read_bytes()
-                    acceptance = _integrate(raw, canonical, directory / "accepted.sqlite")
+                    acceptance = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                     assert not acceptance["late_recovery_required"]
                     assert raw.read_bytes() == raw_bytes
                     assert all(row["history_recovery_required"] for row in report["sources"])
-                    plans = _plans(canonical)
+                    plans = recovery_plans(canonical, SOURCES, DAY)
                     for item in SOURCES:
                         old = initial[item.source_id]
                         expected = old[0] if phase == 1 and item.source_id == SP500 else ()
                         assert plans[item.source_id] == (expected, old[1])
                     phases.append(
-                        (_state(raw), _state(canonical), report, acceptance, list(source.calls))
+                        (
+                            receipt_state(raw),
+                            receipt_state(canonical),
+                            report,
+                            acceptance,
+                            list(source.calls),
+                        )
                     )
                 with closing(store.open_read_only_connection(canonical)) as connection:
                     jpy = next(read_snapshots(connection, REPORT, REPORT, source_id=JPY))
@@ -302,7 +277,7 @@ def test_group_plans_originals_and_partial_failure_recovery_match_full_input(
                     ust = next(read_snapshots(connection, REPORT, REPORT, source_id=UST))
                     assert len(ust.records) == 2
                     assert ust.records[1]["id"] == "second-native-row"
-            received = _state(canonical)["economic_source_records"]
+            received = receipt_state(canonical)["economic_source_records"]
             assert set(original["economic_source_records"]) <= set(received)
             changes = [row for row in received if row[:2] == (JPY, str(REPORT))]
             assert [row[2] for row in changes] == [
@@ -333,17 +308,17 @@ def test_late_or_same_clock_response_does_not_replace_canonical_originals(
                     raw, status, _ = _acquire(directory, original, mode, source, monkeypatch, JPY)
                     assert status == 0
                     raw_bytes = raw.read_bytes()
-                    before = _state(canonical)
+                    before = receipt_state(canonical)
                     if index == 1 and hour == 2:
                         with pytest.raises(EconomicReceiptConflict):
-                            _integrate(raw, canonical, directory / "accepted.sqlite")
+                            accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                     else:
-                        result = _integrate(raw, canonical, directory / "accepted.sqlite")
+                        result = accept_and_merge(raw, canonical, directory / "accepted.sqlite")
                         assert bool(result["late_recovery_required"]) == (index == 1)
                     assert raw.read_bytes() == raw_bytes
                     if index == 1:
                         assert (
-                            _state(canonical)["economic_source_records"]
+                            receipt_state(canonical)["economic_source_records"]
                             == before["economic_source_records"]
                         )
     assert original.read_bytes() == original_bytes
@@ -361,14 +336,14 @@ def test_incomplete_response_is_not_confirmed_as_empty(tmp_path, source, monkeyp
             canonical = root / "canonical.sqlite"
             _seed(canonical)
             source.clock, source.serial = WHEN + timedelta(days=1), 0
-            before = _state(canonical)
+            before = receipt_state(canonical)
             raw, status, report = _acquire(root, canonical, mode, source, monkeypatch, JPY)
             assert status == 1
-            assert not _state(raw)["economic_source_records"]
-            acceptance = _integrate(raw, canonical, root / "accepted.sqlite")
-            after = _state(canonical)
+            assert not receipt_state(raw)["economic_source_records"]
+            acceptance = accept_and_merge(raw, canonical, root / "accepted.sqlite")
+            after = receipt_state(canonical)
             for table in ("economic_source_records", *store.CONFIRMATION_TABLES):
                 assert after[table] == before[table]
             assert report["sources"][0]["status"] == "failed"
-            results.append((_state(raw), after, report, acceptance))
+            results.append((receipt_state(raw), after, report, acceptance))
     assert results[0] == results[1]

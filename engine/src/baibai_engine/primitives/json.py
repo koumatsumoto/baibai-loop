@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
+from math import isfinite
 from typing import Any
 
 
@@ -39,22 +40,29 @@ def _normalize(value: object) -> Any:
     if value is None or isinstance(value, (str, int, bool)):
         return value
     if isinstance(value, float):
+        if not isfinite(value):
+            raise ValueError(f"Out of range float values are not JSON compliant: {value!r}")
         return value
     if isinstance(value, Decimal):
         return str(value)
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if isinstance(value, Mapping):
-        normalized: dict[str, object] = {}
-        for key, item in value.items():
-            text_key = str(key)
-            if text_key in normalized:
-                raise ValueError("duplicate canonical JSON mapping key")
-            normalized[text_key] = _normalize(item)
-        return normalized
+        return normalize_json_object(value)
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return [_normalize(item) for item in value]
     raise TypeError(f"unsupported canonical JSON value: {type(value).__name__}")
 
 
-__all__ = ["canonical_json", "encode_json", "unique_json_object"]
+def normalize_json_object[K](value: Mapping[K, object]) -> dict[str, Any]:
+    """Prepare typed model values; canonical ordering belongs to the output writer."""
+    normalized: dict[str, Any] = {}
+    for key, item in value.items():
+        text_key = str(key)
+        if text_key in normalized:
+            raise ValueError("duplicate canonical JSON mapping key")
+        normalized[text_key] = _normalize(item)
+    return normalized
+
+
+__all__ = ["canonical_json", "encode_json", "normalize_json_object", "unique_json_object"]

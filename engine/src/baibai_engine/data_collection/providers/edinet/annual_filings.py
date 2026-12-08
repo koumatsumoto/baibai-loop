@@ -122,7 +122,6 @@ def annual_documents(
             continue
         doc = {**doc, "secCode": root["secCode"]}
         doc["_research_period_known"] = end is not None
-        doc["_research_annual_period_end"] = end.isoformat() if end is not None else None
         families.setdefault(root_id, []).append(doc)
         if str(doc["docID"]) in (retained or set()) or (
             since is not None and str(doc.get("submitDateTime") or "")[:10] > since
@@ -146,20 +145,4 @@ def usable_document(doc: dict[str, Any]) -> bool:
         )
         and str(doc.get("docInfoEditStatus")) in {"0", "2"}
         and str(doc.get("xbrlFlag")) == "1"
-    )
-
-
-def latest_annual_filing(documents: list[dict[str, Any]], ticker: str) -> dict[str, Any] | None:
-    """Select the latest revision before checking usability; never fall back for facts.
-
-    The caller supplies all retained documents through its explicit cutoff. No
-    result can mean unresolved ancestry or events, not that the issuer has no filing.
-    """
-    filings = [
-        doc for doc in annual_documents(documents) if parse_sec_code(doc["secCode"]) == ticker
-    ]
-    return max(
-        filings,
-        key=lambda doc: (str(doc.get("submitDateTime") or ""), str(doc["docID"])),
-        default=None,
     )

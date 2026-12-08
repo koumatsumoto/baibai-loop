@@ -476,20 +476,16 @@ def verify_migrated_full_day_receipts(
     return migrated
 
 
+MAX_PACK_BYTES = 16 * 1024 * 1024
+
+
 class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
-    def __init__(
-        self,
-        store: FullDayObjectStore,
-        directory: Path,
-        *,
-        contract: FullDayContract,
-        attempt_type: type[Attempt],
-        fixed_type: type[Fixed],
-        max_pack_bytes: Callable[[], int],
-    ) -> None:
+    fixed_type: type[Fixed]
+
+    def __init__(self, store: FullDayObjectStore, directory: Path) -> None:
         self.store, self.directory = store, directory
-        self.contract, self.attempt_type, self.fixed_type = contract, attempt_type, fixed_type
-        self.max_pack_bytes = max_pack_bytes
+        self.contract = self.fixed_type.contract
+        self.attempt_type = self.fixed_type.attempt_type
         directory.mkdir(parents=True, exist_ok=True)
 
     def initialize(self) -> Fixed:
@@ -640,11 +636,11 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
 
         for row in rows:
             count = len(_json(row)) + 1
-            if count + 2 > self.max_pack_bytes():
+            if count + 2 > MAX_PACK_BYTES:
                 raise ValueError(
                     "single full-day request exceeds pack limit; retained work needs review"
                 )
-            if size + count > self.max_pack_bytes():
+            if size + count > MAX_PACK_BYTES:
                 flush()
                 batch, size = [], 2
             batch.append(row)

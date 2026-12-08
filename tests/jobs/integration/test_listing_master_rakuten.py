@@ -12,6 +12,9 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ObservedListing,
     VerifiedListingEvent,
 )
+from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
+    read_bound_rakuten_scope,
+)
 from baibai_engine.machine_analysis.observations.stocks.us_universe import (
     RakutenOrdinarySnapshot,
     parse_rakuten_ordinary_snapshot,
@@ -19,9 +22,9 @@ from baibai_engine.machine_analysis.observations.stocks.us_universe import (
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
     RakutenListingBinding,
+    apply_listing_market_update,
+    prepare_rakuten_scope_update,
     read_current_listing_master,
-    read_current_rakuten_scope,
-    refresh_current_us_rakuten_scope,
 )
 
 _BW = ObservedListing(("XNYS", "BW"), "Synthetic BW", "not_flagged_fund")
@@ -84,20 +87,20 @@ def _bindings(store: _Store, capture: RakutenOrdinarySnapshot):
 def _attach(store, capture, bindings=None, *, cutoff=_CUTOFF, venue_counts=_CATALOG_VENUE_COUNTS):
     if bindings is None:
         bindings = _bindings(store, capture) if capture is not None else ()
-    return refresh_current_us_rakuten_scope(
-        store,
+    prepare = prepare_rakuten_scope_update(
         snapshot=capture,
         catalog_venue_counts=venue_counts,
         bindings=bindings,
         expected_session=_DAY,
         cutoff=cutoff,
     )
+    return apply_listing_market_update(store, "US", prepare)
 
 
 def _read(store, *, session=_DAY, cutoff=_CUTOFF):
-    return read_current_rakuten_scope(
+    return read_bound_rakuten_scope(
         read_current_listing_master(store).get("US"),
-        expected_session=session,
+        session=session,
         cutoff=cutoff,
     )
 
@@ -231,7 +234,7 @@ def test_verified_zero_is_distinct_from_missing_catalog_venue():
     assert [row.listing_key for row in scope.rows if row.state == "catalog_target"] == [_US.key]
 
 
-def test_stale_receipt_session_or_cutoff_is_not_eligible_and_stays_in_storage():
+def test_known_session_is_readable_after_close_but_new_listings_require_their_own_scope():
     store = _store()
     assert _attach(store, _snapshot()) == "updated"
     original = _read(store)
@@ -239,7 +242,7 @@ def test_stale_receipt_session_or_cutoff_is_not_eligible_and_stays_in_storage():
     assert _read(store, cutoff=_EXCLUSIONS_AT) == original
     next_day = _DAY + timedelta(days=3)
     new_time = _AT + timedelta(days=3)
-    assert _read(store, cutoff=new_time) is None
+    assert _read(store, cutoff=new_time) == original
     assert _refresh(store, "US", (_US, _BW, _CLASS), day=next_day, received=new_time) == "updated"
     assert read_current_listing_master(store)["US"].rakuten == original
     assert _read(store, cutoff=new_time) is None

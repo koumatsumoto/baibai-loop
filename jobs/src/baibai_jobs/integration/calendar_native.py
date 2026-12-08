@@ -249,15 +249,12 @@ def materialize_saved_input(
     summary = descriptor["summary"]
     assert isinstance(summary, dict)
     clock = _verification_clock(descriptor)
-    versioned = "projection_revision" in summary
-    if versioned and summary["projection_revision"] != CALENDAR_PROJECTION_REVISION:
+    if summary.get("projection_revision") != CALENDAR_PROJECTION_REVISION:
         raise ValueError("saved calendar projection revision does not match this reader")
     requested = interval(first, last) if days is None else days
     # Some consumers need native evidence after the last projected day (e.g. a
-    # weekly balance resolved by Friday). Replaying old editions keeps old bounds.
-    verification_days = (
-        sorted(set(requested) | set(additional_evidence_days)) if versioned else requested
-    )
+    # weekly balance resolved by Friday).
+    verification_days = sorted(set(requested) | set(additional_evidence_days))
     selected = read_calendar_input(store, descriptor, days=verification_days)
     scopes = selected["scopes"]
     if (
@@ -266,7 +263,6 @@ def materialize_saved_input(
             scopes=scopes,
             receipts=selected["receipts"],
             evaluated_at=datetime.fromisoformat(clock),
-            verify_current_days=versioned,
         )
         != scopes
     ):

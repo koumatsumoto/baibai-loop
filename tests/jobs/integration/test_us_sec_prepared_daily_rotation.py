@@ -12,10 +12,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from httpx2 import MockTransport
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.helpers.model_generation import publish_machine_generation
 from tests.helpers.r2_store import seed_machine_current
 from tests.jobs.integration import test_current_jp_generation_master as jp
-from tests.jobs.integration.test_alpaca_research_scope import _asset, _receipt
 from tests.jobs.integration.test_current_jp_generation_master import cli_case as cli_case
 from tests.jobs.integration.test_current_jp_generation_master import run_inputs as run_inputs
 from tests.jobs.integration.test_listing_master_current import _Store

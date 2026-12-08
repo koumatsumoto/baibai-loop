@@ -24,7 +24,7 @@ from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
 from baibai_engine.storage.sqlite.source_cache.coverage import uncovered_days
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.margin_alerts_native import materialize_saved_input, model_input
-from baibai_jobs.publication.l1_margin_alerts_export import export_margin_alerts_from_native_input
+from baibai_jobs.publication.l1_trading_activity_export import MARGIN_ALERTS
 
 
 def fixture(tmp_path, *, earlier=None):
@@ -59,7 +59,7 @@ def build(store, owner, market, mirror, *, fixed=None, previous=None, at=AT, as_
         previous=previous,
     )
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=mirror) as snapshot:
-        report = export_margin_alerts_from_native_input(
+        report = MARGIN_ALERTS.export(
             source_snapshot=snapshot, saved=saved, mirror_root=mirror, producer_git_commit="a" * 40
         )
     for part in report.manifest.partitions:
@@ -352,7 +352,7 @@ def test_normal_empty_is_complete_without_fabricating_a_lake_row(tmp_path):
 def test_old_boolean_projection_is_rebuilt_before_warm_reuse(tmp_path, monkeypatch, boolean):
     from baibai_engine.machine_analysis.observations import jquants_writer
     from baibai_jobs.integration import margin_alerts_native as projection
-    from baibai_jobs.publication import l1_margin_alerts_export as exporter
+    from baibai_jobs.publication import l1_trading_activity_export as exporter
 
     store, owner, market, mirror = fixture(tmp_path)
     good = {**records()[0], "Code": "72030"}

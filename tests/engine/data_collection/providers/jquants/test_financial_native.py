@@ -314,9 +314,9 @@ def test_lost_put_response_is_verified_without_new_request(tmp_path):
 
 
 def test_packs_are_bounded_and_no_single_request_is_truncated(owner, monkeypatch):
-    import baibai_engine.data_collection.providers.jquants.financial_native as native
+    import baibai_engine.data_collection.providers.jquants.full_day_native as full_day
 
-    monkeypatch.setattr(native, "MAX_PACK_BYTES", 600)
+    monkeypatch.setattr(full_day, "MAX_PACK_BYTES", 600)
     owner.commit([attempt("a"), attempt("b", day=DAY + timedelta(days=1))])
     assert len(packs(owner)) == 2
     before = owner.fixed().content_id

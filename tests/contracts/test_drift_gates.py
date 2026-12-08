@@ -214,15 +214,15 @@ def test_cli_help_gate_rejects_an_unregistered_delegating_stub() -> None:
         "group", help="a group whose arguments are parsed elsewhere", add_help=False
     )
     assert check_cli_help.undescribed_subcommands("demo", parser) == [
-        "demo group: delegating stub is not registered in DELEGATED_GROUPS"
+        "demo group: delegating stub has no parser target"
     ]
 
 
 def test_cli_help_gate_reaches_subcommands_behind_a_registered_delegation() -> None:
     # 実際の delegation を 1 本辿り、stub の向こう側まで検査が届くことを確かめる。
-    context = check_cli_help.build_parser(
-        check_cli_help.DELEGATED_GROUPS["baibai-engine market-context reading"]
-    )
+    root = check_cli_help.build_parser("baibai_engine.cli.market_context")
+    context, tail = check_documented_commands._descend(root, root.prog, ["reading"])
+    assert not tail
     assert "--asof" in context._option_string_actions
 
 
@@ -631,9 +631,7 @@ def test_markdown_link_gate_checks_colocated_links_and_bare_path_anchors(tmp_pat
     ],
 )
 def test_documented_jobs_command_resolves_lazy_module_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, valid: bool
+    tmp_path: Path, command: str, valid: bool
 ) -> None:
-    # Jobs resolves its own command table, without the engine's nested parser stubs.
-    monkeypatch.setattr(check_documented_commands, "DELEGATED_GROUPS", {})
     _skill(tmp_path, f"```bash\nuv run baibai-jobs {command}\n```\n")
     assert (not check_documented_commands.check(tmp_path)) is valid

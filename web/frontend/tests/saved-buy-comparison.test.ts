@@ -1,10 +1,8 @@
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import type { SavedBuyCapitalComparisonView, SavedBuyItemView } from '../src/api/types'
-import { ProposalItemCard } from '../src/pages/ProposalPage'
 import { buyFixture, holdFixture, partialBuyFixture, reviewedDeferFixture, sellFixture } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 // Synthetic conditional arithmetic only, not an actual saved recommendation.
 const comparison: SavedBuyCapitalComparisonView = {
@@ -19,7 +17,7 @@ const comparison: SavedBuyCapitalComparisonView = {
 }
 
 function render(item: SavedBuyItemView) {
-  return renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+  return renderProposalItem(item)
 }
 
 describe('保存指値・数量の金額比較', () => {
@@ -54,7 +52,7 @@ describe('保存指値・数量の金額比較', () => {
   })
 
   it.each([holdFixture, sellFixture, reviewedDeferFixture])('buy以外へ買付算術を付けない: $action', item => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html).not.toContain('保存指値・選択数量の金額比較')
   })
 

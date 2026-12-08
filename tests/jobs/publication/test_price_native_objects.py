@@ -53,7 +53,9 @@ AT = datetime(2026, 11, 1, tzinfo=UTC)
 DATASET = LAKE_DATASETS["jquants.daily_bars"]
 
 
-@pytest.mark.parametrize("foreign_format", ["jquants-financial-input-v2", None])
+@pytest.mark.parametrize(
+    "foreign_format", ["jquants-price-input-v1", "jquants-financial-input-v2", None]
+)
 def test_price_export_rejects_foreign_format_even_with_a_valid_digest(
     tmp_path, mocker, foreign_format
 ):

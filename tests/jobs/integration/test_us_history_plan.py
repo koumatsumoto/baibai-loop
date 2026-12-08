@@ -8,7 +8,8 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import pytest
-from tests.jobs.integration.test_alpaca_research_scope import _asset, _receipt
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 
 from baibai_engine.data_collection.providers.alpaca import MAX_PAGES, MAX_SYMBOLS
 from baibai_engine.data_collection.providers.alpaca_calendar import (

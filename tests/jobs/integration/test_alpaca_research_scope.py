@@ -8,10 +8,15 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 import pytest
+from tests.helpers.alpaca_assets import ASSETS_RECEIVED as _RECEIVED
+from tests.helpers.alpaca_assets import SATURDAY as _SAT
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
+from tests.helpers.alpaca_assets import SHORT_SESSION as _FRI
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.jobs.integration.test_listing_master_file import _mixed
 
 from baibai_engine.data_collection.providers.alpaca import MAX_SYMBOLS
-from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
     us_sec_listing_sha256,
 )
@@ -26,29 +31,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_jobs.integration.listing_master_current import LISTING_MASTER_CURRENT_KEY
 from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_prices
 
-_FRI = date(2026, 11, 27)
-_SAT = date(2026, 11, 28)
 _MON = date(2026, 11, 30)
-_CLOSE = datetime(2026, 11, 27, 18, tzinfo=UTC)  # 13:00 ET, shortened regular session.
-_RECEIVED = _CLOSE - timedelta(minutes=1)
-
-
-def _asset(number: int, symbol: str, exchange: str = "NASDAQ", **extra: object):
-    return {
-        "id": str(UUID(int=number)),
-        "class": "us_equity",
-        "exchange": exchange,
-        "symbol": symbol,
-        "name": f"{symbol} - Listing",
-        "status": "active",
-        "tradable": True,
-        "attributes": ["has_options"],
-        **extra,
-    }
-
-
-def _receipt(*assets: dict[str, object], received_at: datetime = _RECEIVED):
-    return AlpacaAssetsReceipt(received_at, json.dumps(assets).encode())
 
 
 def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses():
@@ -103,7 +86,7 @@ def test_provider_receipt_maps_exact_listings_without_broker_or_product_guesses(
     assert (
         next(row for row in current.slice.rows if row.key == ("XNAS", "US6")).security_name is None
     )
-    assert {row.identity_since for row in current.slice.rows} == {_FRI}
+    assert all(row.identity_since is None for row in current.slice.rows)
     assert current.slice.rows[-1].instrument_id == f"us:alpaca:{UUID(int=1)}"
 
     for adjustment in ("raw", "split"):
@@ -192,6 +175,22 @@ def test_asset_uuid_survives_rename_but_not_reuse_and_current_targets_use_exact_
     initial = prepare_alpaca_research_inventory(
         _receipt(_asset(1, "SAME"), _asset(2, "OLD"), _asset(3, "REUSE"))
     ).current
+    # Published current input from before the cutover: reading it must not change its SEC pin.
+    initial = replace(
+        initial,
+        slice=replace(
+            initial.slice,
+            rows=tuple(
+                replace(row, identity_since=_FRI, identity_observed_at=_RECEIVED)
+                for row in initial.slice.rows
+            ),
+        ),
+    )
+    initial = decode_current_listing_master(encode_current_listing_master({"US": initial}))["US"]
+    assert (
+        us_sec_listing_sha256(initial)
+        == "156d59d117a6116f66ea167bd607c2d62ddc4f4966c03d67bf3d204d1884279f"
+    )
     changed = prepare_alpaca_research_inventory(
         _receipt(
             _asset(1, "SAME", name="Updated label, same instrument"),
@@ -207,8 +206,8 @@ def test_asset_uuid_survives_rename_but_not_reuse_and_current_targets_use_exact_
     assert original["OLD"].instrument_id == latest["NEW"].instrument_id
     assert original["REUSE"].instrument_id != latest["REUSE"].instrument_id
     assert not {"OLD"} & latest.keys()
-    assert latest["SAME"].identity_since == _FRI
-    assert latest["NEW"].identity_since == latest["REUSE"].identity_since == _MON
+    assert all(row.identity_since is None for row in changed.slice.rows)
+    assert b'"identity_observed_at"' not in encode_current_listing_master({"US": changed})
     plan = plan_alpaca_current_roster_prices(
         changed,
         cutoff=changed.received_at,
@@ -264,7 +263,6 @@ def test_snapshot_uses_one_current_codec_and_does_not_change_existing_jp_or_enri
     current = prepare_alpaca_research_inventory(
         _receipt(_asset(1, "ACME")), previous=baseline["US"]
     ).current
-    assert current.slice.rows[0].identity_since == _FRI
     assert (
         plan_alpaca_current_roster_prices(
             baseline["US"],
@@ -316,11 +314,7 @@ def test_same_day_symbol_reuse_keeps_receipt_truth_and_is_a_current_request_targ
         _receipt(_asset(2, "REUSE"), _asset(10, "SAME"), received_at=late),
         previous=original,
     ).current
-    # Keep actual provider identity metadata; neither date defines where SIP history begins.
     current = decode_current_listing_master(encode_current_listing_master({"US": refreshed}))["US"]
-    by_symbol = {row.key[1]: row for row in current.slice.rows}
-    assert by_symbol["SAME"].identity_observed_at == early
-    assert by_symbol["REUSE"].identity_observed_at == late
     plan = plan_alpaca_current_roster_prices(
         current,
         cutoff=late,
@@ -360,7 +354,6 @@ def test_same_uuid_and_ticker_use_current_venue_on_sip_requests_without_backdati
     (row,) = current.slice.rows
     assert row.key == ("TXSE", "SYNTH")
     assert row.instrument_id == original.slice.rows[0].instrument_id
-    assert row.identity_observed_at == late
     plan = plan_alpaca_current_roster_prices(
         current, cutoff=late, price_session=_FRI, closed_at=_CLOSE
     )

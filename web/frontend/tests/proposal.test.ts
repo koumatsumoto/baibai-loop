@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { LatestProposalView } from '../src/api/types'
 import { CurrentJPProposal } from '../src/pages/LatestJPProposalPage'
-import { ProposalItemCard, ProposalReport } from '../src/pages/ProposalPage'
+import { ProposalReport } from '../src/pages/ProposalPage'
 import {
   buyFixture,
   holdFixture,
@@ -18,6 +18,7 @@ import {
   termsFixture,
   unassessedDeferFixture,
 } from './fixtures/proposals'
+import { renderProposalItem } from './render-proposal-item'
 
 function renderProposal(proposal = newProposalFixture, item = proposal.items[0]) {
   return renderToStaticMarkup(createElement(ProposalReport, reportProps(proposal, item)))
@@ -79,7 +80,7 @@ describe('保存提案レポート', () => {
   })
 
   it('保存終値・指値・Pmaxは別ラベルでDecimal文字列の精度を保持する', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: buyFixture }))
+    const html = renderProposalItem(buyFixture)
     expect(html).toContain('保存株価（未調整終値）')
     expect(html).toContain('1300.0000000000000001 円')
     expect(html).toContain('1200.0000 円')
@@ -92,7 +93,7 @@ describe('保存提案レポート', () => {
 
   it.each(['place_limit', 'wait_limit'] as const)('termsなしbuyも作者指定上限と不足理由を残す: %s', timing => {
     const proposedLimit = timing === 'wait_limit' ? '1200.1000000000000001' : partialBuyFixture.proposed_limit_yen
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...partialBuyFixture, timing, proposed_limit_yen: proposedLimit } }))
+    const html = renderProposalItem({ ...partialBuyFixture, timing, proposed_limit_yen: proposedLimit })
     expect(html).toContain('具体条件未確定')
     expect(html).toContain('作者指定の上限（具体条件未確定）')
     expect(html).toContain(`${proposedLimit} 円`)
@@ -104,7 +105,7 @@ describe('保存提案レポート', () => {
   })
 
   it('保有の今回Bと当初Aを分離し、当初理由を別latestへ付け替えない', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: holdFixture }))
+    const html = renderProposalItem(holdFixture)
     expect(html).toContain('今回の保存評価・独立検証の抜粋')
     expect(html).toContain('当初の投資理由')
     expect(html).toContain('assessment-original-a')
@@ -121,16 +122,16 @@ describe('保存提案レポート', () => {
   })
 
   it('当初理由の保存本文と取得不能を区別し、売却terms不足をholdへ変えない', () => {
-    const sell = renderToStaticMarkup(createElement(ProposalItemCard, { item: sellFixture }))
+    const sell = renderProposalItem(sellFixture)
     expect(sell).toContain(sellFixture.original_investment_reason)
     expect(sell).toContain(sellFixture.case_reassessment_reason)
     expect(sell).toContain('全量売却 · sell')
     expect(sell).toContain('具体条件未確定')
     expect(sell).toContain(sellFixture.terms_unavailable_reasons[0].message)
     expect(sell).not.toContain('保有継続 · hold')
-    const missing = renderToStaticMarkup(createElement(ProposalItemCard, { item: {
+    const missing = renderProposalItem({
       ...holdFixture, original_assessment: null, original_reason_unavailable_reason: '当初理由の記録がない。',
-    } }))
+    })
     expect(missing).toContain('当初理由を確認できない理由')
     expect(missing).toContain('当初理由の記録がない。')
     expect(missing).not.toContain('assessment-original-a')
@@ -164,7 +165,7 @@ describe('保存提案レポート', () => {
   })
 
   it('部分確認のReviewとuncertain評価を全面確認や未評価に潰さない', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: reviewedDeferFixture }))
+    const html = renderProposalItem(reviewedDeferFixture)
     expect(html).toContain('不確実（uncertain）')
     expect(html).toContain('部分確認（partially_verified）')
     expect(html).toContain('独立検証時刻')
@@ -226,7 +227,7 @@ describe('保存提案レポート', () => {
   })
 
   it('未評価deferの未完了理由・参照と再開条件を残す', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: unassessedDeferFixture }))
+    const html = renderProposalItem(unassessedDeferFixture)
     expect(html).toContain('未評価：この項目には保存評価への参照がありません。')
     expect(html).toContain(unassessedDeferFixture.unfinished?.reason)
     expect(html).toContain('synthetic:research-missing-document')
@@ -272,7 +273,7 @@ describe('保存提案レポート', () => {
     const legacy = structuredClone(buyFixture)
     Reflect.deleteProperty(legacy.liquidity!, 'price_window_end')
     Reflect.deleteProperty(legacy.liquidity!, 'turnover_window')
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: legacy }))
+    const html = renderProposalItem(legacy)
     expect(html).toMatch(/ADVの価格窓終端日<\/dt><dd[^>]*>保存値なし<\/dd>/)
     expect(html).not.toContain('dateTime="2026-10-23"')
     expect(html).toContain('dateTime="2026-10-26"')
@@ -284,7 +285,7 @@ describe('保存提案レポート', () => {
     const item = structuredClone(buyFixture)
     item.liquidity!.turnover_window!.valid_turnover_count = 0
     item.liquidity!.turnover_window!.median_yen = null
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item }))
+    const html = renderProposalItem(item)
     expect(html).toContain('0 / 20 本の価格bar')
     expect(html).toContain('算出に必要な有効観測数なし')
     expect(html).toContain('9876543.0000000001 円')
@@ -292,7 +293,7 @@ describe('保存提案レポート', () => {
   })
 
   it('保存本文をHTMLとして解釈せず、改行を保持する', () => {
-    const html = renderToStaticMarkup(createElement(ProposalItemCard, { item: { ...buyFixture, rationale: '<script>alert(1)</script>\n保存文章の二行目' } }))
+    const html = renderProposalItem({ ...buyFixture, rationale: '<script>alert(1)</script>\n保存文章の二行目' })
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;\n保存文章の二行目')
     expect(html).not.toContain('<script>')
   })

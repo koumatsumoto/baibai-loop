@@ -1,74 +1,17 @@
-"""再訪の有限表示でも仮説と出典の対応を保つ。独立性や比較可能性は認定しない。"""
+"""出典の階層・時点・共有関係を保ち、抜粋を独立した根拠として数えない。"""
 
-from datetime import datetime
+import json
 
 import pytest
-from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
+from tests.engine.investment_judgment.company_research.brief_data import (
+    NOW,
+    make_hypothesis,
+    make_source,
+    save_evidence_context,
+)
 
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
-from baibai_engine.investment_judgment.company_research.document import ResearchDraft
-from baibai_engine.investment_judgment.company_research.query import (
-    read_company_contexts,
-    research_catalog,
-)
-from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
-from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
-
-NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
-
-
-def _source(identity, *, day="2026-10-14", local=False):
-    return {
-        "source_id": identity,
-        "ticker": "1234",
-        "source_tier": "local_data" if local else "primary",
-        **(
-            {"provider": "synthetic", "dataset": "retained-external"}
-            if local
-            else {"ref": "https://example.test/ir"}
-        ),
-        "as_of": day,
-        "retrieved_at": "2026-10-14T16:00:00+09:00",
-        "used_for": "合成根拠。資料日・取得日は予想の対象期や更新時刻を保証しない",
-    }
-
-
-def _hypothesis(statement, source_ids, *, result="unresolved"):
-    return {
-        "statement": statement,
-        "origin": "research",
-        "result": result,
-        "reason": "対象期・提供元更新時刻は未確認。会社計画への独立した賛成票にはしない。",
-        "source_ids": source_ids,
-    }
-
-
-def _save(path, kind, sources, hypotheses):
-    if kind == "research":
-        ResearchStoreService(path, clock=lambda: NOW).save(
-            ResearchDraft.model_validate(
-                {
-                    "research_id": "synthetic-evidence-brief",
-                    "document": {
-                        "ticker": "1234",
-                        "as_of": "2026-10-14",
-                        "investigated_scope": "出典共有と時計の違いを確認する合成研究",
-                        "sources": sources,
-                        "hypotheses": hypotheses,
-                    },
-                }
-            )
-        )
-    else:
-        document, review = pair_payload()
-        document["input_snapshot"]["sources"].extend(sources)
-        document["findings"]["hypotheses"] = hypotheses
-        review["checked_source_ids"].extend(item["source_id"] for item in sources)
-        update_review_hash(document, review)
-        AssessmentStoreService(path, clock=lambda: NOW).publish_reviewed_assessment(
-            assessment_id(), document, review
-        )
-    return read_company_contexts(path, tickers=("1234",), as_of=NOW.date(), known_at=NOW)["1234"]
+from baibai_engine.investment_judgment.company_research.query import research_catalog
 
 
 @pytest.mark.parametrize("kind", ["research", "assessment"])
@@ -76,13 +19,13 @@ def test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_
     tmp_path, kind
 ):
     path = tmp_path / "app"
-    sources = [_source("company"), _source("external", day="2026-08-31", local=True)]
+    sources = [make_source("company"), make_source("external", day="2026-08-31", local=True)]
     hypotheses = [
-        _hypothesis("会社資料は利益計画を掲げる", ["company"], result="supported"),
-        _hypothesis("外部値は同じ対象期・基準の独立予想か", ["external", "company"]),
-        _hypothesis("未取得の業界見通しが計画を支持するか", []),
+        make_hypothesis("会社資料は利益計画を掲げる", ["company"], result="supported"),
+        make_hypothesis("外部値は同じ対象期・基準の独立予想か", ["external", "company"]),
+        make_hypothesis("未取得の業界見通しが計画を支持するか", []),
     ]
-    context = _save(path, kind, sources, hypotheses)
+    context = save_evidence_context(path, kind, sources, hypotheses)
     retained = context.model_dump_json()
     before = path.read_bytes()
     brief = research_catalog(path, as_of=NOW.date(), known_at=NOW)["items"][0][kind]
@@ -114,12 +57,12 @@ def test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_
 def test_hypothesis_citations_are_bounded_explicitly_without_changing_retained_context(
     tmp_path, kind
 ):
-    sources = [_source(f"source-{index}") for index in range(6)]
+    sources = [make_source(f"source-{index}") for index in range(6)]
     hypotheses = [
-        _hypothesis(f"仮説{index}" * 100, [source["source_id"] for source in sources])
+        make_hypothesis(f"仮説{index}" * 100, [source["source_id"] for source in sources])
         for index in range(6)
     ]
-    context = _save(tmp_path / "app", kind, sources, hypotheses)
+    context = save_evidence_context(tmp_path / "app", kind, sources, hypotheses)
     retained = context.model_dump_json()
     brief = company_context_brief(context)[kind]
     assert len(brief["hypotheses"]) == 3
@@ -132,3 +75,49 @@ def test_hypothesis_citations_are_bounded_explicitly_without_changing_retained_c
         ]
         assert hypothesis["sources_omitted"] == 3
     assert context.model_dump_json() == retained
+
+
+@pytest.mark.parametrize("kind", ["research", "assessment"])
+def test_same_external_ref_is_bounded_without_locator_or_source_clock_collapse(tmp_path, kind):
+    sources = [
+        make_source(f"copy-{index}", day="2026-08-31" if index else "2026-10-14")
+        for index in range(6)
+    ]
+    # Never repeat an authenticated/private locator in the first-view projection.
+    for item in sources:
+        item["ref"] = "https://user:synthetic-secret@example.test/document?token=synthetic-token"
+    sources[1]["source_tier"] = "secondary"
+    local = make_source("local", local=True)
+    second_local = make_source("another-local", local=True)
+    sources.extend([local, second_local])
+    sources.append(make_source("different-ref"))
+    context = save_evidence_context(
+        tmp_path / "app",
+        kind,
+        sources,
+        [
+            make_hypothesis("出典の違いを確認する", ["copy-0", "copy-1", "local"]),
+            make_hypothesis("別のURL", ["different-ref"]),
+        ],
+    )
+    original = context.model_dump_json()
+    brief = company_context_brief(context)[kind]
+    first, second, local_brief = brief["hypotheses"][0]["sources"]
+    assert first["source_tier"] == "primary"
+    assert second["source_tier"] == "secondary"
+    assert first["same_external_ref_source_ids"] == ["copy-1", "copy-2", "copy-3"]
+    assert second["same_external_ref_source_ids"] == ["copy-0", "copy-2", "copy-3"]
+    assert first["same_external_ref_sources_omitted"] == 2
+    assert first["as_of"] == "2026-10-14"
+    assert second["as_of"] == "2026-08-31"
+    assert local_brief["source_tier"] == "local_data"
+    assert "same_external_ref_source_ids" not in local_brief
+    assert "same_external_ref_source_ids" not in brief["hypotheses"][1]["sources"][0]
+    rendered = json.dumps(brief)
+    assert "synthetic-secret" not in rendered
+    assert "synthetic-token" not in rendered
+    assert "https://" not in rendered
+    assert '"provider"' not in rendered
+    assert '"dataset"' not in rendered
+    first["same_external_ref_source_ids"].clear()
+    assert context.model_dump_json() == original
