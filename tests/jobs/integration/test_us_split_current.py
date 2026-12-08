@@ -11,7 +11,7 @@ import pytest
 from botocore.awsrequest import AWSResponse
 from botocore.httpsession import URLLib3Session
 from compression import zstd
-from tests.jobs.integration.test_alpaca_research_scope import _CLOSE
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
 from tests.jobs.integration.test_listing_master_current import _JP, _refresh, _Store
 from tests.jobs.integration.test_us_split_starter import _acquire, _raw
 from tests.jobs.integration.test_us_technical_handoff import _preclose_test_roster

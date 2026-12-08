@@ -9,7 +9,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx2 import MockTransport
-from tests.jobs.integration.test_alpaca_research_scope import _CLOSE, _FRI, _RECEIVED, _asset
+from tests.helpers.alpaca_assets import ASSETS_RECEIVED as _RECEIVED
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
+from tests.helpers.alpaca_assets import SHORT_SESSION as _FRI
+from tests.helpers.alpaca_assets import asset as _asset
 from tests.jobs.integration.test_listing_master_file import _mixed
 from tests.jobs.integration.test_us_daily_handoff import _ENV, _PRIVATE_HEADER, _whole
 from tests.jobs.integration.test_us_daily_prices import _CALENDAR_ROWS, _payload

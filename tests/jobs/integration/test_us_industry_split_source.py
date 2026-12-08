@@ -9,8 +9,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from httpx2 import MockTransport
 from tests.engine.storage.test_r2_verified_read import Body, bind, make_store, response
+from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
+from tests.helpers.alpaca_assets import asset as _asset
+from tests.helpers.alpaca_assets import receipt as _receipt
 from tests.helpers.r2_store import CheckedMemoryR2Store
-from tests.jobs.integration.test_alpaca_research_scope import _CLOSE, _asset, _receipt
 from tests.jobs.integration.test_us_split_starter import _raw
 from tests.jobs.integration.test_us_technical_handoff import _AUTH, _body, _provider
 from tests.jobs.integration.test_us_technical_input import _CUTOFF, _DAYS
