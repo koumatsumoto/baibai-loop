@@ -32,12 +32,11 @@ def connect_read_only(path: Path) -> sqlite3.Connection:
 def written_schema_version(connection: sqlite3.Connection) -> int | None:
     """未初期化だけをNoneとし、tableを持つversion 0を未公開へ落とさない。"""
     version = int(connection.execute("PRAGMA user_version").fetchone()[0] or 0)
-    if version != 0:
-        return version
+    # Read the catalog even for a recorded version: a valid header can hide a broken schema.
     table = connection.execute(
         "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' LIMIT 1"
     ).fetchone()
-    return None if table is None else 0
+    return None if version == 0 and table is None else version
 
 
 def is_missing_table_error(error: sqlite3.OperationalError) -> bool:
