@@ -22,7 +22,10 @@ from baibai_engine.data_collection.receipts.native_sources.handoff import (
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
     export_receipts as export_economic_receipts,
 )
-from baibai_engine.data_collection.receipts.native_sources.planning_inputs import export_day_input
+from baibai_engine.data_collection.receipts.native_sources.planning_inputs import (
+    export_day_input,
+    has_day_input,
+)
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.json import put_private, read_private
 from baibai_engine.storage.objects.r2 import (
@@ -160,19 +163,7 @@ def publish_input(
         directory = Path(temporary)
         path = directory / "receipts.sqlite"
         report: dict[str, object] = {"group": group, "asof": asof.isoformat()}
-        if group in {
-            "economic-boj",
-            "economic-umich_sca",
-            "economic-ecb_fx",
-            "economic-estat",
-            "economic-jquants",
-            "economic-mof_jgb",
-            "economic-frb_h15",
-            "economic-yahoo",
-            "economic-multpl",
-            "economic-cftc",
-            "economic-nikkei_indexes",
-        }:
+        if has_day_input(group):
             export_day_input(economic, path, group=group)
         elif group.startswith("economic-"):
             source_ids = sorted(
