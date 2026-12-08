@@ -2,6 +2,7 @@
 
 import sqlite3
 from collections import Counter
+from contextlib import closing
 from datetime import timedelta
 from importlib import import_module
 
@@ -24,7 +25,7 @@ def source(request):
 
 
 def snapshot(path, source_name):
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         return (
             connection.execute(f"SELECT * FROM jquants_{source_name} ORDER BY 1,2,3").fetchall(),
             connection.execute(
@@ -68,16 +69,17 @@ def test_fixed_projection_reuses_selection_and_finalizes_coverage_once(
     if state == "missing":
         # An old projection must not fill the gap in today's fixed L1.
         writer = getattr(integration, f"store_jquants_{name}")
-        assert (
-            writer(
-                market,
-                helpers.records(middle),
-                requested_start=middle,
-                requested_end=middle,
-                fetched_at_utc=AT.isoformat(),
+        with closing(integration.open_connection(market)) as connection, connection:
+            assert (
+                writer(
+                    connection,
+                    helpers.records(middle),
+                    requested_start=middle,
+                    requested_end=middle,
+                    fetched_at_utc=AT.isoformat(),
+                )
+                == 1
             )
-            == 1
-        )
     delete_days = []
     open_connection = integration.open_connection
     column = "publication_date" if name == "margin_alerts" else "disclosed_at"
@@ -114,7 +116,7 @@ def test_fixed_projection_reuses_selection_and_finalizes_coverage_once(
     assert Counter(delete_days) == {first: 1, middle: 1, DAY: 1}
     expected = snapshot(market, name)
     assert len(expected[0]) == (0 if state == "empty" else 2)
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         for day in (first, middle, DAY):
             assert range_covered(connection, f"jquants_{name}", day, day) == (
                 day not in {item[0] for item in expected_unresolved}
