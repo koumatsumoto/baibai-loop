@@ -162,7 +162,7 @@ def test_old_outside_window_edit_cannot_quarantine_current_annual(tmp_path):
     assert path.read_bytes() == before
 
 
-def _recent_operation_on_old_filing(path, event, *, retain_origin=True):
+def _recent_operation_on_old_filing(path, event, *, retain_origin=True, edited_end=None):
     documents = _seed(path)
     for offset in (1, 2):
         store_edinet_documents(path, BASE + timedelta(days=offset), [])
@@ -179,6 +179,8 @@ def _recent_operation_on_old_filing(path, event, *, retain_origin=True):
     operation.update(opeDateTime="2026-04-27 12:00")
     if event == "edit":
         operation.update(docInfoEditStatus="1", docDescription="old edit")
+        if edited_end is not None:
+            operation["periodEnd"] = edited_end
     else:
         operation.update(docID="S100WITHDRAW", parentDocID="S100OLD", withdrawalStatus="1")
     store_edinet_documents(path, TARGET, [operation])
@@ -213,7 +215,9 @@ def test_recent_operation_on_retained_old_filing_preserves_current_baseline(tmp_
 @pytest.mark.parametrize("event", ["edit", "withdrawal"])
 def test_recent_operation_without_retained_origin_still_quarantines_current_ticker(tmp_path, event):
     path = tmp_path / "market.sqlite"
-    _recent_operation_on_old_filing(path, event, retain_origin=False)
+    # Even if it used to be old, the post-edit metadata now overlaps the current
+    # filing; the edit date and original report date establish no exemption.
+    _recent_operation_on_old_filing(path, event, retain_origin=False, edited_end="2026-03-31")
     assert set(EDINETReader(path).load_metric_records(TARGET)) == {"8306"}
     result = extract_saved_edinet(path, asof=TARGET, lookback_days=3)
     assert result["edinet-metrics"]["status"] == "completed"
@@ -406,3 +410,18 @@ def test_known_event_inside_saved_window_keeps_its_effect(tmp_path, event):
     else:
         assert "7203" not in selected
     assert selected["8306"].cash == 123.0
+
+
+def test_disjoint_old_edit_without_origin_keeps_independent_current_metrics(tmp_path):
+    path = tmp_path / "market.sqlite"
+    _recent_operation_on_old_filing(path, "edit", retain_origin=False)
+    before = read_edinet_metric_baseline(path, TARGET)
+    with patch.object(
+        EDINETReader, "read_csv_zip", side_effect=AssertionError("reusable current baseline parsed")
+    ):
+        assert EDINETReader(path).load_metric_records(TARGET)["7203"].cash == 123.0
+        report = extract_saved_edinet(path, asof=TARGET, lookback_days=3)["edinet-metrics"]
+    assert report["status"] == "completed"
+    assert [event["doc_id"] for event in report["quarantined_events"]] == ["S100OLD"]
+    after = read_edinet_metric_baseline(path, TARGET)
+    assert after.rows == before.rows

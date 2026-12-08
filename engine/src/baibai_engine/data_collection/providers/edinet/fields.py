@@ -94,6 +94,19 @@ _DOCUMENT_DESCRIPTION_PERIOD_RE = re.compile(
 )
 
 
+def explicit_document_period(document: Mapping[str, Any]) -> tuple[date, date] | None:
+    """Require the EDINET period fields, not a date inferred from the title."""
+    raw_start = text_or_none(coalesce_field(document, "periodStart", "period_start"))
+    raw_end = text_or_none(coalesce_field(document, "periodEnd", "period_end"))
+    start = parse_optional_date(raw_start)
+    end = parse_optional_date(raw_end)
+    if start is None or end is None or start >= end:
+        return None
+    if raw_start != start.isoformat() or raw_end != end.isoformat():
+        return None
+    return start, end
+
+
 def document_period(document: Mapping[str, Any]) -> tuple[date | None, date | None]:
     start = parse_optional_date(coalesce_field(document, "periodStart", "period_start"))
     end = parse_optional_date(coalesce_field(document, "periodEnd", "period_end"))

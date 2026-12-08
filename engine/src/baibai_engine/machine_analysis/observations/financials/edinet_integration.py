@@ -143,7 +143,12 @@ def extract_saved_edinet(
         )
         if selection.quarantined_events:
             metrics["quarantined_events"] = [
-                asdict(event) for event in selection.quarantined_events
+                {
+                    key: value
+                    for key, value in asdict(event).items()
+                    if key != "edited_period_end" or value is not None
+                }
+                for event in selection.quarantined_events
             ]
         missing = [
             item.doc_id

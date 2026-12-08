@@ -19,6 +19,7 @@ from baibai_engine.data_collection.providers.edinet.document_events import (
 from baibai_engine.data_collection.providers.edinet.fields import (
     coalesce_field,
     document_period,
+    explicit_document_period,
     is_usable_filing_status,
     parse_sec_code,
     text_or_none,
@@ -43,6 +44,7 @@ class EdinetDocumentCandidate:
     period_start: date | None = None
     period_end: date | None = None
     source_document_revision: str | None = None
+    independent_period_start: date | None = None
 
     @field_validator("ticker", mode="before")
     @classmethod
@@ -97,6 +99,12 @@ def select_folded_candidates(
             continue
         ticker = parse_sec_code(raw_sec_code)
         period_start, period_end = document_period(document)
+        independent_period = (
+            explicit_document_period(document)
+            if raw_type not in CORRECTION_DOC_TYPE_CODES
+            and text_or_none(coalesce_field(document, "parentDocID", "parent_doc_id")) is None
+            else None
+        )
         candidate = EdinetDocumentCandidate(
             ticker=ticker,
             doc_id=doc_id,
@@ -105,11 +113,31 @@ def select_folded_candidates(
             period_start=period_start,
             period_end=period_end,
             source_document_revision=_source_document_revision(document),
+            independent_period_start=independent_period[0] if independent_period else None,
         )
         current = candidates.get(ticker)
         if current is None or _document_sort_key(candidate) > _document_sort_key(current):
             candidates[ticker] = candidate
     return DocumentSelection(candidates=candidates, quarantined_events=quarantined)
+
+
+def metric_event_may_affect_current(
+    event: QuarantinedDocumentEvent, candidate: EdinetDocumentCandidate | None
+) -> bool:
+    """An explicitly older metadata edit cannot displace a distinct current original."""
+    # EDINET API v2 §3-1-6 describes the changed metadata, not a new filing.
+    # Never infer a period from the edit date or a title; preserve current
+    # corrections, withdrawals, suspension and unknown/overlapping periods.
+    return not (
+        candidate is not None
+        and event.ticker == candidate.ticker
+        and event.document_type in TARGET_DOC_TYPE_CODES
+        and event.target_doc_id is not None
+        and event.target_doc_id != candidate.doc_id
+        and event.edited_period_end is not None
+        and candidate.independent_period_start is not None
+        and event.edited_period_end < candidate.independent_period_start.isoformat()
+    )
 
 
 def _source_document_revision(document: Mapping[str, Any]) -> str:
