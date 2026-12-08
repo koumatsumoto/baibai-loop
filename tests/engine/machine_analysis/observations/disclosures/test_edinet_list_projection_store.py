@@ -73,9 +73,10 @@ def _copy_receipts(source: Path, target: Path, ids: tuple[str, ...]) -> None:
 
 
 def _project_and_store(path: Path) -> int:
-    with closing(open_connection(path)) as conn:
+    with closing(open_connection(path)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
         projection = project_document_list(read_list_responses(conn, doc_date=_DAY))
-    return store_edinet_document_projection(path, projection, rechecked_asof=None)
+        return store_edinet_document_projection(conn, projection, rechecked_asof=None)
 
 
 def _snapshot(path: Path) -> tuple[object, ...]:
@@ -190,11 +191,12 @@ def test_only_malformed_receipt_writes_failed_coverage_and_attempt_time(
 ) -> None:
     path = tmp_path / "market.sqlite"
     _add_receipt(path, body, seconds=1)
-    with closing(open_connection(path)) as conn:
+    with closing(open_connection(path)) as conn, conn:
         projection = project_document_list(read_list_responses(conn, doc_date=_DAY))
-    assert (
-        store_edinet_document_projection(path, projection, rechecked_asof=date(2026, 10, 16)) == 0
-    )
+        assert (
+            store_edinet_document_projection(conn, projection, rechecked_asof=date(2026, 10, 16))
+            == 0
+        )
     documents, metadata, coverage = _snapshot(path)
     assert documents == []
     assert metadata["result_count"] == 0
@@ -227,15 +229,15 @@ def test_writer_sets_recheck_fields_from_proof_result(tmp_path: Path) -> None:
     path = tmp_path / "market.sqlite"
     selected_at = datetime(2026, 10, 15, 15, 1, tzinfo=UTC)
     proof_at = selected_at - timedelta(minutes=1)
-    with closing(open_connection(path)) as conn:
+    with closing(open_connection(path)) as conn, conn:
         seed_list_response(conn, doc_date=_DAY, received_at=selected_at, body=_A)
         seed_list_response(conn, doc_date=date(2026, 10, 16), received_at=proof_at, body=_EMPTY)
         projection = project_document_list(read_list_responses(conn, doc_date=_DAY))
         proof = document_list_rechecked_asof(
             projection, read_list_responses(conn, doc_date=date(2026, 10, 16))
         )
-    assert proof == date(2026, 10, 16)
-    store_edinet_document_projection(path, projection, rechecked_asof=proof)
+        assert proof == date(2026, 10, 16)
+        store_edinet_document_projection(conn, projection, rechecked_asof=proof)
     metadata = _snapshot(path)[1]
     assert metadata["rechecked_asof"] == "2026-10-16"
 
@@ -267,14 +269,13 @@ def test_failed_sql_write_rolls_back_rows_metadata_and_coverage(tmp_path: Path) 
         receipt_bytes_before = conn.execute(
             "SELECT receipt_id, body_gzip FROM edinet_list_responses ORDER BY receipt_id"
         ).fetchall()
-        projection = project_document_list(read_list_responses(conn, doc_date=_DAY))
         conn.execute(
             "CREATE TRIGGER reject_projection BEFORE INSERT ON edinet_document_lists "
             "BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END"
         )
         conn.commit()
     with pytest.raises(sqlite3.DatabaseError, match="synthetic failure"):
-        store_edinet_document_projection(path, projection, rechecked_asof=None)
+        rebuild.rebuild_edinet_document_day(path, _DAY)
     assert _snapshot(path) == before
     with closing(open_connection(path)) as conn:
         assert (
@@ -296,8 +297,12 @@ def test_failed_serialization_preserves_previous_rows_and_coverage(tmp_path: Pat
     broken = replace(
         projection, native_payload={**projection.native_payload, "unused": float("nan")}
     )
-    with pytest.raises(ValueError, match="Out of range float"):
-        store_edinet_document_projection(path, broken, rechecked_asof=None)
+    with (
+        pytest.raises(ValueError, match="Out of range float"),
+        closing(open_connection(path)) as conn,
+        conn,
+    ):
+        store_edinet_document_projection(conn, broken, rechecked_asof=None)
     assert _snapshot(path) == before
 
 
@@ -324,9 +329,7 @@ def test_manual_replay_cannot_rewind_a_newer_receipt_and_projection(
             with writer:
                 writer.execute("BEGIN IMMEDIATE")
                 latest = project_document_list(read_list_responses(writer, doc_date=_DAY))
-                store_edinet_document_projection(
-                    path, latest, rechecked_asof=None, connection=writer
-                )
+                store_edinet_document_projection(writer, latest, rechecked_asof=None)
 
     def interleave():
         nonlocal attempted, busy
