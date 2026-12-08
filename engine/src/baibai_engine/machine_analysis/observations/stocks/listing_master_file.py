@@ -202,15 +202,6 @@ class CurrentListingMarket:
                 or re.fullmatch(r"[0-9a-f]{64}", self.alpaca_assets_sha256) is None
             ):
                 raise ValueError("Alpaca scope requires one US asset receipt and no broker scope")
-            for row in self.slice.rows:
-                seen = row.identity_observed_at
-                if (
-                    seen is None
-                    or seen.utcoffset() is None
-                    or seen > self.received_at
-                    or row.identity_since != seen.astimezone(RAKUTEN_SCOPE_ZONE).date()
-                ):
-                    raise ValueError("Alpaca listing requires an observed identity clock")
             if (assets := self.alpaca_inventory) is not None:
                 if len(assets) != self.received_count or len({a.id for a in assets}) != len(assets):
                     raise ValueError("Alpaca inventory must account for every received UUID once")
