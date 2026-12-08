@@ -136,7 +136,13 @@ def _validate_action(
         result = evaluate(
             _limit_for_partial_buy(item), None if item.terms is None else item.terms.quantity
         )
-        blockers.extend(result.hard_blockers)
+        # 一株の助言には資金を割り当てない。現金不足は注文可否の診断だけに残す。
+        advisory = item.terms is None and item.economic_decision == "price_conditional_allocation"
+        blockers.extend(
+            reason
+            for reason in result.hard_blockers
+            if not (advisory and reason.code == "available_cash_below_board_lot")
+        )
         calculation = buy_evaluation_payload(
             result, order_blockers=unavailable, show_order_amounts=item.terms is not None
         )
