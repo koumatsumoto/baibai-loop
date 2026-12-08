@@ -487,6 +487,7 @@ function HoldingReason({ item }: { item: SavedHoldItemView | SavedSellItemView }
 }
 
 export function ProposalItemCard({ item, openedAt }: { item: ProposalItem; openedAt?: string }) {
+  const reviewConditions = <TextList items={item.review_conditions} title="再確認条件" />
   return (
     <SectionCard headingLevel={3} meta={<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <Badge variant="secondary">資金の判断：{proposalActionLabel(item)} · {item.action}</Badge>
@@ -497,6 +498,7 @@ export function ProposalItemCard({ item, openedAt }: { item: ProposalItem; opene
         <div className="grid gap-2" data-report-summary>
           <p className="whitespace-pre-wrap break-words text-base leading-8">{item.rationale}</p>
         </div>
+        {item.action === 'no_action' && reviewConditions}
         {item.assessment !== null && <ModelPerspectives assessment={item.assessment} />}
         <details className="rounded-lg border p-4" data-proposal-details>
           <summary className="cursor-pointer text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-4">価格・条件と判断の詳細を読む</summary>
@@ -530,7 +532,7 @@ export function ProposalItemCard({ item, openedAt }: { item: ProposalItem; opene
               <Reasons reasons={item.blockers} title="判断を保留した不足理由" />
               <TextList items={item.resume_conditions} title="再開条件" />
             </>}
-            <TextList items={item.review_conditions} title="再確認条件" />
+            {item.action !== 'no_action' && reviewConditions}
             {item.unfinished !== null && <div className="grid gap-3 rounded-lg bg-muted p-4">
               <p className="text-sm font-medium">保存scopeの未完了調査</p>
               <Prose>{item.unfinished.reason}</Prose>
