@@ -32,6 +32,7 @@ def connect_read_only(path: Path) -> sqlite3.Connection:
 def written_schema_version(connection: sqlite3.Connection) -> int | None:
     """未初期化だけをNoneとし、tableを持つversion 0を未公開へ落とさない。"""
     version = int(connection.execute("PRAGMA user_version").fetchone()[0] or 0)
+    # Read the catalog even for a recorded version: a valid header can hide a broken schema.
     table = connection.execute(
         "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' LIMIT 1"
     ).fetchone()
@@ -74,15 +75,12 @@ def read_rows(
 ) -> list[sqlite3.Row]:
     """Run one query, reading an absent file or an unwritten table as no rows."""
 
-    if not _store_is_present(path):
-        return []
-    try:
+    def query() -> list[sqlite3.Row]:
         with closing(connector(path)) as connection:
             return connection.execute(sql, tuple(parameters)).fetchall()
-    except sqlite3.OperationalError as error:
-        if not is_unwritten_store(error, path):
-            raise
-        return []
+
+    rows = read_store_if_written(path, query)
+    return [] if rows is None else rows
 
 
 def read_store_if_written[T](path: Path, read: Callable[[], T]) -> T | None:
