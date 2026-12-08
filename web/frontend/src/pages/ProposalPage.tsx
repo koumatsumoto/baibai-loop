@@ -499,6 +499,7 @@ export function ProposalItemCard({ item, openedAt }: { item: ProposalItem; opene
           <p className="whitespace-pre-wrap break-words text-base leading-8">{item.rationale}</p>
         </div>
         {item.action === 'no_action' && reviewConditions}
+        {item.action === 'defer' && <TextList items={item.resume_conditions} title="再開条件" />}
         {item.assessment !== null && <ModelPerspectives assessment={item.assessment} />}
         <details className="rounded-lg border p-4" data-proposal-details>
           <summary className="cursor-pointer text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-4">価格・条件と判断の詳細を読む</summary>
@@ -530,7 +531,6 @@ export function ProposalItemCard({ item, openedAt }: { item: ProposalItem; opene
                 <HoldingOrigin origin={item.saved_holding_origin} />
               </>}
               <Reasons reasons={item.blockers} title="判断を保留した不足理由" />
-              <TextList items={item.resume_conditions} title="再開条件" />
             </>}
             {item.action !== 'no_action' && reviewConditions}
             {item.unfinished !== null && <div className="grid gap-3 rounded-lg bg-muted p-4">
