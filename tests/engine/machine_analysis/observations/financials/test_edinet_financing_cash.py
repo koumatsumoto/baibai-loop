@@ -235,6 +235,59 @@ def parse_ifrs(rows, **scope):
     return parse(rows, core=False, **{"standard": "IFRS", **scope})
 
 
+@pytest.mark.parametrize("kind", ["120", "130"])
+def test_ifrs_annual_financing_keeps_reported_fcf_and_only_adds_current_cash_effects(kind):
+    duration = "CurrentYearDuration"
+    core = [(IFRS_OCF, duration, "JPY", "100"), (IFRS_CAPEX, duration, "JPY", "-20")]
+    before = parse_ifrs(core, kind=kind)
+    actual = parse_ifrs(
+        [
+            *core,
+            (IFRS_LEASE, duration, "JPY", "-61"),
+            (IFRS_NCI, duration, "JPY", "-38"),
+            (IFRS_LEASE, "Prior1YearDuration", "JPY", "-999"),
+            (IFRS_NCI, "InterimDuration", "JPY", "-999"),
+            ("jpigp_cor:IncreaseDecreaseInContractLiabilitiesOpeCFIFRS", duration, "JPY", "22"),
+        ],
+        kind=kind,
+    )
+    assert actual.consolidation_basis == "consolidated"
+    assert tuple(getattr(actual, name) for name in FIELDS) == (-61, -38)
+    assert {k: v for k, v in asdict(actual).items() if k not in FIELDS} == {
+        k: v for k, v in asdict(before).items() if k not in FIELDS
+    }
+    flows = _reported_flows(actual)
+    assert flows["period_kind"] == "annual"
+    assert flows["amounts"]["free_cash_flow"] == 80
+    assert tuple(flows["amounts"][name] for name in FIELDS) == (-61, -38)
+    assert flows["amounts"]["ocf_contract_liabilities_cash_effect"] is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "consolidated", "instant", "duration", "expected"),
+    [
+        ("120", "true", "CurrentYearInstant", "CurrentYearDuration", (-61, None)),
+        ("120", "false", "CurrentYearInstant", "CurrentYearDuration", (None, None)),
+        ("120", "true", "Prior1YearInstant", "CurrentYearDuration", (None, None)),
+        ("140", "true", "CurrentQuarterInstant", "CurrentYTDDuration", (None, None)),
+    ],
+)
+def test_ifrs_annual_financing_requires_current_consolidated_core(
+    kind, consolidated, instant, duration, expected
+):
+    suffix = "_NonConsolidatedMember" if consolidated == "false" else ""
+    actual = parse_ifrs(
+        [
+            (IFRS_ASSETS, instant + suffix, "JPY", "1000"),
+            (IFRS_LEASE, duration + suffix, "JPY", "-61"),
+        ],
+        kind=kind,
+        consolidated=consolidated,
+    )
+    assert tuple(getattr(actual, name) for name in FIELDS) == expected
+    assert actual.ocf_ttm is None
+
+
 @pytest.mark.parametrize("kind", ["160", "170"])
 def test_ifrs_interim_financing_flows_preserve_units_sign_and_unchanged_core(kind):
     core = [IFRS_CORE, (IFRS_CAPEX, "InterimDuration", "JPY", "-20")]
@@ -358,7 +411,7 @@ def test_ifrs_financing_cash_cannot_anchor_its_own_statement(core_rows):
         ({}, "InterimDuration", [(CONSOLIDATED, "FilingDateInstant", "－", "false")]),
         ({"consolidated": "false"}, "InterimDuration", []),
         ({"consolidated": None}, "InterimDuration_NonConsolidatedMember", []),
-        ({"kind": "120"}, "CurrentYearDuration", []),
+        ({"kind": "120"}, "InterimDuration", []),
         ({"kind": "140"}, "CurrentYTDDuration", []),
     ],
 )
