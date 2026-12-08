@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
@@ -42,6 +43,7 @@ from baibai_engine.data_collection.providers.sec_daily_index import sec_daily_in
 from baibai_engine.data_collection.providers.sec_edgar import SEC_TICKER_EXCHANGE_URL
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_INTAKE_CURRENT_KEY,
+    SEC_ORIGINAL_OBJECT_PREFIX,
     read_sec_intake_current,
 )
 from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
@@ -438,6 +440,62 @@ def _seed_received_sec_archive(store):
     )
     wire.facts_override = _companyfacts()
     return wire
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_original_put_server_error_does_not_hide_rejected_readback(run, monkeypatch, status):
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    archive, original_ops, later_checkpoint_reads = [], [], []
+
+    def seed(store):
+        wire = _seed_received_sec_archive(store)
+        archive.append(wire)
+        index_key = (
+            SEC_ORIGINAL_OBJECT_PREFIX + sha256(wire.index(_ACC_A, "2026-09-30")).hexdigest()
+        )
+        put, get_verified, get_checked = (
+            store.put_file,
+            store.get_verified_object,
+            store.get_checked_object,
+        )
+
+        def unavailable_put(key, path, **kwargs):
+            if key == index_key:
+                original_ops.append("put")
+                raise R2Error("fixture original PUT failure", http_status=503)
+            return put(key, path, **kwargs)
+
+        def rejected_readback(key, **kwargs):
+            if key == index_key:
+                original_ops.append("get")
+                raise R2Error("fixture original readback rejection", http_status=status)
+            return get_verified(key, **kwargs)
+
+        def count_later_checkpoint(key, **kwargs):
+            if key == SEC_INTAKE_CURRENT_KEY and "get" in original_ops:
+                later_checkpoint_reads.append(key)
+            return get_checked(key, **kwargs)
+
+        monkeypatch.setattr(store, "put_file", unavailable_put)
+        monkeypatch.setattr(store, "get_verified_object", rejected_readback)
+        monkeypatch.setattr(store, "get_checked_object", count_later_checkpoint)
+
+    code, report, _, store = run(
+        assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
+        bars_reply=lambda request, _: _whole(request, _payload(("GOOG",))),
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture([], expect_master=_MON, active_symbol="GOOG"),
+        seed_sec=seed,
+        sec_reply=lambda request, _store: archive[0].request(request),
+    )
+    assert code == 0  # Independent, real-shaped price result is still usable.
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["split_technical"] == "updated"
+    assert original_ops == ["put", "get"]
+    assert report["sec_filings"] == {"status": "unavailable:R2Error"}
+    assert report["sec_prepared"] == report["sec_identity"] == "not_attempted:r2_rejected"
+    assert not later_checkpoint_reads
+    assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.put_keys
 
 
 @pytest.mark.parametrize(

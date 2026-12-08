@@ -182,6 +182,7 @@ def test_lost_raw_put_ack_does_not_require_uploading_the_same_bytes_again():
         (500, b"original", 1, True),
         (502, b"original", 1, True),
         (503, None, 1, False),
+        (503, b"original", 1, True),
         (502, b"modified", 1, False),  # Same size, even with the claimed original digest.
         (504, b"original!", 1, False),
         (401, b"original", 0, False),
@@ -233,7 +234,7 @@ def test_failed_original_create_reconciles_only_verified_bytes_without_a_second_
     ("read_error", "stop"),
     [
         (KeyError("ETag"), False),
-        (R2Error("read denied", http_status=403), False),
+        (R2Error("read denied", http_status=403), True),
         (AcquisitionDeadlineExceeded("expired"), True),
         (R2OperationStopped("stopped"), True),
     ],

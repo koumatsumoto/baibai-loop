@@ -241,8 +241,8 @@ def write_sec_original(store: SecOriginalStore, receipt: SecRawReceipt, body: by
                 if read_sec_original(store, body_sha256=digest, size=receipt.size) == body:
                     return
             except R2Error as read_error:
-                # A rejected readback is not a resumable lost write acknowledgement.
-                if error.transport_uncertain and read_error.http_status in {401, 403, 429}:
+                # Report the explicit refusal so the owner stops further storage operations.
+                if read_error.http_status in {401, 403, 429}:
                     raise
             except (LakePublishError, OSError, KeyError, ValueError):
                 pass
