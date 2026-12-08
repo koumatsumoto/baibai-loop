@@ -557,7 +557,7 @@ def _bootstrap_accession(rows: Iterable[SecPeriodicSubmissionMetadata]) -> str |
     return latest[0] if len(latest) == 1 else None
 
 
-type _InspectedFilings = tuple[SecEdgarReceipt, dict[str, SecPeriodicSubmissionMetadata]]
+type _InspectedFilings = dict[str, SecPeriodicSubmissionMetadata]
 
 
 class USSecDailySource:
@@ -865,7 +865,8 @@ class USSecDailySource:
                 else {}
             )
         else:
-            submissions, native = inspected
+            native = inspected
+        missing_status: USSecOriginalStatus = "submissions_unavailable"
         if any(accession not in native for accession in accessions):
             try:
                 fresh = self._fresh_json(query, transport=transport, deadline=deadline)
@@ -876,7 +877,7 @@ class USSecDailySource:
                 if fresh is not None and self._clock() < deadline:
                     submissions_ref = _save_sec_json(store, fresh)
                     native = read_sec_periodic_submissions(fresh, cutoff=self._clock())
-                    submissions = fresh
+                    missing_status = "accession_unverified"
 
         origins = dict(previous.filings)
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
@@ -885,7 +886,7 @@ class USSecDailySource:
             filing = native.get(accession)
             key = (cik, accession)
             if filing is None:
-                outcomes[key] = "accession_unverified" if submissions else "submissions_unavailable"
+                outcomes[key] = missing_status
                 continue
             try:
                 staged = self._filing_originals(
@@ -1174,7 +1175,7 @@ class USSecDailySource:
             # notices still refresh it; no filing is marked ready without the archive originals.
             issuers[cik] = SecIssuerReceipts(submissions=ref)
             if accession is not None:
-                yield cik, (accession,), (original, native)
+                yield cik, (accession,), native
 
     def _advance_filing_checkpoint(
         self,
