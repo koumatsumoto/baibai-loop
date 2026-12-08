@@ -23,11 +23,13 @@ class USSecIntakePlan:
         return {cik: tuple(accessions) for cik, accessions in grouped.items()}
 
     def pending_after(
-        self, completed: Set[SecPeriodicAccession]
+        self, *, attempted: Set[SecPeriodicAccession], completed: Set[SecPeriodicAccession]
     ) -> tuple[SecPeriodicAccession, ...]:
-        """Persist this queue with the scanned date; attempts alone are not completion."""
-        # Unattempted work gets a turn even when the first accession repeatedly fails.
-        return tuple(key for key in (*self.deferred, *self.requested) if key not in completed)
+        """Keep untouched filings in order; rotate only attempted, unfinished filings."""
+        # A deadline can interrupt a planned group before all of it starts.
+        untouched = (key for key in (*self.requested, *self.deferred) if key not in attempted)
+        retry = (key for key in self.requested if key in attempted and key not in completed)
+        return (*untouched, *retry)
 
 
 def plan_us_sec_intake(

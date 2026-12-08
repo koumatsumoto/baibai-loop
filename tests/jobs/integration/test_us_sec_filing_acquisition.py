@@ -26,6 +26,7 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_ORIGINAL_OBJECT_PREFIX,
     read_sec_intake_current,
     read_sec_original,
+    write_sec_intake_current,
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.storage.objects.r2 import LakeCASConflict, R2Error
@@ -1076,3 +1077,175 @@ def test_no_spare_slots_never_open_unqueued_historic_originals(target):
     assert result.outcomes == {}
     assert _FACTS not in wire.starts
     assert not any("/Archives/edgar/data/" in url for url in wire.starts)
+
+
+def test_actual_filing_attempts_rotate_when_deadline_interrupts_a_full_plan(target):
+    # With four issuers, a cap of two and time for one request, rotating the
+    # whole planned pair would keep every second issuer from ever starting.
+    issuers = [
+        (f"{i:010}", symbol, f"{i:010}-26-000011")
+        for i, symbol in enumerate(("ONE", "TWO", "THREE", "FOUR"), 100)
+    ]
+    target = USSecDailyTarget(
+        sec._master(
+            listings=tuple(("XNAS", symbol, f"us:alpaca:{symbol}") for _, symbol, _ in issuers)
+        ),
+        target.price_close_at,
+    )
+    submissions = {
+        SecEdgarQuery("submissions", cik).url: (cik, symbol, accession)
+        for cik, symbol, accession in issuers
+    }
+    indices = {
+        SecFilingDocumentQuery(cik, accession).url: (cik, accession)
+        for cik, _, accession in issuers
+    }
+    initial = tuple(indices.values())
+    store = _Store()
+    now = target.price_close_at + timedelta(minutes=5)
+    deadline = now + timedelta(minutes=2)
+    attempts = []
+
+    def wait(seconds):
+        nonlocal now
+        now += timedelta(seconds=seconds)
+
+    def respond(request):
+        nonlocal now
+        url = str(request.url)
+        if url == SEC_TICKER_EXCHANGE_URL:
+            return _whole(
+                request,
+                {
+                    "fields": ["cik", "name", "ticker", "exchange"],
+                    "data": [[int(cik), symbol, symbol, "Nasdaq"] for cik, symbol, _ in issuers],
+                },
+            )
+        if url == _QUARTER.directory_url:
+            return _whole(
+                request,
+                {
+                    "directory": {"name": _QUARTER.path, "item": [{"name": "master.20261125.idx"}]},
+                },
+            )
+        if url in submissions:
+            cik, symbol, accession = submissions[url]
+            return _whole(
+                request,
+                {
+                    "cik": int(cik),
+                    "tickers": [symbol],
+                    "exchanges": ["Nasdaq"],
+                    "filings": {
+                        "files": [],
+                        "recent": {
+                            "accessionNumber": [accession],
+                            "form": ["10-Q"],
+                            "acceptanceDateTime": [_ACCEPTED],
+                            "reportDate": ["2026-09-30"],
+                            "primaryDocument": ["quarter.htm"],
+                        },
+                    },
+                },
+            )
+        if url in indices:
+            attempts.append(indices[url])
+            # Keep time to commit the checkpoint, but not to start another filing.
+            now = deadline - timedelta(seconds=19)
+            return _whole(request, {}, status=404)
+        pytest.fail("unexpected source request in the bounded retry fixture")
+
+    source = USSecDailySource(
+        store,
+        USSecSourceConfig(contact_email="team@baibai.test"),
+        MockTransport(respond),
+        clock=lambda: now,
+        wait=wait,
+        monotonic_clock=lambda: now.timestamp(),
+    )
+    assert source.capture_identity(target, deadline=deadline) == "updated"
+    before = read_sec_intake_current(store)
+    assert before is not None
+    write_sec_intake_current(
+        store,
+        before.checkpoint.model_copy(update={"scanned_through": _FILING_DAY, "pending": initial}),
+        previous=before,
+    )
+
+    for _ in initial:
+        deadline = now + timedelta(minutes=2)
+        advance = source.advance_periodic_filings(target, deadline=deadline, max_filings=2)
+        assert len(advance.plan.requested) == 2  # The planning cap is not the actual attempt count.
+        assert advance.outcomes == {attempts[-1]: "index_unavailable"}
+        assert advance.checkpoint is not None
+        assert set(advance.checkpoint.checkpoint.pending) == set(initial)
+    assert tuple(attempts) == initial
+
+
+@pytest.mark.parametrize("status", [404, 403, 429], ids=["request-window", "denied", "limited"])
+def test_unstarted_filing_keeps_priority_within_the_same_issuer(target, monkeypatch, status):
+    rows = {
+        _ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"),
+        _ACC_B: ("10-Q/A", _ACCEPTED_2, "2026-06-30", "old-amendment.htm"),
+    }
+    first, second = ((_CIK, accession) for accession in rows)
+    first_index, second_index = (SecFilingDocumentQuery(*key).url for key in (first, second))
+    respond = _ExpectedArchive.request
+    deadline = target.price_close_at
+
+    def stop_after_first(archive, request):
+        if str(request.url) == first_index:
+            archive.starts.append(first_index)
+            if status == 404:
+                # The filing and checkpoint window remains open, but no new provider call fits.
+                archive.clock = deadline - timedelta(seconds=30)
+            return _whole(request, {}, status=status)
+        return respond(archive, request)
+
+    store = _Store()
+    with monkeypatch.context() as active:
+        active.setattr(_ExpectedArchive, "request", stop_after_first)
+        wire = _native(store, target, rows=rows, preclose_recent=True)
+    result = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=2)
+    assert result.plan.requested == (first, second)
+    assert wire.starts.count(first_index) == 1
+    assert second_index not in wire.starts
+    assert result.outcomes == {first: "index_unavailable"}
+    assert result.checkpoint.checkpoint.pending == (second, first)
+    assert _ACC_B not in result.checkpoint.checkpoint.issuers[_CIK].filings
+
+    if status == 404:
+        next_run = wire.source.advance_periodic_filings(
+            target, deadline=deadline + timedelta(minutes=5), max_filings=1
+        )
+        assert next_run.plan.requested == (second,)
+        assert next_run.outcomes == {second: "ready"}
+        assert next_run.checkpoint.checkpoint.pending == (first,)
+
+
+def test_blocked_submissions_refresh_does_not_count_its_filings_as_attempted(target, monkeypatch):
+    store = _Store()
+    deadline = target.price_close_at
+    respond = _ExpectedArchive.request
+
+    def slow_directory(archive, request):
+        result = respond(archive, request)
+        if str(request.url) == _QUARTER.directory_url:
+            archive.clock = deadline - timedelta(seconds=30)
+        return result
+
+    with monkeypatch.context() as active:
+        active.setattr(_ExpectedArchive, "request", slow_directory)
+        wire = _native(store, target)  # The retained Submissions predates both accessions.
+    first, second = ((_CIK, accession) for accession in wire.rows)
+    saved, _ = wire.source.queue_periodic_filings(
+        target, deadline=deadline, max_filings=1, expected_index_days=(_FILING_DAY,)
+    )
+    assert saved.checkpoint.pending == (first, second)
+    start = len(wire.starts)
+
+    result = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=1)
+    assert result.plan.requested == (first,)
+    assert wire.starts[start:] == [_QUARTER.directory_url]
+    assert result.outcomes == {}
+    assert result.checkpoint.checkpoint.pending == (first, second)

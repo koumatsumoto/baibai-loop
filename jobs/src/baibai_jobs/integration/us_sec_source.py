@@ -719,16 +719,13 @@ class USSecDailySource:
         transport: _WindowTransport,
         deadline: datetime,
     ) -> SecEdgarReceipt | None:
-        try:
-            raw = capture_sec_edgar(
-                query,
-                transport=transport,
-                contact_email=self._config.contact_email,
-                attempt_id=uuid4(),
-                clock=self._clock,
-            )
-        except AcquisitionDeadlineExceeded:
-            return None
+        raw = capture_sec_edgar(
+            query,
+            transport=transport,
+            contact_email=self._config.contact_email,
+            attempt_id=uuid4(),
+            clock=self._clock,
+        )
         if isinstance(raw, str) or raw.state != "received" or raw.received_at >= deadline:
             return None
         return raw
@@ -744,16 +741,13 @@ class USSecDailySource:
     ) -> SecFilingDocumentReceipt | None:
         if prior is not None and prior.url == query.url and prior.attempt_id is not None:
             return _read_retained_for_acquisition(_read_saved_sec_archive, store, prior, query)
-        try:
-            fresh = capture_sec_filing_document(
-                query,
-                transport=transport,
-                contact_email=self._config.contact_email,
-                attempt_id=uuid4(),
-                clock=self._clock,
-            )
-        except AcquisitionDeadlineExceeded:
-            return None
+        fresh = capture_sec_filing_document(
+            query,
+            transport=transport,
+            contact_email=self._config.contact_email,
+            attempt_id=uuid4(),
+            clock=self._clock,
+        )
         if (
             isinstance(fresh, str)
             or fresh.status_code != 200
@@ -808,13 +802,19 @@ class USSecDailySource:
         index_ref = self._save_archive(store, index, prior.index)
         if not include_cover:
             return prior.model_copy(update={"index": index_ref})
-        cover = self._archive_original(
-            store,
-            SecFilingDocumentQuery(filing.issuer_cik, filing.accession, filing.primary_document),
-            prior.cover,
-            transport=transport,
-            deadline=deadline,
-        )
+        try:
+            cover = self._archive_original(
+                store,
+                SecFilingDocumentQuery(
+                    filing.issuer_cik, filing.accession, filing.primary_document
+                ),
+                prior.cover,
+                transport=transport,
+                deadline=deadline,
+            )
+        except AcquisitionDeadlineExceeded:
+            # The filing was already attempted; retain the verified index.
+            return SecFilingReceipts(index=index_ref)
         if (
             cover is None
             or not _primary_matches(cover, filing, cutoff=self._clock())
@@ -867,11 +867,16 @@ class USSecDailySource:
         else:
             submissions, native = inspected
         if any(accession not in native for accession in accessions):
-            fresh = self._fresh_json(query, transport=transport, deadline=deadline)
-            if fresh is not None and self._clock() < deadline:
-                submissions_ref = _save_sec_json(store, fresh)
-                native = read_sec_periodic_submissions(fresh, cutoff=self._clock())
-                submissions = fresh
+            try:
+                fresh = self._fresh_json(query, transport=transport, deadline=deadline)
+            except AcquisitionDeadlineExceeded:
+                # The blocked refresh did not check any of the missing accessions.
+                accessions = tuple(accession for accession in accessions if accession in native)
+            else:
+                if fresh is not None and self._clock() < deadline:
+                    submissions_ref = _save_sec_json(store, fresh)
+                    native = read_sec_periodic_submissions(fresh, cutoff=self._clock())
+                    submissions = fresh
 
         origins = dict(previous.filings)
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
@@ -892,6 +897,9 @@ class USSecDailySource:
                 )
             except _RetainedSecOriginalNotVerified:
                 outcomes[key] = "retained_original_not_verified"
+                continue
+            except AcquisitionDeadlineExceeded:
+                # A blocked index was not attempted. Later retained originals can still be checked.
                 continue
             origins[accession] = staged
             if staged.index is None:
@@ -926,8 +934,8 @@ class USSecDailySource:
                             deadline=deadline,
                             include_cover=False,
                         )
-                    except _RetainedSecOriginalNotVerified:
-                        # Keep its old reference, without admitting it as a bridge.
+                    except (_RetainedSecOriginalNotVerified, AcquisitionDeadlineExceeded):
+                        # Keep its old reference, without admitting a bridge that was not verified.
                         staged = SecFilingReceipts()
                     else:
                         if annual_status is None or staged.index is not None:
@@ -958,7 +966,10 @@ class USSecDailySource:
                 else frozenset()
             )
             if len(available) != len(fact_targets):
-                fresh = self._fresh_json(query, transport=transport, deadline=deadline)
+                try:
+                    fresh = self._fresh_json(query, transport=transport, deadline=deadline)
+                except AcquisitionDeadlineExceeded:
+                    fresh = None  # The admitted filings still have a current outcome.
                 if fresh is not None and self._clock() < deadline:
                     facts_ref = _save_sec_json(store, fresh)
                     available = available_sec_companyfacts_accessions(
@@ -1319,9 +1330,7 @@ class USSecDailySource:
         done = frozenset(
             key for key, outcome in outcomes.items() if outcome in {"ready", "amendment_originals"}
         )
-        pending = (
-            plan.pending_after(done) if acquire_originals else (*plan.requested, *plan.deferred)
-        )
+        pending = plan.pending_after(attempted=outcomes.keys(), completed=done)
         advanced = checkpoint.model_copy(
             update={
                 "scanned_through": plan.scanned_through,
