@@ -14,33 +14,17 @@ from __future__ import annotations
 import argparse
 import importlib
 import sys
-from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
-
-# 親 parser が argv を素通しし、実際の parser が別 module に居る箇所。stub を素通り
-# させると配下の subcommand が丸ごと未検査になるので、未登録の stub は error にする。
-# 表を更新し忘れた delegation は gate をすり抜けない。
-DELEGATED_GROUPS: Mapping[str, str] = {
-    "baibai-engine investment-judgment proposal-records": "baibai_engine.cli.proposal_records",
-    "baibai-engine market-context snapshot": ("baibai_engine.cli.market_snapshot"),
-    "baibai-engine market-context indicators": ("baibai_engine.cli.economic_indicators"),
-    "baibai-engine market-context reading": ("baibai_engine.cli.market_reading"),
-    "baibai-engine investment-judgment market-context": ("baibai_engine.cli.market_assessment"),
-    "baibai-engine investment-judgment stock-assessment-evaluate": (
-        "baibai_engine.cli.stock_assessment"
-    ),
-    "baibai-engine investment-judgment company-research": "baibai_engine.cli.company_research",
-    "baibai-engine investment-judgment judgment-retrospective": (
-        "baibai_engine.cli.judgment_retrospective"
-    ),
-    "baibai-engine investment-judgment shared-context": ("baibai_engine.cli.shared_model_context"),
-    "baibai-engine investment-judgment calculate": ("baibai_engine.cli.assessment_calculation"),
-}
 
 
 def build_parser(module: str) -> argparse.ArgumentParser:
     return cast(argparse.ArgumentParser, importlib.import_module(module).build_parser())
+
+
+def delegated_parser(stub: argparse.ArgumentParser) -> argparse.ArgumentParser | None:
+    module = stub.get_default("delegated_module")
+    return build_parser(module) if isinstance(module, str) else None
 
 
 def _subparser_actions(
@@ -65,13 +49,11 @@ def undescribed_subcommands(path: str, parser: argparse.ArgumentParser) -> list[
             if not described.get(name):
                 errors.append(f"{command}: subcommand has no --help description")
             if _declares_nothing(child):
-                module = DELEGATED_GROUPS.get(command)
-                if module is None:
-                    errors.append(
-                        f"{command}: delegating stub is not registered in DELEGATED_GROUPS"
-                    )
+                target = delegated_parser(child)
+                if target is None:
+                    errors.append(f"{command}: delegating stub has no parser target")
                     continue
-                child = build_parser(module)
+                child = target
             errors.extend(undescribed_subcommands(command, child))
     return errors
 
