@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -109,30 +108,6 @@ def us_market_run_origin(
     ):
         raise USMarketRunOriginExpired("US master run is no longer for the current New York date")
     return pinned
-
-
-def us_master_refresh_date(
-    created_at: datetime,
-    now: datetime,
-    *,
-    scheduled: bool,
-    is_open: Callable[[date], bool | None],
-) -> date | None:
-    """Plan the current NY session; None means independently verified market closure.
-
-    The caller owns the verified US calendar (including short sessions) and input freshness.
-    Scheduled runs use the last eligible slot at run creation, not at attempt start.
-    GitHub can delay run creation itself; this policy never reconstructs an old run.
-    Manual runs select their original NY date, never an arbitrary historical as-of.
-    """
-    pinned = us_market_run_origin(created_at, now, scheduled=scheduled)
-    target = pinned.astimezone(ZoneInfo("America/New_York")).date()
-    status = is_open(target)
-    if status is True:
-        return target
-    if status is False:
-        return None
-    raise ValueError("US master refresh requires a verified US market calendar")
 
 
 def external_assessment_target_date(created_at: datetime, now: datetime) -> date:
