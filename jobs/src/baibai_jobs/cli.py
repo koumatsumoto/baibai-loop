@@ -13,6 +13,7 @@ Command = Callable[[list[str] | None], int]
 
 # Resolve after selection; listing/help never opens unrelated stores or providers.
 _COMMANDS = {
+    "publish-opportunities": "baibai_jobs.publication.opportunities",
     "snapshots": "baibai_jobs.publication.snapshot_cli",
     "model-integration": "baibai_jobs.integration.models",
     "external-assessment": "baibai_jobs.acquisition.external_assessments.cli",
