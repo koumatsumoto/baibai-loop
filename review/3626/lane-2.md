@@ -6,25 +6,9 @@
 
 該当なし。
 
-## 関連実装・運用・参照箇所（383）
+## 関連実装・運用・参照箇所（367）
 
 - [ ] `engine/src/baibai_engine/__init__.py` | `7a60c499b6946e8dfe22ffd83fd42a36a1bb67e0` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/__init__.py` | `a0cfef237cbf80bd4fe112f957a8cde416fc4d5c` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/_record_output.py` | `7dfd27c98d5b08cf27d62d16bebfb38546f7ba1a` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/app_publish_preflight.py` | `70ce6ba4923b7b371c33eb299f5520934f6d8684` | P:11 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/articles.py` | `f592a5806b3f75f18193d7a88ccd962fb74313d4` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/database.py` | `b2d199444b4be811185af961e8a348eca2971aac` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/economic_indicators.py` | `3fb98f44a046f9d35b20f8d3d4700dde66a88fa5` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/environment.py` | `65a38a6ce7d1cefeacf15742b968667abae6eaad` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/external_assessment.py` | `617d8dbcb4e04ffcd06d075d17bc4ce397546d01` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/investment_judgment.py` | `12288d0bcaada8cfb3ac4360c45f87b99d0f82cb` | P:23,A:438,R:122 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/judgment_retrospective.py` | `2d7aa8968fa3cf3687c78b8dd62770be552a0932` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/market_context.py` | `626899822c9edb4ca5d6210b9032ddfb9cfb33f2` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/operation.py` | `952c1db3e22a9cd62bc5246c460130104a42667d` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/portfolio.py` | `f13c9cc51444412ad90d68b5e7a977ad7391c252` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/proposal_records.py` | `9d98f9348ee6d0aa392362f433b9c7251081b00b` | P:13 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/stock_assessment.py` | `388739e03ad25cbb559f5da087b79ec32258992b` | R:20 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/technical_analysis.py` | `aab2b8931bc39b0ef7c9ae3ccdd605ee7113d291` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/__init__.py` | `00f6386e4ee98a0fe5982afc200567b32dfc45d7` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/contracts.py` | `a695b378c3fc559ecb69e8e205bc16060d1b60f2` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/draft_files.py` | `fa2d4a33ae18d00615dec43069a09d7e1eff2697` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -443,15 +427,31 @@
 - [ ] `tests/engine/primitives/test_missing.py` | `f487b65450dcc63297278d86d47f6fb66538f45a` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/primitives/test_redaction.py` | `55c48dade7e573ed97acd0455d151485bfbc84ae` | — | 観測・評価の利用先と口座非依存を確認
 
-## 確認済み：個別の根拠は各行（43）
+## 確認済み：個別の根拠は各行（59）
 
+- [x] `engine/src/baibai_engine/cli/__init__.py` | `a0cfef237cbf80bd4fe112f957a8cde416fc4d5c` | — | 維持：CLI名前空間のみ。importで外部やDBへ接続しない。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/_record_output.py` | `7dfd27c98d5b08cf27d62d16bebfb38546f7ba1a` | — | 維持：既存Appの確定処理から私有ファイルへの任意出力を独立。出力失敗で記録済みイベントを再送しない。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/app_publish_preflight.py` | `70ce6ba4923b7b371c33eb299f5520934f6d8684` | P:11 | 維持：旧JP/US正式提案のIDを公開対象Appへ読取専用で照合する。新しい非公開市場正本の前処理には使わない。 各コマンドの入口と利用先、CLI/契約158件合格。
 - [x] `engine/src/baibai_engine/cli/app.py` | `ac1b8d9b9d380d27b1c9fcb0013f49acbf5c9529` | O:64 | 維持：割安評価と旧台帳・注文のCLIを別に遅延dispatch。通常評価では口座状態を読み込まない。#3629、CLI回帰。
+- [x] `engine/src/baibai_engine/cli/articles.py` | `f592a5806b3f75f18193d7a88ccd962fb74313d4` | — | 維持：保存済み記事の受領・モデル射影・固定世代読取を分離、元本文をCLIログに出さない。 各コマンドの入口と利用先、CLI/契約158件合格。
 - [x] `engine/src/baibai_engine/cli/assessment_calculation.py` | `cb23d3015df3c248da19479c6a37d58a9e1d7bad` | R:12 | 維持：引数の明示入力のみで計算。取引・残高の書込は行わず、通常評価には取り込まない。 #3629/独立の旧層168回帰。
 - [x] `engine/src/baibai_engine/cli/company_research.py` | `38559c9b15d0874315b4710f1743d05f30a3b109` | R:30 | 維持：旧企業調査の発見・再訪を分離し、ticker順を投資順位にしない。 L3担当が固定blob・該当callerと独立に照合。
+- [x] `engine/src/baibai_engine/cli/database.py` | `b2d199444b4be811185af961e8a348eca2971aac` | — | 維持：App DBのinit/backup/infoだけを提供し、機会評価の専用DBを暗黙初期化しない。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/economic_indicators.py` | `3fb98f44a046f9d35b20f8d3d4700dde66a88fa5` | — | 維持：経済系列のlist/search/get。L2に登録済みの経済原本を調べ、口座入力や新L3保存は行わない。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/environment.py` | `65a38a6ce7d1cefeacf15742b968667abae6eaad` | — | 維持：プロジェクトから親へ最初の.envを解決、既存環境の変数は上書きしない。値を表示する機能なし。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/external_assessment.py` | `617d8dbcb4e04ffcd06d075d17bc4ce397546d01` | — | 維持：外部評価の既保存読取と明示的なrebuild-rawを分離。showは再収集・売買判断を起動しない。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/investment_judgment.py` | `12288d0bcaada8cfb3ac4360c45f87b99d0f82cb` | P:23,A:438,R:122 | 維持：旧selection-context、allocationと提案のcheck/publish。明示依頼時にのみ使用し、新opportunityは別dispatch。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/judgment_retrospective.py` | `2d7aa8968fa3cf3687c78b8dd62770be552a0932` | — | 維持：旧判断の事後比較を明示的に保存・列挙。履歴の不足を今の一株評価の保留理由にしない。 各コマンドの入口と利用先、CLI/契約158件合格。
 - [x] `engine/src/baibai_engine/cli/market_assessment.py` | `3ba85c98f7b2d8344ba2e8455025b56275726439` | — | 維持：旧App内の市場判断履歴に対する操作。通常の機会評価に読取必須としない。 L3担当が固定blob・該当callerと独立に照合。
+- [x] `engine/src/baibai_engine/cli/market_context.py` | `626899822c9edb4ca5d6210b9032ddfb9cfb33f2` | — | 維持：市場指標とmarket readingのサブコマンドへ遅延dispatch。会社評価や注文を作らない。 各コマンドの入口と利用先、CLI/契約158件合格。
 - [x] `engine/src/baibai_engine/cli/market_reading.py` | `5dfa49dd49f30ee49d5f6c16f7d969cd4cd6c097` | — | 維持：原本を対象日時で再計算するCLI。後日の改訂値を当時利用可能なものとしない。 L3担当が固定blob・該当callerと独立に照合。
+- [x] `engine/src/baibai_engine/cli/operation.py` | `952c1db3e22a9cd62bc5246c460130104a42667d` | — | 維持：旧調査作業のcheckpoint/show/complete/record-assessmentをAppへ記録。通常評価はOperation不要。 各コマンドの入口と利用先、CLI/契約158件合格。
 - [x] `engine/src/baibai_engine/cli/opportunity.py` | `52e2581f314c3dd376b70508951de8ae3babb0fe` | O:13,R:14 | 変更：同世代の企業・業界・市場を口座を読まず取得。単一観測の任意指定、未確定値は独立査読。#3629 CI 48328434182、実Runs複製で8035=6/VHI=2。
+- [x] `engine/src/baibai_engine/cli/portfolio.py` | `f13c9cc51444412ad90d68b5e7a977ad7391c252` | — | 維持：人間の売買実績のdraft/記帳・保有・成績。明示的な取引記録の経路で、残高や数量を銘柄評価に渡さない。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/proposal_records.py` | `9d98f9348ee6d0aa392362f433b9c7251081b00b` | P:13 | 維持：旧提案訂正・本人の非購入報告だけを明示保存。新しい発注・約定・台帳更新ではない。 各コマンドの入口と利用先、CLI/契約158件合格。
 - [x] `engine/src/baibai_engine/cli/shared_model_context.py` | `850c7563da7e23066bbc0498d95658f01b3566da` | — | 維持：旧JP既定の共有観測閲覧。新評価では市場・世代を指定するopportunity evidenceを使う。 L3担当が固定blob・該当callerと独立に照合。
+- [x] `engine/src/baibai_engine/cli/stock_assessment.py` | `388739e03ad25cbb559f5da087b79ec32258992b` | R:20 | 維持：旧Assessmentの整合・原価成立に関する診断。未算出の補助contextは旧評価のreadinessや新評価の可能性を変更しない。 各コマンドの入口と利用先、CLI/契約158件合格。
+- [x] `engine/src/baibai_engine/cli/technical_analysis.py` | `aab2b8931bc39b0ef7c9ae3ccdd605ee7113d291` | — | 維持：明示的な再計算と固定Generationの保存済み技術観測を区別し、テクニカル適合を割安判断の前提にしない。 各コマンドの入口と利用先、CLI/契約158件合格。
 - [x] `engine/src/baibai_engine/investment_judgment/cash_flow_use.py` | `6b9630e653338473d839725638670fee8d8d126c` | — | 維持：銀行の営業CFや預金残高を普通株の分配可能現金とみなさない企業調査の補助。 #3629/独立の旧層168回帰。
 - [x] `engine/src/baibai_engine/investment_judgment/company_research/__init__.py` | `421e0d407a37a8d1102b9ae3452b0d292ab53de6` | — | 維持：旧企業調査の名前空間。単独の現銘柄評価保存先ではない。 L3担当が固定blob・該当callerと独立に照合。
 - [x] `engine/src/baibai_engine/investment_judgment/company_research/context.py` | `ad8af704048a2420714d632b3203fad66e335c7f` | R:18 | 維持：企業調査文脈が含む普通株主の権利・現在の根拠を調べる。既往判断を価格の代りにしない。 L3担当が固定blob・該当callerと独立に照合。

@@ -11,15 +11,15 @@
 - [ ] `.github/workflows/ci.yml` | `43e2ade0e9570e081a34741cb3731d9c98976c84` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/conftest.py` | `6ff24035cf32031218931146cd325f6c9b2c268b` | A:15 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/contracts/test_drift_gates.py` | `7619d9baec5d8151a189a206017246ea5ecafbcc` | P:346,A:56 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_discovery_index.py` | `aca49830df5fab42e10c920d8b288f41f1e4005f` | O:64 | 保留：v1/v3の各ID・旧版読取・不変バイトを検証。過去互換専用の分岐は要再評価で、実際の財務・日足とは別。 独立受入：6ファイル176件合格。
-- [ ] `tests/engine/machine_analysis/screening/test_economic_path_inputs.py` | `27b5e54b56e03b5f5b0837e022934b46c2b3a0fc` | O:452 | 保留：価格が変わっても事業価値の軸は変えない。旧v4固定hashの互換維持要否は未判定。 独立受入：6ファイル176件合格。
+- [ ] `tests/engine/machine_analysis/screening/test_discovery_index.py` | `aca49830df5fab42e10c920d8b288f41f1e4005f` | O:64 | 保留：新規生成が当日の保存銘柄計画を包含すること。過去bytesを同一再試行するテストは現役アプリの互換要件と切り分けて整理する候補。 独立査読・基準blob、実assertの位置：72、161、186、222、274行ほか、24件の合格記録。旧版互換だけの仕様を残すかは分けて未解決。
+- [ ] `tests/engine/machine_analysis/screening/test_economic_path_inputs.py` | `27b5e54b56e03b5f5b0837e022934b46c2b3a0fc` | O:452 | 保留：利回り/価格/比較期間は同一の確定観測を使い、前期収益を切替えて有利な数値にしない。旧v4 frozen digestは現行確認とは別。 独立査読・基準blob、実assertの位置：173、188、229、247、255行ほか、58件の合格記録。旧版互換だけの仕様を残すかは分けて未解決。
 - [ ] `tests/helpers/proposal_records.py` | `7ba8e12354bbe06a74bf74dae7ba29c47f975411` | P:10,R:37 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/proposal.py` | `989409789e6bca0bf6724586bd0dc5d83e65e911` | P:12,A:408,R:10 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/us_research_admission.py` | `214bc2e6ed7f13526ba9f9499f70040043569c16` | P:26 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_model_integration.py` | `24f0b7243b841390ff585eb5b1f6f92f140023d5` | O:174 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_daily_handoff.py` | `dba0e45cfb3c8d491ec51d9e50a12f2c7131b19d` | P:28 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 回帰・周辺資材（430）
+## 回帰・周辺資材（357）
 
 - [ ] `tests/__init__.py` | `d5d338e5e255345c5aef81505f1f326f7d2b28a7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/generation/test_benchmark.py` | `73017691397fae3a4fb864c87817c4dc499ab447` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -55,36 +55,7 @@
 - [ ] `tests/engine/machine_analysis/generation/test_shared_price_window.py` | `ff65bba4eeca21ddede8048b23dc87dbd035435d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/generation/test_streamed_generation.py` | `c45f2966b35abfd452ac5c6da992ce8a852e66a4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/models/company_financials/__init__.py` | `912697c48040f41bd20a0bb42140498e20a53306` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_financials/test_annual_periods.py` | `130ba70901cfc518d2ed3b693f056a1c52946a8a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_financials/test_book_equity.py` | `a80c3acf3a7d2b9dc54e3af2ffaecbdb63651e81` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_financials/test_dividend_actual_source.py` | `62e11fd41f0cff3c3df457eac8faf98d2edbe479` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_financials/test_earnings_price.py` | `e3fe8ee3026a8b038cf9db79d8260611decd9bee` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_financials/test_forecast_capital_basis.py` | `9242ea172e9c150d710b493cf35055c0786a98bd` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_financials/test_split_period_boundary.py` | `418205723e713b726dc55c95167ce6601a2810d8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_growth/test_company_growth_reading.py` | `fd88ed4eb81ab3ac66f50f1569814fcebce4baa3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_growth/test_company_growth.py` | `cd2847aa6e92ec93dce28681867222e3b37f3134` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_growth/test_comparison_cohorts.py` | `9ba9d2809cec4fd16c0617a24823ab1278a23b43` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_growth/test_growth_comparison_dates.py` | `5ca6a0eb0cec6eb444578e83ac083abf04538a55` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_growth/test_pdf_annual_comparison.py` | `454b630c823cf251b62aaab65b61dae2a63c48d3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/company_growth/test_pdf_revised_comparative.py` | `310fd2dceac58cc4e34518009c4b84716deb058d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_activity.py` | `e6e49a2bb233a7763edfa2f90cc4d78c13abb7d9` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_calendar_volatility.py` | `da1031634560c5a30f8dc0836e2d3707e5c80b5b` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_conditioned_turnover.py` | `168bda9cfdeb963b477272635909c731a323894c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_joint_direction_turnover.py` | `c99aa6b53def5b4ae5d93548d4d443dfb7fa7e86` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_price_validity.py` | `d64a6d73f35854e1ff3aa90bf1220f4537cde3ed` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_reading_definition_notes.py` | `69add9f77eda951bc6aed3b7c9d132cc25cdf958` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_reading_yoy_availability.py` | `2e1f213b46c44b7a8edb33c7477fd649e5d90458` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_reading_yoy_window.py` | `0ec35ac7d199aa2c22751ac81bafb94f5c403fa2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_reading.py` | `3c4c19d0e02cab6b610e143ea60d77eb2003d660` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_tsr_reading.py` | `206bb53a27b059f2a10744a85c2cfe48ec323ff7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/market_context/test_us_industry.py` | `9f464e6265d85dd51a8a76a40dd102afe5fa6559` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/models/technical_analysis/__init__.py` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/technical_analysis/test_drawdown_recovery.py` | `28e12a82dd384438df6172793540a07d00ebdec8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/technical_analysis/test_momentum.py` | `043245a5df212273b5f7fc897c5acf09fda61d5e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/technical_analysis/test_path_statistics.py` | `9de44fec67d34b6f5a274ece279ea55bac3759bb` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/technical_analysis/test_price_path.py` | `f623e2c0c417485c10699a9d18274ddc0424626d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/technical_analysis/test_short_drawdown_context.py` | `29caa6e6f4db8004ecfccf170a7108cfa407e182` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/models/technical_analysis/test_technical_analysis.py` | `520aec0471306f7f9014c4fe3fe9d3f7de3f5089` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/observations/articles/test_article_storage.py` | `bf16378d247d07f589cb3a66b246dcf70f3ae03e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/observations/articles/test_projection_body_validation.py` | `f2f1b384e54809b71a6ddd84895eb12a2aef50ca` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/observations/disclosures/test_capital_policy.py` | `6dff5b061b0f109c45dd6df348e61ad286cca52b` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -207,18 +178,6 @@
 - [ ] `tests/engine/machine_analysis/observations/trading_activity/test_margin_source_values.py` | `e83a3f6aea04f94d1a25abb0ae9a0a3a73f5b8fc` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/observations/trading_activity/test_short_sale_reports.py` | `573ffa244735ded6eb4d01d4d440346510e92516` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/observations/trading_activity/test_short_sale_source_values.py` | `c1fa8efdd61e23e2b43a426488ce59471af5e3d8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_activity_context.py` | `a85c8b8adfc3738e14336c37c0fd77617428be74` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_discovery_source_boundaries.py` | `a8e1c2ef78c80e1cf2b04b1f3afff93709f95541` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_economic_paths.py` | `c069b2cd4a53be981a5f58f1b54da48a96b02d9f` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_financial_growth.py` | `2f560efd8616896a59f4baa1d7ff02dd7bb1ff56` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_financial_input_review.py` | `39a1d2f92136087105f59d3490a5919a2768c6a4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_full_fy_fallback.py` | `2fe582e705c3b1463559647063993673c0083ee9` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_independent_recovery_input_review.py` | `7161c54060d34af8beb090c4e0b6e3e6ba4119dd` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_selection_store.py` | `b6a4291fa180072f32a17d34b160755d9ffdf576` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_technical_financial.py` | `9ef8fa43e0839780ac6bd4e99f5384ebe39e38e6` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_technical_observations_context.py` | `513b86db4046d1dc2cbdbc9972e1e51cee11ef87` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_technical_strategy.py` | `e4b8e389e29ac124cb11a06fbbbfbe7e23ad0563` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_unresolved_financial_input_review.py` | `eb86db0089eafa7ed588fa2b8f636b29cc28a37c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/fixtures/benchmark-observation/topix-1y.yaml` | `968ac374ffb07373496f64709b0ed0261c2db94a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/fixtures/economic_path_v4.json` | `7f07436d7bf38d1f72c5f94c6a2966b2d2c79258` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/fixtures/edinet/comparisons/S100XU9L_pre.xml` | `58e3a258ac636e30065636183cd798d57c071fed` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -340,23 +299,9 @@
 - [ ] `tests/helpers/tradingview.py` | `6f0956a315198a83987224ec2a1ff11d9066ecf8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/workflow_schedule.py` | `c853e4826405c1d9d8be4d1dc4ce5c4a1580f44d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/integration/test_lake_r2_acceptance.py` | `bd51c5600fede81311defc32b42fcbb09bf1430e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_cumulative_handoff.py` | `dc73c2552d5ad3b4ae617ef560f014fa5008985c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_external_assessment_common_integration.py` | `4c5b7de2d65d28b1d2c82f47893fc36f8882f89c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_external_assessment_publication_lease.py` | `a5281a59a8eb360e08661d9ad36bd8773194d1fd` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_external_assessment_publication_partial.py` | `5143f46af72f2dccc85a5ad02be34501ee6ee128` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_external_assessment_publication.py` | `fa18dce15525bd647bff06bea67f1cfcbfccce4c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_external_assessment_source_publication.py` | `84e4c0980a5c1090d409f5507ac9f896edc4f18f` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_kabumap_uncomputed_publication.py` | `898f05fb9858e8dd98bff75ea34e2c23b3ea5a4b` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_monex_ack_partial_close.py` | `86a90be1da208934ad404172f94be6b8a56e83df` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_ready_read_reuse.py` | `36724547ace20de8d502fe3f8a1bd89e33ad6201` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_ready_selection_cost.py` | `06448ccde707c35afd2bfc2734747cc519e14228` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/external_assessments/test_response_digest_reuse.py` | `28bf37a2f54f6d8f926b2aa96b66c612ba0f8ef5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_alpaca_research_scope.py` | `1eeba23e61191dddfc570f2233e4e63b024d8607` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_article_independent_seal.py` | `2cd00c3aff5ba5fc1dd5e526ccf8fab099c0ea9d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_article_plan_discovery.py` | `be64ce003eec489482dbbcec3cab22d5778005bb` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_calendar_native_models.py` | `472e71b01fcf0c345c3a1bcb9dcc866297b23988` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_calendar_native_rebuild.py` | `9ce990d4aa859f9ebe16a0d438602f6e5902ac1c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_calendar_native_route.py` | `daeec7447187b6515dd0a5caadf5bcfbc7c022c4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_complete_source_confirmations.py` | `b3ae40f90f8633c28fc99a756ec08a3c009b1f8a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_current_jp_generation_master.py` | `78e15e3e7b04bd63728faf63c81701673678fca2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_economic_generation_inputs.py` | `42101628dfd102971de1b76f98909c67752e2b3a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -364,25 +309,8 @@
 - [ ] `tests/jobs/integration/test_economic_l1_publication.py` | `35e379f71743f6465b6c7d8b0aae7b0ed0fa4233` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_economic_recheck_handoff.py` | `4ca68ecadd6626699542b0078b7308c7b547b1a4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_economic_request_scope.py` | `8f0244707c4bf6f3fbc966b932eaa3589406db0e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_archive_native_route.py` | `3221e60c01244603ebd9f32b45c42136e629c740` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_archive_plan_input.py` | `f2d8ccfe5fce6c795ee4b5ebf2adc09194650df4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_archive_scope.py` | `c68ef087f5ba2d801dfcaa7229f8fb0e901c4bc5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_facts_native_input.py` | `0efc2debbd5ea02cf32cb34d615418ed015985e7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_fixed_consumer_input.py` | `185d67e6032673138efd54597ce591f95f4151ca` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_input_storage_contract.py` | `ddab996b866d3720aca40e77673573407229a997` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_metric_acceptance.py` | `1828a81a30a6bb43eaaa70a029f833fd5d956dbb` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_metric_rebuild.py` | `485c11a6a0e81eb8c0a8b36df5018d86568a66b0` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_projection_isolation.py` | `f7c7d1a6ffa907c71a0fe110969d64b0e4ec158b` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_edinet_saved_metric_cli.py` | `0c6d7d75fc9a51b4c487742001362ee7526fede5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_equity_tradingview_offboard.py` | `f923034a572d0e5e0cc0f09b8c7e1f42b0edee08` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_financial_input_storage.py` | `76b1d491cc34e914a6373aaa857a5da4db4c4e85` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_financial_native_models.py` | `2e92a8a50313c1c9cbae9003b40e4c992a240018` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_financial_native_rebuild.py` | `8378ca5350d98575220c9dd17f3e259ead3615c3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_financial_native_route.py` | `cfa6e2ed69d5d07d614a7378218409ffbe066a30` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_jp_listing_refresh.py` | `f3a86d9dc252e13a126ac9e733f4a5a1a50e1994` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_jpx_handoff.py` | `bd813fdf27475f8d15133e5a21cb3cda8ab23b56` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_jpx_input_independence.py` | `f696b00aac701e6288e0e8d7fe492b57f86efade` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_jpx_recovery.py` | `e88783262b3c3fc71bb741bdad2b1b722c75d2d0` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_listing_master_current.py` | `004b754ba0579c32cf501fdefc31d9a501c3cf67` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_listing_master_file.py` | `2bba90dccdc31f8bf6d9c7eb2158387af2a1d303` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_listing_master_handoff.py` | `f3dddac3ee2830b231346684490161f07c8e21f5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -401,8 +329,7 @@
 - [ ] `tests/jobs/integration/test_native_projection_cache.py` | `752406aebca8fe09c6f5106f28fda20a51ce3ea1` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_native_projection_connection_lifetime.py` | `d33572aa45a29e881ca75af0de0908f6205a5255` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_price_calendar_coverage.py` | `b2969c32423a68a8ad191791acbcd9ab6d592f05` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_price_native_models.py` | `aa5953880a3a0e2e7dd5593e6152edf7bd2b1591` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_price_native_transfer.py` | `24c0c14e6cf37d3494e16cfdfba15af9d468661d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/jobs/integration/test_price_native_models.py` | `aa5953880a3a0e2e7dd5593e6152edf7bd2b1591` | — | 変更候補実装・未マージ：現行は日足の通常L2と台帳用終値の一致まで。新L3を呼ばないのに試験名がL3までを示していたため、候補差分で実際のopportunity evidence CLIを通した同世代の観測読戻しを追加（市場2銘柄）。台帳依存は追加しない。 候補PR #3640／blob c3552e3d7593782b484104b12f6452a7eaa5c9d2。 根拠：test_native_current_close_changes_l2_and_l3_together → jobs/src/baibai_jobs/integration/price_native.py#L138 (model_input); 対象main: 32/32合格。
 - [ ] `tests/jobs/integration/test_range_record_confirmations.py` | `a32b17a6b2a7901d703395a95f037afac4e6173d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_record_confirmations.py` | `8fcc469bcee92f7bc3d17bf6a3fc40870946abe5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_release_acceptance_diagnostics.py` | `ac3530e3308fced8a350aebf7824b33903895726` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -452,7 +379,7 @@
 - [ ] `tests/jobs/integration/test_us_technical_publication.py` | `cd921d8b5337229a19fbe7fe9af3330598621d21` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/test_cli.py` | `a46c44b9aa62965cc75f340fb7de5719b2d65be2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 確認済み：個別の根拠は各行（56）
+## 確認済み：個別の根拠は各行（129）
 
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
 - [x] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 維持：旧Appの5書込主体が古いschemaで置換したDBへ書かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
@@ -466,10 +393,51 @@
 - [x] `tests/contracts/test_r2_acceptance_execution.py` | `c037218f107999f00d8001b60217e4393ff8e6e7` | — | 維持：専用試験bucketにのみcleanupできるスタブで、実R2受入とは別。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
 - [x] `tests/contracts/test_repository_layout.py` | `617252a900b9a7521fd0de578c9c7bb9b11d66c8` | — | 維持：二つ目の運用DBを誤作成しない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
 - [x] `tests/contracts/test_workflow_trust.py` | `9d5a2a558d9227eb90a71f52f5b9a78c10d83bd2` | — | 維持：secretのstep限定・workflow入力のenv受取。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/engine/machine_analysis/screening/test_capital_action_input_review.py` | `f1eb9bf8287992f6a3038e477c3c6d2fb1c9aa96` | — | 維持：株数不確実でも実企業の仮説を残し、時価総額やEYは捏造しない。 独立受入：6ファイル176件合格。
-- [x] `tests/engine/machine_analysis/screening/test_stale_price_input_review.py` | `49a2732d01f381fa18db07b152995155783aa720` | — | 維持：古い株価だけで仮説を消さず、赤字やその他欠測を見逃さない。 独立受入：6ファイル176件合格。
-- [x] `tests/engine/machine_analysis/screening/test_technical_discovery.py` | `65ebadb1bc1cef55b48de5c48ada193a6940972e` | — | 維持：同日同期間の相対値・実普通株価格・技術適合を区別し未来株価を使用しない。 独立受入：6ファイル176件合格。
-- [x] `tests/engine/machine_analysis/screening/test_us_financial_discovery.py` | `19f1d2e807d03845f5e616b0af9283b401e32931` | — | 維持：成長は価格・テクニカルを必須としない。回復の価格軸は同社・同日で、後日開示を遡及させない。 独立受入：6ファイル176件合格。
+- [x] `tests/engine/machine_analysis/models/company_financials/test_annual_periods.py` | `130ba70901cfc518d2ed3b693f056a1c52946a8a` | — | 維持：52/53週年・直近累計・前年累計の3要素からTTMを算出し、11か月実績を年換算しない。同一算式が財務と成長で一致。 独立査読・基準blob、実assertの位置：78、95、120、145、157行ほか、63件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_financials/test_book_equity.py` | `a80c3acf3a7d2b9dc54e3af2ffaecbdb63651e81` | — | 維持：PBRの分母は純資産一律ではなく、同じ開示時点の自己資本又はBPS×同決算株数。発行後に旧BPSを新株数へ掛けない。 独立査読・基準blob、実assertの位置：75、95、111、124、142行ほか、33件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_financials/test_dividend_actual_source.py` | `62e11fd41f0cff3c3df457eac8faf98d2edbe479` | — | 維持：過年度実績と翌期会社予想は別。明示ゼロと金額不明、株式分割で比較できない実績を分離し、未発表の配当を作らない。 独立査読・基準blob、実assertの位置：63、86、95、116、124行ほか、18件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_financials/test_earnings_price.py` | `e3fe8ee3026a8b038cf9db79d8260611decd9bee` | — | 維持：累計利益を組み合わせたTTM÷自己株控除時価総額。符号つき赤字も表示し、利益と株数の時点・基準不明なら利回りだけ未算定。旧payload読戻しテストあり、歴史dataの要否と分離。 独立査読・基準blob、実assertの位置：59、96、129、158、183行ほか、30件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_financials/test_forecast_capital_basis.py` | `9242ea172e9c150d710b493cf35055c0786a98bd` | — | 維持：増資前EPSを現値へ割り戻さない。会社予想の総利益は保持し、同一資本基準でない場合のみ予想PERを出さない。 独立査読・基準blob、実assertの位置：99、128、138、145行ほか、13件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_financials/test_split_period_boundary.py` | `418205723e713b726dc55c95167ce6601a2810d8` | — | 維持：分割発表後の財務BPS/EPSが既調整の場合に二重調整しない。BPS・EPSが示さない場合に株数を推定しない。 独立査読・基準blob、実assertの位置：21、61、77、100、126行ほか、18件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_growth/test_company_growth_reading.py` | `fd88ed4eb81ab3ac66f50f1569814fcebce4baa3` | — | 維持：readerは生成元の期間・出典・訂正後比較を使う。株数の出典が金額を含まない場合に差/率を捏造しない。旧形式読戻しあり。 独立査読・基準blob、実assertの位置：73、93、127、152、171行ほか、8件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_growth/test_company_growth.py` | `cd2847aa6e92ec93dce28681867222e3b37f3134` | — | 維持：1四半期の季節性・一時益、年次報告、年間TTMは別値。会計基準変更では実績を残し、前年比を誤結合しない。 独立査読・基準blob、実assertの位置：99、115、121、144、160行ほか、61件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_growth/test_comparison_cohorts.py` | `9ba9d2809cec4fd16c0617a24823ab1278a23b43` | — | 維持：PDF訂正の優先は同じ決算対象に限る。他決算のTTMを無効化せず、同値でも無関係な前年決算とは突合しない。 独立査読・基準blob、実assertの位置：69、128、150、198、235行ほか、17件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_growth/test_growth_comparison_dates.py` | `5ca6a0eb0cec6eb444578e83ac083abf04538a55` | — | 維持：同じ会計四半期・季節をYoY比較し、週単位決算の1週ずれは許容。直近の別月四半期で正しい前年値を上書きしない。 独立査読・基準blob、実assertの位置：45、60、66、83、97行ほか、20件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_growth/test_pdf_annual_comparison.py` | `454b630c823cf251b62aaab65b61dae2a63c48d3` | — | 維持：同じ開示の訂正年比較を成長・L3へ通し前年根拠を保持。減益訂正なら古い増益でbusiness_expansionを立てず、独立のearning_powerは残す。 独立査読・基準blob、実assertの位置：82、113、160、174、204行ほか、13件の合格記録。
+- [x] `tests/engine/machine_analysis/models/company_growth/test_pdf_revised_comparative.py` | `310fd2dceac58cc4e34518009c4b84716deb058d` | — | 維持：親会社帰属利益の不一致のみ比較不能にし、当年度売上やマージンを巻き込まない。L3は企業全体vetoにしない。 独立査読・基準blob、実assertの位置：43、72、89、105、124行ほか、23件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_activity.py` | `e6e49a2bb233a7763edfa2f90cc4d78c13abb7d9` | — | 維持：独自の騰落と下げ相場の耐性は別。ETFベンチマークの一致日を使い、横ばい日の比較平均や欠測売買高を0で埋めない。 独立査読・基準blob、実assertの位置：29、59、77、89、102行ほか、24件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_calendar_volatility.py` | `da1031634560c5a30f8dc0836e2d3707e5c80b5b` | — | 維持：共通取引日21終値から20リターン標本ボラ。欠測日に古い終値で置換しない。単位が単純騰落率。 独立査読・基準blob、実assertの位置：38、60、74、86、103行ほか、15件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_conditioned_turnover.py` | `168bda9cfdeb963b477272635909c731a323894c` | — | 維持：市場方向別の売買「代金」は騰落の終了日。平均/中央値で外れ商いを区別、価格が取れても代金の欠測は代入しない。 独立査読・基準blob、実assertの位置：28、63、78、99、109行ほか、14件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_joint_direction_turnover.py` | `c99aa6b53def5b4ae5d93548d4d443dfb7fa7e86` | — | 維持：市場方向と同日個社の上/横/下を別分類し、値上がりと相対アウトパフォームを混同しない。件数の確定と金額の未確定は別。 独立査読・基準blob、実assertの位置：28、67、87、101、116行ほか、15件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_price_validity.py` | `d64a6d73f35854e1ff3aa90bf1220f4537cde3ed` | — | 維持：52週高安は252観測終値。最新の価格不正と別ベンチ端値の可用性を区分。売買代金中央値と外れ値を別表示。 独立査読・基準blob、実assertの位置：26、46、53、89、108行ほか、38件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_reading_definition_notes.py` | `69add9f77eda951bc6aed3b7c9d132cc25cdf958` | — | 維持：系列固有の定義注記と今回の観測注記を両方JSONへ渡し、出典の意味を脱落させない。 独立査読・基準blob、実assertの位置：27行ほか、12件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_reading_yoy_availability.py` | `2e1f213b46c44b7a8edb33c7477fd649e5d90458` | — | 維持：最新の系列水準があっても前年正値が無ければYoY不明。系列水準・時計や他の欠測理由を消さず、CLIにも通す。 独立査読・基準blob、実assertの位置：49、106、124行ほか、19件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_reading_yoy_window.py` | `0ec35ac7d199aa2c22751ac81bafb94f5c403fa2` | — | 維持：古い単一の水準を5年率分布の証拠にしない。最初の年が率算出の助走でも、その後の実YoYの密度が足りる時は順位が出る。 独立査読・基準blob、実assertの位置：44、70行ほか、4件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_reading.py` | `3c4c19d0e02cab6b610e143ea60d77eb2003d660` | — | 維持：指標のレベルとYoY、観測頻度と公表遅れを区別してパーセンタイルを計算。8未満で分位を作らず、将来公表や単位違いを混ぜない。 独立査読・基準blob、実assertの位置：121、154、169、184、193行ほか、74件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_tsr_reading.py` | `206bb53a27b059f2a10744a85c2cfe48ec323ff7` | — | 維持：全国倒産1,021件の単発実績を読める一方、半年後の判定はstale/insufficient、percentileやZ値なし。被覆不足を景気の善悪に置換しない。 独立査読・基準blob、実assertの位置：13行ほか、1件の合格記録。
+- [x] `tests/engine/machine_analysis/models/market_context/test_us_industry.py` | `9f464e6265d85dd51a8a76a40dd102afe5fa6559` | — | 維持：指定公式取引日同士のSOXX/SPY等ログ相対値・出典を維持。同じ銘柄の近隣終値や別銘柄で穴埋めしない。 独立査読・基準blob、実assertの位置：35、56、65、90、94行ほか、19件の合格記録。
+- [x] `tests/engine/machine_analysis/models/technical_analysis/test_drawdown_recovery.py` | `28e12a82dd384438df6172793540a07d00ebdec8` | — | 維持：回復済みと継続中のドローダウンを別算出。経過は暦日でなく取引日、最新の谷や同値ピークに未来を見ない。 独立査読・基準blob、実assertの位置：24、55、72、87、91行ほか、6件の合格記録。
+- [x] `tests/engine/machine_analysis/models/technical_analysis/test_momentum.py` | `043245a5df212273b5f7fc897c5acf09fda61d5e` | — | 維持：12−1などの端点は共通市場カレンダー。個社に観測が無い場合、前後日へずらして順位が変わらない。 独立査読・基準blob、実assertの位置：17、28、38、45、60行ほか、9件の合格記録。
+- [x] `tests/engine/machine_analysis/models/technical_analysis/test_path_statistics.py` | `9de44fec67d34b6f5a274ece279ea55bac3759bb` | — | 維持：同じ累積騰落でも単発跳ね/継続的上昇/往復でパス効率・単日集中度が別。売買代金と株数、分割で調整する価格を分離。 独立査読・基準blob、実assertの位置：41、66、89、100、111行ほか、18件の合格記録。
+- [x] `tests/engine/machine_analysis/models/technical_analysis/test_price_path.py` | `f623e2c0c417485c10699a9d18274ddc0424626d` | — | 維持：当日無約定なら旧終値を現値にしない。端点リターンが読める場合と途中欠測で経路形状を出せない場合を分離。 独立査読・基準blob、実assertの位置：45、49、63、83、94行ほか、28件の合格記録。
+- [x] `tests/engine/machine_analysis/models/technical_analysis/test_short_drawdown_context.py` | `29caa6e6f4db8004ecfccf170a7108cfa407e182` | — | 維持：20取引日の回復が60日下落の回復を意味しない。20日が欠測でも独立の長窓端値を消さず、将来分割を入れない。 独立査読・基準blob、実assertの位置：40、72、83、96、108行ほか、14件の合格記録。
+- [x] `tests/engine/machine_analysis/models/technical_analysis/test_technical_analysis.py` | `520aec0471306f7f9014c4fe3fe9d3f7de3f5089` | — | 維持：Wilder RSIとボリンジャー/SMAは別窓・定義。CLIは既存DBを読み、変更/新規作成しない。配下の観測を投資リターンや確率へ読み替えない。 独立査読・基準blob、実assertの位置：51、61、75、82、94行ほか、47件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_activity_context.py` | `a85c8b8adfc3738e14336c37c0fd77617428be74` | — | 維持：同じ売買代金倍率でも絶対規模だけで個社順位は変わらない。ゼロと資料欠損、古い代金は別表示。 独立査読・基準blob、実assertの位置：54、75行ほか、4件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_capital_action_input_review.py` | `f1eb9bf8287992f6a3038e477c3c6d2fb1c9aa96` | — | 維持：資本異動後の株数不明は既に経済根拠のある候補だけに入力調査理由を添える。異動の単語や単なる未取得は全社の拒否理由にしない。 独立査読・基準blob、実assertの位置：33、62、83、146行ほか、16件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_discovery_source_boundaries.py` | `a8e1c2ef78c80e1cf2b04b1f3afff93709f95541` | — | 維持：株主資本の出典を未加工B/Sや予想と混同しない。イベント件数から株数を作らない。指数は市場・価格基準・日付の同じ座標。 独立査読・基準blob、実assertの位置：20、67、96、122行ほか、13件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_economic_paths.py` | `c069b2cd4a53be981a5f58f1b54da48a96b02d9f` | — | 維持：候補上限は有限の調査件数で、利益額/発注上限ではない。保存された根拠・欠測モデルは丸めや推定を追加せず復元。 独立査読・基準blob、実assertの位置：24、29、69、89行ほか、12件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_financial_growth.py` | `2f560efd8616896a59f4baa1d7ff02dd7bb1ff56` | — | 維持：増益仮説と独立の営業回復を別ルートで扱う。テクニカル一致や株価が無いだけで財務仮説を却下せず、四半期黒字で通年赤字を書き換えない。 独立査読・基準blob、実assertの位置：94、108、132、160、171行ほか、38件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_financial_input_review.py` | `39a1d2f92136087105f59d3490a5919a2768c6a4` | — | 維持：特定財務仮説＋株主資本構成の未確定を、仮説なし、健全性確認済みと区別。他ルートにテクニカルを横展開しない。 独立査読・基準blob、実assertの位置：103、121、145、183、209行ほか、33件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_full_fy_fallback.py` | `2fe582e705c3b1463559647063993673c0083ee9` | — | 維持：TTM期間を組めない場合は同一発行体/範囲の完全な年次を根拠つきで使う。TTMがあるのにより魅力的なFYを選ばず、利益欠測を年選択で埋めない。 独立査読・基準blob、実assertの位置：158、194、206、218、230行ほか、52件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_independent_recovery_input_review.py` | `7161c54060d34af8beb090c4e0b6e3e6ba4119dd` | — | 維持：独立した利益回復候補はマッチを捏造せず入力不足を示す。既に確定した増益や他の銘柄に回復判定を波及させない。 独立査読・基準blob、実assertの位置：144、207行ほか、9件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_selection_store.py` | `b6a4291fa180072f32a17d34b160755d9ffdf576` | — | 維持：選択結果の経済条件・母集団・丸め前数値を永続化。意図的に不正な方針設定は保存前に拒否。必要なのは選択の意味であり、過去マスター再現ではない。 独立査読・基準blob、実assertの位置：56、109、159、190、198行ほか、36件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_stale_price_input_review.py` | `49a2732d01f381fa18db07b152995155783aa720` | — | 維持：古い価格は非価格根拠を残したまま再取得対象になる。取得すべき日付の証拠がないケースを財務クリアにしない。 独立査読・基準blob、実assertの位置：25、56、65、76、94行ほか、25件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_technical_discovery.py` | `65ebadb1bc1cef55b48de5c48ada193a6940972e` | — | 維持：現在の普通株・取引日価格が無い時に古いテクニカルだけでチャート仮説を作らない。評価不能と非該当は別。 独立査読・基準blob、実assertの位置：25、35、46、54、70行ほか、29件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_technical_financial.py` | `9ef8fa43e0839780ac6bd4e99f5384ebe39e38e6` | — | 維持：ページ件数上限は読み出し単位で調査予算ではない。個社の財務を他銘柄やテクニカル不足で消さない。 独立査読・基準blob、実assertの位置：36、54、63、94行ほか、18件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_technical_observations_context.py` | `513b86db4046d1dc2cbdbc9972e1e51cee11ef87` | — | 維持：ベンチマークの相対値が欠けても独立の財務リサーチ対象は存続する。 独立査読・基準blob、実assertの位置：12行ほか、3件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_technical_strategy.py` | `e4b8e389e29ac124cb11a06fbbbfbe7e23ad0563` | — | 維持：市場下落時耐性の根拠には同じ窓の絶対/相対騰落が必要。似た活動代理を重複確認せず、163通り以上の一律の購入規則を追加しない。 独立査読・基準blob、実assertの位置：118、129、171、184、190行ほか、42件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_unresolved_financial_input_review.py` | `eb86db0089eafa7ed588fa2b8f636b29cc28a37c` | — | 維持：未解明というだけで無差別な調査候補にしない。既存の個別財務根拠・確定増益・未評価と入力理由の優先を維持。 独立査読・基準blob、実assertの位置：56、82、107行ほか、15件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_us_financial_discovery.py` | `19f1d2e807d03845f5e616b0af9283b401e32931` | — | 維持：財務成長は日米共通でテクニカルや価格を必須にしない。営業利益欠測≠損益ゼロ。独立した回復の時価総額は同日・同社の資料。 独立査読・基準blob、実assertの位置：105、129、156、178、195行ほか、24件の合格記録。
 - [x] `tests/fixtures/domain-assessment-proposal-synthetic.json` | `67002af1a686e8654ad068dc68684dbb376dc4af` | A:266,R:8 | 維持：旧StockAssessment＋investment_proposalの合成例。初回seedまたは本番証明に不使用。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tests/helpers/assessment_v1.py` | `fa52925bf1a5a0c5112bb860386cdac7db3a0717` | R:8 | 維持：旧fixtureの時刻・根拠を編集しcore SHAを再計算する補助。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tests/helpers/db_seed.py` | `1ed3a01a12a1684965609e50c6de9e863b4aa7e5` | R:83 | 維持：会計・旧Operation専用の試験seedで、現行writerとして使わない。 独立受入レーンが本文と担当シナリオを照合。
@@ -480,6 +448,38 @@
 - [x] `tests/helpers/r2_transfer.py` | `632b1f489d7b6f173ed2e986e85521e354f817e5` | A:99 | 維持：一時領域の合成aws/uvを使う転送補助。本番R2確認とは別。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tests/helpers/serving.py` | `d009e171e5649bd334b578c5f2f7e2ad92532de8` | P:10,W:7 | 維持：旧JP最新提案のselector。US・新市場APIは読まない。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tests/integration/test_opportunity_system.py` | `16f4c40a6804e5778c53146b8fbcae795b4dbf7f` | O:15 | 変更：実CLIで日米のdigest/save/preview/stage/releaseを実行し別市場が不変かつ最新版を投影。#3635 53件。本番Webの確認とは別。
+- [x] `tests/jobs/integration/external_assessments/test_cumulative_handoff.py` | `dc73c2552d5ad3b4ae617ef560f014fa5008985c` | — | 維持・本文確認：取得途中で原本を採用しても計画を閉じず、後続の包含集合を採用する。欠損をゼロ・旧判断の復元・全市場の網羅とみなさない。 根拠：test_partial_ack_keeps_plan_open_and_later_superset_integrates → jobs/src/baibai_jobs/integration/external_assessments.py#L374 (verify_and_seal); 対象main: 14/14合格。
+- [x] `tests/jobs/integration/external_assessments/test_external_assessment_common_integration.py` | `4c5b7de2d65d28b1d2c82f47893fc36f8882f89c` | — | 維持・本文確認：二つの取得元を一つの市場データ公開へ統合し、読戻しと完了印は取得元ごとに維持。別取得元の失敗で正常なものを捨てない。個別株の評価公開ではない。 根拠：test_two_ready_sources_use_one_common_publication_and_keep_separate_verified_terminals → jobs/src/baibai_jobs/integration/external_assessments.py#L255 (merge_ready); 対象main: 21/21合格。
+- [x] `tests/jobs/integration/external_assessments/test_external_assessment_publication_lease.py` | `a5281a59a8eb360e08661d9ad36bd8773194d1fd` | — | 維持・本文確認：取得元の処理中に書込権を失った場合と世代競合を模擬し、市場データのポインタを変更しない。投資判断の閾値・承認フローではない。 根拠：test_lease_lost_during_remote_closure_stops_before_pointer_switch → jobs/src/baibai_jobs/publication/lease.py#L278 (verify_held); 対象main: 3/3合格。
+- [x] `tests/jobs/integration/external_assessments/test_external_assessment_publication_partial.py` | `5143f46af72f2dccc85a5ad02be34501ee6ee128` | — | 維持・本文確認：未取得・提供元の正常な空値・有効な観測・認証停止を区別して部分受領を扱う。有効な証拠がない行から評価を作らない。 根拠：test_partial_common_integration_preserves_unattempted_pairs_and_fixed_checkpoint → jobs/src/baibai_jobs/integration/external_assessments.py#L374 (verify_and_seal); 対象main: 6/6合格。
+- [x] `tests/jobs/integration/external_assessments/test_external_assessment_publication.py` | `fa18dce15525bd647bff06bea67f1cfcbfccce4c` | — | 維持・本文確認：照合する月だけの外部評価原本と型付き観測が一致するかを検証。旧提案の再現ではなく日付を持つ実観測で、L3の確定や本番への反映までは保証しない。 根拠：test_selected_month_history_keeps_old_receipts_and_ignores_other_months → jobs/src/baibai_jobs/publication/external_assessment_verification.py#L107 (verify_release_history); 対象main: 21/21合格。
+- [x] `tests/jobs/integration/external_assessments/test_external_assessment_source_publication.py` | `84e4c0980a5c1090d409f5507ac9f896edc4f18f` | — | 維持・本文確認：実際の受領バンドルの形式から複数の取得元を再構築。HTTP 200で不正な本文なら原本を残しても型付き観測は作らず、数値を捏造しない。 根拠：test_three_independent_sources_and_rakuten_retry_rebuild_from_l1_only → jobs/src/baibai_jobs/integration/external_assessments.py#L255 (merge_ready); 対象main: 17/17合格。
+- [x] `tests/jobs/integration/external_assessments/test_kabumap_uncomputed_publication.py` | `898f05fb9858e8dd98bff75ea34e2c23b3ea5a4b` | — | 維持・本文確認：かぶマップの新しい「未算出」が古い有効値で上書きされないことを読戻し。未算出とゼロを区別し、古い提案の復元は要求しない。 根拠：test_old_success_and_new_not_computed_survive_integration_and_readback → jobs/src/baibai_jobs/integration/external_assessments.py#L374 (verify_and_seal); 対象main: 2/2合格。
+- [x] `tests/jobs/integration/external_assessments/test_monex_ack_partial_close.py` | `86a90be1da208934ad404172f94be6b8a56e83df` | — | 維持・本文確認：Monexの明示的な部分クローズで、同じ現物と照合したその取得の受領証だけを再利用。別の取得元/レポートの履歴を根拠にはしない。 根拠：test_partial_close_after_identical_html_reuses_only_exact_ack → jobs/src/baibai_jobs/integration/external_assessments.py#L255 (merge_ready); 対象main: 11/11合格。
+- [x] `tests/jobs/integration/external_assessments/test_ready_read_reuse.py` | `36724547ace20de8d502fe3f8a1bd89e33ad6201` | — | 維持・本文確認：同一走査で不変のstageを共用し、変化しうる完了印を再確認。余分な読取を減らすが、古い集合を最新データとして使わない。 根拠：test_scan_reads_each_immutable_once_and_keeps_mutable_marker_checks → jobs/src/baibai_jobs/integration/external_assessment_ready.py#L295 (available_ready); 対象main: 15/15合格。
+- [x] `tests/jobs/integration/external_assessments/test_ready_selection_cost.py` | `06448ccde707c35afd2bfc2734747cc519e14228` | — | 維持・本文確認：含む／含まれる関係に基づいて取得集合を選択。新しい時計や同数というだけでは選ばず、連続した包含は線形回で処理。選別スコアではない。 根拠：test_ascending_retained_extensions_need_linear_comparisons → jobs/src/baibai_jobs/integration/external_assessment_ready.py#L229 (_select_cumulative); 対象main: 13/13合格。
+- [x] `tests/jobs/integration/external_assessments/test_response_digest_reuse.py` | `28bf37a2f54f6d8f926b2aa96b66c612ba0f8ef5` | — | 維持・本文確認：同一受領バンドルのハッシュ計算を再利用しつつ、別バンドルの欠損/相違を取り違えない。バンドル単位の採用とL3本番を区別。 根拠：test_import_shares_each_bundle_digest_without_changing_receipts → jobs/src/baibai_jobs/integration/external_assessments.py#L149 (_import_confirmed_originals); 対象main: 6/6合格。
+- [x] `tests/jobs/integration/test_calendar_native_models.py` | `472e71b01fcf0c345c3a1bcb9dcc866297b23988` | — | 維持・本文確認：取得済み営業日カレンダーを基準時点で投影。不明な営業日は休場と断定せず、後日不正な返答で古い休場情報を有効にしない。価格取得や発注の保証ではない。 根拠：test_current_projection_marks_unproved_day_unavailable_without_changing_raw → jobs/src/baibai_jobs/integration/calendar_native.py#L312 (model_input); 対象main: 18/18合格。
+- [x] `tests/jobs/integration/test_calendar_native_rebuild.py` | `9ce990d4aa859f9ebe16a0d438602f6e5902ac1c` | — | 維持・本文確認：選択済みカレンダーの期間を新規出力に再構築。取得先や変化した現在のheadを読む必要はない。これは営業日の観測で過去の提案内容の再現ではない。 根拠：test_rebuild_cli_cold_saved_input_outputs_entire_selected_history → jobs/src/baibai_jobs/integration/calendar_native.py#L338 (rebuild_saved_input); 対象main: 3/3合格。
+- [x] `tests/jobs/integration/test_calendar_native_route.py` | `daeec7447187b6515dd0a5caadf5bcfbc7c022c4` | — | 維持・本文確認：カレンダー取得を旧リリースやL2の有無から分離。取得制限後の価格・銘柄一覧取得を無駄に続けない。カレンダー成功だけで価格取得済みとしない。 根拠：test_calendar_commit_is_not_dependent_on_old_release_or_l2 → jobs/src/baibai_jobs/integration/source_handoff.py#L204 (_acquire_market_l1); 対象main: 3/3合格。
+- [x] `tests/jobs/integration/test_edinet_archive_native_route.py` | `3221e60c01244603ebd9f32b45c42136e629c740` | — | 維持・本文確認：EDINET一覧と対象年次ZIPを固定して各SQL消費側に同じ原本を渡す。既受領は再取得せず不足分を再開。年次指標の抽出やL3公表そのものではない。 根拠：test_common_plan_fixes_both_heads_and_updates_all_consumers_without_latest → jobs/src/baibai_jobs/integration/edinet_archive_native.py#L161 (materialize_archives); 対象main: 23/23合格。
+- [x] `tests/jobs/integration/test_edinet_archive_plan_input.py` | `f2d8ccfe5fce6c795ee4b5ebf2adc09194650df4` | — | 維持・本文確認：訂正・取下げのあるEDINET一覧から対象書類を選ぶ処理とSQL投影を比較。有報の書類ID/提出日は原典の事実で、過去の銘柄マスターの復元を要求しない。 根拠：test_source_plan_matches_sql_projection_inputs → jobs/src/baibai_jobs/integration/edinet_list_native.py#L31 (materialize_lists); 対象main: 5/5合格。
+- [x] `tests/jobs/integration/test_edinet_archive_scope.py` | `c68ef087f5ba2d801dfcaa7229f8fb0e901c4bc5` | — | 維持・本文確認：まだ受領していない対象ZIPも必要範囲に残し、範囲の投影だけでは呼出元のトランザクションをコミットしない。未受領を取得済みと数えない。 根拠：test_scope_projection_keeps_unreceived_requests_and_monotonic_join_without_body_io → jobs/src/baibai_jobs/integration/edinet_archive_native.py#L73 (project_archive_scope); 対象main: 4/4合格。
+- [x] `tests/jobs/integration/test_edinet_facts_native_input.py` | `0efc2debbd5ea02cf32cb34d615418ed015985e7` | — | 維持・本文確認：通常適用時に指標と財務factsが同じ一覧/原本を読む。factsの再試行と過去の失敗を判別し、無い原本を旧DBから継ぎ足さない。 根拠：test_normal_apply_passes_the_same_pair_to_metrics_and_facts_without_sql_zip_copy → jobs/src/baibai_jobs/integration/edinet_archive_native.py#L161 (materialize_archives); 対象main: 27/27合格。
+- [x] `tests/jobs/integration/test_edinet_fixed_consumer_input.py` | `185d67e6032673138efd54597ce591f95f4151ca` | — | 維持・本文確認：固定したEDINET組で既存SQL消費者が同じ情報を読めることを確認。日次で対象の年次ZIPだけを読み、大量保有報告や現時点の別原本を開かない。 根拠：test_daily_reads_the_relevant_annual_archive_without_opening_holder_reports → jobs/src/baibai_jobs/integration/edinet_archive_native.py#L209 (rebuild_fixed_edinet_input); 対象main: 12/12合格。
+- [x] `tests/jobs/integration/test_edinet_input_storage_contract.py` | `ddab996b866d3720aca40e77673573407229a997` | — | 維持・本文確認：一覧とアーカイブの固定識別子・範囲・時刻を原本本文の読取りなしで保存/復元。保存された選択肢の再現とL3の過去提案復元は別。 根拠：test_roundtrip_retains_exact_pair_scope_and_clocks_without_source_body_io → engine/src/baibai_engine/machine_analysis/generation/edinet_inputs.py#L140 (read_edinet_input); 対象main: 21/21合格。
+- [x] `tests/jobs/integration/test_edinet_metric_acceptance.py` | `1828a81a30a6bb43eaaa70a029f833fd5d956dbb` | — | 維持・本文確認：明示的な比較で部分サンプルや別の入力に全件完了の結果を流用しない。定常バッチを止める検査ではなく、この比較だけで本番評価公開済みとはしない。 根拠：test_partial_sample_cannot_borrow_completed_coverage_from_another_commit → jobs/src/baibai_jobs/integration/edinet_metric_acceptance.py#L86 (verify_acceptance); 対象main: 43/43合格。
+- [x] `tests/jobs/integration/test_edinet_metric_rebuild.py` | `485c11a6a0e81eb8c0a8b36df5018d86568a66b0` | — | 維持・本文確認：原本の在庫を基準に有報抽出の全件/一部/欠損を判断。違う書類や破損ZIPで既存結果を上書きせず、正常空と一覧そのものの欠落を区別。 根拠：test_partial_and_all_missing_are_decided_from_source_inventory → jobs/src/baibai_jobs/integration/edinet_metric_rebuild.py#L29 (rebuild_fixed_edinet_metrics); 対象main: 33/33合格。
+- [x] `tests/jobs/integration/test_edinet_projection_isolation.py` | `f7c7d1a6ffa907c71a0fe110969d64b0e4ec158b` | — | 維持・本文確認：一銘柄のEDINET原典不足は読取不能として残したまま他の市場情報を利用可能にする。単一銘柄の欠損で市場全体や他銘柄の評価を止めない。 根拠：test_edinet_failure_is_publishable_but_remains_unreadable_and_reported_after_hydrate → jobs/src/baibai_jobs/integration/edinet_list_native.py#L31 (materialize_lists); 対象main: 5/5合格。
+- [x] `tests/jobs/integration/test_edinet_saved_metric_cli.py` | `0c6d7d75fc9a51b4c487742001362ee7526fede5` | — | 維持・本文確認：固定した組と時刻を明示したCLIが新しい抽出候補を作成。既存出力は上書きせず、入力や他社の財務値を勝手に直さない。 根拠：test_cli_preserves_saved_identity_clocks_and_existing_candidate_outcomes → jobs/src/baibai_jobs/integration/edinet_metric_rebuild.py#L81 (main); 対象main: 9/9合格。
+- [x] `tests/jobs/integration/test_financial_input_storage.py` | `76b1d491cc34e914a6373aaa857a5da4db4c4e85` | — | 維持・本文確認：財務の月単位入力を再利用し、個社/日別で原本を複製しない。失敗/未確認/欠損は別状態。現在の別リリースで原本ギャップを上書きしない。 根拠：test_monthly_inputs_reuse_history_and_never_copy_body_or_derived_daily_rows → engine/src/baibai_engine/machine_analysis/generation/financial_inputs.py#L62 (read_financial_input); 対象main: 9/9合格。
+- [x] `tests/jobs/integration/test_financial_native_models.py` | `2e92a8a50313c1c9cbae9003b40e4c992a240018` | — | 維持・本文確認：J-Quantsの固定財務原本から財務/成長など平常のL2モデルを生成。旧SQL投影なしで動き、生成時点より後の開示・訂正を当日の結果に混ぜない。 根拠：test_native_financial_inputs_generate_all_models_without_old_financial_projection → jobs/src/baibai_jobs/integration/financial_native.py#L63 (model_input); 対象main: 18/18合格。
+- [x] `tests/jobs/integration/test_financial_native_rebuild.py` | `8378ca5350d98575220c9dd17f3e259ead3615c3` | — | 維持・本文確認：固定された財務の選択範囲から同じ行と欠損状態を再構築。現在のheadへ読み替えないが、過去の判断や台帳の読戻しを取引判断条件としない。 根拠：test_saved_input_cli_rebuilds_same_rows_and_shortages_without_latest_head → jobs/src/baibai_jobs/integration/financial_native.py#L192 (rebuild_saved_input); 対象main: 8/8合格。
+- [x] `tests/jobs/integration/test_financial_native_route.py` | `cfa6e2ed69d5d07d614a7378218409ffbe066a30` | — | 維持・本文確認：現行の財務取得はnative原本へ進み、旧release選択・不要なstage生成を起動しない。旧stageコマンドはストアやDBへの書込み前に拒否。 根拠：test_native_ordinary_acquisition_never_resolves_legacy_release_or_creates_stage → jobs/src/baibai_jobs/integration/source_handoff.py#L172 (_acquire_financial_l1); 対象main: 7/7合格。
+- [x] `tests/jobs/integration/test_jpx_handoff.py` | `bd813fdf27475f8d15133e5a21cb3cda8ab23b56` | — | 維持・本文確認：JPXの全体差替え型開示と日付単位規制の範囲を分離。遅着の旧資料がより新しい決算カレンダーを上書きしない。旧schema試験は同じ原本2テーブルの読取で、銘柄マスターの復元ではない。 根拠：test_late_global_earnings_bundle_preserves_latest_complete_workbook → jobs/src/baibai_jobs/integration/jpx_handoff.py#L67 (import_handoff); 対象main: 11/11合格。
+- [x] `tests/jobs/integration/test_jpx_input_independence.py` | `f696b00aac701e6288e0e8d7fe492b57f86efade` | — | 維持・本文確認：JPXの実取得stageが空の上位inputを必須とせず、部分受領を含む資料から日次適用できる。以前のスケジュールを後発の配信起点に差し替えない。 根拠：test_actual_acquisition_stage_and_daily_apply → jobs/src/baibai_jobs/integration/source_handoff.py#L97 (_replay); 対象main: 10/10合格。
+- [x] `tests/jobs/integration/test_jpx_recovery.py` | `e88783262b3c3fc71bb741bdad2b1b722c75d2d0` | — | 維持・本文確認：選択済みJPX取得からの回復は元資料と一致する場合だけ。空のエクスポートは処理完了や水位の根拠にしない。買い候補は自動生成しない。 根拠：test_exact_jpx_plan_replays_and_seals_without_rewriting_original_failure → jobs/src/baibai_jobs/integration/jpx_handoff.py#L39 (export_handoff); 対象main: 11/11合格。
+- [x] `tests/jobs/integration/test_price_native_transfer.py` | `24c0c14e6cf37d3494e16cfdfba15af9d468661d` | — | 維持・本文確認：J-Quantsの日足を転送・再構築しても争いのある値・欠損・日付違いを0や確定終値にしない。書込途中の失敗で古い投影を壊さない。これは公開済み評価の受入ではない。 根拠：test_daily_uses_verified_prices_but_disputed_and_large_requests_keep_cold_path → jobs/src/baibai_jobs/integration/price_native.py#L384 (rebuild_saved_input); 対象main: 21/21合格。
 - [x] `tests/jobs/integration/test_us_industry_split_source.py` | `1aac80a47c0ab97d06757279bec6e6aa8c318b7d` | — | 変更：共有するUS業界観測をL3が読める。欠測・遅着・別日時/別SHAで偽の行を作らず、候補と順序は不変。#3637関連112件。
 - [x] `tests/tools/test_append_pmi_manifest_tool.py` | `3a9f26a965626dd0800e4e214baf07cc2695610d` | — | 維持：PMI公開日から対象月を復元、stream別の既収録判定、他streamを壊さず追記。 該当32ケース合格（固定tree、22本685件）。
 - [x] `tests/tools/test_check_served_proposal.py` | `f04192f04b201a759e405fee8d32fd268316bbbf` | P:10,W:11 | 維持：日本の旧正式提案の完了と現在表示の相違、訂正後も過去状態を再構築しない。 該当17ケース合格（固定tree、22本685件）。
