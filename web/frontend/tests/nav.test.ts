@@ -18,16 +18,16 @@ describe('shared primary navigation', () => {
     ['/opportunities/jp', '割安評価 · 日本株'],
     ['/opportunities/us', '割安評価 · 米国株'],
     ['/portfolio', '資産状況を読み込んでいます'],
-    ['/proposal', '日本株の提案を読み込んでいます'],
-    ['/us-proposal', '米国株の判断を読み込んでいます'],
+    ['/proposal', 'ページが見つかりません。'],
+    ['/us-proposal', 'ページが見つかりません。'],
   ])('renders the real page at %s independently', async (entry, label) => {
     const router = createMemoryRouter(applicationRoutes, { initialEntries: [entry] })
     const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
     await stream.allReady
     const html = await new Response(stream).text()
     expect(html).toContain(label)
-    if (entry === '/portfolio') expect(html).toContain('保存済み提案を見る')
-    if (entry.startsWith('/opportunities/')) expect(html).not.toMatch(/href="\/(us-)?proposal"|保存済み提案|買付株数|発注指値/)
+    expect(html).not.toMatch(/href="\/(us-)?proposal"|保存済み提案を見る/)
+    if (entry.startsWith('/opportunities/')) expect(html).not.toMatch(/買付株数|発注指値/)
     router.dispose()
   })
 
@@ -35,13 +35,6 @@ describe('shared primary navigation', () => {
     ['/', '/opportunities/jp'],
     ['/portfolio', '/portfolio'],
     ['/portfolio/', '/portfolio'],
-    ['/proposal', null],
-    ['/proposal?proposal=saved-id&ticker=4755#top', null],
-    ['/proposal/', null],
-    ['/us-proposal', null],
-    ['/us-proposal/?ignored=value', null],
-    ['/proposal/unknown', null],
-    ['/us-proposal/unknown', null],
     ['/nowhere', null],
     ['/tasks', null],
     ['/opportunities/jp', '/opportunities/jp'],
