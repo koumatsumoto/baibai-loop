@@ -2,7 +2,7 @@
 
 [中央Issue](https://github.com/koumatsumoto/baibai-loop/issues/3626)／[対象の実装PR](https://github.com/koumatsumoto/baibai-loop/pull/3628)。これは一回の切替用作業記録で、アプリの運用依存・常設の監査基盤ではない。
 
-対象は [`41f6253a9f11`](https://github.com/koumatsumoto/baibai-loop/tree/41f6253a9f1121d1910baf0f8aa6f882d96a1e69)、Git tree `5add3a58b42dc17de207a0385eb3419487224796`。Gitの非省略再帰ツリーにある **1836 blobを、重複なしで一行ずつ** 列挙。起点1832件を読み取り、今回の変更11件（新規4・変更7）も取得してGit blob SHA-1を実データから再計算して照合し、テキストの参照語を拾った。画像6件はバイナリとして分離した。これは本文の意味・呼出先・実運用確認の代わりではない。空のチェックは未完で、担当外の印ではない。
+対象は [`41f6253a9f11`](https://github.com/koumatsumoto/baibai-loop/tree/41f6253a9f1121d1910baf0f8aa6f882d96a1e69)、Git tree `2b7955850151eadbedb027a94db8db0f16eae757`。Gitの非省略再帰ツリーにある **1836 blobを、重複なしで一行ずつ** 列挙。起点1832件を読み取り、今回の変更11件（新規4・変更7）も取得してGit blob SHA-1を実データから再計算して照合し、テキストの参照語を拾った。画像6件はバイナリとして分離した。これは本文の意味・呼出先・実運用確認の代わりではない。空のチェックは未完で、担当外の印ではない。
 
 | 担当 | 対象 | 個別対応済み | 残り |
 |---|---:|---:|---:|
