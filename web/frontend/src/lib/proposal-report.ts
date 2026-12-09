@@ -16,12 +16,14 @@ export function conditionalRecoveryLabel(item: SavedProposalView['items'][number
 }
 
 export function proposalActionLabel(item: SavedProposalView['items'][number], surface: 'list' | 'detail') {
-  if (item.action === 'defer' && item.unfinished) return '調査未完了（判断保留）'
-  const label = reviewedActionLabel(item)
+  const label = savedActionLabel(item)
+  if (item.action === 'defer' && item.unfinished) {
+    return surface === 'detail' ? `調査未完了：${label}` : `調査未完了（${label}）`
+  }
   return surface === 'detail' ? `資金の判断：${label}` : label
 }
 
-function reviewedActionLabel(item: SavedProposalView['items'][number]) {
+function savedActionLabel(item: SavedProposalView['items'][number]) {
   if (item.action === 'buy' && item.terms === null) {
     return item.economic_decision === 'price_conditional_allocation'
       ? '価格条件付きの買付方針（注文条件未確認）'

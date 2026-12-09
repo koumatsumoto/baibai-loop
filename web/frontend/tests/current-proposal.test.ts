@@ -77,7 +77,7 @@ it('distinguishes unfinished JP research from reviewed decisions in both the lis
   expect(list).toContain(reviewed.rationale)
   expect(list.match(/経済的見送り/g)).toHaveLength(1)
   for (const [item, badge] of [
-    [unfinished, '調査未完了（判断保留） · defer'],
+    [unfinished, '調査未完了：判断保留 · defer'],
     [reviewed, '資金の判断：判断保留 · defer'],
     [noAction, '資金の判断：経済的見送り · no_action'],
   ] as const) {
