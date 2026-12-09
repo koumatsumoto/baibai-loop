@@ -107,6 +107,10 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
     updated = _save_finding(update, ticker="A", when=NOW + timedelta(days=1), reason="Updated.")
     second = stage_reviewed(update, "JP", private=private)
     assert first != second
+    # A second signature on identical evidence keeps the already-adopted review bytes.
+    duplicate = tmp_path / "new-signature"
+    _save_finding(duplicate, ticker="A", when=NOW + timedelta(days=3), reason="Updated.")
+    assert stage_reviewed(duplicate, "JP", private=private) == second
     assert stage_reviewed(update, "JP", private=private) == second
     assert private.put_keys.count("opportunities/current/jp.json") == 2
     with pytest.raises(ValueError, match="stale"):
