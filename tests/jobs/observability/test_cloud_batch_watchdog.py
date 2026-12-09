@@ -882,7 +882,10 @@ def test_the_alert_names_the_empty_window_without_guessing_why() -> None:
     assert "runs in window: none" in message
     assert "schedule did not fire" not in message
     assert "**[MISSING] 実行監視（cloud-batch-watchdog）**" in message
-    assert "監視対象: cloud-daily-batch" in message
+    assert (
+        "- 監視対象: <https://github.com/owner/repo/actions/workflows/cloud-daily-batch-current.yml>"
+        in message.splitlines()
+    )
     assert "対象日:" in message
     assert message.endswith("Run: <https://run>")
 
@@ -1065,7 +1068,10 @@ def test_limited_economic_success_cannot_cover_the_all_source_schedule(tmp_path,
         argv=["--economic", "--check-date", "2026-08-03"],
     )
     assert code == 0
-    assert "cloud-economic-sources" in _delivered_message(transport)
+    assert (
+        "- 監視対象: <https://github.com/koumatsumoto/baibai-loop/actions/workflows/"
+        "cloud-economic-sources-current.yml>"
+    ) in _delivered_message(transport).splitlines()
 
 
 def test_all_economic_source_results_must_report_one_common_day():
@@ -1167,7 +1173,10 @@ def test_market_watchdog_does_not_let_later_edinet_slots_mask_a_missing_market_i
     code, transport = run_check()
     assert code == 0
     message = _delivered_message(transport)
-    assert "cloud-market-sources" in message
+    assert (
+        "- 監視対象: <https://github.com/owner/repo/actions/workflows/cloud-market-sources.yml>"
+        in message.splitlines()
+    )
     assert "未確認の取得枠: inputs (2026-08-03)\n" in message
     rows.append(
         _run(

@@ -41,7 +41,7 @@ from baibai_jobs.schedule import (
     integration_target_date,
 )
 
-WATCHED_WORKFLOW = "cloud-daily-batch"
+WATCHED_WORKFLOW = "cloud-daily-batch-current.yml"
 RUNS_SHOWN = 5
 
 # The watchdog's own cron, in UTC. `--check-date` evaluates the window a scheduled
@@ -411,10 +411,10 @@ def render_alert(
 ) -> str:
     """Render the bounded alert message for a window with no successful run."""
     window_hours = int((verdict.window_end - verdict.window_start).total_seconds() // 3600)
+    repo = sanitize_one_line(repository)
     lines = [
-        f"監視対象: {sanitize_one_line(workflow)}",
+        f"監視対象: <https://github.com/{repo}/actions/workflows/{sanitize_one_line(workflow)}>",
         f"直近{window_hours}時間の確認範囲に対象日の成功runなし",
-        f"repo: {sanitize_one_line(repository)}",
         f"window: {verdict.window_start.isoformat()} .. {verdict.window_end.isoformat()}",
     ]
     if missing_market_slots:
@@ -426,7 +426,7 @@ def render_alert(
             minutes = int((verdict.window_end - run.created_at).total_seconds() // 60)
             lines.append(
                 f"#{run.run_number} queued age={minutes}min: "
-                f"https://github.com/{sanitize_one_line(repository)}/actions/runs/{run.run_id}"
+                f"https://github.com/{repo}/actions/runs/{run.run_id}"
             )
     if verdict.runs_in_window:
         lines.append("runs in window:")
@@ -601,9 +601,9 @@ def main(
         verdict,
         repository=env.get("GITHUB_REPOSITORY", "local/local"),
         watchdog_run_url=run_url(env),
-        workflow="cloud-economic-sources"
+        workflow="cloud-economic-sources-current.yml"
         if args.economic
-        else "cloud-market-sources"
+        else "cloud-market-sources.yml"
         if args.market
         else WATCHED_WORKFLOW,
         missing_market_slots=missing_market_slots,
