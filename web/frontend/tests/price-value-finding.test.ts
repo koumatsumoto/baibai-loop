@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
-import type { SavedPriceValueView } from '../src/api/types'
+import type { SavedPriceValueView, SavedProposalView } from '../src/api/types'
 import { CurrentJPProposal } from '../src/pages/LatestJPProposalPage'
 import { assessmentFixture, buyFixture, newProposalFixture, unassessedDeferFixture } from './fixtures/proposals'
 import { renderProposalItem } from './render-proposal-item'
@@ -19,6 +19,36 @@ function render(f: SavedPriceValueView | null, openedAt?: string) {
 }
 
 describe('評価時の一株の割安と元手の行動', () => {
+  it('一覧は行動より先に保存済みの割安判断を表示し、現金残高で判定や表示対象を変えない', () => {
+    const noAction = newProposalFixture.items.find(item => item.action === 'no_action')!
+    const item = { ...noAction, assessment: {
+      ...assessmentFixture('保存時'), price_value_case: { ...finding, status: 'supported_at_quote' as const, price_only_condition: null },
+    } }
+    const list = (available: string, entry: SavedProposalView['items'][number] = item) => {
+      const proposal = { ...newProposalFixture, items: [entry], saved_cash: {
+        available_cash_yen: available, inputs_checked_at: newProposalFixture.prepared_at, ledger_as_of: newProposalFixture.prepared_at,
+      } }
+      const data = { generated_at: proposal.published_at, error: null, status: 'ready', proposal }
+      return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(CurrentJPProposal, { data })))
+    }
+    const html = list('0')
+    expect(html).toBe(list('1000000'))
+    expect(html).toContain(item.ticker)
+    expect(html).toContain('この価格で割安を支持')
+    expect(html).toContain('経済的見送り')
+    expect(html.indexOf('この価格で割安を支持')).toBeLessThan(html.indexOf('経済的見送り'))
+    expect(html).toContain('dateTime="2026-10-22"')
+    expect(html).toContain('dateTime="2026-10-26"')
+    expect(list('0', { ...buyFixture, assessment: { ...item.assessment, price_value_case: finding } })).toContain('この価格では割安を支持しない')
+    expect(list('0', { ...item, assessment: { ...item.assessment, price_value_case: {
+      ...finding, status: 'undetermined', observed_quote: null, price_only_condition: null,
+    } } })).toContain('価値と価格の比較は未確定')
+    for (const missing of [buyFixture, unassessedDeferFixture]) {
+      const older = list('0', missing)
+      expect(older).toContain('一株の割安判断：記録なし')
+      expect(older).not.toContain('この価格で割安を支持')
+    }
+  })
   it('買いの行動でも元価格は不支持・75円の価格条件待ち。現在値や指値に付け替えない', () => {
     const html = render(finding)
     expect(html).toContain('資金の判断：保存時の提案：値下がりを待つ買付（指値）')

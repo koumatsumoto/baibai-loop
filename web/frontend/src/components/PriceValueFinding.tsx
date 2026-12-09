@@ -8,6 +8,17 @@ const labels: Record<SavedPriceValueView['status'], string> = {
   undetermined: '価値と価格の比較は未確定',
 }
 
+export function SavedPriceValueSummary({ assessment }: { assessment: SavedAssessmentView | null }) {
+  const finding = assessment?.price_value_case
+  if (assessment == null || finding == null) return <p className="text-sm text-muted-foreground">一株の割安判断：記録なし</p>
+  const quote = finding.observed_quote
+  return <div className="grid gap-1">
+    <p className="text-xs text-muted-foreground">保存時の一株評価 · 評価日 <time dateTime={assessment.as_of}>{assessment.as_of}</time></p>
+    <p className="text-base font-semibold">{labels[finding.status]}</p>
+    {quote != null && <p className="text-xs text-muted-foreground">参照価格 {quote.price_yen} 円／株（<time dateTime={quote.as_of}>{quote.as_of}</time>）</p>}
+  </div>
+}
+
 export function PriceValueFinding({ assessment, openedAt }: { assessment: SavedAssessmentView | null; openedAt?: string }) {
   const finding = assessment?.price_value_case
   if (assessment == null || finding == null) {
