@@ -350,11 +350,10 @@ def _read_comparative_columns(
         if prior is None:
             continue  # A regular current year after a transition has no comparable flow.
         left, right = amount(current, concepts), amount(prior, concepts)
-        # A tax-inclusive pair is not a synonym for net sales. Require both reported subtotals.
+        # Non-unique or tax-inclusive sales require both income statements to reconcile.
         if (
             metric == "revenue"
-            and left in _ABSENT_FACT
-            and right in _ABSENT_FACT
+            and (left in _ABSENT_FACT or isinstance(left, SecRevenueAmbiguity))
             and (
                 pair := _reported_gross_profit_sales(
                     source, (current, prior), native_sales=(left, right)
@@ -517,6 +516,16 @@ def _reported_gross_profit_sales(
                 )
                 for period in periods
             )
+        if isinstance(current, SecRevenueAmbiguity) and isinstance(prior, SecRevenueAmbiguity):
+            for column in (current, prior):
+                if (
+                    tuple(fact.concept for fact in column.candidates) != _REVENUE_CONCEPTS
+                    or column.reason == "conflicting_amounts"
+                ):
+                    return None
+            # Cite the actual Revenues facts, never the other tag's paths. This pair
+            # is usable only if cost + gross independently confirms both columns below.
+            current, prior = current.candidates[0], prior.candidates[0]
         if (
             not isinstance(current, SecIssuerUsdObservation)
             or not isinstance(prior, SecIssuerUsdObservation)

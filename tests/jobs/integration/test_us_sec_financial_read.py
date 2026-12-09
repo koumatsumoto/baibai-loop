@@ -304,7 +304,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     )
 
 
-@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v21"])
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v22"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -322,7 +322,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v22"
+    assert result.reference == bundle + ":recipe:native-fiscal-v23"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -500,7 +500,11 @@ def test_profit_margin_uses_the_issuer_industry_or_reconciled_filing_basis(
     quarterly = gaap["OperatingIncomeLoss"]["units"]["USD"][:2]
     amounts_by_tag = {"Revenues": (120, 100)}
     if has_gross_basis:
-        amounts_by_tag.update(CostOfRevenue=(70, 65), GrossProfit=(50, 35))
+        amounts_by_tag.update(
+            RevenueFromContractWithCustomerExcludingAssessedTax=(120, 100),
+            CostOfRevenue=(70, 65),
+            GrossProfit=(50, 35),
+        )
     for tag, amounts in amounts_by_tag.items():
         gaap[tag] = {
             "units": {

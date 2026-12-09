@@ -14,6 +14,7 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecReportedDuration,
     SecRevenueAmbiguity,
     observe_sec_comparatives,
+    observe_sec_revenue,
     sec_filing_index_url,
 )
 from baibai_engine.machine_analysis.observations.financials.sec_period_selection import (
@@ -77,10 +78,10 @@ def _capture(facts, *, cik=42):
     return SecCompanyFactsCapture("companyfacts", _RECEIPT, sha256(body).hexdigest(), body)
 
 
-def _observe(source, **kwargs):
+def _observe(source, *, filing=_FILING, **kwargs):
     return observe_sec_comparatives(
         source,
-        _FILING,
+        filing,
         **{
             "expected_cik": _CIK,
             "reporting_quarter": "Q3",
@@ -272,3 +273,75 @@ def test_annual_statement_sales_use_the_same_paired_subtotals_as_quarters(case):
         assert (row.current.amount, row.prior.amount) == values[expected]
         assert row.current.concept == row.prior.concept == f"us-gaap:{expected}"
         assert row.current.filing.accession == row.prior.filing.accession == accession
+
+
+@pytest.mark.parametrize(
+    ("tag", "edit"),
+    [
+        (None, None),
+        (_REVENUE, "different_amount"),
+        (_OTHER_REVENUE, "different_amount"),
+        (_OTHER_REVENUE, "different_period"),
+        (_OTHER_REVENUE, "missing_current"),
+        ("CostOfGoodsAndServicesSold", "different_amount"),
+        ("GrossProfit", "different_amount"),
+        ("GrossProfit", "absent"),
+        (_INCOME, "absent"),
+    ],
+)
+def test_fss_double_tagged_sales_must_reconcile_in_both_columns(tag, edit):
+    # FSS Q3 2026: both native tags and the income statement independently report
+    # these amounts. Only the selected native tag's literal paths are cited.
+    cik, accession = "0000277509", "0001628280-26-068175"
+    accepted = datetime.fromisoformat("2026-10-29T19:19:52Z")
+    cutoff = accepted + timedelta(days=1)
+    filing = SecFilingWitness(cik, accession, "10-Q", "filing", accepted, None, None, cutoff)
+    index = SecPublicFilingObservation(
+        cik, accession, cutoff, "index", sec_filing_index_url(cik, accession), _Q.end
+    )
+    facts = {
+        name: [_fact(_Q, current, accn=accession), _fact(_PRIOR_Q, prior, accn=accession)]
+        for name, (current, prior) in {
+            _REVENUE: (655_500_000, 555_000_000),
+            _OTHER_REVENUE: (655_500_000, 555_000_000),
+            "CostOfGoodsAndServicesSold": (466_300_000, 393_500_000),
+            "GrossProfit": (189_200_000, 161_500_000),
+            _INCOME: (111_400_000, 94_000_000),
+        }.items()
+    }
+    if edit == "different_amount":
+        facts[tag][1]["val"] += 1
+    elif edit == "different_period":
+        facts[tag][1]["start"] = "2025-01-01"
+    elif edit == "missing_current":
+        del facts[tag][0]
+    elif edit == "absent":
+        del facts[tag]
+    capture = replace(_capture(facts, cik=int(cik)), received_at=cutoff)
+    row = _by_metric(
+        _observe(
+            capture, filing=filing, expected_cik=cik, cutoff=cutoff, publicly_observed_by=index
+        )
+    )["revenue"]
+    if edit:
+        assert any(isinstance(column, SecRevenueAmbiguity) for column in (row.current, row.prior))
+    else:
+        assert (row.current.amount, row.prior.amount) == (655_500_000, 555_000_000)
+        for i, column in enumerate((row.current, row.prior)):
+            assert column.concept == "us-gaap:Revenues"
+            assert column.fact_paths == (f"/facts/us-gaap/Revenues/units/USD/{i}",)
+            assert column.filing.accession == accession
+        raw = observe_sec_revenue(
+            capture,
+            filing,
+            expected_cik=cik,
+            period_start=_Q.start,
+            period_end=_Q.end,
+            cutoff=cutoff,
+            publicly_observed_by=index,
+        )
+        assert isinstance(raw, SecRevenueAmbiguity)
+        assert [candidate.concept for candidate in raw.candidates] == [
+            "us-gaap:Revenues",
+            f"us-gaap:{_OTHER_REVENUE}",
+        ]
