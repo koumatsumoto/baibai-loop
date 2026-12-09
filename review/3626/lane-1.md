@@ -1,6 +1,6 @@
 # 1. 保存と公開
 
-[全体索引](README.md)。対象コミット `a31cac598f3305376d4c2cac7abd0f1862820ee3`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `d0ae4fecfe05bd2b5473b533fab502a232fc7061`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -10,11 +10,11 @@
 
 該当なし。
 
-## 回帰・周辺資材（1）
+## 回帰・周辺資材（0）
 
-- [ ] `tests/jobs/publication/test_publication_lease.py` | `5cd08ac5aad81bdf9523f3becfd131ba4bab171c` | — | 旧v1互換を整理検討: v2排他の世代一致試験に加えて、無版旧v1への互換分岐あり。現行への本番切替を#2959で確認し削除候補として切分け。確認箇所 test_explicit_unknown_protocol_is_not_a_legacy_record_or_handle; test_v1_to_v2_upgrade_loses_to_an_actual_legacy_acquire_without_retry。
+該当なし。
 
-## 確認済み：個別の根拠は各行（268）
+## 確認済み：個別の根拠は各行（269）
 
 - [x] `.github/workflows/cloud-article-sources-current.yml` | `578d0f50b97957fd6e940e0f412e48b1449eb902` | — | 保持：過去workflow IDの停止標。workflow_callのみ・permissions空・if:falseで実行も権限もない。取込・配信要件に混ぜない。根拠：retired job L4–10
 - [x] `.github/workflows/cloud-article-sources.yml` | `23e182f4fdfc522777ee445f4ca8bd3960a3432f` | — | 保持：過去workflow IDの停止標。workflow_callのみ・permissions空・if:falseで実行も権限もない。取込・配信要件に混ぜない。根拠：retired job L4–10
@@ -263,6 +263,7 @@
 - [x] `tests/jobs/publication/test_price_native_objects.py` | `ad3027e86a396da26eab11a9b8bab6e8d3d0606f` | — | 保持: J-Quants日足の新日付が既存日を巻き込まず、同一月の繰返し全量出力を避ける。確認箇所 test_actual_publication_keeps_old_month_and_reuses_daily_objects; test_daily_publisher_reduces_retained_rows_and_bytes_for_same_month。
 - [x] `tests/jobs/publication/test_public_page_day_objects.py` | `e8c4790c03a416a7b962fd091a4050b10410c3ca` | — | 保持: 公開ページの後着受領はその日だけを更新。本文・親取得時刻は保持し過去原本を書換えない。確認箇所 test_old_month_and_new_days_keep_receipts_parent_clock_body_and_hydration; test_next_day_and_late_receipts_only_rewrite_their_day_and_keep_old_input。
 - [x] `tests/jobs/publication/test_publication_day.py` | `3cf6f87edd6d504bdd6946ee35f415355e9ec597` | — | 保持：JSTの境界14:59/15:01 UTCと明示した日付を区別、処理中の時刻越えでも統合日は一つ。。根拠：test_prepare_uses_one_day_even_when_japan_midnight_passes
+- [x] `tests/jobs/publication/test_publication_lease.py` | `5cd08ac5aad81bdf9523f3becfd131ba4bab171c` | — | 維持：現行の取得/解放・期限切れ引継ぎ・曖昧な書込の読戻し・旧v1からv2への移行を、試験用fs/mockで130件すべて実行。実在する本番leaseはこの試験で読んでおらず、廃止案#3645の採否は別。
 - [x] `tests/jobs/publication/test_publish_market_lake.py` | `aa8ecd181f1b019bdfb970da2d4105b9f8cb5d2a` | — | 保持: market lakeの読戻しは期待digestに一致するlocal cacheのみを再利用する。確認箇所 test_fetch_does_not_replace_cache_with_wrong_remote_digest; test_fetch_reuses_a_cache_with_the_expected_digest。
 - [x] `tests/jobs/publication/test_snapshot_lock_portability.py` | `96dae668a578c70fd49362785b60208ff23de9fc` | — | 保持：POSIX lockなし環境は読取り計画のみ、applyでwriter起動前に停止。。根拠：test_planning_without_fcntl_succeeds_but_apply_never_enters_the_writer
 - [x] `tests/jobs/scripts/test_cloud_r2_transfer.py` | `5fb4ee8cbe4492a2826a815fb8770da9cb6ca316` | P:19,A:75 | 保持: Appの既存local上書き拒否・未知世代拒否・自分のput世代記録。新しい評価writerの試験に流用しない。test_pull_app_refuses_to_overwrite_a_local_application_store/test_application_push_records_its_own_put_generation

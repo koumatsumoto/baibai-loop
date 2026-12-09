@@ -1,20 +1,20 @@
 # 5. 独立受入と回帰確認
 
-[全体索引](README.md)。対象コミット `a31cac598f3305376d4c2cac7abd0f1862820ee3`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `d0ae4fecfe05bd2b5473b533fab502a232fc7061`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
 該当なし。
 
-## 関連実装・運用・参照箇所（1）
+## 関連実装・運用・参照箇所（0）
 
-- [ ] `tests/engine/machine_analysis/screening/test_discovery_index.py` | `aca49830df5fab42e10c920d8b288f41f1e4005f` | O:64 | 保留：新規生成が当日の保存銘柄計画を包含すること。過去bytesを同一再試行するテストは現役アプリの互換要件と切り分けて整理する候補。 独立査読・基準blob、実assertの位置：72、161、186、222、274行ほか、24件の合格記録。旧版互換だけの仕様を残すかは分けて未解決。
+該当なし。
 
-## 回帰・周辺資材（1）
+## 回帰・周辺資材（0）
 
-- [ ] `tests/integration/test_lake_r2_acceptance.py` | `bd51c5600fede81311defc32b42fcbb09bf1430e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
+該当なし。
 
-## 確認済み：個別の根拠は各行（494）
+## 確認済み：個別の根拠は各行（496）
 
 - [x] `.github/workflows/ci.yml` | `43e2ade0e9570e081a34741cb3731d9c98976c84` | — | 維持：PR merge-ref/手動のビルド・pytestを隔離し4ワーカーで検査。通常の市場別本番受入・売買の証明ではない。
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
@@ -219,6 +219,7 @@
 - [x] `tests/engine/machine_analysis/observations/trading_activity/test_short_sale_source_values.py` | `c1fa8efdd61e23e2b43a426488ce59471af5e3d8` | — | 維持：報告者・計算日と公表日・空売り株数／単位／比率・前回値・注記を業者応答→SQLite→lakeで保持。自由記述の注記から取消等を推測しない。 基準blobで独立照合、実assert/ケースの行：17。ファイル別に2成功を確認。
 - [x] `tests/engine/machine_analysis/screening/test_activity_context.py` | `a85c8b8adfc3738e14336c37c0fd77617428be74` | — | 維持：同じ売買代金倍率でも絶対規模だけで個社順位は変わらない。ゼロと資料欠損、古い代金は別表示。 独立査読・基準blob、実assertの位置：54、75行ほか、4件の合格記録。
 - [x] `tests/engine/machine_analysis/screening/test_capital_action_input_review.py` | `f1eb9bf8287992f6a3038e477c3c6d2fb1c9aa96` | — | 維持：資本異動後の株数不明は既に経済根拠のある候補だけに入力調査理由を添える。異動の単語や単なる未取得は全社の拒否理由にしない。 独立査読・基準blob、実assertの位置：33、62、83、146行ほか、16件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_discovery_index.py` | `029c47b0de26d791c2d889c890957bf57130c2d3` | #3646 | 変更：旧codecを使えない状態でも現在JPの保存内容を内容等値で返し、明示旧レポートは独立して読めることを確認。銘柄IDの欠落・余剰・すり替え検査と、正当に欠測した行を落とさないことは維持。関連499件、公式CI 48338469578。
 - [x] `tests/engine/machine_analysis/screening/test_discovery_source_boundaries.py` | `a8e1c2ef78c80e1cf2b04b1f3afff93709f95541` | — | 維持：株主資本の出典を未加工B/Sや予想と混同しない。イベント件数から株数を作らない。指数は市場・価格基準・日付の同じ座標。 独立査読・基準blob、実assertの位置：20、67、96、122行ほか、13件の合格記録。
 - [x] `tests/engine/machine_analysis/screening/test_economic_path_inputs.py` | `27b5e54b56e03b5f5b0837e022934b46c2b3a0fc` | O:452 | 維持：現在の価値・価格の基準を別に確認する試験を維持。旧v4 hashのassertは保存済み旧提案の明示参照専用であり、現行JP 3,690件の生成・評価の条件ではない。#3646の現行データ全行比較と区別。
 - [x] `tests/engine/machine_analysis/screening/test_economic_paths.py` | `c069b2cd4a53be981a5f58f1b54da48a96b02d9f` | — | 維持：候補上限は有限の調査件数で、利益額/発注上限ではない。保存された根拠・欠測モデルは丸めや推定を追加せず復元。 独立査読・基準blob、実assertの位置：24、29、69、89行ほか、12件の合格記録。
@@ -366,6 +367,7 @@
 - [x] `tests/helpers/tradingview.py` | `6f0956a315198a83987224ec2a1ff11d9066ecf8` | — | 維持・本文確認：保存済みTradingViewの合成受領を実際の原本形式に合わせ、オフライン状態でもreceipt構造をテスト。 利用元 3 モジュール、すべてtests内。 tests/helpers/tradingview.py#L53 store → tests/jobs/integration/test_tradingview_receipt_shapes.py#L18 test_selected_shapes_account_for_every_row_without_leaking_inputs; 該当利用元モジュール 11/11 件合格。。本体の依存ではない。
 - [x] `tests/helpers/us_research_admission.py` | `214bc2e6ed7f13526ba9f9499f70040043569c16` | P:26 | 維持・本文確認：米国旧Researchの原本価格と確定calendarのfixture。未調査の銘柄に実在の約定価格を与えたり、認証するものではない。 利用元 12 モジュール、すべてtests内。 tests/helpers/us_research_admission.py#L209 calendar_flags → tests/tools/test_us_research_admission.py#L60 test_shortened_friday_remains_eligible_at_confirmed_weekend_and_saved_read_skips_pins; 該当利用元モジュール 17/17 件合格。。本体の依存ではない。
 - [x] `tests/helpers/workflow_schedule.py` | `c853e4826405c1d9d8be4d1dc4ce5c4a1580f44d` | — | 維持・本文確認：GitHub Actionsの実有効cronを解析して注釈の昔の時刻を除外。自動化を実際に起動・更新しない。 利用元 5 モジュール、すべてtests内。 tests/helpers/workflow_schedule.py#L6 declared_schedule → tests/jobs/workflows/test_active_schedule_contract.py#L19 test_writer_has_active_slots_and_manual_entry; 該当利用元モジュール 6/6 件合格。。本体の依存ではない。
+- [x] `tests/integration/test_lake_r2_acceptance.py` | `bd51c5600fede81311defc32b42fcbb09bf1430e` | — | 対象外（外部通信の実行）／ソース確認済み。専用非本番bucketでのみ直列実行し、作成を確認したキーだけ削除。条件付き書込、公開→再読、commit応答不明の5ケース、認証失敗での秘密非表示を全文照合。8ケースは未実行・合格数0。本番bucketや日米の評価公開テストで代替しない。
 - [x] `tests/integration/test_opportunity_system.py` | `16f4c40a6804e5778c53146b8fbcae795b4dbf7f` | O:15 | 変更：実CLIで日米のdigest/save/preview/stage/releaseを実行し別市場が不変かつ最新版を投影。#3635 53件。本番Webの確認とは別。
 - [x] `tests/jobs/integration/external_assessments/test_cumulative_handoff.py` | `dc73c2552d5ad3b4ae617ef560f014fa5008985c` | — | 維持・本文確認：取得途中で原本を採用しても計画を閉じず、後続の包含集合を採用する。欠損をゼロ・旧判断の復元・全市場の網羅とみなさない。 根拠：test_partial_ack_keeps_plan_open_and_later_superset_integrates → jobs/src/baibai_jobs/integration/external_assessments.py#L374 (verify_and_seal); 対象main: 14/14合格。
 - [x] `tests/jobs/integration/external_assessments/test_external_assessment_common_integration.py` | `4c5b7de2d65d28b1d2c82f47893fc36f8882f89c` | — | 維持・本文確認：二つの取得元を一つの市場データ公開へ統合し、読戻しと完了印は取得元ごとに維持。別取得元の失敗で正常なものを捨てない。個別株の評価公開ではない。 根拠：test_two_ready_sources_use_one_common_publication_and_keep_separate_verified_terminals → jobs/src/baibai_jobs/integration/external_assessments.py#L255 (merge_ready); 対象main: 21/21合格。

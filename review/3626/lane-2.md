@@ -1,22 +1,20 @@
 # 2. L1→L2→L3・銘柄評価
 
-[全体索引](README.md)。対象コミット `a31cac598f3305376d4c2cac7abd0f1862820ee3`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `d0ae4fecfe05bd2b5473b533fab502a232fc7061`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
 該当なし。
 
-## 関連実装・運用・参照箇所（3）
+## 関連実装・運用・参照箇所（0）
 
-- [ ] `engine/src/baibai_engine/machine_analysis/screening/contracts.py` | `13145409b3f439f5898249f852b3531b042e2b13` | — | 修正候補・統合待ち：現行の日米の生成世代、市場、アルパカ銘柄、テクニカル/財務行を別に判定。元のJP全型unionのため現行JPを旧順位表でも無益に検証。#3646で通常読取を旧decoderから分離。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
-- [ ] `engine/src/baibai_engine/machine_analysis/screening/discovery_index.py` | `32a08d2225c1ac35121dcf1a820268c8ae7e4717` | — | 修正候補・統合待ち：現在版以外をlatestとして発見したときは古い日を復元せずnoncurrentと返す。明示旧IDの読み方は現役の旧正式提案からの参照がある。#3646は現行decoderを共用しつつ当時のDBを書き換えない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
-- [ ] `engine/src/baibai_engine/machine_analysis/screening/selection_query.py` | `b3d767aa7fd22e48f2857585656e6e0b11b6a9d1` | — | 修正候補・統合待ち：現行JP母集団を古い3順位表の形式でも検証していた。#3646で発行IDが現行JPなら絞った型にする。他市場・明示旧ID・新形式破損時の意味は維持し、ダメなら古い順位へ遡らない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
+該当なし。
 
 ## 回帰・周辺資材（0）
 
 該当なし。
 
-## 確認済み：個別の根拠は各行（471）
+## 確認済み：個別の根拠は各行（474）
 
 - [x] `engine/src/baibai_engine/__init__.py` | `7a60c499b6946e8dfe22ffd83fd42a36a1bb67e0` | — | 維持：この名前空間の本体は文書文字列のみ（Automation package behind Baibai Loop, exposed as `baibai-engine`.）。構文木にimport/実行文なし。配下の実装例 cli/_record_output.py。参照元 tests/engine/investment_judgment/test_dependent_app_writes.py:12。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/cli/__init__.py` | `a0cfef237cbf80bd4fe112f957a8cde416fc4d5c` | — | 維持：CLI名前空間のみ。importで外部やDBへ接続しない。 各コマンドの入口と利用先、CLI/契約158件合格。
@@ -319,7 +317,9 @@
 - [x] `engine/src/baibai_engine/machine_analysis/observations/trends/contracts.py` | `b17be3ab2c95fbe0a1dff25cef993322f1f75ea6` | — | 維持：原文と引用位置を照合する意味抽出の境界。量・単位・引用の整合性を守るが、サプライズ確率を自動捏造しない。 ExtractionArtifact.verify_text/DocumentText.verify_projection; tests/jobs/publication/test_article_archive.py。関連727件＋384 subtests、原本の取得と一株評価出力を区別。
 - [x] `engine/src/baibai_engine/machine_analysis/observations/trends/validation.py` | `eab4d8d20893c68a0aafa00042755a6c674a73d3` | — | 維持：L3へ渡すtrend claimのsource省略名、正本と観測の版、発行日の精度を照合し、違う記事との紐付けを防ぐ。 decode_artifact/source_name; tests/jobs/publication/test_article_archive.py。関連727件＋384 subtests、原本の取得と一株評価出力を区別。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/__init__.py` | `75f0e01d916dad4ff0587d0bc01b965a05306634` | — | 維持：この名前空間の本体は文書文字列のみ（保存されたモデルから明示的な政策で候補を抽出する。）。構文木にimport/実行文なし。配下の実装例 contracts.py。参照元 tests/tools/test_us_screened_financial_defer.py:26。ここで旧資金・実行条件を読み込まない。
+- [x] `engine/src/baibai_engine/machine_analysis/screening/contracts.py` | `f4c96cd4570e39fdd73f3d38c6f2aded87b2a275` | #3646 | 変更加算：現在JP発見結果のcodecを公開契約の定義元に一個だけ置く。旧明示ランキングとUSのcodecはそのまま。`JP_DISCOVERY_CODEC`、#3646。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/discovery_contract.py` | `5976a6bfe1f93cf5c887f111802276b01f8a6832` | O:14 | 維持：現行opportunity-discovery-v3と明示旧v1は別の原本。公表済み一覧の全普通株と発行時の計画/世代のみを照合し、今日の銘柄一覧や保有口座と照合しない。廃止v2で新IDを代用しない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
+- [x] `engine/src/baibai_engine/machine_analysis/screening/discovery_index.py` | `fec4df5a853bbeea719290a4725ac9fb21ea0231` | #3646 | 変更：JP選抜のインデックス読取りが選抜結果の読取りと同じ現行codecを使う。世代識別と欠測を区別し、旧版からの変換を日次に持ち込まない。#3646 固定原本照合。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/policies/__init__.py` | `5d7150e05145e7e9d8e969b9ac03853544679d9a` | — | 維持：この名前空間の本体は文書文字列のみ（保存モデルから候補と理由を選ぶ政策。モデル追加と独立して変更する。）。構文木にimport/実行文なし。配下の実装例 discovery.py。参照元 tests/engine/machine_analysis/screening/test_economic_path_inputs.py:43。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/policies/discovery.py` | `2b45eca5a13cfed8c8fbe8268999b58360f8f876` | — | 維持：全母集団を入力し、業績・価格の独立した根拠、同日観測の有無を各社の行として保存。技術不成立/欠測を割安でないという最終判断にはしない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/policies/economic_path_inputs.py` | `a35e58498b3246fef956c1802d46b236e795736f` | — | 維持：現行JPの原本に対応する同時点の利益・事業・価格を独立に保持。v26の固定実3,690社（3,688＋PDF2）からの行・選抜を再計算。旧日付fallback一律撤去は既存122の合成ケースが壊れ、親と現段階では見送り。現行v26の評価には旧fallbackを必須にしない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
@@ -329,6 +329,7 @@
 - [x] `engine/src/baibai_engine/machine_analysis/screening/policies/technical_financial.py` | `c9ac3a3a05b9bba6d5a932262a9f3926aba4144d` | — | 維持：成長仮説の合致、財務の独立した仮説、追加入力調査、仮説なしを別レーンにする。人の買付資金の状態で調査合否を変えない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/policies/two_views.py` | `e932c9181586dbfbfe1ad7a29428293d592dd10d` | — | 維持：現行新規選定を持たない旧Y/YMの保存型。本人が旧正式提案を選んだ時の資料として用いる。現行の市場全体順位を古い評価重みで計算しない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/policies/us_financial_discovery.py` | `c5aed568d0bb51fc48a9d19676d72b0228e5e6c0` | — | 維持：US成長仮説は株価や時価総額がなくても調査に残る。業績回復を価格で測る段階だけ、同日/適格な普通株主時価を使い、SECの後日取得をその日の株価に遡及適用しない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
+- [x] `engine/src/baibai_engine/machine_analysis/screening/selection_query.py` | `8613774b97f8f66850647681cbdb419684a400e8` | #3646 | 変更：現在版JPの保存内容は明示の契約で直接読む。旧形式の順次試行をせず、指定旧レポートとUSでは元の専用読取りを継続。読み取り専用本番コピーJP 3,690行・US 13,264行を変更前後で全件比較、各市場の結果SHA一致。#3646。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/selection_store.py` | `f158e69d05abf52008407daaaa0c95bfa0c60d31` | — | 維持：Runsに世代/市場別の選定を発行、同一IDで違う本文を書換えない。USの財務合致に同じ世代の実モデルを確認。以前のSQLiteや現在の口座と全銘柄突合しない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
 - [x] `engine/src/baibai_engine/machine_analysis/screening/us_financial_projection.py` | `b01a3beb476f36f5c70a3cdbd55d571a8f0a6c5d` | — | 維持：SEC発行体CIK＋当日の銘柄識別と異なるクラスそれぞれを区分。一つのクラスの分割・株価・時価総額で他クラスの損益や成長を埋めない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
 - [x] `engine/src/baibai_engine/opportunities/__init__.py` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | 維持：空ファイルで、import時に旧売買・残高依存の副作用を作らない。cli/app.pyの遅延dispatchと照合。
