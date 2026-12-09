@@ -16,8 +16,6 @@ from tests.helpers.r2_transfer import (
 )
 
 _SERVING_VIEW_ORDER = (
-    "latest-proposal",
-    "latest-us-proposal",
     "portfolio-dashboard",
     "outcomes",
 )
@@ -737,8 +735,8 @@ def test_serving_transfer_outside_actions_stops_before_helpers_or_credentials(tm
     [
         (None, None),
         *((name, "missing") for name in _SERVING_VIEW_ORDER),
-        ("latest-us-proposal", "empty"),
-        ("latest-us-proposal", "directory"),
+        ("outcomes", "empty"),
+        ("outcomes", "directory"),
     ],
 )
 def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
@@ -752,7 +750,14 @@ def test_portfolio_publication_never_overwrites_the_deployed_legacy_dashboard(
     views = export / "views"
     views.mkdir(parents=True)
     # Even a stale artifact in a reused export directory must not reach the old key.
-    for name in ("dashboard", "tasks", "proposal-history", *_SERVING_VIEW_ORDER):
+    for name in (
+        "dashboard",
+        "tasks",
+        "proposal-history",
+        "latest-proposal",
+        "latest-us-proposal",
+        *_SERVING_VIEW_ORDER,
+    ):
         file = views / f"{name}.json"
         if name != invalid:
             file.write_text(f'{{"synthetic-private-value": "{name}"}}\n')
@@ -835,7 +840,7 @@ def test_portfolio_publication_refuses_failed_transfer_or_readback(tmp_path, fai
     )
     assert completed.returncode != 0
     if failure == "CORRUPT":
-        assert completed.stdout == "portfolio views verified from remote readback: 3\n"
+        assert completed.stdout == "portfolio views verified from remote readback: 1\n"
     else:
         assert "portfolio views verified" not in completed.stdout
     assert "synthetic-private-value" not in completed.stdout + completed.stderr
@@ -1159,7 +1164,7 @@ def test_explicit_fred_recovery_is_bound_to_the_fresh_download_and_conditional_p
 
 
 @pytest.mark.parametrize(
-    "failure", ["no", "dotenv", "inherited", "misassigned", "ledger", "id", "stale", "raced-put"]
+    "failure", ["no", "dotenv", "inherited", "misassigned", "ledger", "stale", "raced-put"]
 )
 def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
     tmp_path: Path, failure: str
@@ -1181,8 +1186,6 @@ def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
         env["R2_STORES_BUCKET"] = "sensitive-test-value"
     if failure == "ledger":
         env["FAKE_LEDGER_REJECT"] = "1"
-    if failure == "id":
-        env["FAKE_PROPOSAL_REJECT"] = "1"
     if failure == "stale":
         env["AWS_FAKE_ETAG_OVERRIDE"] = '"different"'
     if failure == "raced-put":
@@ -1192,8 +1195,6 @@ def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
         "push-app",
         "--expect-bucket",
         "baibai-stores",
-        "--proposal-id",
-        "us-proposal-known",
     ]
     if failure == "no":
         args.append("--check")
@@ -1201,19 +1202,15 @@ def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
         args, cwd=tmp_path, env=env, check=False, capture_output=True, text=True
     )
     calls = _transfer_commands(log)
-    checked = Path(env["AWS_FAKE_STATE"]) / "proposal-id-checked"
     ledger_checked = Path(env["AWS_FAKE_STATE"]) / "ledger-checked-body"
-    if failure in {"no", "ledger", "id", "raced-put"}:
+    if failure in {"no", "ledger", "raced-put"}:
         assert ledger_checked.is_file()
     else:
         assert not ledger_checked.exists()
-    if failure == "ledger":
-        assert not checked.exists()
     assert marker.read_text().strip() == '"etag-stable"'
     if failure == "no":
         assert result.returncode == 0, result.stderr
-        assert "proposal=us-proposal-known; no upload or dispatch" in result.stdout
-        assert checked.read_text().strip() == "us-proposal-known"
+        assert "no upload or dispatch" in result.stdout
     else:
         assert result.returncode != 0
     if failure in {"dotenv", "inherited", "misassigned"}:

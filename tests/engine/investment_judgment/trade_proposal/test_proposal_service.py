@@ -23,7 +23,6 @@ from tests.helpers.proposal import (
     reviewed_proposal,
 )
 from tests.helpers.screening_sqlite import seed_daily_bars
-from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.cli import investment_judgment as judgment_cli
 from baibai_engine.cli.investment_judgment import main
@@ -1404,19 +1403,6 @@ def test_new_no_action_matches_the_authored_economic_finding(
         assert item.assessment_ref.review_id == case.pair.review.review_id
         assert read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app) == saved
         assert _counts(case.app)["position_decision_reference"] == 0
-        viewed = read_latest_proposal(case.app, generated_at=publish_at).proposal
-        assert (viewed.items[0].action, viewed.items[0].rationale) == ("no_action", rationale)
-        assert viewed.items[0].assessment.price_value_case.status == price_finding
-        if scenario in {"quoted_rejection", "unchanged_close_next_morning"}:
-            assessment = viewed.items[0].assessment
-            assert assessment.investment_case_status == "uncertain"
-            observed = assessment.price_value_case.observed_quote
-            assert (observed.price_yen, observed.as_of, observed.price_basis) == (
-                Decimal("1100"),
-                PUBLISHED.date(),
-                "last_close_unadjusted",
-            )
-            assert assessment.price_value_case.price_only_condition.ceiling_yen == Decimal("750")
     assert _ledger_snapshot(case.app) == ledger
 
 
@@ -1531,10 +1517,6 @@ def test_no_action_only_needs_a_fresh_observation_when_its_comparison_uses_that_
         now=PUBLISHED,
     ).items[0]
     assert (item["current_quote_calculation"] is not None) == (quote_age_days == 7)
-    assert (
-        read_latest_proposal(case.app, generated_at=PUBLISHED).proposal.items[0].action
-        == "no_action"
-    )
     assert read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app) == saved
     assert _ledger_snapshot(case.app) == ledger
 

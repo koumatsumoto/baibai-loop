@@ -36,7 +36,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.storage.paths import APPLICATION_DB_PATH
 from baibai_engine.storage.sqlite.application.write import initialize_database
 from baibai_jobs.integration import source_handoff, us_daily_handoff
-from baibai_web.materialize import export_read_models
 
 _PAPER_AUTH = ("fixture-paper-id", "fixture-paper-secret")
 _ENV = {
@@ -535,14 +534,6 @@ def _app_roundtrip(
     assert saved["analysis"]["draft"]["calendar_source_url"] == CALENDAR_URL
     assert "next_page_token" not in output.out
     assert all(token not in output.out for token in (*_ENV.values(), _PRIVATE_HEADER))
-    views = tmp_path / "serving"
-    export_read_models(tmp_path, views)
-    served = json.loads((views / "views/latest-us-proposal.json").read_bytes())["proposal"]
-    assert served["proposal_id"] == proposal_binding["proposal_id"]
-    assert served["draft_sha256"] == proposal_binding["draft_sha256"]
-    assert (served["venue"], served["ticker"]) == (venue, ticker)
-    assert served["comparison_price"]["origin"] == "alpaca_sip_daily_close"
-    assert served["reason"] == saved["decision"]["reason"]
 
 
 @pytest.mark.parametrize(

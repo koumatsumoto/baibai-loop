@@ -10,7 +10,6 @@ from pydantic import ValidationError
 from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
 from tests.helpers.proposal_records import SECOND_PROPOSAL_ID, ref, snapshot
 from tests.helpers.proposal_records import records_case as records_case
-from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.cli import investment_judgment
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
@@ -51,12 +50,6 @@ def test_correction_report_serving_and_preview_preserve_originals_and_ledger(rec
     assert snapshot(case.app) == before
     with closing(connect_read_only(case.app)) as c:
         assert load_latest_investment_proposal(c).proposal_id == a.proposal_id
-    view = read_latest_proposal(case.app).proposal
-    assert view.proposal_id == a.proposal_id
-    assert view.published_at == a.published_at
-    assert view.items[0].terms.limit_price_yen == "1000"
-    assert view.corrections[0] == corrected
-    assert view.human_reports[0] == saved
     preview = preview_current_terms(
         proposal_id=a.proposal_id,
         db_path=case.app,
@@ -85,29 +78,6 @@ def test_correction_retry_still_requires_both_bodies(records_case, archived):
         service.correct(draft, expected_latest_ref=ref(b))
     if archived == "withdrawn":
         assert service.read(a.proposal_id)["corrections"] == [corrected.model_dump(mode="json")]
-    else:
-        # A is the selected current candidate here; never skip to an older proposal.
-        assert read_latest_proposal(case.app).status == "unavailable"
-
-
-@pytest.mark.parametrize(
-    ("column", "value"),
-    [
-        ("draft_sha256", "0" * 64),
-        ("published_at", (PUBLISHED - timedelta(days=1)).isoformat()),
-        ("published_at", (PUBLISHED + timedelta(days=1)).isoformat()),
-    ],
-    ids=["different-receipt", "replacement-not-earlier", "correction-before-publication"],
-)
-def test_withdrawn_receipt_must_match_identity_rank_and_record_time(records_case, column, value):
-    case, _a, b, service, draft = records_case
-    service.correct(draft, expected_latest_ref=ref(b))
-    with closing(sqlite3.connect(case.app)) as connection, connection:
-        connection.execute("DROP TRIGGER investment_proposal_immutable")
-        connection.execute(
-            f"UPDATE investment_proposal SET {column}=? WHERE proposal_id=?", (value, b.proposal_id)
-        )
-    assert read_latest_proposal(case.app).status == "unavailable"
 
 
 def test_human_report_reads_order_by_receipt_instant_without_changing_saved_records(records_case):
@@ -152,10 +122,6 @@ def test_human_report_reads_order_by_receipt_instant_without_changing_saved_reco
     assert records["corrections"] == [corrected.model_dump(mode="json")]
     # A retry after later receipts retains its original receipt, even with an older clock.
     assert service.report(drafts["report-late"]) == saved["report-late"]
-    view = read_latest_proposal(case.app).proposal
-    assert view.proposal_id == a.proposal_id
-    assert view.human_reports == [saved[report_id] for report_id in expected]
-    assert view.corrections == [corrected]
     preview = preview_current_terms(
         proposal_id=a.proposal_id,
         db_path=case.app,
@@ -243,9 +209,8 @@ def test_unrelated_proposal_remains_latest_when_old_replacement_is_archived(reco
             "WHERE proposal_id=?",
             (a.proposal_id,),
         )
-    result = read_latest_proposal(case.app)
-    assert result.status == "ready"
-    assert result.proposal.proposal_id == C
+    with closing(connect_read_only(case.app)) as connection:
+        assert load_latest_investment_proposal(connection).proposal_id == C
 
 
 def test_exact_refs_duplicates_cycles_chains_and_immutable(records_case):

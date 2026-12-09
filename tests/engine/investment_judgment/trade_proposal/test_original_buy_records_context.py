@@ -17,7 +17,6 @@ from tests.helpers.proposal import (
     read_saved_proposal,
     reviewed_proposal,
 )
-from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 from baibai_engine.investment_judgment.trade_proposal import inputs as input_reader
@@ -287,7 +286,7 @@ def test_holding_proposal_reads_each_distinct_reviewed_assessment_once(tmp_path,
     assert sum("FROM stock_assessment a " in query for query in queries) == len(expected)
 
 
-def test_current_no_action_survives_archived_unrelated_purchase_assessment(tmp_path):
+def test_current_no_action_records_the_position_reference_separately_from_its_own_subject(tmp_path):
     f = _setup(tmp_path, scope="specified_stocks")
     doc, review = pair_payload(ticker="5678", review_number=59)
     pair = AssessmentStoreService(f.case.app, clock=lambda: START).publish_reviewed_assessment(
@@ -323,20 +322,3 @@ def test_current_no_action_survives_archived_unrelated_purchase_assessment(tmp_p
         current.inputs.positions[0].original_assessment_ref.assessment_id
         == f.case.pair.assessment_id
     )
-    assert read_latest_proposal(f.case.app, generated_at=NOW).status == "ready"
-
-    with closing(sqlite3.connect(f.case.app)) as db, db:
-        db.execute("DROP TRIGGER stock_assessment_immutable")
-        db.execute(
-            "UPDATE stock_assessment SET payload='{}' WHERE assessment_id=?",
-            (f.case.pair.assessment_id,),
-        )
-    latest = read_latest_proposal(f.case.app, generated_at=NOW)
-    assert latest.status == "ready"
-    assert latest.proposal.proposal_id == nextid
-    # Unlike the former purchase rationale for 1234, the exact current case is essential.
-    with closing(sqlite3.connect(f.case.app)) as db, db:
-        db.execute(
-            "UPDATE stock_assessment SET payload='{}' WHERE assessment_id=?", (pair.assessment_id,)
-        )
-    assert read_latest_proposal(f.case.app, generated_at=NOW).status == "unavailable"
