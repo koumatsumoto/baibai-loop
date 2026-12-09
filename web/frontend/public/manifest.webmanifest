@@ -1,7 +1,7 @@
 {
   "name": "Baibai Loop",
   "short_name": "Baibai Loop",
-  "description": "Baibai Loop の read-only 運用ダッシュボード",
+  "description": "日本株・米国株の割安評価と資産状況の閲覧",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

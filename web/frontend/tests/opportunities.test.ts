@@ -1,11 +1,13 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
 import { ApiError } from '../src/api/client'
 import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence } from '../src/api/opportunities'
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
+import { OpportunityList } from '../src/pages/OpportunityPage'
 
 const item = {
   assessment_id: 'assessment-synthetic', market: 'US', ticker: 'XXXX', share_class: '普通株',
@@ -59,6 +61,36 @@ describe('published opportunities', () => {
     expect(render({ ...assessed, value_upside: null })).not.toContain('現在の評価価値までの差')
     expect(() => render({ ...assessed, value_upside: 0.25 })).toThrow('Invalid opportunity view')
     expect(() => render({ ...assessed, value_upside: undefined })).toThrow('Invalid opportunity view')
+  })
+
+  it('lets readers compare quote, dates, thesis and calculated values before opening a report', () => {
+    const render = (entry: OpportunityItem) => renderToStaticMarkup(createElement(MemoryRouter, {
+      initialEntries: ['/opportunities/us'],
+    }, createElement(OpportunityList, { items: [entry], selected: null })))
+    const html = render({ ...item, expected_return: '0', value_discount: '0.20' })
+    expect(html).toContain('基準価格 100.00 USD（2026-12-08）')
+    expect(html).toContain('評価期間 2026-12-09〜2027-12-09')
+    expect(html).toContain('割安度は未確定')
+    expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
+    expect(html).toContain('現在価値に対する割安度 20%')
+    expect(html).toContain('期待収益率 0%')
+    expect(html).not.toContain('提示シナリオの1株損益')
+    expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
+    const unknown = render({ ...item, expected_return: null, value_discount: null })
+    expect(unknown).toContain('提示シナリオの1株損益 基本：10 USD')
+    expect(unknown).toContain('再評価する条件：次の定期開示')
+    expect(unknown).not.toContain('期待収益率')
+    expect(unknown).not.toContain('現在価値に対する割安度')
+    const ordinary = item.scenarios[0]
+    const unweighted = render({ ...item, expected_return: null, scenarios: [
+      { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
+      { ...ordinary, label: '減益継続', terminal_value: '87.50', profit_per_share: '-12.50', return_fraction: '-0.125' },
+    ] })
+    expect(unweighted).toContain('提示シナリオの1株損益 減益継続：-12.50 USD ／ 需要回復：40 USD')
+    expect(unweighted).not.toMatch(/期待収益率|勝率|利益となる確率/)
+    const noCases = render({ ...item, scenarios: [] })
+    expect(noCases).not.toMatch(/提示シナリオの1株損益|期待収益率/)
+    expect(noCases).toContain('再評価する条件：次の定期開示')
   })
 
   it('keeps empty, unpublished, unreadable, and unauthorized distinct', () => {
