@@ -169,10 +169,8 @@ def _filings(body: bytes, day: date) -> tuple[SecDailyFiling, ...]:
     if "\x00" in text:
         raise ValueError("invalid SEC master index encoding")
     lines = text.splitlines()
-    for columns, line in enumerate(lines):
-        if line in _COLUMNS:
-            break
-    else:
+    columns = next((index for index, line in enumerate(lines) if line in _COLUMNS), None)
+    if columns is None:
         raise ValueError("unrecognized SEC master index columns")
     if _header_day(lines[:columns]) != day:
         raise ValueError("SEC master index declares another day")
