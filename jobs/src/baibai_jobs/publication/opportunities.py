@@ -121,8 +121,8 @@ def publish_current(
     return generation
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="baibai-jobs publish-opportunities", description=__doc__)
     parser.add_argument("--store", type=Path, required=True, help="reviewed opportunity database")
     parser.add_argument("--market", choices=("JP", "US"), required=True)
     parser.add_argument(
@@ -130,7 +130,11 @@ def main(argv: list[str] | None = None) -> int:
         help="publish only against this serving generation (first: absent); "
         "without this option, print the prospective private view without contacting R2",
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     try:
         now = datetime.now(UTC)
         if args.expected_version is None:

@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+from tests.helpers.r2_store import CheckedMemoryR2Store
+
 from baibai_engine.cli.app import main as engine_main
 from baibai_engine.opportunities.model import (
     OpportunityAssessment,
@@ -18,7 +20,6 @@ from baibai_engine.opportunities.model import (
 from baibai_jobs.cli import main as jobs_main
 from baibai_jobs.publication.opportunities import publish_current
 from baibai_web.readmodel.opportunities import OpportunityView
-from tests.helpers.r2_store import CheckedMemoryR2Store
 
 
 def _write(path: Path, value: dict[str, object]) -> Path:

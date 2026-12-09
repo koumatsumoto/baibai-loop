@@ -74,10 +74,14 @@ def read_current(path: Path, market: str | None = None) -> tuple[ReviewedOpportu
     if market is not None and market not in {"JP", "US"}:
         raise ValueError("market must be JP or US")
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
-        rows = db.execute(
-            "SELECT reviewed FROM current_opportunities "
-            + ("WHERE market = ? " if market is not None else "")
-            + "ORDER BY market, ticker, share_class",
-            () if market is None else (market,),
-        )
+        if market is None:
+            rows = db.execute(
+                "SELECT reviewed FROM current_opportunities ORDER BY market, ticker, share_class"
+            )
+        else:
+            rows = db.execute(
+                "SELECT reviewed FROM current_opportunities "
+                "WHERE market = ? ORDER BY market, ticker, share_class",
+                (market,),
+            )
         return tuple(ReviewedOpportunity.model_validate_json(row[0]) for row in rows)
