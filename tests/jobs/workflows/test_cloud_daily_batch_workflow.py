@@ -458,8 +458,16 @@ def test_economic_plan_starts_only_for_the_current_main_entry(event, ref, reposi
     assert _admits(plan["if"], event=event, ref=ref, repository=repository) is allowed
 
 
-def test_standalone_us_recovery_runs_the_ordinary_job_without_custom_inputs(us_workflow):
-    assert us_workflow["on"] == {"workflow_dispatch": ""}
+def test_only_standalone_us_recovery_accepts_a_private_research_reference(us_workflow, workflow):
+    assert set(us_workflow["on"]["workflow_dispatch"]["inputs"]) == {"research_request"}
+    assert (
+        us_workflow["on"]["workflow_dispatch"]["inputs"]["research_request"]["required"] == "false"
+    )
+    job = us_workflow["jobs"]["acquire"]
+    step = next(step for step in job["steps"] if step.get("id") == "us-market-inputs")
+    assert step["env"]["SEC_RESEARCH_REQUEST"] == "${{ inputs.research_request }}"
+    assert "SEC_RESEARCH_REQUEST" not in str(workflow)
+    assert "research_request" not in workflow["on"]["workflow_dispatch"]["inputs"]
     assert set(us_workflow["jobs"]) == {"acquire"}
     guard = us_workflow["jobs"]["acquire"]["if"]
     assert _admits(guard, event="workflow_dispatch", ref="refs/heads/main")

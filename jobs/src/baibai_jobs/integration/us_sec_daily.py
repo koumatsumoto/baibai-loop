@@ -1,10 +1,12 @@
 """The existing daily acquires SEC identity separately from the saved-financial replay."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
+from baibai_engine.data_collection.providers.sec_edgar import SecPeriodicSubmissionMetadata
 from baibai_engine.data_collection.providers.sec_edgar_native import (
     SecCurrentIdentity,
     SecIntakeCurrent,
@@ -19,6 +21,16 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
+
+
+def latest_periodic_accession(rows: Iterable[SecPeriodicSubmissionMetadata]) -> str | None:
+    """Choose one most recent native reporting period, not the most recent late amendment."""
+    received = tuple(rows)
+    latest_end = max((row.report_end for row in received), default=None)
+    usable = [row for row in received if row.report_end == latest_end and row.form != "10-K/A"]
+    latest_acceptance = max((row.accepted_at for row in usable), default=None)
+    latest = [row.accession for row in usable if row.accepted_at == latest_acceptance]
+    return latest[0] if len(latest) == 1 else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +49,7 @@ class USSecDailyTarget(USSecIdentityTarget):
     """The current research roster and the actual, independent NY price close."""
 
     price_close_at: datetime
+    research_listing: tuple[str, str] | None = None
 
     @property
     def price_session(self) -> date:

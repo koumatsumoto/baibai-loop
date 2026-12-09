@@ -76,9 +76,8 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
 )
 from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError, R2OperationStopped
-from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
+from baibai_jobs.integration.us_sec_daily import USSecDailyTarget, latest_periodic_accession
 from baibai_jobs.integration.us_sec_source import (
-    _bootstrap_accession,
     _WindowCheckedStore,
     read_saved_sec_directory,
     read_saved_sec_json,
@@ -253,13 +252,13 @@ def _read_native_periods(
         for accession, source in filings.periodic.items()
         if accession in refs.filings and refs.filings[accession].index is not None
     }
-    latest = _bootstrap_accession(native.values())
+    latest = latest_periodic_accession(native.values())
     if latest is None:
         return None
     selected = [latest]
     current = native[latest]
     if current.form != "10-K":
-        prior = _bootstrap_accession(
+        prior = latest_periodic_accession(
             row
             for row in native.values()
             if row.form == "10-K"
