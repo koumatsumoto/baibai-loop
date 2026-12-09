@@ -17,6 +17,7 @@ from baibai_engine.opportunities.model import (
 )
 from baibai_jobs.cli import main as jobs_main
 from baibai_jobs.publication.opportunities import publish_current
+from baibai_web.readmodel.opportunities import OpportunityView
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
 
@@ -106,6 +107,8 @@ def test_cli_to_serving_both_markets_without_any_app_database(
 
     assert jobs_main(["publish-opportunities", "--store", str(db), "--market", "JP"]) == 0
     preview = json.loads(capsys.readouterr().out)
+    checked_preview = OpportunityView.model_validate(preview)
+    assert checked_preview.model_dump(mode="json")["items"] == preview["items"]
     assert [item["assessment_id"] for item in preview["items"]] == [jp_id]
     assert preview["items"][0]["expected_return"] is None
     assert not serving.values
@@ -116,6 +119,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     publish_current(db, "US", serving=serving, expected_version="absent", published_at=clock)
     jp_key, us_key = "opportunities/jp.json", "opportunities/us.json"
     us_before = serving.values[us_key].body
+    assert OpportunityView.model_validate_json(us_before).market == "US"
     assert [item["assessment_id"] for item in json.loads(us_before)["items"]] == [us_id]
     assert b"fixture-author" not in us_before
     assert b"fixture-independent-reviewer" not in us_before
