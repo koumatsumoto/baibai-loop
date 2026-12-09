@@ -246,7 +246,7 @@ def test_saved_tradingview_revisions_are_read_without_reinterpretation(tmp_path)
 
     stored = TradingViewHistory(
         latest=TradingViewObservation(
-            snapshot_date=RECEIVED.date(),
+            snapshot_date=RECEIVED.astimezone(ZoneInfo("Asia/Tokyo")).date(),
             ticker="1234",
             provider_symbol="TSE:1234",
             fetched_at_utc=RECEIVED,
