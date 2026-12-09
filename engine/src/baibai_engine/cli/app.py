@@ -61,6 +61,10 @@ DOMAINS: Mapping[str, Domain] = {
         module="baibai_engine.cli.operation",
         summary="operation sessions: one active workflow at a time, with completion checks",
     ),
+    "opportunity": Domain(
+        module="baibai_engine.cli.opportunity",
+        summary="account-independent stock assessments, review, and current readback",
+    ),
     "portfolio": Domain(
         module="baibai_engine.cli.portfolio",
         summary="portfolio ledger, human-reported broker fact drafts, and portfolio outcomes",
