@@ -17,7 +17,10 @@ from baibai_engine.data_collection.providers.sec_edgar import (
 from baibai_engine.primitives.json import canonical_json
 
 _NY = ZoneInfo("America/New_York")
-_COLUMNS = "CIK|Company Name|Form Type|Date Filed|Filename"
+_COLUMNS = {
+    "CIK|Company Name|Form Type|Date Filed|File Name",
+    "CIK|Company Name|Form Type|Date Filed|Filename",
+}
 _NATIVE_PATH = re.compile(r"edgar/data/([0-9]{1,10})/([0-9]{10}-[0-9]{2}-[0-9]{6})\.txt")
 _CIK = re.compile(r"[0-9]{1,10}")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8}")
@@ -166,7 +169,11 @@ def _filings(body: bytes, day: date) -> tuple[SecDailyFiling, ...]:
     if "\x00" in text:
         raise ValueError("invalid SEC master index encoding")
     lines = text.splitlines()
-    columns = lines.index(_COLUMNS)
+    for columns, line in enumerate(lines):
+        if line in _COLUMNS:
+            break
+    else:
+        raise ValueError("unrecognized SEC master index columns")
     if _header_day(lines[:columns]) != day:
         raise ValueError("SEC master index declares another day")
     separator = lines[columns + 1].strip() if columns + 1 < len(lines) else ""

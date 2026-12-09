@@ -116,6 +116,22 @@ def test_complete_original_receipt_keeps_the_dated_keys_and_actual_receipt_clock
     assert observed.filings[-1].original_path == _ANNUAL_AMENDMENT.split("|")[-1]
 
 
+def test_public_daily_master_reads_hpq_with_spaced_file_name_column():
+    # The December 4 EDGAR master index, reduced to its native header and one filing.
+    body = (
+        b"Last Data Received:    Dec 4, 2026\n"
+        b"CIK|Company Name|Form Type|Date Filed|File Name\n"
+        b"----------------\n"
+        b"47217|HP INC|10-K|20261204|edgar/data/47217/0000047217-26-000057.txt\n"
+    )
+    day = date(2026, 12, 4)
+    seen = datetime(2026, 12, 5, 5, tzinfo=UTC)
+    receipt = SecDailyIndexReceipt(day, _ATTEMPT, seen, 200, body, None)
+    observed = read_sec_daily_index(receipt, cutoff=seen)
+    assert isinstance(observed, SecDailyIndex)
+    assert observed.keys == (("0000047217", "0000047217-26-000057"),)
+
+
 def test_same_bytes_still_have_distinct_receipt_identity_and_future_does_not_supply_an_index():
     receipt = _capture(_body(_QUARTER))
     other_attempt = _capture(receipt.body, attempt=UUID(int=1207))
@@ -138,6 +154,7 @@ def test_verified_index_with_no_supported_periodic_rows_is_not_an_unavailable_da
         _body(_QUARTER).replace(b"November 27, 2026", b"November 26, 2026"),
         _body(_QUARTER).replace(b"Last Data Received:", b"Unconfirmed date:"),
         _body(_QUARTER).replace(b"--------", b"++++++++"),
+        _body(_QUARTER).replace(b"Filename", b"File Path"),
         _body(_QUARTER.replace("edgar/data/320193/", "edgar/data/42/")),
         _body(_QUARTER.replace("edgar/data/320193/", "https://not-sec.test/")),
         _body(_QUARTER.replace("2026-11-27", "2026-11-28")),
