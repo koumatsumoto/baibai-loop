@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { verifyRelease } from './verify-opportunity-release.mjs'
+
+// Digests of these two synthetic editions from the Jobs publisher's _version/encode_json.
+// Input keys deliberately aren't ordered; the UTC publication clock isn't part of content identity.
+const gens = ['49875d567edc926a58c56e8ffbfca24704be2c41cd91fa0226d44c12d948c275', '7af766824d5fdc6f981d4501056d0f6ea74ec6023360268110072b28d63f2a1c']
+const ids = ['a'.repeat(64), 'b'.repeat(64)]
+const expected = [gens[0], ids[0], gens[1], ids[1]]
+const fixturePassword = 'only-a-test'
+function serve(change = () => {}, status = 200, anonymous = 401) {
+  return async (url, options) => {
+    assert.equal(options.redirect, 'error')
+    assert.ok(options.signal instanceof AbortSignal)
+    const i = url === 'https://baibai-loop.koumatsumoto.workers.dev/api/opportunities/jp' ? 0 : 1
+    if (i === 1) assert.equal(url, 'https://baibai-loop.koumatsumoto.workers.dev/api/opportunities/us')
+    if (!options.headers.Authorization) return new Response(null, { status: anonymous })
+    assert.equal(options.headers.Authorization, 'Bearer ' + fixturePassword)
+    const body = { generation: gens[i], published_at: '2026-12-09T22:00:00Z', status: 'ready', schema_version: 1,
+      items: [{ rationale: '見直しの根拠', quote_price: '80.125', assessment_id: ids[i], quote_date: '2026-12-09',
+        evidence: [{ public_url: null, label: '一次資料' }] }], market: ['JP', 'US'][i] }
+    if (i === 1) change(body)
+    return Response.json(body, { status })
+  }
+}
+test('both verified; returns counts and independent stable identifiers, not response content', async () => {
+  assert.deepEqual(await verifyRelease(expected, fixturePassword, serve()), [0, 1].map(i => ({
+    market: ['JP', 'US'][i], count: 1, generation: gens[i], assessment_id: ids[i],
+  })))
+})
+test('a nonempty 200 or a credible-looking generation in the body is not proof', async () => {
+  for (const change of [v => { v.items[0].quote_price = '80.124' }, v => { v.generation = gens[0] },
+    v => { v.market = 'JP' }, v => { v.items = [] }, v => { v.status = 'empty' }]) {
+    await assert.rejects(verifyRelease(expected, fixturePassword, serve(change)), /US:/)
+  }
+  await assert.rejects(verifyRelease([gens[0], ids[0], gens[1], ids[0]], fixturePassword, serve()), /US: expected reviewed assessment/)
+})
+test('unpublished, unauthorized, unprotected and interrupted calls cannot pass', async () => {
+  for (const status of [401, 404, 500]) await assert.rejects(verifyRelease(expected, fixturePassword, serve(undefined, status)), /expected published/)
+  await assert.rejects(verifyRelease(expected, fixturePassword, serve(undefined, 200, 200)), /authentication to be required/)
+  await assert.rejects(verifyRelease(expected, fixturePassword, () => { throw Error('private body or credential') }),
+    err => !err.message.includes('private') && err.message === 'JP: Worker request failed')
+  for (const [args, pass] of [[expected.slice(0, 2), fixturePassword], [expected, '']]) {
+    await assert.rejects(verifyRelease(args, pass, () => assert.fail('request not permitted')), /Supply VIEW_PASSWORD/)
+  }
+})
