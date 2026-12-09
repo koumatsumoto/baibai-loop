@@ -187,8 +187,14 @@ class OpportunityAssessment(_Record):
             raise ValueError("quote and outcomes must use the market's native currency")
         if not self.quote_date <= self.as_of < self.horizon_end:
             raise ValueError("dates must satisfy quote_date <= as_of < horizon_end")
-        if self.conclusion != "undetermined" and not self.evidence:
-            raise ValueError("an economic conclusion requires attributed evidence")
+        if not self.evidence and (
+            self.conclusion != "undetermined"
+            or self.current_value_per_share is not None
+            or self.scenarios
+        ):
+            raise ValueError(
+                "an economic conclusion or numeric valuation requires attributed evidence"
+            )
         weights = [s.probability for s in self.scenarios if s.probability is not None]
         if weights:
             if len(weights) != len(self.scenarios) or sum(weights) != 1:

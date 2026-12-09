@@ -130,6 +130,28 @@ def test_no_model_is_unknown_not_a_zero_expectation():
 
 
 @pytest.mark.parametrize(
+    "estimate",
+    [
+        {"current_value_per_share": "110"},
+        {"scenarios": [case("recovery", "120")]},
+        {
+            "scenarios": [case("recovery", "120", "1")],
+            "probability_kind": "subjective",
+            "probability_basis": "Author judgment.",
+        },
+    ],
+)
+def test_undetermined_is_not_a_way_to_publish_unsourced_quantitative_forecasts(estimate):
+    with pytest.raises(ValidationError, match="attributed evidence"):
+        draft(conclusion="undetermined", evidence=[], **estimate)
+    # Uncertain conclusions may still have evidenced conditional outcomes.
+    assert (
+        cleared(draft(conclusion="undetermined", **estimate)).public_view()["conclusion"]
+        == "undetermined"
+    )
+
+
+@pytest.mark.parametrize(
     "changes",
     [
         {"scenarios": [case("up", "120", "0.5"), case("down", "90")]},
