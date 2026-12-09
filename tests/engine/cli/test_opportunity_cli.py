@@ -69,7 +69,7 @@ def test_author_can_keep_an_older_dated_quote_without_turning_it_into_todays_clo
     draft = {
         "market": market,
         "ticker": ticker,
-        "share_class": "ordinary A",
+        "share_class": "class-a",
         "currency": currency,
         "as_of": "2026-12-09",
         "quote_date": "2026-12-08",
