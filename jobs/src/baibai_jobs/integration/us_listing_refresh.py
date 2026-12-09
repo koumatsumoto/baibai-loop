@@ -1,12 +1,10 @@
-"""Refresh the private US exchange-listing section, not broker or price readiness."""
+"""Prepare an explicit Nasdaq directory pair for the private broker comparison."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from hashlib import sha256
-from typing import Literal
 from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
@@ -22,14 +20,8 @@ from baibai_engine.machine_analysis.observations.stocks.us_listing_input import 
 )
 from baibai_jobs.integration.listing_master_current import (
     ListingMarketUpdate,
-    ListingMasterStore,
-    ListingUpdateStatus,
-    apply_listing_market_update,
     prepare_listing_market_update,
 )
-from baibai_jobs.schedule import us_master_refresh_date
-
-type USListingRefreshStatus = ListingUpdateStatus | Literal["closed"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,28 +42,6 @@ class USListingDirectoryReceipt:
 @dataclass(frozen=True, slots=True)
 class USListingInputs:
     receipts: tuple[USListingDirectoryReceipt, ...]
-
-
-def refresh_current_us_listings(
-    store: ListingMasterStore,
-    *,
-    created_at: datetime,
-    now: Callable[[], datetime],
-    scheduled: bool,
-    is_open: Callable[[date], bool | None],
-    load_verified: Callable[[date], USListingInputs],
-) -> USListingRefreshStatus:
-    """Apply both complete current US directories through the existing Market owner."""
-    target = us_master_refresh_date(created_at, now(), scheduled=scheduled, is_open=is_open)
-    if target is None:
-        return "closed"
-    received_at, prepare = prepare_us_listing_update(load_verified(target), target=target)
-    checked_at = now()
-    if us_master_refresh_date(created_at, checked_at, scheduled=scheduled, is_open=is_open) is None:
-        return "closed"
-    if received_at > checked_at.astimezone(UTC):
-        raise ValueError("US listing receipt is after the current refresh")
-    return apply_listing_market_update(store, "US", prepare)
 
 
 def prepare_us_listing_update(
