@@ -18,7 +18,7 @@ from baibai_engine.opportunities.model import (
     ReviewedOpportunity,
 )
 from baibai_jobs.cli import main as jobs_main
-from baibai_jobs.publication.opportunities import publish_current
+from baibai_jobs.publication import opportunities
 from baibai_web.readmodel.opportunities import OpportunityView
 
 
@@ -98,13 +98,41 @@ def _save(
 
 
 def test_cli_to_serving_both_markets_without_any_app_database(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = tmp_path / "only-opportunities.sqlite"
     jp_id = _save(tmp_path, capsys, db, market="JP", ticker="1001", day="2026-12-09", price="100")
     us_id = _save(tmp_path, capsys, db, market="US", ticker="EXM", day="2026-12-09", price="100")
-    serving = CheckedMemoryR2Store()
-    clock = datetime(2026, 12, 11, tzinfo=UTC)
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    monkeypatch.delenv("R2_STORES_BUCKET", raising=False)
+    monkeypatch.delenv("R2_SERVING_BUCKET", raising=False)
+    monkeypatch.setattr(
+        opportunities,
+        "Boto3R2Store",
+        lambda *, bucket: {"baibai-stores": private, "baibai-serving": serving}[bucket],
+    )
+
+    def stage(market: str) -> str:
+        assert (
+            jobs_main(
+                [
+                    "publish-opportunities",
+                    "--store",
+                    str(db),
+                    "--market",
+                    market,
+                    "--stage-reviewed",
+                ]
+            )
+            == 0
+        )
+        return capsys.readouterr().out.strip()
+
+    def release(market: str, digest: str) -> str:
+        assert (
+            jobs_main(["publish-opportunities", "--market", market, "--source-sha256", digest]) == 0
+        )
+        return capsys.readouterr().out.strip()
 
     assert jobs_main(["publish-opportunities", "--store", str(db), "--market", "JP"]) == 0
     preview = json.loads(capsys.readouterr().out)
@@ -114,10 +142,10 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert preview["items"][0]["expected_return"] is None
     assert not serving.values
 
-    jp_generation = publish_current(
-        db, "JP", serving=serving, expected_version="absent", published_at=clock
-    )
-    publish_current(db, "US", serving=serving, expected_version="absent", published_at=clock)
+    jp_source, us_source = stage("JP"), stage("US")
+    assert not serving.values
+    jp_generation = release("JP", jp_source)
+    release("US", us_source)
     jp_key, us_key = "opportunities/jp.json", "opportunities/us.json"
     us_before = serving.values[us_key].body
     assert OpportunityView.model_validate_json(us_before).market == "US"
@@ -125,12 +153,9 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert b"fixture-author" not in us_before
     assert b"fixture-independent-reviewer" not in us_before
 
-    assert (
-        publish_current(db, "JP", serving=serving, expected_version="absent", published_at=clock)
-        == jp_generation
-    )
+    assert release("JP", jp_source) == jp_generation
     revised = _save(tmp_path, capsys, db, market="JP", ticker="1001", day="2026-12-10", price="105")
-    publish_current(db, "JP", serving=serving, expected_version=jp_generation, published_at=clock)
+    release("JP", stage("JP"))
     assert [item["assessment_id"] for item in json.loads(serving.values[jp_key].body)["items"]] == [
         revised
     ]

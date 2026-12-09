@@ -72,24 +72,6 @@ def _project(
     }
 
 
-def publish_current(
-    path: Path,
-    market: Market,
-    *,
-    serving: ServingStore,
-    expected_version: str,
-    published_at: datetime,
-) -> str:
-    """CAS a local projection into a supplied store (used for isolated integration tests)."""
-    view = project_current(path, market, published_at=published_at)
-    key = _serving_key(market)
-    before = read_private(serving, key, max_bytes=_MAX_BYTES)
-    actual = _serving_version(before, market)
-    if expected_version != actual and actual != view["generation"]:
-        raise LakeCASConflict("opportunity serving generation changed")
-    return _publish_view(view, serving, before, actual)
-
-
 def _serving_key(market: Market) -> str:
     return f"opportunities/{market.lower()}.json"
 
