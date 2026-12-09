@@ -7,21 +7,18 @@ import os
 import re
 from collections.abc import Callable
 from contextlib import closing
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
 from zoneinfo import ZoneInfo
 
 from httpx2 import BaseTransport, HTTPTransport
-from pydantic import UUID4, BaseModel, ConfigDict
 from tools.experiments.us_research_report import calendar_proof_from_bytes
 
 from baibai_engine.data_collection.providers.alpaca import (
     DailyBarsQuery,
     capture_daily_bars,
-    is_alpaca_symbol,
     read_complete_daily_bar_pages,
 )
 from baibai_engine.data_collection.providers.alpaca_http import (
@@ -48,24 +45,15 @@ from baibai_jobs.integration.us_daily_handoff import (
     write_bars_proof,
     write_calendar_proof,
 )
+from baibai_jobs.integration.us_research_request import read_research_request, request_key
 from baibai_jobs.integration.us_sip_request_window import (
     SIPDailyRequestPending,
     sip_daily_request_end,
 )
 
 _NY = ZoneInfo("America/New_York")
-_REQUEST_MAX_BYTES = 1024
 _PROOF_MAX_BYTES = 512 * 1024
 _MEMBERS = ("calendar.json", "capture.json", "page-01.json")
-
-
-class _Request(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-    nonce: UUID4
-    ticker: str
-    venue: Literal["XNAS", "XNYS"]
-    expected_date: date
 
 
 class _MissingDailyBar(Exception):
@@ -75,13 +63,6 @@ class _MissingDailyBar(Exception):
 class _Unavailable(Exception):
     def __init__(self, http_status: int | None = None) -> None:
         self.http_status = http_status
-
-
-def request_key(digest: str) -> str:
-    if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
-        raise ValueError("private Research request requires an exact digest")
-    stage = stage_prefix(f"alpaca-sip-close-request-{digest}", namespace="source-inputs")
-    return f"{stage}/request.json"
 
 
 def _run_stage(run_id: str, attempt: str) -> str:
@@ -113,20 +94,9 @@ def _capture(
     clock: Callable[[], datetime],
 ) -> None:
     key = proof_key(run_id, attempt)
-    raw = _verified(
-        store, request_key(request_digest), digest=request_digest, max_bytes=_REQUEST_MAX_BYTES
-    )
-    request = _Request.model_validate_json(raw)
-    # The request is made privately, serialized canonically, and explicitly selected by digest.
-    if (
-        not is_alpaca_symbol(request.ticker)
-        or raw != canonical_json(request.model_dump(mode="json")).encode()
-    ):
-        raise ValueError("invalid private Research request")
-    day = request.expected_date
     today = clock().astimezone(_NY).date()
-    if not today - timedelta(days=7) <= day <= today:
-        raise ValueError("Research proof requires a recent New York session")
+    request = read_research_request(store, request_digest, today=today)
+    day = request.expected_date
 
     start = day - timedelta(days=7)
     calendar, calendar_wire = receive_operational_calendar(

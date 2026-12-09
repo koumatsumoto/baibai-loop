@@ -46,9 +46,11 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
     SEC_ORIGINAL_OBJECT_PREFIX,
     read_sec_intake_current,
 )
+from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
 from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.listing_master_current import read_current_listing_master
+from baibai_jobs.integration.us_research_request import request_key
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_prepared import CURRENT_PREPARED_US_FINANCIAL_KEY
 from baibai_jobs.integration.us_sec_source import USSecDailySource
@@ -874,3 +876,56 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     assert fund.equity.amount_usd == 80
     assert fund.annual.amount_usd == 140
     assert store.put_keys.count(CURRENT_PREPARED_US_FINANCIAL_KEY) == 1
+
+
+@pytest.mark.parametrize(
+    ("venue", "expected"), [("XNAS", "ready"), ("XNYS", "listing_unavailable")]
+)
+def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_writer(
+    run, monkeypatch, venue, expected
+):
+    monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
+    body = canonical_json(
+        {
+            "nonce": "12345678-abcd-4123-8abc-1234567890ab",
+            "ticker": "GOOG",
+            "venue": venue,
+            "expected_date": _FRI.isoformat(),
+        }
+    ).encode()
+    digest = sha256(body).hexdigest()
+    monkeypatch.setenv("SEC_RESEARCH_REQUEST", digest)
+    archive = []
+
+    def seed(store):
+        archive.append(_seed_received_sec_archive(store))
+        store.store_object(request_key(digest), body)
+        get = store.get_verified_object
+
+        def read(key, *, sha256, max_bytes, single_attempt=False):
+            if key == request_key(digest):
+                assert single_attempt
+            return get(key, sha256=sha256, max_bytes=max_bytes)
+
+        monkeypatch.setattr(store, "get_verified_object", read)
+
+    code, report, _, store = run(
+        event="workflow_dispatch",
+        assets=[_asset(1, "GOOG"), _asset(2, "ETF", "ARCA", tradable=False)],
+        bars_reply=lambda req, _: _whole(req, _payload(("GOOG",))),
+        identity_seen=_FRI_ORIGIN - timedelta(days=60),
+        split_reply=_native_split_fixture([], expect_master=_MON, active_symbol="GOOG"),
+        seed_sec=seed,
+        sec_reply=lambda req, _: archive[0].request(req),
+    )
+    assert code == (0 if expected == "ready" else 1)
+    assert report["sip_prices"]["status"] == "saved"
+    assert report["sec_filings"]["research_latest"] == expected
+    assert report["sec_filings"]["ready"] == int(expected == "ready")
+    assert not any(value in json.dumps(report) for value in ("GOOG", _CIK, _ACC_A, digest))
+    if expected == "ready":
+        assert report["sec_prepared"] == "updated"
+        packet = read_current_us_technical(
+            store, cutoff=_MON_ORIGIN + timedelta(seconds=1), use_prepared_financial=True
+        )
+        assert packet.financial.sec.by_issuer[_CIK].periodic_period_end == date(2026, 9, 30)

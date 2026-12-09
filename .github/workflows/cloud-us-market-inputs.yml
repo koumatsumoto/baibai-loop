@@ -3,6 +3,11 @@ name: cloud-us-market-inputs
 # Standalone recovery shares the ordinary US acquisition code and writer queue.
 on:
   workflow_dispatch:
+    inputs:
+      research_request:
+        description: "Optional private research request SHA-256: refresh one issuer’s latest SEC filing"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -44,6 +49,7 @@ jobs:
       - name: Collect US market inputs
         id: us-market-inputs
         env:
+          SEC_RESEARCH_REQUEST: ${{ inputs.research_request }}
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

@@ -1,5 +1,6 @@
 """The existing SEC source settles a bounded queue from immutable original responses."""
 
+from dataclasses import replace
 from datetime import date, timedelta
 from hashlib import sha256
 from json import loads
@@ -1279,3 +1280,92 @@ def test_blocked_submissions_refresh_does_not_count_its_filings_as_attempted(tar
     assert wire.starts[start:] == [_QUARTER.directory_url]
     assert result.outcomes == {}
     assert result.checkpoint.checkpoint.pending == (first, second)
+
+
+def test_named_research_repairs_latest_before_cursor_once_without_replacing_other_receipts(
+    target, monkeypatch
+):
+    store = _Store()
+    wire = _native(store, target, rows={_ACC_B: _PRIOR_YEAR})
+    first = wire.source.advance_periodic_filings(
+        target, deadline=target.price_close_at, max_filings=1
+    )
+    # Even stale/out-of-scope entries are owned by the ordinary queue, not this request.
+    unrelated = ((sec._OTHER, _FY), (_CIK, _ACC_B))
+    before = first.checkpoint.checkpoint.model_copy(update={"pending": unrelated})
+    write_sec_intake_current(store, before, previous=first.checkpoint)
+    original_key = SEC_ORIGINAL_OBJECT_PREFIX + before.issuers[_CIK].submissions.body_sha256
+    original_get = store.get_verified_object
+
+    def verified(key, **kwargs):
+        assert key != original_key, "named research must use the newly verified Submissions"
+        return original_get(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", verified)
+    assert before.issuers[_CIK].filings[_ACC_B].acquisition == "ready"
+    # The prior indexed day and the issuer are known; its new quarter is absent from both.
+    wire.rows[_ACC_A] = ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm")
+    future = f"{_CIK}-26-000099"
+    wire.rows[future] = ("10-Q", "2027-01-30T16:00:00Z", "2026-12-31", "future.htm")
+    named = replace(target, research_listing=("XNAS", "GOOG"))
+    start = len(wire.starts)
+    result = wire.source.advance_periodic_filings(
+        named, deadline=target.price_close_at, max_filings=1
+    )
+    assert result.research_latest == "ready"
+    assert result.outcomes == {(_CIK, _ACC_A): "ready"}
+    after = read_sec_intake_current(store).checkpoint
+    assert (after.scanned_through, after.last_daily_index, after.pending) == (
+        before.scanned_through,
+        before.last_daily_index,
+        unrelated,
+    )
+    assert set(after.issuers[_CIK].filings) == {_ACC_A, _ACC_B}
+    assert after.issuers[_CIK].filings[_ACC_B] == before.issuers[_CIK].filings[_ACC_B]
+    assert _QUARTER.directory_url not in wire.starts[start:]
+    assert sec_daily_index_url(_FILING_DAY) not in wire.starts[start:]
+    assert wire.starts[start:].count(_SUBMISSIONS) == 1
+    assert after.issuers[_CIK].submissions != before.issuers[_CIK].submissions
+    start = len(wire.starts)
+    count = store.put_keys.count(SEC_INTAKE_CURRENT_KEY)
+    repeat = wire.source.advance_periodic_filings(
+        named, deadline=target.price_close_at, max_filings=1
+    )
+    assert repeat.research_latest == "already_saved"
+    assert wire.starts[start:] == [_SUBMISSIONS]
+    assert store.put_keys.count(SEC_INTAKE_CURRENT_KEY) == count
+
+
+def test_named_research_requires_current_listing_and_one_slot(target):
+    store = _Store()
+    wire = _native(store, target)
+    before = read_sec_intake_current(store)
+    start = len(wire.starts)
+    for key, limit, status in [
+        (("XNYS", "GOOG"), 1, "listing_unavailable"),
+        (("XNAS", "GOOG"), 0, "budget_exhausted"),
+    ]:
+        result = wire.source.advance_periodic_filings(
+            replace(target, research_listing=key), deadline=target.price_close_at, max_filings=limit
+        )
+        assert result.research_latest == status
+        assert result.checkpoint == before
+    assert len(wire.starts) == start
+
+
+def test_named_research_rejects_an_ambiguous_listing_without_a_provider_request(
+    target, monkeypatch
+):
+    monkeypatch.setattr(sec, "_ALPHABET", [*sec._ALPHABET, [123456, "Other", "GOOG", "Nasdaq"]])
+    store = _Store()
+    wire = _native(store, target)
+    start = len(wire.starts)
+    before = read_sec_intake_current(store)
+    result = wire.source.advance_periodic_filings(
+        replace(target, research_listing=("XNAS", "GOOG")),
+        deadline=target.price_close_at,
+        max_filings=1,
+    )
+    assert result.research_latest == "listing_unavailable"
+    assert result.checkpoint == before
+    assert len(wire.starts) == start

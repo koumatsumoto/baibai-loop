@@ -31,6 +31,7 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarReceipt,
     SecPeriodicSubmissionMetadata,
     SecTickerExchangeReceipt,
+    SecTickerExchangeRow,
     capture_sec_edgar,
     capture_sec_ticker_exchange,
     read_sec_periodic_submission_metadata,
@@ -69,6 +70,8 @@ from baibai_engine.machine_analysis.observations.financials.sec_periodic_input i
     read_sec_public_filing_index,
 )
 from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (
+    SecListingDirectory,
+    match_sec_directory,
     sec_submissions_request_scope,
 )
 from baibai_engine.storage.objects.r2 import (
@@ -84,6 +87,7 @@ from baibai_jobs.integration.us_sec_daily import (
     USSecDailyTarget,
     USSecIdentityStatus,
     USSecIdentityTarget,
+    latest_periodic_accession,
 )
 from baibai_jobs.integration.us_sec_index_days import sec_index_quarters, select_sec_index_days
 from baibai_jobs.integration.us_sec_intake_plan import (
@@ -512,6 +516,7 @@ class USSecFilingsAdvance:
     # Current attempt only: a validated issuer envelope lacked a matching accession/form/end.
     companyfacts_no_matching_row: frozenset[SecPeriodicAccession] = frozenset()
     discovery_status: USSecIndexDiscoveryStatus | None = None
+    research_latest: str | None = None
 
 
 def _annual_bridge(
@@ -545,16 +550,6 @@ def _annual_bridge(
     if annual.accepted_at >= quarter.accepted_at:
         return None  # Do not fall back to an older year because the nearest is not usable.
     return quarter.accession, annual
-
-
-def _bootstrap_accession(rows: Iterable[SecPeriodicSubmissionMetadata]) -> str | None:
-    """Choose one most recent native reporting period, not the most recent late amendment."""
-    received = tuple(rows)
-    latest_end = max((row.report_end for row in received), default=None)
-    usable = [row for row in received if row.report_end == latest_end and row.form != "10-K/A"]
-    latest_acceptance = max((row.accepted_at for row in usable), default=None)
-    latest = [row.accession for row in usable if row.accepted_at == latest_acceptance]
-    return latest[0] if len(latest) == 1 else None
 
 
 type _InspectedFilings = dict[str, SecPeriodicSubmissionMetadata]
@@ -834,6 +829,7 @@ class USSecDailySource:
         *,
         identity_submissions: SecRawReceipt | None,
         inspected: _InspectedFilings | None,
+        observed_submissions: SecEdgarReceipt | None = None,
         companyfacts_no_matching_row: set[SecPeriodicAccession],
         transport: _WindowTransport,
         deadline: datetime,
@@ -844,6 +840,9 @@ class USSecDailySource:
             key=lambda ref: ref.received_at,
             default=None,
         )
+        if observed_submissions is not None:
+            # Named research supplies the exact verified receipt used for selection.
+            submissions_ref = _save_sec_json(store, observed_submissions)
         if inspected is None:
             try:
                 submissions = (
@@ -1170,12 +1169,47 @@ class USSecDailySource:
             except (OSError, _RetainedSecOriginalNotVerified):
                 continue
             native = read_sec_periodic_submissions(original, cutoff=cutoff)
-            accession = _bootstrap_accession(native.values())
+            accession = latest_periodic_accession(native.values())
             # This slot means only that this exact Submissions was inspected. Future daily
             # notices still refresh it; no filing is marked ready without the archive originals.
             issuers[cik] = SecIssuerReceipts(submissions=ref)
             if accession is not None:
                 yield cik, (accession,), native
+
+    def _named_latest_filing(
+        self,
+        listing: tuple[str, str],
+        directory: SecListingDirectory | None,
+        *,
+        transport: _WindowTransport,
+        deadline: datetime,
+        has_slot: bool,
+    ) -> tuple[SecPeriodicAccession, SecEdgarReceipt, _InspectedFilings] | str:
+        """Select from fresh official Submissions. This selector never writes state."""
+        if directory is None:
+            return "listing_unavailable"
+        cik = next(
+            (
+                row.issuer_cik
+                for (key, _), row in directory.by_listing.items()
+                if key == listing and isinstance(row, SecTickerExchangeRow)
+            ),
+            None,
+        )
+        if cik is None:
+            return "listing_unavailable"
+        if not has_slot:
+            return "budget_exhausted"
+        receipt = self._fresh_json(
+            SecEdgarQuery("submissions", cik), transport=transport, deadline=deadline
+        )
+        if receipt is None:
+            return "submissions_unavailable"
+        native = read_sec_periodic_submissions(receipt, cutoff=self._clock())
+        accession = latest_periodic_accession(native.values())
+        return (
+            ((cik, accession), receipt, native) if accession is not None else "no_eligible_filing"
+        )
 
     def _advance_filing_checkpoint(
         self,
@@ -1194,12 +1228,11 @@ class USSecDailySource:
         acquisition_end = deadline - _FILING_CHECKPOINT_RESERVE
         checkpoint = previous.checkpoint if previous else SecIntakeCurrent()
         proof = target.current_identity(checkpoint, cutoff=started)
-        scope = None
+        directory = None
         if proof is not None:
             original = read_saved_sec_directory(store, proof.directory)
-            rows = read_sec_ticker_exchange(original, cutoff=started)
-            if not isinstance(rows, str):
-                scope = sec_submissions_request_scope(target.listing, rows) or None
+            directory = match_sec_directory(target.listing, original, cutoff=started)
+        scope = (directory.issuer_ciks or None) if directory is not None else None
         completed = frozenset(
             (cik, accession)
             for cik, issuer in checkpoint.issuers.items()
@@ -1208,17 +1241,38 @@ class USSecDailySource:
         )
         last_ref = checkpoint.last_daily_index
         days: dict[date, tuple[SecPeriodicAccession, ...] | None] = {}
-        transport = None
+        transport = _WindowTransport(
+            self._transport,
+            deadline=acquisition_end,
+            clock=self._clock,
+            wait=self._wait,
+            monotonic_clock=self._monotonic,
+            access=self._access,
+        )
         discovery_status: USSecIndexDiscoveryStatus | None = None
-        if scope is not None:
-            transport = _WindowTransport(
-                self._transport,
+        research_key = None
+        observed = None
+        named_rows = None
+        if acquire_originals and target.research_listing is not None:
+            selection = self._named_latest_filing(
+                target.research_listing,
+                directory,
+                transport=transport,
                 deadline=acquisition_end,
-                clock=self._clock,
-                wait=self._wait,
-                monotonic_clock=self._monotonic,
-                access=self._access,
+                has_slot=max_filings > 0,
             )
+            if isinstance(selection, str) or selection[0] in completed:
+                status = selection if isinstance(selection, str) else "already_saved"
+                return USSecFilingsAdvance(
+                    previous,
+                    USSecIntakePlan(checkpoint.scanned_through, (), checkpoint.pending),
+                    {},
+                    research_latest=status,
+                )
+            research_key, observed, named_rows = selection
+            # Named intake changes the one request, not the checkpoint, writer or normal replay.
+            max_filings, expected_index_days = 1, ()
+        if scope is not None:
             index_days: Iterable[date | USSecIndexDiscoveryStatus] = (
                 self._discover_index_days(
                     transport,
@@ -1258,18 +1312,26 @@ class USSecDailySource:
                     break
                 last_ref = _save_sec_daily_index(store, receipt)
                 days[day] = approved.keys
-        plan = plan_us_sec_intake(
-            scanned_through=checkpoint.scanned_through,
-            filings_by_index_day=days,
-            usable_ciks=scope,
-            completed=completed,
-            previous_pending=checkpoint.pending,
-            max_filings=max_filings,
-        )
+        if research_key is None:
+            plan = plan_us_sec_intake(
+                scanned_through=checkpoint.scanned_through,
+                filings_by_index_day=days,
+                usable_ciks=scope,
+                completed=completed,
+                previous_pending=checkpoint.pending,
+                max_filings=max_filings,
+            )
+        else:
+            # A named repair owns no other pending item, even if its current roster changed.
+            plan = USSecIntakePlan(
+                checkpoint.scanned_through,
+                (research_key,),
+                tuple(key for key in checkpoint.pending if key != research_key),
+            )
         issuers = dict(checkpoint.issuers)
         outcomes: dict[SecPeriodicAccession, USSecOriginalStatus] = {}
         companyfacts_no_matching_row: set[SecPeriodicAccession] = set()
-        if acquire_originals and scope is not None and transport is not None and proof is not None:
+        if acquire_originals and scope is not None and proof is not None:
             # The daily cursor remains authoritative. Spare source slots warm the
             # already observed universe without scanning or backdating EDGAR days.
             work = self._filing_work(
@@ -1296,7 +1358,8 @@ class USSecDailySource:
                         accessions,
                         before,
                         identity_submissions=proof.submissions.get(cik),
-                        inspected=inspected,
+                        inspected=named_rows if observed is not None else inspected,
+                        observed_submissions=observed,
                         companyfacts_no_matching_row=companyfacts_no_matching_row,
                         transport=transport,
                         deadline=deadline,
@@ -1348,5 +1411,10 @@ class USSecDailySource:
             else write_sec_intake_current(store, advanced, previous=previous)
         )
         return USSecFilingsAdvance(
-            saved, plan, outcomes, frozenset(companyfacts_no_matching_row), discovery_status
+            saved,
+            plan,
+            outcomes,
+            frozenset(companyfacts_no_matching_row),
+            discovery_status,
+            outcomes.get(research_key, "pending") if research_key is not None else None,
         )

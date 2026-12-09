@@ -73,6 +73,7 @@ from baibai_jobs.integration.us_daily_prices import (
     unverified_sip_symbols,
 )
 from baibai_jobs.integration.us_history_current import retain_current_us_split_prices
+from baibai_jobs.integration.us_research_request import read_research_request
 from baibai_jobs.integration.us_sec_daily import (
     CaptureUSSecIdentity,
     USSecDailyTarget,
@@ -396,13 +397,15 @@ def _capture_sec_identity(
 
 
 def _sec_filing_target(
-    listing: CurrentListingMarket | None, raw: SavedAlpacaSIPDay | None
+    listing: CurrentListingMarket | None,
+    raw: SavedAlpacaSIPDay | None,
+    research_listing: tuple[str, str] | None = None,
 ) -> USSecDailyTarget | str:
     if raw is None or not raw.day.bars:
         return "raw_unavailable"
     if listing is None or not listing.slice.rows:
         return "current_targets_unavailable"
-    return USSecDailyTarget(listing, raw.day.closed_at)
+    return USSecDailyTarget(listing, raw.day.closed_at, research_listing)
 
 
 def _advance_sec_filings(
@@ -446,6 +449,8 @@ def _advance_sec_filings(
     )
     if unreadable:
         report["retained_original_not_verified"] = unreadable
+    if target.research_listing is not None:
+        report["research_latest"] = result.research_latest or "request_window_closed"
     if result.discovery_status is not None:
         report["discovery_status"] = result.discovery_status
     return report
@@ -546,6 +551,7 @@ def run_us_market_daily(
     clock: Callable[[], datetime],
     capture_sec_identity: CaptureUSSecIdentity | None = None,
     sec_source: USSecDailySource | None = None,
+    research_listing: tuple[str, str] | None = None,
 ) -> tuple[int, dict[str, object]]:
     origin = us_market_run_origin(
         run_created_at, clock(), scheduled=scheduled, allow_next_ny_day=True
@@ -705,7 +711,7 @@ def run_us_market_daily(
         )
         financial_deadline = deadline - reserve
         elapsed_ms: dict[str, int] = {}
-        filing_target = _sec_filing_target(current_targets, raw)
+        filing_target = _sec_filing_target(current_targets, raw, research_listing)
         if sec_source is not None:
             can_prepare = raw is not None and split in {"updated", "unchanged", "covered"}
             verified_manual_resume = (
@@ -812,6 +818,14 @@ def run_us_market_daily(
                     elapsed_ms.get("original_replay", "not_run"),
                     elapsed_ms.get("prepare_save", "not_run"),
                 )
+    if research_listing is not None:
+        filings = report.get("sec_filings")
+        complete = (
+            complete
+            and isinstance(filings, dict)
+            and filings.get("research_latest") in {"ready", "already_saved"}
+            and report.get("sec_prepared") in ("updated", "unchanged")
+        )
     return int(not complete), report
 
 
@@ -829,10 +843,17 @@ def main(
             closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as store,
             HTTPTransport(trust_env=False, retries=0) as transport,
         ):
+            research_listing = None
+            if args.event == "workflow_dispatch" and (
+                digest := os.environ.get("SEC_RESEARCH_REQUEST")
+            ):
+                request = read_research_request(store, digest, today=_now().astimezone(_NY).date())
+                research_listing = (request.venue, request.ticker)
             code, report = run_us_market_daily(
                 store,
                 run_created_at=args.run_created_at,
                 scheduled=args.event == "schedule",
+                research_listing=research_listing,
                 credentials=credentials,
                 transport=transport,
                 clock=_now,
