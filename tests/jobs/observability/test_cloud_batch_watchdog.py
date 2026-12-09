@@ -1139,7 +1139,7 @@ def test_economic_acquisition_clock_is_independent_of_the_late_integration(tmp_p
 
 
 def test_market_watchdog_does_not_let_later_edinet_slots_mask_a_missing_market_input_run(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, capsys
 ):
     rows = [
         _run(
@@ -1178,6 +1178,10 @@ def test_market_watchdog_does_not_let_later_edinet_slots_mask_a_missing_market_i
         in message.splitlines()
     )
     assert "未確認の取得枠: inputs (2026-08-03)\n" in message
+    assert "対象日の成功runなし" not in message
+    log = capsys.readouterr().out
+    assert "missing alert delivered" in log
+    assert "no successful run" not in log
     rows.append(
         _run(
             number=3,
