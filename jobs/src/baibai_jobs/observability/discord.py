@@ -364,11 +364,14 @@ def render_message(
                 )
             )
         )
+    # Generation and old-file cleanup both describe the same publication.
+    publication = (step_outcomes or {}).get("machine-publication")
+    if publication in {"failure", "cancelled"} or (
+        outcome == OUTCOME_CANCELLED and publication != "success"
+    ):
+        notice = {"models_ready": False}
     if outcome != OUTCOME_CANCELLED:
-        generation_notice = notice
-        if step_outcomes and step_outcomes.get("machine-publication") in {"failure", "cancelled"}:
-            generation_notice = {"models_ready": False}
-        details.extend(render_generation(generation_notice))
+        details.extend(render_generation(notice))
         if jp_daily_bars_incomplete:
             details.append("公開受入: incomplete_coverage / jquants.daily_bars")
     if (integration_report or {}).get("economic_l1_published") is True:

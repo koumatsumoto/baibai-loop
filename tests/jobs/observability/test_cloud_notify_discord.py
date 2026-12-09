@@ -655,7 +655,8 @@ def test_generation_readiness_does_not_reuse_stale_counts_or_legacy_delta():
     assert discord.render_generation({"models_ready": "true"}) == []
 
 
-def test_retirement_failure_leaves_confirmed_publication_and_shows_cleanup_pending():
+@pytest.mark.parametrize(("outcome", "label"), [("ok", "[DEGRADED]"), ("cancelled", "[CANCELLED]")])
+def test_retirement_failure_leaves_confirmed_publication_and_shows_cleanup_pending(outcome, label):
     notice = {
         "models_ready": True,
         "company_count": 2,
@@ -664,17 +665,17 @@ def test_retirement_failure_leaves_confirmed_publication_and_shows_cleanup_pendi
         "machine": {"superseded_members_removed": False},
     }
     message = render_message(
-        outcome="ok",
+        outcome=outcome,
         asof="2026-10-25",
         failed_steps=[],
         notice=notice,
         url=RUN_URL,
         step_outcomes={"machine-publication": "success"},
     )
-    assert "[DEGRADED]" in message
+    assert label in message
     assert "Machine・Lake公開 成功" in message
     assert "旧Machine転送ファイル: 削除未完了" in message
-    assert "日本株のモデル生成: 2社 / 11件 / 探索母集団2社" in message
+    assert ("日本株のモデル生成: 2社 / 11件 / 探索母集団2社" in message) == (outcome == "ok")
 
 
 def test_unrecognized_nonzero_batch_exit_is_failure_not_legacy_degraded(tmp_path, monkeypatch):
@@ -734,12 +735,13 @@ def test_failed_or_unstarted_batch_does_not_replay_a_successful_notice(
 
 
 def test_cancelled_batch_does_not_claim_success_from_stale_notice(tmp_path, monkeypatch):
-    notice = _notice(tmp_path / "stale.json")
+    notice = _notice(tmp_path / "stale.json", machine={"superseded_members_removed": False})
     _, transport = _run_main(
         tmp_path, monkeypatch, "--batch-exit-code", "0", "--cancelled", "true", notice=notice
     )
     assert "モデル生成" not in _sent(transport)
     assert "モデル統合" not in _sent(transport)
+    assert "現行は公開済み" not in _sent(transport)
 
 
 def test_failed_lake_stage_suppresses_stale_success_count():
@@ -753,11 +755,13 @@ def test_failed_lake_stage_suppresses_stale_success_count():
             "company_count": 2,
             "model_count": 11,
             "screening_summary": {"planned_stocks": 2},
+            "machine": {"superseded_members_removed": False},
         },
         step_outcomes={"machine-publication": "failure"},
     )
     assert "モデル統合: 未完了" in message
     assert "11件" not in message
+    assert "現行は公開済み" not in message
 
 
 def test_deferred_input_text_is_single_line_and_keeps_the_run_link():
