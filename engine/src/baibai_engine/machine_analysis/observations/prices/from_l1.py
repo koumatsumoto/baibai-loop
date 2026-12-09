@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 import pyarrow as pa  # type: ignore[import-untyped]
@@ -20,8 +20,7 @@ from baibai_engine.machine_analysis.observations.prices.jquants_normalization im
     normalize_daily_bars,
 )
 from baibai_engine.machine_analysis.observations.prices.snapshot_contracts import JQUANTS_DAILY_BARS
-from baibai_engine.primitives.jquants_calendar import cash_equity_close_time
-from baibai_engine.primitives.time import JST
+from baibai_engine.primitives.jquants_calendar import cash_equity_close_at
 from baibai_engine.storage.snapshots.models import CoverageStatus
 
 # The old cold Parquet fields were all nullable, independent of the Lake key constraints.
@@ -113,9 +112,7 @@ def rebuild_price_days(
         # Keep the original receipt in L1. A pre-close observation is not a
         # daily close, even after a later session has published. Cross-close
         # page chains have already been rejected by the native reader.
-        provisional = bool(normalized.rows) and request.received_at < datetime.combine(
-            day, cash_equity_close_time(day), JST
-        )
+        provisional = bool(normalized.rows) and request.received_at < cash_equity_close_at(day)
         output[day] = PriceDay(
             day,
             identity,
