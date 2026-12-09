@@ -18,10 +18,12 @@ from baibai_engine.machine_analysis.generation.contracts import (
     InputSnapshot,
 )
 from baibai_engine.machine_analysis.screening.contracts import (
+    JP_DISCOVERY_CODEC,
     SELECTION_CODECS,
     ScreeningSelection,
     validate_selection_source,
 )
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 
@@ -131,8 +133,12 @@ def _decode_publication(
 def _checked_selection(
     parsed: object, identity: str, generation: GenerationMetadata
 ) -> ScreeningSelection:
-    # 保存ヘッダーで市場は確定済み。他市場の形式で全銘柄を再検証しない。
-    selection = SELECTION_CODECS[generation.market].validate_python(parsed)
+    # 現行のJP全銘柄索引は発行時のIDで分かる。旧順位表の候補型を同じ本文に試さない。
+    selection: ScreeningSelection
+    if generation.market == "JP" and identity == discovery_publication_id(generation.generation_id):
+        selection = JP_DISCOVERY_CODEC.validate_python(parsed)
+    else:
+        selection = SELECTION_CODECS[generation.market].validate_python(parsed)
     validate_selection_source(
         selection,
         selection_id=identity,

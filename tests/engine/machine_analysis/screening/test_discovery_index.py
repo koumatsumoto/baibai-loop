@@ -361,12 +361,21 @@ def test_saved_v1_and_new_v3_require_exact_policy_identity(tmp_path, monkeypatch
         store.publish(new_id, v1)
     assert store.publish(new_id, v3)
     assert store.read(old_id) == v1
-    assert store.read(new_id) == v3
+    # The daily JP format is identified by its own publication ID, even on a generic read.
+    from baibai_engine.machine_analysis.screening.contracts import SELECTION_CODECS
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            SELECTION_CODECS["JP"],
+            "validate_python",
+            lambda *_: pytest.fail("current JP index was decoded as a legacy ranking"),
+        )
+        assert store.read(new_id) == v3
 
     def high_peak(*_args, **_kwargs):
         pytest.fail("full index must not combine JSON decoding with schema validation")
 
-    monkeypatch.setattr(discovery_index._CODEC, "validate_json", high_peak)
+    monkeypatch.setattr(discovery_index.JP_DISCOVERY_CODEC, "validate_json", high_peak)
     assert (
         discovery_index.read_discovery_index(path=runs, selection_id=old_id).rows == v1.result.rows
     )
