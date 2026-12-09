@@ -93,7 +93,7 @@ def acquire_archives(
         documents = [(doc_id, 5) for doc_id in candidates]
     else:
         plan = prepare_fact_acquisition(
-            inputs.stored_documents(through=asof)
+            inputs.observed_documents(through=asof)
             if fixed.scope.since is not None or initialize_facts
             else [],
             fixed.scope,
@@ -111,7 +111,7 @@ def acquire_archives(
             "available" if selected is not None else "skipped_not_initialized"
         )
     failed: list[dict[str, str]] = []
-    # A usable prior list can justify a known ZIP, not future annual acquisitions.
+    # A gap does not invalidate known documents, but cannot complete annual initialization.
     annual_failed = bool(list_failed_days)
     downloaded = reused = 0
     for doc_id, source_type in documents:

@@ -14,7 +14,6 @@ from baibai_engine.data_collection.providers.edinet.document_rows import (
 )
 from baibai_engine.data_collection.providers.edinet.list_native import FixedEdinetLists
 from baibai_engine.data_collection.providers.edinet.list_projection import project_document_list
-from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.data_collection.providers.edinet.receipts import EdinetListReceipt
 
 
@@ -30,12 +29,6 @@ class ArchiveListInput:
             doc for doc in self.projected_documents if str(doc["doc_date"]) <= through.isoformat()
         ]
         return document_inputs(documents, self.native_rows)
-
-    def stored_documents(self, *, through: date) -> list[dict[str, Any]]:
-        for day in self.failed_days:
-            if day <= through and day not in self.available_days:
-                raise EDINETProviderError(f"EDINET document coverage failed: {day.isoformat()}")
-        return self.observed_documents(through=through)
 
 
 def read_archive_list_input(fixed: FixedEdinetLists) -> ArchiveListInput:

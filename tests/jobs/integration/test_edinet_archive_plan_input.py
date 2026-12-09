@@ -82,7 +82,7 @@ def test_source_plan_matches_sql_projection_inputs(tmp_path, latest):
     through = DAY + timedelta(days=1)
     with closing(sqlite3.connect(database)) as conn:
         projected = read_stored_documents(conn, through=through)
-    assert inputs.stored_documents(through=through) == projected
+    assert inputs.observed_documents(through=through) == projected
     assert [day.isoformat() for day in inputs.failed_days] == result["failed_days"]
     folded, _ = canonicalize_document_events(projected, origin_start=None)
     assert next(doc for doc in folded if doc["docID"] == "S100ANNUAL")["docDescription"] is None
@@ -102,8 +102,13 @@ def test_unavailable_day_remains_failed_for_annual_planning_but_retains_other_ev
     )
     inputs = read_archive_list_input(fixed)
     assert [doc["docID"] for doc in inputs.observed_documents(through=bad_day)] == ["S100KNOWN"]
-    with pytest.raises(EDINETProviderError, match="coverage failed"):
-        inputs.stored_documents(through=bad_day)
+    database = tmp_path / "comparison.sqlite"
+    materialize_lists(fixed, database)
+    with (
+        closing(sqlite3.connect(database)) as conn,
+        pytest.raises(EDINETProviderError, match="coverage failed"),
+    ):
+        read_stored_documents(conn, through=bad_day)
     assert inputs.available_days == frozenset({DAY})
     assert inputs.failed_days == (bad_day,)
 
