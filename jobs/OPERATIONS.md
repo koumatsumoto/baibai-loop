@@ -123,7 +123,9 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 取得元に接続できない作業環境では、[手動経路](../.github/workflows/us-iex-acceptance.yml)の `sip-close-proof` を使える。対象は依頼で指定するXNAS/XNYSの1銘柄。ティッカーを選んだ後の価格照会に取扱銘柄一覧は使わない。対象立会の確認済み引けから16分以降、次のNY立会の引け前に起動できる。NY暦日全体が遅延幅を過ぎるまでは同じ立会日内の取得終了時刻を固定する。手動発行時の確認は承認された1銘柄の要求を変えないためのもの。取得後の価格・提案の成立条件には使わない。日次・銘柄一覧・提案などの正本は変更しない。
 
-承認済みの作業環境で、`nonce`（UUIDv4）、`ticker`、`venue`、`expected_date`（YYYY-MM-DD）を持つ正規JSONを作り、SHA-256で固定する。[研究依頼の読取元](src/baibai_jobs/integration/us_research_request.py)の `request_key` が示す `baibai-stores` の非公開領域に一度だけ配置し、Actionsには `feed=sip-close-proof` と `research_request` のダイジェストだけ渡す。銘柄・価格はActionsの入力、ログ、artifactへ載せない。
+終値の確認と[最新SEC提出の取得](#米国株の日次入力)には、同じ非公開依頼を使う。R2への書き込みを許可された運用者が、`nonce`（UUIDv4）、`ticker`、`venue`（XNAS／XNYS）、`expected_date`（NYの直近の対象立会日、YYYY-MM-DD）の4項目を用意する。[正規JSON](../engine/src/baibai_engine/primitives/json.py)（キーをソートし、空白・末尾改行なし）のUTF-8バイト列を `body`、そのSHA-256（小文字16進）を `digest` とする。
+
+`baibai-stores` の非公開領域には、既存の [`put_private`](../engine/src/baibai_engine/storage/objects/json.py) を `put_private(store, request_key(digest), body, previous_etag=None)` として一度だけ呼ぶ。これで新規作成時にR2のユーザーメタデータ `sha256=digest` も付く。[読取側](src/baibai_jobs/integration/us_research_request.py)はメタデータと本文の両方を照合するため、ファイル本体だけのアップロードでは受理されない。Actionsに渡すのは `research_request` のダイジェストだけ。終値の確認に限り `feed=sip-close-proof` を併記し、銘柄・価格・依頼本文は入力、ログ、artifactに載せない。
 
 `status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` にある現行形式（`alpaca-sip-close-proof-v2`）の `members` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は提案の受け入れや売買を意味しない。
 
