@@ -206,13 +206,26 @@ uv run baibai-engine opportunity save --db "$OPPORTUNITY_DB" --assessment "$ASSE
 uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB"
 ```
 
-`OPPORTUNITY_DB` は銘柄評価専用ファイルを明示する。保存時のIDと一覧の同じ評価を照合する。保存・読戻しは画面への本番配信とは別。
+`OPPORTUNITY_DB` は査読済み評価を渡すための**専用の作業ファイル**で、台帳でも本番の正本でもない。旧提案の「買い」「見送り」や口座残高から評価を変換しない。Market の日足・会社の財務原本と Runs の観測は現役の入力としてそのまま使い、今回の評価日の価格・株式クラス・権利を確かめて新規に評価・査読する。移行のために一次資料を取り直したり旧Appを書き換えたりしない。
 
-`uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market JP` は**ローカルの配信見本のみ**を出力し、R2には触れない。USも同様。専用DBが読めない状態を「評価0件」で公開してはならない。
+**保存して公開する**。一市場ずつ、次の順で実行する。例の `MARKET=JP` を `US` に変えても手順は同じ。
 
-**市場別の公開**：継続して読み書きできる正本を使う。認証済み `/api/opportunities/jp` または `/api/opportunities/us` で対象市場の公開世代を確かめ、同じコマンドに `--expected-version` でその世代を指定する（配信物が実際にない初回だけ `absent`）。予行で計算した新世代や、読取エラーを上書きの基準にしない。競合したら現行の評価を確かめ直す。配信用の公開先は市場別で、他方の公開を待たない。
+```bash
+MARKET=JP
+# 引数なしの予行はローカルにある評価だけ。既に本番保存済みの他銘柄を含む全件一覧ではない。
+uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET"
+# 査読済み評価を既存の非公開正本に加える。他銘柄は保持する。成功時の正本SHAを次へ渡す。
+SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
+  gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="$SOURCE_SHA"
+```
 
-**初回切替と復旧**：配信物の書戻し確認と画面の受入は別。認証済みの[銘柄評価画面](../web/README.md#表示の意味)で、保存した評価ID・基準価格・対象期間が同じものとして読めてから、通常の閲覧先を切り替える。切替直後に問題が出たら表示入口だけを直前の版に戻し、原因を直して同じ正本を再公開する。新規の銘柄評価・実取引の台帳・市場原本は巻き戻さない。旧提案への変換・二重書込み・恒久的な切替フラグは置かない。
+| 初回切替・復旧 | 完了条件 |
+| --- | --- |
+| 1. 新経路を配備 | 新しい書込・読取を先に配備し、通常の閲覧入口はまだ動かさない。評価元は既存の非公開ストアの `opportunities/current/{jp,us}.json`。Web向け `opportunities/{jp,us}.json` は表示用で、正本への書戻しには使わない。 |
+| 2. 初回の評価を投入 | 日米それぞれで実際の銘柄を評価・査読し、保存する。旧提案、台帳、注文、過去レポートは移さない。未公開・読取エラー・正当な評価0件を区別し、空の配信や合成例では受け入れない。 |
+| 3. 読戻して入口を切替 | 対象とした非公開正本の版から作った**全評価IDの集合**と認証済みAPI `/api/opportunities/jp`・`/api/opportunities/us` の市場別集合が一致することを確認する。[画面](../web/README.md#表示の意味)でも各市場の評価ID・銘柄・株式クラス・価格/価格日・評価期間・結論が保存値と一致してから通常の入口を切り替える。片市場だけの成功やバッチ成功だけで両市場を完了扱いにしない。 |
+| 4. 書込後に配信だけ失敗 | 新規保存や旧版の再投入はせず、**同じ正本SHA**で上記ワークフローを再実行する。別の書込が進みSHAが変わった場合は旧版を強制せず、新しい正本に対象の評価と他銘柄が残っていることを確認して最新の版を公開する。片方の失敗で他市場を巻き戻さない。 |
+| 5. 表示だけを切り戻す | 入口変更だけを取り消したPRを現在のmainから作り、通常のWeb配備で戻す。古いrunの再実行は最新mainとの照合でスキップされ得る。旧App・新正本・市場原本のリセット、配信物やバケットの削除、恒久的な二重書込は不要。 |
 
 <a id="production-proposal-acceptance"></a>
 ## 本番データで新規の売買提案を受け入れる
