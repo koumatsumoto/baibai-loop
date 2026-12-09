@@ -1,0 +1,91 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+
+import { ApiError } from '../src/api/client'
+import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence } from '../src/api/opportunities'
+import type { OpportunityItem } from '../src/api/types'
+import { OpportunityDetail } from '../src/components/OpportunityDetail'
+
+const item = {
+  assessment_id: 'assessment-synthetic', market: 'US', ticker: 'XXXX', share_class: '普通株',
+  currency: 'USD', as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100.00',
+  horizon_end: '2027-12-09', conclusion: 'undetermined',
+  rationale: '<b>原典の留保</b>', countercase: '需要が弱い場合', revisit_when: '次の定期開示',
+  evidence: [
+    { label: '発行体の一次資料', public_url: 'https://www.sec.gov/Archives/edgar/data/1234/report.htm' },
+    { label: '保存資料', public_url: 'https://bucket.r2.cloudflarestorage.com/private/path' },
+  ],
+  current_value_per_share: '110.00', value_discount: '0.0909', value_upside: null,
+  scenarios: [{
+    label: '基本', terminal_value: '110', distributions: '0', profit_per_share: '10', return_fraction: '0.1',
+  }],
+} satisfies OpportunityItem
+
+const frame = {
+  schema_version: 1, status: 'ready', market: 'US', generation: 'd'.repeat(64),
+  published_at: '2026-12-09T12:45:00+00:00', items: [item],
+}
+
+describe('published opportunities', () => {
+  it('shows a reviewed comparison, not an order or allocation, and leaves unestimated results blank', () => {
+    const saved = parseOpportunityView(frame, 'us')
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+    expect(html).toContain('割安度は未確定')
+    expect(html).toContain('100.00 USD')
+    expect(html).toContain('110.00 USD')
+    expect(html).toContain('9.09%')
+    expect(html).toContain('10%')
+    expect(html.match(/未算出/g)).toHaveLength(2)
+    expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
+    expect(html).toContain('href="https://www.sec.gov/Archives/edgar/data/1234/report.htm"')
+    expect(html).toContain('rel="noreferrer noopener"')
+    expect(html).toContain('保存資料')
+    expect(html).not.toMatch(/bucket\.r2|買付株数|現金残高|投入金額|発注指値/)
+  })
+
+  it('shows the two current-value ratios independently of the forward return', () => {
+    const assessed = {
+      ...item, quote_price: '80', current_value_per_share: '100', value_discount: '0.20',
+      value_upside: '0.25', expected_return: null, scenarios: [],
+    }
+    const render = (value: unknown) => renderToStaticMarkup(createElement(OpportunityDetail, {
+      item: parseOpportunityView({ ...frame, items: [value] }, 'us').items[0],
+    }))
+    const html = render(assessed)
+    expect(html).toContain('割安度（評価価値に対して）</dt><dd>20%</dd>')
+    expect(html).toContain('現在の評価価値までの差（比較価格に対して）</dt><dd>25%</dd>')
+    expect(html).toContain('期待収益率</dt><dd>未算出</dd>')
+    expect(render({ ...assessed, value_upside: null })).not.toContain('現在の評価価値までの差')
+    expect(() => render({ ...assessed, value_upside: 0.25 })).toThrow('Invalid opportunity view')
+    expect(() => render({ ...assessed, value_upside: undefined })).toThrow('Invalid opportunity view')
+  })
+
+  it('keeps empty, unpublished, unreadable, and unauthorized distinct', () => {
+    expect(parseOpportunityView({ ...frame, status: 'empty', items: [] }, 'us').status).toBe('empty')
+    expect(() => parseOpportunityView({ ...frame, items: [] }, 'us')).toThrow('Invalid opportunity view')
+    expect(opportunityReadFailure(new ApiError(404, 'missing'))).toBe('unpublished')
+    expect(opportunityReadFailure(new ApiError(403, 'denied'))).toBe('unauthorized')
+    expect(opportunityReadFailure(new TypeError('malformed'))).toBe('error')
+    expect(opportunityReadFailure(new ApiError(500, 'unreadable'))).toBe('error')
+  })
+
+  it('never changes market, currency, or quote date silently', () => {
+    expect(() => parseOpportunityView(frame, 'jp')).toThrow()
+    expect(() => parseOpportunityView({ ...frame, items: [{ ...item, currency: 'JPY' }] }, 'us')).toThrow()
+    expect(() => parseOpportunityView({ ...frame, items: [{ ...item, quote_date: '2026-12-10' }] }, 'us')).toThrow()
+    expect(() => parseOpportunityView({ ...frame, items: [item, item] }, 'us')).toThrow()
+  })
+
+  it.each([
+    'http://www.sec.gov/Archives/edgar/data/1234/report.htm',
+    'https://www.sec.gov.evil.test/Archives/edgar/data/1234/report.htm',
+    'https://www.sec.gov@private.test/Archives/edgar/data/1234/report.htm',
+    'https://localhost/private',
+    'https://www.sec.gov/Archives/edgar/data/1234/report.htm?token=fake',
+    'https://www.sec.gov/private/report',
+    'data:,not-a-link',
+  ])('does not create a link for an unproved public address (%s)', source => {
+    expect(publicOpportunityEvidence(source)).toBeUndefined()
+  })
+})

@@ -29,6 +29,7 @@ from pydantic import BaseModel
 from pydantic.json_schema import models_json_schema
 
 from baibai_web.readmodel.models import DashboardView, OutcomesView
+from baibai_web.readmodel.opportunities import OpportunityView
 from baibai_web.readmodel.proposal_models import LatestProposalView
 from baibai_web.readmodel.us_proposal_models import LatestUSProposalView
 
@@ -46,6 +47,12 @@ ROOT_VIEWS: Mapping[str, type[BaseModel]] = {
     "views/latest-us-proposal.json": LatestUSProposalView,
 }
 
+# Jobs publishes these views independently of the App exporter.
+INDEPENDENT_VIEWS: Mapping[str, type[BaseModel]] = {
+    "opportunities/jp.json": OpportunityView,
+    "opportunities/us.json": OpportunityView,
+}
+
 _GENERATED_HEADER = """\
 // Generated from the Python models in web/backend/src/baibai_web/readmodel/.
 // Run `uv run python -m baibai_web.contracts_export` after changing those models;
@@ -60,8 +67,9 @@ class ContractError(RuntimeError):
 def build_schema() -> dict[str, object]:
     """Emit one JSON Schema document covering every served view."""
 
+    views = {**ROOT_VIEWS, **INDEPENDENT_VIEWS}
     _, generated = models_json_schema(
-        [(model, "serialization") for model in dict.fromkeys(ROOT_VIEWS.values())],
+        [(model, "serialization") for model in dict.fromkeys(views.values())],
         ref_template="#/$defs/{model}",
     )
     definitions = generated.get("$defs", {})
@@ -71,8 +79,14 @@ def build_schema() -> dict[str, object]:
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Baibai Loop read model",
         "schemaVersion": CONTRACT_SCHEMA_VERSION,
-        "roots": {path: f"#/$defs/{model.__name__}" for path, model in sorted(ROOT_VIEWS.items())},
-        "$defs": {name: _always_written(definitions[name]) for name in sorted(definitions)},
+        "roots": {path: f"#/$defs/{model.__name__}" for path, model in sorted(views.items())},
+        "$defs": {
+            # The independent producer may omit optional fields, unlike App materialization.
+            name: definitions[name]
+            if name.startswith("Opportunity")
+            else _always_written(definitions[name])
+            for name in sorted(definitions)
+        },
     }
 
 

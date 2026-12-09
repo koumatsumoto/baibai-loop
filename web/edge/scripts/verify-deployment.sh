@@ -57,7 +57,7 @@ request() {
   if [[ -n "${token}" ]]; then auth=(--header @-); fi
   status="$(http_code "${label} ${path}" "${auth[@]}" --dump-header "${headers}" "${base_url}${path}" <<<"Authorization: Bearer ${token}")"
 
-  if [[ "${status}" != "${expected_status}" ]]; then
+  if [[ "|${expected_status}|" != *"|${status}|"* ]]; then
     printf '%s %s: expected HTTP %s, got %s\n' \
       "${label}" "${path}" "${expected_status}" "${status}" >&2
     return 1
@@ -83,15 +83,17 @@ import json
 import sys
 with open(sys.argv[1], encoding="utf-8") as source:
     contract = json.load(source)
-print("\n".join([*contract["computed"], *contract["routes"]]))
+for path in [*contract["computed"], *contract["routes"]]:
+    print(path, "200|404" if path in contract["independent"] else "200")
 PYTHON
 )"
 mapfile -t paths <<< "${route_lines}"
 
-for path in "${paths[@]}"; do
+for route in "${paths[@]}"; do
+  read -r path expected <<<"${route}"
   request "${path}" '' missing 401
   request "${path}" 'definitely-not-the-view-password' wrong 401
-  request "${path}" "${password}" correct 200
+  request "${path}" "${password}" correct "${expected}"
 done
 
 # Keep a deployed negative check for private reports and raw storage. The Worker

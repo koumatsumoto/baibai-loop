@@ -1,0 +1,121 @@
+import type { OpportunityItem, OpportunityView } from './types'
+import { ApiError } from './client'
+
+export const OPPORTUNITY_MARKETS = {
+  jp: { market: 'JP', currency: 'JPY', label: '日本株', path: '/api/opportunities/jp' },
+  us: { market: 'US', currency: 'USD', label: '米国株', path: '/api/opportunities/us' },
+} as const
+
+// Only public official document paths become outlinks. All other evidence still
+// appears as a label, without echoing private paths, query tokens or storage URLs.
+const PUBLIC_EVIDENCE = {
+  'www.sec.gov': ['/Archives/edgar/data/'],
+  'www.jpx.co.jp': ['/'],
+  'www2.jpx.co.jp': ['/'],
+  'www.fsa.go.jp': ['/'],
+  'disclosure2.edinet-fsa.go.jp': ['/'],
+  'www.federalreserve.gov': ['/'],
+  'fred.stlouisfed.org': ['/series/'],
+  'www.boj.or.jp': ['/'],
+  'www.mof.go.jp': ['/'],
+  'www.ecb.europa.eu': ['/'],
+} satisfies Record<string, readonly string[]>
+
+export function publicOpportunityEvidence(value: string | null | undefined): string | undefined {
+  if (!value) return undefined
+  try {
+    const url = new URL(value)
+    const paths: Readonly<Record<string, readonly string[]>> = PUBLIC_EVIDENCE
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash
+      || !Object.hasOwn(paths, url.hostname)
+      || !paths[url.hostname]?.some(prefix => url.pathname.startsWith(prefix))) return undefined
+    return url.href
+  } catch {
+    return undefined
+  }
+}
+
+export const OPPORTUNITY_CONCLUSIONS = {
+  supported: '割安の根拠あり',
+  not_supported: '割安の根拠なし',
+  undetermined: '割安度は未確定',
+} as const
+
+export type OpportunityMarket = keyof typeof OPPORTUNITY_MARKETS
+
+export function opportunityMarket(value: string | undefined): OpportunityMarket | undefined {
+  return value === 'jp' || value === 'us' ? value : undefined
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function opportunityReadFailure(reason: unknown): 'unpublished' | 'unauthorized' | 'error' {
+  const status = reason instanceof ApiError ? reason.status : undefined
+  return status === 404 ? 'unpublished' : status === 401 || status === 403 ? 'unauthorized' : 'error'
+}
+
+function text(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function decimal(value: unknown): value is string {
+  return typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value))
+}
+
+function probability(value: unknown): value is string {
+  return decimal(value) && Number(value) >= 0 && Number(value) <= 1
+}
+
+function optional(value: unknown, predicate: (value: unknown) => boolean): boolean {
+  return value == null || predicate(value)
+}
+
+function day(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const time = Date.parse(value)
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
+}
+
+function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket]): boolean {
+  if (!record(value) || value.market !== spec.market || value.currency !== spec.currency) return false
+  const { as_of: asOf, quote_date: quoteDate, horizon_end: horizon, quote_price: quote } = value
+  if (!day(asOf) || !day(quoteDate) || !day(horizon) || quoteDate > asOf || asOf >= horizon
+    || !decimal(quote) || Number(quote) <= 0) return false
+  return ['assessment_id', 'ticker', 'share_class', 'rationale', 'countercase', 'revisit_when']
+    .every(key => text(value[key]))
+    && (value.conclusion === 'supported' || value.conclusion === 'not_supported' || value.conclusion === 'undetermined')
+    && Array.isArray(value.evidence) && value.evidence.every(source => record(source)
+      && text(source.label) && optional(source.public_url, text))
+    && Array.isArray(value.scenarios) && value.scenarios.every(scenario => record(scenario)
+      && text(scenario.label) && decimal(scenario.terminal_value) && decimal(scenario.distributions)
+      && decimal(scenario.profit_per_share) && decimal(scenario.return_fraction)
+      && optional(scenario.probability, probability))
+    && ['gi_effect', 'probability_basis'].every(key => optional(value[key], text))
+    && optional(value.probability_kind, kind => kind === 'subjective' || kind === 'observed')
+    && (value.value_upside === null || decimal(value.value_upside))
+    && ['expected_profit_per_share', 'expected_return', 'current_value_per_share', 'value_discount']
+      .every(key => optional(value[key], decimal))
+    && optional(value.probability_of_gain, probability)
+}
+
+export function parseOpportunityView(value: unknown, market: OpportunityMarket): OpportunityView {
+  const spec = OPPORTUNITY_MARKETS[market]
+  if (!record(value) || value.schema_version !== 1 || value.market !== spec.market
+    || typeof value.generation !== 'string' || !/^[a-f0-9]{64}$/.test(value.generation)
+    || typeof value.published_at !== 'string' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(value.published_at)
+    || !Number.isFinite(Date.parse(value.published_at)) || !Array.isArray(value.items)
+    || value.status !== (value.items.length ? 'ready' : 'empty')
+    || !value.items.every(entry => item(entry, spec))) {
+    throw new TypeError('Invalid opportunity view')
+  }
+  const items = value.items as OpportunityItem[]
+  if (new Set(items.map(entry => entry.assessment_id)).size !== items.length) {
+    throw new TypeError('Duplicate assessment in opportunity view')
+  }
+  return {
+    schema_version: 1, market: spec.market, generation: value.generation,
+    status: value.items.length ? 'ready' : 'empty', published_at: value.published_at, items,
+  }
+}

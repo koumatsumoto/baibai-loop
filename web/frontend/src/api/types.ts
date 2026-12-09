@@ -115,6 +115,56 @@ export interface MonexFiscalEPSView {
 
 export type NonEmptyStr = string
 
+export interface OpportunityEvidence {
+  label: string
+  public_url?: string | null
+}
+
+export interface OpportunityItem {
+  assessment_id: string
+  market: 'JP' | 'US'
+  ticker: string
+  share_class: string
+  currency: 'JPY' | 'USD'
+  as_of: string
+  quote_date: string
+  quote_price: string
+  horizon_end: string
+  conclusion: 'supported' | 'not_supported' | 'undetermined'
+  rationale: string
+  countercase: string
+  revisit_when: string
+  evidence: OpportunityEvidence[]
+  gi_effect?: string | null
+  scenarios: OpportunityScenario[]
+  probability_kind?: 'subjective' | 'observed' | null
+  probability_basis?: string | null
+  expected_profit_per_share?: string | null
+  expected_return?: string | null
+  probability_of_gain?: string | null
+  current_value_per_share?: string | null
+  value_discount?: string | null
+  value_upside: string | null
+}
+
+export interface OpportunityScenario {
+  label: string
+  terminal_value: string
+  distributions: string
+  probability?: string | null
+  profit_per_share: string
+  return_fraction: string
+}
+
+export interface OpportunityView {
+  schema_version: 1
+  market: 'JP' | 'US'
+  status: 'ready' | 'empty'
+  generation: string
+  published_at: string
+  items: OpportunityItem[]
+}
+
 export interface OutcomesView {
   error: string | null
   outcomes: PortfolioOutcomeView[]
