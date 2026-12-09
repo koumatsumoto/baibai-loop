@@ -335,6 +335,7 @@ def test_fred_reuses_session_pool_and_cached_bytes_without_affecting_other_hosts
         ({}, b"x" * 8000001),
         ({"Content-Encoding": "gzip"}, gzip.compress(b"x" * 8000001)),
     ],
+    ids=("declared-length", "streamed-length", "decompressed-length"),
 )
 def test_fred_keeps_the_response_size_guard_inside_body_reception(wire, headers, body):
     wire.reply = lambda sid, url: (200, headers, body)
