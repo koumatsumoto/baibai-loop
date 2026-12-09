@@ -6,7 +6,7 @@
 
 該当なし。
 
-## 関連実装・運用・参照箇所（367）
+## 関連実装・運用・参照箇所（357）
 
 - [ ] `engine/src/baibai_engine/__init__.py` | `7a60c499b6946e8dfe22ffd83fd42a36a1bb67e0` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/__init__.py` | `00f6386e4ee98a0fe5982afc200567b32dfc45d7` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -281,16 +281,6 @@
 - [ ] `engine/src/baibai_engine/machine_analysis/screening/selection_query.py` | `b3d767aa7fd22e48f2857585656e6e0b11b6a9d1` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/screening/selection_store.py` | `f158e69d05abf52008407daaaa0c95bfa0c60d31` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/screening/us_financial_projection.py` | `b01a3beb476f36f5c70a3cdbd55d571a8f0a6c5d` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/__init__.py` | `3c7988d92d6be00d77e7fa7cdc9ace50f5b50082` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/dates.py` | `e0cd1caf2ad71019831dc181ff75e9c1da35f2ee` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/jquants_calendar.py` | `abce911e0cc3fe19afee64f5fe8d1a360df561fd` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/json.py` | `c83746711676b8289196f2e26b2137ce8f57d7ad` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/missing.py` | `228ea0002969dc81b293d0eb5418686bc6592fd3` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/numbers.py` | `a6ff9398746f70e5aafb39a6f7be06eaa1bf0113` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/redaction.py` | `0794ffb1d3d21ed5923163fbd4e4b80b3ec3229f` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/stocks.py` | `b99650ed8ce52ef6392650cc15283a5e3f9c0154` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/time.py` | `792c82f4605746e2a15dc95510e2cce819ba3a17` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/primitives/yaml.py` | `6629986931858656d9e0e7f2c3227e1d5b7a56dd` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/py.typed` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `tests/engine/cli/test_cli_seam_position_ops.py` | `d92fc22072d5b75568b02ea6dbb914e9c120ff27` | A:335 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/cli/test_proposal_record_cli.py` | `ed2306ece913f7315da386e55ce270bbcffbcda9` | P:49 | 観測・評価の利用先と口座非依存を確認
@@ -376,7 +366,7 @@
 - [ ] `tests/engine/investment_judgment/workflow/test_technical_financial_context.py` | `9f1078451e36e8ceb84357ebe34ac1476cf8ccca` | O:149,P:123 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_technical_observations_workflow.py` | `9dd39109223e572593b27d9042bdcafd895b0394` | P:17 | 観測・評価の利用先と口座非依存を確認
 
-## 回帰・周辺資材（48）
+## 回帰・周辺資材（44）
 
 - [ ] `tests/engine/cli/test_database_info.py` | `92092988b0b24faddf6557e992c8c813e8864f06` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/cli/test_economic_indicators.py` | `a14ce01cbbd090835fef481ac399b514199ff464` | — | 観測・評価の利用先と口座非依存を確認
@@ -422,12 +412,8 @@
 - [ ] `tests/engine/investment_judgment/workflow/test_valuation_price_context.py` | `3abdf6773cd6765c4d140f9cfd272bb085ae3811` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_valuation_scope_context.py` | `eb481f5e8fde1d4dc8350201bca10767ace889c3` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_workspace_draft_creation.py` | `3b9db6e8380b7a28efa818c87b8431f2ab1e4c4f` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/primitives/test_date_utils.py` | `1434c4cf0f49921314a2e6c9852b2c652531ab3e` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/primitives/test_json.py` | `a963a568c93a02a8e5495a1a2d321ec502f7dc8f` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/primitives/test_missing.py` | `f487b65450dcc63297278d86d47f6fb66538f45a` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/primitives/test_redaction.py` | `55c48dade7e573ed97acd0455d151485bfbc84ae` | — | 観測・評価の利用先と口座非依存を確認
 
-## 確認済み：個別の根拠は各行（59）
+## 確認済み：個別の根拠は各行（73）
 
 - [x] `engine/src/baibai_engine/cli/__init__.py` | `a0cfef237cbf80bd4fe112f957a8cde416fc4d5c` | — | 維持：CLI名前空間のみ。importで外部やDBへ接続しない。 各コマンドの入口と利用先、CLI/契約158件合格。
 - [x] `engine/src/baibai_engine/cli/_record_output.py` | `7dfd27c98d5b08cf27d62d16bebfb38546f7ba1a` | — | 維持：既存Appの確定処理から私有ファイルへの任意出力を独立。出力失敗で記録済みイベントを再送しない。 各コマンドの入口と利用先、CLI/契約158件合格。
@@ -474,6 +460,16 @@
 - [x] `engine/src/baibai_engine/machine_analysis/models/market_context/us_industry.py` | `6983c7fb15d6d1df2b1bd1d584376af3ce689b6e` | — | 維持：4確定終値と2連続セッション・受領時刻に基づく業界比較純関数。為替や不明値を強制補完しない。 L3担当が固定blob・該当callerと独立に照合。
 - [x] `engine/src/baibai_engine/opportunities/__init__.py` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | 維持：空ファイルで、import時に旧売買・残高依存の副作用を作らない。cli/app.pyの遅延dispatchと照合。
 - [x] `engine/src/baibai_engine/opportunities/model.py` | `989ea774d446023a6932ab726469cf1f8cc5aa00` | O:142,A:1,R:1 | 変更：利得と損失・確率・期待値・欠測を分け、根拠のない数値を拒否。独立計算と実原稿で検証。#3629 CI 48328434182。
+- [x] `engine/src/baibai_engine/primitives/__init__.py` | `3c7988d92d6be00d77e7fa7cdc9ace50f5b50082` | — | 維持：共通値型と純粋処理の入口。企業判断や外部I/Oを初期化しない。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/dates.py` | `e0cd1caf2ad71019831dc181ff75e9c1da35f2ee` | — | 維持：暦月を加算し月末を保つ。損益・評価期間の単位を暗黙に営業日へ変換しない。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/jquants_calendar.py` | `abce911e0cc3fe19afee64f5fe8d1a360df561fd` | — | 維持：現物市場の休日区分、当日の公称引け時刻を使う。2024年の延長で昔の日足を現在の締時刻に変えない。銘柄の過去IDは不要。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/json.py` | `c83746711676b8289196f2e26b2137ce8f57d7ad` | — | 維持：Decimalは文字・日付はISO・辞書はキー順に直し、NaNや同名キーを拒否。ゼロ、null、falseを失わないので査読・配信digestで使用可能。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/missing.py` | `228ea0002969dc81b293d0eb5418686bc6592fd3` | — | 維持：Noneや既知の取得元欠測値を認識。正当なゼロ・False・文字列0を未観測にしない。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/numbers.py` | `a6ff9398746f70e5aafb39a6f7be06eaa1bf0113` | — | 維持：有限Decimal入力を検査し、旧JPY計算の表示のみをint/floatへ。新評価の金額文字列とは混同しない。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/redaction.py` | `0794ffb1d3d21ed5923163fbd4e4b80b3ec3229f` | — | 維持：取得失敗に含まれる既知query credentialを伏字にする。任意の本文・ヘッダを出してよい保証ではない。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/stocks.py` | `b99650ed8ce52ef6392650cc15283a5e3f9c0154` | — | 維持：4桁銘柄コードと5桁の発行区分を切分け、普通株と他の権利の合算を防ぐ。現在の入力自体に作用し、過去masterは読まない。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/time.py` | `792c82f4605746e2a15dc95510e2cce819ba3a17` | — | 維持：JST UTC+9の値定義のみ。米国立会日・証拠時刻は各市場のルールで別処理。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/primitives/yaml.py` | `6629986931858656d9e0e7f2c3227e1d5b7a56dd` | — | 維持：SafeLoader共通化。厳密版だけ同名YAMLキーを拒否し、旧調査や新評価の意味を変える自動補完はしない。 主要callerと対応のprimitive回帰49件を確認。
 - [x] `tests/engine/cli/test_opportunity_cli.py` | `3689a88c0ac834a3c90266f6ced55132565d86c6` | O:39 | 維持：日米通貨・別市場、評価日保持、改変査読を検証。#3629公式CI 48328434182。
 - [x] `tests/engine/investment_judgment/stock_assessment/test_cash_share_cb.py` | `ef9d9c871f69ac3b52a3a050a142c5fd1e00682d` | R:9 | 維持：転換条項と希薄化の条件付き感応度を検査。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
 - [x] `tests/engine/investment_judgment/stock_assessment/test_earnings_sensitivity.py` | `16b45e14a9f00ec456d8969213821817766f1152` | — | 維持：利益感応度の期間・通貨・二重調整を検査。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
@@ -482,6 +478,10 @@
 - [x] `tests/engine/opportunities/test_evidence_cli.py` | `917b797393382f505e52ab76e5ed5e672d7561e5` | O:56 | 追加：同一世代からJP/USの対象銘柄・対象市場の観測を選び、無関係な企業は除く。観測と株価を混同しない。#3629 CI 48328434182。
 - [x] `tests/engine/opportunities/test_model.py` | `4b3d60dcc2033c21096ca54f9af712da4e0ac889` | O:8,A:185,R:9 | 変更：比率、符号、株主の権利、欠測、口座情報を判定から切り離すことと根拠なし数値の3例。#3629 CI 48328434182。
 - [x] `tests/engine/opportunities/test_store.py` | `f7c777dfdbba2e9be6667763fc15e681d5858c00` | O:8 | 維持：移行担当がCLI・Jobs・統合を含む確認で実行。再試行・古い版と正本分離を検証（63cdbbd7）。
+- [x] `tests/engine/primitives/test_date_utils.py` | `1434c4cf0f49921314a2e6c9852b2c652531ab3e` | — | 維持：月末跨ぎ・逆向きの月加算でも先の月末を維持。 実装・assertを照合した49ケース合格。
+- [x] `tests/engine/primitives/test_json.py` | `a963a568c93a02a8e5495a1a2d321ec502f7dc8f` | — | 維持：キー並び・型変換、衝突や非有限値の拒否。ゼロと未確定が同じdigestにならない。 実装・assertを照合した49ケース合格。
+- [x] `tests/engine/primitives/test_missing.py` | `f487b65450dcc63297278d86d47f6fb66538f45a` | — | 維持：0/False/文字列0は有値。正当な値とNone/NAを明示区別。 実装・assertを照合した49ケース合格。
+- [x] `tests/engine/primitives/test_redaction.py` | `55c48dade7e573ed97acd0455d151485bfbc84ae` | — | 維持：機密query値のみを伏字にし、一般文字列は変更なし。 実装・assertを照合した49ケース合格。
 - [x] `tools/experiments/measure_limit_outcomes.py` | `e015a9e548cc7ad0446857d6b1e0ced2dea76d2d` | — | 維持：旧台帳の注文期限・安値・未約定を診断。write_private_bytes_newは新規出力のみ、一株の期待損益を注文の約定成績にしない。 呼出先・関連tests/toolsを照合、22本685ケース合格。
 - [x] `tools/experiments/us_iex_acceptance.py` | `3f333549ff914e5872b304027dd8384050f31958` | — | 維持：固定4クラスのIEX日足診断、同一取引日を新規SIP価格の証拠にせず取得結果は簡約。 呼出先・関連tests/toolsを照合、22本685ケース合格。
 - [x] `tools/experiments/us_research_close_capture.py` | `16355b0b8ec2657475997e37abeb753a941a20b0` | P:32 | 維持：取得対象の固定private manifestを先に検証し、原本確認後に新規価格資料を条件付保存・読戻し。台帳や判断を変更しない。 呼出先・関連tests/toolsを照合、22本685ケース合格。
