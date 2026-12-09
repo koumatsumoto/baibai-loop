@@ -6,18 +6,15 @@
 
 該当なし。
 
-## 関連実装・運用・参照箇所（2）
+## 関連実装・運用・参照箇所（1）
 
 - [ ] `tests/engine/machine_analysis/screening/test_discovery_index.py` | `aca49830df5fab42e10c920d8b288f41f1e4005f` | O:64 | 保留：新規生成が当日の保存銘柄計画を包含すること。過去bytesを同一再試行するテストは現役アプリの互換要件と切り分けて整理する候補。 独立査読・基準blob、実assertの位置：72、161、186、222、274行ほか、24件の合格記録。旧版互換だけの仕様を残すかは分けて未解決。
-- [ ] `tests/engine/machine_analysis/screening/test_economic_path_inputs.py` | `27b5e54b56e03b5f5b0837e022934b46c2b3a0fc` | O:452 | 保留：利回り/価格/比較期間は同一の確定観測を使い、前期収益を切替えて有利な数値にしない。旧v4 frozen digestは現行確認とは別。 独立査読・基準blob、実assertの位置：173、188、229、247、255行ほか、58件の合格記録。旧版互換だけの仕様を残すかは分けて未解決。
 
-## 回帰・周辺資材（3）
+## 回帰・周辺資材（1）
 
-- [ ] `tests/fixtures/economic_path_v4.json` | `7f07436d7bf38d1f72c5f94c6a2966b2d2c79258` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/fixtures/research/fixed-market-sector-generations.json` | `b96ba8b43ce452feab4346bbe1214a69ba53c102` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/integration/test_lake_r2_acceptance.py` | `bd51c5600fede81311defc32b42fcbb09bf1430e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 確認済み：個別の根拠は各行（491）
+## 確認済み：個別の根拠は各行（494）
 
 - [x] `.github/workflows/ci.yml` | `43e2ade0e9570e081a34741cb3731d9c98976c84` | — | 維持：PR merge-ref/手動のビルド・pytestを隔離し4ワーカーで検査。通常の市場別本番受入・売買の証明ではない。
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
@@ -223,6 +220,7 @@
 - [x] `tests/engine/machine_analysis/screening/test_activity_context.py` | `a85c8b8adfc3738e14336c37c0fd77617428be74` | — | 維持：同じ売買代金倍率でも絶対規模だけで個社順位は変わらない。ゼロと資料欠損、古い代金は別表示。 独立査読・基準blob、実assertの位置：54、75行ほか、4件の合格記録。
 - [x] `tests/engine/machine_analysis/screening/test_capital_action_input_review.py` | `f1eb9bf8287992f6a3038e477c3c6d2fb1c9aa96` | — | 維持：資本異動後の株数不明は既に経済根拠のある候補だけに入力調査理由を添える。異動の単語や単なる未取得は全社の拒否理由にしない。 独立査読・基準blob、実assertの位置：33、62、83、146行ほか、16件の合格記録。
 - [x] `tests/engine/machine_analysis/screening/test_discovery_source_boundaries.py` | `a8e1c2ef78c80e1cf2b04b1f3afff93709f95541` | — | 維持：株主資本の出典を未加工B/Sや予想と混同しない。イベント件数から株数を作らない。指数は市場・価格基準・日付の同じ座標。 独立査読・基準blob、実assertの位置：20、67、96、122行ほか、13件の合格記録。
+- [x] `tests/engine/machine_analysis/screening/test_economic_path_inputs.py` | `27b5e54b56e03b5f5b0837e022934b46c2b3a0fc` | O:452 | 維持：現在の価値・価格の基準を別に確認する試験を維持。旧v4 hashのassertは保存済み旧提案の明示参照専用であり、現行JP 3,690件の生成・評価の条件ではない。#3646の現行データ全行比較と区別。
 - [x] `tests/engine/machine_analysis/screening/test_economic_paths.py` | `c069b2cd4a53be981a5f58f1b54da48a96b02d9f` | — | 維持：候補上限は有限の調査件数で、利益額/発注上限ではない。保存された根拠・欠測モデルは丸めや推定を追加せず復元。 独立査読・基準blob、実assertの位置：24、29、69、89行ほか、12件の合格記録。
 - [x] `tests/engine/machine_analysis/screening/test_financial_growth.py` | `2f560efd8616896a59f4baa1d7ff02dd7bb1ff56` | — | 維持：増益仮説と独立の営業回復を別ルートで扱う。テクニカル一致や株価が無いだけで財務仮説を却下せず、四半期黒字で通年赤字を書き換えない。 独立査読・基準blob、実assertの位置：94、108、132、160、171行ほか、38件の合格記録。
 - [x] `tests/engine/machine_analysis/screening/test_financial_input_review.py` | `39a1d2f92136087105f59d3490a5919a2768c6a4` | — | 維持：特定財務仮説＋株主資本構成の未確定を、仮説なし、健全性確認済みと区別。他ルートにテクニカルを横展開しない。 独立査読・基準blob、実assertの位置：103、121、145、183、209行ほか、33件の合格記録。
@@ -238,6 +236,7 @@
 - [x] `tests/engine/machine_analysis/screening/test_us_financial_discovery.py` | `19f1d2e807d03845f5e616b0af9283b401e32931` | — | 維持：財務成長は日米共通でテクニカルや価格を必須にしない。営業利益欠測≠損益ゼロ。独立した回復の時価総額は同日・同社の資料。 独立査読・基準blob、実assertの位置：105、129、156、178、195行ほか、24件の合格記録。
 - [x] `tests/fixtures/benchmark-observation/topix-1y.yaml` | `968ac374ffb07373496f64709b0ed0261c2db94a` | — | 維持：合成の配当込みTOPIX期間。型/試算/読み取りの試験専用で実投資のベンチマークリターンとはしない。
 - [x] `tests/fixtures/domain-assessment-proposal-synthetic.json` | `67002af1a686e8654ad068dc68684dbb376dc4af` | A:266,R:8 | 維持：旧StockAssessment＋investment_proposalの合成例。初回seedまたは本番証明に不使用。 独立受入レーンが本文と担当シナリオを照合。
+- [x] `tests/fixtures/economic_path_v4.json` | `7f07436d7bf38d1f72c5f94c6a2966b2d2c79258` | — | 維持：retained_economic_selection.pyで旧正式提案の参照をテストする合成保存物。旧順位を新しいスクリーニング・初期評価に流し込まない。現役の明示旧提案呼出があり保持。
 - [x] `tests/fixtures/edinet/comparisons/S100XU9L_pre.xml` | `58e3a258ac636e30065636183cd798d57c071fed` | — | 維持：S100XU9Lのtype=1表示本表：役割1、locator 3、arc 0。対象要素の本表所属を確認し、抜粋に未収録の表示階層・金額を補わない。 原本→投影・台帳・JPXに関係する9試験ファイル 計364成功＋13 subtests。
 - [x] `tests/fixtures/edinet/comparisons/S100XU9L.json` | `1a6ce9fbb4410bb85e5f83be22561879bedaff30` | — | 維持：16050の提出一覧行、記載会計年度2025-01-01～2025-12-31、提出時刻2026-03-26 15:17を同じdocIDと照合。半期の測定期間はXBRLの当期contextを使う。一覧の年度末は測定日・本番受領時刻ではない。 原本→投影・台帳・JPXに関係する9試験ファイル 計364成功＋13 subtests。
 - [x] `tests/fixtures/edinet/comparisons/S100XU9L.xbrl` | `88548a53680f5ce902339a3d92588dbe93e6e9ba` | — | 維持：S100XU9Lのtype=1抜粋：context 3件、fact 13件。例:RevenueIFRS＠Prior1YearDuration。全factが抜粋内contextを参照。個社調査の過去数値を使う事と、当時の提案を再現する事は別。 原本→投影・台帳・JPXに関係する9試験ファイル 計364成功＋13 subtests。
@@ -297,6 +296,7 @@
 - [x] `tests/fixtures/jpx/trading_halt.html` | `280ccccdba8b194e6b3f01846d803930458a78b8` | — | 維持：対象9941・16:28・終日の停止を同じ行から読む。再開欄のダッシュは勝手に時刻にしない。 JPX実配信でなくnativeデコード用fixture。 原本→投影・台帳・JPXに関係する9試験ファイル 計364成功＋13 subtests。
 - [x] `tests/fixtures/portfolio-ledger/representative.yaml` | `5c39c13a9c2c4d6bfa0e33687407327ec275d9e4` | — | 維持：11件の合成台帳イベント（現金投入・約定・所得・税・コスト・予約と取消等）で台帳再生用。実保有や推奨銘柄を作る入力には使わない。 原本→投影・台帳・JPXに関係する9試験ファイル 計364成功＋13 subtests。
 - [x] `tests/fixtures/portfolio-ledger/valuation-prices.yaml` | `15db41c402dc74d8b6472989090c8ce9ec14dc9b` | — | 維持：2331の試験専用終値1100円、日付とsource_kind test_fixtureを保持。実市場価格や一株評価の保存根拠として使わない。 原本→投影・台帳・JPXに関係する9試験ファイル 計364成功＋13 subtests。
+- [x] `tests/fixtures/research/fixed-market-sector-generations.json` | `b96ba8b43ce452feab4346bbe1214a69ba53c102` | — | 維持：セクターの観測実日と後発取得/欠測の試験（test_sector_observation_date.py）。サンプル数0と実値の違いに使い、旧形式の本番再現要件は増やさない。
 - [x] `tests/helpers/__init__.py` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | 維持：この名前空間の本体は文もない。構文木にimport/実行文なし。配下の実装例 alpaca_assets.py。参照元 tests/engine/investment_judgment/trade_proposal/test_published_market_evidence.py:10。ここで旧資金・実行条件を読み込まない。
 - [x] `tests/helpers/alpaca_assets.py` | `dbff06a2676beb1dd59e736da1f45c4f40f1c01f` | — | 維持・本文確認：短縮立会を含むAlpaca Assetsのwire、venue、UUIDを作って実際の対象選択へ渡す。brokerの現物台帳・現在の上場一覧ではない。 利用元 13 モジュール、すべてtests内。 tests/helpers/alpaca_assets.py#L15 asset → tests/jobs/integration/test_us_daily_plan.py#L210 test_alpaca_split_history_does_not_start_at_current_roster_discovery; 該当利用元モジュール 5/5 件合格。。本体の依存ではない。
 - [x] `tests/helpers/archived_technical_financial.py` | `629b8ebb7104a32ccc509fc21abd247dc390cc0a` | — | 維持・本文確認：廃止した技術×財務の候補順を明示した過去fixtureを作る。現行の候補政策や並び順を過去から再計算しない。 利用元 10 モジュール、すべてtests内。 tests/helpers/archived_technical_financial.py#L55 stored_publication → tests/engine/machine_analysis/screening/test_discovery_index.py#L33 fixed; 該当利用元モジュール 24/24 件合格。。本体の依存ではない。
