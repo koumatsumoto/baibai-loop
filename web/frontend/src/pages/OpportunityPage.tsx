@@ -19,6 +19,20 @@ type ReadState =
 
 const PUBLISHED_AT = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tokyo' })
 
+// Compare only the explicitly authored cases. These are not odds or bounds on all outcomes.
+function ScenarioOutcomes({ item }: { item: OpportunityItem }) {
+  const [first, ...others] = item.scenarios
+  if (!first) return null
+  let low = first
+  let high = first
+  for (const sample of others) {
+    if (Number(sample.profit_per_share) < Number(low.profit_per_share)) low = sample
+    if (Number(sample.profit_per_share) > Number(high.profit_per_share)) high = sample
+  }
+  const describe = (scenario: typeof first) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, item.currency)}`
+  return <span className="break-words text-sm">提示シナリオの1株損益 {describe(low)}{high !== low && ` ／ ${describe(high)}`}</span>
+}
+
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
   return (
     <SectionCard title={`評価済み候補 · ${items.length}件`}>
@@ -36,7 +50,12 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
               <span className="text-sm text-muted-foreground">評価期間 {item.as_of}〜{item.horizon_end}</span>
               <span className="line-clamp-2 break-words text-sm">{item.rationale}</span>
               {item.value_discount != null && <span className="text-sm">現在価値に対する割安度 {formatFraction(item.value_discount)}</span>}
-              {item.expected_return != null && <span className="text-sm">期待収益率 {formatFraction(item.expected_return)}</span>}
+              {item.expected_return != null ? <span className="text-sm">期待収益率 {formatFraction(item.expected_return)}</span> : (
+                <>
+                  <ScenarioOutcomes item={item} />
+                  <span className="line-clamp-2 break-words text-sm text-muted-foreground">再評価する条件：{item.revisit_when}</span>
+                </>
+              )}
             </Link>
           </li>
         ))}
