@@ -1,23 +1,13 @@
 # 2. L1→L2→L3・銘柄評価
 
-[全体索引](README.md)。対象コミット `b17e746200d657f23944830a4a2e65f83a17137b`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `268206217105e378fa49559b5706e7b532a25488`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
 該当なし。
 
-## 関連実装・運用・参照箇所（277）
+## 関連実装・運用・参照箇所（235）
 
-- [ ] `engine/src/baibai_engine/investment_judgment/contracts.py` | `a695b378c3fc559ecb69e8e205bc16060d1b60f2` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/draft_files.py` | `fa2d4a33ae18d00615dec43069a09d7e1eff2697` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/changes.py` | `efd9161be183e6eb300940aeafa2bda25595dc92` | P:18,R:17 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/context.py` | `8cac6133bd63e806048d916db9d52d727725cfdc` | P:24,A:38,R:19 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/coverage.py` | `545ecf6e61fa40d5715b57d5a892aa62d44f7559` | P:21 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/document.py` | `e7000035dd4eb5d9bc3374ed58eafc2d42fccf48` | R:21 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/holdings.py` | `7ec2ff8aa761f90e451db3a7f768160b5f702f2a` | P:15,A:25 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/query.py` | `d3365edc5aa638e9bc95be8fa755d8e528da3d10` | P:29,R:26 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/store.py` | `2e5b6454da48000f87587aa0cabf73526f0402d1` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/us_research_admission.py` | `9056fca011280a76ed6b5cf643ad8093851f429d` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/book_prices.py` | `76fe0af0e38022dc69c8a70e9ed66757fbb4a715` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/case_screening.py` | `689761400c399e79f345161e4447ee34c13c5057` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/company_growth_projection.py` | `6b94f10fef56f3cdef1183a86fb2dbc02b7c5fc9` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -243,38 +233,6 @@
 - [ ] `tests/engine/cli/test_proposal_record_cli.py` | `ed2306ece913f7315da386e55ce270bbcffbcda9` | P:49 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/cli/test_research_export_sources.py` | `f654aa617b6b9f8c25cfcadeb531522051a1fb4c` | O:136 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/cli/test_saved_record_export_failures.py` | `2bd2182e61f1f6200367e573a70e022b60c657d6` | R:15 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/brief_data.py` | `1d804b672c0e91e87b0d1a9a6ea0db8feee196a5` | R:10 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_brief_hypotheses.py` | `dea33fb3aa5ff3930ee07268ac4b542be05bf3a6` | R:45 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_brief_questions.py` | `9c6f4a681e282a3e040d253bf641f27f8ffe53c8` | R:15 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_brief_realization.py` | `4e6348e5363f515aca7ef5402ad921059c2a416c` | R:15 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_brief_value_capture.py` | `d38b9b2c791a98eea57f0931c66d474317f916be` | R:119 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_brief_value_gap.py` | `21821647811014530e80f9a1c692a046fafd7998` | R:15 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_persistence.py` | `d4321df9e8bd8e8e1529d2dc873e70e74dd9ee2d` | R:29 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_price_clock.py` | `2eaa0938e71371a486fd46f88ab4bf95b1f7d340` | R:22 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_revisit_countercase.py` | `0891ac83935595c38231eae7cac73baf5a3404f4` | R:21 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_revisit_price_value.py` | `74fa4f0808f8d8ada1d136cb091b227971332fa1` | R:6 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_revisit_review_scope.py` | `b55566b013943499f878f9153ece93cabab7f837` | R:14 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_revisit_valuation_context.py` | `038ba9cd2fc71fd4388edfabee2f7b37ed719b22` | R:8 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/judgment_retrospective/test_holding_review_history.py` | `ad98519123dffd6eccf8a50eecb740d57858a589` | P:18 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/judgment_retrospective/test_judgment_retrospective_cli.py` | `14ecb8f5f8cb22cfc29f457eadf93da3a2310961` | A:117,R:10 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/judgment_retrospective/test_judgment_retrospective_persistence.py` | `735408ef190d4769aadd196e0072020080f95223` | P:29,R:28 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/judgment_retrospective/test_retrospective_market_context.py` | `6492e37fe60edf3561347a6cc67c4bcc818658ab` | P:10,R:25 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/judgment_retrospective/test_retrospective_proposal_records.py` | `112ec0c0a645e0a6f5c9ba79d420e5d502873374` | P:25 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/judgment_retrospective/test_review_changes.py` | `235836ff5d8a416d03127a3cf90420c3e1835729` | R:70 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_adjusted_price_evidence.py` | `7d271a27fda41ce0b4d8ee8dbe072b5b8889f417` | R:17 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_assessment_refresh.py` | `d2b1c56cac060bf8c114dd1957de4eb2009ec426` | R:21 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_evaluation_cli.py` | `64993f17793340374bda350962c0c9e3a0fd4eb7` | R:13 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_nested_publication.py` | `90a9cf06361cbb7ebaec1fca7167a8687977e8c8` | R:11 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_ratio_dates.py` | `1724177cee19816c10a07c908baccfcbf088478b` | R:9 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_refresh_change_scope.py` | `8ce3f507e5cce54f236989337b71d42939745aa7` | R:17 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_reviewed_assessment.py` | `06aabc2c887195f0d0d85c32c7101859698038b4` | R:16 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_share_facts.py` | `f981ed38d00dd95c8791f16c468f6f70a4f61382` | R:8 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_stock_assessment.py` | `c5a1f56e48e66e9e62d0b70a4694abee5b214898` | P:41,A:190,R:24 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_two_case_balance.py` | `d5410f6812277ef5851ad7192d2c670c17ecb6ad` | P:20,A:146,R:11 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/test_authoring_exports.py` | `b572dacd841194f2086b7a6a4c7e66166e79f9ea` | P:52,R:15 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/test_dependent_app_writes.py` | `a69d62ba3396fff1a384b9b5a36888f36d35bdd9` | P:35 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/test_jst_dates.py` | `b99f912cdfcd85d5b439dac61ef890c275f3ff86` | P:18,R:12 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/test_saved_judgment_readers.py` | `679eee1a81e9d47cba3f2136584a6e3e698d7eb7` | P:28,R:20 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_assessment_workspace.py` | `7155038c207fc324c5a8f36d23a7e9ec73233fc7` | P:353,R:25 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_discovery_questions.py` | `b6024d67650ba84aa4a0e95eb369c3150602f993` | O:343 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_generated_research_inputs.py` | `71e80d96c6bd1651b6ff5d4317ec9d8f471116b7` | P:14 | 観測・評価の利用先と口座非依存を確認
@@ -286,7 +244,7 @@
 - [ ] `tests/engine/investment_judgment/workflow/test_technical_financial_context.py` | `9f1078451e36e8ceb84357ebe34ac1476cf8ccca` | O:149,P:123 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_technical_observations_workflow.py` | `9dd39109223e572593b27d9042bdcafd895b0394` | P:17 | 観測・評価の利用先と口座非依存を確認
 
-## 回帰・周辺資材（44）
+## 回帰・周辺資材（38）
 
 - [ ] `tests/engine/cli/test_database_info.py` | `92092988b0b24faddf6557e992c8c813e8864f06` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/cli/test_economic_indicators.py` | `a14ce01cbbd090835fef481ac399b514199ff464` | — | 観測・評価の利用先と口座非依存を確認
@@ -294,12 +252,6 @@
 - [ ] `tests/engine/cli/test_reading_cli.py` | `d9c2506272c36ee721e365cef19ef5b6c5ddbd28` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/cli/test_saved_technical_analysis.py` | `d7173822fa82d5d6745cf3a78878fbecd8c9206b` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/cli/test_shared_research_context.py` | `e70f3bb97df7f416fe2cee8232c8775948f39f25` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_brief_evidence.py` | `903093ebdae3b69ad09c79d2fe37723f1db7a12b` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/company_research/test_company_research_cli.py` | `e6a8f82ef32f13c8e800a660ce672ff7953f9bc3` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/judgment_retrospective/test_proposal_review_coverage.py` | `69e3b63ba16a889675d9c57f5dc401e2142fbf9f` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/market_assessment/test_assessment.py` | `765a80463954e21e10e83b4ae4cffdef8b1c8b57` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/market_assessment/test_recorded_envelope.py` | `3f49523f5fa234aa0a80f74317f1847f465592da` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/test_review_lifecycle.py` | `d379c74143d02565a689b2ee3d44f91ac3de7445` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_book_price_comparison.py` | `1f74e9127f1eafa2685539809d4f850396574de8` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_capital_action_review_context.py` | `12733fdb04749db9dad68f967b1f860396c458e0` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_discovery_handoff.py` | `2319c88286595740b059bf5e15080aae6baff452` | — | 観測・評価の利用先と口座非依存を確認
@@ -333,7 +285,7 @@
 - [ ] `tests/engine/investment_judgment/workflow/test_valuation_scope_context.py` | `eb481f5e8fde1d4dc8350201bca10767ace889c3` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_workspace_draft_creation.py` | `3b9db6e8380b7a28efa818c87b8431f2ab1e4c4f` | — | 観測・評価の利用先と口座非依存を確認
 
-## 確認済み：個別の根拠は各行（153）
+## 確認済み：個別の根拠は各行（201）
 
 - [x] `engine/src/baibai_engine/__init__.py` | `7a60c499b6946e8dfe22ffd83fd42a36a1bb67e0` | — | 維持：この名前空間の本体は文書文字列のみ（Automation package behind Baibai Loop, exposed as `baibai-engine`.）。構文木にimport/実行文なし。配下の実装例 cli/_record_output.py。参照元 tests/engine/investment_judgment/test_dependent_app_writes.py:12。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/cli/__init__.py` | `a0cfef237cbf80bd4fe112f957a8cde416fc4d5c` | — | 維持：CLI名前空間のみ。importで外部やDBへ接続しない。 各コマンドの入口と利用先、CLI/契約158件合格。
@@ -367,10 +319,19 @@
 - [x] `engine/src/baibai_engine/investment_judgment/company_research/document.py` | `e66291db7d6a07ad13b4378a5b249d50531b12cc` | — | 維持：旧調査記録の確認可能な原典・反証は再調査の材料。記録の数値そのものは今の価格や評価ではない。 L3担当が固定blob・該当callerと独立に照合。
 - [x] `engine/src/baibai_engine/investment_judgment/company_research/query.py` | `ebdca3d6dca04a5db64922cc605913dfcac2cc97` | R:28 | 維持：過去記録をticker順に再訪する。最新の割安候補順位とは別。 L3担当が固定blob・該当callerと独立に照合。
 - [x] `engine/src/baibai_engine/investment_judgment/company_research/store.py` | `08a09f967b673ca92fca04a3d28221144fb708e8` | — | 維持：旧会社調査の明示保存。旧スナップショットを通常の1株評価の査読に流用しない。 L3担当が固定blob・該当callerと独立に照合。
+- [x] `engine/src/baibai_engine/investment_judgment/contracts.py` | `a695b378c3fc559ecb69e8e205bc16060d1b60f2` | — | 維持：旧JP4桁/英数字・7観点契約。米国銘柄の識別や新一株評価モデルに流用しない。 固定blob＋関連55テスト合格。
+- [x] `engine/src/baibai_engine/investment_judgment/draft_files.py` | `fa2d4a33ae18d00615dec43069a09d7e1eff2697` | — | 維持：明示CLIのYAMLのみ、失敗時に入力本文を漏らさない。実運用の査読済みと別。 固定blob＋関連55テスト合格。
 - [x] `engine/src/baibai_engine/investment_judgment/independent_review/__init__.py` | `fd1253d3311fd179a9e803d7c65ae4dfa7734861` | — | 維持：この名前空間の本体は文書文字列のみ（作者と独立した根拠・仮定・算術の検証契約。）。構文木にimport/実行文なし。配下の実装例 contracts.py。参照元 engine/src/baibai_engine/cli/stock_assessment.py:17。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/investment_judgment/independent_review/contracts.py` | `ca63f01bc08b4242cf73baa4b537df5eacc867eb` | R:41 | 維持（旧正式提案とは隔離）：証拠SHAと再計算を結び付ける旧稿の独立査読。旧aliasを新評価の必須字段へは移植しない。 関連旧Assessment・Workspace 566件。
 - [x] `engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py` | `93bb0b54fa08cc118c711bb8a2b402fd9ed06fc7` | — | 維持（旧正式提案とは隔離）：旧稿→署名査読→旧正式提案の時系列を定義。新しい機会評価の実体は別。 関連旧Assessment・Workspace 566件。
 - [x] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/__init__.py` | `393d371aaba081f64ded786b39d3e0794e39700c` | — | 維持：この名前空間の本体は文書文字列のみ（特定の旧判断と後日観測の照合。現在評価や運用成績は所有しない。）。構文木にimport/実行文なし。配下の実装例 changes.py。参照元 tests/engine/investment_judgment/judgment_retrospective/test_judgment_retrospective_persistence.py:17。ここで旧資金・実行条件を読み込まない。
+- [x] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/changes.py` | `efd9161be183e6eb300940aeafa2bda25595dc92` | P:18,R:17 | 維持：新受領は元案を振り返るための問い。現在の割安結論にしない。 固定blob＋関連55テスト合格。
+- [x] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/context.py` | `8cac6133bd63e806048d916db9d52d727725cfdc` | P:24,A:38,R:19 | 維持：過去の原案、後日証拠と任意の保有台帳を分ける。評価だけなら台帳を読まない。 固定blob＋関連55テスト合格。
+- [x] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/coverage.py` | `545ecf6e61fa40d5715b57d5a892aa62d44f7559` | P:21 | 維持：良否の集計対象は元案に含む項目。範囲外を含む市場勝率と表示しない。 固定blob＋関連55テスト合格。
+- [x] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/document.py` | `e7000035dd4eb5d9bc3374ed58eafc2d42fccf48` | R:21 | 維持：記入者の判断とその資料・未解消疑問を独立させる。 固定blob＋関連55テスト合格。
+- [x] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/holdings.py` | `7ec2ff8aa761f90e451db3a7f768160b5f702f2a` | P:15,A:25 | 維持：同一保有期間だけに前回確認を紐付ける。別期間を新機会へ加点しない。 固定blob＋関連55テスト合格。
+- [x] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/query.py` | `d3365edc5aa638e9bc95be8fa755d8e528da3d10` | P:29,R:26 | 維持：過去一件の明示scaffold/get/list、現行評価の初期投入には使わない。 固定blob＋関連55テスト合格。
+- [x] `engine/src/baibai_engine/investment_judgment/judgment_retrospective/store.py` | `2e5b6454da48000f87587aa0cabf73526f0402d1` | — | 維持：旧判断の追加・訂正に限定し、現行の市場別の評価正本を変更しない。 固定blob＋関連55テスト合格。
 - [x] `engine/src/baibai_engine/investment_judgment/market_assessment/__init__.py` | `4174ad08cf03bb19df7075d1d1f4a724ca124b6a` | — | 維持：旧Appの市場判断の名前空間。新評価の市場観測はここから読まない。 L3担当が固定blob・該当callerと独立に照合。
 - [x] `engine/src/baibai_engine/investment_judgment/market_assessment/models.py` | `bb1b19918bc42393e7db07d41cc1aa4f5349bae1` | — | 維持：旧V6/V7の判断保存契約。新しい市場観測を過去判断復元で代用しない。 L3担当が固定blob・該当callerと独立に照合。
 - [x] `engine/src/baibai_engine/investment_judgment/market_assessment/projection.py` | `39904ba51ef8dddcf694a9f10c4693965eb439ab` | — | 維持：旧3/4/5を変換し、セクター配分やsizing注意を旧提案へ渡す。新通常経路に移植しない。旧経路廃止時の整理候補として報告。 L3担当が固定blob・該当callerと独立に照合。
@@ -387,6 +348,7 @@
 - [x] `engine/src/baibai_engine/investment_judgment/stock_assessment/store.py` | `bf5c0a356a10734aad97d343565ae2a86970b8c4` | R:20 | 維持（旧正式提案とは隔離）：旧App内の祖先・履歴順と査読の確定を扱う。機会評価は旧App・過去IDを要さない。 関連旧Assessment・Workspace 566件。
 - [x] `engine/src/baibai_engine/investment_judgment/stock_assessment/valuation.py` | `c793eb55b58daecdb63c2915e7bffe4744a8a640` | R:10 | 維持（旧正式提案とは隔離）：旧resolvedの正要求利率は旧評価契約。これを現在の機会の足切り条件に移植しない。 関連旧Assessment・Workspace 566件。
 - [x] `engine/src/baibai_engine/investment_judgment/stock_assessment/wait_comparison.py` | `3858489434bd8db308c5dcc924291a280a96ccf3` | R:12 | 維持（旧正式提案とは隔離）：口座残高・ロット・指値を使う人手の比較だが注文しない。新しい市場全体順位の依存にしない。 関連旧Assessment・Workspace 566件。
+- [x] `engine/src/baibai_engine/investment_judgment/us_research_admission.py` | `9056fca011280a76ed6b5cf643ad8093851f429d` | — | 維持：名指しUSは当日取扱一覧の採用有無を条件にせず、同一完了営業日・締切で求める。次営業日や場中の未来価格を混入しない。 固定blob＋関連55テスト合格。
 - [x] `engine/src/baibai_engine/investment_judgment/workflow/__init__.py` | `f7354c8f73e87565b51234edb6214bb6ff98e0e5` | — | 維持：この名前空間の本体は文書文字列のみ（調査対象・入力を固定し、判断作業の進行と保存成果からの再開を合成する。）。構文木にimport/実行文なし。配下の実装例 book_prices.py。参照元 tests/engine/investment_judgment/trade_proposal/test_proposal_service.py:53。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/investment_judgment/workflow/operation/__init__.py` | `2d8b3e6e3c7de3cdf1672fabdc632ba10d777bcd` | — | 維持：この名前空間の本体は文書文字列のみ（Current operation workspace and immutable completed results.）。構文木にimport/実行文なし。配下の実装例 models.py。参照元 tests/contracts/test_app_write_version_boundary.py:21。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/investment_judgment/workflow/workspace/__init__.py` | `59d06bd5852c30e584bf158ca3d08b23db07ec76` | — | 維持：公開名はprepare/resume/scaffold/promote・既存のエラー型への再exportのみ。旧組織のadmission・publishを普通のJP/US評価へ呼び出さない。test_assessment_workspace等。 関連6ファイルで379件合格。
@@ -434,10 +396,48 @@
 - [x] `engine/src/baibai_engine/primitives/time.py` | `792c82f4605746e2a15dc95510e2cce819ba3a17` | — | 維持：JST UTC+9の値定義のみ。米国立会日・証拠時刻は各市場のルールで別処理。 主要callerと対応のprimitive回帰49件を確認。
 - [x] `engine/src/baibai_engine/primitives/yaml.py` | `6629986931858656d9e0e7f2c3227e1d5b7a56dd` | — | 維持：SafeLoader共通化。厳密版だけ同名YAMLキーを拒否し、旧調査や新評価の意味を変える自動補完はしない。 主要callerと対応のprimitive回帰49件を確認。
 - [x] `tests/engine/cli/test_opportunity_cli.py` | `3689a88c0ac834a3c90266f6ced55132565d86c6` | O:39 | 維持：日米通貨・別市場、評価日保持、改変査読を検証。#3629公式CI 48328434182。
-- [x] `tests/engine/investment_judgment/stock_assessment/test_cash_share_cb.py` | `ef9d9c871f69ac3b52a3a050a142c5fd1e00682d` | R:9 | 維持：転換条項と希薄化の条件付き感応度を検査。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
-- [x] `tests/engine/investment_judgment/stock_assessment/test_earnings_sensitivity.py` | `16b45e14a9f00ec456d8969213821817766f1152` | — | 維持：利益感応度の期間・通貨・二重調整を検査。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
-- [x] `tests/engine/investment_judgment/stock_assessment/test_price_value.py` | `0012c87578c5fb01245eaacd6f50b6385c5b1d3a` | R:17 | 維持：基準株に紐づく価格と売買判断の契約。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
-- [x] `tests/engine/investment_judgment/stock_assessment/test_research_calculation.py` | `d891fa43ef0be546c22caa6c21be7cef08663d63` | A:506,R:18 | 維持：JPYの旧調査計算・仮数量・pmaxには旧画面用の契約がある。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
+- [x] `tests/engine/investment_judgment/company_research/brief_data.py` | `1d804b672c0e91e87b0d1a9a6ea0db8feee196a5` | R:10 | 維持（fixture）：1234・example.testの合成根拠。旧ResearchとAssessmentの両方で、資料の取得日／作成日、未解決と反証、査読根拠を別に確認する3テストモジュールの共有生成関数。金銭・本番の銘柄評価ではない。
+- [x] `tests/engine/investment_judgment/company_research/test_brief_evidence.py` | `903093ebdae3b69ad09c79d2fe37723f1db7a12b` | — | 維持（旧経路）：再訪カタログは共通資料の調査時刻と取得時刻を区別し、未確定の会社予想を確定証拠にしない。 test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_unknowns:18 等、assert 39・123行。対象ファイル6件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_brief_hypotheses.py` | `dea33fb3aa5ff3930ee07268ac4b542be05bf3a6` | R:45 | 維持（旧経路）：当時の支持・反証・未解決を並び順付きで扱い、都合のよい支持だけを抽出しない。 test_later_refutation_and_unknown_are_excerpts_in_original_relative_order:28 等、assert 35・191行。対象ファイル26件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_brief_questions.py` | `9c6f4a681e282a3e040d253bf641f27f8ffe53c8` | R:15 | 維持（旧経路）：省略した問いの数と残った抜粋を区別。省略は「問題解消」の意味ではない。 test_unshown_questions_are_counted_without_changing_saved_text_order_or_stance:57 等、assert 64・151行。対象ファイル18件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_brief_realization.py` | `4e6348e5363f515aca7ef5402ad921059c2a416c` | R:15 | 維持（旧経路）：過去に考えた価値実現時期は現在の売買適格性ではない。再表示しても新しい見込み日付にしない。 test_catalog_and_selection_brief_keep_historical_realization_without_retiming:43 等、assert 59・106行。対象ファイル3件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_brief_value_capture.py` | `d38b9b2c791a98eea57f0931c66d474317f916be` | R:119 | 維持（旧経路）：普通株主までの利益帰属に関する調査を参照できるが、それだけでは新しい銘柄の割安結論にも買いにもならない。 test_value_capture_only_research_reaches_catalog_and_selection_without_adoption:58 等、assert 66・158行。対象ファイル4件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_brief_value_gap.py` | `21821647811014530e80f9a1c692a046fafd7998` | R:15 | 維持（旧経路）：過去の価格乖離説明を抜粋しても現在価格や売買スタンスを書き換えず、文字切れを明示。 test_saved_value_gap_reaches_revisit_without_price_or_stance_changes:22 等、assert 38・62行。対象ファイル2件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_company_research_cli.py` | `e6a8f82ef32f13c8e800a660ce672ff7953f9bc3` | — | 維持（旧経路）：途中の草稿保存は調査実行の証拠だけ。調査が揃った／今割安だと扱わない。 test_partial_authoring_and_revisit_cli:11 等、assert 14・143行。対象ファイル1件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_persistence.py` | `d4321df9e8bd8e8e1529d2dc873e70e74dd9ee2d` | R:29 | 維持（旧経路）：部分調査や出典取得失敗を残してもstock_assessmentを新設せず、独立査読済みの評価の証拠にしない。 test_partial_search_failure_save_and_exact_read_has_no_valuation_or_review:105 等、assert 109・610行。対象ファイル34件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_price_clock.py` | `2eaa0938e71371a486fd46f88ab4bf95b1f7d340` | R:22 | 維持（旧経路）：会社資料の取得時刻と価格観測の時刻を区別。後から知った価格を先に分かっていたとしない。 test_new_research_price_clock_matches_assessment:94 等、assert 107・387行。対象ファイル19件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_revisit_countercase.py` | `0891ac83935595c38231eae7cac73baf5a3404f4` | R:21 | 維持（旧経路）：旧原稿の反対仮説を取り出す時、別銘柄や新しい原稿の反証で置換しない。 test_countercase_follows_exact_assessment_to_catalog_and_candidate_context:72 等、assert 78・231行。対象ファイル9件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_revisit_price_value.py` | `74fa4f0808f8d8ada1d136cb091b227971332fa1` | R:6 | 維持（旧経路）：同じ観測終値で異なる仮定の当時評価があり得る。当時の希望取得上限は現在の注文ではない。 test_catalog_distinguishes_authored_cases_at_the_same_old_quote:31 等、assert 51・115行。対象ファイル7件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_revisit_review_scope.py` | `b55566b013943499f878f9153ece93cabab7f837` | R:14 | 維持（旧経路）：査読者が見た一次資料と著者の反証、調べていない部分は別。過去の独立査読を今回の査読に繰り入れない。 test_exact_review_keeps_its_check_clock_scope_and_countercase_separate:18 等、assert 39・81行。対象ファイル4件合格。
+- [x] `tests/engine/investment_judgment/company_research/test_revisit_valuation_context.py` | `038ba9cd2fc71fd4388edfabee2f7b37ed719b22` | R:8 | 維持（旧経路）：過去に価額不明だった理由と、その後の市場価格を混ぜて解決済みにしない。 test_exact_valuation_state_and_reason_reach_brief_without_current_price_inference:14 等、assert 41・54行。対象ファイル3件合格。
+- [x] `tests/engine/investment_judgment/judgment_retrospective/test_holding_review_history.py` | `ad98519123dffd6eccf8a50eecb740d57858a589` | P:18 | 維持（旧経路）：売却後の買い直しは同じ株数・価格でも別の保有。この区別を新規銘柄の価値に依存させない。 test_review_starts_from_exact_holding_item_and_its_authored_follow_up:106 等、assert 73・225行。対象ファイル7件合格。
+- [x] `tests/engine/investment_judgment/judgment_retrospective/test_judgment_retrospective_cli.py` | `14ecb8f5f8cb22cfc29f457eadf93da3a2310961` | A:117,R:10 | 維持（旧経路）：過去振り返りは明示CLIでのみ。上書き先に元Appを使わず、新しい評価や本番seedを出さない。 test_authoring_and_recent_list_to_exact_get:15 等、assert 22・144行。対象ファイル3件合格。
+- [x] `tests/engine/investment_judgment/judgment_retrospective/test_judgment_retrospective_persistence.py` | `735408ef190d4769aadd196e0072020080f95223` | P:29,R:28 | 維持（旧経路）：過去の買い・見送り・保留の意味や当時範囲だけを再読し、その後の事実を混ぜない。 test_buy_roundtrip_reuses_scoped_evidence_without_rewriting_old_records:129 等、assert 179・520行。対象ファイル5件合格。
+- [x] `tests/engine/investment_judgment/judgment_retrospective/test_proposal_review_coverage.py` | `69e3b63ba16a889675d9c57f5dc401e2142fbf9f` | — | 維持（旧経路）：元提案の全項目を分母とする過去レビュー件数であり、実執行や市場全銘柄に対する予測勝率ではない。 test_all_items_and_recorded_conclusions_are_not_new_evidence_or_execution:39 等、assert 79・192行。対象ファイル4件合格。
+- [x] `tests/engine/investment_judgment/judgment_retrospective/test_retrospective_market_context.py` | `6492e37fe60edf3561347a6cc67c4bcc818658ab` | P:10,R:25 | 維持（旧経路）：旧プロセスの完了後でも当時の市場根拠だけを表示。現在の市場材料を旧時刻へ遡って補完しない。 test_scaffold_and_revisit_use_exact_market_after_operation_completion:72 等、assert 103・230行。対象ファイル10件合格。
+- [x] `tests/engine/investment_judgment/judgment_retrospective/test_retrospective_proposal_records.py` | `112ec0c0a645e0a6f5c9ba79d420e5d502873374` | P:25 | 維持（旧経路）：人から後日来た報告と当時の原稿・訂正の受付時刻を分け、当初提案を正しかったことにしない。 test_normal_reports_corrections_scaffold_and_exact_revisit_keep_separate_meanings:55 等、assert 63・202行。対象ファイル6件合格。
+- [x] `tests/engine/investment_judgment/judgment_retrospective/test_review_changes.py` | `235836ff5d8a416d03127a3cf90420c3e1835729` | R:70 | 維持（旧経路）：連続する受領期間に重複して新情報を数えず、読めない時は確認済みとして先に進めない。 test_adjacent_receipt_windows_do_not_promote_old_facts_or_same_time_judgments:27 等、assert 49・137行。対象ファイル3件合格。
+- [x] `tests/engine/investment_judgment/market_assessment/test_assessment.py` | `765a80463954e21e10e83b4ae4cffdef8b1c8b57` | — | 維持（旧経路）：最小の市場判断は巨大なチャプターや点数表を要求しない。旧保存形式の保持を新しい市場別L2の入力仕様としない。 test_small_judgment_does_not_require_chapters_scenarios_or_scorecard:56 等、assert 58・513行。対象ファイル37件合格。
+- [x] `tests/engine/investment_judgment/market_assessment/test_recorded_envelope.py` | `3f49523f5fa234aa0a80f74317f1847f465592da` | — | 維持（旧経路）：書き手の受領時刻と著者が公開した時刻の差を保存。未知の形式や未来の営業日で既知の市場観測を置き換えない。 test_writer_receipt_is_distinct_from_unchanged_authored_publication:57 等、assert 65・188行。対象ファイル15件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_adjusted_price_evidence.py` | `7d271a27fda41ce0b4d8ee8dbe072b5b8889f417` | R:17 | 維持（旧経路）：株式分割調整後の価格は参考の時系列に使えるが、一株あたり評価の実終値として黙って差し替えない。 test_unresolved_assessment_keeps_adjusted_observation_without_price_adoption:75 等、assert 78・196行。対象ファイル10件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_assessment_refresh.py` | `d2b1c56cac060bf8c114dd1957de4eb2009ec426` | R:21 | 維持（旧経路）：下書きでは元の期間・分配・論拠が有効とはいえない。新しい起点で残り期間や受取分配を別計算する。 test_refresh_scaffold_preserves_old_sources_facts_and_cannot_publish:97 等、assert 104・498行。対象ファイル21件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_cash_share_cb.py` | `ef9d9c871f69ac3b52a3a050a142c5fd1e00682d` | R:9 | 維持（旧経路）：転換社債は現金償還と株式増加を重複控除せず、転換条件が曖昧なら希薄化率を捏造しない。 test_cli_rejects_ambiguous_cb_terms_without_output:42 等、assert 45・367行。対象ファイル31件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_earnings_sensitivity.py` | `16b45e14a9f00ec456d8969213821817766f1152` | — | 維持（旧経路）：未実現損益の除去は益損対称、会計期・通貨・連単が違う項目で通常利益を過大に見積もらない。 test_real_us_unrealized_gain_and_loss_are_removed_symmetrically:51 等、assert 39・169行。対象ファイル15件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_evaluation_cli.py` | `64993f17793340374bda350962c0c9e3a0fd4eb7` | R:13 | 維持（旧経路）：実株価・未解決・独立査読有無を別表示。診断コマンドで入力やDBを書き換えない。 test_ready_context_matches_recorded_price_and_issue_example:82 等、assert 66・366行。対象ファイル38件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_nested_publication.py` | `90a9cf06361cbb7ebaec1fca7167a8687977e8c8` | R:11 | 維持（旧経路）：不整合な旧査読ペアを保存しない。現行L3には旧ドキュメント全体の互換性は要求しない。 test_invalid_nested_mapping_cannot_publish_unreadable_pair:81 等、assert 91・131行。対象ファイル11件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_price_value.py` | `0012c87578c5fb01245eaacd6f50b6385c5b1d3a` | R:17 | 維持（旧経路）：普通株主への価値帰属を口座の大きさと独立に確認。旧著者の取得上限は自動注文に変換しない。 test_exact_ordinary_claim_is_independent_of_account_and_need_not_have_earnings_dcf:63 等、assert 82・272行。対象ファイル30件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_ratio_dates.py` | `1724177cee19816c10a07c908baccfcbf088478b` | R:9 | 維持（旧経路）：分子や分母より前の日にその比率が判明していたとしない。既存原稿の読出は現行の足切りではない。 test_new_ratio_rejects_a_date_before_either_operand:49 等、assert 55・157行。対象ファイル5件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_refresh_change_scope.py` | `8ce3f507e5cce54f236989337b71d42939745aa7` | R:17 | 維持（旧経路）：旧v1査読の変更箇所と表示上の小数表現の違いを区別。過去状態の再構築を今の機会評価の条件にしない。 test_new_refresh_rejects_omitted_changed_section_and_accepts_declaration:110 等、assert 83・202行。対象ファイル11件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_research_calculation.py` | `d891fa43ef0be546c22caa6c21be7cef08663d63` | A:506,R:18 | 維持（旧経路）：同じ期間・同じ元本で待機と仮想保有を比較。新しい銘柄評価には個人の手数料・買付枠を混ぜない。 test_waiting_paths_compare_same_cash_after_release_fees_and_eligible_distributions:112 等、assert 120・749行。対象ファイル92件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_reviewed_assessment.py` | `06aabc2c887195f0d0d85c32c7101859698038b4` | R:16 | 維持（旧経路）：終値・分配・評価期間による総収益と年換算利回りは別。仮想の取得数量は1株の損益を変えない。 test_conditional_financial_examples:61 等、assert 65・348行。対象ファイル72件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_share_facts.py` | `f981ed38d00dd95c8791f16c468f6f70a4f61382` | R:8 | 維持（旧経路）：負の利益はあり得るが分母の株数ゼロで割らない。未観測の割当株数を便宜的な1に置かない。 test_new_assessment_and_calculation_reject_invalid_explicit_share_counts:43 等、assert 53・167行。対象ファイル10件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_stock_assessment.py` | `c5a1f56e48e66e9e62d0b70a4694abee5b214898` | P:41,A:190,R:24 | 維持（旧経路）：旧七つの観点に資料がある／欠けているを区別し、未生成だけでroot銘柄を対象外としない。 test_full_appendix_parses_and_has_exact_typed_canonical_identity:80 等、assert 84・991行。対象ファイル97件合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_two_case_balance.py` | `d5410f6812277ef5851ad7192d2c670c17ecb6ad` | P:20,A:146,R:11 | 維持（旧経路）：損益が釣り合う仮定上の比率は実測勝率でない。比較期間を固定し、分配は1回だけ加える。 test_weight_conditions_do_not_assume_case_order_or_invent_impossible_probabilities:59 等、assert 64・183行。対象ファイル15件合格。
+- [x] `tests/engine/investment_judgment/test_authoring_exports.py` | `b572dacd841194f2086b7a6a4c7e66166e79f9ea` | P:52,R:15 | 維持（旧経路）：執筆用exportは既存ファイルを上書きしない。コピーの作成は本番提案公開を意味しない。 test_authoring_export_never_replaces_an_existing_path:20 等、assert 66・163行。対象ファイル11件合格。
+- [x] `tests/engine/investment_judgment/test_dependent_app_writes.py` | `a69d62ba3396fff1a384b9b5a36888f36d35bdd9` | P:35 | 維持（旧経路）：依存先がない時は旧Appを書き始めない。データ移行や現行機会の書込と旧正式提案の責務を分ける。 test_dependent_publication_does_not_create_the_missing_origin_store:22 等、assert 68・121行。対象ファイル7件合格。
+- [x] `tests/engine/investment_judgment/test_jst_dates.py` | `b99f912cdfcd85d5b439dac61ef890c275f3ff86` | P:18,R:12 | 維持（旧経路）：同一時刻で時計のUTC表記が違っても国内営業日・当時の一株観測日は変えない。 test_assessment_business_day_is_invariant_to_timestamp_offset:55 等、assert 56・206行。対象ファイル14件合格。
+- [x] `tests/engine/investment_judgment/test_review_lifecycle.py` | `d379c74143d02565a689b2ee3d44f91ac3de7445` | — | 維持（旧経路）：NYの夏時間切替を跨いでも査読は執筆より後かで判断。ローカル文字列順で逆転させない。 test_review_can_follow_its_draft_across_the_repeated_ny_hour:9 等、assert 13・16行。対象ファイル1件合格。
+- [x] `tests/engine/investment_judgment/test_saved_judgment_readers.py` | `679eee1a81e9d47cba3f2136584a6e3e698d7eb7` | P:28,R:20 | 維持（旧経路）：旧提案を明示読取する場合だけIDとshaが合う原稿/査読を返す。この原稿の存在を新しい評価の必須にはしない。 test_owner_resolves_an_exact_id_hash_review_pair:44 等、assert 68・270行。対象ファイル10件合格。
 - [x] `tests/engine/investment_judgment/trade_proposal/test_case_return_policy.py` | `ef4319d21d9e30e6800fe7b77e9bae14ffc74b1a` | P:14,A:65,R:10 | 維持（本人が別に依頼する旧提案の契約に限定）：個々の案件の要求利率は固定buy閾値にしない。資金やPmax・低確度の売買判断は別。 本文は test_required_rate_must_be_positive_finite_and_explicit:88 等、assert 75・173行。対象ファイルの隔離試験 25件合格。
 - [x] `tests/engine/investment_judgment/trade_proposal/test_conditional_buy_terms.py` | `0e66cd1f7ad18a659df521ecac3417c264eb1ddd` | P:13,A:50,R:8 | 維持（本人が別に依頼する旧提案の契約に限定）：観測終値と執筆した指値上限を分け、1株の期待を数量や資金不足で変えない。発注条件の成否は旧導線内。 本文は test_equal_price_does_not_cross_copy_the_observation_decimal_precision:75 等、assert 64・461行。対象ファイルの隔離試験 59件合格。
 - [x] `tests/engine/investment_judgment/trade_proposal/test_context_latest_projection.py` | `ce16413089d1550fd0f530bcad9b87ee04c2e283` | P:16,R:15 | 維持（本人が別に依頼する旧提案の契約に限定）：同じ銘柄の評価が差し替わると旧評価の新規注文向け射影だけを止め、他社差替や原レポートまでは変更しない。 本文は test_other_company_revision_leaves_current_projection_unchanged:111 等、assert 83・198行。対象ファイルの隔離試験 9件合格。

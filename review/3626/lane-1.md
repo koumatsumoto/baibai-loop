@@ -1,6 +1,6 @@
 # 1. 保存と公開
 
-[全体索引](README.md)。対象コミット `b17e746200d657f23944830a4a2e65f83a17137b`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `268206217105e378fa49559b5706e7b532a25488`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -120,7 +120,7 @@
 - [x] `jobs/src/baibai_jobs/integration/us_market_daily.py` | `e5516c62f249ccce308c4ec2e6ab27e498a2716a` | — | 保持: US取得の段階ごとに状態を区別し、R2停止は他stageの成功に置き換えない。JPのMachine書込みとは分離。確認箇所 L1PriceStage, _refresh_current_master, _sec_filing_target, main。
 - [x] `jobs/src/baibai_jobs/integration/us_research_request.py` | `96b93d285e7d4c81cce189bd7af0f53807aadcfb` | — | 保持: 手動選定したUS対象はprivate store上でdigestから取得。Actions入力/ログには銘柄本文や評価を渡さない。確認箇所 request_key, read_research_request。
 - [x] `jobs/src/baibai_jobs/integration/us_sec_daily.py` | `ea1781cbae2504a860c6018ea99779d2a18e4ef4` | — | 保持: SECのissuer所得、対象銘柄の実価格と提出原本を区別。複数同時の候補は適当な一つのlatestにしない。確認箇所 USSecIdentityTarget, USSecDailyTarget, latest_periodic_accession。
-- [x] `jobs/src/baibai_jobs/integration/us_sec_financial_read.py` | `d0ac2004e337d3d4f21f71d885b5d84df458be69` | — | 保持: 財務のoperandは保存済み一次資料から読む。発行体の対応がない・amendment未解決などはゼロとせず資料状況を分ける。確認箇所 _read_native_periods, read_saved / USFinancialPublicationInput。
+- [x] `jobs/src/baibai_jobs/integration/us_sec_financial_read.py` | `858c451198d6cd748e26b11202f23cee6c2b421b` | #3644 | 修正・統合済：一銘柄指定で取得した真正なSEC SubmissionsをL2読取が捨てていたため、通常全体名簿が空でも同一発行体/対象クラスと確認できた原本を読み直す。株数の古さや他の発行体を代用せず取得を増やさない。#3644。
 - [x] `jobs/src/baibai_jobs/integration/us_sec_index_days.py` | `c8450c70a15d3a09a1719239cf42ea6353e48355` | — | 保持: SECの発見は明示にdirectory記載済みの完了日まで。NY当日または欠けた四半期を公開済みとみなさない。確認箇所 _last_candidate_day, sec_index_quarters, select_sec_index_days。
 - [x] `jobs/src/baibai_jobs/integration/us_sec_intake_plan.py` | `cd3187cc39e7455be53e52088f6137d3beedc89e` | — | 保持: 取得上限と完了済み申告の除外・再試行順を管理し、未試行を失敗として全件末尾にしない。確認箇所 plan_us_sec_intake, USSecIntakePlan。
 - [x] `jobs/src/baibai_jobs/integration/us_sec_prepared.py` | `aefba95f461baf4fefba287dc956b1e07b435422` | — | 保持: US財務のprepared pairを現行候補に供給。R2停止を欠測一般化せず、旧/競合の版で新しい候補を上書きしない。確認箇所 read_prepared_us_pair, save_prepared_us_financial。

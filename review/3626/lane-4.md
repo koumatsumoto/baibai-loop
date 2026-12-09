@@ -1,78 +1,38 @@
 # 4. 移行と既存データの独立
 
-[全体索引](README.md)。対象コミット `b17e746200d657f23944830a4a2e65f83a17137b`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `268206217105e378fa49559b5706e7b532a25488`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
 該当なし。
 
-## 関連実装・運用・参照箇所（45）
+## 関連実装・運用・参照箇所（0）
 
-- [ ] `engine/src/baibai_engine/cli/market_snapshot.py` | `161ce49a6e3347ff80e8e361033f6d7865d1d6a2` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/data_collection/catalog.py` | `745113620a83de814c91411d9fbfb8ce3eb26f52` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `engine/src/baibai_engine/data_collection/catalog.yaml` | `2f4c5dd855e68fd2c749d5e45a3bf7c02a2d1082` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `engine/src/baibai_engine/data_collection/provider_contracts.py` | `bbb96267181827b84063ea2639980ec1829537a5` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `engine/src/baibai_engine/data_collection/provider_registry.py` | `ebb11ab4e148cbdc2d080f3664d07397fd74771c` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/us_proposal.py` | `19d143b133e0ebec45ae21f4bf11a40a4deace15` | P:815 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/generation/runners/market_snapshot.py` | `701d07247d23af84030b88c2dd8388b6e38acfd6` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/models/company_financials/metrics/financial_snapshot.py` | `cbec0ab2b05badec8b78039664083861d23340fb` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/models/market_context/snapshot.py` | `98bbfb0e25c69de141d761f86d16d667525f82dc` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/articles/snapshot_contracts.py` | `7f0acfea27b42a1ed4c75fad5ec3e5c435e42b26` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/disclosures/snapshot_contracts.py` | `fce162c2dfb40cc203009678c69dc9d62b6bee80` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/snapshot_contracts.py` | `9a5ea7527be5f2dc97476f7a44a1c7dc536229b2` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/financials/snapshot_contracts.py` | `37a9c94cacbe6d35a1ecb75a43e7825b6ba60ea9` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/snapshot_contracts.py` | `61ce03a82fc7545aface2b1d7e298f4d55572c62` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/master_snapshot.py` | `8cec39cd799c259de17a50f63e1c274925da34f9` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/trading_activity/snapshot_contracts.py` | `d5b15cddb6de8b9e0d910f63b48b619c86ee2786` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/filesystem.py` | `15e6b05c53da7454f8d952755d2c4660671ba325` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/json.py` | `384ae857cb0d941713fe4640e628bc1b0647da3d` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/machine_analysis.py` | `ecf0b5bf9d9e9b68f01d66741137293a902a6a79` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/merge.py` | `86c0ae14795e5d0b766c26fa84e7fdb1ada35235` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/read.py` | `56eb4a356e50f87f739bf91fe3bd1fb52ef9e6d7` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/snapshot.py` | `f2dbcdc9f8c7c182f26c31f2768808c9d497eda7` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/source_cache/convert.py` | `3dcaeb74d34a7d645998157a88f1c3e50b2f7b2c` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/source_cache/coverage.py` | `5c1e7406ec295a55e352cd5f5956edb4173d92db` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/source_cache/equity_web_import.py` | `0e11004b80f587404ed5accc53058d485acbae12` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/source_cache/lake_origin.py` | `229dcdf557f7192ad0166e76bcf1d57dd6ccfc92` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/source_cache/read.py` | `dec0841041822965f596fac0c90966f45dc3c138` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/source_cache/schema.py` | `49872e84fc5ffe77533a29de247cf5b35f46aec8` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/source_cache/storage_contracts.py` | `7ebaa493f07949418898fa7f8d3c4014cd3beeae` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/edinet_archive_native.py` | `9c7222ef0de0ef112356b66c4403c8d1b4cda453` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/edinet_extraction.py` | `2d093fa3fa1bd89c12f7f35902db1f4e7de120ce` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/edinet_list_native.py` | `46fc9fde6c041e98eb4a9e62822f6a04a65ff92b` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/market/cache.py` | `03173f55336cb07e1e787abe18f3a47c536b0f57` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/market/cli.py` | `3d7f9afae654b453830e1944f1d4bb3839a163ca` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/market/config.py` | `8efe1ea8929c4a2d7a872a7d963659a6ec61f618` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/market/delisting_cli.py` | `3578b3675d317aac00d968714ee5a9a3dae78829` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/market/disclosures_cli.py` | `2e17f02b478b47c825f70dab27f928f522100964` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/source_refresh/edinet.py` | `37b1f1cd0de52661ad597968f4572aa7dfd456d1` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/source_refresh/jpx.py` | `8fb41bd209c84952523608deb4bc8f2d47d937a7` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/maintenance/tradingview_capture.py` | `1287587da16fca220518f51b85549db5769202d3` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/publication/_snapshot_target.py` | `7f70f2a6582a8b7c2536bce00dd668ab54b25787` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/publication/snapshot_cli.py` | `4a98deb52f0861ba1810d7588c7d53530c7d61ab` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/publication/snapshot_publication.py` | `563943be7e607d49cca082cb2bac49c1fda8067f` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/publication/snapshot_release.py` | `5f73d107586f3f6fb5fa1b706aa61231197221fc` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `jobs/src/baibai_jobs/publication/snapshot_write_cli.py` | `da0955465567a5a841cdc99927ef493ed417dbeb` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
+該当なし。
 
-## 回帰・周辺資材（2）
+## 回帰・周辺資材（0）
 
-- [ ] `stores/.gitignore` | `7c9d611b59248fe868a3cf04d80ded04fee40d8e` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `tests/engine/data_collection/test_economic_source_catalog.py` | `c055d75aa2916f699eeed16541942dd8ccf3cc58` | — | 移行対象・更新先・原本と台帳の独立を確認
+該当なし。
 
-## 確認済み：個別の根拠は各行（344）
+## 確認済み：個別の根拠は各行（391）
 
+- [x] `engine/src/baibai_engine/cli/market_snapshot.py` | `161ce49a6e3347ff80e8e361033f6d7865d1d6a2` | — | 維持：明示過去日のmarket-snapshotは最新銘柄一覧を過去母集団へ遡及させず、一覧未確認でも価格・指数の取得は続行。現在日の業種別/騰落幅のみ一覧を使用。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/data_collection/__init__.py` | `4dc96d446c7d01cbbc8787c3f440bcbf9441385d` | — | 維持：この名前空間の本体は文書文字列のみ（External source collection contracts and received inputs.）。構文木にimport/実行文なし。配下の実装例 acquisition/documents.py。参照元 engine/src/baibai_engine/data_collection/acquisition/refresh.py:15。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/data_collection/acquisition/__init__.py` | `8b5c2922d8e54ec9e37894ba978c461dcec0c15b` | — | 維持：取得と受領を表す名前空間。原本から評価や配分を計算しない。 固定原本・移行時境界の個別照合。
 - [x] `engine/src/baibai_engine/data_collection/acquisition/documents.py` | `34ea8fa6a51fdde09d92c78978cbb684db7f8bc4` | — | 維持：PMIのみ期間・既存metadataを再利用し、松井の現在ページに過去の各日を取りに行く動作はない。資料本文を保つのが責務。 固定原本・移行時境界の個別照合。
 - [x] `engine/src/baibai_engine/data_collection/acquisition/native_records.py` | `d5fa717f8cd9d316f5680a7b0ec8280b2f2b76e9` | — | 維持：provider registry別にnativeレコードを取得し、L2指標や売買判断を作らない。 固定原本・移行時境界の個別照合。
 - [x] `engine/src/baibai_engine/data_collection/acquisition/policy.py` | `cbe52399ad9be7aedc196eda431239517e09169e` | — | 維持：通常日次の再確認区間と明示の長期原本回収を区別。失敗した大きなbackfillで毎日の再実行範囲を広げない。 固定原本・移行時境界の個別照合。
 - [x] `engine/src/baibai_engine/data_collection/acquisition/refresh.py` | `59f3943014f90a5e4262afd610699ece3e60ee81` | — | 維持：収集をnative records/docsに振分け、sourceごとの失敗・成功を独立記録。保存済み値を評価に変換せず、エラーはcredentialをredact。 固定原本・移行時境界の個別照合。
+- [x] `engine/src/baibai_engine/data_collection/catalog.py` | `745113620a83de814c91411d9fbfb8ce3eb26f52` | — | 維持：catalog.yamlをSourceDefinitionへ読む実装を確認。派生計算のsource登録を拒否し、source_url・頻度・providerの責務を一次取得に限定。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/data_collection/catalog.yaml` | `2f4c5dd855e68fd2c749d5e45a3bf7c02a2d1082` | — | 維持：金融・景気系列の原典URLと取得周期を定義。たとえば日銀物価は月次BoJ API、国債は財務省、JPY先物は週次CFTCで、L3の評価列・取引条件は含まない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/data_collection/provider_contracts.py` | `bbb96267181827b84063ea2639980ec1829537a5` | — | 維持：ProviderSpecは固定開始日/rolling年数および公表ビンテージの可否を区別。元資料のデータ期間を過去評価の必須再現に取り違えない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/data_collection/provider_registry.py` | `ebb11ab4e148cbdc2d080f3664d07397fd74771c` | — | 維持：provider_spec/registered_specsでアダプターから能力情報だけを列挙。登録だけで取得・認証・GI評価が発動せずカタログと用途が別。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/data_collection/providers/__init__.py` | `12ce60f95dd9b73f8d4336ed5610066e3344e642` | — | 維持：この名前空間の本体は文書文字列のみ（外部provider別の取得とnative契約。）。構文木にimport/実行文なし。配下の実装例 alpaca.py。参照元 tests/engine/data_collection/providers/test_fred_native.py:15。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/data_collection/providers/alpaca_assets.py` | `a249c34ebe2038dc84d4606dfc26045cbd4a64aa` | — | 維持：Paperのactive US equity一覧からproviderのID/ticker/tradableを保つ。ETF等を普通株と命名せず、空配列で全市場消滅を表さない。 原本・取得結果と本番切替の完了を区別。
 - [x] `engine/src/baibai_engine/data_collection/providers/alpaca_auctions.py` | `7223d995fd9f47ccc378e731f0b7c8967cc3c1c6` | — | 維持：Nasdaq公式終値に対応する固定SIPオークションの指定時刻・会場の値を取り、別の約定を公式終値扱いしない。 原本・取得結果と本番切替の完了を区別。
 - [x] `engine/src/baibai_engine/data_collection/providers/alpaca_calendar.py` | `eb2e97c442088cddbcb0ee76ae982b485554105a` | — | 維持：市場カレンダーから正規立会終了（短縮日含む）を読み、営業日のない日をバー未取得と誤判定しない。注文API不使用。 原本・取得結果と本番切替の完了を区別。
 - [x] `engine/src/baibai_engine/data_collection/providers/alpaca_http.py` | `dc28bf0d1f3f70bb5c91a3ebfc249e3a7a5de7ad` | — | 維持：決められたdata/Paper calendar等のGETだけを行う。明確なSIP契約拒否と他の403、転送途中失敗を区別し、捏造しない。 原本・取得結果と本番切替の完了を区別。
-- [x] `engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py` | `6c60ac1dd951822d9ac20bcad7f224b9140094c1` | — | 維持：無調整SIP日別原本。同じ範囲の部分取得で既得の約定を消さず、範囲変更は過去IDの付替えにしない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py` | `6c60ac1dd951822d9ac20bcad7f224b9140094c1` | — | 維持：米国SIP日足は未調整日足の実売買と取得/完全性の状態を分離。AMAT NY12/8の原本読戻しと独立L3査読で同じ価格基準を確認、発注処理なし。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/data_collection/providers/alpaca.py` | `b86e67174a1928c7d9ec95039c36467f095cb35c` | — | 維持：raw SIP barsのURL・adjustment・対象期間・symbol集合を明示して全ページ受領。データ取得に限定し発注APIへ接続しない。 原本・取得結果と本番切替の完了を区別。
 - [x] `engine/src/baibai_engine/data_collection/providers/articles/__init__.py` | `b391b041c8dfc9079e03dc9014fc10e939d46917` | — | 維持：この名前空間の本体は文書文字列のみ（Public article sources, separate from economic series and analyst/rating inputs.）。構文木にimport/実行文なし。配下の実装例 contracts.py。参照元 tests/engine/data_collection/providers/articles/test_article_workbook.py:12。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/data_collection/providers/articles/contracts.py` | `069bc7ebbaab842a2e53ba92a38502da13bf8fc9` | — | 維持：公式記事ソースの対象URL・一覧項目・識別を明示。異なる媒体やRSSの入口を銘柄評価に直結させない。 原本・取得結果と本番切替の完了を区別。
@@ -135,7 +95,7 @@
 - [x] `engine/src/baibai_engine/data_collection/providers/jquants/native_objects.py` | `be88f762ac3baf8fe74e3eac74d52922e0f09205` | — | 維持：R2の条件付きPUT後に同じbytes/size/ETagを読む。応答が失われても同一の条件/同一内容でのみ再試行、別原本の上書きはしない。 固定原本・移行時境界の個別照合。
 - [x] `engine/src/baibai_engine/data_collection/providers/jquants/native.py` | `50c39d9ae65e4ccdc9408273ef4768ded51ee1cb` | — | 維持：複数ページをSDKのDataFrameに変換せず取得。正規queryと次ページだけに追随し、未知列やnullのままL1へ渡す。 固定原本・移行時境界の個別照合。
 - [x] `engine/src/baibai_engine/data_collection/providers/jquants/options.py` | `13a8a02986f647dad6165699e440329f0d22a510` | — | 維持：オプションの原本取得は取引期限・APIキー・取得日で制限。原本の取得失敗とGIの数値判断を分け、一銘柄の強制見送り条件にしない。 固定原本・移行時境界の個別照合。
-- [x] `engine/src/baibai_engine/data_collection/providers/jquants/price_native.py` | `9472cab8dfb181603b1888a90f95cc2dd8bf1565` | — | 維持：締めを跨いだページ列は確定終値ではない。固定取得日とpackをread_price_requestsで使用。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/data_collection/providers/jquants/price_native.py` | `9472cab8dfb181603b1888a90f95cc2dd8bf1565` | — | 維持：J-Quants日足のraw OHLC・売買高と調整係数を検証。12/9 80350のraw終値/出来高を独立査読で照合し、銘柄一覧なしの過去バーも#3642テストで残る。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/data_collection/providers/jquants/short_sale_reports_native.py` | `ccd093d0a7e3f45eee4bf655ff466520e933f389` | — | 維持：投資家別の空売り開示はdisc_date別の正規応答を保存。旧混合取得からの移行では同じ原本ページだけを除外し、旧レポートの復元はしない。 固定原本・移行時境界の個別照合。
 - [x] `engine/src/baibai_engine/data_collection/providers/jquants/snapshot_contracts.py` | `9b7ac75818170f04e3f3444048cd7d0d5dc50a90` | — | 維持：L1レスポンスが持つキーとpage bytesの物理Lake schema。旧銘柄評価や市場全体のcoverageをここに持ち込まない。 固定原本・移行時境界の個別照合。
 - [x] `engine/src/baibai_engine/data_collection/providers/matsui/__init__.py` | `58a9cefd00983f0324fb3d9c66a8e18fbbd70b7b` | — | 維持：この名前空間の本体は文書文字列のみ（原本・provider-native契約。L2の観測や投資判断を所有しない。）。構文木にimport/実行文なし。配下の実装例 margin.py。参照元 engine/src/baibai_engine/data_collection/provider_registry.py:21。ここで旧資金・実行条件を読み込まない。
@@ -147,7 +107,7 @@
 - [x] `engine/src/baibai_engine/data_collection/providers/nikkei/__init__.py` | `58a9cefd00983f0324fb3d9c66a8e18fbbd70b7b` | — | 維持：この名前空間の本体は文書文字列のみ（原本・provider-native契約。L2の観測や投資判断を所有しない。）。構文木にimport/実行文なし。配下の実装例 indices.py。参照元 tests/jobs/integration/test_economic_l1_publication.py:885。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/data_collection/providers/nikkei/indices.py` | `b721f48f99ba97b46f14769112e2f82595a992bc` | — | 維持：日経のvaluation原表を観測日単位に扱い、不要な別指数の空列のため正常な目的系列を捨てない。 原本・取得結果と本番切替の完了を区別。
 - [x] `engine/src/baibai_engine/data_collection/providers/sec_daily_directory.py` | `f56701121b0058ebaad84b00e7508f7e449fe479` | — | 維持：SECの四半期ディレクトリで実際に掲示された日次indexを特定。不在・404を「提出ゼロ日」と断定しない。 原本・取得結果と本番切替の完了を区別。
-- [x] `engine/src/baibai_engine/data_collection/providers/sec_daily_index.py` | `83b176438dfbdf55c86b880e103854673676ebad` | — | 維持：SECのmaster.idxは市場の銘柄マスターでなく日次原本。期限後・404・不正応答を空の日としない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/data_collection/providers/sec_daily_index.py` | `83b176438dfbdf55c86b880e103854673676ebad` | — | 維持：SEC日次インデックスは提出日/会社/フォームを取得する層。提出一覧と提出内容/財務数値を混同せず、AMAT評価では別途8-Kの財務原本に当たった。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/data_collection/providers/sec_edgar_native.py` | `b5ed1d362c4db7d1640559f6ad51be950e43eda6` | — | 維持：現役のSEC filing本文と取得checkpointを分離。途中取得を完了にせず、checkpoint切替後もdigestで正規開示原文を読める。 原本・取得結果と本番切替の完了を区別。
 - [x] `engine/src/baibai_engine/data_collection/providers/sec_edgar.py` | `006f322c4c0be3edc6b22f5b6bc7b8665d1c73b9` | — | 維持：CIKのSEC Submissions/CompanyFacts等の正規取得、受領時刻と完了度を保持。SECのticker directoryを上場・普通株の公的認定としない。 原本・取得結果と本番切替の完了を区別。
 - [x] `engine/src/baibai_engine/data_collection/providers/sec_filing_archive.py` | `94f2917885d847adc5f152ae05ed8928ea3ce1b3` | — | 維持：特定CIK・accession・primary documentのSECアーカイブを取得。旧アプリのレポートURLから現行財務を復元しない。 原本・取得結果と本番切替の完了を区別。
@@ -219,6 +179,17 @@
 - [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/scaffold.py` | `b74aeef77db94137c4ad2f41f7690475666c403f` | P:3,A:43 | 維持：旧売買提案Draft用を生成。opportunity draftは別スキーマで、注文条件・旧IDの移植はない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
 - [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/service.py` | `7128595068c6b88b7d83c13fe050772964968d8c` | P:22,A:144,R:16 | 維持：旧App内TradeProposal保存/検証。既存顧客資金の照合はここに閉じ、独立評価2件の保存・公開dry-runで参照0。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
 - [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/warnings.py` | `852ac197ea609158d2f2f9ccf937fcdbedb88403` | P:11,A:30,R:10 | 維持：約定前の流動性/売買代金等の警告を従来の提案に付与。銘柄の期待損益や一株価値の公開を止めない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/us_proposal.py` | `19d143b133e0ebec45ae21f4bf11a40a4deace15` | P:815 | 維持：米国の旧提案store/保有・条件付き売買を持つ行はlegacyのreport/preflight用。現在の一株評価2件のdraft→save→publish dry-runでこのmoduleを呼ばず、旧台帳を機械転記しない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/generation/runners/market_snapshot.py` | `701d07247d23af84030b88c2dd8388b6e38acfd6` | — | 維持：市場コンテキスト生成では価格の観測期間を先に制限し、一覧があるときだけ業種と普通株母集団を付与。asof以前のベンチマークと価格は独立して残す。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/models/company_financials/metrics/financial_snapshot.py` | `cbec0ab2b05badec8b78039664083861d23340fb` | — | 維持：FinancialSnapshotの予想PER・親会社利益・株式数を確認。異株数EPSを足さず、増減資後に古いEPSを流用せず、営業CF・投資・優先請求は値がなければ欠測。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/models/market_context/snapshot.py` | `98bbfb0e25c69de141d761f86d16d667525f82dc` | — | 維持：日次価格seriesのprefixと完全一致した取引日のサンプルからbreadth/sectorを計算。母数不足は騰落幅だけ欠測、セクター空は結果の一部で企業評価そのものを遮断しない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/observations/articles/snapshot_contracts.py` | `7f0acfea27b42a1ed4c75fad5ec3e5c435e42b26` | — | 維持：記事の抽出実行・観測・抽出物の3schemaを確認。受信日/生成日とL2 projectionの履歴であって個別評価や取引の正本ではない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/observations/disclosures/snapshot_contracts.py` | `fce162c2dfb40cc203009678c69dc9d62b6bee80` | — | 維持：決算カレンダー・EDINET提出書類/取得日・上場廃止・買付価格など発表された事実の区分を確認。上場廃止情報を当日銘柄一覧や過去ID照合にはしない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/snapshot_contracts.py` | `9a5ea7527be5f2dc97476f7a44a1c7dc536229b2` | — | 維持：QUANTS_SCORE schema v1→v2の任意読込と現在版のpublishを分離。旧レポートの復元ではないが、旧L2 partition切替の有無で簡略化余地がある旨を中央へ報告。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/observations/financials/snapshot_contracts.py` | `37a9c94cacbe6d35a1ecb75a43e7825b6ba60ea9` | — | 維持：EDINET v2→v3に新しいリース返済/非支配配当支払を未知(null)として追加して読み取る。実際のキャッシュ値を0で補完せず現在L2で既存財務を再利用。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/observations/prices/snapshot_contracts.py` | `61ce03a82fc7545aface2b1d7e298f4d55572c62` | — | 維持：J-Quants日足と取引カレンダーの別々のdataset/columnsを確認。取引がない日と価格なしをモデルの割安判定へ変換しない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/observations/stocks/master_snapshot.py` | `8cec39cd799c259de17a50f63e1c274925da34f9` | — | 維持：日付付き単一プロバイダー応答のCode・普通株区分と当日一覧の完全性を確認。過去同一銘柄の照合ではない。日次backdateの無益な呼出しは別途#3642で除去。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/observations/trading_activity/snapshot_contracts.py` | `d5b15cddb6de8b9e0d910f63b48b619c86ee2786` | — | 維持：空売り報告、週次信用、日々公表、注意喚起のdataset・時間軸を区別。元の統計値は口座ポジションや売買数量として扱わない。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/opportunities/store.py` | `eb82da1feb191e5fe09aa6e7895f615c40c7a35e` | O:1 | 変更：accept_revisionを共有し、同じ本文の再提出・古い版・同版の内容衝突をJobsと同じ規則で識別。#3638。
 - [x] `engine/src/baibai_engine/portfolio/__init__.py` | `5a286e9a422df7a8402fb7f72725dc761639bf17` | — | 維持：名前空間のみ。通常評価のCLIからledger I/Oを起動しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/portfolio/holdings/__init__.py` | `2b9f4523210f50187669d8285504c06706f6eab5` | — | 維持：保有位置の名前空間だけ。投資判断の入力でない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
@@ -238,14 +209,16 @@
 - [x] `engine/src/baibai_engine/portfolio/performance/store.py` | `d477ea922f93b1fd074491bd63f82cd0f26e7218` | — | 維持：portfolio_outcome専用; Appの境界で明示的に書く。評価DB save/listが呼ばない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/portfolio/policy.py` | `6540deacce66c8008be9b0cceda1b00f3c36b4bb` | — | 維持：余力20%、集中国別10%等は台帳・注文の警告定数。これらが今回のJP/USの株主価値・損益・結論を変更する経路なし。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/__init__.py` | `ba1455880fb62cc570b0b76aa8506a62f66cf3b6` | — | 維持：この名前空間の本体は文書文字列のみ（Pure contracts and explicit storage entrypoints; no eager composition.）。構文木にimport/実行文なし。配下の実装例 filesystem.py。参照元 web/backend/src/baibai_web/materialize.py:15。ここで旧資金・実行条件を読み込まない。
+- [x] `engine/src/baibai_engine/storage/filesystem.py` | `15e6b05c53da7454f8d952755d2c4660671ba325` | — | 維持：atomic replaceと新規限定/private0600作成を区別。同名・別名の失敗が以前の出力を置換しない設計で、台帳や銘柄の意味を持たない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/json.py` | `384ae857cb0d941713fe4640e628bc1b0647da3d` | — | 維持：canonical_jsonはUTF-8・キー順・区切りを固定、保存は共通atomic writer。表示文の整形と承認済みbytesの意味を変えない。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/storage/objects/__init__.py` | `0a0750e0fb28d673eac158a12a958f103ae5f17b` | — | 維持：この名前空間の本体は文書文字列のみ（意味を解釈しないobject転送と条件付き書込。）。構文木にimport/実行文なし。配下の実装例 json.py。参照元 tests/engine/storage/test_market_lake_read.py:28。ここで旧資金・実行条件を読み込まない。
-- [x] `engine/src/baibai_engine/storage/objects/json.py` | `777e5c93b1b08eb9ef191c4df55712792ad1a43d` | — | 維持：read_private/put_privateのSHA・ETagと条件付PUTを再利用（release #3630 6878d9c4）。
-- [x] `engine/src/baibai_engine/storage/objects/r2.py` | `de7b725723725d94c0acce2f465cc6dd58d05177` | — | 維持：R2 object storeのCheckedObjectMetadataReader/Boto3R2Storeをrelease担当が確認、Jobsから再利用（#3630 6878d9c4）。
-- [x] `engine/src/baibai_engine/storage/paths.py` | `6ee6e80fe0fa94e89f01ed0ae3f96b8c7013c248` | A:5 | 維持：旧4ストアとの実パス衝突を確認し、専用ストアを明示することにした（移行担当、63cdbbd7）。
+- [x] `engine/src/baibai_engine/storage/objects/json.py` | `777e5c93b1b08eb9ef191c4df55712792ad1a43d` | — | 維持：object jsonは固定keyのJSON読出しの境界。独立試験で適正payloadと欠落/破損を区別し、現行評価のprivate sourceとServingは別key。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/objects/r2.py` | `de7b725723725d94c0acce2f465cc6dd58d05177` | — | 維持：R2 adapterの条件付き作成/更新・応答整合の境界を確認。非本番の競合/不一致/再実行で実証。本番書込や認証値の読出しはこの担当で行っていない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/paths.py` | `6ee6e80fe0fa94e89f01ed0ae3f96b8c7013c248` | A:5 | 維持：ストレージpathの定義を確認。source/market/runsとportfolio/App、current assessmentの正本を混同しない。最新二市場の動的経路でもApp/台帳アクセス0。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/storage/snapshots/__init__.py` | `176f0190acf3b0824db4135f97032b0f5e7fb7a6` | — | 維持：公開リリースの名前空間のみ。read時の市場評価・台帳I/Oを追加しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/contracts.py` | `05e0f2bd266787bdc774f21675d04d4876774d3c` | — | 維持：legacy_read_contractsは現用の物理Parquet→現行列への読出しに限定。会社・保有額や旧判断は復元せず、不明な物理版はそのオブジェクトのみ拒否する。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/duck.py` | `747f3c04d4ee2c3fd17392f3af9a9c447b8829c0` | — | 維持：ローカルDuckDB queryはautoloadと自動installを無効にし、公開元のファイルのみを読みセッションを閉じる。機会評価DBや外部接続を要求しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
-- [x] `engine/src/baibai_engine/storage/snapshots/hydrate.py` | `9d2dc040891432db91cc3e29021471772a59224e` | — | 維持：指定Marketの取得用コピーだけを復元する。評価切替にAppや原本移行を要しない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/snapshots/hydrate.py` | `9d2dc040891432db91cc3e29021471772a59224e` | — | 維持：hydrateは指定releaseのデータだけを固定してローカル読取用に構築。current評価切替を理由に旧台帳をhydrateする必要はない。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/storage/snapshots/identity.py` | `e3e4b8188a6cc82c139a20c0de92d6fd3731be8f` | — | 維持：出所Gitのclean/revisionはlakeの書込時のメタデータ。git履歴は一株評価の照合条件でない。査読レコード公開の新CLIは呼ばない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/immutable.py` | `a218abdcd946d1520cd6cb2183cda10251e1f490` | — | 維持：一時ファイルのdigest/fsyncとlinkでimmutable物理ファイルを作成。再実行は同一内容をno-op・別内容は上書きしない。評価削除との共有はない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/inventory.py` | `0f5f75915eadfb2b46e49d2f03d32b18f0069b3d` | — | 維持：local mirrorのlake/にある通常ファイルのstatのみ。symlink先・本文・新private機会正本を読まず、通常評価のgateでない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
@@ -253,22 +226,50 @@
 - [x] `engine/src/baibai_engine/storage/snapshots/models.py` | `50e1654b82aff7656518e4abe2f6186022f90cfe` | — | 維持：NativeL1SourceRef と SQLiteSnapshotSourceRef をもとのdata lineageとして識別し、release上に異なる世代/対象を混ぜない。口座や旧売買判断は入らない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/objects.py` | `383585be26a48f9084b6f5cd6e894347250745ee` | — | 維持：現行manifestが挙げる対象だけをreader取得、size・shaに一致するローカルキャッシュを再利用。ローカルモードでR2 credentials不要、providerへの再取得を発動しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/prefetch.py` | `db99c376a3752c0ba848608e3bd93df2fd46f1fc` | — | 維持：固定releaseの選択object順を使った先読み。buffer枯渇・待ち時間切れで同じ基本読み出しへ戻り、別経路や別世代へのfallbackにならない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
-- [x] `engine/src/baibai_engine/storage/snapshots/reader.py` | `24d443b659ffc5a3f40a2849b5285ecd08b49d89` | — | 維持：開始時のmanifestで読取りを固定し、別世代の入力や過去SQLiteを混在させない。 移行担当の固定blob、関連192件合格。
-- [x] `engine/src/baibai_engine/storage/snapshots/release.py` | `41d128e06da6ebd245793296724408da7903bab2` | — | 維持：Machine releaseは同世代Market/RunsだけでAppを含めない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/snapshots/reader.py` | `24d443b659ffc5a3f40a2849b5285ecd08b49d89` | — | 維持：lake readerのfixed release/immutableなdataset読出しを確認。releaseの参照と実行時の市場判断・公開するcurrent assessmentを分ける。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/snapshots/release.py` | `41d128e06da6ebd245793296724408da7903bab2` | — | 維持：releaseデータ構造とpointer/manifestの識別を確認。既存一次情報の版選択であり、過去の保有人判断やレポートIDの保存義務を生まない。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/storage/snapshots/retention.py` | `e65eca509ffbc6245ad0b9d925bb7b5db0b46e40` | — | 維持：GCはlocal mirrorとlake/staging・L1/L2 parquet・manifests配下限定。新privateと配信キー・native L1・人間の台帳は候補外。plan hashとcurrent root一致を削除前に確認。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/sources.py` | `58eacd1feeaf29e0e3d86cd0a909c2ebf6c1c164` | — | 維持：ローカル実体を1パスでSHA256・転送時MD5・サイズにする。銘柄履歴・評価結果との整合を要求する処理ではない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/transfer.py` | `cf8f955e199188527dee8f14328f9b80c77f6165` | — | 維持：元Marketをmode=roでATTACH、既公開tableの転送用copyだけを省略。元SQLiteその他（App/評価）を変更しない。非対応の構造ではcopyに戻る。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/writer.py` | `beef42a6ed16dba7b7a9188f9c7a9c6e741cf9b5` | — | 維持：sealed MarketからL1原本/L2加工物のpartitionを決定的にexport。列順・row count・binary parityにより欠脱や二重読込がなく、発注判断・人間台帳へ書かない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/sqlite/__init__.py` | `5a61bd3caf9a0ae0dfa27736f9a7d1c98cf6822a` | — | 維持：この名前空間の本体は文書文字列のみ（SQLiteの共通技術。）。構文木にimport/実行文なし。配下の実装例 application/paths.py。参照元 tests/engine/storage/sqlite/test_read.py:11。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/storage/sqlite/application/__init__.py` | `fe16c6d6a52ecf6b5760bc2cca6d368255b92606` | — | 維持：App接続の責任を説明するパッケージだけ。インポート時にDBを開かない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
-- [x] `engine/src/baibai_engine/storage/sqlite/application/paths.py` | `4bc2f5ed452eb248a7be4a334f2ef546e70fbfe4` | — | 維持：明示path・BAIBAI_DB・既定値の解決のみ。通常の評価から参照しない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/sqlite/application/paths.py` | `4bc2f5ed452eb248a7be4a334f2ef546e70fbfe4` | — | 維持：App sqliteのpath選択は既存アプリ・ポートフォリオ用。実際の新JP/US評価ドラフト/保存/配信プレビューでこのpathを開かない。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/storage/sqlite/application/read.py` | `5695b0746df0d4bcc952d798cf302f7966310f73` | — | 維持：App参照はmode=roでcurrent schema拒否時も接続close。通常評価save/listでは実行されない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/sqlite/application/schema.py` | `d50155c23a02a946c8d81be645ef5c6a546d307e` | P:25,R:104 | 維持：App user_version 31 の台帳・正式提案テーブル。通常銘柄評価を追加・変換するDDLはなく、固有のSQLiteに独立。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/sqlite/application/write.py` | `4e2ddbf0aa9e4af5643bcd51bbe4eb668dbd17c5` | — | 維持：connect_existing(mode=rw)はAppを新規作成しない。明示初期化/バックアップ/世代整理は人間の既存台帳向けで、評価移行から呼ばれない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/sqlite/machine_analysis.py` | `ecf0b5bf9d9e9b68f01d66741137293a902a6a79` | — | 維持：run_storeのschema version8/read-only接続・UTC実行時刻を確認。モデル出力の記録器であり、資金残高やL3の売買を評価しない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/merge.py` | `86c0ae14795e5d0b766c26fa84e7fdb1ada35235` | — | 維持：merge_fact_tablesは一次資料のキーとpayloadをトランザクション内で比較し差分だけ挿入。現在の候補を旧レポート・旧銘柄マスターで拒否するコードではない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/read.py` | `56eb4a356e50f87f739bf91fe3bd1fb52ef9e6d7` | — | 維持：SQLiteはmode=roで開き、DB未作成と内部のスキーマ/読取エラーを区別。missingを理由に空の実績値を新規作成しない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/snapshot.py` | `f2dbcdc9f8c7c182f26c31f2768808c9d497eda7` | — | 維持：SQLite backup/compactは元ファイルとのaliasを拒否し、現在の一貫した内容を別ファイルへ転送。WAL同時更新試験とexisting output保護に対応。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/storage/sqlite/source_cache/__init__.py` | `443c67f7d2cc70fc7eaad1ed35eed555881e2c38` | — | 維持：この名前空間の本体は文書文字列のみ（SQLite観測保存。reader、writer、schemaは明示的なleafから読み込む。）。構文木にimport/実行文なし。配下の実装例 convert.py。参照元 tests/engine/storage/test_lake_store_origin.py:9。ここで旧資金・実行条件を読み込まない。
+- [x] `engine/src/baibai_engine/storage/sqlite/source_cache/convert.py` | `3dcaeb74d34a7d645998157a88f1c3e50b2f7b2c` | — | 維持：optional_floatは読取時の欠測/非数値をNoneにする小さな変換。0への黙認、missingを売買判定に替えるロジックなし。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/source_cache/coverage.py` | `5c1e7406ec295a55e352cd5f5956edb4173d92db` | — | 維持：範囲coverageはsource別の取得済み区間を結合し、失敗と日付範囲の実レコードを区別。再取得の省略判断であって過去レポートの保存義務ではない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/source_cache/equity_web_import.py` | `0e11004b80f587404ed5accc53058d485acbae12` | — | 維持：equity web原本importはpage/iframeを順序化し、同一receiptを再挿入せず、相異なる内容の同じIDは取引をrollback。一次資料を別物に上書きしない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/source_cache/lake_origin.py` | `229dcdf557f7192ad0166e76bcf1d57dd6ccfc92` | — | 維持：lake release idとdigestでhydrateした市場DBの出所を特定。advance時の前提は使っている現行データセットについてだけで、過去評価の連結は不要。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/source_cache/read.py` | `dec0841041822965f596fac0c90966f45dc3c138` | — | 維持：未作成または現行のmarket.sqliteだけをread-onlyで接続し、旧schemaを起動時に自動変換しない。一株評価のprivate DBとは分離。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/source_cache/schema.py` | `49872e84fc5ffe77533a29de247cf5b35f46aec8` | — | 維持：再構築可能なmarket.sqlite v53を各所有者のDDLで組み立てる。古いshapeは明示rebuildで置換する設計で、旧台帳/旧L3レポートは読まない。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/storage/sqlite/source_cache/storage_contracts.py` | `7ebaa493f07949418898fa7f8d3c4014cd3beeae` | — | 維持：source_coverageとlake_store_originの物理DDLだけを保持。前者は取得済み日、後者はhydrate元版で、アプリ判断の履歴管理テーブルは作らない。。固定データでの検証と本番切替は別。
 - [x] `jobs/src/baibai_jobs/maintenance/__init__.py` | `2fa61cf0814cddf119b432ee21816cb2fc7a7880` | — | 維持：この名前空間の本体は文書文字列のみ（明示的な保存整理・再投影の実行合成。）。構文木にimport/実行文なし。配下の実装例 edinet_archive_native.py。参照元 tests/helpers/edinet_native.py:13。ここで旧資金・実行条件を読み込まない。
+- [x] `jobs/src/baibai_jobs/maintenance/edinet_archive_native.py` | `9c7222ef0de0ef112356b66c4403c8d1b4cda453` | — | 維持：明示archive stage回復はpending receiptと実原本のキー/receiptを照合してからcommit。L3判断を捏造せず、失敗済み原本アップロードを二重取得にしない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/maintenance/edinet_extraction.py` | `2d093fa3fa1bd89c12f7f35902db1f4e7de120ce` | — | 維持：refresh_edinet_metrics/factsは発行済みドキュメント期間の候補を選び、取得と既存archive抽出を別段階として呼び分ける。L2値なしを0にしない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/maintenance/edinet_list_native.py` | `46fc9fde6c041e98eb4a9e62822f6a04a65ff92b` | — | 維持：EDINET listのstage回復は対象が正しく未公開であることと受信receiptのセットが一致して初めて確定。portfolioへの書込はない。。固定データでの検証と本番切替は別。
 - [x] `jobs/src/baibai_jobs/maintenance/market/__init__.py` | `ae8d9095645ab65904df416d73ea6a9d0351f874` | — | 維持：この名前空間の本体は文書文字列のみ（source acquisition and retained-original projection composition.）。構文木にimport/実行文なし。配下の実装例 cache.py。参照元 tests/engine/machine_analysis/observations/disclosures/test_tender_offer.py:39。ここで旧資金・実行条件を読み込まない。
+- [x] `jobs/src/baibai_jobs/maintenance/market/cache.py` | `03173f55336cb07e1e787abe18f3a47c536b0f57` | — | 維持：invalidate-coverageは指定sourceと任意期間のcoverageだけ無効化。実測された観測そのものを削除しないことをテスト・command出力で確認。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/maintenance/market/cli.py` | `3d7f9afae654b453830e1944f1d4bb3839a163ca` | — | 維持：市場保守CLIはsource取得・保存原本rebuild・coverage無効化を明示分岐。取得をしないextractとrefreshを同じものと誤認しない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/maintenance/market/config.py` | `8efe1ea8929c4a2d7a872a7d963659a6ec61f618` | — | 維持：SourceMaintenanceConfigの資料出力directoryの解決を確認。メンテナンス時のpath設定だけで、組み込みの資金/取引条件を追加しない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/maintenance/market/delisting_cli.py` | `3578b3675d317aac00d968714ee5a9a3dae78829` | — | 維持：当日JPX上場廃止と保存済みEDINET原本からのtender offer出口の組立てを分離。実際の償還/買付額を扱うが、売買数量・注文は作らない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/maintenance/market/disclosures_cli.py` | `2e17f02b478b47c825f70dab27f928f522100964` | — | 維持：東証の資本コスト対応情報の明示refresh wrapperから保存結果件数を報告。企業方針の観測であって割安フラグはここで作らない。。固定データでの検証と本番切替は別。
 - [x] `jobs/src/baibai_jobs/maintenance/source_refresh/__init__.py` | `b69629d5a2ad9fb3b644f56218e1fe5ad2a2afd2` | — | 維持：この名前空間の本体は文書文字列のみ（明示されたsource取得と保持原本の投影更新を所有者へ接続する。）。構文木にimport/実行文なし。配下の実装例 edinet.py。参照元 tests/helpers/edinet_native.py:14。ここで旧資金・実行条件を読み込まない。
+- [x] `jobs/src/baibai_jobs/maintenance/source_refresh/edinet.py` | `37b1f1cd0de52661ad597968f4572aa7dfd456d1` | — | 維持：EDINETRefreshは必要時だけHTTP clientを作り、一度受信したZIPを原本として保存。retained_archives経路は資格情報なしの抽出にも利用できる。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/maintenance/source_refresh/jpx.py` | `8fb41bd209c84952523608deb4bc8f2d47d937a7` | — | 維持：JPXRefreshはcapital policy/delistings bundleを取得保存してから固定原本からprojectする。日次の過去ID復元には使わない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/maintenance/tradingview_capture.py` | `1287587da16fca220518f51b85549db5769202d3` | — | 維持：TradingViewの明示取得済みのofficial MCP captureを検証し保存。自ら外部通信や認証・取引をしないL1境界。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/publication/_snapshot_target.py` | `7f70f2a6582a8b7c2536bce00dd668ab54b25787` | — | 維持：lake release/manifest SHA、release_ref、公開currentという3指定の排他を1箇所に集約。過去判断を再作成する仕組みではない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/publication/snapshot_cli.py` | `4a98deb52f0861ba1810d7588c7d53530c7d61ab` | — | 維持：market lake CLIのresolve/inventoryはread-only、hydrate/dehydrate等だけwrite dispatch。閲覧がR2への書込みを起こさない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/publication/snapshot_publication.py` | `563943be7e607d49cca082cb2bac49c1fda8067f` | — | 維持：prepared market lakeでL1/L2のdatasetを準備し、stageとcurrent publishを分離。同一originを前提にし競合更新を上書きせず、L3表示結果と別発行。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/publication/snapshot_release.py` | `5f73d107586f3f6fb5fa1b706aa61231197221fc` | — | 維持：sealed lake graphのimmutableオブジェクトを先に置き、最後にmutable pointerを条件付き更新。旧portfolioや提案を読み戻して一株評価を縛らない。。固定データでの検証と本番切替は別。
+- [x] `jobs/src/baibai_jobs/publication/snapshot_write_cli.py` | `da0955465567a5a841cdc99927ef493ed417dbeb` | — | 維持：hydrate-for-daily/portfolio/dehydrate/GCを明示選択。read-only CLIから自動投入されず、通常日次と個人portfolio作業の必要資料を混ぜない。。固定データでの検証と本番切替は別。
+- [x] `stores/.gitignore` | `7c9d611b59248fe868a3cf04d80ded04fee40d8e` | — | 維持：stores配下は原則git対象外で、.gitignoreとREADMEだけ例外。個人SQLiteや現行評価のローカル非公開データを登録しない。。固定データでの検証と本番切替は別。
 - [x] `tests/engine/data_collection/acquisition/test_economic_acquisition.py` | `c452255bf7a9d91f0aff35b37c2f3fb4d19d41d6` | — | 維持：原本取得は数値のL2解釈を前提にせず、1提供元失敗時も別の取得を継続。PMIだけが先行metadataを必要とする試験を確認。 固定原本・移行時境界の個別照合。
 - [x] `tests/engine/data_collection/acquisition/test_economic_refresh_policy.py` | `d2ac70d79d9b9147df2746ab8802cc19fc5e42fe` | — | 維持：最近の改定/公表ラグと長期回収の範囲を区別し、以前の広域失敗が全日次へ広がらないことを確認。 固定原本・移行時境界の個別照合。
 - [x] `tests/engine/data_collection/acquisition/test_native_json_members.py` | `155b4a8daa7e1b02cf7ac3d4e5ac1d5d211d7763` | — | 維持：曖昧な重複JSON値で確認済みの原本やTSR観測を置き換えない試験。価格・銘柄一覧の新規入手までは要求しない。 固定原本・移行時境界の個別照合。
@@ -338,6 +339,7 @@
 - [x] `tests/engine/data_collection/receipts/native_sources/test_source_snapshots.py` | `cb2495532a94d4b5bd7c457c342aada3ad07a59a` | — | 維持：同日付の異なるsource/vintageと空レスポンスを混同しない試験。空を以前の値に差替えない。 固定原本・移行時境界の個別照合。
 - [x] `tests/engine/data_collection/receipts/public_pages/test_equity_web_manual_capture.py` | `1e547ba36492ad2c558106ba813aa144389d93cb` | — | 維持：受領済みの静的原本をオフラインでimportし、再解析失敗や停止でも受信済みrawを残し、未受領の事実を作らない。 固定原本・移行時境界の個別照合。
 - [x] `tests/engine/data_collection/receipts/public_pages/test_equity_web_receipts.py` | `6453228da963c6d98a4cee1f7bb772462d995597` | — | 維持：受領ID・非UTF8含むbytesをexactに再利用し、同一ID異内容はtransaction全体を戻す。 固定原本・移行時境界の個別照合。
+- [x] `tests/engine/data_collection/test_economic_source_catalog.py` | `c055d75aa2916f699eeed16541942dd8ccf3cc58` | — | 維持：源泉カタログに派生計算/L2列がないこと、共有ソースを1回取得すること、投影失敗で受信済み原本を失敗に書き換えないことを実テストで確認。。固定データでの検証と本番切替は別。
 - [x] `tests/engine/data_collection/transport/test_collection_read_deadline.py` | `8aa462aff42cef66938b427b40afaee739b22e2e` | — | 維持：内部のprovider再試行がjob全体の期限を超えず、期限切れを新たな取得や既存値成功と呼ばない。 固定原本・移行時境界の個別照合。
 - [x] `tests/engine/data_collection/transport/test_external_assessment_host_rate.py` | `619e4e2e876f2b63314565f9dd1b8ae759e5f97a` | — | 維持：同一providerの手動・対取得がホスト単位の頻度を共有。idleでburstを増やさず会社数の増加でAPI連射しない。 固定原本・移行時境界の個別照合。
 - [x] `tests/engine/data_collection/transport/test_external_assessment_status.py` | `240423e213c8c836c5e1d51c7625629d8ca201db` | — | 維持：外部拒否で次の取得を止め、取得済み原本は維持。HTTP成功と読み取り不能を別の結果にする。 固定原本・移行時境界の個別照合。
