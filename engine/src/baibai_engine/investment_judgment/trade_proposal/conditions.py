@@ -131,11 +131,10 @@ def no_action_blocker(
             return GateReason(
                 code="no_action_reviewed_quote_mismatch",
                 message=(
-                    "この取得権の期限までに利用できる立会がありません。"
+                    "取得権の期限までに利用できる立会がないため、その権利を除いて再評価してください。"
                     if issue.code == "right_acquisition_expired"
-                    else "この取得権を得られる最終立会が未確認です。"
-                )
-                + "再評価するかdeferを使ってください。",
+                    else "取得権の最終立会が未確認です。取引日程を確認して再評価してください。"
+                ),
             )
         if finding.status == "supported_at_quote" and settled:
             return None  # 確認した取得権を失わない限り、現金・代替の選択に現在quoteは不要。
@@ -162,11 +161,14 @@ def no_action_blocker(
             return None
         return GateReason(
             code="no_action_reviewed_quote_mismatch",
-            message="最新査読と終値の鮮度・日付・金額・株式単位・取得権を今回の比較と照合できません。再評価するかdeferを使ってください。",
+            message="確定終値の鮮度を確認し、日付・金額・株式単位・取得権を最新の査読結果と照合して再評価してください。",
         )
     return GateReason(
         code="no_action_comparison_incomplete",
-        message="確認済みの事業反証も今回の経済比較も未確定です。deferと再確認条件を使ってください。",
+        message=(
+            "事業の反証も経済比較も未確定です。必要な一次資料を確認して再評価してください。"
+            "判断を左右する事実が未公表と確認できた場合は、見直し条件を添えて保留にできます。"
+        ),
     )
 
 
