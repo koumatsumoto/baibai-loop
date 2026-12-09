@@ -6,7 +6,7 @@ import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import (
@@ -58,6 +58,36 @@ class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
+# These are public disclosure/statistics routes, not a trust rule for arbitrary storage URLs.
+_PUBLIC_SOURCE_PATHS: dict[str, tuple[str, ...]] = {
+    "www.sec.gov": ("/Archives/edgar/data/",),
+    "www.jpx.co.jp": (
+        "/markets/",
+        "/listing/",
+        "/equities/",
+        "/corporate/",
+        "/sicc/",
+        "/news/",
+        "/english/",
+    ),
+    "www2.jpx.co.jp": ("/disc/", "/tseHpFront/"),
+    "www.fsa.go.jp": ("/policy/", "/news/", "/common/", "/en/"),
+    "disclosure2.edinet-fsa.go.jp": ("/guide/", "/weee", "/WEEE", "/WZEK"),
+    "www.federalreserve.gov": (
+        "/releases/",
+        "/monetarypolicy/",
+        "/newsevents/",
+        "/publications/",
+        "/econres/",
+        "/feeds/",
+    ),
+    "fred.stlouisfed.org": ("/series/",),
+    "www.boj.or.jp": ("/statistics/", "/research/", "/mopo/", "/announcements/", "/rss/", "/en/"),
+    "www.mof.go.jp": ("/jgbs/", "/statistics/", "/policy/", "/public_relations/", "/english/"),
+    "www.ecb.europa.eu": ("/stats/", "/press/", "/pub/", "/mopo/", "/rss/"),
+}
+
+
 class Evidence(_Record):
     label: Text
     public_url: str | None = None
@@ -86,6 +116,15 @@ class Evidence(_Record):
         ):
             raise ValueError("use a public HTTPS permalink without credentials, or label only")
         return value
+
+    def public_view(self) -> dict[str, str | None]:
+        link = self.public_url
+        if link:
+            url = urlsplit(link)
+            prefixes = _PUBLIC_SOURCE_PATHS.get(url.hostname or "", ())
+            if not url.path.startswith(prefixes) or ".." in unquote(url.path).split("/"):
+                link = None
+        return {"label": self.label, "public_url": link}
 
 
 class Scenario(_Record):
@@ -211,7 +250,6 @@ class ReviewedOpportunity(_Record):
                 "rationale",
                 "countercase",
                 "revisit_when",
-                "evidence",
                 "gi_effect",
                 "current_value_per_share",
                 "probability_kind",
@@ -239,6 +277,7 @@ class ReviewedOpportunity(_Record):
         return {
             **out,
             "assessment_id": self.assessment_id,
+            "evidence": [source.public_view() for source in a.evidence],
             "scenarios": values,
             "value_discount": _number((v - quote) / v) if v is not None else None,
             "value_upside": _number((v - quote) / quote) if v is not None else None,
