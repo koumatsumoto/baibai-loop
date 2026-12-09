@@ -10,6 +10,7 @@ from tests.jobs.acquisition.test_edinet_archive_native_acquisition import (
     AT,
     DAY,
     filing,
+    save_lists,
     setup,
 )
 from tests.jobs.integration.test_edinet_fixed_consumer_input import (
@@ -32,6 +33,10 @@ from baibai_engine.data_collection.providers.edinet.facts_scope import (
     read_scope,
 )
 from baibai_engine.data_collection.providers.edinet.list_native import HEAD_KEY as LIST_HEAD
+from baibai_engine.data_collection.providers.edinet.list_native import (
+    EdinetListL1,
+    NativeListReceipt,
+)
 from baibai_engine.data_collection.providers.edinet.models import (
     EdinetRateLimitError,
     EdinetResponse,
@@ -147,6 +152,39 @@ def test_workflow_acquires_without_input_market_l2_or_retained_body_get(
     assert not body_keys.intersection(owner.store.get_keys)
     assert not any(key.startswith("coordination/") for key in owner.store.get_keys)
     assert owner.freeze().value() == before
+
+
+def test_annual_route_keeps_known_zip_during_list_gap_and_resumes_missing_only(
+    tmp_path, monkeypatch, capsys
+):
+    owner, client, _, _, argv, _ = native_cli(tmp_path, monkeypatch, documents=[filing("S100ONE")])
+    lists = EdinetListL1(owner.store, tmp_path / "lists")
+    bad_day = DAY - timedelta(days=1)
+    lists.publish(
+        [NativeListReceipt.from_response(bad_day, EdinetResponse(AT, b"{"), "0" * 31 + "2")]
+    )
+
+    assert source_handoff.main(argv) == 1
+    client.fetch_archive.assert_called_once_with("S100ONE", 1)
+    report = json.loads(capsys.readouterr().out)
+    assert report["list_failed_days"] == [bad_day.isoformat()]
+    assert report["downloaded"] == 1
+    original = owner.freeze().metadata("S100ONE", 1)
+    assert original is not None
+
+    save_lists(
+        lists,
+        [filing("S100NEW", "67580", submitDateTime=f"{bad_day} 09:00")],
+        day=bad_day,
+        receipt=3,
+    )
+    client.reset_mock()
+    assert source_handoff.main(argv) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["list_failed_days"] == []
+    assert report["retained_archives_reused"] == 1
+    client.fetch_archive.assert_called_once_with("S100NEW", 1)
+    assert owner.freeze().metadata("S100ONE", 1) == original
 
 
 def test_later_rate_limit_keeps_prior_native_original_and_failure_status(tmp_path, monkeypatch):
