@@ -1,6 +1,6 @@
 # 1. 保存と公開
 
-[全体索引](README.md)。対象コミット `e54748cc9055ae09e87c14c167a6ebb0b97cae60`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `24f003e018c239b4cc502e31130f0ecb5ceb74b7`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -84,7 +84,7 @@
 - [x] `jobs/src/baibai_jobs/integration/edinet_list_native.py` | `eb1d985ab950869b70ac9b52ec567cab5f326d3b` | — | 保持: 固定EDINET一覧原本を一時SQLへ投影。実行用にはrawの重複保存はせず、pending receiptは所定条件でhandoffする。確認箇所 project_execution_lists, _project_lists, export_pending_handoff。
 - [x] `jobs/src/baibai_jobs/integration/edinet_metric_acceptance.py` | `1e32dd505d62ee8e6ceb0e6c5a4d74c2564a0b4c` | — | 保持: 明示的な比較要求のときだけ新旧の指標基準・指定資料を確認、通常の評価受入や過去判断の復元にはしない。確認箇所 decode_acceptance, verify_acceptance, read_edinet_metric_baseline。
 - [x] `jobs/src/baibai_jobs/integration/edinet_metric_rebuild.py` | `1f96b1863cb83606c7ddad85fc6efdf53a83d50a` | — | 保持: 保存済InputSnapshotに列挙したL1参照だけで比較用投影を作る。未出力を成功扱いしない。確認箇所 rebuild_fixed_edinet_metrics, read_edinet_input。
-- [x] `jobs/src/baibai_jobs/integration/external_assessment_ready.py` | `a1df96d4bbea889ef3540aab33ae64f338a892f9` | — | 保持: 独立取得済みcohortの確定したstageのみを統合へ渡す。処理済みraw範囲を確認して再処理を避ける。確認箇所 available_ready, acknowledged_bundles。
+- [x] `jobs/src/baibai_jobs/integration/external_assessment_ready.py` | `e82c6879603cbe94d849ca5247459cbebe999a4a` | #3650 | 変更：日次は実在するplanの単一現役sourceだけを選び、旧楽天・みんかぶではstage読取前に除外する。固定参照でのloadと新規saveも同一の2社条件。旧原本を削除しない。｜#3650 関連522試験、現役2社の固定5例で元のbytes/SHAと一致、公式CI 48340970281。
 - [x] `jobs/src/baibai_jobs/integration/external_assessments.py` | `969da682c40215a0f63e253d3737139a36c490d9` | — | 保持: 規定の取得planの原本を一度だけ共通投影し、読戻した市場releaseで受領を確定する。評価公開とは別。確認箇所 verify_and_seal, _SealReadback。
 - [x] `jobs/src/baibai_jobs/integration/financial_native.py` | `85d5edd2f18ea809a6a68ac621de35a791e4de32` | — | 保持：固定財務原本から取得時刻以前の観測を選び再投影。更新済み反映に提供元への再GETを要求しない。。根拠：model_input/rebuild_saved_input→models.integrate_models
 - [x] `jobs/src/baibai_jobs/integration/jp_listing_refresh.py` | `5c8ea7241fbc48d6f8e2bbfb8ed99f9c34e80cc7` | — | 保持：確定した現行JPX取引日を確認して当日名簿を更新。休場はclosed、古い名簿再現・過去銘柄joinをしない。。根拠：refresh_current_jp_listings/_exact_master_request
@@ -171,7 +171,7 @@
 - [x] `tests/jobs/acquisition/external_assessments/test_external_assessment_universe.py` | `adeb0dec75ef52f7155ae66dcb2eca6cef289080` | — | 保持: 当日普通株の銀行・英数字コードは対象、非アクティブ・別商品・並行上場線は除外。確認箇所 test_current_universe_keeps_banks_and_alpha_tickers_but_excludes_other_products; test_current_universe_excludes_inactive_and_parallel_issue_lines。
 - [x] `tests/jobs/acquisition/external_assessments/test_kabumap_stage_compatibility.py` | `53c70ea1508519a8d9a592d63243b2ee9e6500a8` | — | 旧仕様・現役の責任境界を確認: 旧v3 stageのbyte同一性も試験しているが、現在v5も同じcanonical形を使う。未計算は明示normal_null。確認箇所 test_not_computed_stage_preserves_explicit_state_and_has_normal_null_accounting; test_legacy_stage_keeps_exact_canonical_bytes。
 - [x] `tests/jobs/acquisition/external_assessments/test_minkabu_cohorts.py` | `997b32c76b7f209a4c102213c681f17123e29e1c` | — | 旧仕様・現役の責任境界を確認: 旧4-source planの再読とみんかぶの期違いを失敗として区別。現役新規取得条件にはしない。確認箇所 test_retained_four_source_plan_and_minkabu_roundtrip; test_source_period_conflict_remains_a_reasoned_failure_in_cohort_handoff。
-- [x] `tests/jobs/acquisition/external_assessments/test_retired_sources.py` | `e67297da3d367a3bde311a6400b718e64508c005` | — | 旧仕様・現役の責任境界を確認: 廃止元の楽天・みんかぶを新規HTTP取得せず、旧planの残り枠を勝手に再開しない。確認箇所 test_retired_source_cannot_start_http_or_initialize_a_store; test_retained_plan_is_readable_but_unattempted_pairs_cannot_resume。
+- [x] `tests/jobs/acquisition/external_assessments/test_retired_sources.py` | `a8b2310e9fd3cbac2f20dc141bd767f190ece743` | #3650 | 変更：退役前に保存した楽天・みんかぶのstageとreadyで、inspectは可能、ready再作成は拒否、日次候補ゼロ、確定stageの読取・ストア変更もゼロであることを確認。｜#3650 関連522試験、現役2社の固定5例で元のbytes/SHAと一致、公式CI 48340970281。
 - [x] `tests/jobs/acquisition/test_acquisition_cooldown.py` | `2e542eb5c184792d4c4fb1ea292d413e7ae1f872` | — | 保持: API待機期限を同一providerのwork間だけで共有し、他providerの取得を巻き添えにしない。確認箇所 test_quota_wait_is_shared_across_work_ids_but_not_other_providers; test_quota_identity_does_not_create_arbitrary_object_paths。
 - [x] `tests/jobs/acquisition/test_article_evidence.py` | `158293d1c25b2124d76f3ea1c3a316d7bc98d2d4` | — | 保持: 記事原本のprivate exportが1件の受領/受領枠を残し、割安評価を生成したとみなさない。確認箇所 test_private_exact_export_keeps_original。
 - [x] `tests/jobs/acquisition/test_boj_source_input.py` | `e952fc732008be6f97327196d8f1c5715a0c6662` | — | 保持: BOJ workbook/APIを情報源単位で再開し、古いseedしかなくても現在の実受領時計で照合。確認箇所 test_workbook_and_api_plans_receipts_revisions_and_recovery_match_full_input; test_stale_seed_return_to_a_uses_fresh_canonical_and_real_clock。

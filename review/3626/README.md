@@ -2,7 +2,7 @@
 
 [中央Issue](https://github.com/koumatsumoto/baibai-loop/issues/3626)／[対象の実装PR](https://github.com/koumatsumoto/baibai-loop/pull/3628)。これは一回の切替用作業記録で、アプリの運用依存・常設の監査基盤ではない。
 
-対象は [`e54748cc9055`](https://github.com/koumatsumoto/baibai-loop/tree/e54748cc9055ae09e87c14c167a6ebb0b97cae60)、Git tree `6c188a06041aab7882ca038da234df5b46184299`。非省略再帰ツリーの **1836ファイルを、重複なしで一行ずつ** 記録。初回1,832件を全読取・Git SHA-1照合したのち、切替後の追加・更新も取得して変更箇所を個別に照合した。機械検索ヒットや同一blobだけでチェックにはしない。空欄は担当外ではなく未完。
+対象は [`24f003e018c2`](https://github.com/koumatsumoto/baibai-loop/tree/24f003e018c239b4cc502e31130f0ecb5ceb74b7)、Git tree `c7b05fcf28e166553c0131109438e28ae76e46ab`。非省略再帰ツリーの **1836ファイルを、重複なしで一行ずつ** 記録。初回1,832件を全読取・Git SHA-1照合したのち、切替後の追加・更新も取得して変更箇所を個別に照合した。機械検索ヒットや同一blobだけでチェックにはしない。空欄は担当外ではなく未完。
 
 | 担当 | 対象 | 個別対応済み | 残り |
 |---|---:|---:|---:|
