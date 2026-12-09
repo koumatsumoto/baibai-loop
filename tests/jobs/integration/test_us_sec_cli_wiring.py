@@ -879,11 +879,16 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
 
 
 @pytest.mark.parametrize(
-    ("venue", "expected"), [("XNAS", "ready"), ("XNYS", "listing_unavailable")]
+    ("venue", "expected", "unavailable_packet"),
+    [("XNAS", "ready", False), ("XNYS", "listing_unavailable", False), ("XNAS", "ready", True)],
 )
 def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_writer(
-    run, monkeypatch, venue, expected
+    run, monkeypatch, venue, expected, unavailable_packet
 ):
+    if unavailable_packet:
+        monkeypatch.setattr(
+            us_market_daily, "_prepare_sec_financial", lambda *a, **kw: "source_unavailable"
+        )
     monkeypatch.setattr(us_market_daily, "USSecDailySource", USSecDailySource)
     body = canonical_json(
         {
@@ -923,7 +928,10 @@ def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_wri
     assert report["sec_filings"]["research_latest"] == expected
     assert report["sec_filings"]["ready"] == int(expected == "ready")
     assert not any(value in json.dumps(report) for value in ("GOOG", _CIK, _ACC_A, digest))
-    if expected == "ready":
+    if unavailable_packet:
+        assert report["sec_prepared"] == "source_unavailable"
+        assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
+    elif expected == "ready":
         assert report["sec_prepared"] == "updated"
         packet = read_current_us_technical(
             store, cutoff=_MON_ORIGIN + timedelta(seconds=1), use_prepared_financial=True

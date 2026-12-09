@@ -824,7 +824,6 @@ def run_us_market_daily(
             complete
             and isinstance(filings, dict)
             and filings.get("research_latest") in {"ready", "already_saved"}
-            and report.get("sec_prepared") in ("updated", "unchanged")
         )
     return int(not complete), report
 

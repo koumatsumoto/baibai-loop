@@ -106,7 +106,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 米国の日次入力だけを復旧する場合は[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-us-market-inputs.yml --ref main` で起動する。共通日次と同じく、元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）で対象を決める。待機中にNY日付をまたいだり、元run時点にまだ引けていなかった立会へのずれを検出したりしても、別日の取得に切り替えない。この入口では日本株の `asof` を渡さず、Machine・Web・提案を公開しない。
 
-個別調査で最新の米国定期提出だけが欠けた場合は、[米国株調査](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。取扱一覧とSECディレクトリで銘柄を同定し、その場で受領したSubmissionsの最新決算期だけを通常の取得・保存経路に載せる。取得対象の選択だけを替え、原本・キュー・保存先を分けない。過去の日次索引は再生しない。指定時の成功条件は `sec_filings.research_latest` が `ready` または `already_saved` で、かつ `sec_prepared` が更新済みまたは変更なしであること。これは対象のL2採用・提案配信の証明ではない。入力なしの日次取得は従来どおり。
+個別調査で最新の米国定期提出だけが欠けた場合は、[米国株調査](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。取扱一覧とSECディレクトリで銘柄を同定し、その場で受領したSubmissionsの最新決算期だけを通常の取得・保存経路に載せる。取得対象の選択だけを替え、原本・キュー・保存先を分けない。過去の日次索引は再生しない。原本取得の成否は `sec_filings.research_latest` で分かる。`ready` は今回の取得完了、`already_saved` は同じ提出の完了記録あり。それ以外の指定結果は、価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・提案配信を示さない。入力なしの日次取得は従来どおり。
 
 `run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
