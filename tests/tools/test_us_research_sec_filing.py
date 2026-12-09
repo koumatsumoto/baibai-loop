@@ -25,7 +25,7 @@ from baibai_engine.data_collection.providers.sec_edgar_native import (
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError, R2Error, R2OperationStopped
-from baibai_jobs.integration.us_sec_source import _save_sec_json
+from baibai_jobs.integration.us_sec_source import _save_sec_original
 
 
 def _pending(monkeypatch, target, status, *, preclose_recent=False):
@@ -277,7 +277,7 @@ def test_retained_filing_respects_submissions_refresh_time(
     )
     assert isinstance(refresh, SecEdgarReceipt)
     assert refresh.state == "received"
-    latest = _save_sec_json(store, refresh)
+    latest = _save_sec_original(store, refresh)
     assert latest.body_sha256 != preclose.body_sha256
     updated = checkpoint.model_copy(
         update={"issuers": {sec._CIK: issuer.model_copy(update={"submissions": latest})}}

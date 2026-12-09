@@ -419,50 +419,40 @@ def read_retained_sec_filing(
     return primary
 
 
-def _save_sec_json(store: SecOriginalStore, receipt: SecEdgarReceipt) -> SecRawReceipt:
-    if receipt.state != "received" or receipt.status_code != 200:
-        raise ValueError("cannot save an incomplete SEC JSON observation")
-    ref = SecRawReceipt(
-        url=receipt.request.url,
-        received_at=receipt.received_at,
-        status_code=200,
-        body_sha256=receipt.body_sha256,
-        size=len(receipt.body),
-        attempt_id=receipt.attempt_id,
-        receipt_id=receipt.receipt_id,
-    )
-    write_sec_original(store, ref, receipt.body)
-    return ref
-
-
-def _save_sec_directory(
+def _save_sec_original(
     store: SecOriginalStore,
-    receipt: SecTickerExchangeReceipt,
+    receipt: SecEdgarReceipt
+    | SecTickerExchangeReceipt
+    | SecDailyIndexReceipt
+    | SecFilingDocumentReceipt,
+    *,
+    prior: SecRawReceipt | None = None,
 ) -> SecRawReceipt:
+    """Record one accepted SEC response without changing its native request identity."""
+    receipt_id: str | None = None
+    headers: tuple[tuple[str, str], ...] = ()
+    if isinstance(receipt, SecEdgarReceipt):
+        if receipt.state != "received" or receipt.status_code != 200:
+            raise ValueError("cannot save an incomplete SEC JSON observation")
+        url, receipt_id = receipt.request.url, receipt.receipt_id
+    elif isinstance(receipt, SecTickerExchangeReceipt):
+        url = SEC_TICKER_EXCHANGE_URL
+    else:
+        url = receipt.url if isinstance(receipt, SecDailyIndexReceipt) else receipt.query.url
+        receipt_id, headers = receipt.receipt_id, receipt.headers
+
     ref = SecRawReceipt(
-        url=SEC_TICKER_EXCHANGE_URL,
+        url=url,
         received_at=receipt.received_at,
         status_code=200,
         body_sha256=receipt.body_sha256,
         size=len(receipt.body),
         attempt_id=receipt.attempt_id,
+        receipt_id=receipt_id,
+        headers=headers,
     )
-    write_sec_original(store, ref, receipt.body)
-    return ref
-
-
-def _save_sec_daily_index(store: SecOriginalStore, receipt: SecDailyIndexReceipt) -> SecRawReceipt:
-    ref = SecRawReceipt(
-        url=receipt.url,
-        received_at=receipt.received_at,
-        status_code=200,
-        body_sha256=receipt.body_sha256,
-        size=len(receipt.body),
-        attempt_id=receipt.attempt_id,
-        receipt_id=receipt.receipt_id,
-        headers=receipt.headers,
-    )
-    write_sec_original(store, ref, receipt.body)
+    if ref != prior:
+        write_sec_original(store, ref, receipt.body)
     return ref
 
 
@@ -658,7 +648,7 @@ class USSecDailySource:
         scope = sec_submissions_request_scope(target.listing, rows)
         if not scope:
             return "unavailable"
-        ref = prior.directory if prior is not None else _save_sec_directory(store, directory)
+        ref = prior.directory if prior is not None else _save_sec_original(store, directory)
         # A short request window must not discard eligible originals that sort
         # after the first missing CIK. Keep their actual receipt clocks.
         cutoff = self._clock()
@@ -685,7 +675,7 @@ class USSecDailySource:
                 and receipt.received_at < deadline
             ):
                 try:
-                    saved[cik] = _save_sec_json(store, receipt)
+                    saved[cik] = _save_sec_original(store, receipt)
                 except R2Error as error:
                     if not error.transport_uncertain or len(saved) == carried:
                         raise
@@ -752,26 +742,6 @@ class USSecDailySource:
             return None
         return fresh
 
-    def _save_archive(
-        self,
-        store: SecOriginalStore,
-        raw: SecFilingDocumentReceipt,
-        prior: SecRawReceipt | None,
-    ) -> SecRawReceipt:
-        ref = SecRawReceipt(
-            url=raw.query.url,
-            received_at=raw.received_at,
-            status_code=200,
-            body_sha256=raw.body_sha256,
-            size=len(raw.body),
-            attempt_id=raw.attempt_id,
-            receipt_id=raw.receipt_id,
-            headers=raw.headers,
-        )
-        if ref != prior:
-            write_sec_original(store, ref, raw.body)
-        return ref
-
     def _filing_originals(
         self,
         store: SecOriginalStore,
@@ -794,7 +764,7 @@ class USSecDailySource:
             return SecFilingReceipts()
         if not matches_index or self._clock() >= deadline:
             return SecFilingReceipts()
-        index_ref = self._save_archive(store, index, prior.index)
+        index_ref = _save_sec_original(store, index, prior=prior.index)
         if not include_cover:
             return prior.model_copy(update={"index": index_ref})
         try:
@@ -817,7 +787,7 @@ class USSecDailySource:
         ):
             return SecFilingReceipts(index=index_ref)
         return SecFilingReceipts(
-            index=index_ref, cover=self._save_archive(store, cover, prior.cover)
+            index=index_ref, cover=_save_sec_original(store, cover, prior=prior.cover)
         )
 
     def _acquire_issuer(
@@ -842,7 +812,7 @@ class USSecDailySource:
         )
         if observed_submissions is not None:
             # Named research supplies the exact verified receipt used for selection.
-            submissions_ref = _save_sec_json(store, observed_submissions)
+            submissions_ref = _save_sec_original(store, observed_submissions)
         if inspected is None:
             try:
                 submissions = (
@@ -874,7 +844,7 @@ class USSecDailySource:
                 accessions = tuple(accession for accession in accessions if accession in native)
             else:
                 if fresh is not None and self._clock() < deadline:
-                    submissions_ref = _save_sec_json(store, fresh)
+                    submissions_ref = _save_sec_original(store, fresh)
                     native = read_sec_periodic_submissions(fresh, cutoff=self._clock())
                     missing_status = "accession_unverified"
 
@@ -971,7 +941,7 @@ class USSecDailySource:
                 except AcquisitionDeadlineExceeded:
                     fresh = None  # The admitted filings still have a current outcome.
                 if fresh is not None and self._clock() < deadline:
-                    facts_ref = _save_sec_json(store, fresh)
+                    facts_ref = _save_sec_original(store, fresh)
                     available = available_sec_companyfacts_accessions(
                         fresh,
                         fact_targets,
@@ -1310,7 +1280,7 @@ class USSecDailySource:
                 if isinstance(approved, str):
                     discovery_status = self._discovery_failure("index_not_verified")
                     break
-                last_ref = _save_sec_daily_index(store, receipt)
+                last_ref = _save_sec_original(store, receipt)
                 days[day] = approved.keys
         if research_key is None:
             plan = plan_us_sec_intake(
