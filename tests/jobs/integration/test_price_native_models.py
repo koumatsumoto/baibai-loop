@@ -572,13 +572,14 @@ def test_saved_price_interval_validates_bounds_without_expanding_history(monkeyp
         (((6, "already-adopted"), (7, False)), True, "monday", True),
     ],
 )
-def test_native_current_close_changes_l2_and_l3_together(
-    tmp_path, monkeypatch, day_receipts, use_monday, clock, monday_in_calendar
+def test_native_close_reaches_discovery_and_saved_opportunity_evidence(
+    tmp_path, monkeypatch, capsys, day_receipts, use_monday, clock, monday_in_calendar
 ):
     from dataclasses import replace
 
-    from tests.helpers.model_generation import materialize_generation
+    from tests.helpers.model_generation import materialize_generation, publish_generation
 
+    from baibai_engine.cli.opportunity import main as opportunity
     from baibai_engine.machine_analysis.generation.inputs import read_and_generate_models
     from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
         DEFAULT_TTM_RULES,
@@ -696,6 +697,22 @@ def test_native_current_close_changes_l2_and_l3_together(
                 price_identity=identity,
             )
         )
+    runs = tmp_path / "runs.sqlite"
+    assert publish_generation(generation, path=runs)
+    evidence = ["evidence", "--runs-path", str(runs), "--generation-id", generation.generation_id]
+    # The research entry point reads L2 evidence, not a portfolio quote or an order.
+    for subject in ("1301", "1303"):  # traded and (on Monday) explicitly no trade
+        assert opportunity([*evidence, "--market", "JP", "--subject", subject]) == 0
+        packet = json.loads(capsys.readouterr().out)
+        (technical,) = (
+            model
+            for model in packet["models"]
+            if model["subject"] == subject and model["model_id"] == "technical_analysis"
+        )
+        assert technical == generation.result("technical_analysis", subject).model_dump(mode="json")
+        assert packet["generation_id"] == generation.generation_id
+        assert "quote_price" not in packet  # a technical observation is not a reviewed valuation
+
     observed = read_unadjusted_closes(sqlite_path=path, tickers=tickers, at=cutoff)
     assert generation.as_of == business_day
     session = monday if use_monday else friday
