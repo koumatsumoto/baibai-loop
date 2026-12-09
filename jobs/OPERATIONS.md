@@ -193,6 +193,27 @@ uv run baibai-jobs snapshots hydrate \
 
 ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済みParquetの `baibai.source_kind` に保存した `legacy_sqlite_import` は、既存objectのSHA・key・固定releaseの読取を変えないためそのまま使う。物理タグの変更は既存releaseの読取を含む別の契約移行とし、通常publishで既存objectを書き換えない。
 
+<a id="reviewed-opportunities"></a>
+## 日米の銘柄評価を保存して読み戻す
+
+口座情報、旧App、正式な売買提案は使わない。評価の下書きには、対象の株式クラス・現地通貨、基準価格とその日付、評価期間、原典、割安かどうかの理由・最も強い反証を書く。確率の根拠がなければ数値を補わない。指定銘柄の調査でも同じ経路を使う。必要なときだけ、`opportunity evidence` で固定したRunsの市場・Generation・銘柄・モデルを指定して観測を読む。候補に選ばれた証明でも、いま売買できる価格の証明でもない。
+
+```bash
+uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
+uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
+# 別の査読者が同じ本文を確かめ、上のdigestを含む査読を用意する。
+uv run baibai-engine opportunity save --db "$OPPORTUNITY_DB" --assessment "$ASSESSMENT" --review "$REVIEW"
+uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB"
+```
+
+`OPPORTUNITY_DB` は銘柄評価専用ファイルを明示する。保存時のIDと一覧の同じ評価を照合する。保存・読戻しは画面への本番配信とは別。
+
+`uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market JP` は**ローカルの配信見本のみ**を出力し、R2には触れない。USも同様。専用DBが読めない状態を「評価0件」で公開してはならない。
+
+**市場別の公開**：継続して読み書きできる正本を使う。認証済み `/api/opportunities/jp` または `/api/opportunities/us` で対象市場の公開世代を確かめ、同じコマンドに `--expected-version` でその世代を指定する（配信物が実際にない初回だけ `absent`）。予行で計算した新世代や、読取エラーを上書きの基準にしない。競合したら現行の評価を確かめ直す。配信用の公開先は市場別で、他方の公開を待たない。
+
+**初回切替と復旧**：配信物の書戻し確認と画面の受入は別。認証済みの[銘柄評価画面](../web/README.md#表示の意味)で、保存した評価ID・基準価格・対象期間が同じものとして読めてから、通常の閲覧先を切り替える。切替直後に問題が出たら表示入口だけを直前の版に戻し、原因を直して同じ正本を再公開する。新規の銘柄評価・実取引の台帳・市場原本は巻き戻さない。旧提案への変換・二重書込み・恒久的な切替フラグは置かない。
+
 <a id="production-proposal-acceptance"></a>
 ## 本番データで新規の売買提案を受け入れる
 
