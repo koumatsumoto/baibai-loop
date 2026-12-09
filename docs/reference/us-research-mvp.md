@@ -10,7 +10,7 @@
 
 通常の比較基準は引け後に受領した **Alpaca SIPの無調整日足終値（USD/株）**。米東部の実際の引け（短縮日を含む）、現在調査する銘柄の記号、日付、完全な受領を確認する。取得に使った一覧の版は終値の証拠にしない。出来高ゼロの足は採用しない。[取引所の公式終値](#nasdaqの公式終値を固定受領から読む)・最終約定・注文値・分割調整済み日足とは別。別日、別の株式クラス、IEXで補完しない。IEX診断の翌日受領条件は適用しない。
 
-**通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で、指定した立会日・証券ID・主上場市場・ティッカーに一致する1件だけを読み、出力JSONを原稿の `daily_close` にそのまま使う。これは価格の出典であり、選抜・割安判定ではない。
+**通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で、指定した立会日・証券ID・主上場市場・ティッカーに一致する1件だけを読み、これを価格の出典とし、選抜・割安判定には使わない。日米共通の評価では、確認した値を `quote_price` と `quote_date` に記し、出典と取得条件は `evidence` に記す。非公開のJSONや認証付きURLは公開用の出典URLにしない。出力JSONを旧のUSD調査原稿の `daily_close` に添えるのは従来形式の場合だけ。
 出来高ゼロや原稿締切後に受領した足は比較に使わない。
 
 ## USDの調査・比較を査読して保存する（正式提案は発行しない）
