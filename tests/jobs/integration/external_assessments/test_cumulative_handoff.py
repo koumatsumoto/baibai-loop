@@ -359,7 +359,7 @@ def test_legacy_spelled_reference_with_the_same_retained_body_still_seals(public
     assert retained in store.values
 
 
-@pytest.mark.parametrize("source", ["monex", "kabumap", "rakuten"])
+@pytest.mark.parametrize("source", ["monex", "kabumap"])
 def test_corrupt_canonical_receipt_stays_fatal_during_cumulative_import(publication, source):
     store, plan = make_partial(publication, source=source)
     _, _, handle, database, mirror, directory = publication

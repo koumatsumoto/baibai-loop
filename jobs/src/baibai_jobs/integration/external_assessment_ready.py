@@ -22,6 +22,7 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
 )
 from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan, summarize
+from baibai_jobs.acquisition.external_assessments.collection import SOURCES
 from baibai_jobs.acquisition.external_assessments.identity import COORDINATION_PREFIX
 from baibai_jobs.acquisition.external_assessments.raw import verify_retained_raw_bundle
 from baibai_jobs.acquisition.external_assessments.staging import (
@@ -76,8 +77,14 @@ def prepare_saved_stages(
     return PreparedPlan(plan, stages, accounting, confirmed_partial, cumulative)
 
 
+def _is_current_source_plan(plan: RunPlan) -> bool:
+    return len(plan.sources) == 1 and plan.sources[0] in SOURCES
+
+
 def save_ready(store: ReceiptStore, item: PreparedPlan) -> dict[str, str]:
     plan = item.plan
+    if not _is_current_source_plan(plan):
+        raise ValueError("only a current external assessment source can enter integration")
     stages = []
     acknowledged = acknowledged_bundles(store, plan) if item.cumulative else {}
     for index, (stage, _) in sorted(item.stages.items()):
@@ -129,6 +136,8 @@ def _read_ready_value(store: ObjectStore, reference: dict[str, str]) -> dict[str
 def load_ready(store: ObjectStore, reference: dict[str, str]) -> PreparedPlan:
     value = _read_ready_value(store, reference)
     plan = _bound_plan(read_plan(store, value["run_id"]), value)
+    if not _is_current_source_plan(plan):
+        raise ValueError("only a current external assessment source can enter integration")
     return _prepare_ready(store, value, plan, {})
 
 
@@ -248,7 +257,7 @@ def _pending_ready(
     plan = read_plan(store, run_id)
     if plan is None:
         raise ValueError("ready selection has no exact plan")
-    if read_terminal(store, plan) is not None:
+    if not _is_current_source_plan(plan) or read_terminal(store, plan) is not None:
         return None
     entries: list[_ReadyEntry] = []
     confirmed_stages: dict[str, tuple[CohortStage, str]] = {}

@@ -264,17 +264,13 @@ def publication(tmp_path, monkeypatch):
 def independent_plans(publication):
     store, _original, handle, database, mirror, directory = publication
     selected = []
-    for source in ("monex", "rakuten"):
+    for source in ("monex", "kabumap"):
         p = make_plan(
             run_id=f"{source}-independent",
             sources=(source,),
             tickers=("6758", "7203"),
             universe_binding=json.dumps({"master_asof": "2026-10-09"}),
-            collector_binding=(
-                external_assessment_collector_binding(source=source)
-                if source == "monex"
-                else "synthetic-retired-collector"
-            ),
+            collector_binding=external_assessment_collector_binding(source=source),
         )
         journal = new_result(p, 0)
         originals = []
