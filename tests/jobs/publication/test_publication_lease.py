@@ -126,15 +126,11 @@ def test_v2_fence_refuses_unproven_prior_generation(
 ) -> None:
     store = MemoryStore()
     if state == "v1":
-        current = lease.PublicationLease(
-            "released",
-            "local:" + "a" * 32,
-            "daily",
-            NOW,
-            NOW + lease.DAILY_LEASE_TTL,
-            protocol_version=1,
-        )
-        store._set(lease._encode(current))
+        lease.acquire(store, "daily", now=NOW)
+        old = json.loads(store.body or b"{}")
+        del old["protocol_version"]
+        store._set(json.dumps(old).encode())
+        store.writes.clear()
     elif state == "malformed":
         store._set(b"not a lease")
     elif state == "read-change":
@@ -191,7 +187,7 @@ def test_existing_v2_fence_check_is_write_free_and_acquire_only_replaces_it(
 
     path = tmp_path / "lease.json"
     assert lease.main(["acquire", "--purpose", "daily", "--handle", str(path), "--require-v2"]) == 0
-    assert lease._load_handle(path).protocol_version == 2
+    assert json.loads(path.read_bytes())["protocol_version"] == 2
     assert store.writes == [*original[2], (original[1], False)]
     assert output_path.read_text() == "acquired=true\n"
 
@@ -216,59 +212,22 @@ def test_v2_fence_disappearance_at_cas_never_falls_back_to_create(
 
 
 @pytest.mark.parametrize("state", ["held", "released"])
-@pytest.mark.parametrize(
-    ("purpose", "minutes"), [("operator", 120), ("daily", 120), ("daily", 180), ("daily", 220)]
-)
-def test_legacy_handle_finishes_before_normal_acquire_establishes_v2(
-    state, purpose, minutes, tmp_path
-):
+def test_unversioned_remote_is_rejected_without_writes(state):
     store = MemoryStore()
-    old = lease.PublicationLease(
-        state,
-        "local:" + "a" * 32,
-        purpose,
-        NOW,
-        NOW + timedelta(minutes=minutes),
-        protocol_version=1,
-    )
-    store._set(lease._encode(old))
-    assert set(json.loads(store.body or b"{}")) == lease._WIRE_KEYS
-    handle = lease.PublicationLeaseHandle(
-        old.owner,
-        old.purpose,
-        store.etag,
-        old.acquired_at_utc,
-        old.expires_at_utc,
-        protocol_version=1,
-    )
-    path = tmp_path / "legacy-handle.json"
-    lease._save_handle(path, handle)
-    assert set(json.loads(path.read_bytes())) == lease._HANDLE_KEYS
-    assert lease._load_handle(path) == handle
-    if state == "held":
-        lease.verify_held(store, handle, now=NOW)
-        with pytest.raises(lease.LeaseBusy):
-            lease.acquire(store, "operator", now=NOW)
-        assert store.writes == []
+    handle, _ = lease.acquire(store, "daily", now=NOW)
+    if state == "released":
         lease.release(store, handle)
-        assert lease._decode(store.body or b"").protocol_version == 1
-    old_etag = store.etag
-    upgraded, expired = lease.acquire(store, "operator", now=NOW)
-    assert not expired
-    assert store.writes[-1] == (old_etag, False)
-    assert upgraded.protocol_version == 2
-    assert json.loads(store.body or b"{}")["protocol_version"] == 2
-    lease.release(store, upgraded)
-    assert lease._decode(store.body or b"").protocol_version == 2
-    assert set(json.loads(store.body or b"{}")) != lease._WIRE_KEYS
+    old = json.loads(store.body or b"{}")
+    del old["protocol_version"]
+    store._set(json.dumps(old).encode())
     before = store.body, store.etag, list(store.writes)
-    with pytest.raises(lease.LeaseError, match="downgrade"):
-        lease.release(store, handle)
+    with pytest.raises(lease.LeaseError, match="protocol"):
+        lease.acquire(store, "operator", now=NOW + lease.DAILY_LEASE_TTL)
     assert (store.body, store.etag, store.writes) == before
 
 
 @pytest.mark.parametrize("protocol", [None, True, 1, "2", 3])
-def test_explicit_unknown_protocol_is_not_a_legacy_record_or_handle(protocol, tmp_path):
+def test_rejects_unknown_remote_and_handle_protocol(protocol, tmp_path):
     store = MemoryStore()
     handle, _ = lease.acquire(store, "operator", now=NOW)
     raw = json.loads(store.body or b"{}")
@@ -286,96 +245,17 @@ def test_explicit_unknown_protocol_is_not_a_legacy_record_or_handle(protocol, tm
         lease._load_handle(path)
 
 
-def test_v1_to_v2_upgrade_loses_to_an_actual_legacy_acquire_without_retry():
-    store = MemoryStore()
-    old = lease.PublicationLease(
-        "released",
-        "local:" + "a" * 32,
-        "operator",
-        NOW,
-        NOW + lease.LEASE_TTL,
-        protocol_version=1,
-    )
-    store._set(lease._encode(old))
-    expected_etag = store.etag
-    other = replace(old, state="held", owner="local:" + "b" * 32)
-    store.other = lease._encode(other)
-    store.fault = "other"
-    with pytest.raises(lease.LeaseBusy) as error:
-        lease.acquire(store, "daily", now=NOW)
-    assert error.value.lease == other
-    assert store.body == lease._encode(other)
-    assert store.writes == [(expected_etag, False)]
-
-
-def test_truncated_v2_handle_cannot_release_as_v1_even_with_the_current_etag(tmp_path):
+def test_unversioned_handle_is_refused_before_opening_a_store(tmp_path, monkeypatch):
     store = MemoryStore()
     handle, _ = lease.acquire(store, "operator", now=NOW)
-    path = tmp_path / "truncated-handle.json"
     raw = json.loads(lease._handle_payload(handle))
     del raw["protocol_version"]
+    path = tmp_path / "invalid-handle.json"
     path.write_text(json.dumps(raw))
-    truncated = lease._load_handle(path)
-    before = store.body, store.etag, list(store.writes)
-    with pytest.raises(lease.LeaseError, match="expired or replaced"):
-        lease.verify_held(store, truncated, now=NOW)
-    with pytest.raises(lease.LeaseError, match="downgrade"):
-        lease.release(store, truncated)
-    assert (store.body, store.etag, store.writes) == before
-
-
-def test_legacy_release_cannot_overwrite_an_upgrade_after_its_preflight_read():
-    store = MemoryStore()
-    old = lease.PublicationLease(
-        "held",
-        "local:" + "a" * 32,
-        "operator",
-        NOW,
-        NOW + lease.LEASE_TTL,
-        protocol_version=1,
-    )
-    store._set(lease._encode(old))
-    handle = lease.PublicationLeaseHandle(
-        old.owner,
-        old.purpose,
-        store.etag,
-        old.acquired_at_utc,
-        old.expires_at_utc,
-        protocol_version=1,
-    )
-    newer = replace(old, owner="local:" + "b" * 32, protocol_version=2)
-    store.other = lease._encode(newer)
-    store.fault = "other"
-    with pytest.raises(lease.LeaseError, match="conflicted with another owner"):
-        lease.release(store, handle)
-    assert store.writes == [(handle.etag, False)]
-    assert store.body == lease._encode(newer)
-
-
-@pytest.mark.parametrize("fault", ["before", "after"])
-def test_legacy_upgrade_ambiguous_write_is_observed_without_retry(fault):
-    store = MemoryStore()
-    old = lease.PublicationLease(
-        "released",
-        "local:" + "a" * 32,
-        "operator",
-        NOW,
-        NOW + lease.LEASE_TTL,
-        protocol_version=1,
-    )
-    old_payload = lease._encode(old)
-    store._set(old_payload)
-    old_etag = store.etag
-    store.fault = fault
-    if fault == "before":
-        with pytest.raises(lease.LeaseError, match="write did not complete"):
-            lease.acquire(store, "daily", now=NOW)
-        assert store.body == old_payload
-    else:
-        handle, _ = lease.acquire(store, "daily", now=NOW)
-        assert handle.protocol_version == 2
-        lease.verify_held(store, handle, now=NOW)
-    assert store.writes == [(old_etag, False)]
+    monkeypatch.setattr(lease, "Boto3R2Store", lambda **_: pytest.fail("opened the store"))
+    for command in ("verify", "release"):
+        assert lease.main([command, "--handle", str(path)]) == 1
+        assert path.exists()
 
 
 def test_expired_takeover_and_race() -> None:
