@@ -1,12 +1,12 @@
 # 5. 独立受入と回帰確認
 
-[全体索引](README.md)。対象コミット `710dd2ff572e714144521c338a58732eeecd932a`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `d95ba82baf3963f864a9d3b1f6ed64605904b8ed`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
 該当なし。
 
-## 関連実装・運用・参照箇所（23）
+## 関連実装・運用・参照箇所（10）
 
 - [ ] `.github/workflows/ci.yml` | `43e2ade0e9570e081a34741cb3731d9c98976c84` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/conftest.py` | `6ff24035cf32031218931146cd325f6c9b2c268b` | A:15 | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -18,21 +18,8 @@
 - [ ] `tests/helpers/us_research_admission.py` | `214bc2e6ed7f13526ba9f9499f70040043569c16` | P:26 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_model_integration.py` | `24f0b7243b841390ff585eb5b1f6f92f140023d5` | O:174 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_daily_handoff.py` | `dba0e45cfb3c8d491ec51d9e50a12f2c7131b19d` | P:28 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_check_served_proposal.py` | `f04192f04b201a759e405fee8d32fd268316bbbf` | P:10,W:11 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_check_served_us_proposal.py` | `351ac90e6e5fcbb1bcd4819792cfaa59df1a65a4` | P:7,W:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_proposal_current_admission.py` | `d938b3aff7accec341eec80b0036478cd4804d2b` | P:27 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_admission.py` | `cad54a458eb99bd7067dafb22dd2ecbd8744ae31` | P:18 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_close_capture.py` | `500c249c95823974003b0a78b0ced9c33576b92e` | P:20 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_missing_new_venue_price.py` | `2703458c41a01208a86eac0878cf7b9a5bc3450c` | P:51 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_report_daily_close.py` | `4b5ae639cb4469a90f90f0baad306c1fb2d52c7e` | P:156 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_report_sip.py` | `a255d9f3ef1dc0705b000b6b3ec3a23f59b707bd` | P:22 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_report.py` | `c79ab0a71f9a9108c731c7e402dd6013aaf9ce42` | P:15 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_screened_financial_defer.py` | `79c31d2b25afefb3a27be6b551670350e6fc2e60` | P:19 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_screened_report.py` | `d7733f356d133ac29649907075c150127d01a4d9` | P:27 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/check_documented_commands.py` | `22d7a12797db5c7d6e1bcddc26cea5e459250b01` | P:34 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/check_repository_paths.py` | `fb5611b7bd46445d982be5ebb6b30abf11cbfae5` | A:11 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 回帰・周辺資材（446）
+## 回帰・周辺資材（430）
 
 - [ ] `tests/__init__.py` | `d5d338e5e255345c5aef81505f1f326f7d2b28a7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/generation/test_benchmark.py` | `73017691397fae3a4fb864c87817c4dc499ab447` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -443,7 +430,6 @@
 - [ ] `tests/jobs/integration/test_us_history_projection.py` | `0e6c4e4791ecb388847844ae602babfaab921107` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_history_sample.py` | `5d88945e824f743e0261bf2d2ca9841f37a1ff18` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_history_store.py` | `e26ab577ecfe0f36036df3b9150784b7c9e2f434` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_us_industry_split_source.py` | `dbdb26e10e0759619fa69083950ad71fd6d3a176` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_listing_refresh.py` | `c8f75fd174fec51939737185695efc903b69ce14` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_market_daily.py` | `454f27e2ba246ace9f62a5ba44c23b128733e6ba` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_research_selection_context.py` | `9f5eb07021ef7a5daa216fdc055dbc70bfb9a9a9` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -465,23 +451,8 @@
 - [ ] `tests/jobs/integration/test_us_technical_input.py` | `7429cb5281109f5fa82e7b277dbd825c749face1` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_technical_publication.py` | `cd921d8b5337229a19fbe7fe9af3330598621d21` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/test_cli.py` | `a46c44b9aa62965cc75f340fb7de5719b2d65be2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_append_pmi_manifest_tool.py` | `3a9f26a965626dd0800e4e214baf07cc2695610d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_inspect_economic_confirmation_gaps.py` | `a01da2cbed63faadc1ef45c9ef96cd99b0dc9e9a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_measure_limit_outcomes.py` | `3b1a1a81212cc5a6c21e014937ee76f3a8b57cf0` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_pmi_index_failure_routes.py` | `9f149070b2b2b76fd96da6eeb6ba2211d2e93d6e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_setup_dev.py` | `b8a7bce50b64efb159e414f8ac1354cdd0a96d0d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_iex_acceptance.py` | `abb4c3e4bc00cb9e02218bd4e9fc3433b56ca77c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_annual.py` | `3fb5b3829f847300ef1e54935c617d49673e80d0` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_calendar_proof.py` | `aefa156d63a8425ebe24a919161b31caed6ea579` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_mvp.py` | `b64d8015402828a61c9bcdc5494d7f0ad96934db` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_sec_filing.py` | `3efcf62220dbe6bcc600193dd25f9b678d26f06d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_technical_check.py` | `44e6c25ed5ea7a9ee928f5ef14fe3b00ca579669` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/__init__.py` | `6f09c17d4988918a5086a1d6a5ba06335fd14b58` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/check_cli_help.py` | `5c2bd384e3e799a39b8a3a80b7204b53c3f766ed` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/check_markdown_links.py` | `d7e4e1acafd0d048d313b8dbadb059fd7790c5a3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/check_readmodel_contract.py` | `2e718d7212b6612b99f5301e57c9d3a6a1503b28` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 確認済み：個別の根拠は各行（27）
+## 確認済み：個別の根拠は各行（56）
 
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
 - [x] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 維持：旧Appの5書込主体が古いschemaで置換したDBへ書かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
@@ -509,4 +480,33 @@
 - [x] `tests/helpers/r2_transfer.py` | `632b1f489d7b6f173ed2e986e85521e354f817e5` | A:99 | 維持：一時領域の合成aws/uvを使う転送補助。本番R2確認とは別。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tests/helpers/serving.py` | `d009e171e5649bd334b578c5f2f7e2ad92532de8` | P:10,W:7 | 維持：旧JP最新提案のselector。US・新市場APIは読まない。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tests/integration/test_opportunity_system.py` | `16f4c40a6804e5778c53146b8fbcae795b4dbf7f` | O:15 | 変更：実CLIで日米のdigest/save/preview/stage/releaseを実行し別市場が不変かつ最新版を投影。#3635 53件。本番Webの確認とは別。
+- [x] `tests/jobs/integration/test_us_industry_split_source.py` | `1aac80a47c0ab97d06757279bec6e6aa8c318b7d` | — | 変更：共有するUS業界観測をL3が読める。欠測・遅着・別日時/別SHAで偽の行を作らず、候補と順序は不変。#3637関連112件。
+- [x] `tests/tools/test_append_pmi_manifest_tool.py` | `3a9f26a965626dd0800e4e214baf07cc2695610d` | — | 維持：PMI公開日から対象月を復元、stream別の既収録判定、他streamを壊さず追記。 該当32ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_check_served_proposal.py` | `f04192f04b201a759e405fee8d32fd268316bbbf` | P:10,W:11 | 維持：日本の旧正式提案の完了と現在表示の相違、訂正後も過去状態を再構築しない。 該当17ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_check_served_us_proposal.py` | `351ac90e6e5fcbb1bcd4819792cfaa59df1a65a4` | P:7,W:8 | 維持：米国の最新旧提案を読み、古い版・異なる版の混成を拒否。通常の新市場APIとは別口。 該当11ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_inspect_economic_confirmation_gaps.py` | `a01da2cbed63faadc1ef45c9ef96cd99b0dc9e9a` | — | 維持：固定した候補原本を作業コピーで検証、より新しい正本への上書きや古い時刻での置換を避ける。 該当32ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_measure_limit_outcomes.py` | `3b1a1a81212cc5a6c21e014937ee76f3a8b57cf0` | — | 維持：期限切れ後の価格を執行判定に使わず、売注文や記録時刻との混同を防ぐ。 該当44ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_pmi_index_failure_routes.py` | `9f149070b2b2b76fd96da6eeb6ba2211d2e93d6e` | — | 維持：HTTP拒否をブラウザ再取得で回避しない。正当な空応答と不具合を分ける。 該当10ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_setup_dev.py` | `b8a7bce50b64efb159e414f8ac1354cdd0a96d0d` | — | 維持：不足したローカル前提を表示するが、システムへのインストールは実行しない。 該当3ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_iex_acceptance.py` | `abb4c3e4bc00cb9e02218bd4e9fc3433b56ca77c` | — | 維持：NY立会日、4クラス・同日、途中応答と不採用状態。補助IEX受入をSIP研究に横流ししない。 該当28ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_proposal_current_admission.py` | `d938b3aff7accec341eec80b0036478cd4804d2b` | P:27 | 維持：旧提案の独立review・同じ完了立会日・書込み待ち後も実際のcloseを再検査。 該当13ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_admission.py` | `cad54a458eb99bd7067dafb22dd2ecbd8744ae31` | P:18 | 維持：短縮日と週末カレンダーで最後の完了立会を確定し、過去記録の読取に新一覧を要求しない。 該当17ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_annual.py` | `3fb5b3829f847300ef1e54935c617d49673e80d0` | — | 維持：同一の公式提出書の通期比較。Q4を捏造せず混在期間を当期利益にしない。 該当18ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_calendar_proof.py` | `aefa156d63a8425ebe24a919161b31caed6ea579` | — | 維持：単一の指定取引暦のみ要求し受領前後で日付が移った結果は保存しない。 該当3ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_close_capture.py` | `500c249c95823974003b0a78b0ced9c33576b92e` | P:20 | 維持：価格根拠を取得後に非公開保存・readback。既存別本文を置換せず429の待機を短縮しない。 該当28ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_missing_new_venue_price.py` | `2703458c41a01208a86eac0878cf7b9a5bc3450c` | P:51 | 維持：新規取引所で適格な価格が無いとき、旧形式の私有調査保存のみ。価格を捏造する発行はしない。 該当4ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_mvp.py` | `b64d8015402828a61c9bcdc5494d7f0ad96934db` | — | 維持：実原本が試作結果に反映、四半期・FY・YTD/受領時刻を区別。発行体資料を価格証拠にしない。 該当127ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_report_daily_close.py` | `4b5ae639cb4469a90f90f0baad306c1fb2d52c7e` | P:156 | 維持：固定した日足がレビューからWeb読戻しまで同額・同クラス。異なる受領物を根拠にしない。 該当19ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_report_sip.py` | `a255d9f3ef1dc0705b000b6b3ec3a23f59b707bd` | P:22 | 維持：SIP受領と取引所直接終値、到着時刻・価格のラベルを区別し、差し替えでは保存できない。 該当23ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_report.py` | `c79ab0a71f9a9108c731c7e402dd6013aaf9ce42` | P:15 | 維持：同じ対象・本文の独立reviewと保存・再読、合成price_watchは人の保有や発注認定でない。 該当183ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_research_sec_filing.py` | `3efcf62220dbe6bcc600193dd25f9b678d26f06d` | — | 維持：CompanyFacts遅延時は同一提出の原本を読み、他社・別提出で埋めずストレージ障害を区別。 該当16ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_screened_financial_defer.py` | `79c31d2b25afefb3a27be6b551670350e6fc2e60` | P:19 | 維持：価格なしの財務仮説は私有の分析に留まり、売買判断や取引可能な価格を生成しない。 該当1ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_screened_report.py` | `d7733f356d133ac29649907075c150127d01a4d9` | P:27 | 維持：現有日足と固定選抜の違い、銘柄指定を選抜に化けさせない。最新実終値が選抜日より後でも検証可能。 該当44ケース合格（固定tree、22本685件）。
+- [x] `tests/tools/test_us_technical_check.py` | `44e6c25ed5ea7a9ee928f5ef14fe3b00ca579669` | — | 維持：固定split SIPで対象変更・破損は不採用、指定株の当日観測が無ければ集計を空成功にしない。 該当12ケース合格（固定tree、22本685件）。
+- [x] `tools/quality/drift/__init__.py` | `6f09c17d4988918a5086a1d6a5ba06335fd14b58` | — | 維持：規則チェック用package宣言。評価や運用の入口ではない。 固定treeで既存driftコマンド5種すべて正常。
+- [x] `tools/quality/drift/check_cli_help.py` | `5c2bd384e3e799a39b8a3a80b7204b53c3f766ed` | — | 維持：CLIの実argparseと遅延dispatch先を再帰検査。ヘルプが空のサブコマンドを検出。 固定treeで既存driftコマンド5種すべて正常。
+- [x] `tools/quality/drift/check_documented_commands.py` | `22d7a12797db5c7d6e1bcddc26cea5e459250b01` | P:34 | 維持：掲載コマンドを実行せず実parserの入力・必須引数を照合。複合シェルを意図的に除外。 固定treeで既存driftコマンド5種すべて正常。
+- [x] `tools/quality/drift/check_markdown_links.py` | `d7e4e1acafd0d048d313b8dbadb059fd7790c5a3` | — | 維持：相対パスと見出しアンカーを実ファイルで検証し、依存ディレクトリは除外。 固定treeで既存driftコマンド5種すべて正常。
+- [x] `tools/quality/drift/check_readmodel_contract.py` | `2e718d7212b6612b99f5301e57c9d3a6a1503b28` | — | 維持：export --checkで生成済み契約との差を検知するだけで書き換えない。 固定treeで既存driftコマンド5種すべて正常。
+- [x] `tools/quality/drift/check_repository_paths.py` | `fb5611b7bd46445d982be5ebb6b30abf11cbfae5` | A:11 | 維持：4種の既存DBのhardcoded path所有元を限定。専用評価DBは呼出側指定で新しい標準パスを増やさない。 固定treeで既存driftコマンド5種すべて正常。
 - [x] `tools/quality/drift/check_workflow_trust.py` | `9253d1776e6384e92e555d5d5ce22801d27c0a3e` | — | 維持：追加workflowに対して既存の静的な信頼境界チェックを実行、合格（release #3630）。

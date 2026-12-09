@@ -1,12 +1,12 @@
 # 4. 移行と既存データの独立
 
-[全体索引](README.md)。対象コミット `710dd2ff572e714144521c338a58732eeecd932a`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `d95ba82baf3963f864a9d3b1f6ed64605904b8ed`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
 該当なし。
 
-## 関連実装・運用・参照箇所（245）
+## 関連実装・運用・参照箇所（192）
 
 - [ ] `engine/src/baibai_engine/cli/market_snapshot.py` | `161ce49a6e3347ff80e8e361033f6d7865d1d6a2` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/data_collection/__init__.py` | `4dc96d446c7d01cbbc8787c3f440bcbf9441385d` | — | 移行対象・更新先・原本と台帳の独立を確認
@@ -150,24 +150,6 @@
 - [ ] `engine/src/baibai_engine/data_collection/transport/identity.py` | `c576ba95dcfbbce7cfa67110f706f96a2a8673b2` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `engine/src/baibai_engine/data_collection/transport/public_pages.py` | `b86cb158af9a31bee1ef597f1a46cdab9cf39011` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `engine/src/baibai_engine/data_collection/transport/retry.py` | `5e1c7656c904e9ed2238268eea42643d1a7e0368` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/__init__.py` | `708c209ffb32da90f3ef92afee8700b0aa7239e8` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/conditions.py` | `a03ba8bfcbc6b31adbd2b63b2b040c969073231b` | P:14,A:248,R:12 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/contracts.py` | `3d319f81abbf3e516389752afe7bea93e117c3a2` | A:165,R:21 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/discovery_context.py` | `e24b8dc34b39d4175a033338fc2a7c419ee72cfd` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/entry_policy.py` | `66dc511c7628e711967dcb2d74af90f05677adfb` | P:21,A:43,R:12 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/fingerprint.py` | `a45c23fecf19259e833cd7b4247e1d9cfb9993d6` | P:10 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/holding_allocation.py` | `f2932c0355eba1b50dcf5d6a3923c7265bbb0e46` | P:10,A:88 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/holding_policy.py` | `08a3bceb7f572e4cc3bd14c19d67c4fe5e3255a6` | P:14,R:10 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/inputs.py` | `2aa676da57ec8eb208d70b84a1eaa86f7772a530` | P:25,A:86,R:18 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/policy.py` | `92cf70b5bf56e5123bfc9f01efa2adac54722efa` | P:5 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/preview.py` | `5e9b1f7dce50c4ba4ae887ecae7a2fe12dafd93c` | P:22,A:66,R:17 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/query.py` | `56504fed0450092fbb9e6264c925e4ebc206f136` | P:17,R:13 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/record_contracts.py` | `517964b5f16366e1314e13886a11c72fa6a6739e` | P:7 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/records.py` | `57d2a689662ff4c149ca38a78b55f0448e4a0194` | P:10 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/report_perspectives.py` | `166e82c967c5752523844c8c0800b1400c38025c` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/scaffold.py` | `b74aeef77db94137c4ad2f41f7690475666c403f` | P:3,A:43 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/service.py` | `7128595068c6b88b7d83c13fe050772964968d8c` | P:22,A:144,R:16 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/investment_judgment/trade_proposal/warnings.py` | `852ac197ea609158d2f2f9ccf937fcdbedb88403` | P:11,A:30,R:10 | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/investment_judgment/us_proposal.py` | `19d143b133e0ebec45ae21f4bf11a40a4deace15` | P:815 | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/machine_analysis/generation/runners/market_snapshot.py` | `701d07247d23af84030b88c2dd8388b6e38acfd6` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/machine_analysis/models/company_financials/metrics/financial_snapshot.py` | `cbec0ab2b05badec8b78039664083861d23340fb` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
@@ -179,46 +161,11 @@
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/snapshot_contracts.py` | `61ce03a82fc7545aface2b1d7e298f4d55572c62` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/master_snapshot.py` | `8cec39cd799c259de17a50f63e1c274925da34f9` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/trading_activity/snapshot_contracts.py` | `d5b15cddb6de8b9e0d910f63b48b619c86ee2786` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/__init__.py` | `5a286e9a422df7a8402fb7f72725dc761639bf17` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/holdings/__init__.py` | `2b9f4523210f50187669d8285504c06706f6eab5` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/holdings/market_observations.py` | `e8b41b0b52f53a17f9ae69b69bd32310ab325757` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/holdings/price_grid.py` | `ed702117de481cd731c11eea6966af1449638445` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/holdings/valuation.py` | `491cea8aee070af7d612b04fb22febe762fc83be` | A:31 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/ledger/__init__.py` | `306a2dff67d8aa37f1366cfdfd775de253d605dd` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/ledger/broker_facts.py` | `40527b183bda9596c18d505d0659f8cbd9e7e2a9` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/ledger/decision_references.py` | `e630a57f91e79e7bed2be4f921a3542d9404bc8f` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/ledger/drafts.py` | `167940410bc02d8c03eea239ef9c505e5839e2ba` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/ledger/events.py` | `bc8b018cd38be48a82ee1b33ac2b7772f0717818` | A:472 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/ledger/read.py` | `40fde753112d550dacbfda6cca19a9a23f99ce71` | A:78 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/ledger/store.py` | `671168b8cdc063fb61207aa130be1162373a09f1` | A:24 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/performance/__init__.py` | `7c60797ba242558b1dc7e05220d4e95fa2fed464` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/performance/calculate.py` | `258290fbff8d3c387c86722935ad20315795aa15` | A:79 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/performance/contracts.py` | `7faba7b8756dcc019d6d605d07bef2959f7034aa` | A:69 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/performance/store.py` | `d477ea922f93b1fd074491bd63f82cd0f26e7218` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/portfolio/policy.py` | `6540deacce66c8008be9b0cceda1b00f3c36b4bb` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/__init__.py` | `ba1455880fb62cc570b0b76aa8506a62f66cf3b6` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/filesystem.py` | `15e6b05c53da7454f8d952755d2c4660671ba325` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/json.py` | `384ae857cb0d941713fe4640e628bc1b0647da3d` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/objects/__init__.py` | `0a0750e0fb28d673eac158a12a958f103ae5f17b` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/__init__.py` | `176f0190acf3b0824db4135f97032b0f5e7fb7a6` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/contracts.py` | `05e0f2bd266787bdc774f21675d04d4876774d3c` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/duck.py` | `747f3c04d4ee2c3fd17392f3af9a9c447b8829c0` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/identity.py` | `e3e4b8188a6cc82c139a20c0de92d6fd3731be8f` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/immutable.py` | `a218abdcd946d1520cd6cb2183cda10251e1f490` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/inventory.py` | `0f5f75915eadfb2b46e49d2f03d32b18f0069b3d` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/keys.py` | `dcdaea457ceef745b0447b607517bed749d1f05a` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/models.py` | `50e1654b82aff7656518e4abe2f6186022f90cfe` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/objects.py` | `383585be26a48f9084b6f5cd6e894347250745ee` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/prefetch.py` | `db99c376a3752c0ba848608e3bd93df2fd46f1fc` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/retention.py` | `e65eca509ffbc6245ad0b9d925bb7b5db0b46e40` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/sources.py` | `58eacd1feeaf29e0e3d86cd0a909c2ebf6c1c164` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/transfer.py` | `cf8f955e199188527dee8f14328f9b80c77f6165` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/writer.py` | `beef42a6ed16dba7b7a9188f9c7a9c6e741cf9b5` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/sqlite/__init__.py` | `5a61bd3caf9a0ae0dfa27736f9a7d1c98cf6822a` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/application/__init__.py` | `fe16c6d6a52ecf6b5760bc2cca6d368255b92606` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/application/read.py` | `5695b0746df0d4bcc952d798cf302f7966310f73` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/application/schema.py` | `d50155c23a02a946c8d81be645ef5c6a546d307e` | P:25,R:104 | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/application/write.py` | `4e2ddbf0aa9e4af5643bcd51bbe4eb668dbd17c5` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/sqlite/machine_analysis.py` | `ecf0b5bf9d9e9b68f01d66741137293a902a6a79` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/sqlite/merge.py` | `86c0ae14795e5d0b766c26fa84e7fdb1ada35235` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/sqlite/read.py` | `56eb4a356e50f87f739bf91fe3bd1fb52ef9e6d7` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
@@ -254,7 +201,7 @@
 - [ ] `tests/engine/storage/sqlite/test_read.py` | `a575329a06603d45003608f2f80963fd06e0ed07` | A:9 | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/test_appdb.py` | `83525ead0f4ae5302f702e097010454a3d0c082c` | R:100 | 移行対象・更新先・原本と台帳の独立を確認
 
-## 回帰・周辺資材（112）
+## 回帰・周辺資材（102）
 
 - [ ] `stores/.gitignore` | `7c9d611b59248fe868a3cf04d80ded04fee40d8e` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `tests/engine/data_collection/acquisition/test_economic_acquisition.py` | `c452255bf7a9d91f0aff35b37c2f3fb4d19d41d6` | — | 移行対象・更新先・原本と台帳の独立を確認
@@ -332,19 +279,9 @@
 - [ ] `tests/engine/data_collection/transport/test_external_assessment_status.py` | `240423e213c8c836c5e1d51c7625629d8ca201db` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/data_collection/transport/test_native_transport_retry.py` | `ff9d1257dfac0fcce02c027ab0ed951133d11da7` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/data_collection/transport/test_provider_options_retry.py` | `bc32ac3a129cb14362dbd0826d62c6add5640329` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/data_collection/transport/test_provider_read_retry.py` | `e3e40e6b21972bf6d6c09fcd81df1bce1d0c4e9a` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/data_collection/transport/test_provider_transport.py` | `338b02f9b900b54978d530ced9d6e3d121bfc7e3` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/objects/test_private_checked_get.py` | `bc13be0b4961e7d5fb8ecc1b8917d56a5fc1e094` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/objects/test_private_json.py` | `7db84cee121c0aacfae16d55f425ac8c13f9f129` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_edinet_lake_contract_versions.py` | `af5e49ad5f28711a738fb60387b24c946c6cdf36` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_hydrate_binary_streaming.py` | `c0f68d017c8930de303836081a9a89ba99f5bac8` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_inventory.py` | `f50b1d9a19ed6365e7a144d995b0f2e7d064845b` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_quants_contract_versions.py` | `832ad0f64fec1e53f31c2bff28b0395ddbc7dfd1` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_reader_object.py` | `37f8a81c87a8ada2cd8844685bb0bded7f4a76fe` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_source_kind.py` | `3198e63ab58f5c748e3f8996254ca11033a814b4` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_writer_binary_parity.py` | `43b020a3ad82eb2f7a5f914d41694f9707229bbc` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_writer_column_batches.py` | `0fab27a3b2e2d754f315a3fedf6860d704a457db` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/storage/snapshots/test_writer_period_index.py` | `e08accd922a16fe5072ccf7a2d23acc7ba31ca3a` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/sqlite/application/test_existing_write.py` | `823027ef4c0f854d56af6d769fb0a1a8d70b39da` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/sqlite/test_screening_daily_bars_coverage.py` | `534869ffb78a6c25bc2747eef036eab877c582f6` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/sqlite/test_snapshot.py` | `e4c68c16844b80d904e01a7f37b6bc958a606801` | — | 移行対象・更新先・原本と台帳の独立を確認
@@ -369,19 +306,73 @@
 - [ ] `tests/engine/storage/test_snapshot_sources.py` | `01be6d631ab095d152de4d50fd6326166f645589` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/test_storage_layout.py` | `63d9af80b48cd00fc81dcd17c859edd881d9d321` | — | 移行対象・更新先・原本と台帳の独立を確認
 
-## 確認済み：個別の根拠は各行（34）
+## 確認済み：個別の根拠は各行（97）
 
 - [x] `engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py` | `6c60ac1dd951822d9ac20bcad7f224b9140094c1` | — | 維持：無調整SIP日別原本。同じ範囲の部分取得で既得の約定を消さず、範囲変更は過去IDの付替えにしない。 移行担当の固定blob、関連192件合格。
 - [x] `engine/src/baibai_engine/data_collection/providers/jquants/price_native.py` | `9472cab8dfb181603b1888a90f95cc2dd8bf1565` | — | 維持：締めを跨いだページ列は確定終値ではない。固定取得日とpackをread_price_requestsで使用。 移行担当の固定blob、関連192件合格。
 - [x] `engine/src/baibai_engine/data_collection/providers/sec_daily_index.py` | `83b176438dfbdf55c86b880e103854673676ebad` | — | 維持：SECのmaster.idxは市場の銘柄マスターでなく日次原本。期限後・404・不正応答を空の日としない。 移行担当の固定blob、関連192件合格。
-- [x] `engine/src/baibai_engine/opportunities/store.py` | `74ce34f020fb71cb9d35a498d822ad35bc79bd25` | O:1 | 維持：同じ保存の再試行、古い版、異なるDBをそれぞれ実行し、登録の不変性・誤更新の拒否を確認（移行担当、63cdbbd7）。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/__init__.py` | `708c209ffb32da90f3ef92afee8700b0aa7239e8` | — | 維持：明示の旧「売買提案」を表す名前空間。opportunity CLIに輸入なし。ローカル日米の評価→出版では実行されない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/conditions.py` | `a03ba8bfcbc6b31adbd2b63b2b040c969073231b` | P:14,A:248,R:12 | 維持：保有・cashを使うproposalのquote/terms、no-action・holding判定。評価CLIのdraft/save/publishの呼出グラフにない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/contracts.py` | `3d319f81abbf3e516389752afe7bea93e117c3a2` | A:165,R:21 | 維持：Buy/Hold/Sell/Deferと保有エクスポージャ・売買単位等を型に持つ旧提案。ReviewedOpportunityと独立でそのスキーマに混入しない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/discovery_context.py` | `e24b8dc34b39d4175a033338fc2a7c419ee72cfd` | — | 維持：旧提案での選定済み対照・採択根拠の再読。指定銘柄の独立した一株評価にはこの過去選定が不要。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/entry_policy.py` | `66dc511c7628e711967dcb2d74af90f05677adfb` | P:21,A:43,R:12 | 維持：lot・資金・売買可能性の判定は新規購入条件を作る工程だけ。機会評価保存は買付余力もlot数も受取らない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/fingerprint.py` | `a45c23fecf19259e833cd7b4247e1d9cfb9993d6` | P:10 | 維持：同じ売買提案内で入力（保有・現金等）が変わったかを見る比較。銘柄評価のshaは評価本文を対象とし別物。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/holding_allocation.py` | `f2932c0355eba1b50dcf5d6a3923c7265bbb0e46` | P:10,A:88 | 維持：保有継続に対するシナリオ配分差、配当と時期の比較。口座状態は更新しない、新評価の確率計算に流用されない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/holding_policy.py` | `08a3bceb7f572e4cc3bd14c19d67c4fe5e3255a6` | P:14,R:10 | 維持：保有中仮説・残存見返りは旧保有提案のみに適用。保有が無くても同じ査読済み一株評価に到達する。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/inputs.py` | `2aa676da57ec8eb208d70b84a1eaa86f7772a530` | P:25,A:86,R:18 | 維持：旧提案の台帳・quote・分類・選定を1回固定。評価CLIの査読保存/公開で呼ばないことを実行トレースで確認。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/policy.py` | `92cf70b5bf56e5123bfc9f01efa2adac54722efa` | P:5 | 維持：予約注文や売買行動の整合は旧提案の書込時の検査で、新評価で資金を理由に拒否することはない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/preview.py` | `5e9b1f7dce50c4ba4ae887ecae7a2fe12dafd93c` | P:22,A:66,R:17 | 維持：以前の提案に現時点の価格・資金を当てる読取再試算。新評価の保存済み価格・時点・査読版を書換えない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/query.py` | `56504fed0450092fbb9e6264c925e4ebc206f136` | P:17,R:13 | 維持：旧Appに提案・訂正・人間報告を読み返す。新評価の一覧・詳細や現在正本の初期化に旧IDは不要。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/record_contracts.py` | `517964b5f16366e1314e13886a11c72fa6a6739e` | P:7 | 維持：提案ID付きの訂正・人間報告の純粋契約のみ。独立した新評価への移行や価格ソースには使わない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/records.py` | `57d2a689662ff4c149ca38a78b55f0448e4a0194` | P:10 | 維持：本文を上書きせず既存提案に人の訂正報告を追記するサービス。新評価のsave/publishはこの書込を実行しない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/report_perspectives.py` | `166e82c967c5752523844c8c0800b1400c38025c` | — | 維持：旧提案の固定選定と金融・成長・技術等の観点を読む表示用。現在の評価へ推定欠損を持ち込まない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/scaffold.py` | `b74aeef77db94137c4ad2f41f7690475666c403f` | P:3,A:43 | 維持：旧売買提案Draft用を生成。opportunity draftは別スキーマで、注文条件・旧IDの移植はない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/service.py` | `7128595068c6b88b7d83c13fe050772964968d8c` | P:22,A:144,R:16 | 維持：旧App内TradeProposal保存/検証。既存顧客資金の照合はここに閉じ、独立評価2件の保存・公開dry-runで参照0。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/investment_judgment/trade_proposal/warnings.py` | `852ac197ea609158d2f2f9ccf937fcdbedb88403` | P:11,A:30,R:10 | 維持：約定前の流動性/売買代金等の警告を従来の提案に付与。銘柄の期待損益や一株価値の公開を止めない。 移行レーンのJP/US draft→save→list→dry-runで旧提案関数呼出0。本番とは別。
+- [x] `engine/src/baibai_engine/opportunities/store.py` | `eb82da1feb191e5fe09aa6e7895f615c40c7a35e` | O:1 | 変更：accept_revisionを共有し、同じ本文の再提出・古い版・同版の内容衝突をJobsと同じ規則で識別。#3638。
+- [x] `engine/src/baibai_engine/portfolio/__init__.py` | `5a286e9a422df7a8402fb7f72725dc761639bf17` | — | 維持：名前空間のみ。通常評価のCLIからledger I/Oを起動しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/holdings/__init__.py` | `2b9f4523210f50187669d8285504c06706f6eab5` | — | 維持：保有位置の名前空間だけ。投資判断の入力でない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/holdings/market_observations.py` | `e8b41b0b52f53a17f9ae69b69bd32310ab325757` | — | 維持：read_unadjusted_closes / read_order_session_boundsは保有・約定のためのMarket読取専用。評価価格を書き戻さない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/holdings/price_grid.py` | `ed702117de481cd731c11eea6966af1449638445` | — | 維持：floor_common_stock_limitは日本の注文刻み値用。機会評価の単価は丸めない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/holdings/valuation.py` | `491cea8aee070af7d612b04fb22febe762fc83be` | A:31 | 維持：prepare_holding_history などはledger→資産残高向け。評価から逆依存せず、一株評価額を保有額に混ぜない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/ledger/__init__.py` | `306a2dff67d8aa37f1366cfdfd775de253d605dd` | — | 維持：台帳の名前空間のみ、評価DBの初期化副作用なし。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/ledger/broker_facts.py` | `40527b183bda9596c18d505d0659f8cbd9e7e2a9` | — | 維持：record_broker_fact/record_terminal_broker_factsは約定・失効など別途報告された事実を扱う。割安評価を約定に合成しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/ledger/decision_references.py` | `e630a57f91e79e7bed2be4f921a3542d9404bc8f` | — | 維持：ledgerの手動事実参照と明示買付提案への紐付けのみ。opportunityのidを代用しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/ledger/drafts.py` | `167940410bc02d8c03eea239ef9c505e5839e2ba` | — | 維持：broker fact draftとapply_draftは別の明示操作。通常のdraft / saveはこのledger草稿を生成・適用しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/ledger/events.py` | `bc8b018cd38be48a82ee1b33ac2b7772f0717818` | A:472 | 維持：入出金・予約・約定・実株数変換とその再生の型。通常評価の再生成・移行に使わない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/ledger/read.py` | `40fde753112d550dacbfda6cca19a9a23f99ce71` | A:78 | 維持：現行ledger_meta/ledger_eventの明示読取り。通常評価はこの読取にも依存しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/ledger/store.py` | `671168b8cdc063fb61207aa130be1162373a09f1` | A:24 | 維持：LedgerStoreServiceの単独writerのみがledger_eventにappend。通常評価は別DBを使い、数量・現金状態を触らない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/performance/__init__.py` | `7c60797ba242558b1dc7e05220d4e95fa2fed464` | — | 維持：ポートフォリオ運用成績の名前空間のみ。割安度のリターン算出からは参照なし。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/performance/calculate.py` | `258290fbff8d3c387c86722935ad20315795aa15` | A:79 | 維持：外部資金流入を控除した実口座のTWR/期間損益。銘柄シナリオの期待収益と異なり、評価経路外。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/performance/contracts.py` | `7faba7b8756dcc019d6d605d07bef2959f7034aa` | A:69 | 維持：PortfolioOutcomePayloadは実際のポートフォリオ期間成績の記録。銘柄評価の出力契約でない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/performance/store.py` | `d477ea922f93b1fd074491bd63f82cd0f26e7218` | — | 維持：portfolio_outcome専用; Appの境界で明示的に書く。評価DB save/listが呼ばない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/portfolio/policy.py` | `6540deacce66c8008be9b0cceda1b00f3c36b4bb` | — | 維持：余力20%、集中国別10%等は台帳・注文の警告定数。これらが今回のJP/USの株主価値・損益・結論を変更する経路なし。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/objects/json.py` | `777e5c93b1b08eb9ef191c4df55712792ad1a43d` | — | 維持：read_private/put_privateのSHA・ETagと条件付PUTを再利用（release #3630 6878d9c4）。
 - [x] `engine/src/baibai_engine/storage/objects/r2.py` | `de7b725723725d94c0acce2f465cc6dd58d05177` | — | 維持：R2 object storeのCheckedObjectMetadataReader/Boto3R2Storeをrelease担当が確認、Jobsから再利用（#3630 6878d9c4）。
 - [x] `engine/src/baibai_engine/storage/paths.py` | `6ee6e80fe0fa94e89f01ed0ae3f96b8c7013c248` | A:5 | 維持：旧4ストアとの実パス衝突を確認し、専用ストアを明示することにした（移行担当、63cdbbd7）。
+- [x] `engine/src/baibai_engine/storage/snapshots/__init__.py` | `176f0190acf3b0824db4135f97032b0f5e7fb7a6` | — | 維持：公開リリースの名前空間のみ。read時の市場評価・台帳I/Oを追加しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/contracts.py` | `05e0f2bd266787bdc774f21675d04d4876774d3c` | — | 維持：legacy_read_contractsは現用の物理Parquet→現行列への読出しに限定。会社・保有額や旧判断は復元せず、不明な物理版はそのオブジェクトのみ拒否する。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/duck.py` | `747f3c04d4ee2c3fd17392f3af9a9c447b8829c0` | — | 維持：ローカルDuckDB queryはautoloadと自動installを無効にし、公開元のファイルのみを読みセッションを閉じる。機会評価DBや外部接続を要求しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/hydrate.py` | `9d2dc040891432db91cc3e29021471772a59224e` | — | 維持：指定Marketの取得用コピーだけを復元する。評価切替にAppや原本移行を要しない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/snapshots/identity.py` | `e3e4b8188a6cc82c139a20c0de92d6fd3731be8f` | — | 維持：出所Gitのclean/revisionはlakeの書込時のメタデータ。git履歴は一株評価の照合条件でない。査読レコード公開の新CLIは呼ばない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/immutable.py` | `a218abdcd946d1520cd6cb2183cda10251e1f490` | — | 維持：一時ファイルのdigest/fsyncとlinkでimmutable物理ファイルを作成。再実行は同一内容をno-op・別内容は上書きしない。評価削除との共有はない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/inventory.py` | `0f5f75915eadfb2b46e49d2f03d32b18f0069b3d` | — | 維持：local mirrorのlake/にある通常ファイルのstatのみ。symlink先・本文・新private機会正本を読まず、通常評価のgateでない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/keys.py` | `dcdaea457ceef745b0447b607517bed749d1f05a` | — | 維持：lake/l1・l2・manifestのみのkey定義。partitionは保存場所であって銘柄ID履歴にはならず、opportunities/currentとは名前空間が別。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/models.py` | `50e1654b82aff7656518e4abe2f6186022f90cfe` | — | 維持：NativeL1SourceRef と SQLiteSnapshotSourceRef をもとのdata lineageとして識別し、release上に異なる世代/対象を混ぜない。口座や旧売買判断は入らない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/objects.py` | `383585be26a48f9084b6f5cd6e894347250745ee` | — | 維持：現行manifestが挙げる対象だけをreader取得、size・shaに一致するローカルキャッシュを再利用。ローカルモードでR2 credentials不要、providerへの再取得を発動しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/prefetch.py` | `db99c376a3752c0ba848608e3bd93df2fd46f1fc` | — | 維持：固定releaseの選択object順を使った先読み。buffer枯渇・待ち時間切れで同じ基本読み出しへ戻り、別経路や別世代へのfallbackにならない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/snapshots/reader.py` | `24d443b659ffc5a3f40a2849b5285ecd08b49d89` | — | 維持：開始時のmanifestで読取りを固定し、別世代の入力や過去SQLiteを混在させない。 移行担当の固定blob、関連192件合格。
 - [x] `engine/src/baibai_engine/storage/snapshots/release.py` | `41d128e06da6ebd245793296724408da7903bab2` | — | 維持：Machine releaseは同世代Market/RunsだけでAppを含めない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/snapshots/retention.py` | `e65eca509ffbc6245ad0b9d925bb7b5db0b46e40` | — | 維持：GCはlocal mirrorとlake/staging・L1/L2 parquet・manifests配下限定。新privateと配信キー・native L1・人間の台帳は候補外。plan hashとcurrent root一致を削除前に確認。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/sources.py` | `58eacd1feeaf29e0e3d86cd0a909c2ebf6c1c164` | — | 維持：ローカル実体を1パスでSHA256・転送時MD5・サイズにする。銘柄履歴・評価結果との整合を要求する処理ではない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/transfer.py` | `cf8f955e199188527dee8f14328f9b80c77f6165` | — | 維持：元Marketをmode=roでATTACH、既公開tableの転送用copyだけを省略。元SQLiteその他（App/評価）を変更しない。非対応の構造ではcopyに戻る。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/snapshots/writer.py` | `beef42a6ed16dba7b7a9188f9c7a9c6e741cf9b5` | — | 維持：sealed MarketからL1原本/L2加工物のpartitionを決定的にexport。列順・row count・binary parityにより欠脱や二重読込がなく、発注判断・人間台帳へ書かない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/sqlite/application/__init__.py` | `fe16c6d6a52ecf6b5760bc2cca6d368255b92606` | — | 維持：App接続の責任を説明するパッケージだけ。インポート時にDBを開かない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
 - [x] `engine/src/baibai_engine/storage/sqlite/application/paths.py` | `4bc2f5ed452eb248a7be4a334f2ef546e70fbfe4` | — | 維持：明示path・BAIBAI_DB・既定値の解決のみ。通常の評価から参照しない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/sqlite/application/read.py` | `5695b0746df0d4bcc952d798cf302f7966310f73` | — | 維持：App参照はmode=roでcurrent schema拒否時も接続close。通常評価save/listでは実行されない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/sqlite/application/schema.py` | `d50155c23a02a946c8d81be645ef5c6a546d307e` | P:25,R:104 | 維持：App user_version 31 の台帳・正式提案テーブル。通常銘柄評価を追加・変換するDDLはなく、固有のSQLiteに独立。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `engine/src/baibai_engine/storage/sqlite/application/write.py` | `4e2ddbf0aa9e4af5643bcd51bbe4eb668dbd17c5` | — | 維持：connect_existing(mode=rw)はAppを新規作成しない。明示初期化/バックアップ/世代整理は人間の既存台帳向けで、評価移行から呼ばれない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/data_collection/transport/test_provider_read_retry.py` | `ab11f424919306359cbfdb092957c8559c0b7be0` | — | 変更：3つのprovider応答長試験で生の8MB本文をIDにしない。固定短名でも入力・assert不変。#3636の3/3。
 - [x] `tests/engine/portfolio/holdings/test_closed_holding_basis.py` | `48aad26cf95039e00242544672a67ca4ba9387fc` | P:15,A:292 | 維持：個人資産側の回帰。全売却後は時価を要求せず、未解決株数変動は区別。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
 - [x] `tests/engine/portfolio/holdings/test_current_quotes.py` | `ddde9a3293c32d11afc1b62da5689f4bde09e9b6` | A:93 | 維持：個人資産側の回帰。人が報告した入出金には保有銘柄株価を要求しない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
 - [x] `tests/engine/portfolio/holdings/test_market_observation_boundaries.py` | `d2210c9f6c92768b6653f7934c37378728211c03` | — | 維持：個人資産側の回帰。市場共通日に欠けた評価値を古い終値で埋めない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
@@ -405,3 +396,12 @@
 - [x] `tests/engine/portfolio/performance/test_historical_close.py` | `14eb74fe39526c415da5f0e1bf78429f683c28c1` | A:208 | 維持：個人資産側の回帰。人の報告日を約定時刻にせず、費用は当日終値に対応。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
 - [x] `tests/engine/portfolio/performance/test_outcome_calendar_integrity.py` | `03a4bbf4ad4aae65d9e7b93dddbd3e34dd90bf7b` | — | 維持：個人資産側の回帰。カレンダーの不足・読み取り不能を成績確定としない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
 - [x] `tests/engine/portfolio/performance/test_outcome_store.py` | `925640580aff2e17f6ecadb6ca618c55cec09822` | — | 維持：個人資産側の回帰。成績は新規追記のみ。競合rollback、未解決は公開しない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/storage/snapshots/test_edinet_lake_contract_versions.py` | `af5e49ad5f28711a738fb60387b24c946c6cdf36` | — | 維持：既存EDINET v2をhydrateした新規列はNULL、再公開はv3。過去判定や旧レポートを再現する契約ではない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/storage/snapshots/test_hydrate_binary_streaming.py` | `c0f68d017c8930de303836081a9a89ba99f5bac8` | — | 維持：巨大なbinary列はrow group単位でhydrateして元bytesと照合。入力の精度維持に直接必要な試験。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/storage/snapshots/test_inventory.py` | `f50b1d9a19ed6365e7a144d995b0f2e7d064845b` | — | 維持：メタデータのみ・prefix別の容量・閾値・不正key・symlink無視の動作を局所検証。外部R2や台帳は使わない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/storage/snapshots/test_quants_contract_versions.py` | `832ad0f64fec1e53f31c2bff28b0395ddbc7dfd1` | — | 維持：現用原本をv1から現行列へhydrate、全行をv2へ再出力、旧版を新規publishしない。旧銘柄masterや旧判断は要求しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/storage/snapshots/test_reader_object.py` | `37f8a81c87a8ada2cd8844685bb0bded7f4a76fe` | — | 維持：同じParquetフッターからschemaとcountを読み、不要な再読込を防ぐ。内容や根拠の弱い評価を自動承認しない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/storage/snapshots/test_source_kind.py` | `3198e63ab58f5c748e3f8996254ca11033a814b4` | — | 維持：native/L1由来と加工L2の来歴が混ざらないことをwriter→reader両端で確認。誤って加工値を原本として扱わない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/storage/snapshots/test_writer_binary_parity.py` | `43b020a3ad82eb2f7a5f914d41694f9707229bbc` | — | 維持：小さな隣接row groupを所定byte予算内でまとめて読み、長文開示を含むbinaryの一致を保持する。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/storage/snapshots/test_writer_column_batches.py` | `0fab27a3b2e2d754f315a3fedf6860d704a457db` | — | 維持：列バッチ化後も従来行エクスポートと厳密に値が一致し、列長不整合を入力正常扱いしない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
+- [x] `tests/engine/storage/snapshots/test_writer_period_index.py` | `e08accd922a16fe5072ccf7a2d23acc7ba31ca3a` | — | 維持：datasetごとの日付区間を保ち、periodリストでだけ重複を除く。複数明細を日付で誤って消さない。 移行レーンの実装・対応試験照合（実テストと本番受入は別）。
