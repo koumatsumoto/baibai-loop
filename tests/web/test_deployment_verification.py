@@ -37,6 +37,8 @@ def test_deployment_verifier_uses_the_route_contract_from_any_directory(
         contract["routes"]["/api/synthetic-added-view"] = "views/synthetic.json"
     (contracts / "routes.json").write_text(json.dumps(contract))
     routes = [*contract["computed"], *contract["routes"]]
+    # Exercise an independent view before its first publication, too.
+    unpublished = "/api/opportunities/us"
     binary = tmp_path / "bin"
     binary.mkdir()
     curl = binary / "curl"
@@ -88,7 +90,7 @@ sys.exit(0 if status else 28)
                 **os.environ,
                 "PATH": f"{binary}{os.pathsep}{os.environ['PATH']}",
                 "WORKER_BASE_URL": origin,
-                "VERIFIED_ROUTES": json.dumps(routes),
+                "VERIFIED_ROUTES": json.dumps([route for route in routes if route != unpublished]),
                 "VERIFY_LOG": str(log),
                 "SIMULATED_STALL": stall,
             },
@@ -106,7 +108,8 @@ sys.exit(0 if status else 28)
         return
     assert result.returncode == 0, result.stderr
     for route in routes:
-        assert [status for path, status in requests if path == route] == [401, 401, 200]
+        expected = 404 if route == unpublished else 200
+        assert [status for path, status in requests if path == route] == [401, 401, expected]
     # Every current surface is covered; retired private data is probed without replaying old URLs.
     assert [status for path, status in requests if path == "/api/investment-proposals"] == [
         401,

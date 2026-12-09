@@ -1,0 +1,107 @@
+"""口座を参照しない銘柄評価。L2の観測、作成者の判断、査読後の保存を分ける。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from baibai_engine.opportunities.model import (
+    OpportunityAssessment,
+    OpportunityReview,
+    ReviewedOpportunity,
+)
+from baibai_engine.opportunities.store import read_current, save_reviewed
+from baibai_engine.storage.paths import RUNS_DB_PATH
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="baibai-engine opportunity")
+    commands = parser.add_subparsers(dest="command", required=True)
+    evidence = commands.add_parser(
+        "evidence", help="read one named L2 observation from local Runs, not an executable quote"
+    )
+    evidence.add_argument("--runs-path", type=Path, default=RUNS_DB_PATH)
+    evidence.add_argument("--generation-id", required=True)
+    evidence.add_argument("--market", choices=("JP", "US"), required=True)
+    evidence.add_argument("--subject", required=True, help="JP code or exact US L2 instrument ID")
+    evidence.add_argument("--model", required=True, help="the saved model ID")
+    draft = commands.add_parser(
+        "draft", help="validate and print an authored assessment with its cited price and evidence"
+    )
+    digest = commands.add_parser("digest", help="print the exact assessment digest for review")
+    save = commands.add_parser("save", help="save the assessment and its independent review")
+    for command in (draft, digest, save):
+        command.add_argument("--assessment", type=Path, required=True)
+    save.add_argument("--review", type=Path, required=True)
+    listing = commands.add_parser("list", help="list saved current public assessments, not leads")
+    listing.add_argument("--market", choices=("JP", "US"))
+    for command in (save, listing):
+        command.add_argument(
+            "--db", type=Path, required=True, help="dedicated opportunity database"
+        )
+    return parser
+
+
+def _evidence(args: argparse.Namespace) -> dict[str, object]:
+    from baibai_engine.machine_analysis.generation.query import stream_generation_subjects
+
+    with stream_generation_subjects(
+        args.generation_id,
+        market=args.market,
+        subjects=(args.subject,),
+        model_ids=(args.model,),
+        path=args.runs_path,
+    ) as saved:
+        if saved is None:
+            raise ValueError("generation not found for the requested market")
+        metadata, rows = saved
+        row = next(rows, None)
+        if row is None:
+            raise ValueError("no saved observation for this subject and model")
+        _, (model,) = row
+        return {
+            "market": metadata.market,
+            "generation_id": metadata.generation_id,
+            "as_of": metadata.as_of.isoformat(),
+            "evaluation_time": metadata.evaluation_time.isoformat(),
+            "observation": model.model_dump(mode="json"),
+        }
+
+
+def main(argv: list[str] | None = None, /) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "evidence":
+            print(json.dumps(_evidence(args), ensure_ascii=False, allow_nan=False))
+        elif args.command == "list":
+            rows = read_current(args.db, market=args.market)
+            print(
+                json.dumps([row.public_view() for row in rows], ensure_ascii=False, allow_nan=False)
+            )
+        else:
+            assessment = OpportunityAssessment.model_validate_json(args.assessment.read_bytes())
+            if args.command == "draft":
+                print(assessment.model_dump_json(indent=2))
+            elif args.command == "digest":
+                print(assessment.digest())
+            else:
+                review = OpportunityReview.model_validate_json(args.review.read_bytes())
+                reviewed = ReviewedOpportunity(assessment=assessment, review=review)
+                print(save_reviewed(args.db, reviewed))
+    except ValidationError as error:
+        # Do not echo a pasted private URL or the assessment body on invalid input.
+        reasons = [
+            f"{'.'.join(map(str, item['loc'])) or 'record'}: {item['msg']}"
+            for item in error.errors(include_input=False, include_context=False, include_url=False)
+        ]
+        print(f"error: {'; '.join(reasons)}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, sqlite3.Error) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0

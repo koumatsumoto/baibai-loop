@@ -1,0 +1,56 @@
+"""The authenticated read-only projection produced by Jobs, not the App exporter."""
+
+from datetime import date
+from typing import Literal
+
+from pydantic import AwareDatetime, BaseModel
+
+
+class OpportunityEvidence(BaseModel):
+    label: str
+    public_url: str | None = None
+
+
+class OpportunityScenario(BaseModel):
+    label: str
+    terminal_value: str
+    distributions: str
+    probability: str | None = None
+    profit_per_share: str
+    return_fraction: str
+
+
+class OpportunityItem(BaseModel):
+    assessment_id: str
+    market: Literal["JP", "US"]
+    ticker: str
+    share_class: str
+    currency: Literal["JPY", "USD"]
+    as_of: date
+    quote_date: date
+    quote_price: str
+    horizon_end: date
+    conclusion: Literal["supported", "not_supported", "undetermined"]
+    rationale: str
+    countercase: str
+    revisit_when: str
+    evidence: list[OpportunityEvidence]
+    gi_effect: str | None = None
+    scenarios: list[OpportunityScenario]
+    probability_kind: Literal["subjective", "observed"] | None = None
+    probability_basis: str | None = None
+    expected_profit_per_share: str | None = None
+    expected_return: str | None = None
+    probability_of_gain: str | None = None
+    current_value_per_share: str | None = None
+    value_discount: str | None = None
+    value_upside: str | None
+
+
+class OpportunityView(BaseModel):
+    schema_version: Literal[1]
+    market: Literal["JP", "US"]
+    status: Literal["ready", "empty"]
+    generation: str
+    published_at: AwareDatetime
+    items: list[OpportunityItem]

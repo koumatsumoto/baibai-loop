@@ -1,0 +1,106 @@
+import { useEffect, useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router'
+
+import {
+  OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
+} from '../api/opportunities'
+import { pageReads } from '../api/page-reads'
+import type { OpportunityView } from '../api/types'
+import { OpportunityDetail } from '../components/OpportunityDetail'
+import { PageShell } from '../components/PageShell'
+import { PageState } from '../components/PageState'
+import { SectionCard } from '../components/SectionCard'
+import { Button } from '../components/ui/button'
+
+type ReadState =
+  | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
+  | { status: 'loaded', view: OpportunityView }
+
+const PUBLISHED_AT = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tokyo' })
+
+function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
+  const [params] = useSearchParams()
+  const selected = params.get('assessment')
+  const [state, setState] = useState<ReadState>({ status: 'loading' })
+  const [retry, setRetry] = useState(0)
+  const current = OPPORTUNITY_MARKETS[market]
+  const view = state.status === 'loaded' ? state.view : undefined
+
+  useEffect(() => {
+    const { read, cancel } = pageReads()
+    read<unknown>(current.path, body => {
+      setState({ status: 'loaded', view: parseOpportunityView(body, market) })
+    }, reason => {
+      setState({ status: opportunityReadFailure(reason) })
+    })
+    return cancel
+  }, [market, current.path, retry])
+
+  const detail = selected === null ? undefined : view?.items.find(item => item.assessment_id === selected)
+  return (
+    <PageShell
+      title={`割安評価 · ${current.label}`}
+      lead="発見候補のうち、根拠を確認して公開した評価を表示します。売買を指示するものではありません。"
+      meta={view && <p className="text-sm text-muted-foreground">公開 <time dateTime={view.published_at}>{PUBLISHED_AT.format(new Date(view.published_at))} JST</time></p>}
+      width="reading"
+    >
+      <nav aria-label="割安評価の市場" className="grid w-full max-w-64 grid-cols-2 gap-1">
+        {Object.entries(OPPORTUNITY_MARKETS).map(([id, tab]) => (
+          <Link
+            aria-current={id === market ? 'page' : undefined}
+            className="route-choice flex min-h-11 items-center justify-center px-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring"
+            key={id}
+            to={`/opportunities/${id}`}
+          >
+            {tab.label}
+          </Link>
+        ))}
+      </nav>
+      {state.status === 'loading' && <p role="status">評価を読み込んでいます。</p>}
+      {state.status === 'unpublished' && <p role="status">この市場の評価はまだ公開されていません。</p>}
+      {state.status === 'unauthorized' && <p role="alert">評価を読むには認証が必要です。</p>}
+      {state.status === 'error' && (
+        <div className="space-y-3">
+          <p role="alert">評価を読み取れませんでした。</p>
+          <Button onClick={() => {
+            setState({ status: 'loading' })
+            setRetry(value => value + 1)
+          }} type="button" variant="outline">再読み込み</Button>
+        </div>
+      )}
+      {view?.status === 'empty' && <p role="status">公開された評価は0件です。発見候補がないという意味ではありません。</p>}
+      {view?.status === 'ready' && (
+        <div className="grid items-start gap-5 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]">
+          <SectionCard title={`評価済み候補 · ${view.items.length}件`}>
+            <ul className="divide-y">
+              {view.items.map(item => (
+                <li key={item.assessment_id}>
+                  <Link
+                    aria-current={item.assessment_id === selected ? 'page' : undefined}
+                    className="route-choice grid gap-1 p-4 focus-visible:outline-2 focus-visible:outline-ring"
+                    to={{ search: new URLSearchParams({ assessment: item.assessment_id }).toString() }}
+                  >
+                    <span className="break-words font-medium">{item.ticker} · {item.share_class}</span>
+                    <span className="text-sm text-muted-foreground">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </SectionCard>
+          {detail ? <OpportunityDetail item={detail} /> : (
+            <p className="text-sm text-muted-foreground" role="status">
+              {selected === null ? '候補を選ぶと評価の根拠と反証を表示します。' : '指定した評価は現在の公開内容にありません。'}
+            </p>
+          )}
+        </div>
+      )}
+    </PageShell>
+  )
+}
+
+export function OpportunityPage() {
+  const market = opportunityMarket(useParams().market)
+  return market === undefined
+    ? <PageState message="指定した市場が見つかりません。" />
+    : <OpportunityMarketPage key={market} market={market} />
+}

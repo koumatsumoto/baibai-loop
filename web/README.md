@@ -6,6 +6,7 @@ Webは[エンジンが保存した状態](../docs/architecture.md#store-authorit
 
 | 画面 | 読むもの |
 | --- | --- |
+| 割安評価 `/opportunities/jp`・`/opportunities/us` | 公開済みの一株評価。候補一覧と詳細は市場別の同じ配信物を読み、根拠・反証・再評価条件を示す。未公開、0件、読取不能は別。売買・株数や資金配分は扱わない。 |
 | 資産状況 `/` | [人間の報告から再生した台帳](../.agents/skills/ledger-record/SKILL.md)と保存済みの成績。時価は市場の未調整終値と株式単位が揃うものだけ。台帳更新日と株価日は別。台帳上の残注文が表示生成時に期限を過ぎていても、結果確認まで予約は解除しない。 |
 | 売買提案 → 日本株 `/proposal` | 最新の正式提案に含まれる銘柄を表示。銘柄詳細は提案ID＋銘柄で固定した評価・独立検証・条件を読む。 |
 | 売買提案 → 米国株 `/us-proposal` | [保存済みのUSD判断](../docs/reference/us-research-mvp.md)の最新一件。本人向けの条件付き購入と、保有・配分を前提としない一株の価格評価は別。評価上限は保存した終値と比べるための値であり、発注指値ではない。 |
@@ -22,5 +23,5 @@ Webは[エンジンが保存した状態](../docs/architecture.md#store-authorit
 
 - [表示生成](backend/src/baibai_web/materialize.py)はApp・市場観測から派生viewを作る。日米の保存提案は[同じApp読取トランザクション](backend/src/baibai_web/sources/proposal.py)に固定し、過去のLake・Marketや現在価格から作り直さない。「表示データ生成」は投影時刻であり、発行時刻や情報締切ではない。
 - 日本株は訂正対象を除いた正式な最新一件、米国株は米ドル建ての正式な最新一件を配信する。現行の本文・査読が読めない場合は別の判断で補わない。未配信・読取不能・保存0件は区別し、過去のレポートは通常配信の対象にしない。
-- [経路表](contracts/routes.json)のAPIはすべて[Worker](edge/src/index.ts)で認証後のGETのみ。healthはR2を読まない。画面用schema・型は[生成ツール](backend/src/baibai_web/contracts_export.py)から生成し、手編集しない。TradingView用TXTはブラウザで作り、R2の独立viewは持たない。
+- [経路表](contracts/routes.json)のAPIはすべて[Worker](edge/src/index.ts)で認証後のGETのみ。healthはR2を読まない。割安評価はJobsが既存の配信先へ独立して更新し、旧Appの表示生成には混ぜない。画面用schema・型は[生成ツール](backend/src/baibai_web/contracts_export.py)から生成し、手編集しない。TradingView用TXTはブラウザで作り、R2の独立viewは持たない。
 - データ生成、配信、認証済み応答・画面の読戻しは別。mainのWeb変更はCDで配備し、データ反映を待たせない。形式切替中の一時不表示は許容し、旧形式から履歴を復元しない。操作と復旧は[運用手順](../jobs/OPERATIONS.md#web-serving)、ローカル検証は[開発手順](../docs/development.md#webの確認)へ。
