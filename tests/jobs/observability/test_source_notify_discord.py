@@ -37,7 +37,7 @@ def test_source_notice_reports_receipts_not_publication(
         f"取得ジョブ: {source_discord.step_label(acquired)} / "
         f"private受領: {source_discord.step_label(staged)}"
     ) in text
-    assert "正本・表示への反映は別スケジュールの共通統合で実施" in text
+    assert "この通知は情報源の取得・受領結果です。L2候補の生成や割安評価の公開を示しません。" in text
 
 
 def test_notification_failure_is_visible_but_does_not_replace_acquisition_result(
@@ -113,6 +113,7 @@ def test_source_notice_preserves_independent_receipt_disposition(
     text = capsys.readouterr().out
     assert text.startswith(f"**{headline} 情報取得")
     assert f"private受領: {receipt}\n" in text
+    assert "L2候補の生成や割安評価の公開を示しません" in text
     assert deliver.call_count == int(alert)
 
 
