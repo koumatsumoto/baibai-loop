@@ -212,10 +212,33 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         model_ids = ("technical_analysis", "company_financials")
         policy = USMultiPathPolicy()
         revision += f"-{US_FINANCIAL_REVISION}-{inputs['financial'].sha256}"
+    subject_plan = dict.fromkeys(subjects, GenerationSubject(scope="stock", model_ids=model_ids))
+    shared: tuple[GeneratedModel, ...] = ()
+    observation = ready.us_industry
+    if (
+        observation is not None
+        and observation.split_sha256 == ready.sha256
+        and observation.latest_session == technical.price_session
+        and observation.us_session_close_at == technical.closed_at
+        and technical.closed_at <= observation.received_at <= technical.cutoff_at
+    ):
+        # One descriptive benchmark pair, not issuer exposure, a valuation or a candidate.
+        context_revision = "us-sip-etf-context-v1"
+        shared = (
+            GeneratedModel.model_validate(
+                {
+                    "model_id": "market_context",
+                    "subject": "market",
+                    "calculation_revision": context_revision,
+                    "payload": {"us_industry": observation.to_dict()},
+                }
+            ),
+        )
+        subject_plan["market"] = GenerationSubject(scope="market", model_ids=("market_context",))
+        revision += f"-{context_revision}"
     generation_id = (
         f"models-us-{technical.price_session}-{source.sha256}-{revision}-{policy.method}"
     )
-    plan = GenerationSubject(scope="stock", model_ids=model_ids)
     header = GenerationMetadata(
         schema_version=2,
         generation_id=generation_id,
@@ -223,11 +246,11 @@ def _publish(path: Path, ready: ReadyUSSplit, source_key: str) -> None:
         as_of=technical.price_session,
         evaluation_time=evaluation_time,
         inputs=inputs,
-        subject_plan=dict.fromkeys(subjects, plan),
+        subject_plan=subject_plan,
     )
     selection = ScreeningSelection(generation_id, subjects, USDiscoverySelection(policy, rows))
     ModelGenerationStore(path).publish_stream(
-        ModelGenerationStream(header, subjects, chain(technical.models, financial_models))
+        ModelGenerationStream(header, subjects, chain(technical.models, financial_models, shared))
     )
     ScreeningSelectionStore(path).publish(f"selection-{generation_id}-{policy.method}", selection)
 
