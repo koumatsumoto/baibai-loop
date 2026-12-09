@@ -207,7 +207,13 @@ def test_tax_inclusive_sales_are_never_a_proxy_for_unrelated_or_mixed_columns(sc
 
 @pytest.mark.parametrize(
     "case",
-    ["ambiguous_sales", "mixed_cost", "conflicting_cost", "other_period", "does_not_reconcile"],
+    [
+        "one_sided_second_tag",
+        "mixed_cost",
+        "conflicting_cost",
+        "other_period",
+        "does_not_reconcile",
+    ],
 )
 def test_unknown_margin_is_not_inferred_from_unmatched_accounting_presentation(case):
     q, annual, cutoff = _packet()
@@ -227,8 +233,10 @@ def test_unknown_margin_is_not_inferred_from_unmatched_accounting_presentation(c
                     ]
                 }
             }
-        if case == "ambiguous_sales":
-            gaap["RevenueFromContractWithCustomerExcludingAssessedTax"] = gaap["Revenues"]
+        if case == "one_sided_second_tag":
+            gaap["RevenueFromContractWithCustomerExcludingAssessedTax"] = {
+                "units": {"USD": gaap["Revenues"]["units"]["USD"][:1]}
+            }
         if case == "mixed_cost":
             prior = gaap["CostOfRevenue"]["units"]["USD"].pop()
             gaap["CostOfGoodsAndServicesSold"] = {"units": {"USD": [prior]}}
