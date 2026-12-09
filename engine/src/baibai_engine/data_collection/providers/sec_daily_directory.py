@@ -128,9 +128,10 @@ def _directory_days(
 ) -> tuple[date, ...]:
     payload = _read_payload(body)
     directory = payload.get("directory") if payload else None
+    relative = quarter.path.removeprefix("/Archives/edgar/")
     if (
         not isinstance(directory, dict)
-        or directory.get("name") not in (quarter.path, quarter.path + "/")
+        or directory.get("name") not in (quarter.path, quarter.path + "/", relative, relative + "/")
         or not isinstance(items := directory.get("item"), list)
     ):
         raise ValueError("SEC catalog differs from the requested quarterly directory")
