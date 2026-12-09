@@ -37,7 +37,9 @@ def test_source_notice_reports_receipts_not_publication(
         f"取得ジョブ: {source_discord.step_label(acquired)} / "
         f"private受領: {source_discord.step_label(staged)}"
     ) in text
-    assert "この通知は情報源の取得・受領結果です。L2候補の生成や割安評価の公開を示しません。" in text
+    assert (
+        "この通知は情報源の取得・受領結果です。L2候補の生成や割安評価の公開を示しません。" in text
+    )
 
 
 def test_notification_failure_is_visible_but_does_not_replace_acquisition_result(
