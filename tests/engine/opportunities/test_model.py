@@ -188,11 +188,21 @@ def test_only_deliberately_public_source_permalinks_cross_boundary(url):
 
 
 def test_only_digest_matched_independently_reviewed_current_data_is_projected():
-    a = draft(evidence=[{"label": "Filing", "public_url": "https://www.sec.gov/Archives/example"}])
+    a = draft(
+        evidence=[
+            {
+                "label": "Filing",
+                "public_url": "https://www.sec.gov/Archives/edgar/data/1234/report.htm",
+            }
+        ]
+    )
     published = cleared(a)
     item = published.public_view()
     assert published.assessment_id == a.digest() == item["assessment_id"]
-    assert item["evidence"][0]["public_url"] == "https://www.sec.gov/Archives/example"
+    assert (
+        item["evidence"][0]["public_url"]
+        == "https://www.sec.gov/Archives/edgar/data/1234/report.htm"
+    )
     assert {"author", "review", "reviewer", "assessment_sha256"}.isdisjoint(item)
     assert (
         ReviewedOpportunity.model_validate_json(published.model_dump_json()).public_view() == item
@@ -230,3 +240,26 @@ def test_current_identity_is_market_specific_and_does_not_guess_provider_aliases
         draft(ticker="tap.a")
     with pytest.raises(ValidationError, match="source identifier"):
         draft(share_class="common shares class A")
+
+
+@pytest.mark.parametrize(
+    ("url", "share"),
+    [
+        ("https://fred.stlouisfed.org/series/DGS10", True),
+        ("https://www.jpx.co.jp/markets/equities/suspended/view.html", True),
+        ("https://www.sec.gov/private/report", False),
+        ("https://www.sec.gov/Archives/edgar/data/../../private/path", False),
+        ("https://example.com/opaque/document-id", False),
+        ("https://docs.google.com/document/d/nonpublic", False),
+        ("https://bucket.r2.cloudflarestorage.com/object", False),
+    ],
+)
+def test_public_evidence_projects_only_known_document_links_and_preserves_authored_source(
+    url, share
+):
+    a = draft(evidence=[{"label": "Cited material", "public_url": url}])
+    item = cleared(a).public_view()
+    assert item["evidence"] == [{"label": "Cited material", "public_url": url if share else None}]
+    assert a.evidence[0].public_url == url
+    if not share:
+        assert url not in json.dumps(item)
