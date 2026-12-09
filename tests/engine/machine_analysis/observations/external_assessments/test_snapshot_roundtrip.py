@@ -113,7 +113,6 @@ def test_optional_release_roundtrip_preserves_received_history_and_other_dataset
             catalog=LAKE_DATASETS,
         )
     assert read_observations(restored, "7203", RECEIVED).model_valuations == ()
-    assert read_observations(restored, "7203", RECEIVED).analyst_ratings == ()
 
     observations = []
     for ticker in ("7203", "6758", "9432"):

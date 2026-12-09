@@ -112,8 +112,10 @@ def test_actual_receipt_readback_preserves_latest_null_and_both_previous_histori
     history = read_observations(database, "7203", latest_at)
     assert history.model_valuations[0].latest == missing_model
     assert history.model_valuations[0].previous == old_model
-    assert history.analyst_ratings[0].latest == missing_rating
-    assert history.analyst_ratings[0].previous == old_rating
+    with closing(sqlite3.connect(database)) as conn:
+        assert conn.execute(
+            f"SELECT rating FROM {ANALYST_RATING_TABLE} ORDER BY fetched_at_utc"
+        ).fetchall() == [(old_rating.rating,), (None,)]
     assert hashlib.sha256(database.read_bytes()).hexdigest() == before
 
 

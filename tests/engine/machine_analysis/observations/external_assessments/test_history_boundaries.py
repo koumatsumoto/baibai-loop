@@ -15,9 +15,11 @@ from baibai_engine.machine_analysis.observations.external_assessments.contract i
     MODEL_VALUATION_TABLE,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.history import (
-    AnalystRatingHistory,
     ModelValuationHistory,
     ObservationHistory,
+)
+from baibai_engine.machine_analysis.observations.external_assessments.models import (
+    QuantsScoreObservation,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.store import save_observations
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -66,12 +68,6 @@ def test_comparable_decreases_keep_signed_delta_and_both_input_references():
                 latest=valuation(later, consensus_target=1100),
             ),
         ),
-        analyst_ratings=(
-            AnalystRatingHistory(
-                previous=rating(),
-                latest=rating(later, rating=3),
-            ),
-        ),
     )
     result = analyze(history, evaluated_at=later)
     assert result.model_valuations[0].inputs == history.model_valuations[0]
@@ -83,10 +79,19 @@ def test_comparable_decreases_keep_signed_delta_and_both_input_references():
 
 def test_both_datasets_read_one_snapshot_despite_an_interleaved_wal_commit(tmp_path, monkeypatch):
     db = tmp_path / "market.sqlite"
-    first_valuation, first_rating = valuation(), rating()
+    first_valuation = valuation()
+    first_score = QuantsScoreObservation(
+        ticker="1234",
+        fetched_at_utc=RECEIVED,
+        score_as_of_date="2026-10-09",
+        source_url="https://example.invalid/score",
+        parser_version="test",
+        growth_score=1,
+    )
     later = RECEIVED + timedelta(hours=1)
-    next_valuation, next_rating = valuation(later, consensus_target=1300), rating(later, rating=4)
-    save_observations(db, [first_valuation, first_rating])
+    next_valuation = valuation(later, consensus_target=1300)
+    next_score = first_score.model_copy(update={"fetched_at_utc": later, "growth_score": 2})
+    save_observations(db, [first_valuation, first_score])
     connection = open_connection(db)
     try:
         assert connection.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
@@ -99,20 +104,20 @@ def test_both_datasets_read_one_snapshot_despite_an_interleaved_wal_commit(tmp_p
         rows = latest_rows(conn, table, columns, ticker, cutoff, **kwargs)
         if table == MODEL_VALUATION_TABLE and not writes:
             # Commit a complete new pair between the two reads, without threads.
-            writes.append(save_observations(db, [next_valuation, next_rating]))
+            writes.append(save_observations(db, [next_valuation, next_score]))
         return rows
 
     monkeypatch.setattr(reader, "_latest_rows", read_then_commit)
     snapshot = reader.read_observations(db, "1234", later)
     assert writes == [2]
     assert snapshot.model_valuations[0].latest == first_valuation
-    assert snapshot.analyst_ratings[0].latest == first_rating
+    assert snapshot.quants_scores[0].latest == first_score
     assert snapshot.model_valuations[0].previous is None
-    assert snapshot.analyst_ratings[0].previous is None
+    assert snapshot.quants_scores[0].previous is None
     # The committed rows are visible when a new read snapshot starts.
     next_snapshot = reader.read_observations(db, "1234", later)
     assert next_snapshot.model_valuations[0].latest == next_valuation
-    assert next_snapshot.analyst_ratings[0].latest == next_rating
+    assert next_snapshot.quants_scores[0].latest == next_score
 
 
 def test_storage_abort_rolls_back_prior_inserts_in_every_dataset(tmp_path):
@@ -133,9 +138,11 @@ def test_storage_abort_rolls_back_prior_inserts_in_every_dataset(tmp_path):
         save_observations(db, [valuation(later, consensus_target=1300), rating(later, rating=4)])
     history = reader.read_observations(db, "1234", later)
     assert history.model_valuations[0].latest == first_valuation
-    assert history.analyst_ratings[0].latest == first_rating
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute(f"SELECT rating FROM {ANALYST_RATING_TABLE}").fetchall() == [
+            (first_rating.rating,)
+        ]
     assert history.model_valuations[0].previous is None
-    assert history.analyst_ratings[0].previous is None
 
 
 def test_single_cli_and_multiple_company_reads_do_not_scan_unrelated_history(
@@ -164,9 +171,7 @@ def test_single_cli_and_multiple_company_reads_do_not_scan_unrelated_history(
     baseline = capsys.readouterr()
     cli_work, work = work, 0
     pair = ("1234", "4999")
-    selected = reader.read_observation_population(
-        db, tickers=pair, cutoff=later, include_retired=False
-    )
+    selected = reader.read_observation_population(db, tickers=pair, cutoff=later)
     pair_work, work = work, 0
     with closing(open_connection(db)) as connection, connection:
         # Use the same owner schema and many unrelated companies, without changing the
@@ -188,8 +193,5 @@ def test_single_cli_and_multiple_company_reads_do_not_scan_unrelated_history(
     assert capsys.readouterr() == baseline
     assert work <= cli_work + 5
     work = 0
-    assert (
-        reader.read_observation_population(db, tickers=pair, cutoff=later, include_retired=False)
-        == selected
-    )
+    assert reader.read_observation_population(db, tickers=pair, cutoff=later) == selected
     assert work <= pair_work + 5

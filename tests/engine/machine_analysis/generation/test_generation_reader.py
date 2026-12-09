@@ -42,11 +42,6 @@ def test_generation_reads_shared_snapshots_and_uses_new_release_not_old_origin(t
         "baibai_engine.machine_analysis.generation.runners.market_snapshot.read_adjusted_bars",
         side_effect=AssertionError("must reuse shared prices"),
     )
-    mocker.patch(
-        "baibai_engine.machine_analysis.observations.external_assessments.reader."
-        "tradingview_rows_at_cutoff",
-        side_effect=AssertionError("daily generation must not read individual TradingView rows"),
-    )
     financial = fixed_empty_financial_input(tmp_path / "financial-native", date(2026, 1, 5))
     with sealed_sqlite_snapshot(sqlite_path=path, mirror_root=tmp_path / "lake") as snapshot:
         result = generation_reader.read_and_generate_models(
@@ -115,7 +110,6 @@ def test_generation_reads_shared_snapshots_and_uses_new_release_not_old_origin(t
     }
     assert result.result("market_context", "market").payload["reading"] is None
     assert [spy.call_count for spy in spies] == [2, 1, 1]
-    assert spies[1].call_args.kwargs["include_retired"] is False
     external = result.result("external_assessment", "1234")
     assert (
         external.calculation_revision
