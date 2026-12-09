@@ -23,13 +23,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-engine opportunity")
     commands = parser.add_subparsers(dest="command", required=True)
     evidence = commands.add_parser(
-        "evidence", help="read one named L2 observation from local Runs, not an executable quote"
+        "evidence", help="read the issuer and its shared L2 context; not an executable quote"
     )
     evidence.add_argument("--runs-path", type=Path, default=RUNS_DB_PATH)
     evidence.add_argument("--generation-id", required=True)
     evidence.add_argument("--market", choices=("JP", "US"), required=True)
     evidence.add_argument("--subject", required=True, help="JP code or exact US L2 instrument ID")
-    evidence.add_argument("--model", required=True, help="the saved model ID")
+    evidence.add_argument(
+        "--model", help="only this model on the exact subject (no shared context)"
+    )
     draft = commands.add_parser(
         "draft", help="validate and print an authored assessment with its cited price and evidence"
     )
@@ -48,7 +50,29 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _evidence(args: argparse.Namespace) -> dict[str, object]:
-    from baibai_engine.machine_analysis.generation.query import stream_generation_subjects
+    from baibai_engine.machine_analysis.generation.query import (
+        read_research_model_inputs,
+        stream_generation_subjects,
+    )
+
+    if args.model is None:
+        # L2 owns sector/market membership. A shared observation is a research
+        # input, not evidence that the issuer is exposed or a valuation adjustment.
+        scope = read_research_model_inputs(
+            args.generation_id, targets=(args.subject,), market=args.market, path=args.runs_path
+        )
+        if scope is None:
+            raise ValueError("generation not found for the requested market")
+        if not any(model.subject == args.subject for model in scope.models):
+            raise ValueError("no saved issuer observation for this subject")
+        return {
+            "market": scope.market,
+            "subject": args.subject,
+            **scope.model_dump(
+                mode="json",
+                include={"generation_id", "as_of", "evaluation_time", "subject_plan", "models"},
+            ),
+        }
 
     with stream_generation_subjects(
         args.generation_id,
