@@ -54,8 +54,7 @@ from baibai_jobs.integration.us_sec_financial_read import (
     read_fixed_us_sec_financial,
 )
 from baibai_jobs.integration.us_sec_source import (
-    _save_sec_directory,
-    _save_sec_json,
+    _save_sec_original,
     read_saved_sec_json,
 )
 from baibai_jobs.integration.us_technical_input import (
@@ -96,7 +95,7 @@ def originals(target, annual_columns):
             attempt_id=UUID(int=attempt),
             clock=lambda: stamp,
         )
-        return receipt, _save_sec_json(store, receipt)
+        return receipt, _save_sec_original(store, receipt)
 
     recent, recent_ref = acquire(
         "submissions",
@@ -294,7 +293,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     recent = payload["filings"]["recent"]
     row = recent["accessionNumber"].index(period.filing.accession)
     recent["reportDate"][row] = "2026-09-29"  # The observed public index still says 09-30.
-    changed = _save_sec_json(store, replace(source, body=json.dumps(payload).encode()))
+    changed = _save_sec_original(store, replace(source, body=json.dumps(payload).encode()))
     issuers = {cik: refs.model_copy(update={"submissions": changed})}
     write_sec_intake_current(
         store, saved.checkpoint.model_copy(update={"issuers": issuers}), previous=saved
@@ -362,7 +361,7 @@ def test_first_financial_replay_reuses_only_the_exact_submissions_receipt(
     query = SecEdgarQuery("submissions", cik)
     financial = issuers[cik].submissions
     raw = read_saved_sec_json(store, financial, query)
-    preclose = _save_sec_json(
+    preclose = _save_sec_original(
         store,
         capture_sec_edgar(
             query,
@@ -489,7 +488,7 @@ def test_profit_margin_uses_the_issuer_industry_or_reconciled_filing_basis(
         clock=lambda: old.received_at + timedelta(seconds=1),
     )
     fixed = previous.model_copy(
-        update={"submissions": {**previous.submissions, cik: _save_sec_json(store, observed)}}
+        update={"submissions": {**previous.submissions, cik: _save_sec_original(store, observed)}}
     )
     checkpoint = saved.checkpoint.model_copy(update={"identity": fixed})
     issuer = checkpoint.issuers[cik]
@@ -520,7 +519,7 @@ def test_profit_margin_uses_the_issuer_industry_or_reconciled_filing_basis(
         attempt_id=UUID(int=891),
         clock=lambda: original_facts.received_at,
     )
-    issuer = issuer.model_copy(update={"companyfacts": _save_sec_json(store, captured)})
+    issuer = issuer.model_copy(update={"companyfacts": _save_sec_original(store, captured)})
     checkpoint = checkpoint.model_copy(update={"issuers": {**checkpoint.issuers, cik: issuer}})
     write_sec_intake_current(store, checkpoint, previous=saved)
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
@@ -580,13 +579,13 @@ def test_period_eligible_subset_reads_no_other_issuer_bodies_and_keeps_technical
         *([int(cik), symbol, symbol, "Nasdaq"] for symbol, cik in (*deferred, missing)),
     ]
     refs = {
-        cik: _save_sec_json(store, sec._submissions(symbol, cik=cik, at=stamp))
+        cik: _save_sec_original(store, sec._submissions(symbol, cik=cik, at=stamp))
         for symbol, cik in deferred
     }
     proof = SecCurrentIdentity(
         listing_session=listing.slice.session,
         listing_sha256=target.listing_sha256,
-        directory=_save_sec_directory(store, sec._directory(rows, at=stamp)),
+        directory=_save_sec_original(store, sec._directory(rows, at=stamp)),
         submissions={**old.submissions, **refs},
     )
     checkpoint = previous.checkpoint.with_observed_identity(proof, as_of=target.price_close_at)
@@ -904,7 +903,7 @@ def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sa
         attempt_id=UUID(int=916),
         clock=lambda: cutoff,
     )
-    updated = ref.model_copy(update={"companyfacts": _save_sec_json(store, observed)})
+    updated = ref.model_copy(update={"companyfacts": _save_sec_original(store, observed)})
     write_sec_intake_current(
         store, saved.checkpoint.model_copy(update={"issuers": {cik: updated}}), previous=saved
     )
@@ -954,7 +953,7 @@ def _observe_annual_amendment(store, report_end, *, received_at):
         clock=lambda: received_at,
     )
     assert accession not in refs.filings
-    advanced = refs.model_copy(update={"submissions": _save_sec_json(store, captured)})
+    advanced = refs.model_copy(update={"submissions": _save_sec_original(store, captured)})
     updated = checkpoint.model_copy(update={"issuers": {sec._CIK: advanced}})
     write_sec_intake_current(store, updated, previous=saved)
 
@@ -1050,7 +1049,7 @@ def two_issuers(target, originals):
         }
     )
     write_sec_original(store, directory_ref, directory.body)
-    other_identity = _save_sec_json(
+    other_identity = _save_sec_original(
         store,
         sec._submissions(
             "OTHER", cik=other, venue="Nasdaq", at=directory.received_at + timedelta(seconds=1)
@@ -1157,8 +1156,8 @@ def test_after_close_current_issuer_originals_are_usable_without_a_matching_old_
     current = USSecDailyTarget(current_listing, target.price_close_at)
     directory_at = received + timedelta(seconds=1)
     submissions_at = directory_at + timedelta(seconds=1)
-    directory = _save_sec_directory(store, sec._directory(at=directory_at))
-    submitted = _save_sec_json(store, sec._submissions("GOOG", "GOOGL", at=submissions_at))
+    directory = _save_sec_original(store, sec._directory(at=directory_at))
+    submitted = _save_sec_original(store, sec._submissions("GOOG", "GOOGL", at=submissions_at))
     proof = SecCurrentIdentity(
         listing_session=old.listing_session,
         listing_sha256=old.listing_sha256,
@@ -1213,7 +1212,7 @@ def test_unused_historical_index_does_not_block_current_financials(
         "primaryDocument": "older.htm",
     }.items():
         native["filings"]["recent"][key].append(value)
-    new_ref = _save_sec_json(
+    new_ref = _save_sec_original(
         store, replace(recent, body=json.dumps(native).encode(), attempt_id=UUID(int=444))
     )
     current = refs.filings[period.filing.accession].index

@@ -728,14 +728,13 @@ def test_slow_index_can_be_reused_on_next_run_without_crossing_the_checkpoint_de
     deadline = target.price_close_at
     index = SecFilingDocumentQuery(_CIK, _ACC_A).url
     cover = SecFilingDocumentQuery(_CIK, _ACC_A, _PRIOR_YEAR[3]).url
-    save = USSecDailySource._save_archive
+    save = us_sec_source.write_sec_original
     capture = us_sec_source.capture_sec_filing_document
 
-    def save_slowly(source, store, raw, prior):
-        ref = save(source, store, raw, prior)
+    def save_slowly(store, ref, body):
+        save(store, ref, body)
         if ref.url == index:
             wire.clock = deadline - timedelta(seconds=30)
-        return ref
 
     def capture_slowly(query, **kwargs):
         raw = capture(query, **kwargs)
@@ -744,7 +743,7 @@ def test_slow_index_can_be_reused_on_next_run_without_crossing_the_checkpoint_de
         return raw
 
     with monkeypatch.context() as active:
-        active.setattr(USSecDailySource, "_save_archive", save_slowly)
+        active.setattr(us_sec_source, "write_sec_original", save_slowly)
         active.setattr(us_sec_source, "capture_sec_filing_document", capture_slowly)
         first = wire.source.advance_periodic_filings(target, deadline=deadline, max_filings=1)
     assert first.outcomes == {(_CIK, _ACC_A): "cover_unavailable"}

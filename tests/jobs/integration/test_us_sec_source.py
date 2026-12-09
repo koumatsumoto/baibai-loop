@@ -229,14 +229,14 @@ def test_cursor_cannot_be_published_after_deadline_even_if_the_original_arrived(
     source, _, clock = _source(store, target, include_capture_log=True)
     assert source.capture_identity(target, deadline=target.price_close_at) == "updated"
     before = read_sec_intake_current(store)
-    save = us_sec_source._save_sec_daily_index
+    save = us_sec_source.write_sec_original
 
     def slow_write(*args):
         original = save(*args)
         clock[0] = target.price_close_at
         return original
 
-    monkeypatch.setattr(us_sec_source, "_save_sec_daily_index", slow_write)
+    monkeypatch.setattr(us_sec_source, "write_sec_original", slow_write)
     saved, plan = source.queue_periodic_filings(
         target,
         deadline=target.price_close_at,
