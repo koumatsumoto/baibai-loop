@@ -1,4 +1,4 @@
-"""保有・運用成績・保存提案を、既存storeから読取専用で書き出す。"""
+"""保有・運用成績を、既存storeから読取専用で書き出す。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from baibai_engine.storage.paths import (
 from baibai_web.readmodel.builders.dashboard import build_dashboard
 from baibai_web.readmodel.builders.outcomes import build_outcomes
 from baibai_web.sources.db_sources import CurrentJpMarketSource, DbLedgerSource
-from baibai_web.sources.proposal import read_serving_proposal_views
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,12 +34,9 @@ def export_read_models(
     market = CurrentJpMarketSource(listing=current_jp_listing)
     # Build every view before replacing artifacts. Optional display sources may be
     # unavailable; builders retain the independent facts and expose missing sections.
-    latest, latest_us = read_serving_proposal_views(app)
     dashboard = build_dashboard(ledger, market)
     outcomes = build_outcomes(app)
     views = {
-        "latest-proposal": latest,
-        "latest-us-proposal": latest_us,
         "portfolio-dashboard": dashboard,
         "outcomes": outcomes,
     }

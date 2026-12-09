@@ -7,7 +7,6 @@ from functools import partial
 
 import pytest
 from tests.helpers import proposal as helper
-from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.trade_proposal import service as service_module
 from baibai_engine.investment_judgment.trade_proposal.contracts import ProposalConflictError
@@ -78,7 +77,6 @@ def test_normal_hold_keeps_same_ticker_zero_cash_reservation_visible_without_blo
     assert saved.inputs.available_cash_yen == 210000
     assert LedgerStoreService(case.app).load_with_head() == ledger_before
     before = case.app.read_bytes()
-    assert read_latest_proposal(case.app).proposal.warnings == [WARNING]
     assert helper.read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app) == saved
     assert service.publish(draft) == saved
     assert case.app.read_bytes() == before
@@ -187,7 +185,6 @@ def test_closed_sell_order_updates_current_position_not_saved_hold(tmp_path, fil
     assert (row["current_quote_calculation"] is None) is filled
     assert saved.items[0].position.quantity == 100
     assert service.publish(saved) == saved
-    assert read_latest_proposal(case.app).proposal.warnings == [WARNING]
     assert store.load_with_head() == ledger_before
     assert case.app.read_bytes() == before
 
@@ -218,7 +215,6 @@ def test_later_order_is_current_warning_not_retroactive_saved_warning(tmp_path):
     assert preview.items[0]["blockers"] == []
     assert preview.items[0]["current_quote_calculation"]["action"] == "hold"
     assert service.publish(saved) == saved
-    assert read_latest_proposal(case.app).proposal.warnings == []
     assert store.load_with_head() == ledger_before
     assert case.app.read_bytes() == before
 
@@ -249,7 +245,6 @@ def test_legacy_warningless_hold_read_retry_are_immutable_but_new_draft_is_reche
     before = case.app.read_bytes()
     assert saved.warnings == ()
     assert service.publish(draft) == saved
-    assert read_latest_proposal(case.app).proposal.warnings == []
     preview = preview_current_terms(
         proposal_id=saved.proposal_id,
         db_path=case.app,

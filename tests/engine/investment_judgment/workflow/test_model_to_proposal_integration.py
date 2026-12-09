@@ -45,7 +45,6 @@ from tests.helpers.proposal import (
 from tests.helpers.r2_store import MemoryR2Store
 from tests.helpers.research_selection import selected_target
 from tests.helpers.screening_sqlite import seed_daily_bars
-from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.data_collection.receipts.public_pages.receipts import insert_response
 from baibai_engine.investment_judgment.independent_review.contracts import (
@@ -1025,17 +1024,6 @@ def test_five_domain_assessment_review_action_and_readback(tmp_path, monkeypatch
         assert evidence["selection_sha256"] == published.research_scope.selection_sha256
         assert evidence["screening_selection_id"] == case.selected.inputs.screening_selection_id
         assert [row["ticker"] for row in evidence["rows"]] == ["1234"]
-        displayed = read_latest_proposal(case.app, generated_at=PUBLISHED).proposal
-        assert displayed.proposal_id == published.proposal_id
-        assert displayed.headline == published.headline
-        [shown] = displayed.items
-        assert (shown.ticker, shown.action, shown.rationale) == (
-            "1234",
-            "buy",
-            published.items[0].rationale,
-        )
-        assert shown.assessment.assessment_id == pair.assessment_id
-        assert shown.assessment.review_id == pair.review.review_id
     assert LedgerStoreService(case.app).load() == case.ledger
     before = (case.prepared.workspace / "domain-inputs.yaml").read_bytes()
     with closing(sqlite3.connect(case.market)) as connection, connection:
@@ -1411,7 +1399,7 @@ def test_fixed_economic_originals_and_unchanged_ledger_reach_saved_judgment(tmp_
 
 
 @pytest.mark.parametrize("archived_tradingview", [False, True])
-def test_sealed_monex_eps_reaches_formal_web_without_bodies_in_authoring_copy(
+def test_sealed_monex_eps_preserves_source_without_bodies_in_authoring_copy(
     tmp_path, monkeypatch, archived_tradingview
 ):
     case = _prepare_case(
@@ -1528,17 +1516,6 @@ def test_sealed_monex_eps_reaches_formal_web_without_bodies_in_authoring_copy(
         clock=lambda: PUBLISHED,
     ).publish(draft)
     assert published.proposal_id == PROPOSAL_ID
-    case.market.rename(tmp_path / "removed-market.sqlite")
-    item = read_latest_proposal(case.app).proposal.items[0]
-    view = item.assessment.estimated_model_chart.monex_fiscal_eps
-    assert view.current_fy.fiscal_end_label == "2027/03"
-    assert view.next_fy.fiscal_end_label == "2028/03"
-    assert view.current_fy.eps_jpy_per_share == -3.5
-    assert view.next_fy.eps_jpy_per_share == 0
-    assert view.current_fy.analyst_count is None
-    assert view.source_url == eps["source_url"]
-    assert "rolling_one_year" not in view.model_dump()
-    assert "body_sha256" not in view.model_dump()
     # The original authors still win even when all seven models were addressed.
     saved = case.selected.model_dump(mode="json")
 
@@ -1889,11 +1866,6 @@ def test_cash_choice_uses_verified_finite_right_not_issuer_stance(tmp_path, monk
         saved.append(published)
         [item] = published.items
         assert "terms" not in item.model_dump(mode="json")
-        shown = read_latest_proposal(case.app, generated_at=now + timedelta(minutes=2)).proposal
-        [view] = shown.items
-        assert (view.action, view.rationale) == (item.action, item.rationale)
-        assert view.assessment.investment_case_status == pair.document.investment_case.status
-        assert view.assessment.price_value_case.status == "supported_at_quote"
 
     assert len(fingerprints) == 1
     assert len(saved) == 2

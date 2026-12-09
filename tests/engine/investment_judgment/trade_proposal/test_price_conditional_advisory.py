@@ -8,7 +8,6 @@ import pytest
 import yaml
 from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
 from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, bind_review, reviewed_proposal
-from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
@@ -159,14 +158,6 @@ def test_reviewed_economic_advice_can_publish_without_generating_an_order(
         completed_at=PUBLISHED + timedelta(seconds=1),
     )
     assert operation.status == "completed"
-    view = read_latest_proposal(case.app, generated_at=PUBLISHED)
-    assert view.status == "ready"
-    [item] = view.proposal.items
-    expected_reasons = [] if session_confirmed else ["order_session_unknown"]
-    assert [reason.code for reason in item.terms_unavailable_reasons] == expected_reasons
-    assert item.saved_buy_comparison is None
-    assert item.economic_decision == "price_conditional_allocation"
-    assert item.terms is None
     # A subsequently available session does not turn the saved advice into permission.
     if not session_confirmed:
         with closing(sqlite3.connect(case.market)) as db, db:

@@ -225,7 +225,7 @@ pull_indicators() {
 }
 
 push_key_if_version() {
-  local key="$1" expected_version="$2" proposal_id="${3:-}" check_only="${4:-false}" current_version
+  local key="$1" expected_version="$2" check_only="${3:-false}" current_version
   local body started snapshot_seconds uploaded_version put_status
   current_version="$(remote_version "${key}")"
   if [[ "${current_version}" != "${expected_version}" ]]; then
@@ -240,13 +240,10 @@ push_key_if_version() {
   snapshot_seconds="$((SECONDS - started))"
   if [[ "${key}" == baibai.sqlite ]]; then
     (cd "${repo_root}" && uv run baibai-engine portfolio ledger --db "${body}" >/dev/null)
-    if [[ -n "${proposal_id}" ]]; then
-      (cd "${repo_root}" && uv run python -m baibai_engine.cli.app_publish_preflight "${body}" "${proposal_id}")
-    fi
   fi
   if [[ "${check_only}" == true ]]; then
-    printf 'App check passed: s3://%s/%s; proposal=%s; no upload or dispatch\n' \
-      "${stores_bucket}" "${key}" "${proposal_id:-not-applicable}"
+    printf 'App check passed: s3://%s/%s; no upload or dispatch\n' \
+      "${stores_bucket}" "${key}"
     return 0
   fi
   started="${SECONDS}"
@@ -328,7 +325,7 @@ pull_app() {
 upload_portfolio_views() {
   local directory="$1" bucket="${R2_SERVING_BUCKET:-baibai-serving}" name key view_file verified=0 result=0
   transfer_staging="$(mktemp -d "${repo_root}/.r2-transfer.XXXXXX")"
-  for name in latest-proposal latest-us-proposal portfolio-dashboard outcomes; do
+  for name in portfolio-dashboard outcomes; do
     view_file="${directory}/views/${name}.json"
     key="views/${name}.json"
     verify_publication_lease || return 1
@@ -387,10 +384,6 @@ validate_command() {
       shift
       [[ $# -ge 2 && "$1" == "--expect-bucket" && "$2" =~ ^[a-z0-9][a-z0-9-]+$ ]] || return 1
       shift 2
-      if [[ "${1:-}" == "--proposal-id" ]]; then
-        [[ $# -ge 2 && "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || return 1
-        shift 2
-      fi
       [[ $# -eq 0 || ( $# -eq 1 && "$1" == "--check" ) ]]
       ;;
     pull-app|pull-portfolio-market|pull-indicators)
@@ -459,17 +452,16 @@ case "${1:-}" in
     ;;
   push-app)
     shift
-    proposal_id="" check_only=false
+    check_only=false
     if [[ "${stores_bucket}" != "$2" ]]; then
       printf 'refusing App publish: expected bucket %s; check your R2_STORES_BUCKET setting\n' \
         "$2" >&2
       exit 2
     fi
     shift 2
-    if [[ "${1:-}" == "--proposal-id" ]]; then proposal_id="$2"; shift 2; fi
     if [[ "${1:-}" == "--check" ]]; then check_only=true; fi
     app_version="$(pulled_version baibai.sqlite)"
-    push_key_if_version baibai.sqlite "${app_version}" "${proposal_id}" "${check_only}"
+    push_key_if_version baibai.sqlite "${app_version}" "${check_only}"
     ;;
   upload-portfolio-views)
     upload_portfolio_views "$2"

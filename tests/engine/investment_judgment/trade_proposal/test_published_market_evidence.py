@@ -9,7 +9,6 @@ from tests.engine.investment_judgment.trade_proposal.test_saved_market_context i
 )
 from tests.helpers import proposal as helper
 from tests.helpers.assessment_history import publish_at_declared_time
-from tests.helpers.serving import read_latest_proposal
 
 from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
 from baibai_engine.investment_judgment.market_assessment.query import assessment_by_id
@@ -72,9 +71,6 @@ def test_published_market_evidence_stays_fixed_without_current_sources(
     assert (
         helper.read_saved_proposal(proposal_id=proposal.proposal_id, db_path=case.app) == proposal
     )
-    latest = read_latest_proposal(case.app)
-    assert latest.proposal.proposal_id == proposal.proposal_id
-    assert latest.proposal.saved_market_context.assessment == expected
     assert case.app.read_bytes() == before
 
 
