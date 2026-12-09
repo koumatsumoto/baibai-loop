@@ -1,0 +1,49 @@
+name: cloud-opportunities
+
+on:
+  workflow_dispatch:
+    inputs:
+      market:
+        description: Market to publish
+        required: true
+        type: choice
+        options: [JP, US]
+      source_sha256:
+        description: SHA-256 returned by stage-reviewed
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: ${{ github.repository == 'koumatsumoto/baibai-loop' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: publish-opportunities-${{ inputs.market }}
+      queue: max
+      cancel-in-progress: false
+    env:
+      UV_NO_DEV: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Publish the reviewed market and verify the serving readback
+        env:
+          MARKET: ${{ inputs.market }}
+          SOURCE_SHA256: ${{ inputs.source_sha256 }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: uv run --no-sync baibai-jobs publish-opportunities --market "$MARKET" --source-sha256 "$SOURCE_SHA256"

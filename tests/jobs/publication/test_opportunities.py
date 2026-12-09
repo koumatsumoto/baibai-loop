@@ -16,7 +16,7 @@ NOW = datetime(2026, 12, 10, tzinfo=UTC)
 JP_KEY = "opportunities/jp.json"
 
 
-def _save_finding(db, *, market="JP", ticker="DEMO"):
+def _save_finding(db, *, market="JP", ticker="DEMO", when=NOW, reason="Illustrative only."):
     draft = OpportunityAssessment.model_validate(
         dict(
             market=market,
@@ -29,7 +29,7 @@ def _save_finding(db, *, market="JP", ticker="DEMO"):
             horizon_end="2027-12-09",
             author="private-author",
             conclusion="undetermined",
-            rationale="Illustrative only.",
+            rationale=reason,
             countercase="The cost base may rise.",
             revisit_when="Next filing.",
             evidence=[{"label": "Synthetic filing"}],
@@ -40,7 +40,7 @@ def _save_finding(db, *, market="JP", ticker="DEMO"):
             "assessment": draft,
             "review": {
                 "reviewer": "private-reviewer",
-                "reviewed_at": NOW,
+                "reviewed_at": when,
                 "assessment_sha256": draft.digest(),
             },
         }
@@ -52,7 +52,8 @@ def _save_finding(db, *, market="JP", ticker="DEMO"):
 def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
     tmp_path, capsys, monkeypatch
 ):
-    db, serving = tmp_path / "evaluations.sqlite", CheckedMemoryR2Store()
+    db = tmp_path / "evaluations.sqlite"
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     args = ["publish-opportunities", "--store", str(db), "--market", "JP"]
     assert main(args) == 1
     assert not capsys.readouterr().out
@@ -63,22 +64,66 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
 
     from baibai_jobs.publication import opportunities
 
-    monkeypatch.setattr(opportunities, "Boto3R2Store", lambda **_: serving)
-    assert main([*args, "--expected-version", "absent"]) == 0
-    empty = json.loads(serving.values[JP_KEY].body)
-    assert empty["generation"] == capsys.readouterr().out.strip()
-    assert empty["market"] == "JP"
-    assert empty["items"] == []
-    assert empty["status"] == "empty"
-
+    monkeypatch.setattr(
+        opportunities,
+        "Boto3R2Store",
+        lambda *, bucket: {"baibai-stores": private, "baibai-serving": serving}[bucket],
+    )
+    monkeypatch.delenv("R2_STORES_BUCKET", raising=False)
+    monkeypatch.delenv("R2_SERVING_BUCKET", raising=False)
+    assert main([*args, "--stage-reviewed"]) == 1
+    capsys.readouterr()
+    assert not private.put_keys
+    assert not serving.put_keys
     row = _save_finding(db)
     _save_finding(db, market="US")
-    assert main([*args, "--expected-version", empty["generation"]]) == 0
+    assert main([*args, "--stage-reviewed"]) == 0
+    digest = capsys.readouterr().out.strip()
+    assert len(digest) == 64
+    assert private.put_keys == ["opportunities/current/jp.json"]
+    assert not serving.put_keys
+    release = ["publish-opportunities", "--market", "JP", "--source-sha256", digest]
+    assert main(release) == 0
     ready = json.loads(serving.values[JP_KEY].body)
     assert ready["items"] == [row]
-    assert ready["status"] == "ready"
-    assert ready["generation"] == capsys.readouterr().out.strip() != empty["generation"]
-    assert set(serving.values) == {JP_KEY}
+    assert ready["generation"] == capsys.readouterr().out.strip()
+    assert "private-reviewer" not in serving.values[JP_KEY].body.decode()
+    assert main(release) == 0
+    assert serving.put_keys == [JP_KEY]
+    with pytest.raises(SystemExit):
+        main([*args, "--expected-version", "absent"])
+
+
+def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revision(tmp_path):
+    from baibai_jobs.publication.opportunities import publish_staged, stage_reviewed
+
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    db, update = tmp_path / "initial", tmp_path / "increment"
+    _save_finding(db, ticker="A")
+    peer = _save_finding(db, ticker="B")
+    _save_finding(db, market="US")
+    us = stage_reviewed(db, "US", private=private)
+    us_before = private.values["opportunities/current/us.json"].body
+    first = stage_reviewed(db, "JP", private=private)
+    publish_staged("JP", first, private=private, serving=serving, now=NOW)
+    updated = _save_finding(update, ticker="A", when=NOW + timedelta(days=1), reason="Updated.")
+    second = stage_reviewed(update, "JP", private=private)
+    assert first != second
+    assert stage_reviewed(update, "JP", private=private) == second
+    assert private.put_keys.count("opportunities/current/jp.json") == 2
+    with pytest.raises(ValueError, match="stale"):
+        stage_reviewed(db, "JP", private=private)
+    conflict = tmp_path / "conflict"
+    _save_finding(conflict, ticker="A", when=NOW + timedelta(days=1), reason="Other.")
+    with pytest.raises(ValueError, match="conflict"):
+        stage_reviewed(conflict, "JP", private=private)
+    with pytest.raises(LakeCASConflict):
+        publish_staged("JP", first, private=private, serving=serving, now=NOW)
+    publish_staged("JP", second, private=private, serving=serving, now=NOW)
+    assert json.loads(serving.values[JP_KEY].body)["items"] == [updated, peer]
+    assert private.values["opportunities/current/us.json"].body == us_before
+    assert us != second
+    assert serving.put_keys == [JP_KEY, JP_KEY]
 
 
 def test_readback_failure_recovers_same_saved_generation_and_stale_retry_cannot_undo_it(

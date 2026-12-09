@@ -8,9 +8,9 @@ repository rootのBashで、依頼された対象だけを操作する。[archit
 | 日次の進行や失敗を見る | [日次の起動・到達点](#daily) → 最後に成功したphaseと同じrun/attemptで確認する。 |
 | 取得・再抽出をやり直す | [経済](#economic-acquisition)／[JPX PDF](#jpx-pdf)／[外部評価](#external-assessment-acquisition)／[J-Quants](#jquants-native-operations)／[EDINET](#edinet-list-native-l1) |
 | 個社調査の補助資料を読む | [記事](#article-acquisition)／[個社TradingView](#tradingview-expectations)。必要なときだけ参照し、日次の一括取得は行わない。 |
-| 公開済みの候補・観測・提案を読む | [必要な正本だけを取得する](#fixed-release-read)。RunsはMachine、発行済み提案はAppにある。 |
+| 候補を調べ、割安かどうかを評価する | 候補・観測は[現在のRuns](#fixed-release-read)。日米とも[銘柄評価の保存・公開](#reviewed-opportunities)へ進む。旧App・台帳は不要。 |
 | 反映が一部だけ成功した | [machine公開の結果不明](#machine公開の結果不明)／[seal・次input](#machine公開後の失敗再開)／[経済単独の再開](#経済単独公開と失敗再開)。日次を丸ごと再送しない。 |
-| 日米の新規提案を本番データで検証する | [本番データで新規の売買提案を受け入れる](#production-proposal-acceptance)。日次成功・保存済み提案の表示とは別。 |
+| 旧Appの売買提案を検証する | 銘柄評価とは別に、旧提案が明示的な対象のときだけ[旧提案の受入](#production-proposal-acceptance)を使う。 |
 | 米国株の日足・取扱銘柄一覧の進み具合を見る | [米国株の日次入力](#米国株の日次入力)。Alpacaの接続だけを確認する場合は[手動診断](../docs/reference/us-research-mvp.md#us-iex-live-acceptance)の既定は一覧件数のみ。IEX/SIP価格サンプルにはモードとNY立会日を明示する。いずれも保存しない。年別の日足取得は[別の手動経路](#us-sip-history)。 |
 | 提案・台帳を保存する | [application DBの更新](#application-db-を反映する)。[ローカルcheckpointの確認](#inspect-local-application-db)とは異なる。 |
 | Webだけを更新する | [表示の生成・原本との照合・配備](#web-serving)。表示失敗でcoreを巻き戻さない。 |
@@ -51,7 +51,7 @@ Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOK
 | 届いた入力を使い、米国の取得は繰り返さずに候補を更新する | `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-daily-batch-current.yml --ref main -f scope=saved-inputs` | `daily`。保存済みの米国入力は採用または維持の対象 |
 | [米国入力だけを取得・復旧する](#米国株の日次入力) | `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-us-market-inputs.yml --ref main` | `acquire`。Machine・Webは公開しない |
 
-`edinet_metrics_acceptance` は後述のEDINET抽出切替時だけ指定し、通常は空欄にする。どの入口も新規提案は発行しない。候補の確認は[公開済みのRuns](#fixed-release-read)、提案まで進める場合は[本番提案の手順](#production-proposal-acceptance)を使う。修正後の受入は、旧SHAで動く `Re-run jobs` や古いローカルcheckoutではなく、現行 `main` で起動する。
+`edinet_metrics_acceptance` は後述のEDINET抽出切替時だけ指定し、通常は空欄にする。日次で作るのは[Runsの候補と観測](#fixed-release-read)まで。割安度の分析・査読・公開は[日米の銘柄評価](#reviewed-opportunities)で行う。修正後の受入は、旧SHAで動く `Re-run jobs` や古いローカルcheckoutではなく、現行 `main` で起動する。
 
 <a id="check-action-run"></a>
 **起動済みのrunを確認する。** 再起動は不要。Actions画面で対象runのIDを確認する。手動の日次なら `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5` でも直近の候補を探せる。先頭のrunを決め打ちせず、対象のworkflow・起動時刻・SHAを確認して `RUN_ID` に指定する。
@@ -83,7 +83,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-
 | 一組の公開後、同じreleaseを読戻して市場の受領をseal | 市場の受領確定は正本の選択と別。[seal失敗](#machine公開後の失敗再開)は表示や経済inputの再発行で埋めない。 |
 | core成功後の[Web生成・転送](#web-serving)、lease解放、通知 | 受領・提案・取引の成否。表示はseal成功を条件にせず、表示・通知の失敗だけで正本を再公開しない。 |
 
-Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採用する入力がなければ、現に公表されている結果を新しい結果として出さない。最新の提案・進行中案件・台帳はAppを読む。古いコピーから旧Generation・Selection・判断を復元しない。
+Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採用する入力がなければ、現に公表されている結果を新しい結果として出さない。現在の銘柄評価は[評価の公開経路](#reviewed-opportunities)で読む。旧提案・旧案件・台帳はAppであり、評価の入力ではない。古いコピーから旧Generation・Selection・判断を復元しない。
 
 EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。同じ明示 `asof` を指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
@@ -116,7 +116,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 2. **テクニカルと財務**：`split_technical` が不足なら成立しない指標を分ける。SECは発行体（`sec_identity`）・開示（`sec_filings`）・保存済み原本からの財務準備（`sec_prepared`）を別々に確認する。価格取得が成功しても、`not_attempted:r2_rejected` のSEC工程は未実行。これはR2の拒否で[残りのSEC処理を止めた結果](src/baibai_jobs/integration/us_market_daily.py)で、SECに開示がないという意味ではない。SEC照会は連絡先付きの `User-Agent` を使う。価格に依存する比較には引けまでの公表値を、それ以外の評価には調査締切までの公表値を使う。
 3. **Runsへの採用**：米国専用の `acquire` はRunsを公開しない。保存済み入力を採用する場合は[共通日次の `saved-inputs`](#daily)を使う。共通統合の `daily` は米国取得を待たず、その評価時点で使える入力を統合する。`screening_publications` で同じRunsの日米のGeneration・Selection・基準日・評価時刻・発行時刻を読む。米国は新規採用（`published`）・前回維持（`retained`、時刻も元のまま）・対象なし（`absent`、米国の組は `null`）を区別する。通知が `[OK]` でも新規採用とは限らず、基準日だけでは終値を確認できない。
 
-受入には同じrun/attemptの立会日、受領範囲・件数、新規採用か維持かを使う。過去の一覧や旧IDは要らない。選ばれた銘柄を提案にする場合は[米国株の調査と査読](../docs/reference/us-research-mvp.md)から[本番提案の受入](#production-proposal-acceptance)へ進む。モデル採用はApp保存・配信の証拠ではない。
+受入には同じrun/attemptの立会日、受領範囲・件数、新規採用か維持かを使う。過去の一覧や旧IDは要らない。選ばれた銘柄や個別に指定された銘柄は、同じ[銘柄評価](#reviewed-opportunities)で調査・査読する。モデルに採用されても、評価の保存・配信はまだ行われていない。
 
 
 ### 本番の米国株調査に必要な原本だけを取得する
@@ -206,18 +206,31 @@ uv run baibai-engine opportunity save --db "$OPPORTUNITY_DB" --assessment "$ASSE
 uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB"
 ```
 
-`OPPORTUNITY_DB` は銘柄評価専用ファイルを明示する。保存時のIDと一覧の同じ評価を照合する。保存・読戻しは画面への本番配信とは別。
+`OPPORTUNITY_DB` は査読済み評価を渡すための**専用の作業ファイル**で、台帳でも本番の正本でもない。旧提案の「買い」「見送り」や口座残高から評価を変換しない。Market の日足・会社の財務原本と Runs の観測は現役の入力としてそのまま使い、今回の評価日の価格・株式クラス・権利を確かめて新規に評価・査読する。移行のために一次資料を取り直したり旧Appを書き換えたりしない。
 
-`uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market JP` は**ローカルの配信見本のみ**を出力し、R2には触れない。USも同様。専用DBが読めない状態を「評価0件」で公開してはならない。
+**保存して公開する**。一市場ずつ、次の順で実行する。例の `MARKET=JP` を `US` に変えても手順は同じ。
 
-**市場別の公開**：継続して読み書きできる正本を使う。認証済み `/api/opportunities/jp` または `/api/opportunities/us` で対象市場の公開世代を確かめ、同じコマンドに `--expected-version` でその世代を指定する（配信物が実際にない初回だけ `absent`）。予行で計算した新世代や、読取エラーを上書きの基準にしない。競合したら現行の評価を確かめ直す。配信用の公開先は市場別で、他方の公開を待たない。
+```bash
+MARKET=JP
+# 公開を指定しない予行はローカルにある評価だけ。既に本番保存済みの他銘柄を含む全件一覧ではない。
+uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET"
+# 査読済み評価を既存の非公開正本に加える。他銘柄は保持する。成功時の正本SHAを次へ渡す。
+SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
+  GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="$SOURCE_SHA"
+```
 
-**初回切替と復旧**：配信物の書戻し確認と画面の受入は別。認証済みの[銘柄評価画面](../web/README.md#表示の意味)で、保存した評価ID・基準価格・対象期間が同じものとして読めてから、通常の閲覧先を切り替える。切替直後に問題が出たら表示入口だけを直前の版に戻し、原因を直して同じ正本を再公開する。新規の銘柄評価・実取引の台帳・市場原本は巻き戻さない。旧提案への変換・二重書込み・恒久的な切替フラグは置かない。
+| 初回切替・復旧 | 完了条件 |
+| --- | --- |
+| 1. 新経路を配備 | 新しい書込・読取を先に配備し、通常の閲覧入口はまだ動かさない。評価元は既存の非公開ストアの `opportunities/current/{jp,us}.json`。Web向け `opportunities/{jp,us}.json` は表示用で、正本への書戻しには使わない。 |
+| 2. 初回の評価を投入 | 日米それぞれで実際の銘柄を評価・査読し、保存する。旧提案、台帳、注文、過去レポートは移さない。未公開・読取エラー・正当な評価0件を区別し、空の配信や合成例では受け入れない。 |
+| 3. 読戻して入口を切替 | 対象とした非公開正本の版から作った**全評価IDの集合**と認証済みAPI `/api/opportunities/jp`・`/api/opportunities/us` の市場別集合が一致することを確認する。[画面](../web/README.md#表示の意味)でも各市場の評価ID・銘柄・株式クラス・価格/価格日・評価期間・結論が保存値と一致してから通常の入口を切り替える。片市場だけの成功やバッチ成功だけで両市場を完了扱いにしない。 |
+| 4. 書込後に配信だけ失敗 | 新規保存や旧版の再投入はせず、**同じ正本SHA**で上記ワークフローを再実行する。別の書込が進みSHAが変わった場合は旧版を強制せず、新しい正本に対象の評価と他銘柄が残っていることを確認して最新の版を公開する。片方の失敗で他市場を巻き戻さない。 |
+| 5. 表示だけを切り戻す | 入口変更だけを取り消したPRを現在のmainから作り、通常のWeb配備で戻す。古いrunの再実行は最新mainとの照合でスキップされ得る。旧App・新正本・市場原本のリセット、配信物やバケットの削除、恒久的な二重書込は不要。 |
 
 <a id="production-proposal-acceptance"></a>
 ## 本番データで新規の売買提案を受け入れる
 
-[日次](#daily)は候補を作り、[表示生成](#web-serving)は保存済みの提案を表示する。新規提案は次の市場別の手順で作成・独立査読し、同じ提案IDを使って[本番Appへの反映](#application-db-を反映する)と[認証Webの読戻し](#proposal-delivery-readback)を照合する。入力の揃った認可済み環境なら、DBを取り直す必要はない。
+以下は旧Appの売買提案自体を検証する場合に限る。割安評価の受入には[日米の銘柄評価](#reviewed-opportunities)を使い、この経路を経由しない。旧提案は次の市場別の手順で作成・独立査読し、同じ提案IDを使って[本番Appへの反映](#application-db-を反映する)と[認証Webの読戻し](#proposal-delivery-readback)を照合する。入力の揃った認可済み環境なら、DBを取り直す必要はない。
 
 - **米国株**：[USDの分析・査読](../docs/reference/us-research-mvp.md#usdの調査比較を査読して保存する正式提案は発行しない)から[隔離Appへの提案保存](../docs/reference/us-research-mvp.md#隔離appに米国株の判断を保存する)へ進む。分析の保存だけでは正式提案にならない。
 - **日本株**：[Investment Judgment](../.agents/skills/investment-judgment/SKILL.md)を使う。以下は日本株の固定入力から保存・表示を確かめる手順。
