@@ -50,7 +50,7 @@ def main() -> int:
                 if expected_unavailable
                 else []
             ),
-            "正本・表示への反映は別スケジュールの共通統合で実施",
+            "この通知は情報源の取得・受領結果です。L2候補の生成や割安評価の公開を示しません。",
         ],
         url=run_url(os.environ),
     )
