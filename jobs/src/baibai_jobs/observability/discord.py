@@ -218,14 +218,14 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
     pool = summary.get("planned_stocks") if isinstance(summary, dict) else None
     counts = (notice.get("company_count"), notice.get("model_count"), pool)
     if any(type(value) is not int or value < 0 for value in counts):
-        return ["モデル生成: 完了 / 件数未確認", *us_lines]
+        return ["日本株のモデル生成: 完了 / 件数未確認", *us_lines]
     companies, models, pool = counts
-    lines = [f"モデル生成: {companies}社 / {models}件 / 探索母集団{pool}社"]
+    lines = [f"日本株のモデル生成: {companies}社 / {models}件 / 探索母集団{pool}社"]
     coverage = notice.get("screening_price_inputs")
     if isinstance(coverage, dict):
         valid, universe = coverage.get("valid_count"), coverage.get("universe_count")
         if type(valid) is int and type(universe) is int and 0 <= valid <= universe:
-            lines.append(f"同日価格観測: 適格{valid}/{universe}社")
+            lines.append(f"日本株の同日価格観測: 適格{valid}/{universe}社")
     return [*lines, *us_lines]
 
 
