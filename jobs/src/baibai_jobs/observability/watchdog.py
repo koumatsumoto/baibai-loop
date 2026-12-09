@@ -410,16 +410,18 @@ def render_alert(
     missing_market_slots: tuple[tuple[str, date], ...] = (),
 ) -> str:
     """Render the bounded alert message for a window with no successful run."""
-    window_hours = int((verdict.window_end - verdict.window_start).total_seconds() // 3600)
     repo = sanitize_one_line(repository)
-    lines = [
-        f"監視対象: <https://github.com/{repo}/actions/workflows/{sanitize_one_line(workflow)}>",
-        f"直近{window_hours}時間の確認範囲に対象日の成功runなし",
-        f"window: {verdict.window_start.isoformat()} .. {verdict.window_end.isoformat()}",
-    ]
     if missing_market_slots:
         slots = ", ".join(f"{scope} ({day.isoformat()})" for scope, day in missing_market_slots)
-        lines.insert(1, f"未確認の取得枠: {slots}")
+        summary = f"未確認の取得枠: {slots}"
+    else:
+        window_hours = int((verdict.window_end - verdict.window_start).total_seconds() // 3600)
+        summary = f"直近{window_hours}時間の確認範囲に対象日の成功runなし"
+    lines = [
+        f"監視対象: <https://github.com/{repo}/actions/workflows/{sanitize_one_line(workflow)}>",
+        summary,
+        f"window: {verdict.window_start.isoformat()} .. {verdict.window_end.isoformat()}",
+    ]
     if verdict.state == STATE_DELAYED:
         lines.append("queuedの待機が210分を超過。実行停止や遅延原因は未確認")
         for run in verdict.delayed_runs[:RUNS_SHOWN]:
@@ -615,7 +617,7 @@ def main(
         print(f"error: watchdog alert failed: {failure}", file=sys.stderr)
         return 1
     print(
-        f"watchdog: alert delivered; no successful run for {verdict.check_date.isoformat()} "
+        f"watchdog: {verdict.state} alert delivered for {verdict.check_date.isoformat()} "
         f"inside {window}"
     )
     return 0
