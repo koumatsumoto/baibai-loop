@@ -14,7 +14,6 @@ from baibai_engine.data_collection.providers.jquants.financial_native import (
 )
 from baibai_engine.data_collection.providers.jquants.full_day_native import full_day_content_facts
 from baibai_engine.data_collection.providers.jquants.price_native import (
-    PREFIX,
     FixedPriceL1,
     PriceAttempt,
     PriceL1,
@@ -66,21 +65,6 @@ def test_prices_and_financials_keep_independent_namespaces_and_source_validation
                 )
             ]
         )
-
-
-def test_price_confirmations_changes_and_empty_withdrawal(tmp_path):
-    owner = PriceL1(MemoryR2Store(), tmp_path)
-    owner.initialize()
-    owner.commit([attempt("first")])
-    fixed = owner.fixed()
-    owner.commit([attempt("equal", at=AT + timedelta(hours=1))])
-    assert len([key for key in owner.store.values if key.startswith(PREFIX + "packs/")]) == 1
-    assert owner.fixed().value()["scopes"][DAY.isoformat()]["adopted"] == "first"
-    assert owner.commit([attempt("withdrawn", at=AT + timedelta(hours=2), records=[])])[
-        "changed"
-    ] == ["withdrawn"]
-    assert next(owner.fixed().requests(owner.store, days=[DAY])).request.records() == []
-    assert next(fixed.requests(owner.store, days=[DAY])).request.records()[0]["C"] == 100
 
 
 def test_price_native_preserves_unknown_fields_and_pagination_equivalence():

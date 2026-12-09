@@ -26,8 +26,8 @@ AT = datetime(2026, 11, 3, tzinfo=UTC)
 
 
 class Client:
-    def __init__(self, at=AT, *, close=100, partial=False, no_pages=False):
-        self.at, self.close_value, self.partial, self.no_pages = at, close, partial, no_pages
+    def __init__(self, at=AT, *, partial=False, no_pages=False):
+        self.at, self.partial, self.no_pages = at, partial, no_pages
         self.calls = []
 
     def close(self):
@@ -42,7 +42,7 @@ class Client:
                 self.at,
                 json.dumps(
                     {
-                        "data": [{"Code": "13010", "Date": DAY.isoformat(), "C": self.close_value}],
+                        "data": [{"Code": "13010", "Date": DAY.isoformat(), "C": 100}],
                         **({"pagination_key": "next"} if self.partial else {}),
                     }
                 ).encode(),
@@ -51,26 +51,38 @@ class Client:
             raise JQuantsAcquisitionError("provider interrupted")
 
 
-def test_price_acquires_equal_and_corrected_cycles_without_any_l2(tmp_path):
+def test_price_acquires_and_reads_confirmations_corrections_and_withdrawal(tmp_path):
     store = MemoryR2Store()
     PriceL1(store, tmp_path / "init").initialize()
     snapshots = []
-    for count, value in enumerate((100, 100, 110)):
-        clock = AT + timedelta(hours=count)
+    cycles = ((100, "changed", 1), (100, "equal", 1), (110, "changed", 2), (None, "changed", 3))
+    for count, (close, status, pack_count) in enumerate(cycles):
+        at = AT + timedelta(hours=count)
+
+        def clock(at=at):
+            return at
+
         owner = PriceL1(store, tmp_path / str(count))
+        rows = [] if close is None else [{"Code": "13010", "Date": DAY.isoformat(), "C": close}]
         report = acquire_price_native(
             owner,
             start=DAY,
             end=DAY,
             revision_overlap_days=7,
-            client=Client(clock, close=value),
-            clock=lambda clock=clock: clock,
+            client=JQuantsHTTP("synthetic", session=Session(body(rows)), clock=clock),
+            clock=clock,
+            current_target_first=True,
         )
-        assert report["equal" if count == 1 else "changed"] == 1
+        assert report[status] == 1
+        assert sum(key.startswith(PREFIX + "packs/") for key in store.values) == pack_count
         snapshots.append(owner.fixed())
-    assert len([key for key in store.values if key.startswith(PREFIX + "packs/")]) == 2
-    assert next(snapshots[0].requests(store, days=[DAY])).request.records()[0]["C"] == 100
-    assert next(snapshots[2].requests(store, days=[DAY])).request.records()[0]["C"] == 110
+    first, equal, corrected, withdrawn = (
+        next(snapshot.requests(store, days=[DAY])) for snapshot in snapshots
+    )
+    assert equal.request_id == first.request_id
+    assert first.request.records()[0]["C"] == 100
+    assert corrected.request.records()[0]["C"] == 110
+    assert withdrawn.request.records() == []
 
 
 @pytest.mark.parametrize("no_pages", [False, True])
