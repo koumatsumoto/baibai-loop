@@ -221,7 +221,12 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert (native_master.get("status") == "not_required_non_business_day") == (case == "closed")
     if status == "closed":
         assert native_master["incomplete"] == 1  # raw empty is not a received trading roster
-    assert client.calls == ["market_calendar", "daily_bars", "master"]
+    if case == "historical":
+        assert client.calls == ["market_calendar", "daily_bars"]
+        assert native_master == {"status": "not_current_session"}
+        assert not any(key.startswith(PREFIX + "packs/") for key in store.put_keys)
+    else:
+        assert client.calls == ["market_calendar", "daily_bars", "master"]
     assert len(examined) == int(case not in {"quota", "historical"})
     assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
     assert not store.delete_keys

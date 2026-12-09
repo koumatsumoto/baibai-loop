@@ -322,6 +322,13 @@ def test_price_commits_before_an_independent_source_failure(
         return store
 
     monkeypatch.setattr(handoff, "Boto3R2Store", native_store)
+
+    class SessionClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.combine(DAY, datetime.min.time(), tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(handoff, "datetime", SessionClock)
     order = []
     calendar = jquants_calendar_native.acquire_calendar_native
     master = jquants_master_native.acquire_master_native
