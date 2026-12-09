@@ -1,6 +1,6 @@
 # 5. 独立受入と回帰確認
 
-[全体索引](README.md)。対象コミット `e68d2e0d5be6bda5e623942e7fee266cdb2fa2ef`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `5e8646fedee1e6414cf8d4c2664883d9c3d2fe8e`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -18,7 +18,7 @@
 - [ ] `tests/helpers/us_research_admission.py` | `214bc2e6ed7f13526ba9f9499f70040043569c16` | P:26 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_model_integration.py` | `24f0b7243b841390ff585eb5b1f6f92f140023d5` | O:174 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 回帰・周辺資材（286）
+## 回帰・周辺資材（285）
 
 - [ ] `tests/engine/machine_analysis/observations/articles/test_article_storage.py` | `bf16378d247d07f589cb3a66b246dcf70f3ae03e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/observations/articles/test_projection_body_validation.py` | `f2f1b384e54809b71a6ddd84895eb12a2aef50ca` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -297,7 +297,6 @@
 - [ ] `tests/jobs/integration/test_short_sale_reports_native_models.py` | `a2c763466a8ac740ef16e7b68aeb82abcf6b6d7a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_source_apply_summary.py` | `70f89184542be15f5fec760a2af61d121e62fc2d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_source_handoff_database.py` | `a82d6584b03538364ad9c349d69e3f8134432259` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_source_handoff_jp_listing.py` | `9e91978d8b1d95091e4dcf3fe78cbf144de55037` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_source_handoff_store_lifetime.py` | `04ad3e83ebbb504fc3854679d4f6a48509c3aad4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_source_integration_isolation.py` | `cd3ee86c50eba295f90c783949f5e0c407fdc223` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_source_integration_local.py` | `42d73979e6f0bc4b368713ce61d909d67e53d07d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -307,7 +306,7 @@
 - [ ] `tests/jobs/integration/test_tradingview_receipt_shapes.py` | `c2a8502d6f21e763700fb744d6d441499ff99e68` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/test_cli.py` | `a46c44b9aa62965cc75f340fb7de5719b2d65be2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 確認済み：個別の根拠は各行（201）
+## 確認済み：個別の根拠は各行（202）
 
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
 - [x] `tests/__init__.py` | `d5d338e5e255345c5aef81505f1f326f7d2b28a7` | — | 維持：この名前空間の本体は文書文字列のみ（Shared pytest package for owner-mirrored repository tests.）。構文木にimport/実行文なし。配下の実装例 conftest.py。参照元 tests/jobs/acquisition/test_edinet_archive_native_acquisition.py:546。ここで旧資金・実行条件を読み込まない。
@@ -446,6 +445,7 @@
 - [x] `tests/jobs/integration/test_jpx_recovery.py` | `e88783262b3c3fc71bb741bdad2b1b722c75d2d0` | — | 維持・本文確認：選択済みJPX取得からの回復は元資料と一致する場合だけ。空のエクスポートは処理完了や水位の根拠にしない。買い候補は自動生成しない。 根拠：test_exact_jpx_plan_replays_and_seals_without_rewriting_original_failure → jobs/src/baibai_jobs/integration/jpx_handoff.py#L39 (export_handoff); 対象main: 11/11合格。
 - [x] `tests/jobs/integration/test_price_native_models.py` | `c3552e3d7593782b484104b12f6452a7eaa5c9d2` | #3640 | 修正・統合済：従来「L3」としてL2コネクタのみを通していた試験を、隔離した市場fixtureから実際のopportunity evidenceへ到達させて財務・日足の根拠を確認。#3640・対象群462件。実契約への到達が目的で本番受入ではない。
 - [x] `tests/jobs/integration/test_price_native_transfer.py` | `24c0c14e6cf37d3494e16cfdfba15af9d468661d` | — | 維持・本文確認：J-Quantsの日足を転送・再構築しても争いのある値・欠損・日付違いを0や確定終値にしない。書込途中の失敗で古い投影を壊さない。これは公開済み評価の受入ではない。 根拠：test_daily_uses_verified_prices_but_disputed_and_large_requests_keep_cold_path → jobs/src/baibai_jobs/integration/price_native.py#L384 (rebuild_saved_input); 対象main: 21/21合格。
+- [x] `tests/jobs/integration/test_source_handoff_jp_listing.py` | `c349d2c3adf693ccf4788b3855948c3d5f35badc` | #3642 | 修正：過去日の通常ジョブで銘柄一覧0 GET・0 packの一方、当日には現物一覧取得を保つことを確認。#3642。
 - [x] `tests/jobs/integration/test_us_assets_handoff.py` | `640fd8b1315089cde5817efa3bac48ff1b9d928f` | — | 維持・本文確認: Assets原本からeligibleなSIP requestへ私有経路で渡す。候補無しでも取得したAssets原本を失わず未認可共有ストアに自動保存しない。 test_private_cli_uses_full_assets_original_and_same_sip_daily_transport → jobs/src/baibai_jobs/integration/us_assets_handoff.py#L31 (acquire_us_assets); 対象main: 8/8合格。 隔離試験（本番受入は別）。
 - [x] `tests/jobs/integration/test_us_current_split_archive.py` | `a5017a6aa626113715e11af71fd3bb9b6348c9ec` | — | 維持・本文確認: 現行名の長窓は保存SIP期間で延長するが、重なる価格の不一致・欠落なら当日の元モデルの値を維持。現値や対象の識別をヒストリーで書き換えない。 test_uses_archive_only_for_current_model_longer_windows → jobs/src/baibai_jobs/integration/us_technical_input.py#L245 (_extend_with_archive); 対象main: 11/11合格。 隔離試験（本番受入は別）。
 - [x] `tests/jobs/integration/test_us_daily_handoff.py` | `dba0e45cfb3c8d491ec51d9e50a12f2c7131b19d` | P:28 | 維持・本文確認: 確定したNY単一日をcalendarで選び、全SIPページの終端を持つ原本パケットを同一CLIで再読する。遅延前の当日足を要求しない。 test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_packet → jobs/src/baibai_jobs/integration/us_daily_handoff.py#L320 (acquire_us_daily); 対象main: 34/34合格。 隔離試験（本番受入は別）。
