@@ -241,6 +241,7 @@ class ReviewedOpportunity(_Record):
             "assessment_id": self.assessment_id,
             "scenarios": values,
             "value_discount": _number((v - quote) / v) if v is not None else None,
+            "value_upside": _number((v - quote) / quote) if v is not None else None,
             "expected_profit_per_share": _number(weighted_profit) if weighted else None,
             "expected_return": _number(weighted_profit / quote) if weighted else None,
             "probability_of_gain": _number(gain_probability) if weighted else None,

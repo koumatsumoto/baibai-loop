@@ -61,6 +61,7 @@ def test_current_discount_and_horizon_return_are_different_quantities():
     )
     item = cleared(a).public_view()
     assert item["value_discount"] == "0.2"
+    assert item["value_upside"] == "0.25"
     assert item["scenarios"][0]["profit_per_share"] == "-2"
     assert item["scenarios"][0]["return_fraction"] == "-0.025"
     assert item["expected_return"] is None
@@ -89,6 +90,7 @@ def test_three_weighted_outcomes_do_not_confuse_bull_case_and_profit_probability
         item["probability_of_gain"],
     ) == ("0.042", "4.2", "0.8")
     assert item["value_discount"] is None
+    assert item["value_upside"] is None
     assert item["probability_kind"] == "subjective"
     assert item["scenarios"][0]["probability"] == "0.2"
     assert item["share_class"] == "A"
