@@ -7,7 +7,9 @@ description: 人間の依頼に合わせて調査対象を選び、普通株一�
 
 ここは人間の依頼で始まる日本株の企業判断（L3）の手順。[米国株の調査・査読](../../../docs/reference/us-research-mvp.md)は別の入力と手順を使う。日次の観測と索引（L2）は比較に使う材料で、調査対象や買い注文を決めない。[投資方針](../../../docs/doctrine.md)に沿って[一株の価値と反証](../../../docs/reference/stock-assessment.md)を検証し、今の価格で割安かを示す。[具体的な購入条件](../../../docs/reference/trade-proposal.md)や資金の配分は、本人が求めた場合に限り別に扱う。
 
-通常の成果物は、日米共通の `baibai-engine opportunity` で保存する[査読済み銘柄評価](../../../jobs/OPERATIONS.md#reviewed-opportunities)。この経路ではApp・台帳・正式提案を用意しない。以下の `investment-judgment` と `operation` は日本株の個別調査・作業記録用で、本人から正式な提案を依頼された場合に限り提案の保存へ進む。そのときの `<APP_DB>` は[Appの運用手順](../../../jobs/OPERATIONS.md#application-db-を反映する)を使う。
+**「割安か、どれぐらいか」を調べる場合：** [日米共通の銘柄評価](../../../jobs/OPERATIONS.md#reviewed-opportunities)に進む。L2では個社と同じ世代の市場・業界の観測を読み、L3では原典から一株の見返りを評価・査読する。App・台帳・正式提案は用意しない。
+
+**従来の日本株の調査記録を扱う場合：** 以下の `investment-judgment` と `operation` を使う。正式な提案を依頼されたときに限って提案の保存へ進む。そのときの `<APP_DB>` は[Appの運用手順](../../../jobs/OPERATIONS.md#application-db-を反映する)を使う。
 
 判断・査読の執筆YAMLでは同じmapping内に同名キーを置かない。読取エラー時は原稿の構文や重複を直してから再確認し、保存済み本文は書き換えない。
 
