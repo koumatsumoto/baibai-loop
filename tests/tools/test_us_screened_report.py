@@ -300,6 +300,22 @@ def _retained_sip_fixture(screening):
     return runs, raw, day, bar
 
 
+def _read_retained_quote(raw):
+    return [
+        "retained-close",
+        "--session",
+        raw["expected_session_et"],
+        "--instrument-id",
+        raw["daily_close"]["instrument_id"],
+        "--venue",
+        raw["venue"],
+        "--ticker",
+        raw["ticker"],
+        "--cutoff",
+        raw["cutoff_at"],
+    ]
+
+
 def _native_sip_flags(runs, raw, *, screened):
     flags = ["--native-daily-close"]
     if screened:
@@ -330,7 +346,12 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
     store = InspectRead()
     monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
     key = f"{PREFIX}{_DAY}.json"
+    day["bars"].append({**bar, "symbol": "GOOG", "asset_id": str(UUID(int=2))})
     store.store_object(key, canonical_json(day).encode())
+    assert author(_read_retained_quote(raw), now=_PUBLISHED + timedelta(days=1)) == 0
+    projected = json.loads(capsys.readouterr().out)
+    assert projected == raw["daily_close"]
+    raw["daily_close"] = projected
     flags = _native_sip_flags(runs, raw, screened=screened)
     draft = _write(tmp_path / "native-draft.json", raw)
     assert main(["draft-digest", draft, *flags]) == 0
@@ -346,7 +367,7 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
         },
     )
     # A late receipt for another instrument does not change GOOGL's signed source.
-    day["bars"].append({**bar, "symbol": "GOOG", "asset_id": str(UUID(int=2))})
+    day["bars"][1]["received_at"] = "2026-11-28T14:00:00.000001Z"
     store.store_object(key, canonical_json(day).encode())
     analysis = str(tmp_path / "native-analysis.json")
     assert main(["save", draft, report_review, "--output", analysis, *flags]) == 0
@@ -397,7 +418,7 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
     store.store_object(key, canonical_json(day).encode())
     assert main(publish) == 0
     assert json.loads(capsys.readouterr().out) == proposal_binding
-    assert store.get_keys == [key] * 6
+    assert store.get_keys == [key] * 7
     assert not store.put_keys
     export_read_models(tmp_path, tmp_path / "serving")
     served = json.loads((tmp_path / "serving/views/latest-us-proposal.json").read_bytes())[
@@ -447,6 +468,8 @@ def test_native_daily_close_never_substitutes_for_a_missing_trade(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == f"FAIL US native daily close: {result}\n"
+    assert author(_read_retained_quote(raw), now=_PUBLISHED + timedelta(days=1)) == 2
+    assert capsys.readouterr() == captured
 
 
 def test_native_close_distinguishes_unavailable_storage_from_invalid_draft(
@@ -468,7 +491,9 @@ def test_native_close_distinguishes_unavailable_storage_from_invalid_draft(
     monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
     assert main(args) == 2
     assert capsys.readouterr() == ("", "FAIL US native daily close storage\n")
-    assert store.get_keys == [f"{PREFIX}{_DAY}.json"]
+    assert author(_read_retained_quote(raw), now=_PUBLISHED + timedelta(days=1)) == 2
+    assert capsys.readouterr() == ("", "FAIL US native daily close storage\n")
+    assert store.get_keys == [f"{PREFIX}{_DAY}.json"] * 2
     assert not store.put_keys
 
 
@@ -497,6 +522,25 @@ def test_native_daily_close_requires_the_exact_observed_listing_and_verified_day
     draft = _write(tmp_path / "native-draft.json", raw)
     assert main(["draft-digest", draft, *flags]) == 2
     assert capsys.readouterr().out == ""
+    if fault != "wrong session":  # The separate calendar is checked at draft admission.
+        assert author(_read_retained_quote(raw), now=_PUBLISHED + timedelta(days=1)) == 2
+        assert capsys.readouterr().out == ""
+
+
+def test_read_retained_quote_requires_available_at_actual_cutoff(capsys, monkeypatch, screening):
+    _, raw, day, _ = _retained_sip_fixture(screening)
+    store = CheckedMemoryR2Store()
+    monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
+    key = f"{PREFIX}{_DAY}.json"
+    store.store_object(key, canonical_json(day).encode())
+    raw["cutoff_at"] = "2026-11-27T18:19:59Z"  # The actual bar arrived one second later.
+    assert author(_read_retained_quote(raw), now=_PUBLISHED) == 2
+    assert capsys.readouterr() == ("", "FAIL US native daily close\n")
+    raw["cutoff_at"] = "2026-11-29T00:00:00Z"  # Do not even read at a future cutoff.
+    assert author(_read_retained_quote(raw), now=_PUBLISHED) == 2
+    assert capsys.readouterr() == ("", "FAIL US native daily close\n")
+    assert store.get_keys == [key]
+    assert not store.put_keys
 
 
 def test_targeted_retained_daily_report_cannot_claim_a_pinned_selection(screening):

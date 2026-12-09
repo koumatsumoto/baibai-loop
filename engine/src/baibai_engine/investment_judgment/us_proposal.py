@@ -532,33 +532,60 @@ def _require_matching_direct_nasdaq_link(draft: ReportDraft, close: _OfficialClo
         raise ValueError("direct Nasdaq stock link does not match the report ticker")
 
 
-def _require_retained_sip_close(
-    draft: ReportDraft, close: _RetainedAlpacaSipDailyClose, proof: SavedAlpacaSIPDay
-) -> None:
+def retained_sip_daily_close(
+    proof: SavedAlpacaSIPDay,
+    *,
+    instrument_id: str,
+    venue: PrimaryUSVenue,
+    ticker: str,
+    cutoff: datetime,
+) -> _RetainedAlpacaSipDailyClose:
+    """Project one exact saved listing's nonzero post-close observation available at cutoff."""
     day = proof.day
-    if day.session != draft.expected_session_et or day.closed_at != draft.session_close_at:
-        raise ValueError("retained SIP close does not describe the verified session")
     for bar in (*day.bars, *day.zero_volume):
-        if bar.instrument_id != close.instrument_id:
+        if bar.instrument_id != instrument_id:
             continue
-        if (bar.mic, bar.symbol) != (close.venue, close.symbol):
+        if (bar.mic, bar.symbol) != (venue, ticker):
             raise ValueError("retained SIP price differs from the selected listing")
-        if not day.closed_at <= bar.received_at <= draft.cutoff_at:
+        if not day.closed_at <= bar.received_at <= cutoff:
             raise ValueError("retained SIP close was not received by the draft cutoff")
         if bar.volume == 0:
             raise SIPRetainedCloseUnavailable("zero_volume")
-        if (bar.close, bar.received_at, bar.receipt_sha256) != (
-            close.price_usd,
-            close.observed_at,
-            close.native_response_sha256,
-        ):
-            raise ValueError("retained SIP close differs from the cited observation")
-        return
-    if close.instrument_id in {f"us:alpaca:{item}" for item in day.missing}:
+        return _RetainedAlpacaSipDailyClose(
+            origin="alpaca_sip_daily_close",
+            basis="retained_l1_daily_aggregate_unadjusted",
+            symbol=bar.symbol,
+            session_et=day.session,
+            price_usd=bar.close,
+            observed_at=bar.received_at,
+            native_response_sha256=bar.receipt_sha256,
+            venue=venue,
+            instrument_id=bar.instrument_id,
+        )
+    if instrument_id in {f"us:alpaca:{item}" for item in day.missing}:
         raise SIPRetainedCloseUnavailable("not_returned")
-    if close.instrument_id in {f"us:alpaca:{item}" for item in day.unverified}:
+    if instrument_id in {f"us:alpaca:{item}" for item in day.unverified}:
         raise SIPRetainedCloseUnavailable("capture_unverified")
     raise SIPRetainedCloseUnavailable("outside_scope")
+
+
+def _require_retained_sip_close(
+    draft: ReportDraft, close: _RetainedAlpacaSipDailyClose, proof: SavedAlpacaSIPDay
+) -> None:
+    if (
+        proof.day.session != draft.expected_session_et
+        or proof.day.closed_at != draft.session_close_at
+    ):
+        raise ValueError("retained SIP close does not describe the verified session")
+    observed = retained_sip_daily_close(
+        proof,
+        instrument_id=close.instrument_id,
+        venue=close.venue,
+        ticker=close.symbol,
+        cutoff=draft.cutoff_at,
+    )
+    if observed != close:
+        raise ValueError("retained SIP close differs from the cited observation")
 
 
 def require_close_receipt(draft: ReportDraft, sip_proof: CloseProof | None = None) -> None:
