@@ -1,16 +1,10 @@
 # 4. 移行と既存データの独立
 
-[全体索引](README.md)。対象コミット `41f6253a9f1121d1910baf0f8aa6f882d96a1e69`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `ac49bda055fe61684a795457cd7a10070c2c0290`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
-## いま先に確認する：利用者入口・データ正本・切替対象（7）
+## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
-- [ ] `engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py` | `6c60ac1dd951822d9ac20bcad7f224b9140094c1` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `engine/src/baibai_engine/data_collection/providers/jquants/price_native.py` | `9472cab8dfb181603b1888a90f95cc2dd8bf1565` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `engine/src/baibai_engine/data_collection/providers/sec_daily_index.py` | `83b176438dfbdf55c86b880e103854673676ebad` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/hydrate.py` | `9d2dc040891432db91cc3e29021471772a59224e` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/reader.py` | `24d443b659ffc5a3f40a2849b5285ecd08b49d89` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/snapshots/release.py` | `41d128e06da6ebd245793296724408da7903bab2` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/sqlite/application/paths.py` | `4bc2f5ed452eb248a7be4a334f2ef546e70fbfe4` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
+該当なし。
 
 ## 関連実装・運用・参照箇所（260）
 
@@ -398,9 +392,16 @@
 - [ ] `tests/engine/storage/test_snapshot_sources.py` | `01be6d631ab095d152de4d50fd6326166f645589` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/test_storage_layout.py` | `63d9af80b48cd00fc81dcd17c859edd881d9d321` | — | 移行対象・更新先・原本と台帳の独立を確認
 
-## 確認済み：個別の根拠は各行（4）
+## 確認済み：個別の根拠は各行（11）
 
+- [x] `engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py` | `6c60ac1dd951822d9ac20bcad7f224b9140094c1` | — | 維持：無調整SIP日別原本。同じ範囲の部分取得で既得の約定を消さず、範囲変更は過去IDの付替えにしない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/data_collection/providers/jquants/price_native.py` | `9472cab8dfb181603b1888a90f95cc2dd8bf1565` | — | 維持：締めを跨いだページ列は確定終値ではない。固定取得日とpackをread_price_requestsで使用。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/data_collection/providers/sec_daily_index.py` | `83b176438dfbdf55c86b880e103854673676ebad` | — | 維持：SECのmaster.idxは市場の銘柄マスターでなく日次原本。期限後・404・不正応答を空の日としない。 移行担当の固定blob、関連192件合格。
 - [x] `engine/src/baibai_engine/opportunities/store.py` | `74ce34f020fb71cb9d35a498d822ad35bc79bd25` | O:1 | 維持：同じ保存の再試行、古い版、異なるDBをそれぞれ実行し、登録の不変性・誤更新の拒否を確認（移行担当、63cdbbd7）。
 - [x] `engine/src/baibai_engine/storage/objects/json.py` | `777e5c93b1b08eb9ef191c4df55712792ad1a43d` | — | 維持：read_private/put_privateのSHA・ETagと条件付PUTを再利用（release #3630 6878d9c4）。
 - [x] `engine/src/baibai_engine/storage/objects/r2.py` | `de7b725723725d94c0acce2f465cc6dd58d05177` | — | 維持：R2 object storeのCheckedObjectMetadataReader/Boto3R2Storeをrelease担当が確認、Jobsから再利用（#3630 6878d9c4）。
 - [x] `engine/src/baibai_engine/storage/paths.py` | `6ee6e80fe0fa94e89f01ed0ae3f96b8c7013c248` | A:5 | 維持：旧4ストアとの実パス衝突を確認し、専用ストアを明示することにした（移行担当、63cdbbd7）。
+- [x] `engine/src/baibai_engine/storage/snapshots/hydrate.py` | `9d2dc040891432db91cc3e29021471772a59224e` | — | 維持：指定Marketの取得用コピーだけを復元する。評価切替にAppや原本移行を要しない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/snapshots/reader.py` | `24d443b659ffc5a3f40a2849b5285ecd08b49d89` | — | 維持：開始時のmanifestで読取りを固定し、別世代の入力や過去SQLiteを混在させない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/snapshots/release.py` | `41d128e06da6ebd245793296724408da7903bab2` | — | 維持：Machine releaseは同世代Market/RunsだけでAppを含めない。 移行担当の固定blob、関連192件合格。
+- [x] `engine/src/baibai_engine/storage/sqlite/application/paths.py` | `4bc2f5ed452eb248a7be4a334f2ef546e70fbfe4` | — | 維持：明示path・BAIBAI_DB・既定値の解決のみ。通常の評価から参照しない。 移行担当の固定blob、関連192件合格。

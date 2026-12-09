@@ -1,28 +1,20 @@
 # 5. 独立受入と回帰確認
 
-[全体索引](README.md)。対象コミット `41f6253a9f1121d1910baf0f8aa6f882d96a1e69`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `ac49bda055fe61684a795457cd7a10070c2c0290`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
-## いま先に確認する：利用者入口・データ正本・切替対象（2）
+## いま先に確認する：利用者入口・データ正本・切替対象（1）
 
-- [ ] `tests/fixtures/domain-assessment-proposal-synthetic.json` | `67002af1a686e8654ad068dc68684dbb376dc4af` | A:266,R:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/integration/test_opportunity_system.py` | `7be2711562ff728c1a1bdfac7c3de0006755054d` | O:15,W:109 | 変更済み・統合待ち：SQLite入力とWorker/React DTOへの接続を更新。 根拠：#3630 (6878d9c4) の53件。最終HEADで再照合。
+- [ ] `tests/integration/test_opportunity_system.py` | `7be2711562ff728c1a1bdfac7c3de0006755054d` | O:15,W:109 | 修正待ち：#3635でローカルDBからの試験専用直接配信を削除し、テストも実運用のstage→固定SHA→releaseを経由する。最終統合したblobで再照合。
 
-## 関連実装・運用・参照箇所（30）
+## 関連実装・運用・参照箇所（23）
 
 - [ ] `.github/workflows/ci.yml` | `43e2ade0e9570e081a34741cb3731d9c98976c84` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/conftest.py` | `6ff24035cf32031218931146cd325f6c9b2c268b` | A:15 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/contracts/test_drift_gates.py` | `7619d9baec5d8151a189a206017246ea5ecafbcc` | P:346,A:56 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/screening/test_discovery_index.py` | `aca49830df5fab42e10c920d8b288f41f1e4005f` | O:64 | 保留：v1/v3の各ID・旧版読取・不変バイトを検証。過去互換専用の分岐は要再評価で、実際の財務・日足とは別。 独立受入：6ファイル176件合格。
 - [ ] `tests/engine/machine_analysis/screening/test_economic_path_inputs.py` | `27b5e54b56e03b5f5b0837e022934b46c2b3a0fc` | O:452 | 保留：価格が変わっても事業価値の軸は変えない。旧v4固定hashの互換維持要否は未判定。 独立受入：6ファイル176件合格。
-- [ ] `tests/helpers/assessment_v1.py` | `fa52925bf1a5a0c5112bb860386cdac7db3a0717` | R:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/db_seed.py` | `1ed3a01a12a1684965609e50c6de9e863b4aa7e5` | R:83 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/ledger.py` | `042186e3cb1b02fbc971c0603b440b09606ec060` | A:12 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/operation_proposal.py` | `be0f14b53f1390adc3f1fb2dc25347933356cddf` | P:9 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/outcome_publication.py` | `23732ff59ade82486cb81d3084cea20234b2fe93` | A:47 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/proposal_records.py` | `7ba8e12354bbe06a74bf74dae7ba29c47f975411` | P:10,R:37 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/proposal.py` | `989409789e6bca0bf6724586bd0dc5d83e65e911` | P:12,A:408,R:10 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/r2_transfer.py` | `632b1f489d7b6f173ed2e986e85521e354f817e5` | A:99 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/serving.py` | `d009e171e5649bd334b578c5f2f7e2ad92532de8` | P:10,W:7 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/us_research_admission.py` | `214bc2e6ed7f13526ba9f9499f70040043569c16` | P:26 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_model_integration.py` | `24f0b7243b841390ff585eb5b1f6f92f140023d5` | O:174 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_daily_handoff.py` | `dba0e45cfb3c8d491ec51d9e50a12f2c7131b19d` | P:28 | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -489,7 +481,7 @@
 - [ ] `tools/quality/drift/check_markdown_links.py` | `d7e4e1acafd0d048d313b8dbadb059fd7790c5a3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tools/quality/drift/check_readmodel_contract.py` | `2e718d7212b6612b99f5301e57c9d3a6a1503b28` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 確認済み：個別の根拠は各行（18）
+## 確認済み：個別の根拠は各行（26）
 
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
 - [x] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 維持：旧Appの5書込主体が古いschemaで置換したDBへ書かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
@@ -507,5 +499,13 @@
 - [x] `tests/engine/machine_analysis/screening/test_stale_price_input_review.py` | `49a2732d01f381fa18db07b152995155783aa720` | — | 維持：古い株価だけで仮説を消さず、赤字やその他欠測を見逃さない。 独立受入：6ファイル176件合格。
 - [x] `tests/engine/machine_analysis/screening/test_technical_discovery.py` | `65ebadb1bc1cef55b48de5c48ada193a6940972e` | — | 維持：同日同期間の相対値・実普通株価格・技術適合を区別し未来株価を使用しない。 独立受入：6ファイル176件合格。
 - [x] `tests/engine/machine_analysis/screening/test_us_financial_discovery.py` | `19f1d2e807d03845f5e616b0af9283b401e32931` | — | 維持：成長は価格・テクニカルを必須としない。回復の価格軸は同社・同日で、後日開示を遡及させない。 独立受入：6ファイル176件合格。
+- [x] `tests/fixtures/domain-assessment-proposal-synthetic.json` | `67002af1a686e8654ad068dc68684dbb376dc4af` | A:266,R:8 | 維持：旧StockAssessment＋investment_proposalの合成例。初回seedまたは本番証明に不使用。 独立受入レーンが本文と担当シナリオを照合。
+- [x] `tests/helpers/assessment_v1.py` | `fa52925bf1a5a0c5112bb860386cdac7db3a0717` | R:8 | 維持：旧fixtureの時刻・根拠を編集しcore SHAを再計算する補助。 独立受入レーンが本文と担当シナリオを照合。
+- [x] `tests/helpers/db_seed.py` | `1ed3a01a12a1684965609e50c6de9e863b4aa7e5` | R:83 | 維持：会計・旧Operation専用の試験seedで、現行writerとして使わない。 独立受入レーンが本文と担当シナリオを照合。
+- [x] `tests/helpers/ledger.py` | `042186e3cb1b02fbc971c0603b440b09606ec060` | A:12 | 維持：明示価格から台帳だけを計算し、評価に資金制約を入れない。 独立受入レーンが本文と担当シナリオを照合。
+- [x] `tests/helpers/operation_proposal.py` | `be0f14b53f1390adc3f1fb2dc25347933356cddf` | P:9 | 維持：旧Operationの固定提案をseedする。1株評価を作成しない。 独立受入レーンが本文と担当シナリオを照合。
+- [x] `tests/helpers/outcome_publication.py` | `23732ff59ade82486cb81d3084cea20234b2fe93` | A:47 | 維持：TOPIXとの差を合成するportfolio用fixtureであって銘柄期待損益ではない。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tests/helpers/r2_store.py` | `80b2e7f0b88463b2ee071b9dbbcf33e46a6f3d6d` | — | 維持：条件付書込・checksumを模擬するfixture。実R2・公開の証拠にならないと確認（移行担当、63cdbbd7）。
+- [x] `tests/helpers/r2_transfer.py` | `632b1f489d7b6f173ed2e986e85521e354f817e5` | A:99 | 維持：一時領域の合成aws/uvを使う転送補助。本番R2確認とは別。 独立受入レーンが本文と担当シナリオを照合。
+- [x] `tests/helpers/serving.py` | `d009e171e5649bd334b578c5f2f7e2ad92532de8` | P:10,W:7 | 維持：旧JP最新提案のselector。US・新市場APIは読まない。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tools/quality/drift/check_workflow_trust.py` | `9253d1776e6384e92e555d5d5ce22801d27c0a3e` | — | 維持：追加workflowに対して既存の静的な信頼境界チェックを実行、合格（release #3630）。

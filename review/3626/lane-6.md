@@ -1,15 +1,10 @@
 # 6. 設計・開発・運用文書
 
-[全体索引](README.md)。対象コミット `41f6253a9f1121d1910baf0f8aa6f882d96a1e69`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `ac49bda055fe61684a795457cd7a10070c2c0290`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
-## いま先に確認する：利用者入口・データ正本・切替対象（7）
+## いま先に確認する：利用者入口・データ正本・切替対象（2）
 
-- [ ] `.agents/skills/investment-judgment/SKILL.md` | `d2e82981e4c04a89a6866aad63111be78fb43680` | P:8 | 変更済み・統合待ち：通常評価用 opportunity と、旧App・正式提案の違いを明記。 PR #3631 (6696867b)。現時点でmainとは別。
-- [ ] `AGENTS.md` | `26cf541e78b98f09c745e2389f523f3eee97707e` | — | 変更済み・統合待ち：通常評価→読戻しと人間報告→台帳を分離。 PR #3631 (6696867b)。現時点でmainとは別。
-- [ ] `docs/architecture.md` | `79c993fd6fe3f4baa9445809fdd1fa35d235c97e` | O:14,P:14,A:89,R:39 | 移行先の正本・市場別配信方法を実際のruntime決定後に更新。
-- [ ] `docs/reference/stock-assessment.md` | `bc0650110c861002b4d8178bc01023268836371b` | P:3,R:111 | 変更済み・統合待ち：企業調査のどの部分を共通評価に用いるかを明記。 PR #3631 (6696867b)。現時点でmainとは別。
-- [ ] `docs/reference/us-research-mvp.md` | `81c674310fdb7f2f55bcae8de00338fb1c31f8cb` | P:101 | 変更済み・統合待ち：USD建て通常評価と旧Appの調査・正式提案を区別。 PR #3631 (6696867b)。現時点でmainとは別。
-- [ ] `README.md` | `693819907d112be5e42d8ddb6cf3c366e1ba3f76` | O:12 | 変更済み・統合待ち：通常の評価導線を正式提案とは別に案内。 PR #3631 (6696867b)。現時点でmainとは別。
+- [ ] `docs/architecture.md` | `79c993fd6fe3f4baa9445809fdd1fa35d235c97e` | O:14,P:14,A:89,R:39 | 変更待ち：#3633でローカルSQLite作業と非公開市場正本を分離。統合後のblobとrunbookを照合する。
 - [ ] `web/README.md` | `4d28d0aa32b9186f4dfe648c7fdc2d28954ccdea` | O:9,P:12,W:9 | 変更済み・統合待ち：ホームがJP評価→US切替、資産は/portfolio、過去の提案は別。実ルートとの対応を確認。 根拠：Git blob内容と参照関係を確認。Web作業 3d11d069 のblob 98edeb72d9ae。最終HEADで再照合。
 
 ## 関連実装・運用・参照箇所（0）
@@ -20,9 +15,10 @@
 
 該当なし。
 
-## 確認済み：個別の根拠は各行（27）
+## 確認済み：個別の根拠は各行（32）
 
 - [x] `.agents/skills/investment-judgment/agents/openai.yaml` | `cd12e0d8910280b25c904e7c983599b87293042c` | — | 維持：企業調査・銘柄評価・独立検証・売買提案の表示説明。どれを起動するかはSKILL本文で区別。
+- [x] `.agents/skills/investment-judgment/SKILL.md` | `1cf154ebc597182f80d17119d1b0986bdbdf27d4` | O:10,P:8,A:10,R:8 | 変更：通常評価用 opportunity と、旧App・正式提案の違いを明記。 #3631をmainへ統合、変更先本文と14リンクを照合。公式CI 48329303568。
 - [x] `.agents/skills/ledger-record/agents/openai.yaml` | `f1b3472e58341a71d52f600153b277f16c24b2f8` | — | 維持：人間が報告した実取引の入力であると明記。企業評価を起動しない。
 - [x] `.agents/skills/ledger-record/SKILL.md` | `113cb43dc386a79deab1c90570e9b2304497d2c2` | — | 維持：本人が報告した取引をdraft→確認→台帳に記録する。銘柄評価で取引を生成しない。『確認と反映』の手順を確認。
 - [x] `.agents/skills/market-context-assessment/agents/openai.yaml` | `1daafad0b855186d4a5bf309f1e451b4302288db` | — | 維持：市場観測の明示依頼用 skill。implicit invocation は false。個社の評価を起動しない。
@@ -35,13 +31,17 @@
 - [x] `.pre-commit-config.yaml` | `1215a63828b2b92a0eb840d17a17208f34edb334` | — | 維持：コード品質のローカルフック。評価の入力・生成・表示を切替えない。
 - [x] `.python-version` | `0104088a93f37ef69b3acfee50577590324a0769` | — | 維持：既存ランタイム3.14.4のピン。根拠・保存契約に変更なし。
 - [x] `.worktreeinclude` | `4c49bd78f1d08f2bc09fa0bd8191ed38b7dce5e3` | — | 維持：開発用worktreeへのローカル .env 指定のみ。評価データや公開先を指定しない。
+- [x] `AGENTS.md` | `53ed5d9a96d3241f9fc5b50c9300102299096906` | A:5,R:17 | 変更：通常評価→読戻しと人間報告→台帳を分離。 #3631をmainへ統合、変更先本文と14リンクを照合。公式CI 48329303568。
 - [x] `docs/development.md` | `e3f126088aa04bdcffcbd9ebf4ecf44455dd3b8a` | P:60 | 維持：本番鍵なしの開発セットアップ、CI・実接続の区別、データを取り直さないCLI確認。評価の運用はjobs/OPERATIONSへ。
 - [x] `docs/doctrine.md` | `3f55fbb7272be6924e53decef27dc9b7c4143942` | P:30 | 維持：割引、条件付き損益、重み付き期待値、勝率・ポートフォリオを分離。『根拠と見積り』『投資と人間の役割』を照合。
 - [x] `docs/reference/model-observations.md` | `6cff26d44f8447c234616f7e900cc468dd76aec6` | — | 維持：日米の日足（分析用調整価格と取得できる株式の無調整価格）、時点、欠測を区別。評価価格の代用を認めない。
 - [x] `docs/reference/screening-runtime.md` | `dfeaadd57b88248bead94b8c2cecddb67793ea4c` | — | 維持：固定Generationの探索索引、未発行と0候補、指定銘柄と観測・調査の区別。評価に含むべき銘柄を絞り込まない。
+- [x] `docs/reference/stock-assessment.md` | `0db1fb8592d7d25f461311f8232340ebf6ccc615` | O:3,P:3,A:133,R:33 | 変更：企業調査のどの部分を共通評価に用いるかを明記。 #3631をmainへ統合、変更先本文と14リンクを照合。公式CI 48329303568。
 - [x] `docs/reference/trade-proposal.md` | `c6207156d9e9c0ee6ffc6f9a488e37c2f58cd5e9` | P:3,A:90,R:61 | 維持：同じ元手をどう使うかを問う日本株の明示依頼向け機能。標準の銘柄評価とは別で発注・約定しない。
+- [x] `docs/reference/us-research-mvp.md` | `b6fa67f4e0c180cda419849853db21ed5c85bf2d` | O:3,P:1,A:102,R:7 | 変更：USD建て通常評価と旧Appの調査・正式提案を区別。 #3631をmainへ統合、変更先本文と14リンクを照合。公式CI 48329303568。
 - [x] `jobs/OPERATIONS.md` | `74a273ea036092eccdf94a264b181e0568807821` | O:11,P:289,A:184,R:9,W:216 | 変更：市場別非公開正本→公開→認証済み両市場全ID／明細照合、途中失敗の再実行と入口のみの切戻し（217–228行）、個人台帳は書き換えない。#3630の対応するworkflow/CLIを照合、本番受入とは別。
 - [x] `pyproject.toml` | `8508bb022bb30cb14a0adc5305c79a9d6b67f634` | O:260,P:298,R:335 | 維持：import-linterの opportunity assessments do not depend on trade proposals or personal accounts が旧投資判断・portfolioへの依存を禁止。#3628公式CI。
+- [x] `README.md` | `1f37c636b7a571fc2d1b82ad15dbcba31055f0dd` | O:10,A:13,R:10 | 変更：通常の評価導線を正式提案とは別に案内。 #3631をmainへ統合、変更先本文と14リンクを照合。公式CI 48329303568。
 - [x] `SECURITY.md` | `40b3ed78737f6e423cdb3c87717ba28017de63e7` | — | 維持：値を載せずに秘密漏洩を報告し、Web認証・運用手順に委譲。変更不要。
 - [x] `tests/fixtures/edinet/README.md` | `4e11dad4e0ef27796e024aac7fd8105d6f7bb08e` | — | 維持：EDINET原本の例・取得出典とハッシュを記録。fixtureの検証は本番受入と異なると明記。
 - [x] `tools/__init__.py` | `d1fa5bcf004ed7c3a7c05242879e7649608dd236` | — | 維持：開発ツールのpackage宣言。production packages must not import itの明示あり。
