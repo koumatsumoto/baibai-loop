@@ -1,6 +1,6 @@
 # Stock Assessment
 
-[投資方針](../doctrine.md#investment-strategy)に沿う日本株の企業理解・一株の価値・反証と独立検証を扱う。資金配分と実行条件は[提案](trade-proposal.md)、操作は[skill](../../.agents/skills/investment-judgment/SKILL.md)へ。[米国株の調査・査読](us-research-mvp.md)とは問いと根拠の考え方を共有するが、ここにある円建ての評価・購入条件は使わない。
+日本株で普通株主に帰属する一株の価値を調べ、反証を含めて独立に確かめるための資料。考え方は[投資方針](../doctrine.md#investment-strategy)、[米国株の入力](us-research-mvp.md)とも共通する。通常の成果は[日米共通の銘柄評価として保存・公開](../../jobs/OPERATIONS.md#reviewed-opportunities)する。以下のApp固有の保存・再開手順は日本株の従来の調査記録向けで、共通評価の前提ではない。資金配分と注文条件は[別途依頼された正式提案](trade-proposal.md)に限る。
 
 ## 観測と根拠
 
