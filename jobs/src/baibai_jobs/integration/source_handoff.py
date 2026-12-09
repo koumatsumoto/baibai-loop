@@ -270,6 +270,9 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
 
     def refresh_current() -> _JPCurrentL1:
         listing_result: dict[str, object] = {"status": "not_current_session"}
+        # Replaying prices and disclosures does not require a historical roster.
+        if asof < datetime.now(JST).date():
+            return _JPCurrentL1({"status": "not_current_session"}, listing_result, False)
         halted = False
         try:
             with (
