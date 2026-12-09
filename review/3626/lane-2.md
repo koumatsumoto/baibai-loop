@@ -6,29 +6,17 @@
 
 該当なし。
 
-## 関連実装・運用・参照箇所（10）
+## 関連実装・運用・参照箇所（3）
 
-- [ ] `engine/src/baibai_engine/machine_analysis/models/external_assessment/analysis.py` | `115c19d8148516057c302dc79d1deea32a8c8311` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/machine_analysis/models/external_assessment/models.py` | `925d9774afb4c8917d5b69e334b1a7c546e00eb1` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/screening/contracts.py` | `13145409b3f439f5898249f852b3531b042e2b13` | — | 修正候補・統合待ち：現行の日米の生成世代、市場、アルパカ銘柄、テクニカル/財務行を別に判定。元のJP全型unionのため現行JPを旧順位表でも無益に検証。#3646で通常読取を旧decoderから分離。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
 - [ ] `engine/src/baibai_engine/machine_analysis/screening/discovery_index.py` | `32a08d2225c1ac35121dcf1a820268c8ae7e4717` | — | 修正候補・統合待ち：現在版以外をlatestとして発見したときは古い日を復元せずnoncurrentと返す。明示旧IDの読み方は現役の旧正式提案からの参照がある。#3646は現行decoderを共用しつつ当時のDBを書き換えない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
 - [ ] `engine/src/baibai_engine/machine_analysis/screening/selection_query.py` | `b3d767aa7fd22e48f2857585656e6e0b11b6a9d1` | — | 修正候補・統合待ち：現行JP母集団を古い3順位表の形式でも検証していた。#3646で発行IDが現行JPなら絞った型にする。他市場・明示旧ID・新形式破損時の意味は維持し、ダメなら古い順位へ遡らない。 周辺499件・現行日米3,690/13,264行の原本と結果を照合。
-- [ ] `engine/src/baibai_engine/py.typed` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `tests/engine/cli/test_cli_seam_position_ops.py` | `d92fc22072d5b75568b02ea6dbb914e9c120ff27` | A:335 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/cli/test_proposal_record_cli.py` | `ed2306ece913f7315da386e55ce270bbcffbcda9` | P:49 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/cli/test_research_export_sources.py` | `f654aa617b6b9f8c25cfcadeb531522051a1fb4c` | O:136 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/cli/test_saved_record_export_failures.py` | `2bd2182e61f1f6200367e573a70e022b60c657d6` | R:15 | 観測・評価の利用先と口座非依存を確認
 
-## 回帰・周辺資材（6）
+## 回帰・周辺資材（0）
 
-- [ ] `tests/engine/cli/test_database_info.py` | `92092988b0b24faddf6557e992c8c813e8864f06` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/cli/test_economic_indicators.py` | `a14ce01cbbd090835fef481ac399b514199ff464` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/cli/test_env_loader.py` | `c82724b83b003be831fd582d546796106b7109bb` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/cli/test_reading_cli.py` | `d9c2506272c36ee721e365cef19ef5b6c5ddbd28` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/cli/test_saved_technical_analysis.py` | `d7173822fa82d5d6745cf3a78878fbecd8c9206b` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/cli/test_shared_research_context.py` | `e70f3bb97df7f416fe2cee8232c8775948f39f25` | — | 観測・評価の利用先と口座非依存を確認
+該当なし。
 
-## 確認済み：個別の根拠は各行（458）
+## 確認済み：個別の根拠は各行（471）
 
 - [x] `engine/src/baibai_engine/__init__.py` | `7a60c499b6946e8dfe22ffd83fd42a36a1bb67e0` | — | 維持：この名前空間の本体は文書文字列のみ（Automation package behind Baibai Loop, exposed as `baibai-engine`.）。構文木にimport/実行文なし。配下の実装例 cli/_record_output.py。参照元 tests/engine/investment_judgment/test_dependent_app_writes.py:12。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/cli/__init__.py` | `a0cfef237cbf80bd4fe112f957a8cde416fc4d5c` | — | 維持：CLI名前空間のみ。importで外部やDBへ接続しない。 各コマンドの入口と利用先、CLI/契約158件合格。
@@ -160,6 +148,8 @@
 - [x] `engine/src/baibai_engine/machine_analysis/models/company_growth/pdf_selection.py` | `d5eb768da9eeaae40a735cd927dea558085017ac` | — | 維持：日付の揃う原本・訂正で売上/利益の比較をし、nativeとPDFに同じ数値があっても二重加点しない。 財務・成長317件。
 - [x] `engine/src/baibai_engine/machine_analysis/models/company_growth/reading.py` | `dc9cdee60d8c148344a7876fe50fbacaa8e8ddd8` | — | 維持：v26は比較元の揃ったcohortを必須とする。旧保存物の日付fallbackを最新の日次結果に流用しない。 財務・成長317件。
 - [x] `engine/src/baibai_engine/machine_analysis/models/external_assessment/__init__.py` | `a3955c1cd5a0e009b8c6a71113406d909369fe88` | — | 維持：この名前空間の本体は文書文字列のみ（外部媒体・評価者が提示した値の保存読取と比較。独自価値認定ではない。）。構文木にimport/実行文なし。配下の実装例 analysis.py。参照元 engine/src/baibai_engine/machine_analysis/generation/runners/external_assessment.py:6。ここで旧資金・実行条件を読み込まない。
+- [x] `engine/src/baibai_engine/machine_analysis/models/external_assessment/analysis.py` | `115c19d8148516057c302dc79d1deea32a8c8311` | — | 維持： 同じ提供元・尺度・通貨・時点の値だけを差分比較する。同じ出典を複数票にしない。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `engine/src/baibai_engine/machine_analysis/models/external_assessment/models.py` | `925d9774afb4c8917d5b69e334b1a7c546e00eb1` | — | 維持： 現行v11の外部評価にはTradingViewがなく、旧型とは別。Monex EPSは同じ銘柄と受領時点に結ぶ。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
 - [x] `engine/src/baibai_engine/machine_analysis/models/market_context/__init__.py` | `7911c2a713c64c9014e46019e43eac328ca24fb7` | — | 維持：この名前空間の本体は文書文字列のみ（保存観測から市場・業種・個別相対状態を生成するL2モデル。投資判断は含めない。）。構文木にimport/実行文なし。配下の実装例 activity.py。参照元 engine/src/baibai_engine/machine_analysis/generation/inputs.py:35。ここで旧資金・実行条件を読み込まない。
 - [x] `engine/src/baibai_engine/machine_analysis/models/market_context/activity.py` | `d9d50e22cf070e443e2ff2f518e716aa93297dd0` | — | 維持・本文確認：市場が上昇/下落した同一取引日だけの銘柄収益・売買代金を対にし、個別株方向や隣の日に寄せない。市場観測を勝率とは扱わない。 engine/src/baibai_engine/machine_analysis/models/market_context/activity.py#L21 market_conditioned_returns → tests/engine/machine_analysis/models/market_context/test_conditioned_turnover.py#L28 test_turnover_uses_return_end_date_not_own_direction_or_adjacent_session（同テストモジュール14件通過）。生成・文脈の確定と本番配信を区別。
 - [x] `engine/src/baibai_engine/machine_analysis/models/market_context/benchmark.py` | `66ea5f578ba60724665de858dab019d2e5d05fcf` | — | 維持・本文確認：固定された指数proxyの観測日・20/60観測日リターン・高値からの距離を返す。空と不足、as-ofと実観測日を区別し、売買指示にしない。 engine/src/baibai_engine/machine_analysis/models/market_context/benchmark.py#L79 benchmark_trend_from_series → tests/engine/machine_analysis/generation/test_benchmark.py#L71 test_empty_and_short_history_keep_distinct_availability（同テストモジュール11件通過）。生成・文脈の確定と本番配信を区別。
@@ -353,7 +343,18 @@
 - [x] `engine/src/baibai_engine/primitives/stocks.py` | `b99650ed8ce52ef6392650cc15283a5e3f9c0154` | — | 維持：4桁銘柄コードと5桁の発行区分を切分け、普通株と他の権利の合算を防ぐ。現在の入力自体に作用し、過去masterは読まない。 主要callerと対応のprimitive回帰49件を確認。
 - [x] `engine/src/baibai_engine/primitives/time.py` | `792c82f4605746e2a15dc95510e2cce819ba3a17` | — | 維持：JST UTC+9の値定義のみ。米国立会日・証拠時刻は各市場のルールで別処理。 主要callerと対応のprimitive回帰49件を確認。
 - [x] `engine/src/baibai_engine/primitives/yaml.py` | `6629986931858656d9e0e7f2c3227e1d5b7a56dd` | — | 維持：SafeLoader共通化。厳密版だけ同名YAMLキーを拒否し、旧調査や新評価の意味を変える自動補完はしない。 主要callerと対応のprimitive回帰49件を確認。
+- [x] `engine/src/baibai_engine/py.typed` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | 維持： 空のPEP 561マーカー。pyprojectで配布を宣言するだけで、本番ロジックや外部接続はない。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_cli_seam_position_ops.py` | `d92fc22072d5b75568b02ea6dbb914e9c120ff27` | A:335 | 維持： 人間の台帳への実績記入と操作ドラフトを明示ルートでのみ開く。銘柄評価からの呼出しはない。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_database_info.py` | `92092988b0b24faddf6557e992c8c813e8864f06` | — | 維持： 一つのスナップショットで件数を読み、ファイル欠損と破損を区別する。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_economic_indicators.py` | `a14ce01cbbd090835fef481ac399b514199ff464` | — | 維持： 経済系列原本の公表時点と導出を区別し、カタログ参照だけではDBを作らない。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_env_loader.py` | `c82724b83b003be831fd582d546796106b7109bb` | — | 維持： 既存の環境変数を上書きせず、試験時の仮設定を本番に流さない。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
 - [x] `tests/engine/cli/test_opportunity_cli.py` | `3689a88c0ac834a3c90266f6ced55132565d86c6` | O:39 | 維持：日米通貨・別市場、評価日保持、改変査読を検証。#3629公式CI 48328434182。
+- [x] `tests/engine/cli/test_proposal_record_cli.py` | `ed2306ece913f7315da386e55ce270bbcffbcda9` | P:49 | 維持： 旧人手提案のYAMLが不正なら書かず、非公開本文を出さない。現行評価とは独立。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_reading_cli.py` | `d9c2506272c36ee721e365cef19ef5b6c5ddbd28` | — | 維持： 観測の1か月/6か月を区別し、WAL中も一つのスナップショットを読む。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_research_export_sources.py` | `f654aa617b6b9f8c25cfcadeb531522051a1fb4c` | O:136 | 維持： 旧リサーチ文脈は書出しに限定し、保存元のAppやRunsは上書きしない。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_saved_record_export_failures.py` | `2bd2182e61f1f6200367e573a70e022b60c657d6` | R:15 | 維持： 旧記録のコミット成功とファイル出力失敗を別にする。評価結果への変換はしない。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_saved_technical_analysis.py` | `d7173822fa82d5d6745cf3a78878fbecd8c9206b` | — | 維持： 指定した世代の価格時点、観測ゼロ、欠測、未記録を区別する。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
+- [x] `tests/engine/cli/test_shared_research_context.py` | `e70f3bb97df7f416fe2cee8232c8775948f39f25` | — | 維持： 世代別GIの市場・業界を個社入力から分け、保存のない旧scopeは推定しない。｜実装・呼出先を確認、関連CLI・外部モデル568試験合格（本番受入は別）。
 - [x] `tests/engine/investment_judgment/company_research/brief_data.py` | `1d804b672c0e91e87b0d1a9a6ea0db8feee196a5` | R:10 | 維持（fixture）：1234・example.testの合成根拠。旧ResearchとAssessmentの両方で、資料の取得日／作成日、未解決と反証、査読根拠を別に確認する3テストモジュールの共有生成関数。金銭・本番の銘柄評価ではない。
 - [x] `tests/engine/investment_judgment/company_research/test_brief_evidence.py` | `903093ebdae3b69ad09c79d2fe37723f1db7a12b` | — | 維持（旧経路）：再訪カタログは共通資料の調査時刻と取得時刻を区別し、未確定の会社予想を確定証拠にしない。 test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_unknowns:18 等、assert 39・123行。対象ファイル6件合格。
 - [x] `tests/engine/investment_judgment/company_research/test_brief_hypotheses.py` | `dea33fb3aa5ff3930ee07268ac4b542be05bf3a6` | R:45 | 維持（旧経路）：当時の支持・反証・未解決を並び順付きで扱い、都合のよい支持だけを抽出しない。 test_later_refutation_and_unknown_are_excerpts_in_original_relative_order:28 等、assert 35・191行。対象ファイル26件合格。
