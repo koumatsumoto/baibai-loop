@@ -195,7 +195,7 @@
 
 **実行証拠：** 同じ5ファイル（brand／nav／opportunities／page-shell／format）のテストは対象mainで93/93、切替候補で102/102。候補全体でフロント495/495、[公式Web CI](https://github.com/koumatsumoto/baibai-loop/actions/runs/48331157992)成功。#3632の読戻しスクリプト3試験を対象mainで再実行し3/3。これらはフィクスチャ・静的ビルド・SSRの検証で、本番API/ブラウザの証拠にはしない。
 
-**実ブラウザの範囲：** [公式ランナーの独立fixture＋Chrome](https://github.com/koumatsumoto/baibai-loop/actions/runs/48339784555/job/148430714551#step:7:1)で通常ログイン、日米の一覧・詳細、公開ゼロ件／未公開／障害の区別を確認。実データが表示された本番ブラウザでの確認ではない。
+**実ブラウザの範囲：** [公式ランナーの独立fixture＋Chrome](https://github.com/koumatsumoto/baibai-loop/actions/runs/48339784555/job/148430714551#step:7:1)で通常ログイン、日本株の一覧・詳細、米国株への切替とUSD表示・期待値0%、公開ゼロ件／未公開／障害の区別を確認。米国株の詳細を実Chromeで開いた証拠ではない。実データが表示された本番ブラウザでの確認ではない。
 
 **本番画面の受入手順（この作業表では未立証）：**
 1. JPとUSそれぞれに実研究で公開した評価があり、#3632でその市場固有の期待generation・銘柄ID・本文を認証付きAPIから読戻せたことを確認。市場間でgenerationが等しい必要はない。片市場でも未公開・空・異なる版なら入口を変えない。
