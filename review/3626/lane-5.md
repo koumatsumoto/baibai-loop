@@ -2,22 +2,47 @@
 
 [全体索引](README.md)。対象コミット `edf35912cc8fa49be819e0d6eaf1b1126514fb7c`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
+## いま先に確認する：利用者入口・データ正本・切替対象（2）
+
+- [ ] `tests/fixtures/domain-assessment-proposal-synthetic.json` | `67002af1a686e8654ad068dc68684dbb376dc4af` | A:266,R:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/integration/test_opportunity_system.py` | `7be2711562ff728c1a1bdfac7c3de0006755054d` | O:15,W:109 | 変更済み・統合待ち：SQLite入力とWorker/React DTOへの接続を更新。 根拠：#3630 (6878d9c4) の53件。最終HEADで再照合。
+
+## 関連実装・運用・参照箇所（30）
+
 - [ ] `.github/workflows/ci.yml` | `43e2ade0e9570e081a34741cb3731d9c98976c84` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
-- [ ] `tests/__init__.py` | `d5d338e5e255345c5aef81505f1f326f7d2b28a7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/conftest.py` | `6ff24035cf32031218931146cd325f6c9b2c268b` | A:15 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [x] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 維持：旧Appの5書込主体が古いschemaで置換したDBへ書かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_ci_workflow_contracts.py` | `bae9dabc80097716adb8b8ddd64801754589f0be` | — | 維持：公式CIのトリガー・チェック・timeout定義。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_conftest_db_isolation.py` | `23acb9942402ab71ecb5d98be2e3b28ec5ee9e72` | — | 維持：テストApp/Runsはtmpだけ。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_domain_contract_owner_boundary.py` | `ee343ee88bea7e7e42f987127e0114b1336827f5` | — | 維持：benchmark読取で書込・接続なし。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
 - [ ] `tests/contracts/test_drift_gates.py` | `7619d9baec5d8151a189a206017246ea5ecafbcc` | P:346,A:56 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [x] `tests/contracts/test_metric_owner_boundary.py` | `3296edd21d8197cad8c1221e6d539ada9f91053a` | — | 維持：0/欠測・未取引を分離。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_network_isolation.py` | `5d04d903c8998235c9c26c11acf881223190890f` | — | 維持：unit suiteが実ネットを開かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_owner_read_boundaries.py` | `9ea3e47b86147a84f103d17bb27498a0450eb868` | P:20,R:19 | 維持：未発行と壊れた参照を分ける。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_public_cli_contract.py` | `b78a7b746932387c896cf480588bd4f64f6d6130` | P:30 | 維持：Engine/Jobs CLI routing/help。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_r2_acceptance_execution.py` | `c037218f107999f00d8001b60217e4393ff8e6e7` | — | 維持：専用試験bucketにのみcleanupできるスタブで、実R2受入とは別。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_repository_layout.py` | `617252a900b9a7521fd0de578c9c7bb9b11d66c8` | — | 維持：二つ目の運用DBを誤作成しない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
-- [x] `tests/contracts/test_workflow_trust.py` | `9d5a2a558d9227eb90a71f52f5b9a78c10d83bd2` | — | 維持：secretのstep限定・workflow入力のenv受取。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [ ] `tests/engine/machine_analysis/screening/test_discovery_index.py` | `aca49830df5fab42e10c920d8b288f41f1e4005f` | O:64 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/engine/machine_analysis/screening/test_economic_path_inputs.py` | `27b5e54b56e03b5f5b0837e022934b46c2b3a0fc` | O:452 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/assessment_v1.py` | `fa52925bf1a5a0c5112bb860386cdac7db3a0717` | R:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/db_seed.py` | `1ed3a01a12a1684965609e50c6de9e863b4aa7e5` | R:83 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/ledger.py` | `042186e3cb1b02fbc971c0603b440b09606ec060` | A:12 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/operation_proposal.py` | `be0f14b53f1390adc3f1fb2dc25347933356cddf` | P:9 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/outcome_publication.py` | `23732ff59ade82486cb81d3084cea20234b2fe93` | A:47 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/proposal.py` | `989409789e6bca0bf6724586bd0dc5d83e65e911` | P:12,A:408,R:10 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/proposal_records.py` | `7ba8e12354bbe06a74bf74dae7ba29c47f975411` | P:10,R:37 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/r2_transfer.py` | `632b1f489d7b6f173ed2e986e85521e354f817e5` | A:99 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/serving.py` | `d009e171e5649bd334b578c5f2f7e2ad92532de8` | P:10,W:7 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/helpers/us_research_admission.py` | `214bc2e6ed7f13526ba9f9499f70040043569c16` | P:26 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/jobs/integration/test_model_integration.py` | `24f0b7243b841390ff585eb5b1f6f92f140023d5` | O:174 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/jobs/integration/test_us_daily_handoff.py` | `dba0e45cfb3c8d491ec51d9e50a12f2c7131b19d` | P:28 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_check_served_proposal.py` | `f04192f04b201a759e405fee8d32fd268316bbbf` | P:10,W:11 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_check_served_us_proposal.py` | `351ac90e6e5fcbb1bcd4819792cfaa59df1a65a4` | P:7,W:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_proposal_current_admission.py` | `d938b3aff7accec341eec80b0036478cd4804d2b` | P:27 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_research_admission.py` | `cad54a458eb99bd7067dafb22dd2ecbd8744ae31` | P:18 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_research_close_capture.py` | `500c249c95823974003b0a78b0ced9c33576b92e` | P:20 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_research_missing_new_venue_price.py` | `2703458c41a01208a86eac0878cf7b9a5bc3450c` | P:51 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_research_report.py` | `c79ab0a71f9a9108c731c7e402dd6013aaf9ce42` | P:15 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_research_report_daily_close.py` | `4b5ae639cb4469a90f90f0baad306c1fb2d52c7e` | P:156 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_research_report_sip.py` | `a255d9f3ef1dc0705b000b6b3ec3a23f59b707bd` | P:22 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_screened_financial_defer.py` | `79c31d2b25afefb3a27be6b551670350e6fc2e60` | P:19 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tests/tools/test_us_screened_report.py` | `d7733f356d133ac29649907075c150127d01a4d9` | P:27 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tools/quality/drift/check_documented_commands.py` | `22d7a12797db5c7d6e1bcddc26cea5e459250b01` | P:34 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [ ] `tools/quality/drift/check_repository_paths.py` | `fb5611b7bd46445d982be5ebb6b30abf11cbfae5` | A:11 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+
+## 回帰・周辺資材（450）
+
+- [ ] `tests/__init__.py` | `d5d338e5e255345c5aef81505f1f326f7d2b28a7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/generation/test_benchmark.py` | `73017691397fae3a4fb864c87817c4dc499ab447` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/generation/test_bounded_price_generation.py` | `ee5d90c4c05c30849fc8554847e7ae71aebc873e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/generation/test_company_models.py` | `aaf460789a599f7491e49151b3bff4d00710ea58` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -205,9 +230,7 @@
 - [ ] `tests/engine/machine_analysis/observations/trading_activity/test_short_sale_source_values.py` | `c1fa8efdd61e23e2b43a426488ce59471af5e3d8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/screening/test_activity_context.py` | `a85c8b8adfc3738e14336c37c0fd77617428be74` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/screening/test_capital_action_input_review.py` | `f1eb9bf8287992f6a3038e477c3c6d2fb1c9aa96` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_discovery_index.py` | `aca49830df5fab42e10c920d8b288f41f1e4005f` | O:64 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/screening/test_discovery_source_boundaries.py` | `a8e1c2ef78c80e1cf2b04b1f3afff93709f95541` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/screening/test_economic_path_inputs.py` | `27b5e54b56e03b5f5b0837e022934b46c2b3a0fc` | O:452 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/screening/test_economic_paths.py` | `c069b2cd4a53be981a5f58f1b54da48a96b02d9f` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/screening/test_financial_growth.py` | `2f560efd8616896a59f4baa1d7ff02dd7bb1ff56` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/screening/test_financial_input_review.py` | `39a1d2f92136087105f59d3490a5919a2768c6a4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -222,7 +245,6 @@
 - [ ] `tests/engine/machine_analysis/screening/test_unresolved_financial_input_review.py` | `eb86db0089eafa7ed588fa2b8f636b29cc28a37c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/screening/test_us_financial_discovery.py` | `19f1d2e807d03845f5e616b0af9283b401e32931` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/fixtures/benchmark-observation/topix-1y.yaml` | `968ac374ffb07373496f64709b0ed0261c2db94a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/fixtures/domain-assessment-proposal-synthetic.json` | `67002af1a686e8654ad068dc68684dbb376dc4af` | A:266,R:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/fixtures/economic_path_v4.json` | `7f07436d7bf38d1f72c5f94c6a2966b2d2c79258` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/fixtures/edinet/S100XU9L.tsv` | `702c057a325b0beffdb61436ab723dc392dd4cb4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/fixtures/edinet/S100XXXU.tsv` | `7b9480869be68804fe9ffd66f5dcfa024371f208` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -290,8 +312,6 @@
 - [ ] `tests/helpers/archived_trend.py` | `cacc3f1a8b1e6334da8fd3b62337a5e325b7df9c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/article_evidence.py` | `7cac96f0fda504ef1f07cc9e00d3a6aa132d0ae5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/assessment_history.py` | `1ee6453a083c79f4abaaad3924c2425a9aead861` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/assessment_v1.py` | `fa52925bf1a5a0c5112bb860386cdac7db3a0717` | R:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/db_seed.py` | `1ed3a01a12a1684965609e50c6de9e863b4aa7e5` | R:83 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/discovery_source_examples.py` | `fe541c51453a4cc685aacbc993151314e2f3ec38` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/economic_wire.py` | `6c4a3c47acd2e7d0340846bd664b5cb7fd8e6493` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/edinet_comparisons.py` | `3660b453b2c78adadcdbeb9e45b1ec82cc8f3c07` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -321,7 +341,6 @@
 - [ ] `tests/helpers/jquants_receipts.py` | `370289f33c4ff9ab91c46ae958ff834d48d508af` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/lake_policy.py` | `20a82a536cc5be2573440bb64a746a51ebeae208` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/lake_release.py` | `0a029550593a8a2479f8242f2ce53c8750490488` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/ledger.py` | `042186e3cb1b02fbc971c0603b440b09606ec060` | A:12 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/manual_facts.py` | `0bdcd62f4ced030b4663805e8880891f09db6268` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/margin_alerts_native.py` | `94d9da1243b50ff42e9afe35661f8d61f9f47ea8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/margin_interest_native.py` | `5ae807c084efbcf91d9762a412ebe3fac295cb55` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -330,31 +349,22 @@
 - [ ] `tests/helpers/model_generation.py` | `326979523eee218194dabfd05f88d1cd95ec9412` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/native_handoff.py` | `a0591736fff70cc070e02d28f58ef45f75c178d5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/native_margin_sources.py` | `a63d320e7bbcce1739273b9fe342b09f515a6a73` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/operation_proposal.py` | `be0f14b53f1390adc3f1fb2dc25347933356cddf` | P:9 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/option_chain.py` | `da3580d47a447b52ee2751b7e65bdc7a40af9b9f` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/outcome_publication.py` | `23732ff59ade82486cb81d3084cea20234b2fe93` | A:47 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/pdf_statements.py` | `d367f225e74b7731ecd88d83e8499e2d232f247c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/price_native.py` | `75710acba0b3fd6a92c07f3465b189171c7319a0` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/proposal.py` | `989409789e6bca0bf6724586bd0dc5d83e65e911` | P:12,A:408,R:10 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/proposal_records.py` | `7ba8e12354bbe06a74bf74dae7ba29c47f975411` | P:10,R:37 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/provider_fixtures.py` | `6866b9ece838d2ad140ae5c37e17abb4d5f1ec90` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [x] `tests/helpers/r2_store.py` | `80b2e7f0b88463b2ee071b9dbbcf33e46a6f3d6d` | — | 維持：条件付書込・checksumを模擬するfixture。実R2・公開の証拠にならないと確認（移行担当、63cdbbd7）。
-- [ ] `tests/helpers/r2_transfer.py` | `632b1f489d7b6f173ed2e986e85521e354f817e5` | A:99 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/research_selection.py` | `58fe794318520aab9db5bd4dc69ba9a5ef4cb404` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/retained_economic_selection.py` | `8e781be3c06539e702f45b0b9156861011aebb05` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/retained_model_generation.py` | `c92dd4863426bf17c9e1b5c35aa4aa404d16892d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/screening_sqlite.py` | `bff240fc855051a6d1750897b498cbb5778b46c6` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/serving.py` | `d009e171e5649bd334b578c5f2f7e2ad92532de8` | P:10,W:7 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/short_sale_reports_native.py` | `71df8002ca913318cd2b76fb8b22f525d9522f49` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/technical_discovery.py` | `d5da4490a388dc7cd1091741b10f2eca776340c1` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/technical_financial.py` | `954880dbee4a2cb193c81851101e94aef93eb737` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/tradingview.py` | `6f0956a315198a83987224ec2a1ff11d9066ecf8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/tradingview_auth.py` | `523410593135ab54ebcc3410096a26437f02821e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/tradingview_market.py` | `34ac0eeaeeb48bb402578c4fc467c840ead57c3c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/helpers/us_research_admission.py` | `214bc2e6ed7f13526ba9f9499f70040043569c16` | P:26 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/workflow_schedule.py` | `c853e4826405c1d9d8be4d1dc4ce5c4a1580f44d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/integration/test_lake_r2_acceptance.py` | `bd51c5600fede81311defc32b42fcbb09bf1430e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/integration/test_opportunity_system.py` | `7be2711562ff728c1a1bdfac7c3de0006755054d` | O:15,W:109 | 変更済み・統合待ち：SQLite入力とWorker/React DTOへの接続を更新。 根拠：#3630 (6878d9c4) の53件。最終HEADで再照合。
 - [ ] `tests/jobs/integration/external_assessments/test_cumulative_handoff.py` | `dc73c2552d5ad3b4ae617ef560f014fa5008985c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/external_assessments/test_external_assessment_common_integration.py` | `4c5b7de2d65d28b1d2c82f47893fc36f8882f89c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/external_assessments/test_external_assessment_publication.py` | `fa18dce15525bd647bff06bea67f1cfcbfccce4c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -411,7 +421,6 @@
 - [ ] `tests/jobs/integration/test_master_fixed_financial.py` | `9331ab077843f25289f7eaae92d49dd3fdd05430` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_merge_economic_store.py` | `659d390132b0652ffee7bc6ba51778e5bc9fea99` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_merge_existing_target.py` | `ce737ddbec774a2508fcf75d631f9b3273463eaa` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_model_integration.py` | `24f0b7243b841390ff585eb5b1f6f92f140023d5` | O:174 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_model_phase_progress.py` | `28fb5857ed49a79a46ed0d0da392bffb73bfbc93` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_model_stream_screening.py` | `396fc3382550854d6c9c1761f22ba5bc7448eb3b` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_native_projection_cache.py` | `752406aebca8fe09c6f5106f28fda20a51ce3ea1` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -435,7 +444,6 @@
 - [ ] `tests/jobs/integration/test_tradingview_receipt_shapes.py` | `c2a8502d6f21e763700fb744d6d441499ff99e68` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_assets_handoff.py` | `640fd8b1315089cde5817efa3bac48ff1b9d928f` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_current_split_archive.py` | `a5017a6aa626113715e11af71fd3bb9b6348c9ec` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/jobs/integration/test_us_daily_handoff.py` | `dba0e45cfb3c8d491ec51d9e50a12f2c7131b19d` | P:28 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_daily_live.py` | `0682a3741baf414cdc98fe905b4d69eac03d66c3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_daily_native.py` | `29001f35751d24e652862d165f8b20458b6152b5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_daily_plan.py` | `72a56f23ab270c11d17d82fedaaa0209d5336929` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -470,31 +478,34 @@
 - [ ] `tests/jobs/integration/test_us_technical_publication.py` | `cd921d8b5337229a19fbe7fe9af3330598621d21` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/test_cli.py` | `a46c44b9aa62965cc75f340fb7de5719b2d65be2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_append_pmi_manifest_tool.py` | `3a9f26a965626dd0800e4e214baf07cc2695610d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_check_served_proposal.py` | `f04192f04b201a759e405fee8d32fd268316bbbf` | P:10,W:11 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_check_served_us_proposal.py` | `351ac90e6e5fcbb1bcd4819792cfaa59df1a65a4` | P:7,W:8 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_inspect_economic_confirmation_gaps.py` | `a01da2cbed63faadc1ef45c9ef96cd99b0dc9e9a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_measure_limit_outcomes.py` | `3b1a1a81212cc5a6c21e014937ee76f3a8b57cf0` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_pmi_index_failure_routes.py` | `9f149070b2b2b76fd96da6eeb6ba2211d2e93d6e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_setup_dev.py` | `b8a7bce50b64efb159e414f8ac1354cdd0a96d0d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_us_iex_acceptance.py` | `abb4c3e4bc00cb9e02218bd4e9fc3433b56ca77c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_proposal_current_admission.py` | `d938b3aff7accec341eec80b0036478cd4804d2b` | P:27 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_admission.py` | `cad54a458eb99bd7067dafb22dd2ecbd8744ae31` | P:18 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_us_research_annual.py` | `3fb5b3829f847300ef1e54935c617d49673e80d0` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_us_research_calendar_proof.py` | `aefa156d63a8425ebe24a919161b31caed6ea579` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_close_capture.py` | `500c249c95823974003b0a78b0ced9c33576b92e` | P:20 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_missing_new_venue_price.py` | `2703458c41a01208a86eac0878cf7b9a5bc3450c` | P:51 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_us_research_mvp.py` | `b64d8015402828a61c9bcdc5494d7f0ad96934db` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_report.py` | `c79ab0a71f9a9108c731c7e402dd6013aaf9ce42` | P:15 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_report_daily_close.py` | `4b5ae639cb4469a90f90f0baad306c1fb2d52c7e` | P:156 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_research_report_sip.py` | `a255d9f3ef1dc0705b000b6b3ec3a23f59b707bd` | P:22 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_us_research_sec_filing.py` | `3efcf62220dbe6bcc600193dd25f9b678d26f06d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_screened_financial_defer.py` | `79c31d2b25afefb3a27be6b551670350e6fc2e60` | P:19 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/tools/test_us_screened_report.py` | `d7733f356d133ac29649907075c150127d01a4d9` | P:27 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/tools/test_us_technical_check.py` | `44e6c25ed5ea7a9ee928f5ef14fe3b00ca579669` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tools/quality/drift/__init__.py` | `6f09c17d4988918a5086a1d6a5ba06335fd14b58` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tools/quality/drift/check_cli_help.py` | `5c2bd384e3e799a39b8a3a80b7204b53c3f766ed` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/check_documented_commands.py` | `22d7a12797db5c7d6e1bcddc26cea5e459250b01` | P:34 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tools/quality/drift/check_markdown_links.py` | `d7e4e1acafd0d048d313b8dbadb059fd7790c5a3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tools/quality/drift/check_readmodel_contract.py` | `2e718d7212b6612b99f5301e57c9d3a6a1503b28` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/check_repository_paths.py` | `fb5611b7bd46445d982be5ebb6b30abf11cbfae5` | A:11 | 検証対象とテストの到達点・fixtureと本番の区別を確認
+
+## 確認済み：個別の根拠は各行（14）
+
+- [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
+- [x] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 維持：旧Appの5書込主体が古いschemaで置換したDBへ書かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_ci_workflow_contracts.py` | `bae9dabc80097716adb8b8ddd64801754589f0be` | — | 維持：公式CIのトリガー・チェック・timeout定義。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_conftest_db_isolation.py` | `23acb9942402ab71ecb5d98be2e3b28ec5ee9e72` | — | 維持：テストApp/Runsはtmpだけ。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_domain_contract_owner_boundary.py` | `ee343ee88bea7e7e42f987127e0114b1336827f5` | — | 維持：benchmark読取で書込・接続なし。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_metric_owner_boundary.py` | `3296edd21d8197cad8c1221e6d539ada9f91053a` | — | 維持：0/欠測・未取引を分離。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_network_isolation.py` | `5d04d903c8998235c9c26c11acf881223190890f` | — | 維持：unit suiteが実ネットを開かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_owner_read_boundaries.py` | `9ea3e47b86147a84f103d17bb27498a0450eb868` | P:20,R:19 | 維持：未発行と壊れた参照を分ける。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_public_cli_contract.py` | `b78a7b746932387c896cf480588bd4f64f6d6130` | P:30 | 維持：Engine/Jobs CLI routing/help。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_r2_acceptance_execution.py` | `c037218f107999f00d8001b60217e4393ff8e6e7` | — | 維持：専用試験bucketにのみcleanupできるスタブで、実R2受入とは別。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_repository_layout.py` | `617252a900b9a7521fd0de578c9c7bb9b11d66c8` | — | 維持：二つ目の運用DBを誤作成しない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_workflow_trust.py` | `9d5a2a558d9227eb90a71f52f5b9a78c10d83bd2` | — | 維持：secretのstep限定・workflow入力のenv受取。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/helpers/r2_store.py` | `80b2e7f0b88463b2ee071b9dbbcf33e46a6f3d6d` | — | 維持：条件付書込・checksumを模擬するfixture。実R2・公開の証拠にならないと確認（移行担当、63cdbbd7）。
 - [x] `tools/quality/drift/check_workflow_trust.py` | `9253d1776e6384e92e555d5d5ce22801d27c0a3e` | — | 維持：追加workflowに対して既存の静的な信頼境界チェックを実行、合格（release #3630）。

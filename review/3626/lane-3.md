@@ -2,6 +2,28 @@
 
 [全体索引](README.md)。対象コミット `edf35912cc8fa49be819e0d6eaf1b1126514fb7c`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
+## いま先に確認する：利用者入口・データ正本・切替対象（9）
+
+- [ ] `web/frontend/public/manifest.webmanifest` | `34ff4ae43ee6f362d7a2e5553c3309097ae88271` | — | 変更済み・統合待ち：起動URLを/のままにし、新しい本番入口で評価を開く。説明を評価と資産状況に更新。 根拠：Git blob内容と参照関係を確認。Web作業 3d11d069 のblob 96d64dd08c41。最終HEADで再照合。
+- [ ] `web/frontend/src/App.tsx` | `144538bdd3b355e2acd3a84a12552163e1f95460` | O:24,P:23 | 変更済み・統合待ち：配下のホーム→/opportunities/jp (replace)、両市場、/portfolio、旧JP/USの分離をルーター上で確認。 根拠：TS/Vite + 495 tests; caller: main.tsx,nav.test.ts。Web作業 3d11d069 のblob ca28a73305fc。最終HEADで再照合。
+- [ ] `web/frontend/src/components/AppShell.tsx` | `48138410bea55b1d3eb17fb2e240474db94ac3ec` | — | 変更済み・統合待ち：3導線の順番・active href・ホームリンクを実レンダーし、資産用アイコンを/portfolioに対応。 根拠：TS/Vite + 495 tests; 到達: ナビ。Web作業 3d11d069 のblob 9d20775f1347。最終HEADで再照合。
+- [ ] `web/frontend/src/components/OpportunityDetail.tsx` | `d00fa38fa3b66ddbf8a32dff99bbfc65ec21afbe` | O:1 | 変更済み・統合待ち：割引・上昇余地・期待損益・利益確率を別欄。反証/再評価条件/公的出典を確認。注文と口座欄なし。 根拠：TS/Vite + 495 tests; 到達: 評価。Web作業 3d11d069 のblob c61ca9c5af82。最終HEADで再照合。
+- [ ] `web/frontend/src/lib/format.ts` | `d919fdba375b4f3162ceb44e9477c90d13d92ed2` | — | 変更済み・統合待ち：割合の小数(0.20→20%)と既存の百分率を区別。JPY/USDの小数価格を丸めず一覧と詳細で共用。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案。Web作業 3d11d069 のblob 15f6042c874c。最終HEADで再照合。
+- [ ] `web/frontend/src/lib/nav.ts` | `840b7edb935cfea622b5579ccac6d128036872bd` | O:26,P:9,W:26 | 変更済み・統合待ち：割安評価を先頭、/portfolioと保存済み提案を独立。市場内遷移・末尾スラッシュで選択を維持。 根拠：TS/Vite + 495 tests; 到達: US保存提案/ナビ。Web作業 3d11d069 のblob 0397118e3c9d。最終HEADで再照合。
+- [ ] `web/frontend/src/pages/OpportunityPage.tsx` | `0096983834204df3cacf6d3df4bd84a6bee17a2b` | O:6 | 変更済み・統合待ち：選択市場API一つのみ。基準価格日・期間・理由は一覧、詳細は同じ公開物。空／404／401／読取不能を区別。 根拠：TS/Vite + 495 tests; 到達: 評価。Web作業 3d11d069 のblob 2a409025d3b9。最終HEADで再照合。
+- [ ] `web/frontend/tests/nav.test.ts` | `1a223aaf64773dbd21a244ec8184309137a79e09` | O:21,P:15,W:21 | 変更済み・統合待ち：実ルート5件のReact SSR、ホームのreplace先、資産・日本/米国の保存済み提案の分離、ナビの選択・ラベル。 根拠：frontend: Vitest 39 files,495 tests / shared primary navigation。Web作業 3d11d069 のblob 7719cf250e9e。最終HEADで再照合。
+- [ ] `web/frontend/tests/opportunities.test.ts` | `d465fe08cbc11d5b545cb4a1b053b184fb1242e7` | O:6 | 変更済み・統合待ち：表示前に確認する基準価格日・評価期間・短い根拠・ゼロと未算出の区別、同じ公開評価へのリンク。出典・通貨・日付の負例。 根拠：frontend: Vitest 39 files,495 tests / published opportunities。Web作業 3d11d069 のblob bd813c35a637。最終HEADで再照合。
+
+## 関連実装・運用・参照箇所（0）
+
+該当なし。
+
+## 回帰・周辺資材（0）
+
+該当なし。
+
+## 確認済み：個別の根拠は各行（161）
+
 - [x] `tests/web/test_current_capital.py` | `8b8007b2b78dfce4494b68e39d67f7154a6086b1` | A:33 | 維持：test_display_percentage_keeps_undefined_denominator_distinct_from_zero / test_display_percentage_can_preserve_the_ratio_until_the_formatter。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 9 named tests（Web独立作業 3d11d069、対象blob一致）。
 - [x] `tests/web/test_deferred_holding_origin.py` | `ebd1a8c3bb92960e24c253a93d1f6054919b48e1` | P:8,R:22 | 維持：test_normal_saved_defer_keeps_exact_original_thesis_separate_from_current / test_broken_stored_origin_is_unavailable_not_an_optional_display_gap。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 6 named tests（Web独立作業 3d11d069、対象blob一致）。
 - [x] `tests/web/test_deployment_verification.py` | `e048ae82a1a0f0cf08dc27987ba87985656642b7` | O:41,W:41 | 維持：test_deployment_verifier_uses_the_route_contract_from_any_directory / test_deployment_verifier_rejects_non_origin_before_password_or_request。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 2 named tests（Web独立作業 3d11d069、対象blob一致）。
@@ -67,15 +89,12 @@
 - [x] `web/frontend/public/icon-512.png` | `397ebdc0ea95a112482b6be85dcc857d755d4e9a` | binary | 維持：PNGヘッダ、512×512、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/public/icon-maskable-512.png` | `5040e110a4fd18490f8d04f6df81f12c17f31601` | binary | 維持：PNGヘッダ、512×512、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/public/logo.png` | `7f6a564aae68ff51de926bf4d33e6c6f8cab5f21` | binary | 維持：PNGヘッダ、192×192、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
-- [ ] `web/frontend/public/manifest.webmanifest` | `34ff4ae43ee6f362d7a2e5553c3309097ae88271` | — | 変更済み・統合待ち：起動URLを/のままにし、新しい本番入口で評価を開く。説明を評価と資産状況に更新。 根拠：Git blob内容と参照関係を確認。Web作業 3d11d069 のblob 96d64dd08c41。最終HEADで再照合。
-- [ ] `web/frontend/src/App.tsx` | `144538bdd3b355e2acd3a84a12552163e1f95460` | O:24,P:23 | 変更済み・統合待ち：配下のホーム→/opportunities/jp (replace)、両市場、/portfolio、旧JP/USの分離をルーター上で確認。 根拠：TS/Vite + 495 tests; caller: main.tsx,nav.test.ts。Web作業 3d11d069 のblob ca28a73305fc。最終HEADで再照合。
 - [x] `web/frontend/src/api/auth.ts` | `a7ab76542fdf4cfbc823bc415992b214b5df0931` | — | 維持：保存した閲覧トークンと認証通知。資産残高・市場レポートを認証材料にしない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案/認証（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/api/client.ts` | `fc1e298d36440cc75a6c0d150d7b233c360e0b19` | — | 維持：契約内の相対URLにのみGET、Authorization header、失効時401の認証解除。URLやDOMに資格情報なし。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/api/opportunities.ts` | `9e70cac4fac0c5cc1828e059831777f1d5e88dd6` | O:5,W:5 | 維持：市場と通貨、計測時点、unique ID、release状態、公開可能なHTTPS出典と読取失敗の分類を確認。 根拠：TS/Vite + 495 tests; 到達: 評価（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/api/page-reads.ts` | `321b41f4fd3a22d9858cf11f41dd59b6ebccbe13` | — | 維持：ページ切替時にabortし、古いレスポンスで新しい市場の表示を上書きしない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/api/types.ts` | `fe96f70fb2d4654e9b1840365806f179f6cb9051` | A:31 | 維持：独立OpportunityView/Itemの型の生成物。旧DashboardViewや提案型を評価の型として流用しない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/AppLayout.tsx` | `1d67eb266f17e07e9e791862d6d86ced6b01ccda` | — | 維持：市場切替の表示領域・遷移境界。保存済み提案用のナビはそのURLだけに表示。 根拠：TS/Vite + 495 tests; 到達: ナビ（Web独立作業 3d11d069、対象blob一致）。
-- [ ] `web/frontend/src/components/AppShell.tsx` | `48138410bea55b1d3eb17fb2e240474db94ac3ec` | — | 変更済み・統合待ち：3導線の順番・active href・ホームリンクを実レンダーし、資産用アイコンを/portfolioに対応。 根拠：TS/Vite + 495 tests; 到達: ナビ。Web作業 3d11d069 のblob 9d20775f1347。最終HEADで再照合。
 - [x] `web/frontend/src/components/AssessmentHypotheses.tsx` | `d06d1be01c1117e3647d057f00245b7702f4ace4` | — | 維持：参照経路: JP保存提案。AssessmentHypotheses の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/AssessmentRisks.tsx` | `d368a2db78fd6f2f7a41991921aa09858dbb4297` | — | 維持：参照経路: JP保存提案。AssessmentRisks の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/AssessmentSources.tsx` | `74f84a92d3f8668c2925321609f8abc1fed4e379` | — | 維持：参照経路: JP保存提案。AssessmentSources の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
@@ -84,7 +103,6 @@
 - [x] `web/frontend/src/components/InfoHint.tsx` | `54e7174341124e6dc8682f70b612ed5a8f3fedc4` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。InfoHint の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/LoadingIndicator.tsx` | `0fb3c63eef1f6c45229a883456060de90fd5e898` | — | 維持：参照経路: 台帳・JP保存提案・US保存提案・ナビ。LoadingPage の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳/JP保存提案/US保存提案/ナビ（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/ModelPerspectives.tsx` | `3be367137ff0f5b36dec1cb24484ddc3bb51e798` | — | 維持：参照経路: JP保存提案。ModelPerspectives の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
-- [ ] `web/frontend/src/components/OpportunityDetail.tsx` | `d00fa38fa3b66ddbf8a32dff99bbfc65ec21afbe` | O:1 | 変更済み・統合待ち：割引・上昇余地・期待損益・利益確率を別欄。反証/再評価条件/公的出典を確認。注文と口座欄なし。 根拠：TS/Vite + 495 tests; 到達: 評価。Web作業 3d11d069 のblob c61ca9c5af82。最終HEADで再照合。
 - [x] `web/frontend/src/components/PageShell.tsx` | `a50dd98a1e3016c7c1e1059e525ef49c5e4997e4` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。PageShell の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/PageState.tsx` | `3d67a715b4317da3c33c9d4a2c769a619f4cc4e8` | — | 維持：参照経路: 評価・JP保存提案・ナビ。PageState の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/JP保存提案/ナビ（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/PasswordGate.tsx` | `8e12b88ff8132cc0f4dfeca2bfe54080e754311c` | — | 維持：認証要求で保護画面をアンマウント。失効済み資格の再入力は評価と旧機能で共通。 根拠：TS/Vite + 495 tests; 到達: 認証（Web独立作業 3d11d069、対象blob一致）。
@@ -110,8 +128,6 @@
 - [x] `web/frontend/src/components/ui/table.tsx` | `184a06060c0f29073bfe7186db0cd751057fcff5` | — | 維持：参照経路: 台帳。table.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/ui/tooltip.tsx` | `7413f6e33747c68b2fe648ed8453a0ddc8387561` | — | 維持：参照経路: 台帳。tooltip.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/current-proposal.ts` | `54bd19b08e7eb09b6f6f9f8187bda5ae2bcead35` | — | 維持：参照経路: JP保存提案・US保存提案。currentProposalHref の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
-- [ ] `web/frontend/src/lib/format.ts` | `d919fdba375b4f3162ceb44e9477c90d13d92ed2` | — | 変更済み・統合待ち：割合の小数(0.20→20%)と既存の百分率を区別。JPY/USDの小数価格を丸めず一覧と詳細で共用。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案。Web作業 3d11d069 のblob 15f6042c874c。最終HEADで再照合。
-- [ ] `web/frontend/src/lib/nav.ts` | `840b7edb935cfea622b5579ccac6d128036872bd` | O:26,P:9,W:26 | 変更済み・統合待ち：割安評価を先頭、/portfolioと保存済み提案を独立。市場内遷移・末尾スラッシュで選択を維持。 根拠：TS/Vite + 495 tests; 到達: US保存提案/ナビ。Web作業 3d11d069 のblob 0397118e3c9d。最終HEADで再照合。
 - [x] `web/frontend/src/lib/password.ts` | `e85bfece8afd64fe0ebd7598660bf1a88bdd9941` | — | 維持：参照経路: 認証。PASSWORD_INVALID_NOTICE の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 認証（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/portfolio.ts` | `64d3072f5d3daac4f30224e3bce8c65b85466799` | — | 維持：参照経路: 台帳。pnlTone の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/proposal-report.ts` | `f871bc5bc95650281e43d6e0eda2d28fddc6c76b` | — | 維持：参照経路: JP保存提案・US保存提案。ACTION_LABEL の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
@@ -121,7 +137,6 @@
 - [x] `web/frontend/src/main.tsx` | `60b574be626403810643981c0bf445eafc9096d9` | — | 維持：Reactの唯一の起動点がAppをマウント。独自の台帳/評価のロードなし。 根拠：TS/Vite + 495 tests; caller: app entry（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/pages/DashboardPage.tsx` | `c8ecaafdab62f8fb9a3d77463a847fa58dddad0e` | A:70 | 維持：資産状況だけがdashboard/outcomesを読む。台帳の欠損・異常時の分岐に評価画面は依存しない。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/pages/LatestJPProposalPage.tsx` | `3462c10aebed9cbf21b629d38a3a7889f83502d1` | — | 維持：旧JPの正式提案を専用APIから表示、新評価のデータとして転用しない。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
-- [ ] `web/frontend/src/pages/OpportunityPage.tsx` | `0096983834204df3cacf6d3df4bd84a6bee17a2b` | O:6 | 変更済み・統合待ち：選択市場API一つのみ。基準価格日・期間・理由は一覧、詳細は同じ公開物。空／404／401／読取不能を区別。 根拠：TS/Vite + 495 tests; 到達: 評価。Web作業 3d11d069 のblob 2a409025d3b9。最終HEADで再照合。
 - [x] `web/frontend/src/pages/ProposalPage.tsx` | `cbea06347dcc48bc1c86e0e1f6699f2b4dfadc92` | A:581 | 維持：参照経路: JP保存提案。ProposalItemCard の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/pages/USProposalPage.tsx` | `d0cff47032f31993e874b72802c3f98cd22b3b18` | P:19 | 維持：旧USの保存済み提案は専用USD判断API。評価の代用や空評価時のフォールバックなし。 根拠：TS/Vite + 495 tests; 到達: US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/styles.css` | `22199887daa6be2c2818f4fdc83086ced7c60006` | — | 維持：画面共通の配色・クラス。評価/台帳APIや画面選択の実装はない。 根拠：TS/Vite + 495 tests; caller: App.tsx（Web独立作業 3d11d069、対象blob一致）。
@@ -142,8 +157,6 @@
 - [x] `web/frontend/tests/hypothesis-checks.test.ts` | `947e11f316f9656ebd4081335131bbd88039d15c` | — | 維持：画面回帰：個別仮説の検討結果。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 個別仮説の検討結果（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/tests/investment-case-sources.test.ts` | `d909d8a36b13a5b34ffc17561bbbc01f5f86d5e3` | — | 維持：画面回帰：投資理由区画の保存引用。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 投資理由区画の保存引用（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/tests/model-perspectives.test.ts` | `79c990ebb9e9553f5e5457b9f58c7ce18c2bf86b` | — | 維持：画面回帰：モデル別の保存判断。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / モデル別の保存判断（Web独立作業 3d11d069、対象blob一致）。
-- [ ] `web/frontend/tests/nav.test.ts` | `1a223aaf64773dbd21a244ec8184309137a79e09` | O:21,P:15,W:21 | 変更済み・統合待ち：実ルート5件のReact SSR、ホームのreplace先、資産・日本/米国の保存済み提案の分離、ナビの選択・ラベル。 根拠：frontend: Vitest 39 files,495 tests / shared primary navigation。Web作業 3d11d069 のblob 7719cf250e9e。最終HEADで再照合。
-- [ ] `web/frontend/tests/opportunities.test.ts` | `d465fe08cbc11d5b545cb4a1b053b184fb1242e7` | O:6 | 変更済み・統合待ち：表示前に確認する基準価格日・評価期間・短い根拠・ゼロと未算出の区別、同じ公開評価へのリンク。出典・通貨・日付の負例。 根拠：frontend: Vitest 39 files,495 tests / published opportunities。Web作業 3d11d069 のblob bd813c35a637。最終HEADで再照合。
 - [x] `web/frontend/tests/page-shell.test.ts` | `14dfe6ae7ea60ba303117748c000360b19846b9a` | — | 維持：画面回帰：shows the current loading message as text and treats the spinner as decorative。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / shows the current loading message as text and treats the spinner as decorative（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/tests/password.test.ts` | `e9162b17b3ff487ff53cbfdf7816ad082fe32713` | — | 維持：画面回帰：resolveViewPasswordSubmit。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / resolveViewPasswordSubmit（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/tests/portfolio.test.ts` | `7bb4e4f7631724ab417caaa41b51f0bd5485d526` | — | 維持：画面回帰：pnlTone。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / pnlTone（Web独立作業 3d11d069、対象blob一致）。
