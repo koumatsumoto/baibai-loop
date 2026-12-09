@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ import pytest
 from botocore.exceptions import ReadTimeoutError
 from compression import zstd
 from httpx2 import Request
+from tests.engine.data_collection.providers.test_sec_edgar_native import _Store
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
 from tests.helpers.alpaca_assets import asset as _asset
 from tests.jobs.integration import test_us_sec_filing_acquisition as filing_fixture
@@ -52,6 +54,7 @@ from baibai_jobs.integration import us_market_daily
 from baibai_jobs.integration.listing_master_current import read_current_listing_master
 from baibai_jobs.integration.us_research_request import request_key
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
+from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
 from baibai_jobs.integration.us_sec_prepared import CURRENT_PREPARED_US_FINANCIAL_KEY
 from baibai_jobs.integration.us_sec_source import USSecDailySource
 from baibai_jobs.integration.us_split_current import (
@@ -937,3 +940,39 @@ def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_wri
             store, cutoff=_MON_ORIGIN + timedelta(seconds=1), use_prepared_financial=True
         )
         assert packet.financial.sec.by_issuer[_CIK].periodic_period_end == date(2026, 9, 30)
+
+
+def test_named_original_reaches_l2_without_waiting_for_roster_submissions(target):
+    store = _Store()
+    cold = True
+
+    class Archive(filing_fixture._ExpectedArchive):
+        def request(self, request):
+            if cold and str(request.url) == filing_fixture._SUBMISSIONS:
+                return _whole(request, {}, status=503)
+            return super().request(request)
+
+    wire = Archive(
+        store,
+        target,
+        preclose_recent=True,
+        rows={_ACC_A: ("10-Q", _ACCEPTED, "2026-09-30", "quarter.htm"), _FY: _PRIOR_YEAR},
+    )
+    wire.facts_override = _companyfacts()
+    assert wire.source.capture_identity(target, deadline=target.price_close_at) == "partial"
+    assert _CIK not in read_sec_intake_current(store).checkpoint.identity.submissions
+    cold = False
+    named = replace(target, research_listing=("XNAS", "GOOG"))
+    result = wire.source.advance_periodic_filings(
+        named, deadline=target.price_close_at, max_filings=1
+    )
+    assert result.research_latest == "ready"
+    requests = list(wire.starts)
+    financial = read_fixed_us_sec_financial(
+        store, target, cutoff=target.price_close_at, previous_reference=None
+    )
+    assert financial is not None
+    assert financial.sec.by_issuer[_CIK].periodic_accession == _ACC_A
+    assert financial.sec.by_instrument["us:alpaca:class-c"].reported_ticker.issuer_cik == _CIK
+    assert set(financial.operands_by_instrument) == {"us:alpaca:class-c"}
+    assert wire.starts == requests
