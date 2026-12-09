@@ -8,16 +8,13 @@ from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 
-from pydantic import TypeAdapter
-
 from baibai_engine.machine_analysis.screening.contracts import (
-    ScreeningSelection,
+    JP_DISCOVERY_CODEC,
     validate_selection_source,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import (
     DISCOVERY_METHOD,
     DiscoveryIndexRead,
-    DiscoverySelection,
     discovery_publication_method,
 )
 from baibai_engine.machine_analysis.screening.selection_query import (
@@ -25,8 +22,6 @@ from baibai_engine.machine_analysis.screening.selection_query import (
     parse_selection_json,
 )
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
-
-_CODEC = TypeAdapter(ScreeningSelection[DiscoverySelection])
 
 
 def read_discovery_index(
@@ -85,6 +80,6 @@ def read_discovery_index_from_connection(
     (wire,) = connection.execute(
         "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (identity,)
     ).fetchone()
-    saved = _CODEC.validate_python(parse_selection_json(gzip.decompress(wire)))
+    saved = JP_DISCOVERY_CODEC.validate_python(parse_selection_json(gzip.decompress(wire)))
     validate_selection_source(saved, selection_id=identity, generation_id=generation)
     return DiscoveryIndexRead("indexed", *clocks, saved.result.rows, saved.universe_tickers)

@@ -142,6 +142,8 @@ class ScreeningSelection[Result: ScreeningResult = ScreeningResult]:
     ] = None
 
 
+JP_DISCOVERY_CODEC: Final = TypeAdapter(ScreeningSelection[DiscoverySelection])
+
 # The saved market identifies the only eligible family of result schemas.
 SELECTION_CODECS: Final[dict[GenerationMarket, TypeAdapter[ScreeningSelection]]] = {
     "JP": TypeAdapter(ScreeningSelection[JPScreeningResult]),
