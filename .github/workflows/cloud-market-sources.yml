@@ -195,15 +195,21 @@ jobs:
 
           output = Path(os.environ['PROBE_WORK']) / 'output'
           scopes = json.loads((output / 'input.json').read_text(encoding='utf-8'))['acquisition']
-          counts = Counter(pq.read_table(output / 'daily_bars.parquet', columns=['traded_at']).column(0).to_pylist())
+          bars = pq.read_table(output / 'daily_bars.parquet', columns=['traded_at', 'close'])
+          traded_at = bars.column('traded_at').to_pylist()
+          counts = Counter(traded_at)
+          closes = Counter(
+              day for day, close in zip(traded_at, bars.column('close').to_pylist(), strict=True)
+              if close is not None and close > 0
+          )
           days = pq.read_table(
               output / 'price_receipt_status.parquet',
               columns=['day', 'projection_status', 'incomplete_requests', 'request_id'],
           ).to_pylist()
 
           print('### J-Quants 日足原本の限定確認（公開判定ではない）')
-          print('| 日付 | 行数 | 投影 | 採用済み | 失敗 | 保留 | 不完全な応答 |')
-          print('| --- | ---: | --- | --- | --- | --- | ---: |')
+          print('| 日付 | 投影行数 | 正の終値行数 | 投影 | 採用済み | 失敗 | 保留 | 不完全な応答 |')
+          print('| --- | ---: | ---: | --- | --- | --- | --- | ---: |')
           ready = False
           target_scope = None
           for row in days:
@@ -215,7 +221,7 @@ jobs:
                   status = 'unknown'
               elif status == 'ok' and not count:
                   status = 'empty'
-              print(f'| {day} | {count} | {status} | {adopted} | {failed} | {held} | {incomplete} |')
+              print(f'| {day} | {count} | {closes[day]} | {status} | {adopted} | {failed} | {held} | {incomplete} |')
               if day == os.environ['ASOF']:
                   ready = status == 'ok' and adopted and not (failed or held or incomplete)
                   target_scope = scope if ready and row['request_id'] == scope.get('adopted') else None
@@ -235,6 +241,7 @@ jobs:
               print(f'- 対象日の現採用内容の受領完了（UTC）: {received}')
               print(f'- 対象日の読戻し確認（UTC）: {verified_at.isoformat()}')
               print()
+          print('正の終値行数は価格投影全体の件数で、選抜対象の終値数ではありません。')
           print('この範囲は現在の原本の確認のみ。休場の証明・収録窓全体・日次公開は未判定。')
           if not ready:
               print('対象日について、未解決のない非空の日足を確認できませんでした。')

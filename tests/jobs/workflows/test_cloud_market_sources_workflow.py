@@ -503,11 +503,11 @@ def _ready_probe_case(changed_at, *, adopted="private-id", receipt_time="未確�
     scope = {"adopted": adopted, "confirmed_at": "2024-03-01T18:00:00+09:00"}
     if changed_at is not None:
         scope["changed_at"] = changed_at
-    return 1, "ok", scope, 0, "ok", True, receipt_time
+    return (100.0, None, 0.0), "ok", scope, 0, "ok", True, receipt_time
 
 
 @pytest.mark.parametrize(
-    ("rows", "projection", "scope", "incomplete", "display_status", "healthy", "receipt_time"),
+    ("closes", "projection", "scope", "incomplete", "display_status", "healthy", "receipt_time"),
     [
         _ready_probe_case("2024-03-01T16:45:00+09:00", receipt_time="2024-03-01T07:45:00+00:00"),
         _ready_probe_case(None),
@@ -515,16 +515,25 @@ def _ready_probe_case(changed_at, *, adopted="private-id", receipt_time="未確�
         _ready_probe_case("2024-03-01T07:45:00"),
         _ready_probe_case("9999-12-31T23:59:59Z"),
         _ready_probe_case("2024-03-01T07:45:00Z", adopted="private-other-id", receipt_time=None),
-        (0, "ok", {"adopted": "private-id"}, 0, "empty", False, None),
-        (0, "unavailable", {}, 0, "unavailable", False, None),
-        (1, "partial", {"adopted": "private-id"}, 0, "partial", False, None),
-        (1, "private-status", {"adopted": "private-id"}, 0, "unknown", False, None),
-        (1, "ok", {"adopted": "private-id", "held": "private-hold"}, 0, "ok", False, None),
-        (1, "ok", {"adopted": "private-id", "failure": "private-failure"}, 1, "ok", False, None),
+        ((None,), "ok", {"adopted": "private-id"}, 0, "ok", True, "未確認"),
+        ((), "ok", {"adopted": "private-id"}, 0, "empty", False, None),
+        ((), "unavailable", {}, 0, "unavailable", False, None),
+        ((100.0,), "partial", {"adopted": "private-id"}, 0, "partial", False, None),
+        ((100.0,), "private-status", {"adopted": "private-id"}, 0, "unknown", False, None),
+        ((100.0,), "ok", {"adopted": "private-id", "held": "private-hold"}, 0, "ok", False, None),
+        (
+            (100.0,),
+            "ok",
+            {"adopted": "private-id", "failure": "private-failure"},
+            1,
+            "ok",
+            False,
+            None,
+        ),
     ],
 )
 def test_price_probe_summary_requires_target_rows_and_unresolved_free_adoption(
-    tmp_path, rows, projection, scope, incomplete, display_status, healthy, receipt_time
+    tmp_path, closes, projection, scope, incomplete, display_status, healthy, receipt_time
 ):
     target = "2024-03-01"
     prior = "2024-02-29"
@@ -545,7 +554,11 @@ def test_price_probe_summary_requires_target_rows_and_unresolved_free_adoption(
     )
     pq.write_table(
         pa.table(
-            {"traded_at": [prior, *([target] * rows)], "ticker": ["private-ticker"] * (1 + rows)}
+            {
+                "traded_at": [prior, *([target] * len(closes))],
+                "ticker": ["private-ticker"] * (1 + len(closes)),
+                "close": [101.0, *closes],
+            }
         ),
         output / "daily_bars.parquet",
     )
@@ -574,8 +587,10 @@ def test_price_probe_summary_requires_target_rows_and_unresolved_free_adoption(
     )
     assert result.returncode == int(not healthy), (tmp_path / "summary.log").read_text()
     report = summary.read_text()
-    assert f"| {prior} | 1 | ok | True | False | False | 0 |" in report
-    assert f"| {target} | {rows} | {display_status} | " in report
+    assert f"| {prior} | 1 | 1 | ok | True | False | False | 0 |" in report
+    quoted = sum(close is not None and close > 0 for close in closes)
+    assert f"| {target} | {len(closes)} | {quoted} | {display_status} | " in report
+    assert "選抜対象の終値数ではありません" in report
     assert "公開判定ではない" in report
     assert result.stdout.startswith(report)
     assert ("::error::" in result.stdout[len(report) :]) is not healthy
