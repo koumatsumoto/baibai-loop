@@ -212,7 +212,7 @@ def test_render_message_is_one_headline_generation_counts_and_the_run(tmp_path: 
         "対象日: 2026-08-26",
         "Executor: Local",
         "",
-        "- モデル生成: 3686社 / 18431件 / 探索母集団3686社",
+        "- 日本株のモデル生成: 3686社 / 18431件 / 探索母集団3686社",
         "",
         f"Run: <{RUN_URL}>",
     ]
@@ -268,7 +268,7 @@ def test_daily_notice_does_not_infer_us_adoption_from_an_unknown_status(tmp_path
 def test_known_us_adoption_does_not_depend_on_jp_model_counts():
     assert discord.render_generation(
         {"models_ready": True, "us_technical_publication": "absent"}
-    ) == ["モデル生成: 完了 / 件数未確認", "米国株選抜（Runs）: この世代には未採用"]
+    ) == ["日本株のモデル生成: 完了 / 件数未確認", "米国株選抜（Runs）: この世代には未採用"]
 
 
 @pytest.mark.parametrize(
@@ -389,7 +389,7 @@ def test_main_delivers_the_ok_message_with_generation_counts(
     assert message.startswith("**[OK] 共通統合（cloud-daily-batch）**")
     assert "対象日: 2026-08-26" in message
     assert "- 工程結果: Machine・Lake公開 成功" in message
-    assert "- モデル生成: 3686社 / 18431件 / 探索母集団3686社" in message
+    assert "- 日本株のモデル生成: 3686社 / 18431件 / 探索母集団3686社" in message
     assert message.endswith(f"Run: <{RUN_URL}>")
     # The message is also printed so the run log carries it.
     assert message in capsys.readouterr().out
@@ -496,7 +496,7 @@ def test_next_economic_acquisition_input_defer_preserves_current_publication():
     assert "経済L1: 公開・読戻し済み" in message
     assert "次回の経済取得入力: 発行未確認 / economic-fred_csv / http_503" in message
     assert "Machine・Lake公開 成功" in message
-    assert "モデル生成: 2社 / 11件 / 探索母集団2社" in message
+    assert "日本株のモデル生成: 2社 / 11件 / 探索母集団2社" in message
 
 
 def test_successful_integration_notice_keeps_deferred_input_and_real_source_day():
@@ -523,7 +523,7 @@ def test_successful_integration_notice_keeps_deferred_input_and_real_source_day(
     assert "[OK]" in message
     assert "入力延期: edinet-metrics" in message
     assert "保存一覧日=2026-10-23" in message
-    assert "モデル生成: 2社 / 11件 / 探索母集団2社" in message
+    assert "日本株のモデル生成: 2社 / 11件 / 探索母集団2社" in message
 
 
 @pytest.mark.parametrize(
@@ -556,7 +556,7 @@ def test_main_reports_all_post_publication_failures_without_losing_core_success(
     assert f"- 要確認工程: {failed_steps}" in message.splitlines()
     assert "工程結果: Machine・Lake公開 成功" in message
     assert f"保有・運用画面更新 {discord.step_label(view_outcome)}" in message
-    assert "モデル生成: 3686社 / 18431件 / 探索母集団3686社" in message
+    assert "日本株のモデル生成: 3686社 / 18431件 / 探索母集団3686社" in message
 
 
 def test_main_names_the_failed_explicit_gate_before_model_generation(tmp_path, monkeypatch):
@@ -610,7 +610,9 @@ def test_explicit_readback_outcome_does_not_erase_completed_core_publication(
         assert "要確認工程" not in message
     else:
         assert f"- 要確認工程: {failed}" in message.splitlines()
-    assert ("モデル生成: 3686社 / 18431件 / 探索母集団3686社" in message) == (cancelled == "false")
+    assert ("日本株のモデル生成: 3686社 / 18431件 / 探索母集団3686社" in message) == (
+        cancelled == "false"
+    )
 
 
 def test_long_details_keep_a_complete_preview_suppressed_run_link() -> None:
@@ -641,7 +643,7 @@ def test_invalid_generation_count_is_unknown_not_zero(field, value):
         "screening_summary": {"planned_stocks": 3686},
     }
     notice[field] = value
-    assert discord.render_generation(notice) == ["モデル生成: 完了 / 件数未確認"]
+    assert discord.render_generation(notice) == ["日本株のモデル生成: 完了 / 件数未確認"]
 
 
 def test_generation_readiness_does_not_reuse_stale_counts_or_legacy_delta():
@@ -672,7 +674,7 @@ def test_retirement_failure_leaves_confirmed_publication_and_shows_cleanup_pendi
     assert "[DEGRADED]" in message
     assert "Machine・Lake公開 成功" in message
     assert "旧Machine転送ファイル: 削除未完了" in message
-    assert "モデル生成: 2社 / 11件 / 探索母集団2社" in message
+    assert "日本株のモデル生成: 2社 / 11件 / 探索母集団2社" in message
 
 
 def test_unrecognized_nonzero_batch_exit_is_failure_not_legacy_degraded(tmp_path, monkeypatch):
@@ -791,8 +793,8 @@ def test_price_observations_do_not_decide_the_discovery_population(valid):
         "screening_price_inputs": {"valid_count": valid, "universe_count": 2},
     }
     lines = discord.render_generation(notice)
-    assert lines[0] == "モデル生成: 2社 / 10件 / 探索母集団2社"
-    assert lines[1] == f"同日価格観測: 適格{valid}/2社"
+    assert lines[0] == "日本株のモデル生成: 2社 / 10件 / 探索母集団2社"
+    assert lines[1] == f"日本株の同日価格観測: 適格{valid}/2社"
     assert len(lines) == 2
 
 
@@ -805,7 +807,7 @@ def test_invalid_price_diagnostics_are_not_reported_as_verified(valid, universe)
         "screening_summary": {"planned_stocks": 2},
         "screening_price_inputs": {"valid_count": valid, "universe_count": universe},
     }
-    assert discord.render_generation(notice) == ["モデル生成: 2社 / 10件 / 探索母集団2社"]
+    assert discord.render_generation(notice) == ["日本株のモデル生成: 2社 / 10件 / 探索母集団2社"]
 
 
 def test_source_failure_notice_separates_acquisition_projection_and_extraction():
@@ -902,7 +904,7 @@ def test_l1_success_and_fixed_date_survive_a_later_l2_failure(tmp_path, monkeypa
     assert "対象日: 2026-11-05" in message
     assert "経済L1: 公開・読戻し済み" in message
     assert "[FAILED]" in message
-    assert "モデル生成: 3686社" not in message
+    assert "日本株のモデル生成: 3686社" not in message
 
 
 @pytest.mark.parametrize(
@@ -972,4 +974,4 @@ def test_unknown_discovery_population_does_not_fall_back_to_old_candidate_count(
             "screening_summary": summary,
             "selection_method": "opportunity-discovery-v3",
         }
-    ) == ["モデル生成: 完了 / 件数未確認"]
+    ) == ["日本株のモデル生成: 完了 / 件数未確認"]
