@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from sqlite3 import Connection
 
-from baibai_engine.primitives.jquants_calendar import (
-    cash_equity_close_time,
-)
+from baibai_engine.primitives.jquants_calendar import cash_equity_close_at
 from baibai_engine.primitives.time import JST
 
 
@@ -16,7 +14,8 @@ def latest_eligible_close_date(at: datetime) -> date:
     if at.tzinfo is None or at.utcoffset() is None:
         raise ValueError("market instant requires a timezone")
     local = at.astimezone(JST)
-    return local.date() - timedelta(days=local.time() < cash_equity_close_time(local.date()))
+    day = local.date()
+    return day - timedelta(days=local < cash_equity_close_at(day))
 
 
 def available_price_through(connection: Connection, *, through: date, at: datetime) -> date:
@@ -39,7 +38,7 @@ def available_price_through(connection: Connection, *, through: date, at: dateti
         before_window = session - timedelta(days=1)
         if status in ("ok", "partial") and count:
             confirmed = datetime.fromisoformat(fetched)
-            if datetime.combine(session, cash_equity_close_time(session), JST) <= confirmed <= at:
+            if cash_equity_close_at(session) <= confirmed <= at:
                 return session
     # Bare observations have no native selection. For an entirely unconfirmed
     # native window stop before it, so provisional bars are not used as closes.

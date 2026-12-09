@@ -25,7 +25,7 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     prefetch_fixed_packs,
     read_full_day_requests,
 )
-from baibai_engine.primitives.jquants_calendar import cash_equity_close_time
+from baibai_engine.primitives.jquants_calendar import cash_equity_close_at
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.objects.r2 import ObjectStore
 
@@ -43,7 +43,7 @@ class PriceAttempt(FullDayAttempt):
 
     @property
     def started_after_close(self) -> bool:
-        close = datetime.combine(self.day, cash_equity_close_time(self.day), JST)
+        close = cash_equity_close_at(self.day)
         return (self.attempted_at or self.pages[0].received_at) >= close
 
     def complete(self) -> JQuantsRequest:
@@ -63,7 +63,7 @@ def _same_session_side(item: FullDayAttempt) -> bool:
     # is neither one intraday observation nor a finalized daily response.
     if not item.pages:
         return False
-    close = datetime.combine(item.day, cash_equity_close_time(item.day), JST)
+    close = cash_equity_close_at(item.day)
     return not (item.attempted_at or item.pages[0].received_at) < close <= item.order_time
 
 
@@ -123,7 +123,7 @@ class PriceL1(FullDayL1[PriceAttempt, FixedPriceL1]):
             return True
         if pending is not None:
             return pending.started_after_close
-        close = datetime.combine(item.day, cash_equity_close_time(item.day), JST)
+        close = cash_equity_close_at(item.day)
         prior_at = datetime.fromisoformat(scope["changed_at"]).astimezone(JST)
         if prior_at < close:
             return False
