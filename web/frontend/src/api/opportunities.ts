@@ -94,6 +94,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
       && optional(scenario.probability, probability))
     && ['gi_effect', 'probability_basis'].every(key => optional(value[key], text))
     && optional(value.probability_kind, kind => kind === 'subjective' || kind === 'observed')
+    && (value.value_upside === null || decimal(value.value_upside))
     && ['expected_profit_per_share', 'expected_return', 'current_value_per_share', 'value_discount']
       .every(key => optional(value[key], decimal))
     && optional(value.probability_of_gain, probability)

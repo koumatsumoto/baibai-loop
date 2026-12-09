@@ -985,6 +985,17 @@
           ],
           "default": null,
           "title": "Value Discount"
+        },
+        "value_upside": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Value Upside"
         }
       },
       "required": [
@@ -1002,7 +1013,8 @@
         "countercase",
         "revisit_when",
         "evidence",
-        "scenarios"
+        "scenarios",
+        "value_upside"
       ],
       "title": "OpportunityItem",
       "type": "object"

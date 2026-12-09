@@ -144,6 +144,7 @@ export interface OpportunityItem {
   probability_of_gain?: string | null
   current_value_per_share?: string | null
   value_discount?: string | null
+  value_upside: string | null
 }
 
 export interface OpportunityScenario {

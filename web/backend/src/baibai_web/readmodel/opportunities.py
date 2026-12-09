@@ -44,6 +44,7 @@ class OpportunityItem(BaseModel):
     probability_of_gain: str | None = None
     current_value_per_share: str | None = None
     value_discount: str | None = None
+    value_upside: str | None
 
 
 class OpportunityView(BaseModel):

@@ -25,7 +25,8 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
           <div><dt>評価期間末</dt><dd><time dateTime={item.horizon_end}>{item.horizon_end}</time></dd></div>
           <div><dt>比較価格（1株）</dt><dd>{money(item.quote_price, currency)} · <time dateTime={item.quote_date}>{item.quote_date}</time></dd></div>
           {item.current_value_per_share != null && <div><dt>現在の評価価値（1株）</dt><dd>{money(item.current_value_per_share, currency)}</dd></div>}
-          {item.value_discount != null && <div><dt>現在の価値に対する割安度</dt><dd>{percent(item.value_discount)}</dd></div>}
+          {item.value_discount != null && <div><dt>割安度（評価価値に対して）</dt><dd>{percent(item.value_discount)}</dd></div>}
+          {item.value_upside != null && <div><dt>現在の評価価値までの差（比較価格に対して）</dt><dd>{percent(item.value_upside)}</dd></div>}
           <div><dt>期待損益（1株）</dt><dd>{item.expected_profit_per_share == null ? '未算出' : money(item.expected_profit_per_share, currency)}</dd></div>
           <div><dt>期待収益率</dt><dd>{item.expected_return == null ? '未算出' : percent(item.expected_return)}</dd></div>
           {item.probability_of_gain != null && <div><dt>利益となる確率（評価上の推定）</dt><dd>{percent(item.probability_of_gain)}</dd></div>}

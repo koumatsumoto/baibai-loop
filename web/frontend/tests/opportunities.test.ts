@@ -16,7 +16,7 @@ const item = {
     { label: '発行体の一次資料', public_url: 'https://www.sec.gov/Archives/edgar/data/1234/report.htm' },
     { label: '保存資料', public_url: 'https://bucket.r2.cloudflarestorage.com/private/path' },
   ],
-  current_value_per_share: '110.00', value_discount: '0.0909',
+  current_value_per_share: '110.00', value_discount: '0.0909', value_upside: null,
   scenarios: [{
     label: '基本', terminal_value: '110', distributions: '0', profit_per_share: '10', return_fraction: '0.1',
   }],
@@ -42,6 +42,23 @@ describe('published opportunities', () => {
     expect(html).toContain('rel="noreferrer noopener"')
     expect(html).toContain('保存資料')
     expect(html).not.toMatch(/bucket\.r2|買付株数|現金残高|投入金額|発注指値/)
+  })
+
+  it('shows the two current-value ratios independently of the forward return', () => {
+    const assessed = {
+      ...item, quote_price: '80', current_value_per_share: '100', value_discount: '0.20',
+      value_upside: '0.25', expected_return: null, scenarios: [],
+    }
+    const render = (value: unknown) => renderToStaticMarkup(createElement(OpportunityDetail, {
+      item: parseOpportunityView({ ...frame, items: [value] }, 'us').items[0],
+    }))
+    const html = render(assessed)
+    expect(html).toContain('割安度（評価価値に対して）</dt><dd>20%</dd>')
+    expect(html).toContain('現在の評価価値までの差（比較価格に対して）</dt><dd>25%</dd>')
+    expect(html).toContain('期待収益率</dt><dd>未算出</dd>')
+    expect(render({ ...assessed, value_upside: null })).not.toContain('現在の評価価値までの差')
+    expect(() => render({ ...assessed, value_upside: 0.25 })).toThrow('Invalid opportunity view')
+    expect(() => render({ ...assessed, value_upside: undefined })).toThrow('Invalid opportunity view')
   })
 
   it('keeps empty, unpublished, unreadable, and unauthorized distinct', () => {
