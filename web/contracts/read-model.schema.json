@@ -3,6 +3,8 @@
   "title": "Baibai Loop read model",
   "schemaVersion": 19,
   "roots": {
+    "opportunities/jp.json": "#/$defs/OpportunityView",
+    "opportunities/us.json": "#/$defs/OpportunityView",
     "views/latest-proposal.json": "#/$defs/LatestProposalView",
     "views/latest-us-proposal.json": "#/$defs/LatestUSProposalView",
     "views/outcomes.json": "#/$defs/OutcomesView",
@@ -774,6 +776,332 @@
     "NonEmptyStr": {
       "minLength": 1,
       "type": "string"
+    },
+    "OpportunityEvidence": {
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "public_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Public Url"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "OpportunityEvidence",
+      "type": "object"
+    },
+    "OpportunityItem": {
+      "properties": {
+        "assessment_id": {
+          "title": "Assessment Id",
+          "type": "string"
+        },
+        "market": {
+          "enum": [
+            "JP",
+            "US"
+          ],
+          "title": "Market",
+          "type": "string"
+        },
+        "ticker": {
+          "title": "Ticker",
+          "type": "string"
+        },
+        "share_class": {
+          "title": "Share Class",
+          "type": "string"
+        },
+        "currency": {
+          "enum": [
+            "JPY",
+            "USD"
+          ],
+          "title": "Currency",
+          "type": "string"
+        },
+        "as_of": {
+          "format": "date",
+          "title": "As Of",
+          "type": "string"
+        },
+        "quote_date": {
+          "format": "date",
+          "title": "Quote Date",
+          "type": "string"
+        },
+        "quote_price": {
+          "title": "Quote Price",
+          "type": "string"
+        },
+        "horizon_end": {
+          "format": "date",
+          "title": "Horizon End",
+          "type": "string"
+        },
+        "conclusion": {
+          "enum": [
+            "supported",
+            "not_supported",
+            "undetermined"
+          ],
+          "title": "Conclusion",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "countercase": {
+          "title": "Countercase",
+          "type": "string"
+        },
+        "revisit_when": {
+          "title": "Revisit When",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/OpportunityEvidence"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "gi_effect": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gi Effect"
+        },
+        "scenarios": {
+          "items": {
+            "$ref": "#/$defs/OpportunityScenario"
+          },
+          "title": "Scenarios",
+          "type": "array"
+        },
+        "probability_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "subjective",
+                "observed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Probability Kind"
+        },
+        "probability_basis": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Probability Basis"
+        },
+        "expected_profit_per_share": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Profit Per Share"
+        },
+        "expected_return": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Return"
+        },
+        "probability_of_gain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Probability Of Gain"
+        },
+        "current_value_per_share": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Value Per Share"
+        },
+        "value_discount": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value Discount"
+        }
+      },
+      "required": [
+        "assessment_id",
+        "market",
+        "ticker",
+        "share_class",
+        "currency",
+        "as_of",
+        "quote_date",
+        "quote_price",
+        "horizon_end",
+        "conclusion",
+        "rationale",
+        "countercase",
+        "revisit_when",
+        "evidence",
+        "scenarios"
+      ],
+      "title": "OpportunityItem",
+      "type": "object"
+    },
+    "OpportunityScenario": {
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "terminal_value": {
+          "title": "Terminal Value",
+          "type": "string"
+        },
+        "distributions": {
+          "title": "Distributions",
+          "type": "string"
+        },
+        "probability": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Probability"
+        },
+        "profit_per_share": {
+          "title": "Profit Per Share",
+          "type": "string"
+        },
+        "return_fraction": {
+          "title": "Return Fraction",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "terminal_value",
+        "distributions",
+        "profit_per_share",
+        "return_fraction"
+      ],
+      "title": "OpportunityScenario",
+      "type": "object"
+    },
+    "OpportunityView": {
+      "properties": {
+        "schema_version": {
+          "const": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "market": {
+          "enum": [
+            "JP",
+            "US"
+          ],
+          "title": "Market",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "ready",
+            "empty"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "generation": {
+          "title": "Generation",
+          "type": "string"
+        },
+        "published_at": {
+          "format": "date-time",
+          "title": "Published At",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/OpportunityItem"
+          },
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "market",
+        "status",
+        "generation",
+        "published_at",
+        "items"
+      ],
+      "title": "OpportunityView",
+      "type": "object"
     },
     "OutcomesView": {
       "properties": {

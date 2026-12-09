@@ -3,8 +3,11 @@
     "/api/dashboard": "views/portfolio-dashboard.json",
     "/api/outcomes": "views/outcomes.json",
     "/api/proposal/latest": "views/latest-proposal.json",
-    "/api/us-proposal/latest": "views/latest-us-proposal.json"
+    "/api/us-proposal/latest": "views/latest-us-proposal.json",
+    "/api/opportunities/jp": "opportunities/jp.json",
+    "/api/opportunities/us": "opportunities/us.json"
   },
+  "independent": ["/api/opportunities/jp", "/api/opportunities/us"],
   "computed": [
     "/api/health"
   ]

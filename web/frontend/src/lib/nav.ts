@@ -22,5 +22,10 @@ interface NavTab {
 
 export const NAV_TABS: readonly NavTab[] = [
   { to: '/', label: '資産状況', activeHref: (pathname) => pathname === '/' ? '/' : undefined },
+  {
+    to: '/opportunities/jp', label: '割安評価', activeHref: (pathname) =>
+      matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
+        : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
+  },
   { to: PROPOSAL_MARKETS.japan.to, label: '売買提案', activeHref: (pathname) => proposalMarketForPath(pathname)?.to },
 ]

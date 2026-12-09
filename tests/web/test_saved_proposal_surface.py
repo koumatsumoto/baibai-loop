@@ -11,15 +11,23 @@ from tests.helpers.proposal import PUBLISHED, backend_case, reviewed_proposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
 from baibai_engine.storage.sqlite.application.write import initialize_database
-from baibai_web.contracts_export import ROOT_VIEWS
+from baibai_web.contracts_export import INDEPENDENT_VIEWS, ROOT_VIEWS
 from baibai_web.materialize import export_read_models
 from baibai_web.readmodel.models import DashboardView, OutcomesView
+from baibai_web.readmodel.opportunities import OpportunityView
 from baibai_web.readmodel.proposal_models import LatestProposalView
 from baibai_web.readmodel.us_proposal_models import LatestUSProposalView
 
 
 def test_materialized_route_keys_match_the_generated_root_contract():
-    routes = json.loads(Path("web/contracts/routes.json").read_text())["routes"]
+    inventory = json.loads(Path("web/contracts/routes.json").read_text())
+    routes = dict(inventory["routes"])
+    independent = {route: routes.pop(route) for route in inventory["independent"]}
+    assert independent == {
+        "/api/opportunities/jp": "opportunities/jp.json",
+        "/api/opportunities/us": "opportunities/us.json",
+    }
+    assert dict.fromkeys(independent.values(), OpportunityView) == INDEPENDENT_VIEWS
     # A key permutation preserves the set of outputs but delivers the wrong model to a client.
     assert {route: ROOT_VIEWS[key] for route, key in routes.items()} == {
         "/api/dashboard": DashboardView,

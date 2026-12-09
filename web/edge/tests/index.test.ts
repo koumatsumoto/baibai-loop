@@ -79,6 +79,19 @@ describe('API authentication', () => {
 })
 
 describe('view routing', () => {
+  it('never uses a market query or old report as a fallback for an unpublished evaluation', async () => {
+    const get = vi.fn().mockResolvedValue(null)
+    const env = environment(get)
+    const path = '/api/opportunities/jp?market=us&key=views/latest-proposal.json'
+    expect((await handleRequest(request(path, null), env)).status).toBe(401)
+    expect(get).not.toHaveBeenCalled()
+    const response = await handleRequest(request(path), env)
+    expect(response.status).toBe(404)
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(get).toHaveBeenCalledExactlyOnceWith('opportunities/jp.json')
+    await expect(response.json()).resolves.toEqual({ detail: 'view not found' })
+  })
+
   it.each(materializedRoutes)('serves %s from the contract key %s', async (path, expectedKey) => {
     const payload = { source: expectedKey, assessments: [], proposals: [] }
     const get = vi.fn().mockResolvedValue(objectBody(JSON.stringify(payload)))
