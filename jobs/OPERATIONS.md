@@ -196,6 +196,16 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 <a id="reviewed-opportunities"></a>
 ## 日米の銘柄評価を保存して読み戻す
 
+銘柄が未指定なら、[固定したRuns](#fixed-release-read)から候補と問いを読む。`MARKET` には `JP` または `US` を指定する。この一覧は割安順ではなく、調査の入口。口座・保有や旧AppのDBは渡さない。
+
+```bash
+uv run baibai-engine investment-judgment selection-context \
+  --request '割安候補を探す' --scope discover_new \
+  --market "$MARKET" --runs-path "$PINNED_RUNS"
+```
+
+候補を選んだら、出力と同じ世代の観測を、下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
+
 口座情報、旧App、正式な売買提案は使わない。評価の下書きには、対象の株式クラス・現地通貨、基準価格とその日付、評価期間、原典、割安かどうかの理由・最も強い反証を書く。確率の根拠がなければ数値を補わない。指定銘柄の調査でも同じ経路を使う。`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。
 
 ```bash
