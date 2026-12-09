@@ -1,20 +1,20 @@
 # アーキテクチャ
 
-[資産を増やすための投資方針](doctrine.md)を、広く割安候補を探す日次処理と、一社ずつ資金を投じる価値を確かめる調査に分けて実装する。本書は人間・AIの開発者が、ある判断を変えたいとき、その入力・責務・変更先をたどるための案内である。
+[資産を増やすための投資方針](doctrine.md)を、広く割安候補を探す日次処理と、一社ずつ事業価値を確かめて現在価格で割安かを判断する調査に分けて実装する。本書は人間・AIの開発者が、ある判断を変えたいとき、その入力・責務・変更先をたどるための案内である。
 
 ## 情報と判断の流れ
 
-割安分析には二つの仕事がある。**スクリーニング**は多くの会社から「なぜ現在の価格が安いかもしれないか」という問いを拾う。**リサーチ**は、その問いを一次資料で確かめ、反証を探し、普通株主に帰属する価値を見積もる。前者だけでは買い推奨にならず、後者で割安と評価しても同じ資金の最良の使い道とは限らない。
+割安分析には二つの仕事がある。**スクリーニング**は多くの会社から「なぜ現在の価格が安いかもしれないか」という問いを拾う。**リサーチ**は、その問いを一次資料で確かめ、反証を探し、普通株主に帰属する価値を見積もる。前者だけで割安とは結論しない。後者では同じ企業の同じ一株・同じ時点の価格と価値を比べる。保有や余力によって結論が変わるなら、企業の評価に注文条件が混ざっている。
 
 | 流れ | 受け取るもの → 次に渡すもの | この段階では決めないこと |
 | --- | --- | --- |
 | 一次データ → **L1：取得** | 提供元の価格・開示・経済統計など → 原本または提供元の意味を保つ受領形式。出典・対象期間・受領時刻を伴う。[取得と受領](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)で未取得と正常な観測なしを区別する。 | 取得できたことだけで、モデルに採用したとはしない。 |
 | L1 → **L2：機械分析・探索** | 固定時点に使える観測 → [モデルの世代と選抜](../jobs/src/baibai_jobs/integration/models.py)。`ModelGeneration` は入力・対象・モデル結果、`ScreeningSelection` はその世代を問い別に引く索引。 | 選抜は総合順位でも価値の確定でもない。 |
-| L2と一次資料 → **L3：リサーチ・評価** | 候補と問い、または指定銘柄 → 原典・価格・シナリオから一株の価値と反証を検証した[企業評価](reference/stock-assessment.md)。不足する事実は原本・発行体の開示などで調べる。 | 欠測をゼロにせず、倍率やテクニカル条件だけで採否を決めない。 |
-| L3の評価 → **L3：資金配分・提案** | 査読済みの評価と資金・保有の条件 → 同じ元手・期間で買う、他の機会に回す、現金で待つ場合を比較し、別に査読した提案を保存する。[日本株](reference/trade-proposal.md)／[米国株・USD](reference/us-research-mvp.md) | 機械検証は算式や参照を確かめるが、買い判断は作らない。提案は注文・約定ではない。 |
+| L2と一次資料 → **L3：リサーチ・割安判定** | 候補と問い、または指定銘柄 → 原典から一株価値の仮説と反証を確かめ、現在価格で割安かを示す[企業評価](reference/stock-assessment.md)。不足する事実は発行体の開示などで調べる。 | 事業の悪化や希薄化は価値に影響する。本人の現金残高・保有・口座・リスク許容度は判定に使わない。 |
+| 評価 → **提案の記録・必要時の執行情報** | 査読済みの結論を提案に記録する。[日本株](reference/trade-proposal.md)／[米国株・USD](reference/us-research-mvp.md)。本人が別途依頼した数量・配分の検討は、割安判定の後で独立に扱う。 | 残高不足や追加購入不可で銘柄を「割安でない」に変えない。投入額・ポートフォリオ管理・発注は本人の役割。 |
 | 人間の報告 → **台帳・表示** | 実際に報告された取引等 → 台帳・保有・成績。[Web](../web/README.md#表示の意味)は発行済みの提案と報告結果を表示する。 | 表示時の価格で過去の提案を作り直さず、提案だけで残高を動かさない。 |
 
-たとえば「利益回復が株価に織り込まれていないのでは」という問いなら、L1が開示と価格を保持し、L2が財務・成長の観測から調査先を見つける。L3は一時益を除いても普通株主に現金が残るかを調べる。回復を支持できても、その価格で現金待機を上回らなければ買わない。逆に、候補に載らなかったことは、銘柄指定の調査を退ける理由にはならない。
+たとえば「利益回復が株価に織り込まれていないのでは」という問いなら、L1が開示と価格を保持し、L2が財務・成長の観測から調査先を見つける。L3は一時益を除いても普通株主に現金が残るかを調べる。回復しても既に価格に織り込まれていれば割安とはしない。一株価値に対して価格が安ければ、すでに保有していても割安と示す。逆に、候補に載らなかったことは、銘柄指定の調査を退ける理由にはならない。
 
 ### 現在の解析モデル
 
@@ -33,7 +33,7 @@
 | 取得範囲、受領、失敗後の再開 | [provider・受領](../engine/src/baibai_engine/data_collection/)／[取得Jobs](../jobs/src/baibai_jobs/acquisition/) | L1は受領内容と時計を持つ。規格化した値で原本を置き換えない。 |
 | 原本の抽出・比較値 | [観測](../engine/src/baibai_engine/machine_analysis/observations/)／[解析モデル](../engine/src/baibai_engine/machine_analysis/models/) | 観測は出典・期間・範囲・精度を持ち、モデルが計算する。[値の読み方](reference/model-observations.md)には経済的な意味と限界を置く。 |
 | 分析入力と索引の固定 | [経済L1](../jobs/src/baibai_jobs/integration/economic_sources.py)・[市場受領](../jobs/src/baibai_jobs/integration/sources.py) → [モデルと索引](../jobs/src/baibai_jobs/integration/models.py) | [JPのモデル入力](../engine/src/baibai_engine/machine_analysis/generation/inputs.py)と[索引の構築](../engine/src/baibai_engine/machine_analysis/screening/policies/discovery.py)は別。生成中に提供元へ取り直さず、表示や個社照会で再選抜しない。日次の実行・再開は[運用手順](../jobs/OPERATIONS.md#daily)。 |
-| 調査対象・判断・提案 | JP：[企業判断CLI](../engine/src/baibai_engine/cli/investment_judgment.py) → [調査の固定と進捗](../engine/src/baibai_engine/investment_judgment/workflow/)・[評価](../engine/src/baibai_engine/investment_judgment/stock_assessment/)・[提案](../engine/src/baibai_engine/investment_judgment/trade_proposal/)。US：[調査・正式記録](reference/us-research-mvp.md)。 | [評価の根拠とReview](reference/stock-assessment.md)、[提案時の経済比較](reference/trade-proposal.md)。価値を支持するかと、今この資金を使うかは別の判断。 |
+| 調査対象・判断・提案 | JP：[企業判断CLI](../engine/src/baibai_engine/cli/investment_judgment.py) → [調査の固定と進捗](../engine/src/baibai_engine/investment_judgment/workflow/)・[評価](../engine/src/baibai_engine/investment_judgment/stock_assessment/)・[提案](../engine/src/baibai_engine/investment_judgment/trade_proposal/)。US：[調査・正式記録](reference/us-research-mvp.md)。 | [評価の根拠とReview](reference/stock-assessment.md)、[提案時の経済比較](reference/trade-proposal.md)。一株の割安判定と、本人が求めた場合の数量・配分の検討は別。 |
 | 約定・cash・保有・成績 | [台帳](../engine/src/baibai_engine/portfolio/ledger/) → [保有](../engine/src/baibai_engine/portfolio/holdings/)・[成績](../engine/src/baibai_engine/portfolio/performance/) | 報告された事実を保ち、提案の採否や調査完了と混ぜない。 |
 | 保存・公開・表示 | [保存機構](../engine/src/baibai_engine/storage/)／[Machineの切替](../jobs/src/baibai_jobs/publication/machine_current.py)／[Webの表示生成と配信](../web/README.md#実装と配信) | storageはSQLite・snapshot・条件付き転送を担当し、採否や業務規則を決めない。公開と表示はデータの正本を決める処理と保存済みデータを読む処理に分ける。 |
 
@@ -41,11 +41,11 @@
 
 ## 責務を変えるときの設計原則
 
-変更を考えたら、まず**何が見つかるようになるか、どの比較や判断が変わるか**を一つ挙げる。個社・横断探索・資金配分では変更先が異なる。
+変更を考えたら、まず**何が見つかるようになるか、どの比較や判断が変わるか**を一つ挙げる。個社調査と横断探索では変更先が異なる。
 
 - **一社の仮説**ならL3で原典を読む。個社だけの例を理由に、毎日全社を取得するバッチや必須モデルは増やさない。
 - **繰り返し比較する観測**なら、まず既存のL1を使って該当モデルだけを変える。選抜を変えるのは、どの会社を何の問いで調べるかが変わるときだけ。日米ともテクニカル非該当の財務候補はあり得る。比較対象の四半期不足による未算出は「割安でない」を意味しない。新しい一次データが不可欠な場合だけL1の取得を広げる。
-- **資金配分が変わる**ならL3の提案を変える。保有や余力によって、L2の候補や一株の事業価値を書き換えない。米国株のUSD建て一株評価の上限を、日本株の執行条件（指値・株数）と同じものとして扱わない。
+- **現在価格で割安か**を変えるのは、その株式に帰属する価値・反証・価格の変化である。ユーザーの保有や購入余力が変わっても、同じ銘柄・根拠・価格に対する判定を変えない。執行情報だけを変える場合、L1・L2と企業評価に持ち込まない。米国株のUSD建て一株評価の上限を、日本株の執行条件（指値・株数）と同じものとして扱わない。
 
 同じ規則を複数の入口で作り直さない。共通化するのは入力の意味・採用条件・失敗時の範囲・副作用が同じ部分だけ。CLIの入力、公開時の競合確認、市場別の立会・価格定義は各担当に残す。判断に寄与しなくなった変更は、使う先を確かめ、不要な計算・出力・テスト・説明と一緒に整理する。
 
