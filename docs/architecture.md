@@ -22,7 +22,7 @@
 
 - **日本株**：企業財務、企業成長、テクニカル、外部評価、市場環境が日次の生成対象。個社と市場全体の観測は分ける。[数値外部評価](../jobs/OPERATIONS.md#external-assessment-acquisition)と[業種の相対動向](reference/model-observations.md#米国の半導体と広域市場の相対動向)は用途が異なる。TradingViewの個社観測や、産業・社会の変化が特定の企業に及ぼす影響は必要に応じてL3で調べる。実装済みの日次五モデルと、L3が個社を説明する七観点は同じものではない。
 - **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。適格な入力を世代・選抜として固定し、同じ立会・証券集合に対応するSEC入力があれば企業財務と財務・成長の調査候補も載せる。[調査入口](../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)は同じRunsを読む。取得と公開は独立するため、[新規採用・維持・未発行](../jobs/OPERATIONS.md#米国株の日次入力)を分ける。
-- **判断の進め方**：日本株では[調査対象・問い・比較相手と作業の進捗](../.agents/skills/investment-judgment/SKILL.md)を固定する。同じ世代なら問いに非該当の会社も比較できる。米国株では[選抜からの調査と銘柄指定](reference/us-research-mvp.md)を区別し、日本株のOperationは使わない。[企業評価の独立査読](../engine/src/baibai_engine/investment_judgment/independent_review/lifecycle.py)と銘柄の期待値で通常の調査は完結する。別途正式な提案を記録・配信するときは本文を独立査読し、[本番の配信](../jobs/OPERATIONS.md#production-proposal-acceptance)を確認する。市場全体の判断を別に記録することは個社評価の前提ではない。
+- **判断の進め方**：日本株では[調査対象・問い・比較相手と作業の進捗](../.agents/skills/investment-judgment/SKILL.md)を固定する。同じ世代なら問いに非該当の会社も比較できる。米国株では[選抜からの調査と銘柄指定](reference/us-research-mvp.md)を区別し、日本株のOperationは使わない。通常の調査は[査読した本文と同じ版の銘柄評価](../engine/src/baibai_engine/opportunities/model.py)で完結し、旧Appの企業判断や正式提案は必要ない。別途正式な提案を記録・配信するときは本文を独立査読し、[本番の配信](../jobs/OPERATIONS.md#production-proposal-acceptance)を確認する。市場全体の判断を別に記録することは個社評価の前提ではない。
 
 ### 現在の判断に必要なものだけを残す
 
@@ -73,7 +73,7 @@
 
 - **L1 → L2**：[日米の取得処理](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)は価格の受領結果を確定してから独立した一覧を更新する。共有するのは順序であって、暦・照会範囲・保存先ではない。J-Quantsは日付、Alpacaは照会記号で取得し、再開は未確認の区間を対象にする。提供元の明示停止ではその提供元の後続取得を止め、R2の明示停止では次のR2書き込みを止める。[価格の採用基準](reference/model-observations.md#us-current-price-policy)に従い、引け後の情報を既知の引け値に混ぜない。
 - **L2 → L3**：[選抜の世代と時刻](../engine/src/baibai_engine/machine_analysis/screening/selection_query.py)を固定し、同じRunsの調査入口で銘柄とモデル根拠を確かめる。ルール変更は同じ原本で比較できるが、一時的な読取不能を値の消失や訂正とみなさない。
-- **L3 → 表示**：銘柄評価は専用の保存先から、正式提案は発行したAppから読む。モデルの公開では提案の発行・配信を確認できない。新規提案が目的なら[本番受入](../jobs/OPERATIONS.md#production-proposal-acceptance)まで通す。
+- **L3 → 表示**：銘柄評価は市場別に確定した非公開の正本から公開し、正式提案は発行したAppから読む。モデルの公開では提案の発行・配信を確認できない。新規提案が目的なら[本番受入](../jobs/OPERATIONS.md#production-proposal-acceptance)まで通す。
 
 [変更の検証](development.md#変更を検証する)は正常時と、実際に結果が変わる対照（原本未着、立会更新、保存後の再開など）を次の正規入口まで通す。すべての工程の再実行、旧版の再現、新しい監査用DBは前提にしない。
 
@@ -85,8 +85,8 @@
 | 市場入力・機械分析・候補 | [現行ポインタ](../jobs/OPERATIONS.md#machine-publication)が指すLake release・Market・Runsを組で読む。Marketは所管する未移行原本・運用状態も持つ。Runsは市場ごとの現行GenerationとSelectionを持ち、過去の任意の版は持たない。[探索の使い方](reference/screening-runtime.md)。 |
 | 経済原本 | [`indicators.sqlite`](../jobs/OPERATIONS.md#economic-acquisition) は経済L1の独立した正本。L2は同じ日次が読戻した経済DBから固定した[経済入力](../engine/src/baibai_engine/machine_analysis/generation/economic_inputs.py)を読む。 |
 | 個別の原典・受領 | 提供元ごとの原本・受領記録、または所管SQLite。米国株の[無調整SIP日足](../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py)はNY立会日別のnative受領で、Market/Runsへ系列を複製しない。指定した出典・受領を読み、後日の値で埋めない。 |
-| 銘柄評価 | [銘柄評価の保存と配信](../jobs/OPERATIONS.md#reviewed-opportunities)。専用のSQLiteに保存した[本文と査読](../engine/src/baibai_engine/opportunities/store.py)が正本。現地通貨・基準価格・期間は評価時点のもの。読取時の最新価格で再計算しない。 |
+| 銘柄評価 | [銘柄評価の保存と配信](../jobs/OPERATIONS.md#reviewed-opportunities)。[執筆用SQLite](../engine/src/baibai_engine/opportunities/store.py)は査読済みの差分を用意する場所。本番公開の正本は、[公開担当](../jobs/src/baibai_jobs/publication/opportunities.py)が既存の評価と突き合わせて保存する非公開の市場別ファイル。手元の一部の銘柄で市場全体を上書きしない。現地通貨・基準価格・期間は評価時点のもの。読取時の最新価格で再計算しない。 |
 | 従来の企業判断とReview、正式提案、進捗、台帳 | 独立した[`baibai.sqlite`](../jobs/OPERATIONS.md#application-db-を反映する)（App）。Operationは保存した対象・根拠・進捗から再開する。未保存の旧世代を現在の値で補わない。 |
-| Webの表示 | 銘柄評価は専用DBから市場別の派生データを作る。それとは別に、既存の[保有・正式提案の表示データ](../web/README.md#実装と配信)はAppと取得できたMarket観測から作る。単独の表示生成ではMarketが読めなくてもAppの内容を出せるが、未確認の時価は埋めない。`baibai-serving` のviewは派生物であり、正本ではない。 |
+| Webの表示 | 銘柄評価は指定された市場・正本のSHA-256から表示に必要な項目だけを生成する。評価ID、正本のハッシュ、市場別の配信版は意味が異なる。それとは別に、既存の[保有・正式提案の表示データ](../web/README.md#実装と配信)はAppと取得できたMarket観測から作る。単独の表示生成ではMarketが読めなくてもAppの内容を出せるが、未確認の時価は埋めない。`baibai-serving` のviewは派生物であり、正本ではない。 |
 
 Lakeの公開は、今回の必須入力・必要範囲と同じ世代であることを確認する。前世代にあった任意データや古い開始日は公開条件にしない。再利用する原本の検証と、leaseによる公開権限・条件付き切替は別に保つ。
