@@ -10,7 +10,7 @@ from baibai_engine.opportunities.model import OpportunityAssessment, ReviewedOpp
 from baibai_engine.opportunities.store import initialize_store, save_reviewed
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
 from baibai_jobs.cli import main
-from baibai_jobs.publication.opportunities import publish_current
+from baibai_jobs.publication.opportunities import publish_staged, stage_reviewed
 
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 JP_KEY = "opportunities/jp.json"
@@ -95,8 +95,6 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
 
 
 def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revision(tmp_path):
-    from baibai_jobs.publication.opportunities import publish_staged, stage_reviewed
-
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     db, update = tmp_path / "initial", tmp_path / "increment"
     _save_finding(db, ticker="A")
@@ -129,13 +127,13 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
 def test_readback_failure_recovers_same_saved_generation_and_stale_retry_cannot_undo_it(
     tmp_path, monkeypatch
 ):
-    old_db, db = tmp_path / "older.sqlite", tmp_path / "latest.sqlite"
-    initialize_store(old_db)
-    row = _save_finding(db)
-    serving = CheckedMemoryR2Store()
-    first = publish_current(
-        old_db, "JP", serving=serving, expected_version="absent", published_at=NOW
-    )
+    db = tmp_path / "latest.sqlite"
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    _save_finding(db)
+    old = stage_reviewed(db, "JP", private=private)
+    publish_staged("JP", old, private=private, serving=serving, now=NOW)
+    row = _save_finding(db, when=NOW + timedelta(days=1), reason="Updated.")
+    digest = stage_reviewed(db, "JP", private=private)
     get = serving.get_checked_object
     with monkeypatch.context() as patch:
 
@@ -146,49 +144,38 @@ def test_readback_failure_recovers_same_saved_generation_and_stale_retry_cannot_
 
         patch.setattr(serving, "get_checked_object", fail_after_put)
         with pytest.raises(LakePublishError, match="readback"):
-            publish_current(db, "JP", serving=serving, expected_version=first, published_at=NOW)
-    # No second save or object write: the previously unacknowledged value actually arrived.
-    latest = publish_current(
-        db, "JP", serving=serving, expected_version=first, published_at=NOW + timedelta(minutes=4)
+            publish_staged("JP", digest, private=private, serving=serving, now=NOW)
+    # Recovery uses the durable source, never the originating local DB.
+    db.unlink()
+    latest = publish_staged(
+        "JP", digest, private=private, serving=serving, now=NOW + timedelta(minutes=4)
     )
     before = serving.values[JP_KEY].body
     assert json.loads(before)["items"] == [row]
     assert json.loads(before)["generation"] == latest
     assert json.loads(before)["published_at"] == NOW.isoformat()
     with pytest.raises(LakeCASConflict):
-        publish_current(
-            old_db,
-            "JP",
-            serving=serving,
-            expected_version=first,
-            published_at=NOW + timedelta(days=1),
-        )
+        publish_staged("JP", old, private=private, serving=serving, now=NOW + timedelta(days=1))
     assert serving.put_keys == [JP_KEY, JP_KEY]
     assert serving.values[JP_KEY].body == before
 
 
 def test_racing_writer_wins_without_automatic_rebase(tmp_path, monkeypatch):
-    previous_db, local_db, winner_db = (tmp_path / name for name in ("previous", "local", "winner"))
-    initialize_store(previous_db)
-    _save_finding(local_db)
-    # A separately reviewed value, not a new local save attempted by either publisher.
-    _save_finding(winner_db, ticker="DIFFERENT")
-    serving = CheckedMemoryR2Store()
-    previous = publish_current(
-        previous_db, "JP", serving=serving, expected_version="absent", published_at=NOW
-    )
+    db = tmp_path / "reviewed.sqlite"
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    _save_finding(db)
+    old = stage_reviewed(db, "JP", private=private)
     put = serving.put_file
 
     def race(key, path, **options):
         monkeypatch.setattr(serving, "put_file", put)
-        publish_current(
-            winner_db, "JP", serving=serving, expected_version=previous, published_at=NOW
-        )
+        _save_finding(db, ticker="SECOND")
+        newer = stage_reviewed(db, "JP", private=private)
+        publish_staged("JP", newer, private=private, serving=serving, now=NOW)
         return put(key, path, **options)
 
     monkeypatch.setattr(serving, "put_file", race)
     with pytest.raises(LakeCASConflict):
-        publish_current(
-            local_db, "JP", serving=serving, expected_version=previous, published_at=NOW
-        )
-    assert [r["ticker"] for r in json.loads(serving.values[JP_KEY].body)["items"]] == ["DIFFERENT"]
+        publish_staged("JP", old, private=private, serving=serving, now=NOW)
+    tickers = [r["ticker"] for r in json.loads(serving.values[JP_KEY].body)["items"]]
+    assert tickers == ["DEMO", "SECOND"]
