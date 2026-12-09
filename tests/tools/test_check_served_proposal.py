@@ -238,7 +238,7 @@ def test_current_display_is_not_case_completion(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(
-    "damage", ["foreign_ticker", "wrong_price", "wrong_selection", "malformed"]
+    "damage", ["foreign_ticker", "wrong_price", "wrong_selection", "past_body", "malformed"]
 )
 def test_rejects_unverified_current_bytes_without_leaking_inputs(fixed, capsys, damage):
     case, published, latest = fixed
@@ -247,6 +247,8 @@ def test_rejects_unverified_current_bytes_without_leaking_inputs(fixed, capsys, 
         body["proposal"]["items"][0]["ticker"] = "private-unexpected-ticker"
     elif damage == "wrong_price":
         body["proposal"]["items"][0]["terms"]["limit_price_yen"] = "999"
+    elif damage == "past_body":
+        body["history"] = {"proposals": [{"reason": "private-obsolete-proposal"}]}
     elif damage == "wrong_selection":
         body["proposal"]["saved_market_context"] = {"selection_sha256": "0" * 64}
     latest.write_text(
