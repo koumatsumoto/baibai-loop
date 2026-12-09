@@ -14,7 +14,6 @@ from tests.helpers.external_assessment_observations import RECEIVED, rating, val
 
 from baibai_engine.machine_analysis.models.external_assessment.analysis import analyze
 from baibai_engine.machine_analysis.observations.external_assessments.history import (
-    AnalystRatingHistory,
     ModelValuationHistory,
     ObservationHistory,
 )
@@ -55,7 +54,6 @@ def test_replay_exact_time_and_new_receive_keep_history(tmp_path):
     history = read_observations(db, "1234", later.fetched_at_utc)
     assert history.model_valuations[0].latest == later
     assert history.model_valuations[0].previous == first
-    assert history.analyst_ratings[0].latest == rating()
     assert first.snapshot_date.isoformat() == "2026-10-11"
     assert first.fetched_at_utc.microsecond == 123456
 
@@ -149,7 +147,10 @@ def test_conflicting_replay_rolls_back_entire_multi_dataset_batch(tmp_path):
     history = read_observations(db, "1234", RECEIVED + timedelta(days=1))
     assert history.model_valuations[0].latest == first
     assert history.model_valuations[0].previous is None
-    assert history.analyst_ratings == ()
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM external_assessment_analyst_rating_observations"
+        ).fetchone() == (0,)
 
 
 def test_cutoff_selects_latest_missing_instead_of_old_nonnull(tmp_path):
@@ -173,7 +174,7 @@ def test_cutoff_selects_latest_missing_instead_of_old_nonnull(tmp_path):
 
 def test_empty_current_store_and_missing_file_are_unobserved(tmp_path):
     db = tmp_path / "market.sqlite"
-    assert read_observations(db, "1234", RECEIVED).analyst_ratings == ()
+    assert read_observations(db, "1234", RECEIVED).model_valuations == ()
     assert not db.exists()
     open_connection(db).close()
     result = analyze(read_observations(db, "1234", RECEIVED), evaluated_at=RECEIVED)
@@ -261,12 +262,6 @@ def test_one_unknown_count_blocks_same_population_comparison(previous_count, lat
                 latest=valuation(
                     later_at, consensus_target=1300, consensus_target_count=latest_count
                 ),
-            ),
-        ),
-        analyst_ratings=(
-            AnalystRatingHistory(
-                previous=rating(rating_count=previous_count),
-                latest=rating(later_at, rating=4, rating_count=latest_count),
             ),
         ),
     )

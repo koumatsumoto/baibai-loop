@@ -53,16 +53,9 @@ def test_new_generation_drops_retired_values_without_altering_inputs_or_survivor
                 )
             ),
         ),
-        analyst_ratings=(legacy_ratings,),
-        minkabu=AnalystForecastHistory(latest=forecast),
     )
     before = history.model_dump_json()
     fresh = generate_external_assessment(history, evaluated_at=cutoff)
-    no_retired = generate_external_assessment(
-        history.model_copy(update={"analyst_ratings": (), "minkabu": AnalystForecastHistory()}),
-        evaluated_at=cutoff,
-    )
-    assert fresh == no_retired
     assert "tradingview" not in fresh.model_dump(mode="json")
     assert fresh.analyst_ratings == ()
     assert fresh.minkabu.latest is fresh.minkabu.previous is None
@@ -103,7 +96,7 @@ def test_new_generation_drops_retired_values_without_altering_inputs_or_survivor
                 },
             }
         ],
-        minkabu=history.minkabu.model_dump(mode="json"),
+        minkabu=AnalystForecastHistory(latest=forecast).model_dump(mode="json"),
     )
     saved = ExternalAssessment.model_validate(old_payload)
     original = saved.model_dump_json()
@@ -123,7 +116,9 @@ def test_new_generation_drops_retired_values_without_altering_inputs_or_survivor
     assert oldest.analyst_ratings == saved.analyst_ratings
 
 
-def test_current_reads_do_not_query_retired_tables_while_history_reads_do(tmp_path, monkeypatch):
+def test_current_reads_only_use_active_sources_and_leave_all_observations_intact(
+    tmp_path, monkeypatch
+):
     import baibai_engine.machine_analysis.observations.external_assessments.reader as reader
     from baibai_engine.machine_analysis.generation.runners.external_assessment import (
         external_assessment,
@@ -151,12 +146,8 @@ def test_current_reads_do_not_query_retired_tables_while_history_reads_do(tmp_pa
     assert current.model_valuations[0].inputs.latest == valuation()
     assert current.analyst_ratings == ()
     assert set(calls).isdisjoint({ANALYST_RATING_TABLE, ANALYST_FORECAST_TABLE})
-    population = reader.read_observation_population(
-        path, tickers=("1234",), cutoff=RECEIVED, include_retired=False
-    )
-    assert population["1234"].analyst_ratings == ()
+    population = reader.read_observation_population(path, tickers=("1234",), cutoff=RECEIVED)
+    assert population["1234"].model_valuations[0].latest == valuation()
+    assert reader.read_observations(path, "1234", RECEIVED) == population["1234"]
     assert set(calls).isdisjoint({ANALYST_RATING_TABLE, ANALYST_FORECAST_TABLE})
-    saved = reader.read_observations(path, "1234", RECEIVED)
-    assert saved.analyst_ratings[0].latest == rating()
-    assert {ANALYST_RATING_TABLE, ANALYST_FORECAST_TABLE} <= set(calls)
     assert path.read_bytes() == before

@@ -97,7 +97,4 @@ class ObservationHistory(FrozenModel):
         default=None, exclude_if=lambda value: value is None
     )
     model_valuations: tuple[ModelValuationHistory, ...] = ()
-    analyst_ratings: tuple[AnalystRatingHistory, ...] = ()
     quants_scores: tuple[QuantsScoreHistory, ...] = ()
-    tradingview: TradingViewHistory = Field(default_factory=TradingViewHistory)
-    minkabu: AnalystForecastHistory = Field(default_factory=AnalystForecastHistory)

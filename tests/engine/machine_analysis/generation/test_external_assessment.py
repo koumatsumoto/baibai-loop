@@ -5,8 +5,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -15,7 +14,6 @@ from tests.helpers.external_assessment_observations import RECEIVED, rating, val
 from baibai_engine.cli.external_assessment import main
 from baibai_engine.machine_analysis.generation.runners.external_assessment import (
     external_assessment,
-    generate_external_assessment,
 )
 from baibai_engine.machine_analysis.models.external_assessment.analysis import analyze
 from baibai_engine.machine_analysis.models.external_assessment.models import (
@@ -110,14 +108,7 @@ def test_population_read_keeps_each_company_history_separate_and_matches_single_
         ),
     ]
     save_observations(path, rows)
-    tv_row(path, RECEIVED, ticker="1234", price_target_average=1100)
-    tv_row(path, RECEIVED + timedelta(minutes=1), ticker="5678", price_target_average=2200)
-    tv_row(path, RECEIVED, ticker="4321")
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute(f"UPDATE {TABLE} SET fetched_at_utc='invalid' WHERE ticker='4321'")
     cutoff = RECEIVED + timedelta(days=1)
-    with pytest.raises(ValueError, match="Invalid isoformat string"):
-        read_observations(path, "4321", cutoff)
     assert read_observation_population(path, tickers=(), cutoff=cutoff) == {}
     population = read_observation_population(path, tickers=("1234", "5678", "9999"), cutoff=cutoff)
     for ticker, history in population.items():
@@ -126,7 +117,6 @@ def test_population_read_keeps_each_company_history_separate_and_matches_single_
     assert population["1234"].model_valuations[0].previous.consensus_target == 1100
     assert population["5678"].model_valuations[0].previous.consensus_target == 2100
     assert population["9999"].model_valuations == ()
-    assert population["9999"].tradingview.latest is None
 
 
 def test_original_origin_groups_do_not_merge_different_models_into_votes(tmp_path):
@@ -150,7 +140,6 @@ def test_original_origin_groups_do_not_merge_different_models_into_votes(tmp_pat
     assert groups["Monex Scouter model"][0].metric == "per_company_forecast"
     assert result.model_valuations[0].inputs.latest.consensus_target == 1200
     assert result.analyst_ratings == ()
-    assert read_observations(path, "1234", result.cutoff).analyst_ratings[0].latest.rating == 3.5
     assert not hasattr(result, "composite_score")
 
 
@@ -167,40 +156,6 @@ def test_quants_native_scores_keep_separate_scale_and_basis_dates(tmp_path):
     assert result.comparisons[0].delta == 2
     assert result.comparisons[6].delta == 5
     assert result.comparisons[1].state == "missing"
-
-
-def test_historical_tradingview_receipts_keep_zero_null_and_unresolved_distinct(tmp_path):
-    path = tmp_path / "market.sqlite"
-    first = datetime(2026, 10, 9, 7, 0, tzinfo=UTC)
-    second = first + timedelta(days=1)
-    third = second + timedelta(days=1)
-    tv_row(path, first, eps_forecast_next_fy=0, quote_currency="JPY", quote_close=100)
-    tv_row(path, second, quote_currency="JPY", quote_close=101)
-    tv_row(path, third, status="unresolved")
-    received = read_observations(path, "1234", first).tradingview.latest
-    assert received.eps_forecast_next_fy == 0
-    assert received.estimate_currency is None
-    assert received.quote_currency == "JPY"
-    missing = read_observations(path, "1234", second).tradingview
-    assert missing.previous.eps_forecast_next_fy == 0
-    assert missing.latest.fetch_status == "ok"
-    assert missing.latest.eps_forecast_next_fy is None
-    assert read_observations(path, "1234", third).tradingview.latest.fetch_status == "unresolved"
-    assert (
-        read_observations(path, "1234", first - timedelta(microseconds=1)).tradingview.latest
-        is None
-    )
-
-
-def test_exact_received_cutoff_does_not_include_later_same_day_microsecond(tmp_path):
-    path = tmp_path / "market.sqlite"
-    cutoff = datetime(2026, 10, 10, 7, tzinfo=UTC)
-    # TradingView stores ISO strings with optional fractional seconds.
-    tv_row(path, cutoff, eps_forecast_next_fy=10)
-    # One snapshot/day is immutable; use a distinct ticker for a future receipt.
-    tv_row(path, cutoff + timedelta(microseconds=1), ticker="5678", eps_forecast_next_fy=99)
-    assert read_observations(path, "5678", cutoff).tradingview.latest is None
-    assert read_observations(path, "1234", cutoff).tradingview.latest.eps_forecast_next_fy == 10
 
 
 def test_query_and_public_show_have_no_network_or_writes(tmp_path, monkeypatch, capsys):
@@ -261,57 +216,6 @@ assert not any(name.startswith("baibai_jobs.maintenance.tradingview") for name i
     )
 
 
-def test_historical_observations_keep_reported_period_and_original_values(tmp_path):
-    path = tmp_path / "market.sqlite"
-    first = datetime(2026, 10, 9, 7, tzinfo=UTC)
-    original = {
-        "eps_forecast_next_fy": -7,
-        "price_target_average": 100,
-        "revenue_forecast_next_fy": 300,
-    }
-    revised = {name: value + 1 for name, value in original.items()}
-    metadata = dict(
-        target_period_label="FY2027",
-        target_period_end="2027-03-31",
-        estimate_currency="JPY",
-        estimate_unit="currency",
-    )
-    tv_row(path, first, **original, **metadata)
-    tv_row(path, first + timedelta(days=1), **revised, **metadata)
-    result = read_observations(path, "1234", RECEIVED + timedelta(days=2)).tradingview
-    for receipt, values in ((result.latest, revised), (result.previous, original)):
-        assert receipt.target_period_label == "FY2027"
-        assert receipt.target_period_end == "2027-03-31"
-        assert {name: getattr(receipt, name) for name in original} == values
-
-
-@pytest.mark.parametrize("stored_offset", [-7, 0, 9])
-@pytest.mark.parametrize("cutoff_offset", [-7, 0, 9])
-@pytest.mark.parametrize("fraction", [0, 123456])
-def test_tradingview_population_and_single_reads_agree_at_subsecond_and_offset_boundaries(
-    tmp_path, stored_offset, cutoff_offset, fraction
-):
-    from datetime import timezone
-
-    path = tmp_path / "market.sqlite"
-    # Includes the JST day rollover and ISO strings with/without fractional seconds.
-    cutoff = datetime(2026, 10, 10, 15, microsecond=fraction, tzinfo=UTC)
-    stored_zone = timezone(timedelta(hours=stored_offset))
-    requested_cutoff = cutoff.astimezone(timezone(timedelta(hours=cutoff_offset)))
-    for ticker, shift in (("1001", -1), ("1002", 0), ("1003", 1)):
-        received = (cutoff + timedelta(microseconds=shift)).astimezone(stored_zone)
-        tv_row(path, received, ticker=ticker, eps_forecast_next_fy=1)
-    population = read_observation_population(
-        path, tickers=("1001", "1002", "1003"), cutoff=requested_cutoff
-    )
-    assert {ticker for ticker, row in population.items() if row.tradingview.latest is not None} == {
-        "1001",
-        "1002",
-    }
-    for ticker, history in population.items():
-        assert read_observations(path, ticker, requested_cutoff) == history
-
-
 def test_show_parser_does_not_import_acquisition_or_store_implementations():
     subprocess.run(
         [
@@ -333,32 +237,29 @@ assert "baibai_engine.machine_analysis.observations.external_assessments.store" 
     )
 
 
-def test_generation_omits_historic_tradingview_even_when_given_raw_history(tmp_path):
-    path = tmp_path / "market.sqlite"
-    tv_row(path, RECEIVED, eps_forecast_next_fy=10, quote_close=100)
-    save_observations(path, [valuation()])
-    before = path.read_bytes()
-    cutoff = RECEIVED + timedelta(days=30)
-    history = read_observations(path, "1234", cutoff)
-    assert history.tradingview.latest.eps_forecast_next_fy == 10
-    frozen = history.model_dump_json()
-    generated = generate_external_assessment(history, evaluated_at=cutoff)
-    assert generated.method_version == SINGLE_CUTOFF_METHOD_VERSION
-    assert "tradingview" not in generated.model_dump(mode="json")
-    assert generated.model_valuations == read(path, cutoff).model_valuations
-    assert history.model_dump_json() == frozen
-    assert path.read_bytes() == before
-
-
 def test_saved_tradingview_revisions_are_read_without_reinterpretation(tmp_path):
     path = tmp_path / "market.sqlite"
-    tv_row(path, RECEIVED, eps_forecast_next_fy=10, quote_close=100)
-    history = read_observations(path, "1234", RECEIVED)
+    from baibai_engine.machine_analysis.observations.external_assessments.history import (
+        TradingViewHistory,
+        TradingViewObservation,
+    )
+
+    stored = TradingViewHistory(
+        latest=TradingViewObservation(
+            snapshot_date=RECEIVED.date(),
+            ticker="1234",
+            provider_symbol="TSE:1234",
+            fetched_at_utc=RECEIVED,
+            fetch_status="ok",
+            eps_forecast_next_fy=10,
+            quote_close=100,
+        )
+    )
     historical = read(path, RECEIVED).model_dump(mode="json")
     historical.update(
         method_version="same-series-v8-tradingview-receipts",
         tradingview={
-            "inputs": history.tradingview.model_dump(mode="json"),
+            "inputs": stored.model_dump(mode="json"),
             "availability": "forecast_fields_present",
             "forecast_fields": ["eps_forecast_next_fy"],
             "comparison_basis": "metric_period_mapping_unconfirmed",
@@ -390,7 +291,7 @@ def test_saved_tradingview_revisions_are_read_without_reinterpretation(tmp_path)
         ExternalAssessment.model_validate(historical)
 
 
-def test_current_show_and_population_do_not_query_tradingview(tmp_path, monkeypatch, capsys):
+def test_current_show_and_population_ignore_retired_tradingview(tmp_path, monkeypatch, capsys):
     from baibai_engine.machine_analysis.observations.external_assessments import reader
 
     path = tmp_path / "market.sqlite"
@@ -398,16 +299,21 @@ def test_current_show_and_population_do_not_query_tradingview(tmp_path, monkeypa
     marker = valuation(consensus_target_origin="IFIS")
     save_observations(path, [marker])
     before = path.read_bytes()
-    assert read_observations(path, "1234", RECEIVED).tradingview.latest.eps_forecast_next_fy == 10
+    open_reader = reader.connect_read_only
 
-    def no_tradingview(*args, **kwargs):
-        pytest.fail("current external assessment queried retired TradingView inputs")
+    def open_without_retired_reads(path):
+        connection = open_reader(path)
+        connection.set_authorizer(
+            lambda action, table, *_: (
+                sqlite3.SQLITE_DENY
+                if action == sqlite3.SQLITE_READ and table == TABLE
+                else sqlite3.SQLITE_OK
+            )
+        )
+        return connection
 
-    monkeypatch.setattr(reader, "tradingview_rows_at_cutoff", no_tradingview)
-    result = read_observation_population(
-        path, tickers=("1234",), cutoff=RECEIVED, include_retired=False
-    )
-    assert result["1234"].tradingview.latest is None
+    monkeypatch.setattr(reader, "connect_read_only", open_without_retired_reads)
+    result = read_observation_population(path, tickers=("1234",), cutoff=RECEIVED)
     assert result["1234"].model_valuations[0].latest == marker
     assert (
         main(["show", "--db", str(path), "--ticker", "1234", "--cutoff", RECEIVED.isoformat()]) == 0
@@ -460,36 +366,6 @@ def test_quants_success_not_computed_success_history_keeps_missing_latest_at_cut
         assert not at_recovery.comparisons[index].comparable
 
 
-def test_tradingview_history_only_decodes_latest_two_rows_per_ticker(tmp_path, monkeypatch):
-    from baibai_engine.machine_analysis.observations.external_assessments.history import (
-        TradingViewObservation,
-    )
-
-    path = tmp_path / "market.sqlite"
-    for offset in range(12):
-        for ticker in ("1234", "5678"):
-            tv_row(
-                path,
-                RECEIVED + timedelta(days=offset),
-                ticker=ticker,
-                eps_forecast_next_fy=offset,
-            )
-    cutoff = RECEIVED + timedelta(days=10)
-    validated = []
-    original = TradingViewObservation.model_validate
-
-    def counted(cls, value, *args, **kwargs):
-        validated.append((value["ticker"], value["snapshot_date"]))
-        return original(value, *args, **kwargs)
-
-    monkeypatch.setattr(TradingViewObservation, "model_validate", classmethod(counted))
-    population = read_observation_population(path, tickers=("1234", "5678"), cutoff=cutoff)
-    for history in population.values():
-        assert history.tradingview.latest.eps_forecast_next_fy == 10
-        assert history.tradingview.previous.eps_forecast_next_fy == 9
-    assert len(validated) == 4
-
-
 @pytest.mark.parametrize("same_day_previous", [False, True])
 def test_only_generation_monex_ranks_within_the_jst_day_even_with_two_later_receipts(
     tmp_path, same_day_previous
@@ -510,8 +386,6 @@ def test_only_generation_monex_ranks_within_the_jst_day_even_with_two_later_rece
     ]
     only_later = [valuation(b, ticker="8888")]
     save_observations(path, [*mono, *other, *only_later])
-    tv_row(path, a, price_target_average=800)
-    tv_row(path, b, price_target_average=900)
     window = MonexGenerationWindow(as_of=as_of, received_through=cutoff)
     histories = read_observation_population(
         path, tickers=("1234", "8888"), cutoff=cutoff, monex_window=window
@@ -527,7 +401,6 @@ def test_only_generation_monex_ranks_within_the_jst_day_even_with_two_later_rece
     assert by_source["other"] == legacy["other"]
     assert "tradingview" not in daily.model_dump(mode="json")
     assert "tradingview" not in single.model_dump(mode="json")
-    assert histories["1234"].tradingview.latest.fetched_at_utc == b
     assert (by_source["monex"].inputs.latest, by_source["monex"].inputs.previous) == (last, prior)
     assert by_source["monex"].comparisons[0].delta == 20
     assert {

@@ -9,17 +9,9 @@ from tests.helpers.external_assessment_html import minkabu_html as html
 from tests.helpers.external_assessment_html import no_coverage_html
 from tests.helpers.external_assessment_responses import seed_response
 
-from baibai_engine.machine_analysis.models.external_assessment.analysis import analyze
-from baibai_engine.machine_analysis.observations.external_assessments.history import (
-    AnalystForecastHistory,
-    ObservationHistory,
-)
 from baibai_engine.machine_analysis.observations.external_assessments.normalization import (
     ParseError,
     minkabu,
-)
-from baibai_engine.machine_analysis.observations.external_assessments.reader import (
-    read_observations,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.rebuild import (
     rebuild_attempts,
@@ -97,7 +89,7 @@ def test_alphanumeric_ticker():
     assert parse(ticker="130A").ticker == "130A"
 
 
-def test_l1_replay_immutable_history_and_exact_cutoff(tmp_path):
+def test_l1_replay_preserves_each_distinct_receipt(tmp_path):
     db = tmp_path / "market.sqlite"
     attempt = str(uuid4())
     with closing(open_connection(db)) as conn:
@@ -117,27 +109,8 @@ def test_l1_replay_immutable_history_and_exact_cutoff(tmp_path):
     assert save_observations(db, [parse()]) == 0
     later = parse(html(eps="7"), at=NOW + timedelta(days=1))
     assert save_observations(db, [later]) == 1
-    before = read_observations(db, "7203", NOW - timedelta(microseconds=1))
-    assert before.minkabu.latest is None
-    current = read_observations(db, "7203", NOW)
-    assert current.minkabu.latest == parse()
-    assert current.minkabu.previous is None
-    assert analyze(current, evaluated_at=NOW).minkabu.latest is None
-    history = read_observations(db, "7203", NOW + timedelta(days=1))
-    assert history.minkabu.latest == later
-    assert history.minkabu.previous == parse()
     with pytest.raises(ObservationConflictError):
         save_observations(db, [parse(html(eps="9"))])
-
-
-def test_new_analysis_ignores_retired_history_without_mutating_it():
-    for row in (parse(), parse(at=NOW + timedelta(seconds=1)), parse(ticker="130A")):
-        history = ObservationHistory(
-            ticker="7203", cutoff=NOW, minkabu=AnalystForecastHistory(latest=row)
-        )
-        before = history.model_dump_json()
-        assert analyze(history, evaluated_at=NOW).minkabu.latest is None
-        assert history.model_dump_json() == before
 
 
 @pytest.mark.parametrize("linked", [False, True])
@@ -166,7 +139,7 @@ def test_explicit_identified_no_coverage_is_not_zero_or_an_http_error(tmp_path, 
     assert row.target_price_yen is None
     db = tmp_path / "market.sqlite"
     assert save_observations(db, [row]) == 1
-    assert read_observations(db, "130A", NOW).minkabu.latest == row
+    assert save_observations(db, [row]) == 0
 
 
 @pytest.mark.parametrize(
@@ -263,7 +236,7 @@ def test_no_coverage_cannot_carry_values_and_available_requires_display_date():
         AnalystForecastObservation(**base, availability="not_covered", strong_buy_count=0)
 
 
-def test_later_no_coverage_does_not_leave_previous_forecast_as_latest(tmp_path):
+def test_saved_no_coverage_does_not_replace_prior_forecast_receipt(tmp_path):
     db = tmp_path / "market.sqlite"
     earlier = parse(ticker="130A")
     later = minkabu.parse_html(
@@ -272,11 +245,15 @@ def test_later_no_coverage_does_not_leave_previous_forecast_as_latest(tmp_path):
         source_url=minkabu.profile_url("130A"),
         fetched_at_utc=NOW + timedelta(days=1),
     )
-    save_observations(db, [earlier, later])
-    history = read_observations(db, "130A", NOW + timedelta(days=1)).minkabu
-    assert history.latest == later
-    assert history.previous == earlier
-    assert read_observations(db, "130A", NOW).minkabu.latest == earlier
+    assert save_observations(db, [earlier, later]) == 2
+    with closing(open_connection(db)) as conn:
+        rows = conn.execute(
+            "SELECT availability, target_price_yen FROM external_assessment_analyst_forecast_observations ORDER BY fetched_at_utc"
+        ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        (earlier.availability, earlier.target_price_yen),
+        ("not_covered", None),
+    ]
 
 
 def current_card_only_html(ticker="7203"):
