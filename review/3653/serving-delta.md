@@ -1,0 +1,59 @@
+# #3653 配信・契約の差分台帳
+
+事前の[全追跡走査と207候補](retire-inventory.md)への追加判定。旧公開2ルートの専用配信、列挙、診断、プレビュー契約とテストのみを削除し、日米評価・資産・認証は保持。作業SHA `b70f754` の差分を統合ドラフト `42f47d97` に載せた。mainと本番は未変更。旧オブジェクトは削除しない。
+
+| ファイル | 判定 | 差分の根拠 |
+|---|---|---|
+| `engine/src/baibai_engine/cli/app_publish_preflight.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `jobs/scripts/publish.sh` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `jobs/scripts/r2_transfer.sh` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `pyproject.toml` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/engine/investment_judgment/trade_proposal/test_hold_reservation_warning.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/engine/investment_judgment/trade_proposal/test_original_buy_records_context.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/engine/investment_judgment/trade_proposal/test_price_conditional_advisory.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/engine/investment_judgment/trade_proposal/test_proposal_records.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/engine/investment_judgment/trade_proposal/test_proposal_service.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/engine/investment_judgment/trade_proposal/test_published_market_evidence.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/engine/investment_judgment/workflow/test_model_to_proposal_integration.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/helpers/r2_transfer.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/helpers/serving.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/jobs/integration/test_us_daily_handoff.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/jobs/scripts/test_cloud_r2_transfer.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/jobs/scripts/test_publish_script.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/jobs/workflows/test_private_application_logs.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/tools/test_check_served_proposal.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/tools/test_check_served_us_proposal.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_deferred_holding_origin.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_latest_no_legacy_dependency.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_portfolio_hydration.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/web/test_portfolio_listing.py` | 現行保全の追加 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/web/test_retained_portfolio_surface.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/web/test_saved_assessment_refresh.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_assessment_sources.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_assessment_thesis.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_buy_comparison.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_buy_delay.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_deferred_holding.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_hold_quote_comparison.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_holding_position.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_price_value_case.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_proposal_cash.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_proposal_market_context.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_proposal_readmodel.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_proposal_surface.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_saved_sell_limit_comparison.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tests/web/test_serving_contract.py` | 現行保全の追加 | 契約・資産・現行評価の残存仕様を照合 |
+| `tests/web/test_us_proposal_materialize.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `tools/diagnostics/check_served_proposal.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `web/backend/src/baibai_web/contracts_export.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `web/backend/src/baibai_web/materialize.py` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `web/backend/src/baibai_web/readmodel/builders/proposal.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `web/backend/src/baibai_web/readmodel/perspective_vocabulary.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `web/backend/src/baibai_web/readmodel/proposal_models.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `web/backend/src/baibai_web/readmodel/us_proposal_models.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `web/backend/src/baibai_web/sources/proposal.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `web/backend/src/baibai_web/sources/us_proposal.py` | 旧専用を削除 | 旧配信・専用検証の専用経路 |
+| `web/contracts/read-model.schema.json` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `web/contracts/routes.json` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `web/edge/tests/index.test.ts` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
+| `web/frontend/src/api/types.ts` | 旧依存を除いて維持 | 契約・資産・現行評価の残存仕様を照合 |
