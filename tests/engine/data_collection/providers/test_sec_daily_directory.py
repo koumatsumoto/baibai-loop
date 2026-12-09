@@ -77,10 +77,32 @@ def test_only_canonical_master_members_are_observed_and_own_receipt_is_preserved
     assert directory.receipt_id == receipt.receipt_id
 
 
+@pytest.mark.parametrize("path", ["daily-index/2026/QTR4/", "daily-index/2026/QTR4"])
+def test_public_edgar_relative_catalog_reads_only_the_requested_quarter(path):
+    # Shape of the official quarterly index.json, with just two members retained.
+    body = json.dumps(
+        {
+            "directory": {
+                "name": path,
+                "parent-dir": "../",
+                "item": [
+                    {"name": "company.20261001.idx", "type": "file"},
+                    {"name": "master.20261001.idx", "type": "file"},
+                ],
+            }
+        }
+    ).encode()
+    result = read_sec_daily_directory(_receipt(body), cutoff=_RECEIVED)
+    assert isinstance(result, SecDailyDirectory)
+    assert result.days == (date(2026, 10, 1),)
+
+
 @pytest.mark.parametrize(
     "body",
     [
         b'{"directory":{"name":"wrong","item":[]}}',
+        json.dumps(_directory([], path="daily-index/2026/QTR3/")).encode(),
+        json.dumps(_directory([], path="other/daily-index/2026/QTR4/")).encode(),
         b'{"directory":{"name":"/Archives/edgar/daily-index/2026/QTR4","item":{"oops":1}}}',
         b'{"directory":{"name":"/Archives/edgar/daily-index/2026/QTR4","item":[],"item":[]}}',
         json.dumps(_directory(["master.20261131.idx"])).encode(),
