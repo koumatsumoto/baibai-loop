@@ -48,6 +48,15 @@ def _fixed_case_completed(connection: sqlite3.Connection, proposal: TradeProposa
     )
 
 
+def _matches_ready_view(captured: dict[str, object], proposal: dict[str, object]) -> bool:
+    return (
+        captured.keys() == {"generated_at", "status", "error", "proposal"}
+        and captured["status"] == "ready"
+        and captured["error"] is None
+        and encode_json(captured["proposal"]) == encode_json(proposal)
+    )
+
+
 def _check_us_view(args: argparse.Namespace) -> int:
     stage = "captured_us_clock"
     try:
@@ -68,12 +77,7 @@ def _check_us_view(args: argparse.Namespace) -> int:
         print(f"PASS {stage}")
 
         stage = "captured_us_proposal"
-        if not (
-            set(captured) == {"generated_at", "status", "error", "proposal"}
-            and captured["status"] == "ready"
-            and captured["error"] is None
-            and encode_json(captured["proposal"]) == encode_json(latest.model_dump(mode="json"))
-        ):
+        if not _matches_ready_view(captured, latest.model_dump(mode="json")):
             raise ValueError
         print(f"PASS {stage}")
     except Exception:
@@ -123,13 +127,11 @@ def main(argv: list[str] | None = None) -> int:
             latest = json.loads(args.latest_json.read_bytes())
             generated_at = datetime.fromisoformat(latest["generated_at"])
             if not (
-                latest["status"] == "ready"
-                and latest["error"] is None
-                and generated_at.utcoffset() is not None
+                generated_at.utcoffset() is not None
                 and expected.published_at <= generated_at
                 and all(row.recorded_at <= generated_at for row in expected.corrections)
                 and all(row.recorded_at <= generated_at for row in expected.human_reports)
-                and encode_json(latest["proposal"]) == encode_json(expected.model_dump(mode="json"))
+                and _matches_ready_view(latest, expected.model_dump(mode="json"))
             ):
                 raise ValueError
             print(f"PASS {stage}")
