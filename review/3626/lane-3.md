@@ -1,18 +1,10 @@
 # 3. Web読取りと導線
 
-[全体索引](README.md)。対象コミット `ac49bda055fe61684a795457cd7a10070c2c0290`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `710dd2ff572e714144521c338a58732eeecd932a`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
-## 入口・データ正本・切替対象：個別確認済み（9）
+## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
-- [x] `web/frontend/public/manifest.webmanifest` | `34ff4ae43ee6f362d7a2e5553c3309097ae88271` | — | 変更候補を実装・確認済み：現行は read-only 運用ダッシュボード、start_url=/。候補版でURLを保ちながら割安評価と資産状況の説明に変更。brand.test の実manifest/icon読取とルート試験を照合。 #3634候補blob `96d64dd08c41a4931984b643db8eacde8fee0880`。本番切替未。
-- [x] `web/frontend/src/App.tsx` | `144538bdd3b355e2acd3a84a12552163e1f95460` | O:24,P:23 | 変更候補を実装・確認済み：現行 / は DashboardPage で、評価は /opportunities/:market のみ。候補版は同じPasswordGate内で実ルート定義を使い、ホームをJP評価へreplaceし、台帳を/portfolioに移す。nav.test の実ルート5件を比較。 #3634候補blob `bbfe592488fe618c837a15e2b4264346461096d8`。本番切替未。
-- [x] `web/frontend/src/components/AppShell.tsx` | `48138410bea55b1d3eb17fb2e240474db94ac3ec` | — | 変更候補を実装・確認済み：現行3主タブと資産用アイコンを読取り。候補は評価・資産状況の2タブで両市場表示中の選択先を保持。nav.test が実ナビの順序、href、aria-currentを検査。 #3634候補blob `93143abcfe8f410f87a5001217b51dacc8705337`。本番切替未。
-- [x] `web/frontend/src/components/OpportunityDetail.tsx` | `d00fa38fa3b66ddbf8a32dff99bbfc65ec21afbe` | O:1 | 変更候補を実装・確認済み：現行の詳細で評価額/通貨、割安度、収益率、根拠・反証を分離。候補は通貨/割合の統一書式へ。opportunities.test の20%割安・25%上昇余地・期待未算出の別表示を照合。 #3634候補blob `c61ca9c5af8293bfc577306316258f8514ba24ed`。本番切替未。
-- [x] `web/frontend/src/lib/format.ts` | `d919fdba375b4f3162ceb44e9477c90d13d92ed2` | — | 変更候補を実装・確認済み：現行は台帳の円・既に100倍した百分率の書式。候補は公開評価の通貨付き文字列と比率を独立に整形。format.test/opportunities.test により既存の円表示、USD少数、0と未算出を照合。 #3634候補blob `15f6042c874cb79ff2e49a162371ff7f66e0b97a`。本番切替未。
-- [x] `web/frontend/src/lib/nav.ts` | `840b7edb935cfea622b5579ccac6d128036872bd` | O:26,P:9,W:26 | 変更候補を実装・確認済み：現行NAV_TABSは資産・割安・売買提案。候補は評価・資産だけの2主タブ。nav.testでJP/USと旧2経路、クエリ・末尾スラッシュを照合。 #3634候補blob `71950d9935fc68b93f6ba52eb1105b3bc20741e4`。本番切替未。
-- [x] `web/frontend/src/pages/OpportunityPage.tsx` | `0096983834204df3cacf6d3df4bd84a6bee17a2b` | O:6 | 変更候補を実装・確認済み：現行の銘柄一覧はticker/classと結論で、同市場の詳細を選んで読む。候補は価格/日付/期間/短い理由を一覧に追加。opportunities.testとnav.testで詳細リンク、未算出とゼロ、異なる市場・404・401・取得エラーを区別。 #3634候補blob `2a409025d3b928104f90af7694fdc1401ae27941`。本番切替未。
-- [x] `web/frontend/tests/nav.test.ts` | `1a223aaf64773dbd21a244ec8184309137a79e09` | O:21,P:15,W:21 | 変更候補を実装・確認済み：現行3タブとリンク選択の期待を本文・実行で確認。候補のテストは実5経路をReact SSRし、ホーム→JPと台帳/日米旧提案の分離、評価画面に発注/旧提案の表示がないことを確認。SSRはブラウザ・本番ではない。 #3634候補blob `e5fdf5e29be9d64a7362c8e8903fdacb0779ffa9`。本番切替未。
-- [x] `web/frontend/tests/opportunities.test.ts` | `d465fe08cbc11d5b545cb4a1b053b184fb1242e7` | O:6 | 変更候補を実装・確認済み：現行の価格・公開・利益計算表示、誤市場・不正URLの分類試験を実行。候補では一覧の基準日/価格/期間、根拠と0・未算出の区別、同じ公開物へのリンクを追加。 #3634候補blob `bd813c35a637be5213be6157e6e25e92d10d01e4`。本番切替未。
+該当なし。
 
 ## 関連実装・運用・参照箇所（0）
 
@@ -22,7 +14,7 @@
 
 該当なし。
 
-## 確認済み：個別の根拠は各行（163）
+## 確認済み：個別の根拠は各行（172）
 
 - [x] `tests/web/test_current_capital.py` | `8b8007b2b78dfce4494b68e39d67f7154a6086b1` | A:33 | 維持：旧画面の契約を独立に確認、該当試験28：保有と現金を分け、未観測残高をゼロにしない。 66ファイル全体で1,508件合格、新画面の本番受入とは別。
 - [x] `tests/web/test_deferred_holding_origin.py` | `ebd1a8c3bb92960e24c253a93d1f6054919b48e1` | P:8,R:22 | 維持：test_normal_saved_defer_keeps_exact_original_thesis_separate_from_current / test_broken_stored_origin_is_unavailable_not_an_optional_display_gap。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 6 named tests（Web独立作業 3d11d069、対象blob一致）。
@@ -73,7 +65,7 @@
 - [x] `web/edge/scripts/verify-deployment.sh` | `b8f4cf8f368ed4b2e0b003c200aea6f21917c50d` | — | 維持：API経路表からmissing/wrong/correctを確認。HTTP可用性(200/404)のみで実評価内容一致の証拠とはしない。別担当が本番読戻しを担当。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/edge/scripts/verify-opportunity-release.mjs` | `d87546477bfeaedf65c80d088ec2da4b68e92e1f` | O:3,R:3,W:26 | 追加：JP/USの未認証401・認証200、固定ドメイン・版／銘柄ID・本文から再計算するgenerationを独立の受領値に照合。#3632。合成テストと実Worker受入を区別。
 - [x] `web/edge/scripts/verify-opportunity-release.test.mjs` | `e95f93a07a70c2cf54940026269625bd5c364dad` | O:3,R:20,W:15 | 追加：期待generation改変・市場JSON異常・正常系の合成データで照合コマンドを検証。#3632の模擬3試験。本番データではない。
-- [x] `web/edge/src/index.ts` | `19a8519b0dee8ec07a719a4abd4bdfd1a65b8919` | — | 維持：認証→GET→server側固定keyの順。無認証、書込、未登録path・R2失敗で内容を公開しない。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/src/index.ts` | `19a8519b0dee8ec07a719a4abd4bdfd1a65b8919` | — | 保持：認証Bearer後GET以外405、read-onlyで評価用private書込を公開しない。。根拠：routeRequest→BAIBAI_SERVING.get
 - [x] `web/edge/tests/index.test.ts` | `f6b7255575c1ad9fe588e219951c4ec6f3a60027` | O:85,P:85,W:85 | 維持：Bearer必須、GET限定、認証前のR2アクセス禁止、JP指定にUS等のキーを差し込んでもJPのみ。404/500・静的SPAも確認。 根拠：Cloudflare Worker Vitest 41 tests（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/edge/tsconfig.json` | `47b1f193e939409d49bb3c6fa9d713a88ac93a07` | — | 維持：設定 tsconfig.json の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：Worker Vitest 41（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/edge/vitest.config.ts` | `0e1b66159be57944cfa4f200232eced9de8c9913` | — | 維持：設定 vitest.config.ts の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：Worker Vitest 41（Web独立作業 3d11d069、対象blob一致）。
@@ -91,12 +83,15 @@
 - [x] `web/frontend/public/icon-512.png` | `397ebdc0ea95a112482b6be85dcc857d755d4e9a` | binary | 維持：PNGヘッダ、512×512、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/public/icon-maskable-512.png` | `5040e110a4fd18490f8d04f6df81f12c17f31601` | binary | 維持：PNGヘッダ、512×512、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/public/logo.png` | `7f6a564aae68ff51de926bf4d33e6c6f8cab5f21` | binary | 維持：PNGヘッダ、192×192、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/public/manifest.webmanifest` | `34ff4ae43ee6f362d7a2e5553c3309097ae88271` | — | 変更候補を実装・確認済み：現行は read-only 運用ダッシュボード、start_url=/。候補版でURLを保ちながら割安評価と資産状況の説明に変更。brand.test の実manifest/icon読取とルート試験を照合。 #3634候補blob `96d64dd08c41a4931984b643db8eacde8fee0880`。本番切替未。
 - [x] `web/frontend/src/api/auth.ts` | `a7ab76542fdf4cfbc823bc415992b214b5df0931` | — | 維持：保存した閲覧トークンと認証通知。資産残高・市場レポートを認証材料にしない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案/認証（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/api/client.ts` | `fc1e298d36440cc75a6c0d150d7b233c360e0b19` | — | 維持：契約内の相対URLにのみGET、Authorization header、失効時401の認証解除。URLやDOMに資格情報なし。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/api/opportunities.ts` | `9e70cac4fac0c5cc1828e059831777f1d5e88dd6` | O:5,W:5 | 維持：市場と通貨、計測時点、unique ID、release状態、公開可能なHTTPS出典と読取失敗の分類を確認。 根拠：TS/Vite + 495 tests; 到達: 評価（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/api/page-reads.ts` | `321b41f4fd3a22d9858cf11f41dd59b6ebccbe13` | — | 維持：ページ切替時にabortし、古いレスポンスで新しい市場の表示を上書きしない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/api/types.ts` | `fe96f70fb2d4654e9b1840365806f179f6cb9051` | A:31 | 維持：独立OpportunityView/Itemの型の生成物。旧DashboardViewや提案型を評価の型として流用しない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/App.tsx` | `144538bdd3b355e2acd3a84a12552163e1f95460` | O:24,P:23 | 変更候補を実装・確認済み：現行 / は DashboardPage で、評価は /opportunities/:market のみ。候補版は同じPasswordGate内で実ルート定義を使い、ホームをJP評価へreplaceし、台帳を/portfolioに移す。nav.test の実ルート5件を比較。 #3634候補blob `bbfe592488fe618c837a15e2b4264346461096d8`。本番切替未。
 - [x] `web/frontend/src/components/AppLayout.tsx` | `1d67eb266f17e07e9e791862d6d86ced6b01ccda` | — | 変更候補を実装・確認済み：現行の旧提案間の市場ナビは旧経路のみ。候補では保存済み提案リンクを資産画面だけに置き、失敗境界から分離。page-shell.test で台帳描画失敗時もリンクを維持。 #3634候補blob `8da37d8cd6f349a5c1c5380b7581c658738eb9c7`。本番切替未。
+- [x] `web/frontend/src/components/AppShell.tsx` | `48138410bea55b1d3eb17fb2e240474db94ac3ec` | — | 変更候補を実装・確認済み：現行3主タブと資産用アイコンを読取り。候補は評価・資産状況の2タブで両市場表示中の選択先を保持。nav.test が実ナビの順序、href、aria-currentを検査。 #3634候補blob `93143abcfe8f410f87a5001217b51dacc8705337`。本番切替未。
 - [x] `web/frontend/src/components/AssessmentHypotheses.tsx` | `d06d1be01c1117e3647d057f00245b7702f4ace4` | — | 維持：参照経路: JP保存提案。AssessmentHypotheses の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/AssessmentRisks.tsx` | `d368a2db78fd6f2f7a41991921aa09858dbb4297` | — | 維持：参照経路: JP保存提案。AssessmentRisks の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/AssessmentSources.tsx` | `74f84a92d3f8668c2925321609f8abc1fed4e379` | — | 維持：参照経路: JP保存提案。AssessmentSources の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
@@ -105,6 +100,7 @@
 - [x] `web/frontend/src/components/InfoHint.tsx` | `54e7174341124e6dc8682f70b612ed5a8f3fedc4` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。InfoHint の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/LoadingIndicator.tsx` | `0fb3c63eef1f6c45229a883456060de90fd5e898` | — | 維持：参照経路: 台帳・JP保存提案・US保存提案・ナビ。LoadingPage の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳/JP保存提案/US保存提案/ナビ（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/ModelPerspectives.tsx` | `3be367137ff0f5b36dec1cb24484ddc3bb51e798` | — | 維持：参照経路: JP保存提案。ModelPerspectives の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/OpportunityDetail.tsx` | `d00fa38fa3b66ddbf8a32dff99bbfc65ec21afbe` | O:1 | 変更候補を実装・確認済み：現行の詳細で評価額/通貨、割安度、収益率、根拠・反証を分離。候補は通貨/割合の統一書式へ。opportunities.test の20%割安・25%上昇余地・期待未算出の別表示を照合。 #3634候補blob `c61ca9c5af8293bfc577306316258f8514ba24ed`。本番切替未。
 - [x] `web/frontend/src/components/PageShell.tsx` | `a50dd98a1e3016c7c1e1059e525ef49c5e4997e4` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。PageShell の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/PageState.tsx` | `3d67a715b4317da3c33c9d4a2c769a619f4cc4e8` | — | 維持：参照経路: 評価・JP保存提案・ナビ。PageState の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/JP保存提案/ナビ（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/PasswordGate.tsx` | `8e12b88ff8132cc0f4dfeca2bfe54080e754311c` | — | 維持：認証要求で保護画面をアンマウント。失効済み資格の再入力は評価と旧機能で共通。 根拠：TS/Vite + 495 tests; 到達: 認証（Web独立作業 3d11d069、対象blob一致）。
@@ -130,6 +126,8 @@
 - [x] `web/frontend/src/components/USReportPerspectives.tsx` | `7421e325a4183233a6e21954f5e1ac3bc70075eb` | — | 維持：参照経路: US保存提案。USReportPerspectives の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/YenAmount.tsx` | `e5b95a5c010d55a598d9ef535ac137cecb3de9c3` | — | 維持：参照経路: 台帳。YenAmount の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/current-proposal.ts` | `54bd19b08e7eb09b6f6f9f8187bda5ae2bcead35` | — | 維持：参照経路: JP保存提案・US保存提案。currentProposalHref の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/lib/format.ts` | `d919fdba375b4f3162ceb44e9477c90d13d92ed2` | — | 変更候補を実装・確認済み：現行は台帳の円・既に100倍した百分率の書式。候補は公開評価の通貨付き文字列と比率を独立に整形。format.test/opportunities.test により既存の円表示、USD少数、0と未算出を照合。 #3634候補blob `15f6042c874cb79ff2e49a162371ff7f66e0b97a`。本番切替未。
+- [x] `web/frontend/src/lib/nav.ts` | `840b7edb935cfea622b5579ccac6d128036872bd` | O:26,P:9,W:26 | 変更候補を実装・確認済み：現行NAV_TABSは資産・割安・売買提案。候補は評価・資産だけの2主タブ。nav.testでJP/USと旧2経路、クエリ・末尾スラッシュを照合。 #3634候補blob `71950d9935fc68b93f6ba52eb1105b3bc20741e4`。本番切替未。
 - [x] `web/frontend/src/lib/password.ts` | `e85bfece8afd64fe0ebd7598660bf1a88bdd9941` | — | 維持：参照経路: 認証。PASSWORD_INVALID_NOTICE の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 認証（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/portfolio.ts` | `64d3072f5d3daac4f30224e3bce8c65b85466799` | — | 維持：参照経路: 台帳。pnlTone の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/proposal-report.ts` | `f871bc5bc95650281e43d6e0eda2d28fddc6c76b` | — | 維持：参照経路: JP保存提案・US保存提案。ACTION_LABEL の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
@@ -139,6 +137,7 @@
 - [x] `web/frontend/src/main.tsx` | `60b574be626403810643981c0bf445eafc9096d9` | — | 維持：Reactの唯一の起動点がAppをマウント。独自の台帳/評価のロードなし。 根拠：TS/Vite + 495 tests; caller: app entry（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/pages/DashboardPage.tsx` | `c8ecaafdab62f8fb9a3d77463a847fa58dddad0e` | A:70 | 維持：資産状況だけがdashboard/outcomesを読む。台帳の欠損・異常時の分岐に評価画面は依存しない。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/pages/LatestJPProposalPage.tsx` | `3462c10aebed9cbf21b629d38a3a7889f83502d1` | — | 維持：旧JPの正式提案を専用APIから表示、新評価のデータとして転用しない。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/pages/OpportunityPage.tsx` | `0096983834204df3cacf6d3df4bd84a6bee17a2b` | O:6 | 変更候補を実装・確認済み：現行の銘柄一覧はticker/classと結論で、同市場の詳細を選んで読む。候補は価格/日付/期間/短い理由を一覧に追加。opportunities.testとnav.testで詳細リンク、未算出とゼロ、異なる市場・404・401・取得エラーを区別。 #3634候補blob `2a409025d3b928104f90af7694fdc1401ae27941`。本番切替未。
 - [x] `web/frontend/src/pages/ProposalPage.tsx` | `cbea06347dcc48bc1c86e0e1f6699f2b4dfadc92` | A:581 | 維持：参照経路: JP保存提案。ProposalItemCard の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/pages/USProposalPage.tsx` | `d0cff47032f31993e874b72802c3f98cd22b3b18` | P:19 | 維持：旧USの保存済み提案は専用USD判断API。評価の代用や空評価時のフォールバックなし。 根拠：TS/Vite + 495 tests; 到達: US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/styles.css` | `22199887daa6be2c2818f4fdc83086ced7c60006` | — | 維持：画面共通の配色・クラス。評価/台帳APIや画面選択の実装はない。 根拠：TS/Vite + 495 tests; caller: App.tsx（Web独立作業 3d11d069、対象blob一致）。
@@ -159,6 +158,8 @@
 - [x] `web/frontend/tests/hypothesis-checks.test.ts` | `947e11f316f9656ebd4081335131bbd88039d15c` | — | 維持：画面回帰：個別仮説の検討結果。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 個別仮説の検討結果（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/tests/investment-case-sources.test.ts` | `d909d8a36b13a5b34ffc17561bbbc01f5f86d5e3` | — | 維持：画面回帰：投資理由区画の保存引用。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 投資理由区画の保存引用（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/tests/model-perspectives.test.ts` | `79c990ebb9e9553f5e5457b9f58c7ce18c2bf86b` | — | 維持：画面回帰：モデル別の保存判断。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / モデル別の保存判断（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/nav.test.ts` | `1a223aaf64773dbd21a244ec8184309137a79e09` | O:21,P:15,W:21 | 変更候補を実装・確認済み：現行3タブとリンク選択の期待を本文・実行で確認。候補のテストは実5経路をReact SSRし、ホーム→JPと台帳/日米旧提案の分離、評価画面に発注/旧提案の表示がないことを確認。SSRはブラウザ・本番ではない。 #3634候補blob `e5fdf5e29be9d64a7362c8e8903fdacb0779ffa9`。本番切替未。
+- [x] `web/frontend/tests/opportunities.test.ts` | `d465fe08cbc11d5b545cb4a1b053b184fb1242e7` | O:6 | 変更候補を実装・確認済み：現行の価格・公開・利益計算表示、誤市場・不正URLの分類試験を実行。候補では一覧の基準日/価格/期間、根拠と0・未算出の区別、同じ公開物へのリンクを追加。 #3634候補blob `bd813c35a637be5213be6157e6e25e92d10d01e4`。本番切替未。
 - [x] `web/frontend/tests/page-shell.test.ts` | `14dfe6ae7ea60ba303117748c000360b19846b9a` | — | 変更候補を実装・確認済み：現行の読取/描画失敗時の主ナビを実行確認。候補は/portfolioで境界を失敗させ、資産・旧保存提案をたどれることを試験。 #3634候補blob `2c1bdf8faac96546d6420134a964398b411d7b67`。本番切替未。
 - [x] `web/frontend/tests/password.test.ts` | `e9162b17b3ff487ff53cbfdf7816ad082fe32713` | — | 維持：画面回帰：resolveViewPasswordSubmit。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / resolveViewPasswordSubmit（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/tests/portfolio.test.ts` | `7bb4e4f7631724ab417caaa41b51f0bd5485d526` | — | 維持：画面回帰：pnlTone。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / pnlTone（Web独立作業 3d11d069、対象blob一致）。

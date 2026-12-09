@@ -1,10 +1,10 @@
 # 5. 独立受入と回帰確認
 
-[全体索引](README.md)。対象コミット `ac49bda055fe61684a795457cd7a10070c2c0290`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `710dd2ff572e714144521c338a58732eeecd932a`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
-## いま先に確認する：利用者入口・データ正本・切替対象（1）
+## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
-- [ ] `tests/integration/test_opportunity_system.py` | `7be2711562ff728c1a1bdfac7c3de0006755054d` | O:15,W:109 | 修正待ち：#3635でローカルDBからの試験専用直接配信を削除し、テストも実運用のstage→固定SHA→releaseを経由する。最終統合したblobで再照合。
+該当なし。
 
 ## 関連実装・運用・参照箇所（23）
 
@@ -481,7 +481,7 @@
 - [ ] `tools/quality/drift/check_markdown_links.py` | `d7e4e1acafd0d048d313b8dbadb059fd7790c5a3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tools/quality/drift/check_readmodel_contract.py` | `2e718d7212b6612b99f5301e57c9d3a6a1503b28` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 確認済み：個別の根拠は各行（26）
+## 確認済み：個別の根拠は各行（27）
 
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
 - [x] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 維持：旧Appの5書込主体が古いschemaで置換したDBへ書かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
@@ -508,4 +508,5 @@
 - [x] `tests/helpers/r2_store.py` | `80b2e7f0b88463b2ee071b9dbbcf33e46a6f3d6d` | — | 維持：条件付書込・checksumを模擬するfixture。実R2・公開の証拠にならないと確認（移行担当、63cdbbd7）。
 - [x] `tests/helpers/r2_transfer.py` | `632b1f489d7b6f173ed2e986e85521e354f817e5` | A:99 | 維持：一時領域の合成aws/uvを使う転送補助。本番R2確認とは別。 独立受入レーンが本文と担当シナリオを照合。
 - [x] `tests/helpers/serving.py` | `d009e171e5649bd334b578c5f2f7e2ad92532de8` | P:10,W:7 | 維持：旧JP最新提案のselector。US・新市場APIは読まない。 独立受入レーンが本文と担当シナリオを照合。
+- [x] `tests/integration/test_opportunity_system.py` | `16f4c40a6804e5778c53146b8fbcae795b4dbf7f` | O:15 | 変更：実CLIで日米のdigest/save/preview/stage/releaseを実行し別市場が不変かつ最新版を投影。#3635 53件。本番Webの確認とは別。
 - [x] `tools/quality/drift/check_workflow_trust.py` | `9253d1776e6384e92e555d5d5ce22801d27c0a3e` | — | 維持：追加workflowに対して既存の静的な信頼境界チェックを実行、合格（release #3630）。

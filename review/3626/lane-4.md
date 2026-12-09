@@ -1,12 +1,12 @@
 # 4. 移行と既存データの独立
 
-[全体索引](README.md)。対象コミット `ac49bda055fe61684a795457cd7a10070c2c0290`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `710dd2ff572e714144521c338a58732eeecd932a`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
 該当なし。
 
-## 関連実装・運用・参照箇所（260）
+## 関連実装・運用・参照箇所（245）
 
 - [ ] `engine/src/baibai_engine/cli/market_snapshot.py` | `161ce49a6e3347ff80e8e361033f6d7865d1d6a2` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/data_collection/__init__.py` | `4dc96d446c7d01cbbc8787c3f440bcbf9441385d` | — | 移行対象・更新先・原本と台帳の独立を確認
@@ -250,26 +250,11 @@
 - [ ] `jobs/src/baibai_jobs/publication/snapshot_publication.py` | `563943be7e607d49cca082cb2bac49c1fda8067f` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `jobs/src/baibai_jobs/publication/snapshot_release.py` | `5f73d107586f3f6fb5fa1b706aa61231197221fc` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `jobs/src/baibai_jobs/publication/snapshot_write_cli.py` | `da0955465567a5a841cdc99927ef493ed417dbeb` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `tests/engine/portfolio/holdings/test_closed_holding_basis.py` | `48aad26cf95039e00242544672a67ca4ba9387fc` | P:15,A:292 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/holdings/test_current_quotes.py` | `ddde9a3293c32d11afc1b62da5689f4bde09e9b6` | A:93 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_broker_fact_drafts.py` | `16d274c5d799c424267f290fb9a717cefed11594` | P:697,A:132 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_broker_facts.py` | `a2906922ac2ba6820ab7465b0e9da4346ae0689b` | A:100 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_delayed_reserved_fills.py` | `163a54384db36db00bca9eb480054a4d27926297` | A:198 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_direct_facts.py` | `95ce753ce78374f73e3b6c00516060572141c97f` | A:205 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_drafts.py` | `9b6fc33e29c4efd713affb163f1b4a6742d78251` | A:301 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_events.py` | `82c060deb7672cd0b058076eea4a079444cd41b8` | A:54 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_ledger_replay_order.py` | `0467f049383228aada64cd6bae067c7e175cc66b` | A:18 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_ledger_store.py` | `759ea9a191783f5b5b56692a0d8c1d99fab81397` | A:193 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_order_identity.py` | `01e1099ca9859b542db20c2191f74c900c72ac3e` | A:115 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_sell_execution_draft.py` | `84d587693680fd19aa55988fc84f78daf8018cee` | A:163 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_share_conversions.py` | `b73ee3c16a395458ab2cc8d1c782ae171a6f9417` | P:17,A:31 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/performance/test_calculate.py` | `ae1d51b96afab13752b75a5d322bffc6ae67edf3` | A:379 | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/performance/test_historical_close.py` | `14eb74fe39526c415da5f0e1bf78429f683c28c1` | A:208 | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/sqlite/application/test_domain_application_schema.py` | `6e269b737c21167dc8df6f981ec6b79ea36772ec` | R:27 | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/sqlite/test_read.py` | `a575329a06603d45003608f2f80963fd06e0ed07` | A:9 | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/test_appdb.py` | `83525ead0f4ae5302f702e097010454a3d0c082c` | R:100 | 移行対象・更新先・原本と台帳の独立を確認
 
-## 回帰・周辺資材（120）
+## 回帰・周辺資材（112）
 
 - [ ] `stores/.gitignore` | `7c9d611b59248fe868a3cf04d80ded04fee40d8e` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `tests/engine/data_collection/acquisition/test_economic_acquisition.py` | `c452255bf7a9d91f0aff35b37c2f3fb4d19d41d6` | — | 移行対象・更新先・原本と台帳の独立を確認
@@ -349,14 +334,6 @@
 - [ ] `tests/engine/data_collection/transport/test_provider_options_retry.py` | `bc32ac3a129cb14362dbd0826d62c6add5640329` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/data_collection/transport/test_provider_read_retry.py` | `e3e40e6b21972bf6d6c09fcd81df1bce1d0c4e9a` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/data_collection/transport/test_provider_transport.py` | `338b02f9b900b54978d530ced9d6e3d121bfc7e3` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/holdings/test_market_observation_boundaries.py` | `d2210c9f6c92768b6653f7934c37378728211c03` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/holdings/test_market_observations.py` | `03758981d1e6d8ca761cd8ce608ef788a4d90d4d` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/holdings/test_price_grid.py` | `5006a92745b752d2ec78f97bfe0cdb39f8fd5229` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/ledger/test_decision_references.py` | `0ed0e005861064e23f579261d4d1fd1f4761832e` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/performance/test_cash_session_prices.py` | `940a89e9a82823a09d9c1804a45827e2dc168c19` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/performance/test_closed_quantity_basis.py` | `576d50b9711d2e8db72255d70c9f4dec9cefe19a` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/performance/test_outcome_calendar_integrity.py` | `03a4bbf4ad4aae65d9e7b93dddbd3e34dd90bf7b` | — | 移行対象・更新先・原本と台帳の独立を確認
-- [ ] `tests/engine/portfolio/performance/test_outcome_store.py` | `925640580aff2e17f6ecadb6ca618c55cec09822` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/objects/test_private_checked_get.py` | `bc13be0b4961e7d5fb8ecc1b8917d56a5fc1e094` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/objects/test_private_json.py` | `7db84cee121c0aacfae16d55f425ac8c13f9f129` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/snapshots/test_edinet_lake_contract_versions.py` | `af5e49ad5f28711a738fb60387b24c946c6cdf36` | — | 移行対象・更新先・原本と台帳の独立を確認
@@ -392,7 +369,7 @@
 - [ ] `tests/engine/storage/test_snapshot_sources.py` | `01be6d631ab095d152de4d50fd6326166f645589` | — | 移行対象・更新先・原本と台帳の独立を確認
 - [ ] `tests/engine/storage/test_storage_layout.py` | `63d9af80b48cd00fc81dcd17c859edd881d9d321` | — | 移行対象・更新先・原本と台帳の独立を確認
 
-## 確認済み：個別の根拠は各行（11）
+## 確認済み：個別の根拠は各行（34）
 
 - [x] `engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py` | `6c60ac1dd951822d9ac20bcad7f224b9140094c1` | — | 維持：無調整SIP日別原本。同じ範囲の部分取得で既得の約定を消さず、範囲変更は過去IDの付替えにしない。 移行担当の固定blob、関連192件合格。
 - [x] `engine/src/baibai_engine/data_collection/providers/jquants/price_native.py` | `9472cab8dfb181603b1888a90f95cc2dd8bf1565` | — | 維持：締めを跨いだページ列は確定終値ではない。固定取得日とpackをread_price_requestsで使用。 移行担当の固定blob、関連192件合格。
@@ -405,3 +382,26 @@
 - [x] `engine/src/baibai_engine/storage/snapshots/reader.py` | `24d443b659ffc5a3f40a2849b5285ecd08b49d89` | — | 維持：開始時のmanifestで読取りを固定し、別世代の入力や過去SQLiteを混在させない。 移行担当の固定blob、関連192件合格。
 - [x] `engine/src/baibai_engine/storage/snapshots/release.py` | `41d128e06da6ebd245793296724408da7903bab2` | — | 維持：Machine releaseは同世代Market/RunsだけでAppを含めない。 移行担当の固定blob、関連192件合格。
 - [x] `engine/src/baibai_engine/storage/sqlite/application/paths.py` | `4bc2f5ed452eb248a7be4a334f2ef546e70fbfe4` | — | 維持：明示path・BAIBAI_DB・既定値の解決のみ。通常の評価から参照しない。 移行担当の固定blob、関連192件合格。
+- [x] `tests/engine/portfolio/holdings/test_closed_holding_basis.py` | `48aad26cf95039e00242544672a67ca4ba9387fc` | P:15,A:292 | 維持：個人資産側の回帰。全売却後は時価を要求せず、未解決株数変動は区別。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/holdings/test_current_quotes.py` | `ddde9a3293c32d11afc1b62da5689f4bde09e9b6` | A:93 | 維持：個人資産側の回帰。人が報告した入出金には保有銘柄株価を要求しない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/holdings/test_market_observation_boundaries.py` | `d2210c9f6c92768b6653f7934c37378728211c03` | — | 維持：個人資産側の回帰。市場共通日に欠けた評価値を古い終値で埋めない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/holdings/test_market_observations.py` | `03758981d1e6d8ca761cd8ce608ef788a4d90d4d` | — | 維持：個人資産側の回帰。対象のみに限定、約定した終値だけを読む。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/holdings/test_price_grid.py` | `5006a92745b752d2ec78f97bfe0cdb39f8fd5229` | — | 維持：個人資産側の回帰。JP呼値を跨いでも著者の上限を超えない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_broker_fact_drafts.py` | `16d274c5d799c424267f290fb9a717cefed11594` | P:697,A:132 | 維持：個人資産側の回帰。人間の売注文記録だけで資金・配分を更新しない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_broker_facts.py` | `a2906922ac2ba6820ab7465b0e9da4346ae0689b` | A:100 | 維持：個人資産側の回帰。売注文・一部約定・残数を別に扱う。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_decision_references.py` | `0ed0e005861064e23f579261d4d1fd1f4761832e` | — | 維持：個人資産側の回帰。本人の確認後、同一トランザクションで参照と記帳。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_delayed_reserved_fills.py` | `163a54384db36db00bca9eb480054a4d27926297` | A:198 | 維持：個人資産側の回帰。遅着した一部約定を照合しても既存イベントは上書きしない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_direct_facts.py` | `95ce753ce78374f73e3b6c00516060572141c97f` | A:205 | 維持：個人資産側の回帰。人が入力したドラフトIDの確定だけでは台帳を書かない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_drafts.py` | `9b6fc33e29c4efd713affb163f1b4a6742d78251` | A:301 | 維持：個人資産側の回帰。未承認または古い版のドラフトを適用しない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_events.py` | `82c060deb7672cd0b058076eea4a079444cd41b8` | A:54 | 維持：個人資産側の回帰。例示台帳を円単位で再計算し、二重予約を拒否。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_ledger_replay_order.py` | `0467f049383228aada64cd6bae067c7e175cc66b` | A:18 | 維持：個人資産側の回帰。同一時刻のイベント順と過去部分の読取りを検証。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_ledger_store.py` | `759ea9a191783f5b5b56692a0d8c1d99fab81397` | A:193 | 維持：個人資産側の回帰。遅着分を追記・時刻順再生、古い版の書込は無変更。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_order_identity.py` | `01e1099ca9859b542db20c2191f74c900c72ac3e` | A:115 | 維持：個人資産側の回帰。同一注文でのみ消込し、同約定の二重記録を防止。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_sell_execution_draft.py` | `84d587693680fd19aa55988fc84f78daf8018cee` | A:163 | 維持：個人資産側の回帰。日のみの取引報告から約定時刻を捏造しない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/ledger/test_share_conversions.py` | `b73ee3c16a395458ab2cc8d1c782ae171a6f9417` | P:17,A:31 | 維持：個人資産側の回帰。株式分割・併合のFIFO原価と現金繰越を検証。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/performance/test_calculate.py` | `ae1d51b96afab13752b75a5d322bffc6ae67edf3` | A:379 | 維持：個人資産側の回帰。入出金の影響を除くTWR。投資の全損と元金ゼロを区別。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/performance/test_cash_session_prices.py` | `940a89e9a82823a09d9c1804a45827e2dc168c19` | — | 維持：個人資産側の回帰。現金のみの取引日は過去株価を要求しない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/performance/test_closed_quantity_basis.py` | `576d50b9711d2e8db72255d70c9f4dec9cefe19a` | — | 維持：個人資産側の回帰。期間後の株数未確定では前期成績は変わらない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/performance/test_historical_close.py` | `14eb74fe39526c415da5f0e1bf78429f683c28c1` | A:208 | 維持：個人資産側の回帰。人の報告日を約定時刻にせず、費用は当日終値に対応。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/performance/test_outcome_calendar_integrity.py` | `03a4bbf4ad4aae65d9e7b93dddbd3e34dd90bf7b` | — | 維持：個人資産側の回帰。カレンダーの不足・読み取り不能を成績確定としない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
+- [x] `tests/engine/portfolio/performance/test_outcome_store.py` | `925640580aff2e17f6ecadb6ca618c55cec09822` | — | 維持：個人資産側の回帰。成績は新規追記のみ。競合rollback、未解決は公開しない。 通常の銘柄評価に移植しない。固定blobの66ファイル合計1508件で確認。
