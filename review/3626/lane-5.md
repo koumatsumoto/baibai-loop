@@ -1,6 +1,6 @@
 # 5. 独立受入と回帰確認
 
-[全体索引](README.md)。対象コミット `d95ba82baf3963f864a9d3b1f6ed64605904b8ed`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `4fa1167ae332dc3b0e20d5014e981b27c07b2f32`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -19,41 +19,9 @@
 - [ ] `tests/jobs/integration/test_model_integration.py` | `24f0b7243b841390ff585eb5b1f6f92f140023d5` | O:174 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/test_us_daily_handoff.py` | `dba0e45cfb3c8d491ec51d9e50a12f2c7131b19d` | P:28 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 回帰・周辺資材（357）
+## 回帰・周辺資材（325）
 
 - [ ] `tests/__init__.py` | `d5d338e5e255345c5aef81505f1f326f7d2b28a7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_benchmark.py` | `73017691397fae3a4fb864c87817c4dc499ab447` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_bounded_price_generation.py` | `ee5d90c4c05c30849fc8554847e7ae71aebc873e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_company_models.py` | `aaf460789a599f7491e49151b3bff4d00710ea58` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_comparison_evidence.py` | `3ea33fa5ffc2395f9cd087c0b63af4aedca64237` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_current_generation_boundary.py` | `c30693f8dfa05a14c9a89567c1b6469a936c6dad` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_economic_compact_membership.py` | `e59e0cd35ad4ab8a0823a0a9c9926c0f21afac63` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_economic_fixed_inputs.py` | `11a1c3f165d71f5831af8ff7c5f174ea5dad871c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_economic_fixed_transport.py` | `d0353d62c6580b6005a9802943df76b3f9d357eb` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_economic_immutable_metadata.py` | `efcc17c4ee6ec2caff252c770723a689921ca9a7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_economic_input_session.py` | `9fd40fbb713eb0395c34f319c3c98758046ed9d9` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_economic_reading_ranges.py` | `dc95bdc2c105f47ad66e1b3b1d919be7a3cd49c3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_economic_year_blocks.py` | `183eff928a5df1543cdf73ef2e9c76b543f45c6b` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_external_assessment.py` | `2cc67aa83a57f929703d31fec04cbba8136704ac` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_financial_basis.py` | `fef123c0a0ec6aa3f9204476f6b95cf55bd08cd2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_full_day_input_reads.py` | `495424627eb1d9277f7970aaa31c2259c35d4e51` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_generation_assembly.py` | `97937384844f1e784aa88933cdaa571d7d15aa78` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_generation_query.py` | `d79055afb56f2edaf0e3fec8a9c86414938bfba7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_generation_reader.py` | `c7e524ba91e92d4d95ae4a4b9fa6ecac1135869e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_industry_membership_basis.py` | `aa57708c9dd3503571789352f8b62abf5bbb7377` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_market_context_snapshot.py` | `9b970fcab1d7fffbab592f76ff0812a64ea1ef60` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_matsui_margin_context.py` | `5f3f4252eff80e773c8a713828ef3658401d129f` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_model_generation_store.py` | `e20814cbdf70a4af776c8ad9315e5654a8b66ba3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_model_generation.py` | `a0b6e3232496a5871f716a2b3d99fa30e52078ec` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_native_input.py` | `6c3d20f577c6fccfc2912dd38cd8ff6624bd4dc2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_prepared_context.py` | `c39d577f47433f0bc62fcd3ead1bd793ee1458b0` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_queries.py` | `f361e4384c387a1314a09a3a309da64212b0b62d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_retired_external_sources.py` | `c684fd72355a4d0c7897a4f439db113d8aee89ec` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_security_market_context.py` | `7c0755050787a952bbd0d2c93c1ef0a7ab31521a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_shared_benchmark.py` | `235a34a785f6e02819ab71c3e66e9b6b5dd6a4e8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_shared_financial_pdf.py` | `b7343d2046810e00f6249b30d7b2e17239b9c2bd` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_shared_price_window.py` | `ff65bba4eeca21ddede8048b23dc87dbd035435d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/engine/machine_analysis/generation/test_streamed_generation.py` | `c45f2966b35abfd452ac5c6da992ce8a852e66a4` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/models/company_financials/__init__.py` | `912697c48040f41bd20a0bb42140498e20a53306` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/models/technical_analysis/__init__.py` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/observations/articles/test_article_storage.py` | `bf16378d247d07f589cb3a66b246dcf70f3ae03e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -379,7 +347,7 @@
 - [ ] `tests/jobs/integration/test_us_technical_publication.py` | `cd921d8b5337229a19fbe7fe9af3330598621d21` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/test_cli.py` | `a46c44b9aa62965cc75f340fb7de5719b2d65be2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 
-## 確認済み：個別の根拠は各行（129）
+## 確認済み：個別の根拠は各行（161）
 
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
 - [x] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 維持：旧Appの5書込主体が古いschemaで置換したDBへ書かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
@@ -393,6 +361,38 @@
 - [x] `tests/contracts/test_r2_acceptance_execution.py` | `c037218f107999f00d8001b60217e4393ff8e6e7` | — | 維持：専用試験bucketにのみcleanupできるスタブで、実R2受入とは別。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
 - [x] `tests/contracts/test_repository_layout.py` | `617252a900b9a7521fd0de578c9c7bb9b11d66c8` | — | 維持：二つ目の運用DBを誤作成しない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
 - [x] `tests/contracts/test_workflow_trust.py` | `9d5a2a558d9227eb90a71f52f5b9a78c10d83bd2` | — | 維持：secretのstep限定・workflow入力のenv受取。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/engine/machine_analysis/generation/test_benchmark.py` | `73017691397fae3a4fb864c87817c4dc499ab447` | — | 維持：20日騰落・上昇傾向の境界と確定日。分割日に終値がない例を含め分割による架空リターンを作らない。 独立受入：実assert 45、49、57、62、71、80行ほかと11件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_bounded_price_generation.py` | `ee5d90c4c05c30849fc8554847e7ae71aebc873e` | — | 維持：64銘柄単位で履歴を順次読む。無関係な別銘柄の古い履歴に止められず、後半の読取失敗で途中生成を公開しない。 独立受入：実assert 59、83、102、120、134、147行ほかと10件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_company_models.py` | `aaf460789a599f7491e49151b3bff4d00710ea58` | — | 維持：評価時刻後の増資開示を入れず、確定済み増資は発行済株数の事実のみ。実際の保有株・自己株を創作しない。旧現金等価物形式再生は別の要否判断。 独立受入：実assert 82、111、176、224、241、253行ほかと68件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_comparison_evidence.py` | `3ea33fa5ffc2395f9cd087c0b63af4aedca64237` | — | 維持：指定して公開済みの比較資料だけを使い、将来期・失敗した生成を選ばない。資料取得失敗時に並列価格タスクを収める。 独立受入：実assert 68、93、119、141、169、278行ほかと18件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_current_generation_boundary.py` | `c30693f8dfa05a14c9a89567c1b6469a936c6dad` | — | 維持：明示銘柄は市場リスト分類がなくても現在価格で評価。市場一覧は取得対象判定、資料当時の一覧再現や過去IDの承認関門にしない。東京の終値確定日を限定する。 独立受入：実assert 85、136、178、213行ほかと9件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_economic_compact_membership.py` | `e59e0cd35ad4ab8a0823a0a9c9926c0f21afac63` | — | 維持：実データの空白・平日例外・取得と評価の二時刻を小容量に保持。過去formatを完全に復元し直すテストは現行評価の継続試験と別案件。 独立受入：実assert 94、143、161行ほかと3件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_economic_fixed_inputs.py` | `11a1c3f165d71f5831af8ff7c5f174ea5dad871c` | — | 維持：マクロ資料の複製を現在のL2や旧評価から逆算せず、固定期間の一次原本から再生成できる。現在の正式入力を失った場合に別入力で成功しない。 独立受入：実assert 98、132、205、227、276、329行ほかと30件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_economic_fixed_transport.py` | `d0353d62c6580b6005a9802943df76b3f9d357eb` | — | 維持：複数の年月度を上限内並列で読む。途中失敗時は公開ポインタを進めない。既に転送した同じ年月度は再利用する。 独立受入：実assert 38、58、90行ほかと3件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_economic_immutable_metadata.py` | `efcc17c4ee6ec2caff252c770723a689921ca9a7` | — | 維持：実体とメタデータを各1回取得する経路と、署名/保存対象が異なる場合に勝手なデータで置換しない境界を確認。テストの回数は収益指標ではない。 独立受入：実assert 13、27、60、83、98、111行ほかと12件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_economic_input_session.py` | `9fd40fbb713eb0395c34f319c3c98758046ed9d9` | — | 維持：1回の処理で既確認の入力を共有してR2読取を減らしても、取得元の領収/レシピを飛ばさず同じ経済観測になる。 独立受入：実assert 44、76、131、154、177、212行ほかと23件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_economic_reading_ranges.py` | `dc95bdc2c105f47ad66e1b3b1d919be7a3cd49c3` | — | 維持：複数マクロ指標の読取範囲・流入日と集計期間を分け、各系列のデータを欠かさない。旧v1の凍結読取のテストだけは別の互換判断。 独立受入：実assert 50、85、109、167、197、237行ほかと6件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_economic_year_blocks.py` | `183eff928a5df1543cdf73ef2e9c76b543f45c6b` | — | 維持：年ブロック化後も月次原本と「確認したが空/未確認」の差は維持。レガシーrootを復元する条件と現行年の取得効率は別責務。 独立受入：実assert 67、129、157、193行ほかと4件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_external_assessment.py` | `2cc67aa83a57f929703d31fec04cbba8136704ac` | — | 維持：同一配信元・同一銘柄の最新二観測を選び、欠損を旧値で上書きしない。旧配信元の再現に限られた既定モードが一部テストに残存。 独立受入：実assert 80、99、132、157、172、195行ほかと39件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_financial_basis.py` | `fef123c0a0ec6aa3f9204476f6b95cf55bd08cd2` | — | 維持：損益の開示改訂はそれとは独立な営業CFの一次原本を変えない。株数前年比を比較時点の資本条件で計測。旧生成を再計算しないテストは別。 独立受入：実assert 94、120、151、193、206行ほかと15件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_full_day_input_reads.py` | `495424627eb1d9277f7970aaa31c2259c35d4e51` | — | 維持：1回の同じstoreの中だけ取得検証済み日次原本を再利用。metadata既取得≠本文確認済み。並列読みでも異なる本文を採用しない。 独立受入：実assert 36、62、73、117、133、150行ほかと6件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_generation_assembly.py` | `97937384844f1e784aa88933cdaa571d7d15aa78` | — | 維持：会社ごとの5モデルと共通市場モデルを所定個数だけ生成し、オプション資料欠測で他モデルを取り消さない。重複を加点しない。 独立受入：実assert 59、80、88行ほかと3件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_generation_query.py` | `d79055afb56f2edaf0e3fec8a9c86414938bfba7` | — | 維持：保存済み生成を指定銘柄ごとに読み出し、他銘柄の大量payloadを読まない。欠落とDB故障を区別する。 独立受入：実assert 19、41、126、154、185、200行ほかと17件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_generation_reader.py` | `c7e524ba91e92d4d95ae4a4b9fa6ecac1135869e` | — | 維持：共有価格・市場資料を1回の保存時点から取得してCLIと同値。EDINETの取得が評価時刻を過ぎたら当時採用したと扱わない。 独立受入：実assert 30、129、208、228、240、261行ほかと18件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_industry_membership_basis.py` | `aa57708c9dd3503571789352f8b62abf5bbb7377` | — | 維持：企業の属する業種だけをL3へ渡し、任意metadataだけで無関係業種を作らない。過去生成に所属根拠を後付けすることはない。 独立受入：実assert 13、24、66行ほかと4件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_market_context_snapshot.py` | `9b970fcab1d7fffbab592f76ff0812a64ea1ef60` | — | 維持：当日銘柄分類が変わっても保有価格の取得取引日と分類基準は別。現在価格＋現在一覧が通常、分類不能銘柄を企業全体の不合格としない。 独立受入：実assert 108、158、208、235、278、298行ほかと34件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_matsui_margin_context.py` | `5f3f4252eff80e773c8a713828ef3658401d129f` | — | 維持：取得済み日報は当日分のみ。通信失敗や別reader不具合を適当なゼロ・代替資料へ読み替えない。 独立受入：実assert 88、131、176、211、227、265行ほかと33件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_model_generation_store.py` | `e20814cbdf70a4af776c8ad9315e5654a8b66ba3` | — | 維持：候補選択とモデル生成は別保存。銘柄単位読取は他銘柄の本文を復元しない。一部公開で銘柄構成を偽らない。 独立受入：実assert 27、44、62、81、100、109行ほかと8件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_model_generation.py` | `a0b6e3232496a5871f716a2b3d99fa30e52078ec` | — | 維持：異なる期間・単位・欠測のまま生成を保存。系列追加で他モデルを必須化せず、同じモデルを2票と数えない。 独立受入：実assert 28、46、67行ほかと3件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_native_input.py` | `6c3d20f577c6fccfc2912dd38cd8ff6624bd4dc2` | — | 維持：採用済み原本と外へ出したコピーを分離。非有限数値をnullに丸めて元の観測と同じと判定しない。 独立受入：実assert 23、38行ほかと3件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_prepared_context.py` | `c39d577f47433f0bc62fcd3ead1bd793ee1458b0` | — | 維持：既存CLIと一括生成で同じ市場/セクター・銘柄の価格調整を使う。優先株を普通株のピアに入れず、別日の取引暦を使わない。 独立受入：実assert 79、104、156、170、190、229行ほかと12件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_queries.py` | `f361e4384c387a1314a09a3a309da64212b0b62d` | — | 維持：ピア・市場の現在判定は将来の分類と価格を除外。共通窓を共有しても別の窓の終値を流用しない。 独立受入：実assert 75、116、164、182、203、283行ほかと22件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_retired_external_sources.py` | `c684fd72355a4d0c7897a4f439db113d8aee89ec` | — | 維持：通常単銘柄・一括生成は旧配信元の3系列を読まない。True側はテストしか呼ばないことを実装caller2件と照合。旧評価用の再生機能が整理候補。 独立受入：実assert 24、126行ほかと2件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_security_market_context.py` | `7c0755050787a952bbd0d2c93c1ef0a7ab31521a` | — | 維持：価格活動の事実や個社の相対値がテクニカル/市場モデル間で一致。株式分割日の終値欠落と売買代金異常だけで正常な他日の流動性を消さない。 独立受入：実assert 38、77、124、135、181、198行ほかと19件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_shared_benchmark.py` | `235a34a785f6e02819ab71c3e66e9b6b5dd6a4e8` | — | 維持：ベンチマーク毎に固有の窓と欠測を保持。業種不明は同業比較からは外れるが市場全体の騰落から排除しない。 独立受入：実assert 72、111、166、262、291、347行ほかと25件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_shared_financial_pdf.py` | `b7343d2046810e00f6249b30d7b2e17239b9c2bd` | — | 維持：PDF選択・補足は生成時1回のみ読み、成長スコアから逆算せず、実際に得た日付粒度・出典・決算コホートを維持。 独立受入：実assert 46、77、104行ほかと7件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_shared_price_window.py` | `ff65bba4eeca21ddede8048b23dc87dbd035435d` | — | 維持：共通の固定された価格DB・セッション末日で、複数モデルに同一の観測が渡る。SMA等を別の時点にすり替えない。 独立受入：実assert 28行ほかと2件の個別合格記録。
+- [x] `tests/engine/machine_analysis/generation/test_streamed_generation.py` | `c45f2966b35abfd452ac5c6da992ce8a852e66a4` | — | 維持：大規模生成でも順序どおり消費、行を出す前に公開しない。後半計算失敗で不完全世代を見せず、同じ資料の再試行が重複しない。 独立受入：実assert 35、71、125、149、172、181行ほかと31件の個別合格記録。
 - [x] `tests/engine/machine_analysis/models/company_financials/test_annual_periods.py` | `130ba70901cfc518d2ed3b693f056a1c52946a8a` | — | 維持：52/53週年・直近累計・前年累計の3要素からTTMを算出し、11か月実績を年換算しない。同一算式が財務と成長で一致。 独立査読・基準blob、実assertの位置：78、95、120、145、157行ほか、63件の合格記録。
 - [x] `tests/engine/machine_analysis/models/company_financials/test_book_equity.py` | `a80c3acf3a7d2b9dc54e3af2ffaecbdb63651e81` | — | 維持：PBRの分母は純資産一律ではなく、同じ開示時点の自己資本又はBPS×同決算株数。発行後に旧BPSを新株数へ掛けない。 独立査読・基準blob、実assertの位置：75、95、111、124、142行ほか、33件の合格記録。
 - [x] `tests/engine/machine_analysis/models/company_financials/test_dividend_actual_source.py` | `62e11fd41f0cff3c3df457eac8faf98d2edbe479` | — | 維持：過年度実績と翌期会社予想は別。明示ゼロと金額不明、株式分割で比較できない実績を分離し、未発表の配当を作らない。 独立査読・基準blob、実assertの位置：63、86、95、116、124行ほか、18件の合格記録。
