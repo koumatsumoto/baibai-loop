@@ -4,6 +4,7 @@ import { Copy } from 'lucide-react'
 import type {
   SavedAssessmentView,
   SavedBuyItemView,
+  SavedConditionalReturnView,
   SavedDeferItemView,
   SavedExposureRowView,
   SavedHoldItemView,
@@ -232,10 +233,16 @@ function AssessmentExcerpt({ assessment, showCountercase = true }: { assessment:
   )
 }
 
+type SavedCases<T> = { base: T; downside: T }
+
+function labeledCases<T>({ base, downside }: SavedCases<T>) {
+  return [{ label: '中心ケース（Base）', value: base }, { label: '下方ケース（Downside）', value: downside }]
+}
+
 function AssessmentValue({ assessment }: { assessment: SavedAssessmentView }) {
   const valuation = assessment.valuation
   const scenarios = valuation?.status === 'resolved'
-    ? [{ label: '中心ケース（Base）', value: valuation.base }, { label: '下方ケース（Downside）', value: valuation.downside }]
+    ? labeledCases(valuation)
     : []
   const priceBasis: Record<string, string> = {
     realtime: '観測時の価格（realtime）',
@@ -332,7 +339,7 @@ function SavedBuyComparison({ item }: { item: SavedBuyItemView }) {
           <Field label="現金維持だけの終期額">{comparison.cash_only_terminal_value_yen} 円</Field>
         </dl>
         <div className="grid gap-3 sm:grid-cols-2">
-          {[{ label: '中心ケース（Base）', value: comparison.base }, { label: '下方ケース（Downside）', value: comparison.downside }].map(({ label, value }) => <div className="grid min-w-0 gap-3 rounded-md bg-muted p-4" key={label}>
+          {labeledCases(comparison).map(({ label, value }) => <div className="grid min-w-0 gap-3 rounded-md bg-muted p-4" key={label}>
             <p className="text-sm font-medium">{label}の金額</p>
             <dl className="grid gap-3">
               <Field label="この買付の損益（現金維持との差）"><span className="break-all">{value.profit_loss_yen} 円</span></Field>
@@ -348,7 +355,7 @@ function SavedBuyComparison({ item }: { item: SavedBuyItemView }) {
             : <>
               <p className="text-xs leading-6 text-muted-foreground">同じ指値・終期価値・累積分配で、比較期間だけを {comparison.horizon_months} か月から {sensitivity.horizon_months} か月へ延ばす条件例です。元評価株価の年率や残cashを含む元手全体の年率ではありません。</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                {[{ label: '中心ケース（Base）', value: sensitivity.base }, { label: '下方ケース（Downside）', value: sensitivity.downside }].map(({ label, value }) => <div className="grid min-w-0 gap-3" key={label}>
+                {labeledCases(sensitivity).map(({ label, value }) => <div className="grid min-w-0 gap-3" key={label}>
                   <p className="text-sm font-medium">{label}の時間比較</p>
                   <dl className="grid gap-3">
                     <Field label="保存指値での条件付き年率"><span className="break-all">{value.annualized_return_pct} %</span></Field>
@@ -364,6 +371,19 @@ function SavedBuyComparison({ item }: { item: SavedBuyItemView }) {
   </section>
 }
 
+function HoldingReturnCases({ comparison, priceBasis }: { comparison: SavedCases<SavedConditionalReturnView>; priceBasis: '売却下限' | '保存終値' }) {
+  return <div className="grid gap-3 sm:grid-cols-2">
+    {labeledCases(comparison).map(({ label, value }) => <div className="grid min-w-0 gap-3 rounded-md bg-muted p-4" key={label}>
+      <p className="text-sm font-medium">{label}の保有継続</p>
+      <dl className="grid gap-3">
+        <Field label={priceBasis === '売却下限' ? '終期価値と期間内分配の合計（一株）' : '今後の総受取額（1株）'}>{value.total_value_per_share_yen} 円</Field>
+        <Field label={`${priceBasis}に対する総見返り`}>{value.total_return_pct} %</Field>
+        <Field label={`${priceBasis}に対する条件付き年率`}>{value.annualized_return_pct} %</Field>
+      </dl>
+    </div>)}
+  </div>
+}
+
 function SavedSellLimitComparison({ item }: { item: SavedSellItemView }) {
   const comparison = item.saved_sell_limit_comparison
   return <section className="grid min-w-0 gap-4 rounded-lg border p-4" aria-label="保存売却下限と保有継続の比較">
@@ -376,16 +396,7 @@ function SavedSellLimitComparison({ item }: { item: SavedSellItemView }) {
           <Field label="比較に用いた売却下限">{comparison.calculation_price_yen} 円</Field>
           <Field label="保存評価の比較期間">{comparison.horizon_months} か月</Field>
         </dl>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {[{ label: '中心ケース（Base）', value: comparison.base }, { label: '下方ケース（Downside）', value: comparison.downside }].map(({ label, value }) => <div className="grid min-w-0 gap-3 rounded-md bg-muted p-4" key={label}>
-            <p className="text-sm font-medium">{label}の保有継続</p>
-            <dl className="grid gap-3">
-              <Field label="終期価値と期間内分配の合計（一株）">{value.total_value_per_share_yen} 円</Field>
-              <Field label="売却下限に対する総見返り">{value.total_return_pct} %</Field>
-              <Field label="売却下限に対する条件付き年率">{value.annualized_return_pct} %</Field>
-            </dl>
-          </div>)}
-        </div>
+        <HoldingReturnCases comparison={comparison} priceBasis="売却下限" />
         <p className="text-xs leading-6 text-muted-foreground">投資家税・売買費用・配当再投資は含みません。約定・価値実現・現在の採否を保証せず、数値だけで売却や保有へ変更しません。下限引上げ・保有・未約定時の再確認と、保存された作者の理由を併読してください。</p>
       </>}
   </section>
@@ -404,16 +415,7 @@ function SavedHoldQuoteComparison({ item }: { item: SavedHoldItemView }) {
           <Field label="その終値の基準日"><time dateTime={comparison.price_as_of}>{comparison.price_as_of}</time></Field>
           <Field label="保存評価の比較期間">{comparison.horizon_months} か月</Field>
         </dl>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {[{ label: '中心ケース（Base）', value: comparison.base }, { label: '下方ケース（Downside）', value: comparison.downside }].map(({ label, value }) => <div className="grid min-w-0 gap-3 rounded-md bg-muted p-4" key={label}>
-            <p className="text-sm font-medium">{label}の保有継続</p>
-            <dl className="grid gap-3">
-              <Field label="今後の総受取額（1株）">{value.total_value_per_share_yen} 円</Field>
-              <Field label="保存終値に対する総見返り">{value.total_return_pct} %</Field>
-              <Field label="保存終値に対する条件付き年率">{value.annualized_return_pct} %</Field>
-            </dl>
-          </div>)}
-        </div>
+        <HoldingReturnCases comparison={comparison} priceBasis="保存終値" />
         <p className="text-xs leading-6 text-muted-foreground">十分性は保存された作者の比較判断です。投資家税・売買費用・配当再投資は含みません。期待値・最大損失や現在の見返りを保証せず、数値だけで保有や売却へ変更しません。</p>
       </>}
   </section>
