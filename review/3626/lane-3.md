@@ -191,11 +191,13 @@
 
 ## 未統合変更と受入（チェック数には含めない）
 
-この表の各チェックは **対象mainのファイルと実装候補の内容を確認した結果**。入口の本番切替や本番実データの受入を示さない。[#3634](https://github.com/koumatsumoto/baibai-loop/pull/3634) は候補 `740c5ff6d812ce69b487eef4b67f20694390ceca`。新規 `web/frontend/src/routes.tsx`（blob `70459fea7393560977136464dbb20eb8e331061c`）はまだ対象mainに含まれない。マージ時に追加行と変更blobを全件再照合する。
+この表の各チェックは **対象mainのファイルと実装候補の内容を確認した結果**。入口の本番切替や本番実データの受入を示さない。[#3634](https://github.com/koumatsumoto/baibai-loop/pull/3634) は候補 `189a1f9e6d08a94f02c0f065054ffafbb46abb7b`。新規 `web/frontend/src/routes.tsx`（blob `70459fea7393560977136464dbb20eb8e331061c`）はまだ対象mainに含まれない。マージ時に追加行と変更blobを全件再照合する。
 
 **実行証拠：** 同じ5ファイル（brand／nav／opportunities／page-shell／format）のテストは対象mainで93/93、切替候補で102/102。候補全体でフロント495/495、[公式Web CI](https://github.com/koumatsumoto/baibai-loop/actions/runs/48331157992)成功。#3632の読戻しスクリプト3試験を対象mainで再実行し3/3。これらはフィクスチャ・静的ビルド・SSRの検証で、本番API/ブラウザの証拠にはしない。
 
-**本番画面の受入手順（未実行）：**
+**実ブラウザの範囲：** [公式ランナーの独立fixture＋Chrome](https://github.com/koumatsumoto/baibai-loop/actions/runs/48339784555/job/148430714551#step:7:1)で通常ログイン、日米の一覧・詳細、公開ゼロ件／未公開／障害の区別を確認。実データが表示された本番ブラウザでの確認ではない。
+
+**本番画面の受入手順（この作業表では未立証）：**
 1. JPとUSそれぞれに実研究で公開した評価があり、#3632でその市場固有の期待generation・銘柄ID・本文を認証付きAPIから読戻せたことを確認。市場間でgenerationが等しい必要はない。片市場でも未公開・空・異なる版なら入口を変えない。
 2. 切替後の公式Web配備runで対象SHAを確認。通常の閲覧セッションで本番ホームを開き、/opportunities/jpと表示されることを確認。ログイン前の画面、HTMLシェル、HTTP 200は合格にしない。
 3. 日本株の一覧で対象銘柄・株式クラス、価格/通貨/価格日、評価期間、結論と短い理由を直前の同市場APIと照合。対象を選び、同じ評価IDの詳細で根拠・反証・再評価条件を読む。期待値/確率の未算出が0と表示されないことを確認。
