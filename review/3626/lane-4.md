@@ -1,6 +1,6 @@
 # 4. 移行と既存データの独立
 
-[全体索引](README.md)。対象コミット `268206217105e378fa49559b5706e7b532a25488`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `a31cac598f3305376d4c2cac7abd0f1862820ee3`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -186,7 +186,7 @@
 - [x] `engine/src/baibai_engine/machine_analysis/observations/articles/snapshot_contracts.py` | `7f0acfea27b42a1ed4c75fad5ec3e5c435e42b26` | — | 維持：記事の抽出実行・観測・抽出物の3schemaを確認。受信日/生成日とL2 projectionの履歴であって個別評価や取引の正本ではない。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/machine_analysis/observations/disclosures/snapshot_contracts.py` | `fce162c2dfb40cc203009678c69dc9d62b6bee80` | — | 維持：決算カレンダー・EDINET提出書類/取得日・上場廃止・買付価格など発表された事実の区分を確認。上場廃止情報を当日銘柄一覧や過去ID照合にはしない。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/snapshot_contracts.py` | `9a5ea7527be5f2dc97476f7a44a1c7dc536229b2` | — | 維持：QUANTS_SCORE schema v1→v2の任意読込と現在版のpublishを分離。旧レポートの復元ではないが、旧L2 partition切替の有無で簡略化余地がある旨を中央へ報告。。固定データでの検証と本番切替は別。
-- [x] `engine/src/baibai_engine/machine_analysis/observations/financials/snapshot_contracts.py` | `37a9c94cacbe6d35a1ecb75a43e7825b6ba60ea9` | — | 維持：EDINET v2→v3に新しいリース返済/非支配配当支払を未知(null)として追加して読み取る。実際のキャッシュ値を0で補完せず現在L2で既存財務を再利用。。固定データでの検証と本番切替は別。
+- [x] `engine/src/baibai_engine/machine_analysis/observations/financials/snapshot_contracts.py` | `37a9c94cacbe6d35a1ecb75a43e7825b6ba60ea9` | — | 維持・本文確認：財務snapshotで新たに保持するキャッシュ項目は過去の未採取値をゼロにせずnullとして読める。これ自体は過去評価レポートの移行ではない。 engine/src/baibai_engine/machine_analysis/observations/financials/snapshot_contracts.py#L80 EDINET_METRICS → tests/engine/storage/snapshots/test_edinet_lake_contract_versions.py#L93 test_v2_hydrates_nulls_and_new_publication_is_v3（同テストモジュール1件通過）。EDINET抜粋・隔離Runsのfixtureと本番正式評価を区別。
 - [x] `engine/src/baibai_engine/machine_analysis/observations/prices/snapshot_contracts.py` | `61ce03a82fc7545aface2b1d7e298f4d55572c62` | — | 維持：J-Quants日足と取引カレンダーの別々のdataset/columnsを確認。取引がない日と価格なしをモデルの割安判定へ変換しない。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/machine_analysis/observations/stocks/master_snapshot.py` | `8cec39cd799c259de17a50f63e1c274925da34f9` | — | 維持：日付付き単一プロバイダー応答のCode・普通株区分と当日一覧の完全性を確認。過去同一銘柄の照合ではない。日次backdateの無益な呼出しは別途#3642で除去。。固定データでの検証と本番切替は別。
 - [x] `engine/src/baibai_engine/machine_analysis/observations/trading_activity/snapshot_contracts.py` | `d5b15cddb6de8b9e0d910f63b48b619c86ee2786` | — | 維持：空売り報告、週次信用、日々公表、注意喚起のdataset・時間軸を区別。元の統計値は口座ポジションや売買数量として扱わない。。固定データでの検証と本番切替は別。

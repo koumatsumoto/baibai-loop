@@ -1,6 +1,6 @@
 # 1. 保存と公開
 
-[全体索引](README.md)。対象コミット `268206217105e378fa49559b5706e7b532a25488`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `a31cac598f3305376d4c2cac7abd0f1862820ee3`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -249,7 +249,7 @@
 - [x] `tests/jobs/publication/test_edinet_archive_day_objects.py` | `7937d1a5d41655715c20132849d9ce67d4f95b04` | — | 保持: EDINETアーカイブの日別配信は新しい受領日だけ書換え、既保管月は再作成せず読む。確認箇所 test_publication_reuses_old_months_and_only_changes_receipt_day_objects; test_old_catalog_reads_new_days_and_new_catalog_reads_old_months。
 - [x] `tests/jobs/publication/test_edinet_raw_retirement.py` | `2886a71b92e270ec4c26712bda7fedb804f3be5f` | — | 保持: 固定したnative EDINET原本が確認できたときだけ通常の重複rawを出力せず、失敗時に既存pointerを保持。確認箇所 test_normal_publication_omits_raw_after_fixed_metadata_proof_and_preserves_legacy; test_empty_cold_or_failed_model_copy_retries_without_full_legacy_hydrate。
 - [x] `tests/jobs/publication/test_edinet_receipt_cache_transfer.py` | `bf509857967a6fc85bb9dadeefa78a1c53a9022a` | — | 保持: EDINETキャッシュの削減は検証された元受領があるものだけ。空ローカルだけならremoteを不要とする。確認箇所 test_native_cache_clear_uses_the_original_receipt_proof; test_empty_local_copy_needs_no_bucket_or_native_head。
-- [x] `tests/jobs/publication/test_external_assessment_daily_verification.py` | `6bd05f61b2c9a2bc9cf47f88bb1f35673720592b` | — | 保持：最新値のnullを過去値で埋めず、model/ratingの過去行と他datasetの不変を検証。。根拠：test_actual_receipt_readback_preserves_latest_null_and_both_previous_histories
+- [x] `tests/jobs/publication/test_external_assessment_daily_verification.py` | `d72d4208142c7799a0b15d377bb748c66248e6c1` | #3643 | 修正・統合済：取得時刻・当日の明示null・二種類の前回履歴が消えないことを現役配信の検証に残す。 #3643。12/9 JP 3,690社で廃止系列の実数値0、市場データの削除なし。
 - [x] `tests/jobs/publication/test_jpx_source_lake.py` | `caef54f8ebc0a6d2b142ae0840f0f5562eb10372` | — | 保持：完成2資材と未完bundleの両方を保存・再読、未完を掲載完了にしない。。根拠：test_jpx_complete_and_incomplete_bundles_roundtrip_fixed_lake_release
 - [x] `tests/jobs/publication/test_jpx_verification.py` | `86735629f4a79fb833cb27b4d24c2d13cb36941e` | — | 保持: JPX統合の再読は実際に適用したbundleに限定でき、 unrelatedな月次原本を受入の条件にしない。確認箇所 test_successful_readback_seals_and_resume_preserves_exact_marker; test_applied_bundle_readback_does_not_require_unrelated_monthly_history。
 - [x] `tests/jobs/publication/test_lake_publish_transport.py` | `c56145405a36ae4e2570ca485bc41dfdffcbed68` | — | 保持：初回38件、再実行0 put、readback失敗時はcurrent不変のまま再利用。。根拠：test_failed_readback_never_switches_pointer_and_same_input_retry_reuses_objects
