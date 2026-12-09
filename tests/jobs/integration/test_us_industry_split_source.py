@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from itertools import count
@@ -18,12 +19,14 @@ from tests.jobs.integration.test_us_technical_handoff import _AUTH, _body, _prov
 from tests.jobs.integration.test_us_technical_input import _CUTOFF, _DAYS
 
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
+from baibai_engine.machine_analysis.generation.query import read_research_model_inputs
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     encode_current_listing_master,
 )
+from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
@@ -31,6 +34,7 @@ from baibai_jobs.integration.us_split_current import (
 )
 from baibai_jobs.integration.us_split_starter import acquire_us_split_starter
 from baibai_jobs.integration.us_split_wire import encode_source
+from baibai_jobs.integration.us_technical_publication import seed_us_publication
 
 NY = ZoneInfo("America/New_York")
 
@@ -84,7 +88,7 @@ def test_industry_read_checks_the_admitted_digest_before_consuming_body(
         "unrelated_raw_missing",
     ],
 )
-def test_real_closed_split_replay_exposes_opt_in_context(case, monkeypatch):
+def test_real_closed_split_replay_exposes_opt_in_context(case, monkeypatch, tmp_path):
     prior = [_asset(1, "AAPL"), _asset(2, "SPY", "ARCA"), _asset(3, "SOXX")]
     listings = prior[:]
     if case == "unsupported":
@@ -184,6 +188,56 @@ def test_real_closed_split_replay_exposes_opt_in_context(case, monkeypatch):
         )
 
     assert retained() == result.us_industry
+    if case in {"complete", "missing_prior"}:
+        # Follow the production publisher through to the actual one-issuer L3 reader.
+        # Lack of a valid benchmark must not erase or promote a company.
+        def publish_and_read(name, ready):
+            path = tmp_path / f"{name}.sqlite"
+            assert (
+                seed_us_publication(
+                    path,
+                    previous=None,
+                    ready=ready,
+                    source_key=SPLIT_CURRENT_KEY,
+                    cutoff=source.cutoff_at,
+                )
+                == "published"
+            )
+            published = read_publication(path=path, market="US")
+            assert published is not None
+            context = read_research_model_inputs(
+                published.generation.generation_id,
+                targets=(f"us:alpaca:{UUID(int=1)}",),
+                path=path,
+                market="US",
+            )
+            assert context is not None
+            return published.selection, context
+
+        selection, ctx = publish_and_read("native", result)
+        row = ctx.result("market_context", "market")
+        if result.us_industry is None:
+            assert row is None
+            assert "market" not in ctx.subject_plan
+        else:
+            observed = result.us_industry
+            assert row is not None
+            assert row.payload == {"us_industry": observed.to_dict()}
+            assert ctx.subject_plan["market"].scope == "market"
+            for name, invalid in (
+                ("unavailable", None),
+                ("another-source", replace(observed, split_sha256="0" * 64)),
+                ("another-session", replace(observed, latest_session=observed.previous_session)),
+                (
+                    "late-receipt",
+                    replace(observed, received_at=source.cutoff_at + timedelta(seconds=1)),
+                ),
+            ):
+                plain, without = publish_and_read(name, replace(result, us_industry=invalid))
+                assert without.result("market_context", "market") is None
+                assert plain.result == selection.result
+                assert plain.universe_tickers == selection.universe_tickers
+                assert plain.generation_id != selection.generation_id
     if case == "complete":
         adapter, body = make_store(), Body(wire)
         calls = bind(
