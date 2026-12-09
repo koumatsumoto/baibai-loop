@@ -33,7 +33,11 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     read_paper_us_calendar,
 )
 from baibai_engine.data_collection.providers.alpaca_http import AlpacaCredentials
-from baibai_engine.data_collection.providers.alpaca_sip_native import read_alpaca_sip_day
+from baibai_engine.data_collection.providers.alpaca_sip_native import (
+    SavedAlpacaSIPDay,
+    read_alpaca_sip_day,
+)
+from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_proposal import (
     CloseProof,
@@ -53,6 +57,7 @@ from baibai_engine.investment_judgment.us_proposal import (
     prepare_us_proposal,
     render_reviewed_report,
     require_close_receipt,
+    retained_sip_daily_close,
     reviewed_report,
     save_us_proposal,
 )
@@ -278,6 +283,14 @@ def _current_calendar(args: argparse.Namespace) -> AlpacaCalendarReading:
     return _calendar_proof(args.calendar_proof)
 
 
+def _read_native_day(session: date) -> SavedAlpacaSIPDay:
+    with closing(Boto3R2Store(bucket="baibai-stores")) as store:
+        day = read_alpaca_sip_day(store, session=session)
+    if day is None:
+        raise SIPRetainedCloseUnavailable("not_saved")
+    return day
+
+
 def _proof(draft: ReportDraft, args: argparse.Namespace) -> CloseProof | None:
     if args.native_daily_close:
         if (
@@ -286,11 +299,7 @@ def _proof(draft: ReportDraft, args: argparse.Namespace) -> CloseProof | None:
         ):
             raise ValueError("native daily close requires an L1 citation")
         # Use one validated body for the operation, before opening any App write lock.
-        with closing(Boto3R2Store(bucket="baibai-stores")) as store:
-            day = read_alpaca_sip_day(store, session=draft.expected_session_et)
-        if day is None:
-            raise SIPRetainedCloseUnavailable("not_saved")
-        return day
+        return _read_native_day(draft.expected_session_et)
     if args.daily_close_proof is not None:
         capture, committed = _daily_close_proof(draft, args.daily_close_proof)
         if draft.requires_daily_handoff and not committed:
@@ -354,6 +363,12 @@ def build_parser() -> _Parser:
         "calendar-proof", help="fetch only the current Paper US calendar"
     )
     calendar.add_argument("--output", type=Path, required=True, help="new private calendar JSON")
+    close = commands.add_parser("retained-close", help="print one saved L1 daily_close citation")
+    close.add_argument("--session", type=date.fromisoformat, required=True)
+    close.add_argument("--instrument-id", required=True)
+    close.add_argument("--venue", choices=sorted(US_PRIMARY_VENUES), required=True)
+    close.add_argument("--ticker", required=True)
+    close.add_argument("--cutoff", required=True)
     filing = commands.add_parser(
         "sec-filing", help="read one retained SEC primary filing into a private file"
     )
@@ -438,6 +453,19 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         if args.command == "calendar-proof":
             stage = "US calendar proof"
             _capture_calendar(args.output, checked_time)
+        elif args.command == "retained-close":
+            stage = "US native daily close"
+            cutoff = _transfer_time(args.cutoff)
+            if cutoff > checked_time():
+                raise ValueError("use the actual Research cutoff")
+            quote = retained_sip_daily_close(
+                _read_native_day(args.session),
+                instrument_id=args.instrument_id,
+                venue=args.venue,
+                ticker=args.ticker,
+                cutoff=cutoff,
+            )
+            print(canonical_json(quote.model_dump(mode="json")))
         elif args.command == "sec-filing":
             stage = "retained SEC filing"
             cutoff = _transfer_time(args.cutoff)
@@ -577,7 +605,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
         )
         return 2
     except (OSError, ValueError, TypeError, ArithmeticError, RuntimeError, sqlite3.Error) as error:
-        if isinstance(error, LakePublishError) and getattr(args, "native_daily_close", False):
+        if isinstance(error, LakePublishError) and (
+            args.command == "retained-close" or getattr(args, "native_daily_close", False)
+        ):
             stage = "US native daily close storage"
         print(f"FAIL {stage}", file=sys.stderr)
         return 2
