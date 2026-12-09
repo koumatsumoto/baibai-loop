@@ -1,0 +1,247 @@
+"""Reviewed, per-share economic assessments. No order, portfolio or account inputs."""
+
+import hashlib
+import json
+import re
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Any, Literal, Self
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+
+def _decimal_input(value: object) -> object:
+    if not isinstance(value, (str, Decimal)):
+        raise ValueError("financial quantities must be decimal strings")
+    if isinstance(value, str) and len(value) > 64:
+        raise ValueError("financial quantity exceeds supported precision")
+    try:
+        number = Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError("invalid decimal quantity") from exc
+    exponent = number.as_tuple().exponent
+    if not isinstance(exponent, int) or exponent < -18 or number.adjusted() >= 30:
+        raise ValueError("financial quantity must be finite and fit 30 integer / 18 decimal places")
+    return number
+
+
+def _number(value: Decimal) -> str:
+    if not value:
+        return "0"
+    # Do not normalize() through the arithmetic context: it may round the stored input.
+    result = format(value, "f")
+    return result.rstrip("0").rstrip(".") if "." in result else result
+
+
+Text = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
+Amount = Annotated[
+    Decimal, BeforeValidator(_decimal_input), PlainSerializer(_number, when_used="json")
+]
+Positive = Annotated[Amount, Field(gt=0)]
+Nonnegative = Annotated[Amount, Field(ge=0)]
+Probability = Annotated[Amount, Field(ge=0, le=1)]
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class Evidence(_Record):
+    label: Text
+    public_url: str | None = None
+
+    @field_validator("public_url")
+    @classmethod
+    def public_permalink(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        url = urlsplit(value)
+        host = url.hostname
+        if (
+            url.scheme != "https"
+            or not host
+            or re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}", host) is None
+            or host.endswith(
+                (".localhost", ".local", ".internal", ".test", ".invalid", ".lan", ".home.arpa")
+            )
+            or url.username is not None
+            or url.password is not None
+            or url.port not in (None, 443)
+            or url.query
+            or url.fragment
+            or "\\" in value
+            or any(c.isspace() or ord(c) < 32 for c in value)
+        ):
+            raise ValueError("use a public HTTPS permalink without credentials, or label only")
+        return value
+
+
+class Scenario(_Record):
+    label: Text
+    # Future price and eligible, not-already-included cash BY THE HORIZON,
+    # per original share, in the assessment's quote currency (including any split adjustment).
+    terminal_value: Nonnegative
+    distributions: Nonnegative
+    probability: Probability | None = None
+
+    def profit_per_share(self, quote: Decimal) -> Decimal:
+        return self.terminal_value + self.distributions - quote
+
+
+class OpportunityAssessment(_Record):
+    """A new research finding, not a migration of an order label or a position."""
+
+    market: Literal["JP", "US"]
+    ticker: Annotated[Text, Field(pattern=r"^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$")]
+    share_class: Text
+    currency: Literal["JPY", "USD"]
+    as_of: date
+    quote_date: date
+    quote_price: Positive
+    horizon_end: date
+    author: Text
+    conclusion: Literal["supported", "not_supported", "undetermined"]
+    rationale: Text
+    countercase: Text
+    revisit_when: Text
+    evidence: tuple[Evidence, ...]
+    gi_effect: Text | None = None
+    current_value_per_share: Positive | None = None
+    scenarios: tuple[Scenario, ...] = ()
+    probability_kind: Literal["subjective", "observed"] | None = None
+    probability_basis: Text | None = None
+
+    @field_validator("share_class")
+    @classmethod
+    def canonical_share_class(cls, value: str) -> str:
+        # Identifiers come from the market source: never infer class from a ticker or display name.
+        if not re.fullmatch(r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*", value):
+            raise ValueError("share_class must be a single stable source identifier")
+        return value.upper() if len(value) == 1 else value.lower()
+
+    @field_validator("as_of", "quote_date", "horizon_end", mode="before")
+    @classmethod
+    def calendar_date(cls, value: object) -> date:
+        if type(value) is date:
+            return value
+        if isinstance(value, str) and len(value) == 10:
+            parsed = date.fromisoformat(value)
+            if parsed.isoformat() == value:
+                return parsed
+        raise ValueError("market calendar dates must be ISO YYYY-MM-DD")
+
+    @model_validator(mode="after")
+    def coherent_inputs(self) -> Self:
+        if self.currency != {"JP": "JPY", "US": "USD"}[self.market]:
+            raise ValueError("quote and outcomes must use the market's native currency")
+        if not self.quote_date <= self.as_of < self.horizon_end:
+            raise ValueError("dates must satisfy quote_date <= as_of < horizon_end")
+        if self.conclusion != "undetermined" and not self.evidence:
+            raise ValueError("an economic conclusion requires attributed evidence")
+        weights = [s.probability for s in self.scenarios if s.probability is not None]
+        if weights:
+            if len(weights) != len(self.scenarios) or sum(weights) != 1:
+                raise ValueError("scenario weights must be complete and sum to one")
+            if self.probability_kind is None or self.probability_basis is None:
+                raise ValueError("weighted scenarios require probability kind and basis")
+        elif self.probability_kind is not None or self.probability_basis is not None:
+            raise ValueError("probability provenance requires scenario weights")
+        return self
+
+    def digest(self) -> str:
+        canonical = json.dumps(
+            self.model_dump(mode="json"), ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class OpportunityReview(_Record):
+    assessment_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    reviewer: Text
+    reviewed_at: AwareDatetime
+
+
+class ReviewedOpportunity(_Record):
+    assessment: OpportunityAssessment
+    review: OpportunityReview
+
+    @model_validator(mode="after")
+    def bound_review(self) -> Self:
+        if self.assessment.author.casefold() == self.review.reviewer.casefold():
+            raise ValueError("the reviewer must be different from the author")
+        if self.assessment.digest() != self.review.assessment_sha256:
+            raise ValueError("review does not match the exact assessment")
+        zone = ZoneInfo("Asia/Tokyo" if self.assessment.market == "JP" else "America/New_York")
+        if self.review.reviewed_at.astimezone(zone).date() < self.assessment.as_of:
+            raise ValueError("review precedes the assessment date in its market")
+        return self
+
+    @property
+    def assessment_id(self) -> str:
+        return self.review.assessment_sha256
+
+    def public_view(self) -> dict[str, Any]:
+        """Project only public fields; percentage-like results are fractional decimal strings."""
+        a = self.assessment
+        quote = a.quote_price
+        out = a.model_dump(
+            mode="json",
+            include={
+                "market",
+                "ticker",
+                "share_class",
+                "currency",
+                "as_of",
+                "quote_date",
+                "quote_price",
+                "horizon_end",
+                "conclusion",
+                "rationale",
+                "countercase",
+                "revisit_when",
+                "evidence",
+                "gi_effect",
+                "current_value_per_share",
+                "probability_kind",
+                "probability_basis",
+            },
+        )
+        values = []
+        weighted_profit = Decimal(0)
+        gain_probability = Decimal(0)
+        for scenario in a.scenarios:
+            profit = scenario.profit_per_share(quote)
+            values.append(
+                {
+                    **scenario.model_dump(mode="json"),
+                    "profit_per_share": _number(profit),
+                    "return_fraction": _number(profit / quote),
+                }
+            )
+            if scenario.probability is not None:
+                weighted_profit += scenario.probability * profit
+                if profit > 0:  # breaking even is not a gain
+                    gain_probability += scenario.probability
+        weighted = a.probability_kind is not None
+        v = a.current_value_per_share
+        return {
+            **out,
+            "assessment_id": self.assessment_id,
+            "scenarios": values,
+            "value_discount": _number((v - quote) / v) if v is not None else None,
+            "expected_profit_per_share": _number(weighted_profit) if weighted else None,
+            "expected_return": _number(weighted_profit / quote) if weighted else None,
+            "probability_of_gain": _number(gain_probability) if weighted else None,
+        }

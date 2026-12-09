@@ -1,0 +1,230 @@
+"""The evaluation at the current price is independent of account or execution state."""
+
+import json
+
+import pytest
+from pydantic import ValidationError
+
+from baibai_engine.opportunities.model import (
+    OpportunityAssessment,
+    OpportunityReview,
+    ReviewedOpportunity,
+)
+
+
+def draft(**overrides):
+    data = {
+        "market": "JP",
+        "ticker": "SYN",
+        "share_class": "ordinary",
+        "currency": "JPY",
+        "as_of": "2026-12-09",
+        "quote_date": "2026-12-08",
+        "quote_price": "100",
+        "horizon_end": "2027-12-09",
+        "author": "analyst",
+        "conclusion": "supported",
+        "rationale": "Operating cash flow improves after investment.",
+        "countercase": "A fall in margin absorbs the recovery.",
+        "revisit_when": "Next filing.",
+        "evidence": [{"label": "Synthetic filing"}],
+    }
+    return OpportunityAssessment.model_validate(data | overrides)
+
+
+def cleared(a, **overrides):
+    r = OpportunityReview.model_validate(
+        {
+            "assessment_sha256": a.digest(),
+            "reviewer": "reader",
+            "reviewed_at": "2026-12-09T10:00:00Z",
+        }
+        | overrides
+    )
+    return ReviewedOpportunity(assessment=a, review=r)
+
+
+def case(label, end, probability=None, dividend="0"):
+    return {
+        "label": label,
+        "terminal_value": end,
+        "distributions": dividend,
+        "probability": probability,
+    }
+
+
+def test_current_discount_and_horizon_return_are_different_quantities():
+    a = draft(
+        quote_price="80",
+        current_value_per_share="100",
+        scenarios=[case("One conditional terminal outcome", "76", dividend="2")],
+    )
+    item = cleared(a).public_view()
+    assert item["value_discount"] == "0.2"
+    assert item["scenarios"][0]["profit_per_share"] == "-2"
+    assert item["scenarios"][0]["return_fraction"] == "-0.025"
+    assert item["expected_return"] is None
+    assert item["probability_of_gain"] is None
+
+
+def test_three_weighted_outcomes_do_not_confuse_bull_case_and_profit_probability():
+    a = draft(
+        market="US",
+        currency="USD",
+        ticker="SYN.A",
+        share_class="A",
+        gi_effect="Credit easing reduces refinancing cost in the base and upside cases.",
+        scenarios=[
+            case("up", "130", "0.2"),
+            case("base", "100", "0.6", "2"),
+            case("down", "85", "0.2"),
+        ],
+        probability_kind="subjective",
+        probability_basis="Comparison with similar refinancing cycles.",
+    )
+    item = cleared(a).public_view()
+    assert (
+        item["expected_return"],
+        item["expected_profit_per_share"],
+        item["probability_of_gain"],
+    ) == ("0.042", "4.2", "0.8")
+    assert item["value_discount"] is None
+    assert item["probability_kind"] == "subjective"
+    assert item["scenarios"][0]["probability"] == "0.2"
+    assert item["share_class"] == "A"
+    assert item["gi_effect"] == a.gi_effect
+
+
+@pytest.mark.parametrize(
+    ("up", "down", "prob", "other", "expected"),
+    [("110", "30", "0.8", "0.2", "-0.06"), ("180", "85", "0.4", "0.6", "0.23")],
+)
+def test_win_probability_alone_does_not_rank_expected_return(up, down, prob, other, expected):
+    item = cleared(
+        draft(
+            scenarios=[case("up", up, prob), case("down", down, other)],
+            probability_kind="subjective",
+            probability_basis="Named comparable cases.",
+        )
+    ).public_view()
+    assert item["expected_return"] == expected
+    assert item["probability_of_gain"] == prob
+
+
+def test_no_model_is_unknown_not_a_zero_expectation():
+    unknown = cleared(draft(conclusion="undetermined", evidence=[])).public_view()
+    assert unknown["scenarios"] == []
+    assert unknown["expected_profit_per_share"] is None
+    assert unknown["expected_return"] is None
+    assert unknown["probability_of_gain"] is None
+    even = cleared(
+        draft(
+            scenarios=[case("break even", "100", "1")],
+            probability_kind="observed",
+            probability_basis="Synthetic exhaustive example.",
+        )
+    ).public_view()
+    assert even["expected_return"] == even["probability_of_gain"] == "0"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"scenarios": [case("up", "120", "0.5"), case("down", "90")]},
+        {"scenarios": [case("up", "120", "0.7"), case("down", "90", "0.4")]},
+        {"scenarios": [case("up", "120", "1")], "probability_basis": None},
+        {"scenarios": [], "probability_kind": "subjective"},
+    ],
+)
+def test_incomplete_or_unsupported_weights_are_not_silently_normalized(changes):
+    with pytest.raises(ValidationError, match=r"weights|basis"):
+        draft(**({"probability_kind": "subjective", "probability_basis": "Example."} | changes))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"currency": "USD"},
+        {"as_of": 1796774400},
+        {"quote_date": "2026-12-08T00:00:00"},
+        {"horizon_end": "2026-12-08"},
+        {"quote_date": "2026-12-10"},
+        {"quote_price": "0"},
+        {"quote_price": 100.0},
+        {"quote_price": "NaN"},
+        {"current_value_per_share": "0"},
+        {"quote_price": "1e+1000000000"},
+        {"quote_price": "1e-1000000000"},
+        {"quote_price": "1" * 500},
+        {"evidence": []},
+        {"conclusion": "not_supported", "evidence": []},
+        {"cash_balance": "0"},
+        {"portfolio": {}},
+        {"order_quantity": 5},
+    ],
+)
+def test_incompatible_measurements_and_non_research_contracts_are_rejected(changes):
+    with pytest.raises(ValidationError):
+        draft(**changes)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://localhost:8000/object",
+        "https://foo.internal/data",
+        "https://127.0.0.1/file",
+        "https://user:password@www.sec.gov/file",
+        "https://www.sec.gov/file?X-Amz-Signature=secret",
+        "http://www.sec.gov/file",
+        "https://www.sec.gov/file#token=secret",
+    ],
+)
+def test_only_deliberately_public_source_permalinks_cross_boundary(url):
+    with pytest.raises(ValidationError, match="permalink"):
+        draft(evidence=[{"label": "Filing", "public_url": url}])
+
+
+def test_only_digest_matched_independently_reviewed_current_data_is_projected():
+    a = draft(evidence=[{"label": "Filing", "public_url": "https://www.sec.gov/Archives/example"}])
+    published = cleared(a)
+    item = published.public_view()
+    assert published.assessment_id == a.digest() == item["assessment_id"]
+    assert item["evidence"][0]["public_url"] == "https://www.sec.gov/Archives/example"
+    assert {"author", "review", "reviewer", "assessment_sha256"}.isdisjoint(item)
+    assert (
+        ReviewedOpportunity.model_validate_json(published.model_dump_json()).public_view() == item
+    )
+    assert (
+        OpportunityAssessment.model_validate_json(
+            json.dumps(dict(reversed(list(a.model_dump(mode="json").items()))))
+        ).digest()
+        == a.digest()
+    )
+    assert draft(quote_price="100.000").digest() == draft(quote_price="100").digest()
+    with pytest.raises(ValidationError, match="exact assessment"):
+        ReviewedOpportunity(assessment=draft(quote_price="99"), review=published.review)
+    with pytest.raises(ValidationError, match="different from the author"):
+        cleared(a, reviewer=a.author.upper())
+    with pytest.raises(ValidationError, match="timezone"):
+        cleared(a, reviewed_at="2026-12-09T10:00:00")
+    with pytest.raises(ValidationError, match="frozen"):
+        a.conclusion = "not_supported"
+
+
+def test_review_date_is_checked_in_the_quoted_market_not_utc_or_the_reviewers_zone():
+    dt = "2026-12-09T02:00:00Z"  # 11:00 in Tokyo, 21:00 on the previous day in New York.
+    assert cleared(draft(), reviewed_at=dt).public_view()["market"] == "JP"
+    with pytest.raises(ValidationError, match="precedes"):
+        cleared(draft(market="US", currency="USD"), reviewed_at=dt)
+
+
+def test_current_identity_is_market_specific_and_does_not_guess_provider_aliases():
+    assert draft(ticker="334A").ticker == "334A"
+    assert draft(ticker="BRK.B", share_class="b", market="US", currency="USD").share_class == "B"
+    assert draft(ticker="TAP.A", share_class="A", market="US", currency="USD").ticker == "TAP.A"
+    assert draft(share_class="ORDINARY").digest() == draft(share_class="ordinary").digest()
+    with pytest.raises(ValidationError, match="pattern"):
+        draft(ticker="tap.a")
+    with pytest.raises(ValidationError, match="source identifier"):
+        draft(share_class="common shares class A")
