@@ -1186,6 +1186,7 @@ def test_missing_economic_comparison_is_not_concluded_by_stance(tmp_path, stance
     checked = service.check(proposal)
     assert not checked.valid
     assert [reason.code for reason in checked.blockers] == ["no_action_comparison_incomplete"]
+    assert "未公表" in checked.blockers[0].message
     with pytest.raises(ProposalError, match="経済比較も未確定"):
         service.publish(proposal)
     assert _counts(case.app) == before
@@ -1376,7 +1377,10 @@ def test_new_no_action_matches_the_authored_economic_finding(
     assert [reason.code for reason in checked.blockers] == ([] if blocker is None else [blocker])
     if blocker is not None:
         assert not checked.valid
-        with pytest.raises(ProposalError, match="defer"):
+        if blocker != "no_action_comparison_incomplete":
+            assert "保留" not in checked.blockers[0].message
+            assert "defer" not in checked.blockers[0].message
+        with pytest.raises(ProposalError, match="再評価"):
             service.publish(draft)
         assert case.app.read_bytes() == before
         assert _counts(case.app)["investment_proposal"] == 0
@@ -1459,7 +1463,7 @@ def test_unsupported_stance_does_not_settle_an_explicitly_uncertain_business_cas
     checked = service.check(draft)
     assert [reason.code for reason in checked.blockers] == ([] if expected is None else [expected])
     if expected:
-        with pytest.raises(ProposalError, match="defer"):
+        with pytest.raises(ProposalError, match="再評価"):
             service.publish(draft)
     assert case.app.read_bytes() == before
 

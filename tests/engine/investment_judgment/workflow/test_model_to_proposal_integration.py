@@ -1881,7 +1881,7 @@ def test_cash_choice_uses_verified_finite_right_not_issuer_stance(tmp_path, monk
         )
         if blocker is not None:
             before = case.app.read_bytes()
-            with pytest.raises(ProposalError, match="defer"):
+            with pytest.raises(ProposalError, match="再評価"):
                 service.publish(draft)
             assert case.app.read_bytes() == before
             continue
