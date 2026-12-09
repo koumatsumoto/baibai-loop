@@ -12,11 +12,10 @@ from contextlib import ExitStack
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Literal, Protocol, TypedDict
 
 from baibai_engine.opportunities.model import ReviewedOpportunity
-from baibai_engine.opportunities.store import read_current, save_reviewed
+from baibai_engine.opportunities.store import accept_revision, read_current
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.objects.json import SavedObject, put_private, read_private
 from baibai_engine.storage.objects.r2 import (
@@ -114,6 +113,10 @@ def _publish_view(
     return generation
 
 
+def _instrument(row: ReviewedOpportunity) -> tuple[str, str]:
+    return row.assessment.ticker, row.assessment.share_class
+
+
 def _records(saved: SavedObject, market: Market) -> tuple[ReviewedOpportunity, ...]:
     obj = json.loads(saved.payload)
     if (
@@ -125,7 +128,7 @@ def _records(saved: SavedObject, market: Market) -> tuple[ReviewedOpportunity, .
     ):
         raise LakePublishError("invalid reviewed opportunity source")
     records = tuple(ReviewedOpportunity.model_validate(row) for row in rows)
-    keys = [(record.assessment.ticker, record.assessment.share_class) for record in records]
+    keys = [_instrument(record) for record in records]
     if any(r.assessment.market != market for r in records) or keys != sorted(set(keys)):
         raise LakePublishError("invalid reviewed source membership")
     return records
@@ -138,15 +141,13 @@ def stage_reviewed(path: Path, market: Market, *, private: ServingStore) -> str:
         raise ValueError("no reviewed findings for this market")
     key = _source_key(market)
     before = read_private(private, key, max_bytes=_MAX_BYTES)
-    # Use the Engine's normal same-digest, same-revision and stale-revision decisions.
-    with TemporaryDirectory() as stage:
-        db = Path(stage) / "reviewed.sqlite"
-        if before:
-            for row in _records(before, market):
-                save_reviewed(db, row)
-        for row in incoming:
-            save_reviewed(db, row)
-        records = [r.model_dump(mode="json") for r in read_current(db, market)]
+    current = {_instrument(r): r for r in _records(before, market)} if before else {}
+    for row in incoming:
+        instrument = _instrument(row)
+        previous = current.get(instrument)
+        if previous is None or accept_revision(previous, row):
+            current[instrument] = row
+    records = [current[k].model_dump(mode="json") for k in sorted(current)]
     payload = encode_json({"schema_version": 1, "market": market, "records": records}).encode()
     if before is None or before.payload != payload:
         _write(private, key, payload, before)

@@ -38,6 +38,18 @@ def _revision(reviewed: ReviewedOpportunity) -> tuple[date, datetime]:
     return reviewed.assessment.as_of, reviewed.review.reviewed_at
 
 
+def accept_revision(previous: ReviewedOpportunity, incoming: ReviewedOpportunity) -> bool:
+    """For one instrument, identical evidence is a no-op; ambiguous or older revisions fail."""
+    if previous.assessment_id == incoming.assessment_id:
+        return False
+    previous_revision, incoming_revision = _revision(previous), _revision(incoming)
+    if incoming_revision < previous_revision:
+        raise ValueError("stale assessment cannot replace the current result")
+    if incoming_revision == previous_revision:
+        raise ValueError("conflicting assessments at the same revision")
+    return True
+
+
 def save_reviewed(path: Path, reviewed: ReviewedOpportunity) -> str:
     """Keep one reviewed result for this market, instrument and share class."""
     payload = reviewed.model_dump_json()
@@ -52,12 +64,8 @@ def save_reviewed(path: Path, reviewed: ReviewedOpportunity) -> str:
         ).fetchone()
         if row is not None:
             previous = ReviewedOpportunity.model_validate_json(row[0])
-            if previous.assessment_id == reviewed.assessment_id:
+            if not accept_revision(previous, reviewed):
                 return previous.assessment_id
-            if _revision(reviewed) < _revision(previous):
-                raise ValueError("stale assessment cannot replace the current result")
-            if _revision(reviewed) == _revision(previous):
-                raise ValueError("conflicting assessments at the same revision")
         db.execute(
             "INSERT INTO current_opportunities (market, ticker, share_class, reviewed) "
             "VALUES (?, ?, ?, ?) ON CONFLICT (market, ticker, share_class) "
