@@ -198,8 +198,8 @@
 - [ ] `engine/src/baibai_engine/storage/filesystem.py` | `15e6b05c53da7454f8d952755d2c4660671ba325` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/json.py` | `384ae857cb0d941713fe4640e628bc1b0647da3d` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/objects/__init__.py` | `0a0750e0fb28d673eac158a12a958f103ae5f17b` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/objects/json.py` | `777e5c93b1b08eb9ef191c4df55712792ad1a43d` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
-- [ ] `engine/src/baibai_engine/storage/objects/r2.py` | `de7b725723725d94c0acce2f465cc6dd58d05177` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
+- [x] `engine/src/baibai_engine/storage/objects/json.py` | `777e5c93b1b08eb9ef191c4df55712792ad1a43d` | — | 維持：read_private/put_privateのSHA・ETagと条件付PUTを再利用（release #3630 6878d9c4）。
+- [x] `engine/src/baibai_engine/storage/objects/r2.py` | `de7b725723725d94c0acce2f465cc6dd58d05177` | — | 維持：R2 object storeのCheckedObjectMetadataReader/Boto3R2Storeをrelease担当が確認、Jobsから再利用（#3630 6878d9c4）。
 - [x] `engine/src/baibai_engine/storage/paths.py` | `6ee6e80fe0fa94e89f01ed0ae3f96b8c7013c248` | A:5 | 維持：旧4ストアとの実パス衝突を確認し、専用ストアを明示することにした（移行担当、63cdbbd7）。
 - [ ] `engine/src/baibai_engine/storage/snapshots/__init__.py` | `176f0190acf3b0824db4135f97032b0f5e7fb7a6` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認
 - [ ] `engine/src/baibai_engine/storage/snapshots/contracts.py` | `05e0f2bd266787bdc774f21675d04d4876774d3c` | — | 移行の対象・更新先・台帳や原本を保つ条件を確認

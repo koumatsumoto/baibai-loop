@@ -6,18 +6,18 @@
 - [x] `.github/workflows/web.yml` | `0d211a338936164c9c7e17f9269473786d156659` | — | 維持：移行担当がmainと再実行条件を確認。昔のrun再実行では配備が戻らない（63cdbbd7）。
 - [ ] `tests/__init__.py` | `d5d338e5e255345c5aef81505f1f326f7d2b28a7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/conftest.py` | `6ff24035cf32031218931146cd325f6c9b2c268b` | A:15 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_ci_workflow_contracts.py` | `bae9dabc80097716adb8b8ddd64801754589f0be` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_conftest_db_isolation.py` | `23acb9942402ab71ecb5d98be2e3b28ec5ee9e72` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_domain_contract_owner_boundary.py` | `ee343ee88bea7e7e42f987127e0114b1336827f5` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [x] `tests/contracts/test_app_write_version_boundary.py` | `e50e5d6635e9b48cc86385ff2a071e0020fb7bec` | R:20 | 維持：旧Appの5書込主体が古いschemaで置換したDBへ書かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_ci_workflow_contracts.py` | `bae9dabc80097716adb8b8ddd64801754589f0be` | — | 維持：公式CIのトリガー・チェック・timeout定義。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_conftest_db_isolation.py` | `23acb9942402ab71ecb5d98be2e3b28ec5ee9e72` | — | 維持：テストApp/Runsはtmpだけ。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_domain_contract_owner_boundary.py` | `ee343ee88bea7e7e42f987127e0114b1336827f5` | — | 維持：benchmark読取で書込・接続なし。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
 - [ ] `tests/contracts/test_drift_gates.py` | `7619d9baec5d8151a189a206017246ea5ecafbcc` | P:346,A:56 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_metric_owner_boundary.py` | `3296edd21d8197cad8c1221e6d539ada9f91053a` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_network_isolation.py` | `5d04d903c8998235c9c26c11acf881223190890f` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_owner_read_boundaries.py` | `9ea3e47b86147a84f103d17bb27498a0450eb868` | P:20,R:19 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_public_cli_contract.py` | `b78a7b746932387c896cf480588bd4f64f6d6130` | P:30 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_r2_acceptance_execution.py` | `c037218f107999f00d8001b60217e4393ff8e6e7` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_repository_layout.py` | `617252a900b9a7521fd0de578c9c7bb9b11d66c8` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tests/contracts/test_workflow_trust.py` | `9d5a2a558d9227eb90a71f52f5b9a78c10d83bd2` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [x] `tests/contracts/test_metric_owner_boundary.py` | `3296edd21d8197cad8c1221e6d539ada9f91053a` | — | 維持：0/欠測・未取引を分離。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_network_isolation.py` | `5d04d903c8998235c9c26c11acf881223190890f` | — | 維持：unit suiteが実ネットを開かない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_owner_read_boundaries.py` | `9ea3e47b86147a84f103d17bb27498a0450eb868` | P:20,R:19 | 維持：未発行と壊れた参照を分ける。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_public_cli_contract.py` | `b78a7b746932387c896cf480588bd4f64f6d6130` | P:30 | 維持：Engine/Jobs CLI routing/help。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_r2_acceptance_execution.py` | `c037218f107999f00d8001b60217e4393ff8e6e7` | — | 維持：専用試験bucketにのみcleanupできるスタブで、実R2受入とは別。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_repository_layout.py` | `617252a900b9a7521fd0de578c9c7bb9b11d66c8` | — | 維持：二つ目の運用DBを誤作成しない。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
+- [x] `tests/contracts/test_workflow_trust.py` | `9d5a2a558d9227eb90a71f52f5b9a78c10d83bd2` | — | 維持：secretのstep限定・workflow入力のenv受取。独立受入担当が固定blobを照合し11ファイル149テスト通過（#3632）。
 - [ ] `tests/engine/machine_analysis/generation/test_benchmark.py` | `73017691397fae3a4fb864c87817c4dc499ab447` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/generation/test_bounded_price_generation.py` | `ee5d90c4c05c30849fc8554847e7ae71aebc873e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/engine/machine_analysis/generation/test_company_models.py` | `aaf460789a599f7491e49151b3bff4d00710ea58` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -354,7 +354,7 @@
 - [ ] `tests/helpers/us_research_admission.py` | `214bc2e6ed7f13526ba9f9499f70040043569c16` | P:26 | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/helpers/workflow_schedule.py` | `c853e4826405c1d9d8be4d1dc4ce5c4a1580f44d` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/integration/test_lake_r2_acceptance.py` | `bd51c5600fede81311defc32b42fcbb09bf1430e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [x] `tests/integration/test_opportunity_system.py` | `7be2711562ff728c1a1bdfac7c3de0006755054d` | O:15,W:109 | 維持：移行担当が既存CLI→保存→Jobsの隔離試験を実行。新しい経路・本番の証跡とは別（63cdbbd7）。
+- [ ] `tests/integration/test_opportunity_system.py` | `7be2711562ff728c1a1bdfac7c3de0006755054d` | O:15,W:109 | 変更済み・統合待ち：SQLite入力とWorker/React DTOへの接続を更新。 根拠：#3630 (6878d9c4) の53件。最終HEADで再照合。
 - [ ] `tests/jobs/integration/external_assessments/test_cumulative_handoff.py` | `dc73c2552d5ad3b4ae617ef560f014fa5008985c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/external_assessments/test_external_assessment_common_integration.py` | `4c5b7de2d65d28b1d2c82f47893fc36f8882f89c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tests/jobs/integration/external_assessments/test_external_assessment_publication.py` | `fa18dce15525bd647bff06bea67f1cfcbfccce4c` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
@@ -497,4 +497,4 @@
 - [ ] `tools/quality/drift/check_markdown_links.py` | `d7e4e1acafd0d048d313b8dbadb059fd7790c5a3` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tools/quality/drift/check_readmodel_contract.py` | `2e718d7212b6612b99f5301e57c9d3a6a1503b28` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
 - [ ] `tools/quality/drift/check_repository_paths.py` | `fb5611b7bd46445d982be5ebb6b30abf11cbfae5` | A:11 | 検証対象とテストの到達点・fixtureと本番の区別を確認
-- [ ] `tools/quality/drift/check_workflow_trust.py` | `9253d1776e6384e92e555d5d5ce22801d27c0a3e` | — | 検証対象とテストの到達点・fixtureと本番の区別を確認
+- [x] `tools/quality/drift/check_workflow_trust.py` | `9253d1776e6384e92e555d5d5ce22801d27c0a3e` | — | 維持：追加workflowに対して既存の静的な信頼境界チェックを実行、合格（release #3630）。

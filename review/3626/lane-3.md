@@ -2,173 +2,173 @@
 
 [全体索引](README.md)。対象コミット `edf35912cc8fa49be819e0d6eaf1b1126514fb7c`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
-- [ ] `tests/web/test_current_capital.py` | `8b8007b2b78dfce4494b68e39d67f7154a6086b1` | A:33 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_deferred_holding_origin.py` | `ebd1a8c3bb92960e24c253a93d1f6054919b48e1` | P:8,R:22 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_deployment_verification.py` | `e048ae82a1a0f0cf08dc27987ba87985656642b7` | O:41,W:41 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_latest_no_legacy_dependency.py` | `002d71699b0d3b659bcbbb10e6047bb603349609` | P:10 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_portfolio_hydration.py` | `e58c0f79c2300f5d73ac7b1055e580d2229c9fdc` | P:17 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_retained_portfolio_surface.py` | `7f068cc21ee1e4f330a18c3987c0ce43045b431c` | P:62,A:55 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_assessment_refresh.py` | `ba9e2ec36839a07b1d1b0e9255ac4237f8177a39` | P:9,R:11 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_assessment_sources.py` | `fce9e10031e50abd676ff7ee39753c310286c82b` | P:9,R:11 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_assessment_thesis.py` | `aa995ba037067df71ffc896b5921f22c8f572679` | P:9,R:11 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_buy_comparison.py` | `0ab9a9ef85931aa28b7d6976c3ca3616c3dafa5a` | P:7 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_buy_delay.py` | `c7b70dd83d3a09745288ab0cf143972f16ea70cc` | P:9,R:11 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_deferred_holding.py` | `d41ee36b9593f615b5eee1074d69da786418ade7` | P:5 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_hold_quote_comparison.py` | `1dfbfd2f2d365671597c361b269fe1112516d0be` | P:11,R:13 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_holding_position.py` | `28da1111e12be521a580613f60c253c054740d1d` | P:7 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_price_value_case.py` | `5937196583ee23bd18ec52c4801fcc6e721221f6` | P:6,A:201,R:20 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_proposal_cash.py` | `5a1506d35fc71430c0e658835a41be1a437f3e6d` | P:7,A:29 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_proposal_market_context.py` | `248f45eb38ba50c733811bd89e6eaf25f7c58bbb` | P:11 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_proposal_readmodel.py` | `aaf707a8fa483d162745a3126eb71731c5b59a16` | P:14,A:200,R:17 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_proposal_surface.py` | `f83cc739e673e331b6ab2330f2fab8a491b37835` | O:17,P:11,W:27 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_saved_sell_limit_comparison.py` | `efe52293e2930eba51f635ab66e89316d7fc84fe` | P:8,R:10 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `tests/web/test_us_proposal_materialize.py` | `e95d5896b3e5ca153626b0493b46f1b32f1ea192` | P:29,W:665 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/__init__.py` | `a7b62ef739876c7ca50c730f78f5e40361c2c696` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/contracts_export.py` | `4ca92d8afd74476be5759ce1b1c6c0f5efb5fc78` | O:32,P:34,W:52 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/materialize.py` | `5276f008ffbd957cb52afa1e996db7b3af732a85` | P:42,W:24 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/py.typed` | `8b137891791fe96927ad78e64b0aad7bded08bdc` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/__init__.py` | `1580624a1e93d0c93b9865ae9139e0da8b5b234c` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/builders/__init__.py` | `ec03a97891a0e2c37507e7da8833f42aacef9130` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/builders/dashboard.py` | `62c5bb101255fa16e269ce29fbbbe519b8c499d3` | A:105 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/builders/outcomes.py` | `5ef9892f2e1019ec9be2f3256dc3e64c003cedea` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/builders/presentation.py` | `fae787348f12aaf8588ad3fd8dc6bb477c067346` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/builders/proposal.py` | `3a52a81b618176377ddf4e0ef0933047133d2c0c` | P:20,A:155,R:12 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/models.py` | `84920b6ac6b12371e4402b375a087a55c499fdaf` | A:58 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [x] `web/backend/src/baibai_web/readmodel/opportunities.py` | `3f9c46c150ab64bf7902a074d30af80b4e8335dc` | — | 維持：移行担当が市場・版・公開可能なDTOの境界を照合（63cdbbd7）。
-- [ ] `web/backend/src/baibai_web/readmodel/perspective_vocabulary.py` | `0cfa6795b951d7a46b505808b7d71851c9028274` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/proposal_models.py` | `7be7f93035f6422a1e1146e5b4dd54526b0a209d` | P:9,A:327 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/readmodel/us_proposal_models.py` | `b909e4000b3edd34e87d0fa4089778c9dc3a5315` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/sources/__init__.py` | `4c417d89a26a74590f477bdf324ad31df4cdbda0` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/sources/db_sources.py` | `b431b2bcc8b33cb290ac57d20fd3edcaf1093351` | A:25 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/sources/proposal.py` | `8bb6acef8bb2ffadf5b2e52ede3e958449010c74` | P:11,W:44 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/sources/protocols.py` | `3a56942078d2d874e9af2f52dda1eca36cb7c463` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/backend/src/baibai_web/sources/us_proposal.py` | `e478f297e596ffd238f6d843ce2bf3363d68617b` | P:6 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/contracts/read-model.schema.json` | `42d76368060d4c39a27d44b37f85e7d0c1b4d88c` | O:6,P:8,A:145,W:6 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/contracts/routes.json` | `de58451e2d67193e14d219e3f63cf31b552e31c0` | O:7,P:5,W:7 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/.dev.vars.example` | `2e2d18e9a965df012506b5e497b3002761d84b2f` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/package-lock.json` | `7929b661be98df416cc29aff35e3a946600180b9` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/package.json` | `bcc24fc03584119aab9fd572faa28056e838c84e` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/scripts/verify-deployment.sh` | `b8f4cf8f368ed4b2e0b003c200aea6f21917c50d` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/src/index.ts` | `19a8519b0dee8ec07a719a4abd4bdfd1a65b8919` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/tests/index.test.ts` | `f6b7255575c1ad9fe588e219951c4ec6f3a60027` | O:85,P:85,W:85 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/tsconfig.json` | `47b1f193e939409d49bb3c6fa9d713a88ac93a07` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/vitest.config.ts` | `0e1b66159be57944cfa4f200232eced9de8c9913` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/worker-configuration.d.ts` | `a151a674f573b6624373ea0789efd65cc7f961ca` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/edge/wrangler.jsonc` | `57a24abebe6a86fe852ca79bd484db5072e021c1` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/.gitignore` | `a547bf36d8d11a4f89c59c144f24795749086dd1` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/.oxlintrc.json` | `6fa991dad24b57eb19c9cefba8ea12fd1870ed07` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/brand/logo.svg` | `6614838d86ef3bc129c84e3daa9c482e79171d0e` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [x] `web/frontend/index.html` | `15aab31c599465d2036db1523f0b69ed7ccf02e1` | — | 維持：rootとmain.tsxのみを起動、favicon・manifestを指定。閲覧開始ページはApp側で決まる。
-- [ ] `web/frontend/package-lock.json` | `b3df4d88fa96808e5cb9a2941a11a14dd5cfc5c3` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/package.json` | `a601e4942b60a99bc77594917884a96daff34334` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [x] `web/frontend/public/apple-touch-icon.png` | `e7d63505ef7a4fa68724e1295d1d278ebad6cc3d` | binary | 対象外：画像シグネチャを含むブラウザー／PWA用ブランド資産。参照はWebのindex・manifest・ブランド仕様。市場入力・API契約・保存データではない。
-- [x] `web/frontend/public/favicon.ico` | `28368fc541ae3114bb204c83c04e5940bbd846ab` | binary | 対象外：画像シグネチャを含むブラウザー／PWA用ブランド資産。参照はWebのindex・manifest・ブランド仕様。市場入力・API契約・保存データではない。
-- [x] `web/frontend/public/icon-192.png` | `d2004bac9e4203001cd8be259bc3bfcf7101f259` | binary | 対象外：画像シグネチャを含むブラウザー／PWA用ブランド資産。参照はWebのindex・manifest・ブランド仕様。市場入力・API契約・保存データではない。
-- [x] `web/frontend/public/icon-512.png` | `397ebdc0ea95a112482b6be85dcc857d755d4e9a` | binary | 対象外：画像シグネチャを含むブラウザー／PWA用ブランド資産。参照はWebのindex・manifest・ブランド仕様。市場入力・API契約・保存データではない。
-- [x] `web/frontend/public/icon-maskable-512.png` | `5040e110a4fd18490f8d04f6df81f12c17f31601` | binary | 対象外：画像シグネチャを含むブラウザー／PWA用ブランド資産。参照はWebのindex・manifest・ブランド仕様。市場入力・API契約・保存データではない。
-- [x] `web/frontend/public/logo.png` | `7f6a564aae68ff51de926bf4d33e6c6f8cab5f21` | binary | 対象外：画像シグネチャを含むブラウザー／PWA用ブランド資産。参照はWebのindex・manifest・ブランド仕様。市場入力・API契約・保存データではない。
-- [x] `web/frontend/public/manifest.webmanifest` | `34ff4ae43ee6f362d7a2e5553c3309097ae88271` | — | 維持：PWAの開始は /。個別の売買提案URLは固定せず、通常のルートで新導線を使う。
-- [ ] `web/frontend/src/App.tsx` | `144538bdd3b355e2acd3a84a12552163e1f95460` | O:24,P:23 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/api/auth.ts` | `a7ab76542fdf4cfbc823bc415992b214b5df0931` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/api/client.ts` | `fc1e298d36440cc75a6c0d150d7b233c360e0b19` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/api/opportunities.ts` | `9e70cac4fac0c5cc1828e059831777f1d5e88dd6` | O:5,W:5 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/api/page-reads.ts` | `321b41f4fd3a22d9858cf11f41dd59b6ebccbe13` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/api/types.ts` | `fe96f70fb2d4654e9b1840365806f179f6cb9051` | A:31 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/AppLayout.tsx` | `1d67eb266f17e07e9e791862d6d86ced6b01ccda` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/AppShell.tsx` | `48138410bea55b1d3eb17fb2e240474db94ac3ec` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/AssessmentHypotheses.tsx` | `d06d1be01c1117e3647d057f00245b7702f4ace4` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/AssessmentRisks.tsx` | `d368a2db78fd6f2f7a41991921aa09858dbb4297` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/AssessmentSources.tsx` | `74f84a92d3f8668c2925321609f8abc1fed4e379` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/AssessmentValueGap.tsx` | `9cee0248b4d38fe684ea34c62fcd72bb4d049549` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/BrandMark.tsx` | `8de94841de178591678bccb12715bc86df4571fb` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/InfoHint.tsx` | `54e7174341124e6dc8682f70b612ed5a8f3fedc4` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/LoadingIndicator.tsx` | `0fb3c63eef1f6c45229a883456060de90fd5e898` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ModelPerspectives.tsx` | `3be367137ff0f5b36dec1cb24484ddc3bb51e798` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/OpportunityDetail.tsx` | `d00fa38fa3b66ddbf8a32dff99bbfc65ec21afbe` | O:1 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/PageShell.tsx` | `a50dd98a1e3016c7c1e1059e525ef49c5e4997e4` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/PageState.tsx` | `3d67a715b4317da3c33c9d4a2c769a619f4cc4e8` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/PasswordGate.tsx` | `8e12b88ff8132cc0f4dfeca2bfe54080e754311c` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/PctBadge.tsx` | `a50821ea39aef92dc31b7d31dfab1298c2bba585` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/PriceValueFinding.tsx` | `d33bf0ebc0995e92b65698007170f7816d1ff5ec` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ProposalWarnings.tsx` | `1d05d1c5c59d97791e1635efb6a48aa607cd05a9` | A:9 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ReportPerspectiveTable.tsx` | `c929ff41bcf7aca66f979d16b2b7a70c0387b86a` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/RouteErrorBoundary.tsx` | `f73083fa6ff7bd1d1afbc8cba2a5fb60b6139a48` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/SavedBuySession.tsx` | `cabfc9c14ae841b30853c4237dab29b97eb4bd5e` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/SavedMarketContext.tsx` | `cd709b4cb987fa2cd7edc03f0d16f8864f7ec857` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/SectionCard.tsx` | `418f10d43eb79fc174aea4112d951b9fb0ca5786` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/TradingViewButton.tsx` | `3f13ba3ffe05cbb5e1f86ad2bcec49fc2fac0d96` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/TradingViewWatchlistExportButton.tsx` | `a1192e6f240b925be7ef7ea51ef38d5723ac39ea` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/USReportPerspectives.tsx` | `7421e325a4183233a6e21954f5e1ac3bc70075eb` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/YenAmount.tsx` | `e5b95a5c010d55a598d9ef535ac137cecb3de9c3` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/alert.tsx` | `73897fd400fbfd32f0550db659f1e3ed3fff058d` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/badge.tsx` | `ce460d829302b552981f47266793e7ad26444d7c` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/button.tsx` | `e333bd169efb2e31e617a766e3fbef1de30bcee7` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/card.tsx` | `8c2af2568e13b69568d19d7012e9b2589e1c30b5` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/dropdown-menu.tsx` | `be43702e00ec02eeb1ac77c1b182b6b77e28b4c2` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/input.tsx` | `8ecc75df52c74e7d08b9bb6ccf3b598a3d6906e4` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/popover.tsx` | `8e80fd76ab31ed5de48a6adb7584da57fbdb44b5` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/table.tsx` | `184a06060c0f29073bfe7186db0cd751057fcff5` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/components/ui/tooltip.tsx` | `7413f6e33747c68b2fe648ed8453a0ddc8387561` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/current-proposal.ts` | `54bd19b08e7eb09b6f6f9f8187bda5ae2bcead35` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/format.ts` | `d919fdba375b4f3162ceb44e9477c90d13d92ed2` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/nav.ts` | `840b7edb935cfea622b5579ccac6d128036872bd` | O:26,P:9,W:26 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/password.ts` | `e85bfece8afd64fe0ebd7598660bf1a88bdd9941` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/portfolio.ts` | `64d3072f5d3daac4f30224e3bce8c65b85466799` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/proposal-report.ts` | `f871bc5bc95650281e43d6e0eda2d28fddc6c76b` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/report-perspectives.ts` | `675f0035c6176d71544329d73cdc200100e6ecdd` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/trading-view.ts` | `12086779631dd367d18c39b49351e49c52cca1c5` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/lib/utils.ts` | `bd0c391ddd1088e9067844c48835bf4abcd61783` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/main.tsx` | `60b574be626403810643981c0bf445eafc9096d9` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/pages/DashboardPage.tsx` | `c8ecaafdab62f8fb9a3d77463a847fa58dddad0e` | A:70 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/pages/LatestJPProposalPage.tsx` | `3462c10aebed9cbf21b629d38a3a7889f83502d1` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/pages/OpportunityPage.tsx` | `0096983834204df3cacf6d3df4bd84a6bee17a2b` | O:6 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/pages/ProposalPage.tsx` | `cbea06347dcc48bc1c86e0e1f6699f2b4dfadc92` | A:581 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/pages/USProposalPage.tsx` | `d0cff47032f31993e874b72802c3f98cd22b3b18` | P:19 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/src/styles.css` | `22199887daa6be2c2818f4fdc83086ced7c60006` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/assessment-refresh.test.ts` | `a9c432e7906c6fc4c2350ea72358dc8f585cd256` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/assessment-risks.test.ts` | `dc4bf04aeffea75d604db6cb2d3f73d01a9cc0f4` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/assessment-thesis.test.ts` | `5e4ee3f7d925bee91fe7f99b3bbda69f38a55fcd` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/assessment-value-gap.test.ts` | `fe411812f0f8859607d2f83e844ceeb9151042c4` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/assessment-value.test.ts` | `a94338619b09377154da42d832ddfe209fe9211a` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/brand.test.ts` | `661546f4a3e16c9c6b90facac3fecef8f1768fce` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/client.test.ts` | `f31994495e5a720c88270dd7dad4d778c988a1b3` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/current-proposal.test.ts` | `b2fb0c496fa6f234bdc09c4bee3090a9867577fb` | P:12 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/dashboard-read-state.test.ts` | `9d49b5873aa2cdc68aced467a411f719b4da86d4` | A:33 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/dashboard-valuation.test.ts` | `8561fe5c88687102537817f469eb4c9d334c1d25` | A:27 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/deferred-holding-origin.test.ts` | `5d8b6a064aaab3afcdfcce92a4358c0d9c05ba87` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/fixtures/proposals.ts` | `bdf79f6125fdf0ecf73a8bc0b9523364a5425339` | A:195 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/fixtures/us-proposal.ts` | `09b71830e617fa79ff3228f3302109cf4c5cd210` | P:8 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/format.test.ts` | `96639e8009a26de9da3962127a39251575930fac` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/hypothesis-checks.test.ts` | `947e11f316f9656ebd4081335131bbd88039d15c` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/investment-case-sources.test.ts` | `d909d8a36b13a5b34ffc17561bbbc01f5f86d5e3` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/model-perspectives.test.ts` | `79c990ebb9e9553f5e5457b9f58c7ce18c2bf86b` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/nav.test.ts` | `1a223aaf64773dbd21a244ec8184309137a79e09` | O:21,P:15,W:21 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/opportunities.test.ts` | `d465fe08cbc11d5b545cb4a1b053b184fb1242e7` | O:6 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/page-shell.test.ts` | `14dfe6ae7ea60ba303117748c000360b19846b9a` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/password.test.ts` | `e9162b17b3ff487ff53cbfdf7816ad082fe32713` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/portfolio.test.ts` | `7bb4e4f7631724ab417caaa41b51f0bd5485d526` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/price-value-finding.test.ts` | `5d9bb5e1870c918a181c67be2125660cd4495987` | A:29 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/proposal-market-navigation.test.ts` | `c6c27dfe3cdd1def70cf612b673423708953e0a2` | P:34 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/proposal-read-state.test.ts` | `6218ce1d7d741d4f6c63a360dd7bde5bc1d7b955` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/proposal-warnings.test.ts` | `cdd210a22f4a63eadeaf4b0f4b6eb8e5b78b27a6` | A:91 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/proposal.test.ts` | `0f2423a019dc985aacc546c363a62a479d09045e` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/render-proposal-item.ts` | `57cc43a35e97708b0fbea9598f3c3ea9c5799272` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/report-summary.test.ts` | `320a547b9aea92190c2892c481f47201641f4ae0` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/review-sources.test.ts` | `c57954ea06f843041ffc466a17f99e07b5f5fa7c` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/route-error-boundary.test.ts` | `dfaef9bbab532046772412e70b8b2d65a40f38b6` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/saved-buy-comparison.test.ts` | `77bf8f88c3b1c660c4e5aa41148ff406909c84d9` | A:9 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/saved-buy-delay.test.ts` | `a158e6a0545057876f5b00bb8d2d71a385f6b16a` | A:8 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/saved-deferred-holding.test.ts` | `f13e80a16b26479c0eff534e9d6eca1e9f7bf4e3` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/saved-hold-quote-comparison.test.ts` | `6f9be9d8f21ef1127101aab6c2fd5ceadf0d6042` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/saved-holding-position.test.ts` | `5ab95097e4be257f5f4442af6542bd52f9861f73` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/saved-market-context.test.ts` | `000c5c8a0c86a68cb638199ded90599e0f84ff1a` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/saved-proposal-cash.test.ts` | `b9bc6c678ae3be19294156635ce6a4c4e1277cff` | A:11 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/saved-sell-limit-comparison.test.ts` | `66bb3aa73b417c3f89bdf0d4be85db55745633d8` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/trading-view-watchlist.test.ts` | `ce1c435b0bb4b4898a1d43d05e02ca51cc1fcaab` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/us-proposal.test.ts` | `9f7e3e41eac548dedaa788eef8d92e34ce733e19` | P:9 | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tests/valuation-sources.test.ts` | `7b3facc51ffe381638597ebd060dc90aec221912` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tsconfig.app.json` | `ec4b169313007823557f6cfa64f1d326bbcddd7a` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tsconfig.json` | `063dd97f5f40eb608845f99290c5d630b2e86ce1` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/tsconfig.node.json` | `8455dcbc2c947322adef8783a42741878edaea9c` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/vite.config.ts` | `ce540970fd8fa572034ee6762fee9e6c603c9f1a` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
-- [ ] `web/frontend/vitest.config.ts` | `e45c9631a45cbb06bb3824c1662bbf46e469ef0f` | — | 閲覧先・失敗表示・旧提案依存の有無を確認
+- [x] `tests/web/test_current_capital.py` | `8b8007b2b78dfce4494b68e39d67f7154a6086b1` | A:33 | 維持：test_display_percentage_keeps_undefined_denominator_distinct_from_zero / test_display_percentage_can_preserve_the_ratio_until_the_formatter。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 9 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_deferred_holding_origin.py` | `ebd1a8c3bb92960e24c253a93d1f6054919b48e1` | P:8,R:22 | 維持：test_normal_saved_defer_keeps_exact_original_thesis_separate_from_current / test_broken_stored_origin_is_unavailable_not_an_optional_display_gap。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 6 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_deployment_verification.py` | `e048ae82a1a0f0cf08dc27987ba87985656642b7` | O:41,W:41 | 維持：test_deployment_verifier_uses_the_route_contract_from_any_directory / test_deployment_verifier_rejects_non_origin_before_password_or_request。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 2 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_latest_no_legacy_dependency.py` | `002d71699b0d3b659bcbbb10e6047bb603349609` | P:10 | 維持：test_unrelated_unsupported_old_correction_does_not_disable_latest_v3 / test_corrected_current_serving_uses_only_its_own_body。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 2 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_portfolio_hydration.py` | `e58c0f79c2300f5d73ac7b1055e580d2229c9fdc` | P:17 | 維持：test_scoped_and_full_hydration_produce_identical_serving_views / test_scoped_fill_skips_unrelated_bodies_and_keeps_native_cache。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 4 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_retained_portfolio_surface.py` | `7f068cc21ee1e4f330a18c3987c0ce43045b431c` | P:62,A:55 | 維持：test_export_reads_retained_sources_without_recreating_legacy_stores / test_retired_task_data_remains_untouched_and_cannot_block_portfolio_views。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 12 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_assessment_refresh.py` | `ba9e2ec36839a07b1d1b0e9255ac4237f8177a39` | P:9,R:11 | 維持：test_saved_refresh_keeps_remaining_period_distribution_and_exact_prior / test_absent_refresh_is_not_filled_from_review_or_valuation。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 2 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_assessment_sources.py` | `fce9e10031e50abd676ff7ee39753c310286c82b` | P:9,R:11 | 維持：test_normal_saved_case_keeps_dedicated_sources_and_clocks_without_current_replacement / test_saved_review_keeps_its_checked_sources_not_all_snapshot_or_later_pair。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 4 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_assessment_thesis.py` | `aa995ba037067df71ffc896b5921f22c8f572679` | P:9,R:11 | 維持：test_normal_saved_proposal_keeps_author_countercase_and_realization。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 1 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_buy_comparison.py` | `0ab9a9ef85931aa28b7d6976c3ca3616c3dafa5a` | P:7 | 維持：test_selected_limit_quantity_and_cash_survive_normal_save_and_read / test_saved_incomplete_or_different_date_does_not_invent_comparison。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 3 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_buy_delay.py` | `c7b70dd83d3a09745288ab0cf143972f16ea70cc` | P:9,R:11 | 維持：test_normal_saved_buy_keeps_limit_specific_time_sensitivity / test_zero_downside_stays_total_loss_at_both_horizons。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 2 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_deferred_holding.py` | `d41ee36b9593f615b5eee1074d69da786418ade7` | P:5 | 維持：test_normal_holding_defer_keeps_saved_position_without_becoming_hold_or_order / test_holding_defer_does_not_invent_missing_position_or_borrow_another_ticker。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 3 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_hold_quote_comparison.py` | `1dfbfd2f2d365671597c361b269fe1112516d0be` | P:11,R:13 | 維持：test_normal_hold_quote_return_differs_from_original_assessment_price / test_intact_only_hold_does_not_upgrade_to_sufficient。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 5 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_holding_position.py` | `28da1111e12be521a580613f60c253c054740d1d` | P:7 | 維持：test_normal_saved_holding_position_preserves_quantity_basis_cost_and_input_clocks / test_broken_sell_keeps_unconfirmed_recorded_quantity_without_inventing_terms。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 5 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_price_value_case.py` | `5937196583ee23bd18ec52c4801fcc6e721221f6` | P:6,A:201,R:20 | 維持：test_price_only_bound_is_not_a_text_hint_or_automatic_order / test_missing_research_or_a_text_only_price_never_becomes_an_order。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 5 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_proposal_cash.py` | `5a1506d35fc71430c0e658835a41be1a437f3e6d` | P:7,A:29 | 維持：test_normal_saved_cash_is_independent_of_action_and_never_refreshed / test_unreviewed_defer_retains_cash_without_inventing_value_or_buy。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 6 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_proposal_market_context.py` | `248f45eb38ba50c733811bd89e6eaf25f7c58bbb` | P:11 | 維持：test_saved_final_comparison_retains_market_countercase_and_original_clocks / test_fixed_market_projection_hides_only_credential_refs_in_saved_app。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 9 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_proposal_readmodel.py` | `aaf707a8fa483d162745a3126eb71731c5b59a16` | P:14,A:200,R:17 | 維持：test_saved_buy_preserves_clocks_conditions_precision_warnings_and_exposure / test_model_perspectives_project_exact_judgments_sources_and_missingness。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 19 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_proposal_surface.py` | `f83cc739e673e331b6ab2330f2fab8a491b37835` | O:17,P:11,W:27 | 維持：test_materialized_route_keys_match_the_generated_root_contract / test_proposal_empty_or_unavailable_does_not_stop_other_views。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 3 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_saved_sell_limit_comparison.py` | `efe52293e2930eba51f635ab66e89316d7fc84fe` | P:8,R:10 | 維持：test_normal_saved_sell_keeps_floor_comparison_separate_from_observed_quote / test_broken_sell_does_not_reuse_invalidated_value_for_floor_comparison。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 5 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `tests/web/test_us_proposal_materialize.py` | `e95d5896b3e5ca153626b0493b46f1b32f1ea192` | P:29,W:665 | 維持：test_public_perspective_schemas_match_the_formal_decision_vocabulary / test_public_action_vocabulary_matches_the_formal_decision。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 15 named tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/__init__.py` | `a7b62ef739876c7ca50c730f78f5e40361c2c696` | — | 維持：パッケージ初期化または型マーカー。実行時I/O・評価依存を追加しない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/contracts_export.py` | `4ca92d8afd74476be5759ce1b1c6c0f5efb5fc78` | O:32,P:34,W:52 | 維持：独立ビュー2件は契約/schema生成だけに合流。App exporterの必須出力には入らない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/materialize.py` | `5276f008ffbd957cb52afa1e996db7b3af732a85` | P:42,W:24 | 維持：App exporterは従来4ビューのみ。評価キーを上書きせず、旧台帳の可否を新評価の配信条件にしない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/py.typed` | `8b137891791fe96927ad78e64b0aad7bded08bdc` | — | 維持：パッケージ初期化または型マーカー。実行時I/O・評価依存を追加しない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/__init__.py` | `1580624a1e93d0c93b9865ae9139e0da8b5b234c` | — | 維持：パッケージ初期化または型マーカー。実行時I/O・評価依存を追加しない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/builders/__init__.py` | `ec03a97891a0e2c37507e7da8833f42aacef9130` | — | 維持：パッケージ初期化または型マーカー。実行時I/O・評価依存を追加しない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/builders/dashboard.py` | `62c5bb101255fa16e269ce29fbbbe519b8c499d3` | A:105 | 維持：旧Appの読取/投影: build_dashboard, _empty_dashboard。依存: ledger.events, primitives.time。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/builders/outcomes.py` | `5ef9892f2e1019ec9be2f3256dc3e64c003cedea` | — | 維持：旧Appの読取/投影: build_outcomes。依存: performance.store, readmodel.models。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/builders/presentation.py` | `fae787348f12aaf8588ad3fd8dc6bb477c067346` | — | 維持：旧Appの読取/投影: reservation_last_valid_day, holding_view。依存: ledger.events, primitives.time。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/builders/proposal.py` | `3a52a81b618176377ddf4e0ef0933047133d2c0c` | P:20,A:155,R:12 | 維持：旧Appの読取/投影: SavedProposalProjection, _serving_source_ref。依存: stock_assessment.scenario, stock_assessment.store。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/models.py` | `84920b6ac6b12371e4402b375a087a55c499fdaf` | A:58 | 維持：旧Appの読取/投影: HoldingView, ReservationView。依存: 標準/型のみ。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/opportunities.py` | `3f9c46c150ab64bf7902a074d30af80b4e8335dc` | — | 維持：Jobsの独立した公開ビュー型、日米・通貨・基準日・価格・期間と査読結論。App参照なし。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/perspective_vocabulary.py` | `0cfa6795b951d7a46b505808b7d71851c9028274` | — | 維持：パッケージ初期化または型マーカー。実行時I/O・評価依存を追加しない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/proposal_models.py` | `7be7f93035f6422a1e1146e5b4dd54526b0a209d` | P:9,A:327 | 維持：旧Appの読取/投影: SavedModelPerspectiveView, EstimatedPerspectiveView。依存: trade_proposal.record_contracts, external_assessments.models。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/readmodel/us_proposal_models.py` | `b909e4000b3edd34e87d0fa4089778c9dc3a5315` | — | 維持：旧Appの読取/投影: USProposalComparisonPriceView, USProposalIexBandView。依存: providers.nasdaq_symbols, readmodel.perspective_vocabulary。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/sources/__init__.py` | `4c417d89a26a74590f477bdf324ad31df4cdbda0` | — | 維持：パッケージ初期化または型マーカー。実行時I/O・評価依存を追加しない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/sources/db_sources.py` | `b431b2bcc8b33cb290ac57d20fd3edcaf1093351` | A:25 | 維持：旧Appの読取/投影: DbLedgerSource, CurrentJpMarketSource。依存: observations.jquants_decode, stocks.current_reader。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/sources/proposal.py` | `8bb6acef8bb2ffadf5b2e52ede3e958449010c74` | P:11,W:44 | 維持：旧Appの読取/投影: _proposal_snapshot, read_serving_proposal_views。依存: trade_proposal.query, primitives.time。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/sources/protocols.py` | `3a56942078d2d874e9af2f52dda1eca36cb7c463` | — | 維持：旧Appの読取/投影: PortfolioRead, LedgerSource。依存: ledger.events。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/backend/src/baibai_web/sources/us_proposal.py` | `e478f297e596ffd238f6d843ce2bf3363d68617b` | P:6 | 維持：旧Appの読取/投影: _project_action_basis, _project。依存: investment_judgment.us_proposal, readmodel.us_proposal_models。独立評価側から呼ばない。 根拠：シンボル/依存経路照合; Web pytest 合格（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/contracts/read-model.schema.json` | `42d76368060d4c39a27d44b37f85e7d0c1b4d88c` | O:6,P:8,A:145,W:6 | 維持：生成済みOpportunityView/Itemの市場・評価・価格・時点と2つの独立ビューを確認。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/contracts/routes.json` | `de58451e2d67193e14d219e3f63cf31b552e31c0` | O:7,P:5,W:7 | 維持：独立した日米評価2キーと旧ビュー4キー。任意キー・口座による選択はない。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/.dev.vars.example` | `2e2d18e9a965df012506b5e497b3002761d84b2f` | — | 維持：開発用の設定名のみ使用する例。今回のリリースで資格情報や認証設定の更新なし。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/package-lock.json` | `7929b661be98df416cc29aff35e3a946600180b9` | — | 維持：実際のlockfile 3、182 package entries。評価公開のための依存を追加しない。 根拠：lockのblob一致; Worker試験41（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/package.json` | `bcc24fc03584119aab9fd572faa28056e838c84e` | — | 維持：scripts: dev/test/typecheck/types/types:check。本番副作用を追加せず既存の試験/ビルドを使用。 根拠：Worker Vitest 41（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/scripts/verify-deployment.sh` | `b8f4cf8f368ed4b2e0b003c200aea6f21917c50d` | — | 維持：API経路表からmissing/wrong/correctを確認。HTTP可用性(200/404)のみで実評価内容一致の証拠とはしない。別担当が本番読戻しを担当。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/src/index.ts` | `19a8519b0dee8ec07a719a4abd4bdfd1a65b8919` | — | 維持：認証→GET→server側固定keyの順。無認証、書込、未登録path・R2失敗で内容を公開しない。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/tests/index.test.ts` | `f6b7255575c1ad9fe588e219951c4ec6f3a60027` | O:85,P:85,W:85 | 維持：Bearer必須、GET限定、認証前のR2アクセス禁止、JP指定にUS等のキーを差し込んでもJPのみ。404/500・静的SPAも確認。 根拠：Cloudflare Worker Vitest 41 tests（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/tsconfig.json` | `47b1f193e939409d49bb3c6fa9d713a88ac93a07` | — | 維持：設定 tsconfig.json の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：Worker Vitest 41（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/vitest.config.ts` | `0e1b66159be57944cfa4f200232eced9de8c9913` | — | 維持：設定 vitest.config.ts の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：Worker Vitest 41（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/worker-configuration.d.ts` | `a151a674f573b6624373ea0789efd65cc7f961ca` | — | 維持：Web配信バインディングの生成型。新しい書込トークンや注文クライアントを導入しない。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/wrangler.jsonc` | `57a24abebe6a86fe852ca79bd484db5072e021c1` | — | 維持：BAIBAI_SERVING単一bind、SPA deep linkを静的転送、評価ルートに認証バイパスの追加なし。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/.gitignore` | `a547bf36d8d11a4f89c59c144f24795749086dd1` | — | 維持：設定 .gitignore の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：TS/Vite・Vitest 495（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/.oxlintrc.json` | `6fa991dad24b57eb19c9cefba8ea12fd1870ed07` | — | 維持：設定 .oxlintrc.json の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：TS/Vite・Vitest 495（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/brand/logo.svg` | `6614838d86ef3bc129c84e3daa9c482e79171d0e` | — | 維持：ブランド識別用 logo.svg、実ファイルと参照を確認、公開評価の入口に影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/index.html` | `15aab31c599465d2036db1523f0b69ed7ccf02e1` | — | 維持：日本語のPWA / エントリ/main.tsxを確認。口座や提案への固定転送なし。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/package-lock.json` | `b3df4d88fa96808e5cb9a2941a11a14dd5cfc5c3` | — | 維持：実際のlockfile 3、275 package entries。評価公開のための依存を追加しない。 根拠：lockのblob一致; フロント試験495／Vite build（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/package.json` | `a601e4942b60a99bc77594917884a96daff34334` | — | 維持：scripts: dev/build/lint/preview/test。本番副作用を追加せず既存の試験/ビルドを使用。 根拠：Vitest 495/TS/Vite（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/public/apple-touch-icon.png` | `e7d63505ef7a4fa68724e1295d1d278ebad6cc3d` | binary | 維持：PNGヘッダ、180×180、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/public/favicon.ico` | `28368fc541ae3114bb204c83c04e5940bbd846ab` | binary | 維持：ブランド識別用 favicon.ico、実ファイルと参照を確認、公開評価の入口に影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/public/icon-192.png` | `d2004bac9e4203001cd8be259bc3bfcf7101f259` | binary | 維持：PNGヘッダ、192×192、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/public/icon-512.png` | `397ebdc0ea95a112482b6be85dcc857d755d4e9a` | binary | 維持：PNGヘッダ、512×512、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/public/icon-maskable-512.png` | `5040e110a4fd18490f8d04f6df81f12c17f31601` | binary | 維持：PNGヘッダ、512×512、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/public/logo.png` | `7f6a564aae68ff51de926bf4d33e6c6f8cab5f21` | binary | 維持：PNGヘッダ、192×192、識別用途。内容照合済み、画面の初期市場/データに影響なし。 根拠：Git blob一致; brand.test.ts + build（Web独立作業 3d11d069、対象blob一致）。
+- [ ] `web/frontend/public/manifest.webmanifest` | `34ff4ae43ee6f362d7a2e5553c3309097ae88271` | — | 変更済み・統合待ち：起動URLを/のままにし、新しい本番入口で評価を開く。説明を評価と資産状況に更新。 根拠：Git blob内容と参照関係を確認。Web作業 3d11d069 のblob 96d64dd08c41。最終HEADで再照合。
+- [ ] `web/frontend/src/App.tsx` | `144538bdd3b355e2acd3a84a12552163e1f95460` | O:24,P:23 | 変更済み・統合待ち：配下のホーム→/opportunities/jp (replace)、両市場、/portfolio、旧JP/USの分離をルーター上で確認。 根拠：TS/Vite + 495 tests; caller: main.tsx,nav.test.ts。Web作業 3d11d069 のblob ca28a73305fc。最終HEADで再照合。
+- [x] `web/frontend/src/api/auth.ts` | `a7ab76542fdf4cfbc823bc415992b214b5df0931` | — | 維持：保存した閲覧トークンと認証通知。資産残高・市場レポートを認証材料にしない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案/認証（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/api/client.ts` | `fc1e298d36440cc75a6c0d150d7b233c360e0b19` | — | 維持：契約内の相対URLにのみGET、Authorization header、失効時401の認証解除。URLやDOMに資格情報なし。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/api/opportunities.ts` | `9e70cac4fac0c5cc1828e059831777f1d5e88dd6` | O:5,W:5 | 維持：市場と通貨、計測時点、unique ID、release状態、公開可能なHTTPS出典と読取失敗の分類を確認。 根拠：TS/Vite + 495 tests; 到達: 評価（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/api/page-reads.ts` | `321b41f4fd3a22d9858cf11f41dd59b6ebccbe13` | — | 維持：ページ切替時にabortし、古いレスポンスで新しい市場の表示を上書きしない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/api/types.ts` | `fe96f70fb2d4654e9b1840365806f179f6cb9051` | A:31 | 維持：独立OpportunityView/Itemの型の生成物。旧DashboardViewや提案型を評価の型として流用しない。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/AppLayout.tsx` | `1d67eb266f17e07e9e791862d6d86ced6b01ccda` | — | 維持：市場切替の表示領域・遷移境界。保存済み提案用のナビはそのURLだけに表示。 根拠：TS/Vite + 495 tests; 到達: ナビ（Web独立作業 3d11d069、対象blob一致）。
+- [ ] `web/frontend/src/components/AppShell.tsx` | `48138410bea55b1d3eb17fb2e240474db94ac3ec` | — | 変更済み・統合待ち：3導線の順番・active href・ホームリンクを実レンダーし、資産用アイコンを/portfolioに対応。 根拠：TS/Vite + 495 tests; 到達: ナビ。Web作業 3d11d069 のblob 9d20775f1347。最終HEADで再照合。
+- [x] `web/frontend/src/components/AssessmentHypotheses.tsx` | `d06d1be01c1117e3647d057f00245b7702f4ace4` | — | 維持：参照経路: JP保存提案。AssessmentHypotheses の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/AssessmentRisks.tsx` | `d368a2db78fd6f2f7a41991921aa09858dbb4297` | — | 維持：参照経路: JP保存提案。AssessmentRisks の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/AssessmentSources.tsx` | `74f84a92d3f8668c2925321609f8abc1fed4e379` | — | 維持：参照経路: JP保存提案。AssessmentSources の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/AssessmentValueGap.tsx` | `9cee0248b4d38fe684ea34c62fcd72bb4d049549` | — | 維持：参照経路: JP保存提案。AssessmentValueGap の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/BrandMark.tsx` | `8de94841de178591678bccb12715bc86df4571fb` | — | 維持：参照経路: ナビ・認証。BrandMark の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: ナビ/認証（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/InfoHint.tsx` | `54e7174341124e6dc8682f70b612ed5a8f3fedc4` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。InfoHint の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/LoadingIndicator.tsx` | `0fb3c63eef1f6c45229a883456060de90fd5e898` | — | 維持：参照経路: 台帳・JP保存提案・US保存提案・ナビ。LoadingPage の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳/JP保存提案/US保存提案/ナビ（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ModelPerspectives.tsx` | `3be367137ff0f5b36dec1cb24484ddc3bb51e798` | — | 維持：参照経路: JP保存提案。ModelPerspectives の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [ ] `web/frontend/src/components/OpportunityDetail.tsx` | `d00fa38fa3b66ddbf8a32dff99bbfc65ec21afbe` | O:1 | 変更済み・統合待ち：割引・上昇余地・期待損益・利益確率を別欄。反証/再評価条件/公的出典を確認。注文と口座欄なし。 根拠：TS/Vite + 495 tests; 到達: 評価。Web作業 3d11d069 のblob c61ca9c5af82。最終HEADで再照合。
+- [x] `web/frontend/src/components/PageShell.tsx` | `a50dd98a1e3016c7c1e1059e525ef49c5e4997e4` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。PageShell の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/PageState.tsx` | `3d67a715b4317da3c33c9d4a2c769a619f4cc4e8` | — | 維持：参照経路: 評価・JP保存提案・ナビ。PageState の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/JP保存提案/ナビ（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/PasswordGate.tsx` | `8e12b88ff8132cc0f4dfeca2bfe54080e754311c` | — | 維持：認証要求で保護画面をアンマウント。失効済み資格の再入力は評価と旧機能で共通。 根拠：TS/Vite + 495 tests; 到達: 認証（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/PctBadge.tsx` | `a50821ea39aef92dc31b7d31dfab1298c2bba585` | — | 維持：参照経路: 台帳。PctBadge の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/PriceValueFinding.tsx` | `d33bf0ebc0995e92b65698007170f7816d1ff5ec` | — | 維持：参照経路: JP保存提案。SavedPriceValueSummary の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ProposalWarnings.tsx` | `1d05d1c5c59d97791e1635efb6a48aa607cd05a9` | A:9 | 維持：参照経路: JP保存提案。ProposalWarnings の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ReportPerspectiveTable.tsx` | `c929ff41bcf7aca66f979d16b2b7a70c0387b86a` | — | 維持：参照経路: JP保存提案・US保存提案。ReportPerspectiveTable の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/RouteErrorBoundary.tsx` | `f73083fa6ff7bd1d1afbc8cba2a5fb60b6139a48` | — | 維持：失敗はその画面に閉じ、ナビを維持。別市場への移動で再マウント可能。 根拠：TS/Vite + 495 tests; 到達: ナビ（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/SavedBuySession.tsx` | `cabfc9c14ae841b30853c4237dab29b97eb4bd5e` | — | 維持：参照経路: JP保存提案。SavedBuySession の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/SavedMarketContext.tsx` | `cd709b4cb987fa2cd7edc03f0d16f8864f7ec857` | — | 維持：参照経路: JP保存提案。SavedMarketContext の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/SectionCard.tsx` | `418f10d43eb79fc174aea4112d951b9fb0ca5786` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。SectionCard の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/TradingViewButton.tsx` | `3f13ba3ffe05cbb5e1f86ad2bcec49fc2fac0d96` | — | 維持：参照経路: 台帳。TradingViewButton の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/TradingViewWatchlistExportButton.tsx` | `a1192e6f240b925be7ef7ea51ef38d5723ac39ea` | — | 維持：参照経路: 台帳。TradingViewWatchlistExportButton の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/USReportPerspectives.tsx` | `7421e325a4183233a6e21954f5e1ac3bc70075eb` | — | 維持：参照経路: US保存提案。USReportPerspectives の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/YenAmount.tsx` | `e5b95a5c010d55a598d9ef535ac137cecb3de9c3` | — | 維持：参照経路: 台帳。YenAmount の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/alert.tsx` | `73897fd400fbfd32f0550db659f1e3ed3fff058d` | — | 維持：参照経路: 台帳。alert.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/badge.tsx` | `ce460d829302b552981f47266793e7ad26444d7c` | — | 維持：参照経路: 台帳・JP保存提案・ナビ。badge.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳/JP保存提案/ナビ（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/button.tsx` | `e333bd169efb2e31e617a766e3fbef1de30bcee7` | — | 維持：参照経路: 評価・台帳・JP保存提案・ナビ・認証。button.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/ナビ/認証（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/card.tsx` | `8c2af2568e13b69568d19d7012e9b2589e1c30b5` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。card.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/dropdown-menu.tsx` | `be43702e00ec02eeb1ac77c1b182b6b77e28b4c2` | — | 維持：参照経路: ナビ。dropdown-menu.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: ナビ（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/input.tsx` | `8ecc75df52c74e7d08b9bb6ccf3b598a3d6906e4` | — | 維持：参照経路: 認証。input.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 認証（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/popover.tsx` | `8e80fd76ab31ed5de48a6adb7584da57fbdb44b5` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。popover.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/table.tsx` | `184a06060c0f29073bfe7186db0cd751057fcff5` | — | 維持：参照経路: 台帳。table.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/ui/tooltip.tsx` | `7413f6e33747c68b2fe648ed8453a0ddc8387561` | — | 維持：参照経路: 台帳。tooltip.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/lib/current-proposal.ts` | `54bd19b08e7eb09b6f6f9f8187bda5ae2bcead35` | — | 維持：参照経路: JP保存提案・US保存提案。currentProposalHref の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [ ] `web/frontend/src/lib/format.ts` | `d919fdba375b4f3162ceb44e9477c90d13d92ed2` | — | 変更済み・統合待ち：割合の小数(0.20→20%)と既存の百分率を区別。JPY/USDの小数価格を丸めず一覧と詳細で共用。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案。Web作業 3d11d069 のblob 15f6042c874c。最終HEADで再照合。
+- [ ] `web/frontend/src/lib/nav.ts` | `840b7edb935cfea622b5579ccac6d128036872bd` | O:26,P:9,W:26 | 変更済み・統合待ち：割安評価を先頭、/portfolioと保存済み提案を独立。市場内遷移・末尾スラッシュで選択を維持。 根拠：TS/Vite + 495 tests; 到達: US保存提案/ナビ。Web作業 3d11d069 のblob 0397118e3c9d。最終HEADで再照合。
+- [x] `web/frontend/src/lib/password.ts` | `e85bfece8afd64fe0ebd7598660bf1a88bdd9941` | — | 維持：参照経路: 認証。PASSWORD_INVALID_NOTICE の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 認証（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/lib/portfolio.ts` | `64d3072f5d3daac4f30224e3bce8c65b85466799` | — | 維持：参照経路: 台帳。pnlTone の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/lib/proposal-report.ts` | `f871bc5bc95650281e43d6e0eda2d28fddc6c76b` | — | 維持：参照経路: JP保存提案・US保存提案。ACTION_LABEL の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/lib/report-perspectives.ts` | `675f0035c6176d71544329d73cdc200100e6ecdd` | — | 維持：参照経路: JP保存提案・US保存提案。PERSPECTIVES_TITLE の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/lib/trading-view.ts` | `12086779631dd367d18c39b49351e49c52cca1c5` | — | 維持：参照経路: 台帳。tradingViewChartUrl の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/lib/utils.ts` | `bd0c391ddd1088e9067844c48835bf4abcd61783` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案・ナビ・認証。cn の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案/ナビ/認証（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/main.tsx` | `60b574be626403810643981c0bf445eafc9096d9` | — | 維持：Reactの唯一の起動点がAppをマウント。独自の台帳/評価のロードなし。 根拠：TS/Vite + 495 tests; caller: app entry（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/pages/DashboardPage.tsx` | `c8ecaafdab62f8fb9a3d77463a847fa58dddad0e` | A:70 | 維持：資産状況だけがdashboard/outcomesを読む。台帳の欠損・異常時の分岐に評価画面は依存しない。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/pages/LatestJPProposalPage.tsx` | `3462c10aebed9cbf21b629d38a3a7889f83502d1` | — | 維持：旧JPの正式提案を専用APIから表示、新評価のデータとして転用しない。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [ ] `web/frontend/src/pages/OpportunityPage.tsx` | `0096983834204df3cacf6d3df4bd84a6bee17a2b` | O:6 | 変更済み・統合待ち：選択市場API一つのみ。基準価格日・期間・理由は一覧、詳細は同じ公開物。空／404／401／読取不能を区別。 根拠：TS/Vite + 495 tests; 到達: 評価。Web作業 3d11d069 のblob 2a409025d3b9。最終HEADで再照合。
+- [x] `web/frontend/src/pages/ProposalPage.tsx` | `cbea06347dcc48bc1c86e0e1f6699f2b4dfadc92` | A:581 | 維持：参照経路: JP保存提案。ProposalItemCard の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/pages/USProposalPage.tsx` | `d0cff47032f31993e874b72802c3f98cd22b3b18` | P:19 | 維持：旧USの保存済み提案は専用USD判断API。評価の代用や空評価時のフォールバックなし。 根拠：TS/Vite + 495 tests; 到達: US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/styles.css` | `22199887daa6be2c2818f4fdc83086ced7c60006` | — | 維持：画面共通の配色・クラス。評価/台帳APIや画面選択の実装はない。 根拠：TS/Vite + 495 tests; caller: App.tsx（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/assessment-refresh.test.ts` | `a9c432e7906c6fc4c2350ea72358dc8f585cd256` | — | 維持：画面回帰：保存評価の差分確認。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存評価の差分確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/assessment-risks.test.ts` | `dc4bf04aeffea75d604db6cb2d3f73d01a9cc0f4` | — | 維持：画面回帰：保存リスクと未解決の問い。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存リスクと未解決の問い（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/assessment-thesis.test.ts` | `5e4ee3f7d925bee91fe7f99b3bbda69f38a55fcd` | — | 維持：画面回帰：保存評価の作者反証と価値実現条件。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存評価の作者反証と価値実現条件（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/assessment-value-gap.test.ts` | `fe411812f0f8859607d2f83e844ceeb9151042c4` | — | 維持：画面回帰：価値差の保存説明。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 価値差の保存説明（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/assessment-value.test.ts` | `a94338619b09377154da42d832ddfe209fe9211a` | — | 維持：画面回帰：保存評価の見返り。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存評価の見返り（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/brand.test.ts` | `661546f4a3e16c9c6b90facac3fecef8f1768fce` | — | 維持：画面回帰：brand assets。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / brand assets（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/client.test.ts` | `f31994495e5a720c88270dd7dad4d778c988a1b3` | — | 維持：画面回帰：fetchJson headers。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / fetchJson headers（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/current-proposal.test.ts` | `b2fb0c496fa6f234bdc09c4bee3090a9867577fb` | P:12 | 維持：画面回帰：offers every current JP item by exact report link and keeps the matching report and saved terms。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / offers every current JP item by exact report link and keeps the matching report and saved terms（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/dashboard-read-state.test.ts` | `9d49b5873aa2cdc68aced467a411f719b4da86d4` | A:33 | 維持：画面回帰：shows a rounded threshold breach caused by a pending buy, not a confirmed holding。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / shows a rounded threshold breach caused by a pending buy, not a confirmed holding（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/dashboard-valuation.test.ts` | `8561fe5c88687102537817f469eb4c9d334c1d25` | A:27 | 維持：画面回帰：Dashboard valuation display。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / Dashboard valuation display（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/deferred-holding-origin.test.ts` | `5d8b6a064aaab3afcdfcce92a4358c0d9c05ba87` | — | 維持：画面回帰：判断保留の当初理由は現在の採用仮説ではない。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 判断保留の当初理由は現在の採用仮説ではない（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/fixtures/proposals.ts` | `bdf79f6125fdf0ecf73a8bc0b9523364a5425339` | A:195 | 維持：現行画面試験の固定データ/レンダー補助。assessmentFixture。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / proposals.ts（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/fixtures/us-proposal.ts` | `09b71830e617fa79ff3228f3302109cf4c5cd210` | P:8 | 維持：現行画面試験の固定データ/レンダー補助。usProposalFixture。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / us-proposal.ts（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/format.test.ts` | `96639e8009a26de9da3962127a39251575930fac` | — | 維持：画面回帰：formatJstDateTime。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / formatJstDateTime（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/hypothesis-checks.test.ts` | `947e11f316f9656ebd4081335131bbd88039d15c` | — | 維持：画面回帰：個別仮説の検討結果。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 個別仮説の検討結果（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/investment-case-sources.test.ts` | `d909d8a36b13a5b34ffc17561bbbc01f5f86d5e3` | — | 維持：画面回帰：投資理由区画の保存引用。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 投資理由区画の保存引用（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/model-perspectives.test.ts` | `79c990ebb9e9553f5e5457b9f58c7ce18c2bf86b` | — | 維持：画面回帰：モデル別の保存判断。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / モデル別の保存判断（Web独立作業 3d11d069、対象blob一致）。
+- [ ] `web/frontend/tests/nav.test.ts` | `1a223aaf64773dbd21a244ec8184309137a79e09` | O:21,P:15,W:21 | 変更済み・統合待ち：実ルート5件のReact SSR、ホームのreplace先、資産・日本/米国の保存済み提案の分離、ナビの選択・ラベル。 根拠：frontend: Vitest 39 files,495 tests / shared primary navigation。Web作業 3d11d069 のblob 7719cf250e9e。最終HEADで再照合。
+- [ ] `web/frontend/tests/opportunities.test.ts` | `d465fe08cbc11d5b545cb4a1b053b184fb1242e7` | O:6 | 変更済み・統合待ち：表示前に確認する基準価格日・評価期間・短い根拠・ゼロと未算出の区別、同じ公開評価へのリンク。出典・通貨・日付の負例。 根拠：frontend: Vitest 39 files,495 tests / published opportunities。Web作業 3d11d069 のblob bd813c35a637。最終HEADで再照合。
+- [x] `web/frontend/tests/page-shell.test.ts` | `14dfe6ae7ea60ba303117748c000360b19846b9a` | — | 維持：画面回帰：shows the current loading message as text and treats the spinner as decorative。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / shows the current loading message as text and treats the spinner as decorative（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/password.test.ts` | `e9162b17b3ff487ff53cbfdf7816ad082fe32713` | — | 維持：画面回帰：resolveViewPasswordSubmit。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / resolveViewPasswordSubmit（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/portfolio.test.ts` | `7bb4e4f7631724ab417caaa41b51f0bd5485d526` | — | 維持：画面回帰：pnlTone。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / pnlTone（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/price-value-finding.test.ts` | `5d9bb5e1870c918a181c67be2125660cd4495987` | A:29 | 維持：画面回帰：評価時の一株の割安と元手の行動。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 評価時の一株の割安と元手の行動（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/proposal-market-navigation.test.ts` | `c6c27dfe3cdd1def70cf612b673423708953e0a2` | P:34 | 維持：画面回帰：keeps market navigation above lazy fallback and the failed route boundary。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / keeps market navigation above lazy fallback and the failed route boundary（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/proposal-read-state.test.ts` | `6218ce1d7d741d4f6c63a360dd7bde5bc1d7b955` | — | 維持：画面回帰：opens a selected report at its summary rather than inheriting the list scroll position。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / opens a selected report at its summary rather than inheriting the list scroll position（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/proposal-warnings.test.ts` | `cdd210a22f4a63eadeaf4b0f4b6eb8e5b78b27a6` | A:91 | 維持：画面回帰：保存注意の意味と元記録。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存注意の意味と元記録（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/proposal.test.ts` | `0f2423a019dc985aacc546c363a62a479d09045e` | — | 維持：画面回帰：保存提案レポート。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存提案レポート（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/render-proposal-item.ts` | `57cc43a35e97708b0fbea9598f3c3ea9c5799272` | — | 維持：現行画面試験の固定データ/レンダー補助。renderProposalItem。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / render-proposal-item.ts（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/report-summary.test.ts` | `320a547b9aea92190c2892c481f47201641f4ae0` | — | 維持：画面回帰：読みやすい提案レポート。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 読みやすい提案レポート（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/review-sources.test.ts` | `c57954ea06f843041ffc466a17f99e07b5f5fa7c` | — | 維持：画面回帰：独立検証の保存確認資料。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 独立検証の保存確認資料（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/route-error-boundary.test.ts` | `dfaef9bbab532046772412e70b8b2d65a40f38b6` | — | 維持：画面回帰：route error fallback。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / route error fallback（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/saved-buy-comparison.test.ts` | `77bf8f88c3b1c660c4e5aa41148ff406909c84d9` | A:9 | 維持：画面回帰：保存指値・数量の金額比較。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存指値・数量の金額比較（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/saved-buy-delay.test.ts` | `a158e6a0545057876f5b00bb8d2d71a385f6b16a` | A:8 | 維持：画面回帰：指値の年率と固定価値の遅延感応度。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 指値の年率と固定価値の遅延感応度（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/saved-deferred-holding.test.ts` | `f13e80a16b26479c0eff534e9d6eca1e9f7bf4e3` | — | 維持：画面回帰：判断保留にも残る保存保有。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 判断保留にも残る保存保有（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/saved-hold-quote-comparison.test.ts` | `6f9be9d8f21ef1127101aab6c2fd5ceadf0d6042` | — | 維持：画面回帰：十分性を確認した保存 hold の終値比較。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 十分性を確認した保存 hold の終値比較（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/saved-holding-position.test.ts` | `5ab95097e4be257f5f4442af6542bd52f9861f73` | — | 維持：画面回帰：保有判断の保存数量・原価と確認状態。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保有判断の保存数量・原価と確認状態（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/saved-market-context.test.ts` | `000c5c8a0c86a68cb638199ded90599e0f84ff1a` | — | 維持：画面回帰：保存された全体市場判断。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存された全体市場判断（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/saved-proposal-cash.test.ts` | `b9bc6c678ae3be19294156635ce6a4c4e1277cff` | A:11 | 維持：画面回帰：行動を問わない保存cashの比較前提。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 行動を問わない保存cashの比較前提（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/saved-sell-limit-comparison.test.ts` | `66bb3aa73b417c3f89bdf0d4be85db55745633d8` | — | 維持：画面回帰：保存売却下限の保有機会費用。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 保存売却下限の保有機会費用（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/trading-view-watchlist.test.ts` | `ce1c435b0bb4b4898a1d43d05e02ca51cc1fcaab` | — | 維持：画面回帰：TradingView watchlist TXT。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / TradingView watchlist TXT（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/us-proposal.test.ts` | `9f7e3e41eac548dedaa788eef8d92e34ce733e19` | P:9 | 維持：画面回帰：renders the same saved ID and SHA, keeps USD price evidence distinct, and has no order controls。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / renders the same saved ID and SHA, keeps USD price evidence distinct, and has no order controls（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tests/valuation-sources.test.ts` | `7b3facc51ffe381638597ebd060dc90aec221912` | — | 維持：画面回帰：価値ケースごとの保存引用。単独評価経路の入力にはしない。 根拠：frontend: Vitest 39 files,495 tests / 価値ケースごとの保存引用（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tsconfig.app.json` | `ec4b169313007823557f6cfa64f1d326bbcddd7a` | — | 維持：設定 tsconfig.app.json の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：TS/Vite・Vitest 495（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tsconfig.json` | `063dd97f5f40eb608845f99290c5d630b2e86ce1` | — | 維持：設定 tsconfig.json の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：TS/Vite・Vitest 495（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/tsconfig.node.json` | `8455dcbc2c947322adef8783a42741878edaea9c` | — | 維持：設定 tsconfig.node.json の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：TS/Vite・Vitest 495（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/vite.config.ts` | `ce540970fd8fa572034ee6762fee9e6c603c9f1a` | — | 維持：設定 vite.config.ts の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：TS/Vite・Vitest 495（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/vitest.config.ts` | `e45c9631a45cbb06bb3824c1662bbf46e469ef0f` | — | 維持：設定 vitest.config.ts の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：TS/Vite・Vitest 495（Web独立作業 3d11d069、対象blob一致）。
