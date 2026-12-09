@@ -64,18 +64,27 @@ it('does not repeat signed quantity when a long reason is left in full on the JP
   expect(renderJP(data, query)).toContain(item.rationale)
 })
 
-it('keeps unfinished research, reviewed defer and economic no_action distinct in JP listings', () => {
+it('distinguishes unfinished JP research from reviewed decisions in both the listing and detail badge', () => {
   const unfinished = unassessedDeferFixture
+  const reviewed = reviewedDeferFixture
   const noAction = newProposalFixture.items.find(item => item.action === 'no_action')!
-  const proposal = { ...newProposalFixture, items: [noAction, reviewedDeferFixture, unfinished] }
-  const list = renderJP({ ...jp, proposal })
-  expect(list).toContain('調査未完了（判断保留）')
+  const proposal = { ...newProposalFixture, items: [noAction, reviewed, unfinished] }
+  const data = { ...jp, proposal }
+  const list = renderJP(data)
+  expect(list).toContain('>調査未完了（判断保留）<')
+  expect(list).toContain('>判断保留<')
   expect(list).toContain(unfinished.unfinished!.reason)
-  expect(list).toContain(reviewedDeferFixture.rationale)
+  expect(list).toContain(reviewed.rationale)
   expect(list.match(/経済的見送り/g)).toHaveLength(1)
-  const detail = renderJP({ ...jp, proposal }, new URLSearchParams({ proposal: proposal.proposal_id, ticker: unfinished.ticker }).toString())
-  expect(detail).toContain('判断保留 · defer')
-  expect(detail).toContain(unfinished.unfinished!.reason)
+  for (const [item, badge] of [
+    [unfinished, '調査未完了（判断保留） · defer'],
+    [reviewed, '資金の判断：判断保留 · defer'],
+    [noAction, '資金の判断：経済的見送り · no_action'],
+  ] as const) {
+    const detail = renderJP(data, new URLSearchParams({ proposal: proposal.proposal_id, ticker: item.ticker }).toString())
+    expect(detail.split('data-proposal-details')[0]).toContain(`>${badge}<`)
+    expect(detail).toContain(item.unfinished?.reason ?? item.rationale)
+  }
 })
 
 it('shows a JP no_action report with saved reconsideration conditions before the closed details', () => {
