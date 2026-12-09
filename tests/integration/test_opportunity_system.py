@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
 import pytest
 from baibai_engine.cli.app import main as engine_main
+from baibai_engine.opportunities.model import (
+    OpportunityAssessment,
+    OpportunityReview,
+    ReviewedOpportunity,
+)
 from baibai_jobs.cli import main as jobs_main
 from baibai_jobs.publication.opportunities import publish_current
 from tests.helpers.r2_store import CheckedMemoryR2Store
@@ -125,3 +131,54 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     ]
     assert serving.values[us_key].body == us_before
     assert list(tmp_path.glob("*.sqlite")) == [db]
+
+
+def test_equivalent_split_basis_preserves_rates_without_reusing_old_review() -> None:
+    # Synthetic economic equivalents, not a price prediction or a company-specific rule.
+    def view(multiplier: Decimal, day: str) -> dict[str, object]:
+        assessment = OpportunityAssessment.model_validate(
+            {
+                "market": "JP",
+                "ticker": "1001",
+                "share_class": "common",
+                "currency": "JPY",
+                "as_of": day,
+                "quote_date": day,
+                "quote_price": str(Decimal(100) * multiplier),
+                "current_value_per_share": str(Decimal(115) * multiplier),
+                "horizon_end": "2027-12-10",
+                "conclusion": "supported",
+                "rationale": "Same underlying rights in the equivalent units.",
+                "countercase": "Operating results may be weaker than anticipated.",
+                "revisit_when": "Confirm the next issuer report.",
+                "evidence": [{"label": "Synthetic two-for-one split disclosure"}],
+                "author": "fixture-author",
+                "scenarios": [
+                    {
+                        "label": label,
+                        "terminal_value": str(Decimal(value) * multiplier),
+                        "distributions": str(Decimal(4) * multiplier),
+                        "probability": probability,
+                    }
+                    for label, value, probability in [("up", 130, "0.6"), ("down", 80, "0.4")]
+                ],
+                "probability_kind": "subjective",
+                "probability_basis": "Fixed illustrative scenario weights for unit invariance.",
+            }
+        )
+        return ReviewedOpportunity(
+            assessment=assessment,
+            review=OpportunityReview(
+                assessment_sha256=assessment.digest(),
+                reviewer="fixture-reviewer",
+                reviewed_at=datetime(2026, 12, 11, tzinfo=UTC),
+            ),
+        ).public_view()
+
+    before = view(Decimal(1), "2026-12-09")
+    after = view(Decimal("0.5"), "2026-12-10")
+    assert before["assessment_id"] != after["assessment_id"]
+    assert before["expected_profit_per_share"] == "14"
+    assert after["expected_profit_per_share"] == "7"
+    for metric in ("value_discount", "value_upside", "expected_return", "probability_of_gain"):
+        assert before[metric] == after[metric]
