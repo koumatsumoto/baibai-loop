@@ -148,6 +148,8 @@ def test_one_source_refusal_stops_its_unattempted_pairs_while_other_source_acqui
         store, replace(plan(sources=("kabumap",)), run_id="kabumap-ready-acquire"), source="kabumap"
     )
     assert failed["status"] == "blocked"
+    assert failed["failure_examples"][0]["ticker"] == "7203"
+    assert successful["failure_examples"] == []
     assert failed["state_counts"]["failure"] == 1
     assert failed["state_counts"]["unattempted"] == 1
     assert len(denied.calls) == 1
@@ -203,6 +205,10 @@ def test_completed_failed_attempts_are_not_success_but_keep_handoff(
             "success": 0,
             "unattempted": 0,
         }
+        (failure_reason,) = set(report["reason_counts"]) - {"all_values_missing"}
+        assert report["failure_examples"] == [
+            {"cohort_index": 0, "ticker": "6758", "reason": failure_reason}
+        ]
         assert report["reason_counts"]["all_values_missing"] == 1
         assert report["provider_requests"] == requests_made
         assert report["failed_http_status_counts"] == (
@@ -210,6 +216,29 @@ def test_completed_failed_attempts_are_not_success_but_keep_handoff(
         )
         assert len(client.calls) == 2
     assert len(staging.read_stages(store, p)) == 1
+
+
+def test_many_failures_keep_full_count_but_only_five_retrievable_examples(monkeypatch):
+    timer = Clock()
+    monkeypatch.setattr(sources.time, "monotonic", timer.monotonic)
+    monkeypatch.setattr(sources.time, "sleep", timer.sleep)
+    tickers = tuple(str(code) for code in range(7200, 7206))
+    client = Session(timer, [(200, "<html>wrong ticker</html>", {})] * len(tickers))
+    monkeypatch.setattr(sources.requests, "Session", lambda: client)
+    report = sources.acquire_source(
+        FakeObjectStore(),
+        plan(sources=("kabumap",), tickers=tickers, cohort_size=2),
+        source="kabumap",
+    )
+    assert report["status"] == "acquired_with_failures"
+    assert report["state_counts"]["failure"] == 6
+    assert [(row["cohort_index"], row["ticker"]) for row in report["failure_examples"]] == [
+        (0, "7200"),
+        (0, "7201"),
+        (1, "7202"),
+        (1, "7203"),
+        (2, "7204"),
+    ]
 
 
 @pytest.mark.parametrize(

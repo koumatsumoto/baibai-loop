@@ -180,23 +180,31 @@ def acquire_source(
     )
     # Completion of all attempts includes parse/HTTP failures. Keep their raw
     # receipts available to handoff, but do not report that as successful data.
-    failed = any(entry.state == "failure" for result in results for entry in result.entries)
+    failures = [
+        (result.cohort_index, entry)
+        for result in results
+        for entry in result.entries
+        if entry.state == "failure"
+    ]
     return {
         **accounting,
         "source": source,
         "status": "blocked"
         if blocked
         else "acquired_with_failures"
-        if failed and accounting["attempted_completeness"]
+        if failures and accounting["attempted_completeness"]
         else "acquired"
         if accounting["attempted_completeness"]
         else "incomplete",
+        "failure_examples": [
+            {"cohort_index": index, "ticker": entry.ticker, "reason": entry.reason}
+            for index, entry in failures[:5]
+        ],
         "failed_http_status_counts": dict(
             Counter(
                 str(entry.http_status)
-                for result in results
-                for entry in result.entries
-                if entry.state == "failure" and entry.http_status not in {None, 200}
+                for _, entry in failures
+                if entry.http_status not in {None, 200}
             )
         ),
         "stop_reason": stop_reason,
