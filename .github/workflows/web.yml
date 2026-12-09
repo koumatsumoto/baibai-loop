@@ -4,7 +4,7 @@ name: web
 # 一時的に表示が崩れてもよい。データ公開を待たず、旧形式との互換処理も入れない。
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dot/3626-web-cutover-dec9]
     paths:
       - web/frontend/**
       - web/edge/**
@@ -96,6 +96,10 @@ jobs:
       - name: Build UI
         working-directory: web/frontend
         run: npm run build
+
+      - name: Test opportunity navigation in runner Chrome (isolated fixtures)
+        working-directory: web/frontend
+        run: node tests/browser/opportunity-smoke.mjs
 
       - name: Test UI
         working-directory: web/frontend
