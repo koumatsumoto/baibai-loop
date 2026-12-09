@@ -9,6 +9,7 @@ from io import BytesIO
 
 import pytest
 from botocore.awsrequest import AWSResponse
+from botocore.exceptions import ReadTimeoutError
 from botocore.httpsession import URLLib3Session
 from compression import zstd
 from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
@@ -223,6 +224,44 @@ def test_concurrent_create_never_overwrites_winner(capture):
     kept = read_current_us_technical(store, cutoff=later.cutoff_at)
     assert kept is not None
     assert kept.technical.cutoff_at == later.cutoff_at
+
+
+@pytest.mark.parametrize(
+    ("result", "expected_reads"),
+    [("committed", 2), ("no_commit", 2), ("different", 2), ("cutoff", 1), ("denied", 1)],
+)
+def test_split_recovers_only_its_own_committed_write_after_lost_ack(
+    capture, monkeypatch, result, expected_reads
+):
+    _, raw, source, _, _ = capture
+    store = _Store()
+    put = store.put_file
+    attempts = []
+    error = R2Error("unconfirmed split PUT", http_status=403 if result == "denied" else None)
+
+    def lose_ack(key, path, **options):
+        attempts.append(key)
+        if result in {"committed", "cutoff"}:
+            put(key, path, **options)
+        elif result == "different":
+            store.store_object(key, b"different split")
+        raise error from ReadTimeoutError(endpoint_url="https://example.invalid")
+
+    monkeypatch.setattr(store, "put_file", lose_ack)
+
+    def save():
+        return save_current_us_split(
+            store, source, raw_day=raw, before_write=lambda: not (attempts and result == "cutoff")
+        )
+
+    if result == "committed":
+        assert save() == "updated"
+    else:
+        with pytest.raises(R2Error) as caught:
+            save()
+        assert caught.value is error
+    assert attempts == [SPLIT_CURRENT_KEY]
+    assert store.get_keys == [SPLIT_CURRENT_KEY] * expected_reads
 
 
 def test_caps_apply_at_r2_and_after_decompression(capture, monkeypatch):

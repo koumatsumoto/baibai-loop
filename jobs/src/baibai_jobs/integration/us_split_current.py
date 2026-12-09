@@ -231,6 +231,22 @@ def save_current_us_split(
             return (
                 "conflict"  # Never overwrite a newer publisher; next independent daily can advance.
             )
+        except R2Error as error:
+            if not error.transport_uncertain or (before_write is not None and not before_write()):
+                raise
+            # The conditional PUT may already be committed. Read the current object once;
+            # never send the write again or mistake another writer's bytes for this source.
+            recovered = None
+            try:
+                recovered = _current(store, admitted_sha256=digest)
+            except R2Error as read_error:
+                if read_error.http_status in {401, 403, 429}:
+                    raise
+            except (OSError, LakePublishError, ValueError):
+                pass
+            if recovered is None or recovered[0] != data or recovered[1].etag == checked.prior_etag:
+                raise
+            saved = recovered[1]
     if not saved.etag or saved.metadata.get("sha256") != digest or saved.size != len(data):
         raise LakePublishError("invalid current US split write receipt")
     return "updated"
