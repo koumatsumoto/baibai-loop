@@ -9,7 +9,6 @@ import { PageShell } from '../src/components/PageShell'
 import { PageState } from '../src/components/PageState'
 import { RouteErrorBoundary } from '../src/components/RouteErrorBoundary'
 import { DashboardPage } from '../src/pages/DashboardPage'
-import { ProposalPage } from '../src/pages/LatestJPProposalPage'
 
 function renderInLayout(page: ReactNode, pathname = '/'): string {
   return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [pathname] },
@@ -23,7 +22,6 @@ function renderInLayout(page: ReactNode, pathname = '/'): string {
 
 it.each<[string, ReactNode, string]>([
   ['dashboard loading', createElement(DashboardPage), '資産状況を読み込んでいます'],
-  ['proposal loading', createElement(ProposalPage), '日本株の提案を読み込んでいます'],
   ['read error', createElement(PageState, { message: '読取失敗' }), '読取失敗'],
   ['ready content', createElement(PageShell, { title: '表示内容', children: '用件' }), '用件'],
 ])('keeps one navigation and one main through %s', (_name, page, content) => {
@@ -38,7 +36,7 @@ it.each<[string, ReactNode, string]>([
 })
 
 it('shows the current loading message as text and treats the spinner as decorative', () => {
-  const label = '米国株の判断を読み込んでいます'
+  const label = '評価を読み込んでいます'
   const html = renderToStaticMarkup(createElement(LoadingPage, { label }))
   expect(html.match(/role="status"/g)).toHaveLength(1)
   expect(html).toContain(`>${label}</`)
@@ -61,8 +59,6 @@ it('keeps navigation outside a failed route boundary', () => {
     expect(html).toContain('href="/"')
     expect(html).not.toContain('href="/tasks"')
     expect(html).toContain('href="/portfolio"')
-    expect(html).toContain('href="/proposal"')
-    expect(html).toContain('保存済み提案を見る')
     expect(html).toContain('この画面を表示できませんでした')
     expect(html).not.toContain('page content')
   } finally {
@@ -72,8 +68,8 @@ it('keeps navigation outside a failed route boundary', () => {
 
 it.each([
   ['/', '/'],
-  ['/proposal', '/proposal'],
-  ['/proposal?view=all#top', '/proposal'],
+  ['/portfolio', '/portfolio'],
+  ['/opportunities/us?assessment=abc#top', '/opportunities/us'],
 ])('keys the page boundary by pathname at %s', (entry, pathname) => {
   const boundaryKeys: (string | null)[] = []
   function InspectLayout() {

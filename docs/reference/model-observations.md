@@ -16,7 +16,7 @@
 <a id="financial-periods"></a>
 ## 開示と会計比較
 
-普通株は[J-Quants原本](../../jobs/OPERATIONS.md#jquants-native-operations)の完全code/商品区分で識別し、末尾0/業種名から推定しない。提案分類・保有名は市場全体で定めた同じ適格日の対象銘柄だけを読む。当日不在を旧日で補わず、無関係な他銘柄の行破損とsnapshot全体の無効記録を区別する。calendar元区分もbooleanから復元しない。JPXは選択完了bundleを使い、旧行を混ぜず、消失を取消/不存在、受領完了を同時公表としない。過去の決算予定は会社IRで再確認する。
+普通株は[J-Quants原本](../../jobs/OPERATIONS.md#jquants-native-operations)の完全code/商品区分で識別し、末尾0/業種名から推定しない。銘柄分類・保有名は市場全体で定めた同じ適格日の対象銘柄だけを読む。当日不在を旧日で補わず、無関係な他銘柄の行破損とsnapshot全体の無効記録を区別する。calendar元区分もbooleanから復元しない。JPXは選択完了bundleを使い、旧行を混ぜず、消失を取消/不存在、受領完了を同時公表としない。過去の決算予定は会社IRで再確認する。
 
 [開示選択](../../engine/src/baibai_engine/machine_analysis/observations/financials/financial_documents.py)は期/連結区分/基準を先に定め、訂正/競合をfield単位で扱う。番号・投入順・未知時刻で順序を作らず、空欄を撤回、過年度訂正を現在区分変更としない。時刻不明だけで不変観測を捨てず、flag/空一覧/修正再表示「無」だけで比較可否を決めない。未確定basisを旧FYで迂回しない。
 
@@ -122,7 +122,7 @@ Company Research factsは年次/訂正と比較年度の任意入力。外部/�
 
 1. **取得**：最新の取扱銘柄一覧は照会する記号を決めるためだけに使う。対象NY立会は取引暦で決める。各立会に対応する旧一覧、過去の資産ID、一覧の更新時刻を照会条件にしない。記号が分かる再取得や保存済み価格の確認を、一覧の古さや来歴で止めない。
 2. **保存・再利用**：提供元・実際の記号・立会・通貨・調整基準・実受領を価格の根拠とする。[Alpaca日足](https://docs.alpaca.markets/us/reference/stockbars)は `asof=-` で改名前の記号への写像を使わず、分割調整系列を `feed=sip`・`adjustment=split` で揃える。完了済みの同じ証拠を再利用し、必要な未取得区間だけを取り直す。すでにある受領を取扱銘柄一覧の証明へ読み替えない。現在の取得対象が変わった後の再取得でも、応答の全ページを確認できた照会組で未返却だった銘柄について、同じ立会・引けと同じ資産ID・市場・記号で取得済みの実約定足は、元の受領のまま使う。新しい値や明示的な出来高ゼロは未返却と扱わない。分割調整後の価格を同じ基準でつなげない銘柄は、新しい確定足から計算を再開する。古い価格は保持し、継続性を確認できる通常の値訂正では系列を切り替えない。
-3. **モデル・提案**：今日の適格性の確認と、今使う価格の照合を分ける。履歴点ごとの過去UUIDや一覧の版・時刻との一致を要求しない。テクニカルは同一調整基準で必要な観測が揃う指標だけを算出する。価格依存提案には正しい記号・最新完了立会の無調整SIPを使い、取引なしや未確認を前値・IEX・別クラス・0で補わない。SECの発行体・株式クラス・開示締切と査読は別の契約。
+3. **モデル・銘柄評価**：今日の適格性の確認と、今使う価格の照合を分ける。履歴点ごとの過去UUIDや一覧の版・時刻との一致を要求しない。テクニカルは同一調整基準で必要な観測が揃う指標だけを算出する。現在価格での比較には正しい記号・最新完了立会の無調整SIPを使い、取引なしや未確認を前値・IEX・別クラス・0で補わない。SECの発行体・株式クラス・開示締切と査読は別の契約。
 
 同じ記号の系列は過去の証券同一性を証明しない。改名の写像、当時の全銘柄集合、当時の調整版や判断の再現はこの用途の要件にしない。保存済みの根拠を現在値で補完しない。
 
@@ -216,7 +216,7 @@ IVの満期/30日補間は[計算owner](../../engine/src/baibai_engine/machine_a
 
 モデル価格・予想/rating・Quants score・投稿/総合診断を分け、origin/尺度を揃える。初回/欠測回復/人数変更は改善でなく、保存最新値は現在値/最新試行成功でない。受領間比較を自己評価との比較とせず、人数/年表示/過去列から未記載の期末/EPS/履歴を作らない。銘柄同一性のない404/「情報なし」は正常欠測でない。
 
-マネックスの4価格はEPSではない。参考EPSの読取は、ready stageの原本照合に使う `monex-theory-4` の版・戻り値を変えない。同じ保存HTMLの「参考EPS」を個社で確認するときは、`external-assessment show --db <LOCAL_MARKET_COPY> --ticker <TICKER> --cutoff <AWARE_ISO_TIMESTAMP> --monex-eps-receipt-id <RECEIPT_UUID>` に、当時までに受領したその銘柄の原本を1件指定する。通常の結果を変えず、指定原本の投影を別に返す。年月は提供元表示の決算末月で、正確な末日を作らない。今期・来期のアナリスト予想とローリング1年を分け、会社予想・モデル価格・目標株価の人数で補わない。12か月換算・株数基準は同じ表に明記された時だけ示す。受領時刻はEPSの公表/改定時刻ではない。原本なし・締切後は読取失敗、表を特定できない時は任意欄なしで、いずれもEPSゼロを意味しない。既存Selectionや提案へ遡及する操作ではない。
+マネックスの4価格はEPSではない。参考EPSの読取は、ready stageの原本照合に使う `monex-theory-4` の版・戻り値を変えない。同じ保存HTMLの「参考EPS」を個社で確認するときは、`external-assessment show --db <LOCAL_MARKET_COPY> --ticker <TICKER> --cutoff <AWARE_ISO_TIMESTAMP> --monex-eps-receipt-id <RECEIPT_UUID>` に、当時までに受領したその銘柄の原本を1件指定する。通常の結果を変えず、指定原本の投影を別に返す。年月は提供元表示の決算末月で、正確な末日を作らない。今期・来期のアナリスト予想とローリング1年を分け、会社予想・モデル価格・目標株価の人数で補わない。12か月換算・株数基準は同じ表に明記された時だけ示す。受領時刻はEPSの公表/改定時刻ではない。原本なし・締切後は読取失敗、表を特定できない時は任意欄なしで、いずれもEPSゼロを意味しない。既存Selectionや評価へ遡及する操作ではない。
 
 latest/previousは隣接した保存受領で、連続した営業日の観測とは限らない。両方の受領時計と、scoreでは両方の基準日を読んで、欠けた過去情報の回復を当日の改訂としない。受領間隔は提供元の改訂時刻を確定しない。
 
@@ -227,7 +227,7 @@ latest/previousは隣接した保存受領で、連続した営業日の観測�
 <a id="tradingview"></a>
 保存HTML/SDK応答はnative表現でwire bytesではない。取得単位・拒否・再開は[外部評価](../../jobs/OPERATIONS.md#external-assessment-acquisition)・[TradingView](../../jobs/OPERATIONS.md#tradingview-expectations)へ。
 
-個社TradingViewの外部評価は新規L2と通常の調査・提案入力に取り込まない。L3で補助資料に使った場合は出典・実読時刻・項目・対象期・通貨/単位を残し、揃わない値を同条件比較・公正価値・正式株価の代用にしない。
+個社TradingViewの外部評価は新規L2と通常の調査入力に取り込まない。L3で補助資料に使った場合は出典・実読時刻・項目・対象期・通貨/単位を残し、揃わない値を同条件比較・公正価値・正式株価の代用にしない。
 
 保存済みの個社TradingViewでは、受領JST日/master日を公表日、部分公開を市場代表としない。metric別の通貨・FY/next FY・人数を一括流用せず、実受領cutoff/次取引機会を守る。2回の受領値は当時の観測として読み、個々の対象期間が照合できないまま予想の上方/下方修正とはしない。参考closeは株価の第二正本でない。
 
@@ -239,9 +239,9 @@ latest/previousは隣接した保存受領で、連続した営業日の観測�
 <a id="judgment-use"></a>
 ## 判断への受渡し
 
-Research Selectionは決算予定/規制/現在台帳を網羅するとは限らず、表示拡大では保存入力/生成範囲も増えない。固定旧入力から別Generationを保存する専用CLIは未提供で、現在market公開jobを代用しない。
+指定銘柄の調査には、現在の公表世代の観測を使う。不足する決算予定や規制は原公表元で確かめる。Webの表示項目を増やしても原本や生成範囲は広がらない。
 
-保存前のselection-contextは省略したモデルの完全結果を`generation_model_ref`の固定Generation・subject・model_idで示す。[既存reader](../../engine/src/baibai_engine/machine_analysis/generation/query.py)の`read_model_inputs`へそのGenerationとsubjectを渡して読む。prepare後の`full_result_ref`はOperation内の保存sliceに限られ、未relatedの業種本文は含まない。未relatedの共有材料は[共有subjectの明示読取](../../.agents/skills/investment-judgment/SKILL.md#会社に未関連の共有材料を調べる)で同Generationから探す。保存planの一覧は生成済み本文の保証でなく、旧plan未記録を現在catalogで補わない。読取は元payloadと固定入力identityを返し、会社への関連・観測の実施/現在性・価値採択を認定しない。
+[同じ世代の個社・市場・産業観測](../../jobs/OPERATIONS.md#reviewed-opportunities)を指定して読む。会社に未関連の共有材料を追加で調べる場合は[同じGenerationを使う](../../.agents/skills/investment-judgment/SKILL.md#会社に未関連の共有材料を調べる)。一覧にあるだけで本文が生成済み、またはその会社の業績に影響するとはみなさない。
 
 外部評価の利益/倍率/資本/期の重要差は原典確認し、銀行のEBITDA/FCF等を全社必須にしない。rating加点/coverage別laneを設けず、[固定8社での不採用](https://github.com/koumatsumoto/baibai-loop/blob/88dcc68d768bbedf85df91fcfe7e7e30f76d0ed8/reports/studies/2026-10-22-decision-quality-closure/report.md)も将来効果の否定にしない。Investing.comは変更の補助で、第二の日次consensusではない。
 

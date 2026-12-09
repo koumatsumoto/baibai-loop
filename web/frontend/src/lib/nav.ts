@@ -4,16 +4,6 @@ import { matchPath } from 'react-router'
 export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
 
-export const PROPOSAL_MARKETS = {
-  japan: { to: '/proposal', label: '日本株' },
-  us: { to: '/us-proposal', label: '米国株' },
-} as const
-
-export function proposalMarketForPath(pathname: string) {
-  return Object.values(PROPOSAL_MARKETS).find(({ to }) => matchPath(to, pathname) !== null)
-}
-
-// Saved proposals are read-only reports, not an authoring or order entry screen.
 interface NavTab {
   readonly to: string
   readonly label: string

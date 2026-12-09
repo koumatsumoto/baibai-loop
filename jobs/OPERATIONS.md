@@ -8,11 +8,10 @@ repository rootのBashで、依頼された対象だけを操作する。[archit
 | 日次の進行や失敗を見る | [日次の起動・到達点](#daily) → 最後に成功したphaseと同じrun/attemptで確認する。 |
 | 取得・再抽出をやり直す | [経済](#economic-acquisition)／[JPX PDF](#jpx-pdf)／[外部評価](#external-assessment-acquisition)／[J-Quants](#jquants-native-operations)／[EDINET](#edinet-list-native-l1) |
 | 個社調査の補助資料を読む | [記事](#article-acquisition)／[個社TradingView](#tradingview-expectations)。必要なときだけ参照し、日次の一括取得は行わない。 |
-| 候補を調べ、割安かどうかを評価する | 候補・観測は[現在のRuns](#fixed-release-read)。日米とも[銘柄評価の保存・公開](#reviewed-opportunities)へ進む。旧App・台帳は不要。 |
+| 候補を調べ、割安かどうかを評価する | 候補・観測は[現在のRuns](#fixed-release-read)。日米とも[銘柄評価の保存・公開](#reviewed-opportunities)へ進む。台帳は不要。 |
 | 反映が一部だけ成功した | [machine公開の結果不明](#machine公開の結果不明)／[seal・次input](#machine公開後の失敗再開)／[経済単独の再開](#経済単独公開と失敗再開)。日次を丸ごと再送しない。 |
-| 旧Appの売買提案を検証する | 銘柄評価とは別に、旧提案が明示的な対象のときだけ[旧提案の受入](#production-proposal-acceptance)を使う。 |
 | 米国株の日足・取扱銘柄一覧の進み具合を見る | [米国株の日次入力](#米国株の日次入力)。Alpacaの接続だけを確認する場合は[手動診断](../docs/reference/us-research-mvp.md#us-iex-live-acceptance)の既定は一覧件数のみ。IEX/SIP価格サンプルにはモードとNY立会日を明示する。いずれも保存しない。年別の日足取得は[別の手動経路](#us-sip-history)。 |
-| 提案・台帳を保存する | [application DBの更新](#application-db-を反映する)。[ローカルcheckpointの確認](#inspect-local-application-db)とは異なる。 |
+| 本人報告を台帳に保存する | [application DBの更新](#application-db-を反映する)。[ローカルcheckpointの確認](#inspect-local-application-db)とは異なる。 |
 | Webだけを更新する | [表示の生成・原本との照合・配備](#web-serving)。表示失敗でcoreを巻き戻さない。 |
 
 <a id="actions-write-boundary"></a>
@@ -81,15 +80,15 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-
 | 到着済みmarket受領を固定し、取得済みMarketをhydrate。固定原本の投影とEDINET抽出を適用 | 全providerの充足。個別の失敗/延期は残し、他sourceを進める。 |
 | [モデル生成](src/baibai_jobs/integration/models.py)で候補外も含むGenerationとSelectionを保存し、対応するLakeとMarket/Runsを一組で公開 | 取扱銘柄一覧は、取得できた場合だけ同じ版をモデル生成と表示に使う。一覧取得の終了値3は警告で続行し、その他の異常終了は止める。不明な価格・財務を旧Market表で補わない。ローカル保存だけでは公開にならない。正本はポインタ本文を読戻し、[公開の結果不明時は停止](#machine公開の結果不明)する。 |
 | 一組の公開後、同じreleaseを読戻して市場の受領をseal | 市場の受領確定は正本の選択と別。[seal失敗](#machine公開後の失敗再開)は表示や経済inputの再発行で埋めない。 |
-| core成功後の[Web生成・転送](#web-serving)、lease解放、通知 | 受領・提案・取引の成否。表示はseal成功を条件にせず、表示・通知の失敗だけで正本を再公開しない。 |
+| core成功後の[Web生成・転送](#web-serving)、lease解放、通知 | 受領・評価・取引の成否。表示はseal成功を条件にせず、表示・通知の失敗だけで正本を再公開しない。 |
 
-Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採用する入力がなければ、現に公表されている結果を新しい結果として出さない。現在の銘柄評価は[評価の公開経路](#reviewed-opportunities)で読む。旧提案・旧案件・台帳はAppであり、評価の入力ではない。古いコピーから旧Generation・Selection・判断を復元しない。
+Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採用する入力がなければ、現に公表されている結果を新しい結果として出さない。現在の銘柄評価は[評価の公開経路](#reviewed-opportunities)で読む。本人報告の台帳は別Appで、評価の入力ではない。古いコピーから旧Generation・Selection・判断を復元しない。
 
 EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。同じ明示 `asof` を指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
-[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。対象日と結果は[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・新規提案の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。
+[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。対象日と結果は[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・銘柄評価の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。
 
 | 通知 | 確認すること |
 | --- | --- |
@@ -106,7 +105,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 [米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)の起動は[手動入口の表](#daily)を参照。日本株の `asof` は渡さない。共通日次と同じく元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）を使い、待機中にNY日付をまたいでも別の立会には切り替えない。
 
-個別調査で最新の米国定期提出だけが欠けた場合は、[米国株調査](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。取扱一覧とSECディレクトリで銘柄を同定し、その場で受領したSubmissionsの最新決算期だけを通常の取得・保存経路に載せる。取得対象の選択だけを替え、原本・キュー・保存先を分けない。過去の日次索引は再生しない。原本取得の成否は `sec_filings.research_latest` で分かる。`ready` は今回の取得完了、`already_saved` は同じ提出の完了記録あり。それ以外の指定結果は、価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・提案配信を示さない。入力なしの日次取得は従来どおり。
+個別調査で最新の米国定期提出だけが欠けた場合は、[米国株調査](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。取扱一覧とSECディレクトリで銘柄を同定し、その場で受領したSubmissionsの最新決算期だけを通常の取得・保存経路に載せる。取得対象の選択だけを替え、原本・キュー・保存先を分けない。過去の日次索引は再生しない。原本取得の成否は `sec_filings.research_latest` で分かる。`ready` は今回の取得完了、`already_saved` は同じ提出の完了記録あり。それ以外の指定結果は、価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・銘柄評価配信を示さない。入力なしの日次取得は従来どおり。
 
 `run_origin_expired` は、定期起動が遅れるなどして、固定したNY日付を使えなくなったときの終了理由。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
@@ -118,21 +117,20 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 受入には同じrun/attemptの立会日、受領範囲・件数、新規採用か維持かを使う。過去の一覧や旧IDは要らない。選ばれた銘柄や個別に指定された銘柄は、同じ[銘柄評価](#reviewed-opportunities)で調査・査読する。モデルに採用されても、評価の保存・配信はまだ行われていない。
 
-
 ### 本番の米国株調査に必要な原本だけを取得する
 
-取得元に接続できない作業環境では、[手動経路](../.github/workflows/us-iex-acceptance.yml)の `sip-close-proof` を使える。対象は依頼で指定するXNAS/XNYSの1銘柄。ティッカーを選んだ後の価格照会に取扱銘柄一覧は使わない。対象立会の確認済み引けから16分以降、次のNY立会の引け前に起動できる。NY暦日全体が遅延幅を過ぎるまでは同じ立会日内の取得終了時刻を固定する。手動発行時の確認は承認された1銘柄の要求を変えないためのもの。取得後の価格・提案の成立条件には使わない。日次・銘柄一覧・提案などの正本は変更しない。
+取得元に接続できない作業環境では、[手動経路](../.github/workflows/us-iex-acceptance.yml)の `sip-close-proof` を使える。対象は依頼で指定するXNAS/XNYSの1銘柄。ティッカーを選んだ後の価格照会に取扱銘柄一覧は使わない。対象立会の確認済み引けから16分以降、次のNY立会の引け前に起動できる。NY暦日全体が遅延幅を過ぎるまでは同じ立会日内の取得終了時刻を固定する。手動発行時の確認は承認された1銘柄の要求を変えないためのもの。取得後の価格・銘柄評価の成立条件には使わない。日次・銘柄一覧・銘柄評価などの正本は変更しない。
 
 終値の確認と[最新SEC提出の取得](#米国株の日次入力)には、同じ非公開依頼を使う。R2への書き込みを許可された運用者が、`nonce`（UUIDv4）、`ticker`、`venue`（XNAS／XNYS）、`expected_date`（NYの直近の対象立会日、YYYY-MM-DD）の4項目を用意する。[正規JSON](../engine/src/baibai_engine/primitives/json.py)（キーをソートし、空白・末尾改行なし）のUTF-8バイト列を `body`、そのSHA-256（小文字16進）を `digest` とする。
 
 `baibai-stores` の非公開領域には、既存の [`put_private`](../engine/src/baibai_engine/storage/objects/json.py) を `put_private(store, request_key(digest), body, previous_etag=None)` として一度だけ呼ぶ。これで新規作成時にR2のユーザーメタデータ `sha256=digest` も付く。[読取側](src/baibai_jobs/integration/us_research_request.py)はメタデータと本文の両方を照合するため、ファイル本体だけのアップロードでは受理されない。Actionsに渡すのは `research_request` のダイジェストだけ。終値の確認に限り `feed=sip-close-proof` を併記し、銘柄・価格・依頼本文は入力、ログ、artifactに載せない。
 
-`status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` にある現行形式（`alpaca-sip-close-proof-v2`）の `members` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は提案の受け入れや売買を意味しない。
+`status=saved` は実受領したPaper Calendarと無調整SIP日足をrun/attemptで一度だけ保存し、その版を読み戻せたこと。非公開の `proof_key` にある現行形式（`alpaca-sip-close-proof-v2`）の `members` から `calendar.json`、`capture.json`、`page-01.json` を同じ一時ディレクトリに元のUTF-8バイトで戻す。調査では原本・銘柄の同一性・最新立会を通常の入口で再確認する。取得成功は評価の公開や売買を意味しない。
 
 <a id="us-sip-history"></a>
 ### 米国株の年別SIP資料を取得する
 
-通常の日次とは別に、Alpacaの分割調整済みSIP日足を年単位で保存する。**日次の全対象には `sip-history-full`**、固定7銘柄の診断だけなら `sip-history` を使う。どちらも取得だけではL2・提案・Webを更新しない。銘柄別の価格・保存先・原本は私有R2で確認し、Git・Actionsログ・artifactには出さない。
+通常の日次とは別に、Alpacaの分割調整済みSIP日足を年単位で保存する。**日次の全対象には `sip-history-full`**、固定7銘柄の診断だけなら `sip-history` を使う。どちらも取得だけではL2・銘柄評価・Webを更新しない。銘柄別の価格・保存先・原本は私有R2で確認し、Git・Actionsログ・artifactには出さない。
 
 #### 日次の全対象銘柄を取得・再開する
 
@@ -166,7 +164,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo ko
 | 確認したいもの | 必要な取得 |
 | --- | --- |
 | L2の観測と日米の候補 | `jobs/scripts/r2_transfer.sh pull-machine`。同じポインタのMarket/Runsを取得し、Marketを展開する。日次用の `--daily-preflight` は付けない。 |
-| 提案・進行中の判断・台帳 | [Appだけを取得](#application-db-を反映する)。Webの表示生成ではRunsを取得できない。 |
+| 本人報告の取引・入出金 | [Appだけを取得](#application-db-を反映する)。Webの表示生成ではRunsを取得できない。 |
 | 経済原本も含む作業コピー | [`jobs/scripts/pull.sh`](scripts/pull.sh) はMachine取得後に経済DBを取得する。経済だけ失敗したら、Machineを取り直さず `jobs/scripts/r2_transfer.sh pull-indicators` を使う。 |
 
 Lakeの公開版だけを知りたい場合は次を使う。確認するのはmanifestまでで、データ本体やRunsの確認にはならない。
@@ -196,7 +194,7 @@ ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済
 <a id="reviewed-opportunities"></a>
 ## 日米の銘柄評価を保存して読み戻す
 
-銘柄が未指定なら、[固定したRuns](#fixed-release-read)から候補と問いを読む。`MARKET` には `JP` または `US` を指定する。この一覧は割安順ではなく、調査の入口。口座・保有や旧AppのDBは渡さない。
+銘柄が未指定なら、[固定したRuns](#fixed-release-read)から候補と問いを読む。`MARKET` には `JP` または `US` を指定する。この一覧は割安順ではなく、調査の入口。口座・保有を記録する台帳DBは渡さない。
 
 ```bash
 uv run baibai-engine investment-judgment selection-context \
@@ -206,7 +204,7 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株の初回出力は問いと件数。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。米国株は `candidates` の `instrument_id` を使う。選んだら、同じRunsファイル・世代の観測を下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
 
-口座情報、旧App、正式な売買提案は使わない。評価の下書きには、対象の株式クラス・現地通貨、基準価格とその日付、評価期間、原典、割安かどうかの理由・最も強い反証を書く。確率の根拠がなければ数値を補わない。指定銘柄の調査でも同じ経路を使う。`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT" --runs-path "$PINNED_RUNS"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。指定銘柄で `no saved issuer observation` が出る場合は、候補から外れたと判断しない。発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を別に確認し、下の下書き・査読に進む。存在しないモデル値や世代を埋めない。
+評価に口座情報は使わない。評価の下書きには、対象の株式クラス・現地通貨、基準価格とその日付、評価期間、原典、割安かどうかの理由・最も強い反証を書く。確率の根拠がなければ数値を補わない。指定銘柄の調査でも同じ経路を使う。`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT" --runs-path "$PINNED_RUNS"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。指定銘柄で `no saved issuer observation` が出る場合は、候補から外れたと判断しない。発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を別に確認し、下の下書き・査読に進む。存在しないモデル値や世代を埋めない。
 
 ```bash
 uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
@@ -216,7 +214,7 @@ uv run baibai-engine opportunity save --db "$OPPORTUNITY_DB" --assessment "$ASSE
 uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB"
 ```
 
-`OPPORTUNITY_DB` は査読済み評価を渡すための**専用の作業ファイル**で、台帳でも本番の正本でもない。旧提案の「買い」「見送り」や口座残高から評価を変換しない。Market の日足・会社の財務原本と Runs の観測は現役の入力としてそのまま使い、今回の評価日の価格・株式クラス・権利を確かめて新規に評価・査読する。移行のために一次資料を取り直したり旧Appを書き換えたりしない。
+`OPPORTUNITY_DB` は査読済み評価を渡すための**専用の作業ファイル**で、台帳でも本番の正本でもない。Market の日足・会社の財務原本と Runs の観測は現役の入力としてそのまま使い、今回の評価日の価格・株式クラス・権利を確かめて新規に評価・査読する。
 
 **保存して公開する**。一市場ずつ、次の順で実行する。例の `MARKET=JP` を `US` に変えても手順は同じ。
 
@@ -232,81 +230,17 @@ SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" 
 | 初回切替・復旧 | 完了条件 |
 | --- | --- |
 | 1. 新経路を配備 | 新しい書込・読取を先に配備し、通常の閲覧入口はまだ動かさない。評価元は既存の非公開ストアの `opportunities/current/{jp,us}.json`。Web向け `opportunities/{jp,us}.json` は表示用で、正本への書戻しには使わない。 |
-| 2. 初回の評価を投入 | 日米それぞれで実際の銘柄を評価・査読し、保存する。旧提案、台帳、注文、過去レポートは移さない。未公開・読取エラー・正当な評価0件を区別し、空の配信や合成例では受け入れない。 |
+| 2. 初回の評価を投入 | 日米それぞれで実際の銘柄を評価・査読し、保存する。未公開・読取エラー・正当な評価0件を区別し、空の配信や合成例では受け入れない。 |
 | 3. 読戻して入口を切替 | 対象とした非公開正本の版から作った**全評価IDの集合**と認証済みAPI `/api/opportunities/jp`・`/api/opportunities/us` の市場別集合が一致することを確認する。[画面](../web/README.md#表示の意味)でも各市場の評価ID・銘柄・株式クラス・価格/価格日・評価期間・結論が保存値と一致してから通常の入口を切り替える。片市場だけの成功やバッチ成功だけで両市場を完了扱いにしない。 |
 | 4. 書込後に配信だけ失敗 | 新規保存や旧版の再投入はせず、**同じ正本SHA**で上記ワークフローを再実行する。別の書込が進みSHAが変わった場合は旧版を強制せず、新しい正本に対象の評価と他銘柄が残っていることを確認して最新の版を公開する。片方の失敗で他市場を巻き戻さない。 |
-| 5. 表示だけを切り戻す | 入口変更だけを取り消したPRを現在のmainから作り、通常のWeb配備で戻す。古いrunの再実行は最新mainとの照合でスキップされ得る。旧App・新正本・市場原本のリセット、配信物やバケットの削除、恒久的な二重書込は不要。 |
-
-<a id="production-proposal-acceptance"></a>
-## 本番データで新規の売買提案を受け入れる
-
-以下は旧Appの売買提案自体を検証する場合に限る。割安評価の受入には[日米の銘柄評価](#reviewed-opportunities)を使い、この経路を経由しない。旧提案は次の市場別の手順で作成・独立査読し、同じ提案IDを使って[本番Appへの反映](#application-db-を反映する)と[認証Webの読戻し](#proposal-delivery-readback)を照合する。入力の揃った認可済み環境なら、DBを取り直す必要はない。
-
-- **米国株**：[USDの分析・査読](../docs/reference/us-research-mvp.md#usdの調査比較を査読して保存する正式提案は発行しない)から[隔離Appへの提案保存](../docs/reference/us-research-mvp.md#隔離appに米国株の判断を保存する)へ進む。分析の保存だけでは正式提案にならない。
-- **日本株**：[Investment Judgment](../.agents/skills/investment-judgment/SKILL.md)を使う。以下は日本株の固定入力から保存・表示を確かめる手順。
-
-日本株の候補・終値の確認は[Market/Runsの読取](#fixed-release-read)、米国株の終値は[保存したSIP日足の読取](../docs/reference/us-research-mvp.md#alpaca-sipの日足終値で比較する)。いずれも提案の作成・公開は不要。
-
-1. 検証CLIのcommitと日次runのcommitを別々に記録し、日次の同一run/attempt、[現行ポインタ](#machine-publication)のETag・Lake release ID・manifest SHA・Machine UUIDとMarket/Runsの各SHAを固定する。同じポインタに合うMarketのorigin、RunsのGenerationとSelectionを確認する。現行が進んで元の組を取得できない場合は、元runの再現とはみなさない。Appは別正本なので、[取得元・取得版・時刻を固定した作業copy](#application-db-を反映する)を使う。保存先は隔離Appのみ。必要な入力を同じ出所で読めない場合は、別日や最新のデータで補わず、そこで止める。
-2. 隔離Appを指定して `operation --db <APP_DB> --format json show --status active` を先に確認する。同じ案件は[保存したOperation IDで再開](../.agents/skills/investment-judgment/SKILL.md#完了と再開)し、別案件なら新規の `prepare` は止める。受入のためだけに別案件を閉じず、本番Appも変更しない。
-   新規案件は `selection-context` にそのGeneration・Selection・研究基準日・情報締切を明示し、`selection-context` と `prepare` には同じ `--runs-path` を渡して[選定と調査・評価の保存](../.agents/skills/investment-judgment/SKILL.md#開始と固定対象)へ進む。正式終値と一次資料は別に照合し、終値の価格日と資料の公表時刻を記録する。選定・prepare・評価保存・Operation操作にも同じ隔離Appを `--db` で明示する。価値と価格の差、市場・同業との比較、欠測、判断を変える条件を確認し、評価を独立査読する。買いを件数目標にしない。
-3. [Appの反映手順](#application-db-を反映する)の「作成・査読・App保存」の日本株の列に従い、`--db` には隔離Appを指定する。[`operation complete`](../.agents/skills/investment-judgment/SKILL.md#完了と再開)に同じ提案ID・結果・次の手を渡し、保存された同じ提案IDを読戻す。ここでは本番に反映しない。
-4. 隔離checkoutでローカル表示を生成し、同じAppと提案IDで照合する。複数ケースは各提案がそのAppのlatestのうちに照合する。同じIDで保存・Operation完了・表示を確認できても、売買や資金配分の判断の有無までは分からない。
-   発行した提案の `research_scope.outcomes[].status` と `items[].action` を銘柄コードで照合する。買い・売り・保有継続・根拠のある見送り（`no_action`）と、査読後も判断を保留した対象（`reviewed` / `defer`）、調査未完の対象（`unfinished` / `defer`）を分けて報告する。表示側の未完理由と参照は `items[].unfinished` を確認する。調査未完は評価済みに数えず、発行した提案の全項目が保留なら「経路は確認済み、売買判断は未確認」とする。対象0件で提案なしのOperation完了は、正式提案の受入には数えない。
-   受入で見つけた問題は、根拠と再現条件を残して修正後に同じ入力で再確認する。実配信まで確認する場合は[正本との照合](#proposal-delivery-readback)を行う。
-
-作業は検証するcommitの隔離checkoutで行い、そのルートを `WORK_ROOT` とする。DBだけのディレクトリは使えない（[ルートの判定](../engine/src/baibai_engine/storage/paths.py)は `pyproject.toml` と `engine/src/baibai_engine/` を必要とする）。固定した入力の作業コピーは、そのcheckoutの `stores/application/baibai.sqlite`、`stores/market/market.sqlite`、`stores/screening/runs.sqlite` に置く。執筆ファイルと表示出力は `.cache/` 配下に置く。これらはGit管理外で、本番正本への書戻しは行わない。
-
-縮小転送されたMarket作業コピーに日足・立会暦が未展開なら、コピーのoriginと同じ固定releaseからこの2種だけを展開する。取扱銘柄一覧はこの展開に不要。別release・旧Market表・別の取得元で欠損を補わない。
-
-```bash
-(
-  cd "${WORK_ROOT:?検証用の隔離checkoutを指定}" || exit
-  uv run baibai-jobs snapshots hydrate-portfolio \
-    --mirror .cache/proposal-acceptance/lake --store stores/market/market.sqlite \
-    --release "${RELEASE_ID:?同じMarketのrelease IDを指定}" \
-    --manifest-sha256 "${MANIFEST_SHA256:?同じrelease manifestのSHA-256を指定}"
-)
-```
-
-取得済みのmirrorを使うならその場所を指定し、認可済みR2から不足分を読む場合に限り `--bucket baibai-stores` を追加する。
-
-表示名などの補助に最新の取扱銘柄一覧を使う場合だけ、同じ隔離checkoutで固定する。未取得ならこの手順を省ける。既に固定したファイルは `CURRENT_LISTING_MASTER` に絶対パスを指定し、旧一覧を探して補わない。提案の根拠原本と取引しない検証範囲は変えない。
-
-```bash
-CURRENT_LISTING_MASTER="$(
-  umask 077
-  cd -- "${WORK_ROOT:?検証用の隔離checkoutを指定}" >&2 || exit
-  mkdir -p .cache/proposal-acceptance &&
-    pin="$(mktemp -d "$PWD/.cache/proposal-acceptance/listing.XXXXXX")/current.json" &&
-    uv run python -m baibai_jobs.integration.listing_master_current --output "$pin" >&2 &&
-    printf '%s\n' "$pin"
-)"
-```
-
-```bash
-(
-  set -eu
-  umask 077
-  cd "${WORK_ROOT:?検証用の隔離checkoutを指定}"
-  PRIVATE_OUTPUT=".cache/proposal-acceptance/${PROPOSAL_ID:?照合する提案IDを指定}"
-  listing_args=()
-  if [[ -n "${CURRENT_LISTING_MASTER:-}" ]]; then
-    listing_args=(--current-listing-master "$CURRENT_LISTING_MASTER")
-  fi
-  uv run python -m baibai_web.materialize --root . --output-dir "$PRIVATE_OUTPUT" "${listing_args[@]}"
-  uv run python -m tools.diagnostics.check_served_proposal \
-    --db stores/application/baibai.sqlite --latest-json "$PRIVATE_OUTPUT/views/latest-proposal.json" \
-    --proposal-id "$PROPOSAL_ID" --require-completed
-)
-```
+| 5. 表示だけを切り戻す | 入口変更だけを取り消したPRを現在のmainから作り、通常のWeb配備で戻す。古いrunの再実行は最新mainとの照合でスキップされ得る。台帳・評価の正本・市場原本のリセット、配信物やバケットの削除、恒久的な二重書込は不要。 |
 
 <a id="machine-publication"></a>
 ## 共通公開とmachineの復旧
 
 Machineの正本は `lake/pointers/market/current.json` が指す一件のLake releaseと一組のMarket/Runs。日次の `model-integration` だけがその組を更新する。固定Lakeのimmutable graphと、SQLiteの整合・origin・Generation/Selectionを照合した両DBを、再利用しない `machine/payloads/<UUID>/` に準備する。転送前の両DBのSHA-256とMD5、転送応答、HEADのETag・長さを照合する。lease内で取得時のポインタETagを条件に一回だけ切り替え、**ポインタ本文**を読み戻してから、そこに記録した前組UUIDの転送ファイル二件だけを除く。通常の日次writerは両DBを再GETしない。一回切替の受入は別に両DBの実バイトを確認する。固定 `.bak` は作らず、旧Lake・原本は触らない。
 
-新しいRunsの日本株には、そのreleaseのGenerationとSelectionだけを入れる。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。準備済みOperation、提案・報告・実績はAppに残る。古い世代を指したままAppに未保存の `selection.json` は、現行へ切り替わったら現行の入力で選び直す。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
+新しいRunsの日本株には、そのreleaseのGenerationとSelectionだけを入れる。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
 
 [運用者が読む場合](#fixed-release-read)と異なり、日次の `pull-machine --daily-preflight` はleaseと現行契約を確認して取得までを行う。経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。取扱銘柄一覧は別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
 
@@ -363,36 +297,13 @@ FRED確認state自体の欠落は[通常recheck-source](#経済原本)へ。他s
 
 空の作業領域へpullし、DBとstores/.r2-generations/baibai.sqlite.etagを同じ組で使う。版は取得した本文と同じ応答から取り、配置前に現正本と異なれば中止する。同じ作業領域に対する `pull-app` が重なった場合、後から来た取得はDB・取得世代を変えずに停止する。別の作業領域やR2側のwriterを止めるロックではない。更新済みの組があれば再pullしない。
 
-日米とも、提案の作成・査読とWebへの反映は別です。この手順での `r2_transfer.sh` は取得用。本番反映には `publish.sh` を使う。内部のDB転送だけではWeb更新は起動しない。
+Appには本人の報告に基づく取引・資金と、明示依頼で保存する独立の[市場判断](../.agents/skills/market-context-assessment/SKILL.md)がある。個別銘柄の割安評価の保存先ではない。
 
 1. **取得**: `R2_STORES_BUCKET=baibai-stores jobs/scripts/r2_transfer.sh pull-app`。この段階は読み取り鍵で足りる。
-2. **作成・査読・App保存**: `--db`（米国株手順の `$APP_COPY`）には取得した `stores/application/baibai.sqlite` を指定する。起動方法と引数は各市場の手順を参照。
+2. **作業コピーに記録する**: 本人の取引・入出金は[台帳手順](../.agents/skills/ledger-record/SKILL.md#確認と反映)、依頼を受けた独立の市場判断は[市場判断の手順](../.agents/skills/market-context-assessment/SKILL.md)に従う。保存した対象を同じ作業コピーから読み戻す。
+3. **本番反映**: 対象の作業コピーと取得時のETagを使い、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" jobs/scripts/publish.sh --bucket baibai-stores --app-only` を実行する。競合時は未反映の変更を保ち、最新の正本に適用し直す。結果が不明なら正本を読み戻し、同じ変更を重ねない。
 
-   | 作業 | [日本株の手順](../.agents/skills/investment-judgment/SKILL.md#trade-proposal) | [米国株の手順](../docs/reference/us-research-mvp.md) |
-   | --- | --- | --- |
-   | 原稿と独立査読 | `trade-proposal-context` → `trade-proposal-check` → 提案査読 → 再度 `trade-proposal-check`（`valid=true`、`review_binding=match`） | `draft-digest` → 分析査読 → `save`（私有の分析ファイルだけ）→ `proposal-digest` → 判断査読 |
-   | App保存 | `trade-proposal-publish` | `proposal-save`。出力されたIDは `proposal-show` の `--proposal-id` に指定して読戻す。 |
-
-   日本株は準備済みのOperationから始め、3コマンドには同じApp・Market（`--db`、`--sqlite-path`）を指定する。現在の取扱銘柄一覧を使う場合は3コマンドに同じ `--current-listing-master` を渡す。未取得なら省略できる。どちらのApp保存もR2への反映や発注は行わない。
-3. **本番反映（日米共通）**: App保存が返した `proposal_id` を `PROPOSAL_ID` に設定する。任意の `--check` は読み取り鍵で対象バケット・R2の版・一時Appスナップショット中で指定IDがその市場の最新提案かを確認し、PUTもActions起動もしない。実反映は版を改めて照合し、R2書き込み鍵と[実行前に読み込んだActions専用キー](#actions-write-boundary)を使う。
-
-```bash
-jobs/scripts/publish.sh --bucket baibai-stores --proposal-id "${PROPOSAL_ID:?}" --check
-```
-
-確認だけならここで終了する。確認に失敗した場合は原因を解消し、実反映には進まない。本番へ反映する場合だけ次を実行する。
-
-```bash
-GH_TOKEN="${GH_ACTIONS_TOKEN:?GH_ACTIONS_TOKENを設定してください}" \
-  jobs/scripts/publish.sh --bucket baibai-stores --proposal-id "$PROPOSAL_ID"
-```
-
-取引記録など、提案以外のApp反映は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" jobs/scripts/publish.sh --bucket baibai-stores --app-only` と明示する。引数なしでは反映しない。 `--bucket` は実行時の対象との照合であり、設定を上書きする指定ではない。設定から導いた実際のバケットが違えば停止する。本番Webを起動するこの入口は `baibai-stores` 専用。書き込み鍵が `baibai-serving` を含んでいても、そこへ直接書かず、既存のGitHub Actionsが配信を更新する。
-
-[`publish.sh`](scripts/publish.sh)は、取得ETagとR2の比較 → Appのスナップショット作成 → そのスナップショットの台帳と指定した提案IDの確認 → 取得ETagで条件付きPUT → PUT応答のETagを記録 → Web生成依頼の順。`--proposal-id` は訂正で外れた提案や旧提案を受け付けない。IDが新しく発行されたことや、他の行が変わっていないこと、反映後の配信までを証明するものではない。[配信の読戻し](#proposal-delivery-readback)は別に行う。DBとETagは、取得時と同じ作業領域・R2アカウント・バケットで使う。ETag自体はアカウントやバケットを照合しないため、別環境の取得物や版を持ち込まない。未確認世代を現HEADから補わない。通常のApp反映ではR2に日付別バックアップは作らない。
-
-正本から対象Proposal等のIDで読戻す。競合時は未公開差分を保ち、最新の正本に正規serviceで再適用する。非0・応答不明でAppを再送せず、取得時の版と正本の対象IDを照合する。PUTだけが済んで表示runがなければ[表示生成だけを起動](#web-serving)する。旧schemaや未公開情報のあるDBは原copyを保ち、正本へ丸ごと戻さない。
-
+台帳の反映とWebの表示更新は別。台帳の更新だけが成功したときは、台帳を再送せず[表示生成](#web-serving)を再開する。
 <a id="inspect-local-application-db"></a>
 ### ローカルの application DB を確認する
 
@@ -497,9 +408,9 @@ PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activ
 
 TSRデータインサイト・日銀新着の定期収集と、その他の媒体を含む手動一括取得は終了した。[必要時の企業調査](../docs/reference/stock-assessment.md#recent-news-research)で発表元の一覧から原文を読み、判断に使った出典を残す。[経済原本](#economic-acquisition)（日銀の経済数値を含む）と[数値の外部評価](#external-assessment-acquisition)は同じ入口で継続する。
 
-日次は現行Marketから始め、旧releaseの記事本文・観測・抽出・投影を復元・再発行しない。旧記事workflowを動かさず、日次は記事の移行・削除に使わない。提案の表示はAppの保存済み本文と根拠から行い、旧Lakeを読まない。過去記事を含む旧releaseの全量再現は保証しない。
+日次は現行Marketから始め、旧releaseの記事本文・観測・抽出・投影を復元・再発行しない。旧記事workflowを動かさず、日次は記事の移行・削除に使わない。過去記事を含む旧releaseの全量再現は保証しない。
 
-公表済み提案は保存した根拠で読み、Lakeに記録した出典は指定の固定releaseで同じID・hashを照合する。stageだけが分かる場合は、元のstage ID・manifest SHA・receipt ID・receipt SHAを指定し、原本を私有ディレクトリにコピーする。304の原本は同じ内容の別受領ではなく、その304が指定する元200。
+Lakeに記録した出典は指定の固定releaseで同じID・hashを照合する。stageだけが分かる場合は、元のstage ID・manifest SHA・receipt ID・receipt SHAを指定し、原本を私有ディレクトリにコピーする。304の原本は同じ内容の別受領ではなく、その304が指定する元200。
 
 ```bash
 uv run baibai-jobs article-evidence --source "${SOURCE:?}" --stage-id "${STAGE_ID:?}" --manifest-sha256 "${MANIFEST_SHA256:?}" \
@@ -512,7 +423,7 @@ uv run baibai-jobs article-evidence --source "${SOURCE:?}" --stage-id "${STAGE_I
 
 JPX決算予定/規制は `uv run python -m baibai_jobs.integration.source_handoff acquire --source <SOURCE> --asof <DATE> --directory <PRIVATE_DIRECTORY>` で原本だけ取得する。SOURCEは `jpx-earnings` または `jpx-regulations`。部分受領も同じモジュールの `stage --source <SOURCE> --stage-id <UNIQUE_ID> --directory <PRIVATE_DIRECTORY>` で保存し、L2は通常の統合で作る。
 
-決算予定・規制の加工表は、提案が直接参照しなくても[現行Lakeの必須データ](src/baibai_jobs/publication/policy.py)である。表示だけの時価更新はJPXのParquetを取得しないが、現行releaseが参照するmanifestは照合する。JPX原本のLake表には、監理・整理の確認や企業財務・資本異動に使う本文も混在する。これらを退役するなら取得・公開・読戻しを先に切り替え、現行参照と未統合の受領に不要になった対象だけを整理する。
+決算予定・規制の加工表は、個別の銘柄評価が使わなくても[現行Lakeの必須データ](src/baibai_jobs/publication/policy.py)である。表示だけの時価更新はJPXのParquetを取得しないが、現行releaseが参照するmanifestは照合する。JPX原本のLake表には、監理・整理の確認や企業財務・資本異動に使う本文も混在する。これらを退役するなら取得・公開・読戻しを先に切り替え、現行参照と未統合の受領に不要になった対象だけを整理する。
 
 失敗seal済みのJPX stageを限定回復する場合は、原本とmarkerをread-onlyで照合してからexact source・stage ID・manifest hashを指定する。複数件はoptionを繰り返す。
 
@@ -578,7 +489,7 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 
 [TradingView MCPの利用条件（第27条）](https://www.tradingview.com/policies/#mcp-server)に従い、個人が明示して依頼した調査への、人が読む非公開の補足に限って利用する。保管用の取得・定期収集は行わない。旧 [market-daily](../.github/workflows/cloud-tradingview-market-daily.yml) の収集は退役し、旧runも再実行しない。日本株日次と価格・経済の正規取得は別。受領・stage済みの手持ちは通常の経済統合が扱うが、元データの再取得はしない。
 
-すでに保存された資料を利用条件内で照合する場合は、[market-evidence](src/baibai_jobs/acquisition/market_context.py) の `download` に `--stage-id`・`--manifest-sha256`、`read` に `--receipt-id`・`--sha256` を指定する。保存済みの原本・提案・配信物を書き換えず、欠測や遅延を前回値で補わない。受領時刻は取引時計や公式終値の証拠ではない。
+すでに保存された資料を利用条件内で照合する場合は、[market-evidence](src/baibai_jobs/acquisition/market_context.py) の `download` に `--stage-id`・`--manifest-sha256`、`read` に `--receipt-id`・`--sha256` を指定する。保存済みの原本・銘柄評価・配信物を書き換えず、欠測や遅延を前回値で補わない。受領時刻は取引時計や公式終値の証拠ではない。
 
 <a id="jquants-native-operations"></a>
 ## J-Quants native L1
@@ -707,7 +618,7 @@ uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}"
 
 手動source=allは一覧/stage成功後にarchiveへ進む。一覧失敗時はall内archiveを止め、有効一覧を確認できる場合だけ同asofのarchiveを再実行する。metricsは取得窓の一覧に未受領日があっても、固定一覧で判明した許可CSVを先に保持する。未受領日はlist_unavailable_days、失敗受領日はlist_failed_daysへ残し、取得全体は失敗のままにする。明示refresh-edinet-metricsも既知CSVを先に保存する。要求窓内に未受領日または最新一覧の失敗日が残る場合は、先着の有効一覧があっても既存metrics/coverageを変えず失敗終了する。窓外の失敗は停止理由にしない。L2の完全window条件を緩めず、一覧回復後は保存済みZIPを再利用する。保持docID/typeを再GETせず、L2成否/revisionを取得条件にしない。年次訂正の未保存分は同じ年次取得で扱う。CSV/XBRLともHTTP 401/403と、HTTP 200本文のStatusCode 401で当該passを止め、保存済みの部分原本を保ち、次の通常取得は未保存docID/typeだけを進める。
 
-大量保有報告（書類種別350/360）のZIPは通常のモデル・提案の入力ではないため、一括取得しない。保存済み原本は変更せず、必要な案件だけ原典を個別に確認する。
+大量保有報告（書類種別350/360）のZIPは通常のモデル・評価の入力ではないため、一括取得しない。保存済み原本は変更せず、必要な案件だけ原典を個別に確認する。
 
 一覧/archive未到着はdeferred_inputsで適格保存値を使い、到着後に再抽出する。解析失敗/原本破損を延期で隠さず、不正dayは正常投影を保ちながらsource-check失敗を残す。延期だけの継続とpartial/日別成功を分ける。誤orphanは現年度CSVを確保して次統合で回復し、全期間GETを代行しない。
 
@@ -758,7 +669,7 @@ uv run baibai-jobs rebuild-edinet-metrics --saved-input "${SAVED_INPUT_JSON:?}" 
 
 手動TOB退出値の再計算には `maintain-market build-tender-offer-exits --saved-input <INPUT.json> --asof <DATE> --sqlite-path <MARKET.sqlite>` を使う。EDINETは保存pairの一覧と必要なtype=5だけを読み、別の一覧・SQL ZIP・最新headで補わない。JPX上場廃止一覧は指定のSQLiteから読むため、当時の結果を再計算するには同じJPX投影も用意する。EDINET原本の欠損・破損・decode失敗や、JPX一覧が未投影なら停止し、既存の退出値を保つ。投影済み一覧に対象が0件なら正常に0件へ置換する。`--asof`は提出日と上場廃止日のcutoffで、受領時点の再現ではない。`--saved-input`なしの旧SQL読取と明示refreshは別経路として残す。
 
-手動TOB退出値と東証の資本政策一覧は任意の補助資料で、現行提案の入力ではない。[提案に使う監理・整理指定とEDINET書類参照](../docs/reference/trade-proposal.md#listing-and-price-basis)は別経路。
+手動TOB退出値と東証の資本政策一覧は任意の補助資料で、日次の銘柄評価の必須入力ではない。企業行動や株主の取得権が結論を変えるときに、該当する一次資料を確認する。
 
 旧SQL原本を含む作業copyは固定pairのkey・内容・初回保存日・scopeが照合できた時だけ原本cacheを除く。範囲外のZIP/scopeやnativeより早いSQL受領日は捨てずに停止する。全ZIPの再取得は不要。旧一覧cacheのあるhydrateには`--bucket`が必要で、初回の全体確認・必要なcompactの容量を確保する。[日次](#daily)は `sources plan` でEDINETの一覧とarchiveの組を固定し、同じ `sources apply` の `applied.json` を同じ基準日の `model-integration --integration-report` に渡す。固定一覧を投影し、raw SQLの複製・Parquetの再出力はしない。個別の比較から別の公開経路は起動しない。
 
@@ -792,81 +703,16 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 
 [表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つ。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有の取扱銘柄一覧を渡す。表示だけの更新は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-materialize.yml --ref main`。lease内でApp、現行Marketの日足・立会暦、取扱銘柄一覧を取得する。Runsは読まない。Marketを確認できなければAppだけを使い、一覧だけが読めなければ確認済みの価格と銘柄コードを使う。失敗はrunに残し、旧入力で埋めない。
 
-**生成中に `main` が更新された場合:** `Confirm the generated views are from current main` が `main changed` で失敗し、`Upload serving objects` がスキップされたら、生成済みの表示は公開されていない。[Re-run jobsや `gh run rerun` は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、上記の表示生成だけを現行の `main` で新規起動する。成功済みのApp PUT・提案の再発行・日次の再実行は不要。ガードやleaseを迂回せず、新しいrunの現在版確認・表示アップロード・lease返却がすべて成功したことを確認する。
-
-日米の提案配信の受入も兼ねるときだけ、再起動前に現在のAppのETagと、保存時に得た日米の提案IDを手元に控える。控えがなくても復旧は止めない。新しいrunはその時点の正本Appを取り直す。途中で版が進んでも旧版は復元しない。新しいrunが読んだ版で[日米の正式ID・査読SHA・本文を認証済み配信と照合する](#proposal-delivery-readback)。アップロード成功だけでは表示確認済みとしない。
+**生成中に `main` が更新された場合:** `Confirm the generated views are from current main` が `main changed` で失敗し、`Upload serving objects` がスキップされたら、生成済みの表示は公開されていない。[Re-run jobsや `gh run rerun` は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、上記の表示生成だけを現行の `main` で新規起動する。成功済みのApp PUTや日次の再実行は不要。ガードやleaseを迂回せず、新しいrunの現在版確認・表示アップロード・lease返却がすべて成功したことを確認する。
 
 ```bash
 LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize \
   --root "${INPUT_WORKTREE:?確認するAppを置いた作業ツリーのルートを指定}" --output-dir "$LOCAL_VIEWS"
 ```
 
-`--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。`APP_COPY` を設定しただけでは入力は切り替わらず、省略すると現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。[取扱銘柄一覧](#production-proposal-acceptance)を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。[表示生成workflow](../.github/workflows/cloud-materialize.yml)は同じlease内でR2へ表示をアップロードし、取得し直した内容と生成物を照合する。認証Webが対象の提案を返したことは、次節で別に確認する。
-
-<a id="proposal-delivery-readback"></a>
-### 配信された提案を正本と照合する
-
-日米とも、[同じ版のApp](#application-db-を反映する)を `APP_COPY` に固定し、各市場で保存が返した提案IDを使う。対象がlatestである間に、その市場の[本番API](../web/contracts/routes.json)の成功JSONを私有ファイルへ取得する。閲覧のBearerは [`VIEW_PASSWORD`](#web-authentication) で、GitHubやR2の鍵ではない。応答本文や秘密は画面や共有ログに出さない。
-
-| 市場 | 認証済み応答 | 照合するもの |
-| --- | --- | --- |
-| JP | `/api/proposal/latest` → `AUTH_LATEST_JSON` | 訂正・本人報告を含む最新提案。新規受入の `--require-completed` は、V5選定・対象・結果・査読済み提案が同じ完了案件に属することも確認する。表示だけの照合では省く。 |
-| US | `/api/us-proposal/latest` → `AUTH_US_JSON` | 最新のUSD提案と査読SHA・価格・立会日。JPの案件完了条件は使わない。 |
-
-取得済みの私有ファイルがあればそのまま照合する。これから取得する場合は、[同じシェルに読み込んだ設定](#actions-write-boundary)を使い、必要な市場だけを読む。次の日米両方の例では、片方が未配信（404）でも他方の応答を保存する。両方揃わなければ終了は非0。認証・通信の失敗時は続けない。対話用の配備確認は本文を保存しないため、この取得の代わりにはならない。
-
-```bash
-READBACK_DIR="$(mktemp -d)"
-AUTH_LATEST_JSON="$READBACK_DIR/proposal.json"; AUTH_US_JSON="$READBACK_DIR/us-proposal.json"
-(
-  set +x
-  set -euo pipefail
-  umask 077
-  : "${READBACK_DIR:?}" "${VIEW_PASSWORD:?}"
-  missing=0
-  for route in proposal us-proposal; do
-    status="$(printf 'Authorization: Bearer %s\n' "$VIEW_PASSWORD" |
-      curl -q --silent --show-error --fail --connect-timeout 10 --max-time 30 --header @- \
-        --output "$READBACK_DIR/response.part" \
-        --write-out '%{http_code}' "https://baibai-loop.koumatsumoto.workers.dev/api/$route/latest")" || {
-      [[ "$status" == 404 ]] || exit 1
-      missing=1
-      continue
-    }
-    [[ "$status" == 200 && -s "$READBACK_DIR/response.part" ]] || exit 1
-    mv -- "$READBACK_DIR/response.part" "$READBACK_DIR/$route.json"
-  done
-  exit "$missing"
-)
-```
-
-取得できた市場は、それぞれの保存IDで照合する。どちらかのID・応答がない場合も他方は確認し、両市場の結果は非0とする。
-
-```bash
-(
-  : "${APP_COPY:?}"
-  failed=0
-  (
-    uv run python -m tools.diagnostics.check_served_proposal \
-      --db "$APP_COPY" --latest-json "${AUTH_LATEST_JSON:?}" --proposal-id "${JP_PROPOSAL_ID:?}" --require-completed
-  ) || failed=1
-  (
-    uv run python -m tools.diagnostics.check_served_proposal --market US \
-      --db "$APP_COPY" --latest-json "${AUTH_US_JSON:?}" --proposal-id "${US_PROPOSAL_ID:?}"
-  ) || failed=1
-  exit "$failed"
-)
-```
-
-日米の表示は同じAppの読取から生成するが、配信objectは日本株、米国株の順に個別に書き込み、読み戻す。途中で失敗すると片方だけ更新されることがある。`empty`（正式提案なし）と `unavailable`（読取不能）もHTTP 200で返るため、取得成功と本文の `ready` は別に確認する。
-
-Appと対象の配信objectは、採取前後でETagが同じか確認する。WorkerはETagを返さないので、対象のbucket・routeを照合する。診断成功は、その市場の指定ID・本文の一致を示す。**日米を同一生成の組として確認する場合**は、両市場の診断が成功し、応答の `generated_at` が一致し、同じ表示生成run/attemptがその版のAppを取得して両objectを公開・読戻したことを確かめる。片方だけ一致した場合は、その市場の結果だけを記録する。隔離生成、過去ID、配備の成功を実配信や新規発行、売買の証拠にしない。
-
-米国株を**通常選抜からの提案**として受け入れるには、[私有ファイルへの読戻し手順](../docs/reference/us-research-mvp.md#隔離appを用意する)で、同じAppから対象の提案IDを取り出す。`analysis.draft.screening_basis` の世代ID・選抜ID・SHA、候補の市場・ティッカーを、[選定時に固定した `selection-context --market US` の出力](../docs/reference/us-research-mvp.md#usdの調査比較を査読して保存する正式提案は発行しない)と照合する。選抜の価格日と提案の評価立会は異なり得るので、それぞれ選抜と評価価格の原本に戻って確認する。選抜根拠がない銘柄指定の調査は、配信内容が正しくても通常選抜の受入には数えない。
+`--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。`APP_COPY` を設定しただけでは入力は切り替わらず、省略すると現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。取扱銘柄一覧を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。[表示生成workflow](../.github/workflows/cloud-materialize.yml)は同じlease内でR2へ表示をアップロードし、取得し直した内容と生成物を照合する。実際の銘柄評価の受入は[市場別の評価を読み戻す手順](#reviewed-opportunities)で別に確認する。
 
 [Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。これを理由に旧形式の互換実装を残さない。
-
-ただし、読める最新提案を「読めない」で上書きしない。保存形式を変えるときは、公開中のAppの作業コピーで日米それぞれの最新提案を新版で投影し、実際のIDと本文を確認する。現行の判断が読めなくなる市場だけ、最新の実価格・原典に基づく新しい判断を独立査読して用意する。古い判断の再現・履歴全件の変換・査読の付け替えはしない。旧コードの発行処理が残っていないことを確かめ、Appを条件付きで更新し、同じ版から配信された最新提案を読み戻す。
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow web.yml --branch main --event push --commit "${TARGET_SHA:?}" --limit 5
@@ -874,7 +720,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow web.yml --branch main --
 
 自動配備の復旧や現行mainの再配備には `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run web.yml --ref main` を使う。自動・手動の本番配備は同じキューで直列実行する。
 
-対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・提案emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。旧object/secretは削除しない。
+対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・銘柄評価emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。旧object/secretは削除しない。
 
 <a id="web-authentication"></a>
 VIEW_PASSWORDをBearerとして使う。閲覧画面は空白なしの半角英数字・記号（印字可能ASCII）だけを受け付け、入力の前後空白を除くため、secretもこの範囲で用意する。実Workerのsecret更新は別途認可された操作として行い、秘密を本文・shell引数・logへ残さず、R2 credentialと混ぜない。
