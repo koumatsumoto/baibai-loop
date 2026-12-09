@@ -22,7 +22,7 @@
 
 - **日本株**：企業財務、企業成長、テクニカル、外部評価、市場環境が日次の生成対象。個社と市場全体の観測は分ける。[数値外部評価](../jobs/OPERATIONS.md#external-assessment-acquisition)と[業種の相対動向](reference/model-observations.md#米国の半導体と広域市場の相対動向)は用途が異なる。TradingViewの個社観測や、産業・社会の変化が特定の企業に及ぼす影響は必要に応じてL3で調べる。実装済みの日次五モデルと、L3が個社を説明する七観点は同じものではない。
 - **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。適格な入力を世代・選抜として固定し、同じ立会・証券集合に対応するSEC入力があれば企業財務と財務・成長の調査候補も載せる。[調査入口](../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)は同じRunsを読む。取得と公開は独立するため、[新規採用・維持・未発行](../jobs/OPERATIONS.md#米国株の日次入力)を分ける。
-- **判断の進め方**：日本株では[調査対象・問い・比較相手と作業の進捗](../.agents/skills/investment-judgment/SKILL.md)を固定する。同じ世代なら問いに非該当の会社も比較できる。米国株では[選抜からの調査と銘柄指定](reference/us-research-mvp.md)を区別し、日本株のOperationは使わない。通常の調査は[査読した本文と同じ版の銘柄評価](../engine/src/baibai_engine/opportunities/model.py)で完結し、旧Appの企業判断や正式提案は必要ない。別途正式な提案を記録・配信するときは本文を独立査読し、[本番の配信](../jobs/OPERATIONS.md#production-proposal-acceptance)を確認する。市場全体の判断を別に記録することは個社評価の前提ではない。
+- **判断の進め方**：日本株の旧Appに調査記録を残す場合に限り、[調査対象・問い・比較相手と作業の進捗](../.agents/skills/investment-judgment/SKILL.md)をOperationに固定する。同じ世代なら問いに非該当の会社も比較できる。米国株では[選抜からの調査と銘柄指定](reference/us-research-mvp.md)を区別し、日本株のOperationは使わない。通常の調査は[査読した本文と同じ版の銘柄評価](../engine/src/baibai_engine/opportunities/model.py)で完結し、旧Appの企業判断や正式提案は必要ない。別途正式な提案を記録・配信するときは本文を独立査読し、[本番の配信](../jobs/OPERATIONS.md#production-proposal-acceptance)を確認する。市場全体の判断を別に記録することは個社評価の前提ではない。
 
 ### 現在の判断に必要なものだけを残す
 
@@ -69,7 +69,7 @@
 
 ### 日次の境界をまたぐときの成立条件
 
-次の担当が**実際に読み取ったもの**で到達点を判断する。原本取得成功、L2の新規採用、L3の提案保存、配信成功は別。入力が遅れた場合は、前回分の維持を今回の新規採用と報告しない。通常の日米日次では米国入力の取得と共通の公開は互いを待たず、共通日次が先に保存した経済L1は後段の失敗で取り消されない。[運用と復旧](../jobs/OPERATIONS.md#daily)でジョブ・公開・受領を区別する。
+次の担当が**実際に読み取ったもの**で到達点を判断する。原本の取得、L2の新規採用、L3の査読済み評価の保存、公開先からの読み戻しは別。入力が遅れた場合は、前回分の維持を今回の新規採用と報告しない。通常の日米日次では米国入力の取得と共通の公開は互いを待たず、共通日次が先に保存した経済L1は後段の失敗で取り消されない。[運用と復旧](../jobs/OPERATIONS.md#daily)でジョブ・公開・受領を区別する。
 
 - **L1 → L2**：[日米の取得処理](../jobs/src/baibai_jobs/integration/market_l1_cycle.py)は価格の受領結果を確定してから独立した一覧を更新する。共有するのは順序であって、暦・照会範囲・保存先ではない。J-Quantsは日付、Alpacaは照会記号で取得し、再開は未確認の区間を対象にする。提供元の明示停止ではその提供元の後続取得を止め、R2の明示停止では次のR2書き込みを止める。[価格の採用基準](reference/model-observations.md#us-current-price-policy)に従い、引け後の情報を既知の引け値に混ぜない。
 - **L2 → L3**：[選抜の世代と時刻](../engine/src/baibai_engine/machine_analysis/screening/selection_query.py)を固定し、同じRunsの調査入口で銘柄とモデル根拠を確かめる。ルール変更は同じ原本で比較できるが、一時的な読取不能を値の消失や訂正とみなさない。
