@@ -66,7 +66,7 @@ export function CurrentJPProposal({ data, search = new URLSearchParams() }: { da
           <ArrowUpRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Badge variant="secondary">{item.action === 'defer' && item.unfinished ? '調査未完了（判断保留）' : proposalActionLabel(item)}</Badge>
+          <Badge variant="secondary">{proposalActionLabel(item, 'list')}</Badge>
           <SavedBuySession item={item} />
         </div>
         <p className="break-words text-sm leading-6">{reportListSummary({ proposal, item })}</p>

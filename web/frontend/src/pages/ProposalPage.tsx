@@ -490,7 +490,7 @@ export function ProposalItemCard({ item, openedAt }: { item: ProposalItem; opene
   const reviewConditions = <TextList items={item.review_conditions} title="再確認条件" />
   return (
     <SectionCard headingLevel={3} meta={<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-      <Badge variant="secondary">資金の判断：{proposalActionLabel(item)} · {item.action}</Badge>
+      <Badge variant="secondary">{proposalActionLabel(item, 'detail')} · {item.action}</Badge>
       <SavedBuySession item={item} />
     </div>} padded title={item.ticker}>
       <div className="grid min-w-0 gap-5">
