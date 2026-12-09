@@ -11,11 +11,11 @@ import { RouteErrorBoundary } from '../src/components/RouteErrorBoundary'
 import { DashboardPage } from '../src/pages/DashboardPage'
 import { ProposalPage } from '../src/pages/LatestJPProposalPage'
 
-function renderInLayout(page: ReactNode): string {
-  return renderToStaticMarkup(createElement(MemoryRouter, null,
+function renderInLayout(page: ReactNode, pathname = '/'): string {
+  return renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [pathname] },
     createElement(Routes, null,
       createElement(Route, { element: createElement(AppLayout) },
-        createElement(Route, { path: '/', element: page }),
+        createElement(Route, { path: pathname, element: page }),
       ),
     ),
   ))
@@ -33,7 +33,7 @@ it.each<[string, ReactNode, string]>([
   expect(html).toContain('aria-label="メインナビゲーション"')
   expect(html).toContain('href="/"')
   expect(html).not.toContain('href="/tasks"')
-  expect(html).toContain('href="/proposal"')
+  expect(html).toContain('href="/portfolio"')
   expect(html).toContain(content)
 })
 
@@ -55,12 +55,14 @@ it('keeps navigation outside a failed route boundary', () => {
     },
   )
   try {
-    const html = renderInLayout(createElement(PageState, { message: 'page content' }))
+    const html = renderInLayout(createElement(PageState, { message: 'page content' }), '/portfolio')
     expect(html.match(/<nav\b/g)).toHaveLength(1)
     expect(html.match(/<main\b/g)).toHaveLength(1)
     expect(html).toContain('href="/"')
     expect(html).not.toContain('href="/tasks"')
+    expect(html).toContain('href="/portfolio"')
     expect(html).toContain('href="/proposal"')
+    expect(html).toContain('保存済み提案を見る')
     expect(html).toContain('この画面を表示できませんでした')
     expect(html).not.toContain('page content')
   } finally {

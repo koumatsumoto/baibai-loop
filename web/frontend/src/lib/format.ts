@@ -69,6 +69,19 @@ export function formatUnitPriceYen(value: number): string {
   return unitPriceFormatter.format(value)
 }
 
+export function formatLocalAmount(value: string, currency: 'JPY' | 'USD'): string {
+  const [whole, decimals] = value.split('.')
+  const amount = (whole ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return `${amount}${decimals === undefined ? '' : `.${decimals}`} ${currency}`
+}
+
+const fractionPercentStyle = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 4 })
+
+/** Fraction in the published assessment, e.g. 0.2 is 20%, not 0.2%. */
+export function formatFraction(value: string): string {
+  return fractionPercentStyle.format(Number(value))
+}
+
 interface PctOptions {
   readonly digits?: number
   readonly sign?: boolean

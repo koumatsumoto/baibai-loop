@@ -1,5 +1,5 @@
 import { Suspense } from 'react'
-import { Link, Outlet, useLocation } from 'react-router'
+import { Link, matchPath, Outlet, useLocation } from 'react-router'
 
 import { PROPOSAL_MARKETS, proposalMarketForPath } from '../lib/nav'
 import { AppShell } from './AppShell'
@@ -33,6 +33,11 @@ export function AppLayout() {
   return (
     <>
       <AppShell />
+      {matchPath('/portfolio', pathname) && (
+        <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6 lg:px-8">
+          <Link className="text-sm underline" to={PROPOSAL_MARKETS.japan.to}>保存済み提案を見る</Link>
+        </div>
+      )}
       {market && <ProposalMarketNavigation current={market.to} />}
       <RouteErrorBoundary key={pathname}>
         <Suspense fallback={<LoadingPage label="Baibai Loop を読み込んでいます" />}>
