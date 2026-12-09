@@ -19,7 +19,6 @@ from baibai_engine.data_collection.providers.sec_edgar import (
     read_sec_financial_filings,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
-    SecCurrentIdentity,
     SecIssuerReceipts,
     SecOriginalStore,
     SecRawReceipt,
@@ -185,13 +184,11 @@ def _eligible(ref: SecRawReceipt | None, cutoff: datetime) -> bool:
 
 
 def _issuer_refs(
-    proof: SecCurrentIdentity,
     issuers: dict[str, SecIssuerReceipts],
     cutoff: datetime,
 ) -> dict[str, SecIssuerReceipts]:
     usable = {}
-    for cik in proof.submissions.keys() & issuers.keys():
-        refs = issuers[cik]
+    for cik, refs in issuers.items():
         if not _eligible(refs.submissions, cutoff) or not _eligible(refs.companyfacts, cutoff):
             continue
         filings = {
@@ -387,7 +384,7 @@ def _read_fixed(
     proof = target.current_identity(checkpoint, cutoff=cutoff)
     if proof is None:
         return None
-    by_cik = _issuer_refs(proof, checkpoint.issuers, cutoff)
+    by_cik = _issuer_refs(checkpoint.issuers, cutoff)
     if not by_cik:
         return None
     reference = (
@@ -416,8 +413,16 @@ def _read_fixed(
     if not by_cik:
         return None
 
+    # A period acquisition can obtain the exact issuer Submissions before roster warmup.
+    # Corroborate that original against today's directory; prefer the roster receipt if present.
+    identity_receipts = {
+        cik: proof.submissions.get(cik, refs.submissions)
+        for cik, refs in by_cik.items()
+        if refs.submissions is not None
+    }
+
     def submit_read(cik: str) -> tuple[str, SecEdgarReceipt | None]:
-        ref = proof.submissions[cik]
+        ref = identity_receipts[cik]
         try:
             return cik, reopen(
                 "identity",
@@ -435,7 +440,7 @@ def _read_fixed(
     def keep_bound_issuer(cik: str, receipt: SecEdgarReceipt, position: int) -> None:
         nonlocal remaining
         industries[cik] = observe_sec_issuer_industry(receipt, expected_cik=cik, cutoff=cutoff)
-        ref = proof.submissions[cik]
+        ref = identity_receipts[cik]
         financial = by_cik[cik].submissions
         # Receipt IDs sign the clock's ISO representation; equal instants can sign differently.
         if (
@@ -453,7 +458,7 @@ def _read_fixed(
                 del reusable[evicted]
 
     def submission_size(cik: str) -> int:
-        return proof.submissions[cik].size
+        return identity_receipts[cik].size
 
     # Bind issuer-sized originals as they arrive; retain the smallest exact financial matches,
     # not every issuer's raw JSON. The read wave and reuse cache bound the live bodies.
