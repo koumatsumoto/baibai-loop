@@ -68,7 +68,7 @@ let session
 try {
   const port=await bind(fixture)
   await wait(()=>fetch(base+'/status').then(r=>r.ok).catch(()=>false), 'ChromeDriver startup')
-  const created=await request('POST','/session',{capabilities:{alwaysMatch:{browserName:'chrome','goog:chromeOptions':{args:['--headless','--disable-background-networking','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost','--no-first-run']}}}})
+  const created=await request('POST','/session',{capabilities:{alwaysMatch:{browserName:'chrome','goog:chromeOptions':{args:['--headless','--disable-background-networking','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost','--no-first-run']}}}})
   session='/session/'+created.sessionId
   console.log('Browser:', created.capabilities.browserName, created.capabilities.browserVersion)
   const action=(method,route,body)=>request(method,session+route,body)
