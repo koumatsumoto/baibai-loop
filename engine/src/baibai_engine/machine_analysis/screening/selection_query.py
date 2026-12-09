@@ -134,6 +134,7 @@ def _checked_selection(
     parsed: object, identity: str, generation: GenerationMetadata
 ) -> ScreeningSelection:
     # 現行のJP全銘柄索引は発行時のIDで分かる。旧順位表の候補型を同じ本文に試さない。
+    selection: ScreeningSelection
     if generation.market == "JP" and identity == discovery_publication_id(generation.generation_id):
         selection = JP_DISCOVERY_CODEC.validate_python(parsed)
     else:
