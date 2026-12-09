@@ -8,6 +8,7 @@ import type { LatestProposalView, SavedProposalView } from '../api/types'
 import { LoadingPage } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
+import { SavedPriceValueSummary } from '../components/PriceValueFinding'
 import { SavedBuySession } from '../components/SavedBuySession'
 import { SectionCard } from '../components/SectionCard'
 import { Badge } from '../components/ui/badge'
@@ -58,15 +59,16 @@ export function CurrentJPProposal({ data, search = new URLSearchParams() }: { da
       ? <ProposalReport key={selection.proposalId + ':' + selection.ticker} proposal={proposal} item={item} generatedAt={generatedAt} above={<BackToReports />} />
       : <ReportUnavailable message="指定した提案・銘柄は最新の提案にありません。別の提案では代用していません。" />
   }
-  return <PageShell title="日本株の売買提案" lead="最新の円建て保存提案です。銘柄を選ぶと、判断と根拠を読めます。" width="reading">
+  return <PageShell title="日本株の売買提案" lead="評価時の株価で割安と判断したかを一覧できます。銘柄を選ぶと、評価の根拠と保存された提案を読めます。" width="reading">
     <div className="grid min-w-0 gap-3 md:grid-cols-2">
       {proposal.items.map(item => <Link key={`${proposal.proposal_id}:${item.ticker}`} to={currentProposalHref('/proposal', proposal.proposal_id, item.ticker)} className="group grid min-w-0 content-start gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-border-strong hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:p-5">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0"><h3 className="break-words text-lg font-semibold">{item.company_name ?? '会社名未記録'}</h3><p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground"><span className="font-mono">{item.ticker}</span><span>{item.sector ?? '業種未記録'}</span></p></div>
           <ArrowUpRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
         </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Badge variant="secondary">{proposalActionLabel(item, 'list')}</Badge>
+        <SavedPriceValueSummary assessment={item.assessment} />
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span>提案上の行動：</span><Badge variant="secondary">{proposalActionLabel(item, 'list')}</Badge>
           <SavedBuySession item={item} />
         </div>
         <p className="break-words text-sm leading-6">{reportListSummary({ proposal, item })}</p>
