@@ -1,19 +1,16 @@
 # 1. 保存と公開
 
-[全体索引](README.md)。対象コミット `edf35912cc8fa49be819e0d6eaf1b1126514fb7c`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `41f6253a9f1121d1910baf0f8aa6f882d96a1e69`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
-## いま先に確認する：利用者入口・データ正本・切替対象（3）
+## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
-- [ ] `.github/workflows/cloud-daily-batch-current.yml` | `3ce26d3307731289705edef1b65b5ec3fac3db70` | — | 起動元・読書先・公開失敗時の影響を確認
-- [ ] `jobs/src/baibai_jobs/publication/opportunities.py` | `7d857f526c553590ac584abdaf654cfc3e0923b1` | O:19,W:125 | 変更済み・統合待ち：不完全なローカルDBで公開集合を置き換えず、private正本へstage→指定SHAから配信。 根拠：#3630 (6878d9c4) の53件。最終HEADで再照合。
-- [ ] `tests/jobs/publication/test_opportunities.py` | `96383befb59b4bab73565d7ff03be658f6a45298` | O:9,W:16 | 変更済み・統合待ち：部分更新の保持、古版・競合・再読・再試行。 根拠：#3630 (6878d9c4) の53件。最終HEADで再照合。
+該当なし。
 
-## 関連実装・運用・参照箇所（136）
+## 関連実装・運用・参照箇所（134）
 
 - [ ] `.github/workflows/cloud-article-sources-current.yml` | `578d0f50b97957fd6e940e0f412e48b1449eb902` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `.github/workflows/cloud-article-sources.yml` | `23e182f4fdfc522777ee445f4ca8bd3960a3432f` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `.github/workflows/cloud-batch-watchdog.yml` | `010a84f3b78d4eb156680f6723ed3771b601507d` | — | 起動元・読書先・公開失敗時の影響を確認
-- [ ] `.github/workflows/cloud-daily-batch.yml` | `5f851c9df14ca3dc1330b2323d6f635acb68b565` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `.github/workflows/cloud-economic-source-current.yml` | `e9dd8314d82cdbe7f61e7f89f379cdcb87dc4311` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `.github/workflows/cloud-economic-source.yml` | `001faac54d76c2d997f1ed58c3088ea161c6cb52` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `.github/workflows/cloud-economic-sources-current.yml` | `ba7de6acdc7e525f500f09511623e424765f0dfa` | — | 起動元・読書先・公開失敗時の影響を確認
@@ -25,7 +22,6 @@
 - [ ] `.github/workflows/cloud-tradingview-market-daily.yml` | `50476b7c45bd9a2e975fd15c34fe1b4aa902f7b9` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `.github/workflows/security.yml` | `b07061e48878fe9479bfad4b05fa100eb15909d5` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `.github/workflows/us-iex-acceptance.yml` | `6363e7664f0682a5dba0504455f3abb44156834a` | — | 起動元・読書先・公開失敗時の影響を確認
-- [ ] `jobs/scripts/r2_transfer.sh` | `48b5bac3724aed7492dd1165d3685bb73911279b` | P:331,A:50 | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `jobs/src/baibai_jobs/__init__.py` | `da6c8265bfcd3f2e7d5a3b65db1f1bbeb985c0df` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `jobs/src/baibai_jobs/acquisition/__init__.py` | `c714679f658ba5e374d40992e9a3343bd6334a18` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `jobs/src/baibai_jobs/acquisition/article_evidence.py` | `15aeca6aa7bb77d0441e609f0602c1621fe850f2` | — | 起動元・読書先・公開失敗時の影響を確認
@@ -158,12 +154,12 @@
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_daily.py` | `28bbc0f3ec7d81b0d2496cc2cc99f3aa0eb31039` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_pair_collection.py` | `08fc39ac7fdd3e258b2b82a6719bdcc1ddd5c503` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_raw.py` | `3b999ce34322c279ca8b51fcf8335fbd87d510a4` | — | 実行主体・読書先と公開失敗の影響を確認
-- [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_retry.py` | `28b1a3580e633307758831bbfdea2418d58aec50` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_retry_after.py` | `1dafbef1ec88813a575f457b9642430dbc5f11bc` | — | 実行主体・読書先と公開失敗の影響を確認
+- [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_retry.py` | `28b1a3580e633307758831bbfdea2418d58aec50` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_schedule.py` | `772c4c9d83dcf834f3d7d889ffdcd62a0ee59127` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_source_jobs.py` | `ee56992b0cb59de6b8c02c2a5595c8969d1f8104` | — | 実行主体・読書先と公開失敗の影響を確認
-- [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_terminal.py` | `e695e4f7bc3c747cbdc3b9bb4df0c8036a36bbc9` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_terminal_workflow.py` | `969b7c85443d1d6a2c8da54e1d4d64e82c6b0511` | — | 実行主体・読書先と公開失敗の影響を確認
+- [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_terminal.py` | `e695e4f7bc3c747cbdc3b9bb4df0c8036a36bbc9` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_transport.py` | `b87ac62bfa995b83c7a97f875186598f1d9274bd` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_external_assessment_universe.py` | `adeb0dec75ef52f7155ae66dcb2eca6cef289080` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/acquisition/external_assessments/test_kabumap_stage_compatibility.py` | `53c70ea1508519a8d9a592d63243b2ee9e6500a8` | — | 実行主体・読書先と公開失敗の影響を確認
@@ -247,10 +243,10 @@
 - [ ] `tests/jobs/publication/test_external_assessment_daily_verification.py` | `6bd05f61b2c9a2bc9cf47f88bb1f35673720592b` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/publication/test_jpx_source_lake.py` | `caef54f8ebc0a6d2b142ae0840f0f5562eb10372` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/publication/test_jpx_verification.py` | `86735629f4a79fb833cb27b4d24c2d13cb36941e` | — | 実行主体・読書先と公開失敗の影響を確認
-- [ ] `tests/jobs/publication/test_lake_publish.py` | `e70873ea4faa7f8df895ee6cec389e89308b2dcd` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/publication/test_lake_publish_transport.py` | `c56145405a36ae4e2570ca485bc41dfdffcbed68` | — | 実行主体・読書先と公開失敗の影響を確認
-- [ ] `tests/jobs/publication/test_machine_current.py` | `a594b3a2f37c0468ef853cdaeec9c5c65919d817` | — | 実行主体・読書先と公開失敗の影響を確認
+- [ ] `tests/jobs/publication/test_lake_publish.py` | `e70873ea4faa7f8df895ee6cec389e89308b2dcd` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/publication/test_machine_current_wire.py` | `8e4ad89ebc4d47b83e6866bede0dcef54cfc227a` | — | 実行主体・読書先と公開失敗の影響を確認
+- [ ] `tests/jobs/publication/test_machine_current.py` | `a594b3a2f37c0468ef853cdaeec9c5c65919d817` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/publication/test_margin_native_source_history.py` | `9e0f5996f35525c0184f448c0cef85c35d74a9a2` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/publication/test_native_projection_parity.py` | `301f82bfd2d3d247842fe76f1c73709ec7445a18` | — | 実行主体・読書先と公開失敗の影響を確認
 - [ ] `tests/jobs/publication/test_native_source_history.py` | `6b9fa72cba792539a70a9551b361b9a8ecb7004a` | — | 実行主体・読書先と公開失敗の影響を確認
@@ -275,9 +271,15 @@
 - [ ] `tools/diagnostics/__init__.py` | `111799780d6abaf63dbd7a5904c5f7d55d417030` | — | 起動元・読書先・公開失敗時の影響を確認
 - [ ] `tools/diagnostics/inspect_economic_confirmation_gaps.py` | `77701d4cdab9b4307cff69551e9e133f4701aefc` | — | 起動元・読書先・公開失敗時の影響を確認
 
-## 確認済み：個別の根拠は各行（4）
+## 確認済み：個別の根拠は各行（10）
 
-- [x] `.github/workflows/cloud-materialize.yml` | `b2ad1bc74247e67e963b9fc24588adc98de643d0` | — | 維持：既存materializeのmain制限・R2認証範囲を確認。新経路のqueueとは分離（release #3630）。
+- [x] `.github/workflows/cloud-daily-batch-current.yml` | `3ce26d3307731289705edef1b65b5ec3fac3db70` | — | 維持：204–234行はMachine/Lake更新、246–272行はupload-portfolio-views。1株評価を公開するジョブではない（#3630、jobs/scripts/r2_transfer.sh）。
+- [x] `.github/workflows/cloud-daily-batch.yml` | `5f851c9df14ca3dc1330b2323d6f635acb68b565` | — | 維持：旧workflow_call・if:falseの入口（3–11行）。新規評価の発行をここへ二重実装しない。#3630。
+- [x] `.github/workflows/cloud-materialize.yml` | `b2ad1bc74247e67e963b9fc24588adc98de643d0` | — | 維持：旧Appの固定4種viewsのみを書く（116/129行）。opportunitiesの公開と分離。#3630・r2_transfer.sh。
+- [x] `.github/workflows/cloud-opportunities.yml` | `ebacb081a550d47504cc6dc1674a64fcab88bdf7` | O:1,W:25 | 追加：手動marketとsource SHAの2入力。照合したmainでのみ実行。marketごとの既存正本を読み、配信へ。#3630／公式CI 48329414970。本番実行は別。
 - [x] `.github/workflows/cloud-us-market-inputs.yml` | `383530e9df0a15ee5907f9014ac78e5da422b0f0` | — | 維持：既存US取得のmain制限・pin・R2 stepスコープを確認。新評価公開は取得queueに入れない（release #3630）。
+- [x] `jobs/scripts/r2_transfer.sh` | `48b5bac3724aed7492dd1165d3685bb73911279b` | P:331,A:50 | 維持：327–357行で4種類の表示キーだけをcp→GET/比較。opportunitiesへ書込・削除せず新旧同時稼動できる。#3630。
 - [x] `jobs/src/baibai_jobs/cli.py` | `5e4a1f18c05c31b1c1c15f85c29235842eb96e79` | O:16,W:16 | 維持：publish-opportunitiesを既存dispatcherで起動。実dispatcherを47件確認（release #3630）。
+- [x] `jobs/src/baibai_jobs/publication/opportunities.py` | `5259e7a3cd621bdcecc96a4b1351d1425272a681` | O:18,A:1,R:146,W:98 | 変更：保存済みSQLiteの部分集合から配信を上書きせず、同市場の既存正本に査読済みだけ条件付き統合し、指定SHAからのみ投影。別銘柄・旧版再投入・競合の試験。#3630 CI 48329414970。
+- [x] `tests/jobs/publication/test_opportunities.py` | `f158642caa6f4d5b87609a9314ee7733b45af755` | O:9,R:9,W:57 | 変更：部分DB・同版再投入・競合・他銘柄維持・公開SHA確認を実装と独立に照合。#3630 CI 48329414970。実R2やWebの証明とは別。
 - [x] `tools/diagnostics/check_served_proposal.py` | `16e9f2dfb707fc63856f5ff54d8a64951586a95f` | P:11 | 対象外：旧提案と台帳用の比較。新しい銘柄評価の完了証拠に流用しない（移行担当、63cdbbd7）。

@@ -1,24 +1,18 @@
 # 2. L1→L2→L3・銘柄評価
 
-[全体索引](README.md)。対象コミット `edf35912cc8fa49be819e0d6eaf1b1126514fb7c`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `41f6253a9f1121d1910baf0f8aa6f882d96a1e69`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
-## いま先に確認する：利用者入口・データ正本・切替対象（6）
+## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
-- [ ] `engine/src/baibai_engine/cli/app.py` | `ac1b8d9b9d380d27b1c9fcb0013f49acbf5c9529` | O:64 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/opportunity.py` | `13086d834482a4cb2717cd5592b73661b2aa685e` | O:13 | 変更済み・最終HEAD未照合：同一世代から個社と対象市場の観測を読める。単一model指定を維持。#3629 b71fef1a、実Runs複製JP8035=6、US VHI=2。
-- [ ] `engine/src/baibai_engine/opportunities/__init__.py` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/opportunities/model.py` | `eff9ce6e3778d2ac241dd4c4b5d4bfd4ee1c80e5` | O:142 | 変更済み・最終HEAD未照合：数値予測に出典を要求し、割引・上値・確率・期待値を区別。#3629 b71fef1a、回帰119件。
-- [ ] `tests/engine/cli/test_opportunity_cli.py` | `3689a88c0ac834a3c90266f6ced55132565d86c6` | O:39 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/opportunities/test_model.py` | `469b0c94ae9f811c5498a4936a28245bfcc9b1c2` | O:8 | 変更済み・最終HEAD未照合：数値を出すが根拠なしの3例を追加（#3629 b71fef1a）。
+該当なし。
 
-## 関連実装・運用・参照箇所（411）
+## 関連実装・運用・参照箇所（402）
 
 - [ ] `engine/src/baibai_engine/__init__.py` | `7a60c499b6946e8dfe22ffd83fd42a36a1bb67e0` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/cli/__init__.py` | `a0cfef237cbf80bd4fe112f957a8cde416fc4d5c` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/cli/_record_output.py` | `7dfd27c98d5b08cf27d62d16bebfb38546f7ba1a` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/cli/app_publish_preflight.py` | `70ce6ba4923b7b371c33eb299f5520934f6d8684` | P:11 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/cli/articles.py` | `f592a5806b3f75f18193d7a88ccd962fb74313d4` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/cli/assessment_calculation.py` | `cb23d3015df3c248da19479c6a37d58a9e1d7bad` | R:12 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/cli/company_research.py` | `38559c9b15d0874315b4710f1743d05f30a3b109` | R:30 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/cli/database.py` | `b2d199444b4be811185af961e8a348eca2971aac` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/cli/economic_indicators.py` | `3fb98f44a046f9d35b20f8d3d4700dde66a88fa5` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -36,7 +30,6 @@
 - [ ] `engine/src/baibai_engine/cli/stock_assessment.py` | `388739e03ad25cbb559f5da087b79ec32258992b` | R:20 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/cli/technical_analysis.py` | `aab2b8931bc39b0ef7c9ae3ccdd605ee7113d291` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/__init__.py` | `00f6386e4ee98a0fe5982afc200567b32dfc45d7` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/cash_flow_use.py` | `6b9630e653338473d839725638670fee8d8d126c` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/company_research/__init__.py` | `421e0d407a37a8d1102b9ae3452b0d292ab53de6` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/company_research/context.py` | `ad8af704048a2420714d632b3203fad66e335c7f` | R:18 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/company_research/contracts.py` | `8b0656ad071b015f5634b1709fd2c4008abbca0c` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -62,11 +55,7 @@
 - [ ] `engine/src/baibai_engine/investment_judgment/market_assessment/query.py` | `e979b94ab7729af84351e9613d05c3ad33c6c617` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/market_assessment/service.py` | `480716c475abaafaa00fd7adb3002b461dd92693` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/__init__.py` | `51af62a1f9affd9e8728b9be95f917f0b0133ea7` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/calculation.py` | `38d7e828185d9c592d25f1b71befb1f3f5e6b64b` | R:19 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/cash_share_cb.py` | `197ab5fa5dc7f7abad3a40c3f5f2b3beb05ee706` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/document.py` | `78e75aab077157c6fa177fda4f554bf544932c42` | R:49 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/earnings_sensitivity.py` | `17cd0d86d1a2098f5b8871fcf8a60feabfb052be` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/price_value.py` | `624b7d9d939266551238b5df1b71b219d97b400f` | R:17 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/refresh.py` | `7cb41158e58b2632135f3e5e08c3a60e6bd50e00` | R:11 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/scenario.py` | `349c8817659e8c20ee97d4ce2b674e901a565427` | A:101 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/stock_assessment/store.py` | `bf5c0a356a10734aad97d343565ae2a86970b8c4` | R:20 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -87,9 +76,9 @@
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/operation/service.py` | `631e7d27ac89d86d3d87901cca054b1c37365352` | P:15,R:13 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/operation/validation.py` | `70c84a8a186aa98888f551c95c44b8eb88eabc39` | A:24,R:13 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/profit_context.py` | `7a0eb45cfa408fec746d969f2cd889787da46b5e` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/investment_judgment/workflow/selection.py` | `5378924305ee6d4537d56d471abc0e0f19a865df` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/selection_policy.py` | `bffda4375ec3ab3a0e1bfe33809c4d9f8d2057cd` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/selection_query.py` | `33d578b706dbc412ab3f414cc5e0ca60703aa314` | A:39 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
+- [ ] `engine/src/baibai_engine/investment_judgment/workflow/selection.py` | `5378924305ee6d4537d56d471abc0e0f19a865df` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py` | `8835b123b29f29b391a9caf886983fdd9b11f854` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/workspace/__init__.py` | `59d06bd5852c30e584bf158ca3d08b23db07ec76` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/investment_judgment/workflow/workspace/admission.py` | `a240a2a9ccfd6fa393323e62f4f11c58b97ec962` | A:23 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -194,8 +183,8 @@
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/observations.py` | `fe112201aa8d47226bcbf7002c064c3fd3994e14` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/option_iv.py` | `51e0bae3ec0fc8c965eb5db87e41529e3c9d7a4d` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/options.py` | `6e50a83c86fa508ba360d357c28e73f59e441947` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/pmi.py` | `eaa885bd09bec5881fb714c59f5e5d6b3a726579` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/pmi_extraction.py` | `43081467d899de712e0ae5d4b03af13ac10e8739` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
+- [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/pmi.py` | `eaa885bd09bec5881fb714c59f5e5d6b3a726579` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/read_contracts.py` | `dd5d0eed51d3db5914c95aeb580f38ec8c5f965f` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/reader.py` | `3dd9cf5afc8ebc2caeb59208c7620e2cdfd6d561` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/economic_indicators/registry/derived.yaml` | `a79c9fd0966d2e9d6a7fc2c6ed0ba70fd2f31545` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -216,8 +205,8 @@
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/normalization/decode.py` | `42f238f5276cf56f176a920b6caece60b90ab375` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/normalization/kabumap.py` | `36030a297c3f08298363db0f67fc4dfef366880c` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/normalization/minkabu.py` | `24f6a48f7354cb3ace3f3e9ac944939d16ff682f` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/normalization/monex.py` | `f653b95c69e2cb6fe181e1aa0368ec0fbfa716c1` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/normalization/monex_eps.py` | `0fcfd2358da42251e44124471174f4348963b7af` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
+- [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/normalization/monex.py` | `f653b95c69e2cb6fe181e1aa0368ec0fbfa716c1` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/normalization/rakuten.py` | `0cc29be5b0fe6bc3b4730938d2447b9d74b4fe29` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/reader.py` | `b202b6e23eca9e97aec525c1879cf3c554c9e8e0` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/external_assessments/rebuild.py` | `5bc009c8b1615c33c51a2331ebdbb3d155183e44` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -277,16 +266,16 @@
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/adjusted_prices.py` | `ecf1b43fa2964b11163681c9e1468d4f6d2338c1` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/alpaca_normalization.py` | `b4caf2043d92819daa8e94261f86adc7f28eb55e` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/benchmark_observation.py` | `d36fbbcda14cc7c366c4227442848d53464e3a2a` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/calendar.py` | `67852a1d00dbecd69680808cd670f6bcc402e955` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/calendar_context.py` | `a37d83d7259a46fd216b3843e779c61b61fef0f7` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/calendar_reader.py` | `bd88e813f9e74fc39a5a17b57a3b54c9e0b78afa` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
+- [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/calendar.py` | `67852a1d00dbecd69680808cd670f6bcc402e955` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/from_l1.py` | `96d6bb605930fa72694aad3d93b0fc1fb6c0771d` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/jpx_total_return.py` | `b5287aef130fc2ec0ca726824234be55184853f1` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/jquants_normalization.py` | `73c7da21427ae485576b274fe09191a7f9f8d052` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/price_basis.py` | `53204837df848414a741c752dc037b3a6cdd9721` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/price_models.py` | `780e9d0b733443eee30326086bdc5b810c8ff0eb` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/price_observation.py` | `dc1bb755266c2fca6ba04e24dc15065e6be376bf` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/price_observation_reader.py` | `44531c7a7a0a56cc2dc83ff14e2cd074625f740f` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
+- [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/price_observation.py` | `dc1bb755266c2fca6ba04e24dc15065e6be376bf` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/price_reader.py` | `dc05ea2f0c4573cdb944d1f5f8ae9b667e7015c0` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/sessions.py` | `9196205111f06078cfa5fea21a9f4f8d2eb1e696` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/prices/storage_contracts.py` | `bae72a1e6ec132d645a737f1d4c4f9baefc517a8` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -297,8 +286,8 @@
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/contracts.py` | `def6ad570f3093e3f741071908e99af73acc427f` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/current_reader.py` | `79a2d2d3bce1d3ad6e58eeb37cc56f0a9b4a403d` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/jquants_listing.py` | `828cab49309a0d1233f6ef5ef2d0a2afe00f7e22` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
-- [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/listing_master.py` | `4658e0d3a481a329fea880da2d713fda25b11fde` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/listing_master_file.py` | `e5ffbefc325be03addc35807f83ca8215caf4612` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
+- [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/listing_master.py` | `4658e0d3a481a329fea880da2d713fda25b11fde` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/models.py` | `ddb97c059249feec2993f25df6063a5e52e419fc` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/universe.py` | `e10575613e48f4dc01a661dd313542f98767ba0b` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `engine/src/baibai_engine/machine_analysis/observations/stocks/us_listing_input.py` | `c761d210aecee136b328eb3ddca0c8613dacf9ba` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
@@ -360,13 +349,10 @@
 - [ ] `tests/engine/investment_judgment/judgment_retrospective/test_review_changes.py` | `235836ff5d8a416d03127a3cf90420c3e1835729` | R:70 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_adjusted_price_evidence.py` | `7d271a27fda41ce0b4d8ee8dbe072b5b8889f417` | R:17 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_assessment_refresh.py` | `d2b1c56cac060bf8c114dd1957de4eb2009ec426` | R:21 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_cash_share_cb.py` | `ef9d9c871f69ac3b52a3a050a142c5fd1e00682d` | R:9 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_evaluation_cli.py` | `64993f17793340374bda350962c0c9e3a0fd4eb7` | R:13 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_nested_publication.py` | `90a9cf06361cbb7ebaec1fca7167a8687977e8c8` | R:11 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_price_value.py` | `0012c87578c5fb01245eaacd6f50b6385c5b1d3a` | R:17 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_ratio_dates.py` | `1724177cee19816c10a07c908baccfcbf088478b` | R:9 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_refresh_change_scope.py` | `8ce3f507e5cce54f236989337b71d42939745aa7` | R:17 | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_research_calculation.py` | `d891fa43ef0be546c22caa6c21be7cef08663d63` | A:506,R:18 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_reviewed_assessment.py` | `06aabc2c887195f0d0d85c32c7101859698038b4` | R:16 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_share_facts.py` | `f981ed38d00dd95c8791f16c468f6f70a4f61382` | R:8 | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/stock_assessment/test_stock_assessment.py` | `c5a1f56e48e66e9e62d0b70a4694abee5b214898` | P:41,A:190,R:24 | 観測・評価の利用先と口座非依存を確認
@@ -425,7 +411,7 @@
 - [ ] `tools/experiments/us_research_close_capture.py` | `16355b0b8ec2657475997e37abeb753a941a20b0` | P:32 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `tools/experiments/us_research_report.py` | `7bc8796795bcee848f1fcf70b6bb398691ef588c` | P:42 | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 
-## 回帰・周辺資材（53）
+## 回帰・周辺資材（52）
 
 - [ ] `tests/engine/cli/test_database_info.py` | `92092988b0b24faddf6557e992c8c813e8864f06` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/cli/test_economic_indicators.py` | `a14ce01cbbd090835fef481ac399b514199ff464` | — | 観測・評価の利用先と口座非依存を確認
@@ -438,7 +424,6 @@
 - [ ] `tests/engine/investment_judgment/judgment_retrospective/test_proposal_review_coverage.py` | `69e3b63ba16a889675d9c57f5dc401e2142fbf9f` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/market_assessment/test_assessment.py` | `765a80463954e21e10e83b4ae4cffdef8b1c8b57` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/market_assessment/test_recorded_envelope.py` | `3f49523f5fa234aa0a80f74317f1847f465592da` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/stock_assessment/test_earnings_sensitivity.py` | `16b45e14a9f00ec456d8969213821817766f1152` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/test_review_lifecycle.py` | `d379c74143d02565a689b2ee3d44f91ac3de7445` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_book_price_comparison.py` | `1f74e9127f1eafa2685539809d4f850396574de8` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_capital_action_review_context.py` | `12733fdb04749db9dad68f967b1f860396c458e0` | — | 観測・評価の利用先と口座非依存を確認
@@ -461,8 +446,8 @@
 - [ ] `tests/engine/investment_judgment/workflow/test_reading_yoy_availability_context.py` | `ffe2da2d9d5e76ae9b27dfbbc79c65210e47ed60` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_related_subject_context_workflow.py` | `dce6effff1dc6aee91e327b0c73d0e721f55580b` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_reported_financing_cash.py` | `4730189b5947536661d551f0a6d8b4bfcf43b61f` | — | 観測・評価の利用先と口座非依存を確認
-- [ ] `tests/engine/investment_judgment/workflow/test_research_selection.py` | `4ff5a57e6c6447d366217580564f458720a8993a` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_research_selection_query.py` | `94c4718b726347a7eca303eddbe1c02918e8a909` | — | 観測・評価の利用先と口座非依存を確認
+- [ ] `tests/engine/investment_judgment/workflow/test_research_selection.py` | `4ff5a57e6c6447d366217580564f458720a8993a` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_runs_snapshot_admission.py` | `410817fbb391d2df7d9d50755020d1b08fda7cba` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_saved_financial_evidence.py` | `3a7f13313fcd7f4aba21299ed7fe7de059dd0efa` | — | 観測・評価の利用先と口座非依存を確認
 - [ ] `tests/engine/investment_judgment/workflow/test_screening_price_inputs.py` | `30c2f91afe209aaeb6c76f608519d57d3f4ec951` | — | 観測・評価の利用先と口座非依存を確認
@@ -481,8 +466,25 @@
 - [ ] `tools/experiments/us_research_mvp.py` | `2005b0c8c4d8712c983534c5d6e796528da04ad2` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 - [ ] `tools/experiments/us_technical_check.py` | `953307b0d19b6ffe9b3db5c2bbcd9230c0d72df7` | — | データの利用先と、個社評価に保有・旧提案が混入しないかを確認
 
-## 確認済み：個別の根拠は各行（3）
+## 確認済み：個別の根拠は各行（20）
 
+- [x] `engine/src/baibai_engine/cli/app.py` | `ac1b8d9b9d380d27b1c9fcb0013f49acbf5c9529` | O:64 | 維持：割安評価と旧台帳・注文のCLIを別に遅延dispatch。通常評価では口座状態を読み込まない。#3629、CLI回帰。
+- [x] `engine/src/baibai_engine/cli/assessment_calculation.py` | `cb23d3015df3c248da19479c6a37d58a9e1d7bad` | R:12 | 維持：引数の明示入力のみで計算。取引・残高の書込は行わず、通常評価には取り込まない。 #3629/独立の旧層168回帰。
+- [x] `engine/src/baibai_engine/cli/opportunity.py` | `52e2581f314c3dd376b70508951de8ae3babb0fe` | O:13,R:14 | 変更：同世代の企業・業界・市場を口座を読まず取得。単一観測の任意指定、未確定値は独立査読。#3629 CI 48328434182、実Runs複製で8035=6/VHI=2。
+- [x] `engine/src/baibai_engine/investment_judgment/cash_flow_use.py` | `6b9630e653338473d839725638670fee8d8d126c` | — | 維持：銀行の営業CFや預金残高を普通株の分配可能現金とみなさない企業調査の補助。 #3629/独立の旧層168回帰。
+- [x] `engine/src/baibai_engine/investment_judgment/stock_assessment/calculation.py` | `38d7e828185d9c592d25f1b71befb1f3f5e6b64b` | R:19 | 維持：JPY固定・仮数量・pmaxと待機条件を含むため日米1株の標準評価に使わない。 #3629/独立の旧層168回帰。
+- [x] `engine/src/baibai_engine/investment_judgment/stock_assessment/cash_share_cb.py` | `197ab5fa5dc7f7abad3a40c3f5f2b3beb05ee706` | — | 維持：条項に基づく転換社債の希薄化感応度のみ。全銘柄にかける必須ゲートにはしない。 #3629/独立の旧層168回帰。
+- [x] `engine/src/baibai_engine/investment_judgment/stock_assessment/earnings_sensitivity.py` | `17cd0d86d1a2098f5b8871fcf8a60feabfb052be` | — | 維持：対象期間・通貨と利益調整を二重計上しない。感応度は参考で、恒常利益の置き換えにはしない。 #3629/独立の旧層168回帰。
+- [x] `engine/src/baibai_engine/investment_judgment/stock_assessment/price_value.py` | `624b7d9d939266551238b5df1b71b219d97b400f` | R:17 | 維持：同一株の権利と価格を使う。旧価格トリガーは新評価モデルに移植しない。 #3629/独立の旧層168回帰。
 - [x] `engine/src/baibai_engine/machine_analysis/generation/contracts.py` | `163a4b21de9b60e586576475414540c1ca3cd28c` | — | 維持：市場・industry scopeの解決を確認。無関係なissuerを入力に追加しない（#3629, b71fef1a）。
 - [x] `engine/src/baibai_engine/machine_analysis/generation/query.py` | `7e4b2b8eda86bcb7074aeca3c210b09112719c02` | — | 維持：固定した同一世代のread_research_model_inputsを再利用、読取トランザクションと投影範囲を確認（#3629, b71fef1a）。
+- [x] `engine/src/baibai_engine/opportunities/__init__.py` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | 維持：空ファイルで、import時に旧売買・残高依存の副作用を作らない。cli/app.pyの遅延dispatchと照合。
+- [x] `engine/src/baibai_engine/opportunities/model.py` | `989ea774d446023a6932ab726469cf1f8cc5aa00` | O:142,A:1,R:1 | 変更：利得と損失・確率・期待値・欠測を分け、根拠のない数値を拒否。独立計算と実原稿で検証。#3629 CI 48328434182。
+- [x] `tests/engine/cli/test_opportunity_cli.py` | `3689a88c0ac834a3c90266f6ced55132565d86c6` | O:39 | 維持：日米通貨・別市場、評価日保持、改変査読を検証。#3629公式CI 48328434182。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_cash_share_cb.py` | `ef9d9c871f69ac3b52a3a050a142c5fd1e00682d` | R:9 | 維持：転換条項と希薄化の条件付き感応度を検査。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_earnings_sensitivity.py` | `16b45e14a9f00ec456d8969213821817766f1152` | — | 維持：利益感応度の期間・通貨・二重調整を検査。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_price_value.py` | `0012c87578c5fb01245eaacd6f50b6385c5b1d3a` | R:17 | 維持：基準株に紐づく価格と売買判断の契約。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
+- [x] `tests/engine/investment_judgment/stock_assessment/test_research_calculation.py` | `d891fa43ef0be546c22caa6c21be7cef08663d63` | A:506,R:18 | 維持：JPYの旧調査計算・仮数量・pmaxには旧画面用の契約がある。 旧L3の補助計算としてのみ、新評価必須条件にしない。4ファイル168試験合格。
+- [x] `tests/engine/opportunities/test_evidence_cli.py` | `917b797393382f505e52ab76e5ed5e672d7561e5` | O:56 | 追加：同一世代からJP/USの対象銘柄・対象市場の観測を選び、無関係な企業は除く。観測と株価を混同しない。#3629 CI 48328434182。
+- [x] `tests/engine/opportunities/test_model.py` | `4b3d60dcc2033c21096ca54f9af712da4e0ac889` | O:8,A:185,R:9 | 変更：比率、符号、株主の権利、欠測、口座情報を判定から切り離すことと根拠なし数値の3例。#3629 CI 48328434182。
 - [x] `tests/engine/opportunities/test_store.py` | `f7c777dfdbba2e9be6667763fc15e681d5858c00` | O:8 | 維持：移行担当がCLI・Jobs・統合を含む確認で実行。再試行・古い版と正本分離を検証（63cdbbd7）。

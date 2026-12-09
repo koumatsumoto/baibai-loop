@@ -1,6 +1,6 @@
 # 3. Web読取りと導線
 
-[全体索引](README.md)。対象コミット `edf35912cc8fa49be819e0d6eaf1b1126514fb7c`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `41f6253a9f1121d1910baf0f8aa6f882d96a1e69`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（9）
 
@@ -22,7 +22,7 @@
 
 該当なし。
 
-## 確認済み：個別の根拠は各行（161）
+## 確認済み：個別の根拠は各行（163）
 
 - [x] `tests/web/test_current_capital.py` | `8b8007b2b78dfce4494b68e39d67f7154a6086b1` | A:33 | 維持：test_display_percentage_keeps_undefined_denominator_distinct_from_zero / test_display_percentage_can_preserve_the_ratio_until_the_formatter。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 9 named tests（Web独立作業 3d11d069、対象blob一致）。
 - [x] `tests/web/test_deferred_holding_origin.py` | `ebd1a8c3bb92960e24c253a93d1f6054919b48e1` | P:8,R:22 | 維持：test_normal_saved_defer_keeps_exact_original_thesis_separate_from_current / test_broken_stored_origin_is_unavailable_not_an_optional_display_gap。旧表示の独立回帰・契約を確認。 根拠：Web pytest 全件通過 / 6 named tests（Web独立作業 3d11d069、対象blob一致）。
@@ -69,8 +69,10 @@
 - [x] `web/contracts/routes.json` | `de58451e2d67193e14d219e3f63cf31b552e31c0` | O:7,P:5,W:7 | 維持：独立した日米評価2キーと旧ビュー4キー。任意キー・口座による選択はない。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/edge/.dev.vars.example` | `2e2d18e9a965df012506b5e497b3002761d84b2f` | — | 維持：開発用の設定名のみ使用する例。今回のリリースで資格情報や認証設定の更新なし。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/edge/package-lock.json` | `7929b661be98df416cc29aff35e3a946600180b9` | — | 維持：実際のlockfile 3、182 package entries。評価公開のための依存を追加しない。 根拠：lockのblob一致; Worker試験41（Web独立作業 3d11d069、対象blob一致）。
-- [x] `web/edge/package.json` | `bcc24fc03584119aab9fd572faa28056e838c84e` | — | 維持：scripts: dev/test/typecheck/types/types:check。本番副作用を追加せず既存の試験/ビルドを使用。 根拠：Worker Vitest 41（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/package.json` | `3cbe2e70f96f112de68d3e94103dc1de7e16fb0e` | O:8 | 変更：本番の1株評価読戻し専用verifyコマンドを開発用に登録、配信Workerへ依存追加なし。#3632・verify-opportunity-release.mjs。
 - [x] `web/edge/scripts/verify-deployment.sh` | `b8f4cf8f368ed4b2e0b003c200aea6f21917c50d` | — | 維持：API経路表からmissing/wrong/correctを確認。HTTP可用性(200/404)のみで実評価内容一致の証拠とはしない。別担当が本番読戻しを担当。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/edge/scripts/verify-opportunity-release.mjs` | `d87546477bfeaedf65c80d088ec2da4b68e92e1f` | O:3,R:3,W:26 | 追加：JP/USの未認証401・認証200、固定ドメイン・版／銘柄ID・本文から再計算するgenerationを独立の受領値に照合。#3632。合成テストと実Worker受入を区別。
+- [x] `web/edge/scripts/verify-opportunity-release.test.mjs` | `e95f93a07a70c2cf54940026269625bd5c364dad` | O:3,R:20,W:15 | 追加：期待generation改変・市場JSON異常・正常系の合成データで照合コマンドを検証。#3632の模擬3試験。本番データではない。
 - [x] `web/edge/src/index.ts` | `19a8519b0dee8ec07a719a4abd4bdfd1a65b8919` | — | 維持：認証→GET→server側固定keyの順。無認証、書込、未登録path・R2失敗で内容を公開しない。 根拠：Git blob内容と参照関係を確認（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/edge/tests/index.test.ts` | `f6b7255575c1ad9fe588e219951c4ec6f3a60027` | O:85,P:85,W:85 | 維持：Bearer必須、GET限定、認証前のR2アクセス禁止、JP指定にUS等のキーを差し込んでもJPのみ。404/500・静的SPAも確認。 根拠：Cloudflare Worker Vitest 41 tests（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/edge/tsconfig.json` | `47b1f193e939409d49bb3c6fa9d713a88ac93a07` | — | 維持：設定 tsconfig.json の適用範囲と既存ビルド/試験入口を確認。新ページ用の特例・依存は不要。 根拠：Worker Vitest 41（Web独立作業 3d11d069、対象blob一致）。
@@ -116,8 +118,6 @@
 - [x] `web/frontend/src/components/SectionCard.tsx` | `418f10d43eb79fc174aea4112d951b9fb0ca5786` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。SectionCard の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/TradingViewButton.tsx` | `3f13ba3ffe05cbb5e1f86ad2bcec49fc2fac0d96` | — | 維持：参照経路: 台帳。TradingViewButton の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/TradingViewWatchlistExportButton.tsx` | `a1192e6f240b925be7ef7ea51ef38d5723ac39ea` | — | 維持：参照経路: 台帳。TradingViewWatchlistExportButton の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
-- [x] `web/frontend/src/components/USReportPerspectives.tsx` | `7421e325a4183233a6e21954f5e1ac3bc70075eb` | — | 維持：参照経路: US保存提案。USReportPerspectives の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: US保存提案（Web独立作業 3d11d069、対象blob一致）。
-- [x] `web/frontend/src/components/YenAmount.tsx` | `e5b95a5c010d55a598d9ef535ac137cecb3de9c3` | — | 維持：参照経路: 台帳。YenAmount の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/ui/alert.tsx` | `73897fd400fbfd32f0550db659f1e3ed3fff058d` | — | 維持：参照経路: 台帳。alert.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/ui/badge.tsx` | `ce460d829302b552981f47266793e7ad26444d7c` | — | 維持：参照経路: 台帳・JP保存提案・ナビ。badge.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳/JP保存提案/ナビ（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/ui/button.tsx` | `e333bd169efb2e31e617a766e3fbef1de30bcee7` | — | 維持：参照経路: 評価・台帳・JP保存提案・ナビ・認証。button.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/ナビ/認証（Web独立作業 3d11d069、対象blob一致）。
@@ -127,6 +127,8 @@
 - [x] `web/frontend/src/components/ui/popover.tsx` | `8e80fd76ab31ed5de48a6adb7584da57fbdb44b5` | — | 維持：参照経路: 評価・台帳・JP保存提案・US保存提案。popover.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 評価/台帳/JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/ui/table.tsx` | `184a06060c0f29073bfe7186db0cd751057fcff5` | — | 維持：参照経路: 台帳。table.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/components/ui/tooltip.tsx` | `7413f6e33747c68b2fe648ed8453a0ddc8387561` | — | 維持：参照経路: 台帳。tooltip.tsx の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/USReportPerspectives.tsx` | `7421e325a4183233a6e21954f5e1ac3bc70075eb` | — | 維持：参照経路: US保存提案。USReportPerspectives の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: US保存提案（Web独立作業 3d11d069、対象blob一致）。
+- [x] `web/frontend/src/components/YenAmount.tsx` | `e5b95a5c010d55a598d9ef535ac137cecb3de9c3` | — | 維持：参照経路: 台帳。YenAmount の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/current-proposal.ts` | `54bd19b08e7eb09b6f6f9f8187bda5ae2bcead35` | — | 維持：参照経路: JP保存提案・US保存提案。currentProposalHref の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: JP保存提案/US保存提案（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/password.ts` | `e85bfece8afd64fe0ebd7598660bf1a88bdd9941` | — | 維持：参照経路: 認証。PASSWORD_INVALID_NOTICE の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 認証（Web独立作業 3d11d069、対象blob一致）。
 - [x] `web/frontend/src/lib/portfolio.ts` | `64d3072f5d3daac4f30224e3bce8c65b85466799` | — | 維持：参照経路: 台帳。pnlTone の import/caller、資産や提案APIの追加依存有無を確認。 根拠：TS/Vite + 495 tests; 到達: 台帳（Web独立作業 3d11d069、対象blob一致）。
