@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import zipfile
+from collections.abc import Iterator
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -48,16 +49,26 @@ _ROLES = {
         "rol_CondensedSemiAnnualConsolidatedStatementOfComprehensiveIncomeSingleStatementIFRS",
     ),
 }
-_CONCEPTS: dict[ComparativeMetric, tuple[str, ...]] = {
-    "sales": ("RevenueIFRS", "NetSalesIFRS"),
-    "operating_profit": ("OperatingProfitLossIFRS",),
-    "parent_profit": ("ProfitLossAttributableToOwnersOfParentIFRS",),
+COMPARISON_PERIOD_BY_DOC_TYPE = {
+    "120": "annual",
+    "130": "annual",
+    "160": "interim",
+    "170": "interim",
 }
 CONFIRMED_NON_IFRS = "comparison_accounting_standard_non_ifrs"
 _NON_IFRS_SEED_REVISIONS = (
     "edinet-ifrs-statement-comparisons-v6-annual-single-statement",
     "edinet-ifrs-statement-comparisons-v7-interim-single-statement",
 )
+
+
+def _statement_metrics(
+    *, consolidated: bool
+) -> Iterator[tuple[ComparativeMetric, tuple[str, ...]]]:
+    yield "sales", ("RevenueIFRS", "NetSalesIFRS")
+    yield "operating_profit", ("OperatingProfitLossIFRS",)
+    if consolidated:
+        yield "parent_profit", ("ProfitLossAttributableToOwnersOfParentIFRS",)
 
 
 def _parse_finite_amount(value: str) -> Decimal | None:
@@ -121,8 +132,7 @@ def reusable_comparison_seed(value: dict[str, JsonValue]) -> FilingComparisons |
         or tuple(pair.metric for pair in seed.pairs)
         != tuple(
             metric
-            for metric in _CONCEPTS
-            if metric != "parent_profit" or seed.statement_basis == "consolidated"
+            for metric, _ in _statement_metrics(consolidated=seed.statement_basis == "consolidated")
         )
     ):
         return None
@@ -284,9 +294,7 @@ def extract_comparisons(
         source_sha256=hashlib.sha256(content).hexdigest(),
     )
     try:
-        kind = {"120": "annual", "130": "annual", "160": "interim", "170": "interim"}.get(
-            document_type
-        )
+        kind = COMPARISON_PERIOD_BY_DOC_TYPE.get(document_type)
         if kind is None:
             raise SourceFormatError("comparison_document_type_unsupported")
         instance = read_instance(content, include_labels=False)
@@ -345,11 +353,9 @@ def extract_comparisons(
                 return None, str(exc)
 
         pairs: list[ComparativeOperands] = []
-        for metric in _CONCEPTS:
-            if metric == "parent_profit" and not consolidated:
-                continue
-            after, after_reason = observe(current, _CONCEPTS[metric])
-            before, before_reason = observe(prior, _CONCEPTS[metric])
+        for metric, names in _statement_metrics(consolidated=consolidated):
+            after, after_reason = observe(current, names)
+            before, before_reason = observe(prior, names)
             reason = after_reason or before_reason
             if (
                 metric == "sales"
