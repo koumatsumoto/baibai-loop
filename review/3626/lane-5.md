@@ -1,6 +1,6 @@
 # 5. 独立受入と回帰確認
 
-[全体索引](README.md)。対象コミット `d0ae4fecfe05bd2b5473b533fab502a232fc7061`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `e54748cc9055ae09e87c14c167a6ebb0b97cae60`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -462,7 +462,7 @@
 - [x] `tests/jobs/integration/test_us_history_sample.py` | `5d88945e824f743e0261bf2d2ca9841f37a1ff18` | — | 維持・本文確認: 年末通過が確定する前は採取せず、通過後は指定サンプルの原本ページを保存。壊れた応答や途切れたページを完全サンプル扱いしない。 test_actual_cli_uses_exact_scope_and_preserves_native_pages → jobs/src/baibai_jobs/integration/us_history_sample.py#L146 (run_history_sample); 対象main: 34/34合格。 隔離試験（本番受入は別）。
 - [x] `tests/jobs/integration/test_us_history_store.py` | `e26ab577ecfe0f36036df3b9150784b7c9e2f434` | — | 維持・本文確認: 原本・page receiptを落とさず保存。終端に到達した空応答は観測ゼロ・未検証扱いと混同しない。 test_shard_keeps_original_page_receipts_and_counts_zero_and_missing_separately → jobs/src/baibai_jobs/integration/us_history_store.py#L244 (save_history_shard); 対象main: 31/31合格。 隔離試験（本番受入は別）。
 - [x] `tests/jobs/integration/test_us_industry_split_source.py` | `1aac80a47c0ab97d06757279bec6e6aa8c318b7d` | — | 変更：共有するUS業界観測をL3が読める。欠測・遅着・別日時/別SHAで偽の行を作らず、候補と順序は不変。#3637関連112件。
-- [x] `tests/jobs/integration/test_us_listing_refresh.py` | `c8f75fd174fec51939737185695efc903b69ce14` | — | 維持・本文確認: NASDAQ系の2原本が揃うとUS枠だけを更新し、日本の名簿・既存IDを温存。同一内容は再書込しない。 test_complete_both_exchange_files_refresh_only_us_and_repeat_without_a_write → jobs/src/baibai_jobs/integration/us_listing_refresh.py#L55 (refresh_current_us_listings); 対象main: 26/26合格。 隔離試験（本番受入は別）。
+- [x] `tests/jobs/integration/test_us_listing_refresh.py` | `4dea8beca1764e6427e87fa3f5be4e117584ff87` | #3649 | 変更：存在しない定期的なNasdaq書込みをテストする代わりに、明示的に渡した2原本の同市場日、同一内容再利用と相反する訂正、実在銘柄GOOG・BRK.Bの株式クラスを確認。｜関連135試験・公式CI 48340100645。
 - [x] `tests/jobs/integration/test_us_market_daily.py` | `454f27e2ba246ace9f62a5ba44c23b128733e6ba` | — | 維持・本文確認: 通常米国日次コマンドは確定したNY引けとSIP配信可能時刻を分離し、予定期限超過では外部取得/書込を開始しない。モックR2とproviderの範囲。 test_same_ny_day_uses_a_delayed_timestamp_without_changing_the_price_close → jobs/src/baibai_jobs/integration/us_market_daily.py#L544 (run_us_market_daily); 対象main: 57/57合格。 隔離試験（本番受入は別）。
 - [x] `tests/jobs/integration/test_us_research_selection_context.py` | `9f5eb07021ef7a5daa216fdc055dbc70bfb9a9a9` | — | 維持・本文確認: 既存research CLIの候補ページの有限性、候補ゼロと根拠未知の違いを検証。候補リストは評価済みL3文書とも売買注文とも同義ではない。 test_finite_stable_pages_and_empty_result_are_not_proposals → engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py#L74 (read_us_discovery_context); 対象main: 7/7合格。 隔離試験（本番受入は別）。
 - [x] `tests/jobs/integration/test_us_sec_capture_budget.py` | `de2ea525fb3e77f2f9ff54e5aff20050dbd96827` | — | 維持・本文確認: SECの取得時間枠が狭くても成功した発行体prefixの原本識別を翌日に引き継ぎ、毎日同じ冒頭を取り直さない。 test_a_short_cold_capture_window_seals_partial_identity_and_keeps_progress_next_day → jobs/src/baibai_jobs/integration/us_sec_source.py#L578 (capture_identity); 対象main: 13/13合格。 隔離試験（本番受入は別）。

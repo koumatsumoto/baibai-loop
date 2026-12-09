@@ -1,6 +1,6 @@
 # 1. 保存と公開
 
-[全体索引](README.md)。対象コミット `d0ae4fecfe05bd2b5473b533fab502a232fc7061`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
+[全体索引](README.md)。対象コミット `e54748cc9055ae09e87c14c167a6ebb0b97cae60`。1行1ファイル。行内の `O/P/A/R/W:行` は機械検索の最初の結果であり、対応完了の根拠ではない。本文と関係を確認した行だけにチェックを付ける。
 
 ## いま先に確認する：利用者入口・データ正本・切替対象（0）
 
@@ -116,7 +116,7 @@
 - [x] `jobs/src/baibai_jobs/integration/us_history_sample.py` | `0dde12d1d37e1620fabb755e35e35d5a88885ba1` | — | 保持: 明示の年次サンプル取得は専用prefixで保存し、日次や全銘柄の充足証拠にしない。完了年は再取得しない。確認箇所 run_history_sample, _read_year, PREFIX。
 - [x] `jobs/src/baibai_jobs/integration/us_history_scope.py` | `75d2fbcbdab1222271852e15245106f7346deda9` | — | 現役影響を確認後に判断: 新規期間は現行Assets、再開は期間pin。未完了の初回キャンペーンだけ共有旧rosterの互換分岐があり、本番対象未確認につき課題を報告。確認箇所 read_or_freeze_us_history_roster, _FIRST_CAMPAIGN_ROSTER / test_new_period_requests_new_current_assets_even_with_an_older_sealed_capture。
 - [x] `jobs/src/baibai_jobs/integration/us_history_store.py` | `c44931fd364de9f12212454d8969052299f3d708` | — | 保持: 受け取った年次SIPの1シャード単位で保存し、同一内容確認後にsaved/already_saved。新評価の配信世代には使用しない。確認箇所 save_history_shard, _shard_summary。
-- [x] `jobs/src/baibai_jobs/integration/us_listing_refresh.py` | `caa9d48bc81391b078292f65521c7ef373f0f278` | — | 保持: USの最新取引所一覧のみ更新。取引日が確定している時にUSセクションを差し替え、broker/日足の妥当性と混同しない。確認箇所 refresh_current_us_listings, prepare_us_listing_update。
+- [x] `jobs/src/baibai_jobs/integration/us_listing_refresh.py` | `0706a34fb071377c5523e4335f05c6dba165f6ac` | #3649 | 削除・維持：運用の呼出元がなかったNasdaq定期一覧の書込ラッパーを廃止。明示楽天照合は2原本を確認するprepare_us_listing_updateを使い続ける。Alpacaは別の取得経路。｜関連135試験・公式CI 48340100645。
 - [x] `jobs/src/baibai_jobs/integration/us_market_daily.py` | `e5516c62f249ccce308c4ec2e6ab27e498a2716a` | — | 保持: US取得の段階ごとに状態を区別し、R2停止は他stageの成功に置き換えない。JPのMachine書込みとは分離。確認箇所 L1PriceStage, _refresh_current_master, _sec_filing_target, main。
 - [x] `jobs/src/baibai_jobs/integration/us_research_request.py` | `96b93d285e7d4c81cce189bd7af0f53807aadcfb` | — | 保持: 手動選定したUS対象はprivate store上でdigestから取得。Actions入力/ログには銘柄本文や評価を渡さない。確認箇所 request_key, read_research_request。
 - [x] `jobs/src/baibai_jobs/integration/us_sec_daily.py` | `ea1781cbae2504a860c6018ea99779d2a18e4ef4` | — | 保持: SECのissuer所得、対象銘柄の実価格と提出原本を区別。複数同時の候補は適当な一つのlatestにしない。確認箇所 USSecIdentityTarget, USSecDailyTarget, latest_periodic_accession。
@@ -155,7 +155,7 @@
 - [x] `jobs/src/baibai_jobs/publication/policy.py` | `8f2e603adcdd3730ebe62251cd57d7573f2f343e` | — | 保持：日次必須データと任意dataset明確化、価格・カレンダーの確認済部分範囲は利用可、旧価格穴を完成扱いしない。。根拠：PRODUCTION_RELEASE_POLICY; test_current_native_price_scope
 - [x] `jobs/src/baibai_jobs/publication/public_page_verification.py` | `e36daf1e1ee18eca76df64d4f9940348a5337dbc` | — | 保持：対象月の元HTTPレスポンスのmetadata＋body、対象receipt存在を固定Lakeで確認。派生レポートの再現ではない。。根拠：response_digest,_digest_rows,verify_release_history
 - [x] `jobs/src/baibai_jobs/py.typed` | `e69de29bb2d1d6434b8b29ae775ad8c2e48c5391` | — | 保持: 空の型情報マーカー。データ・判断・実行経路を持たず。empty Git blob e69de29b
-- [x] `jobs/src/baibai_jobs/schedule.py` | `44d4a8dbd41b919b332bb6bfb83ec087a796af0d` | — | 保持: 共通統合・取得枠・米国origin・銘柄一覧日を別々に確定し、NY日付をJST日付で上書きしない。us_market_run_origin, us_master_refresh_date / test_us_master_schedule
+- [x] `jobs/src/baibai_jobs/schedule.py` | `518f816bf8750f3110790d6a9aa35b4c223fa9d4` | #3649 | 削除・維持：廃止した旧自動Nasdaq更新だけのus_master_refresh_dateを除く。実際の米国日次で使うus_market_run_origin、NY日付と原起動枠の固定は維持。｜関連135試験・公式CI 48340100645。
 - [x] `tests/jobs/acquisition/external_assessments/test_external_assessment_cohorts.py` | `7857a896c573c72e16a3c603adfc77827904731c` | — | 保持: 同一受領の往復でゼロ・部分null・通常欠損・取得失敗を識別する。確認箇所 test_private_checkpoint_roundtrip_keeps_receipt_and_zero_partial_null; test_normal_null_is_an_observation_and_is_separate_from_failure。
 - [x] `tests/jobs/acquisition/external_assessments/test_external_assessment_collection.py` | `96031fd8351b287a735d58a4a0a687f2ce67fac1` | — | 保持: 時刻はリクエスト開始でなく実受領を残し、HTTP原本ファイルの権限/内容はprivate。確認箇所 test_live_collector_separates_acquisition_and_receipt_time; test_private_capture_roundtrip_preserves_original_receipt。
 - [x] `tests/jobs/acquisition/external_assessments/test_external_assessment_daily.py` | `28bbc0f3ec7d81b0d2496cc2cc99f3aa0eb31039` | — | 保持: 壊れた当日一覧から新しいplanを書かず、時間上限後は保存済み部分を残して再開。確認箇所 test_corrupt_current_listing_cannot_publish_a_new_plan; test_controlled_partial_commit_preserves_receipt_and_failure_then_resumes_missing。
@@ -279,7 +279,7 @@
 - [x] `tests/jobs/workflows/test_private_application_logs.py` | `d41d41501a162377070d81d2fb4b8f0cf901bb46` | P:190,A:139 | 保持: 実体化のvalidation失敗時に内容を出さずuploadを中止する契約を確認。test_real_materialize_write_failure_stays_private_and_stops_upload
 - [x] `tests/jobs/workflows/test_tradingview_operating_scope.py` | `5980cae78ab10656d122a9db1f332517fd2df9f0` | — | 保持: 廃止済みのTradingView bulk/replay経路が現在の入力経路として復活しないことを検証。test_local_bulk_and_replay_commands_are_removed
 - [x] `tests/jobs/workflows/test_us_iex_acceptance_workflow.py` | `a1e0ed0536b980cff76fe76d35d1c1edd99ba506` | — | 保持: 年次全期間取得はexplicitかつ年ごと直列、デフォルトはasset countsのreadのみと検証。test_default_dispatch_only_reads_alpaca_asset_counts/test_full_history_is_explicit_and_serial_across_years
-- [x] `tests/jobs/workflows/test_us_master_schedule.py` | `432a759bd9d9eef2220b6a693280825c28973666` | — | 保持: 米国の休日はskip/判定不能はfail、夜間JST枠や翌日rerunで過去のNY日付を付替えない。test_prior_ny_date_never_gets_relabelled_after_midnight
+- [x] `tests/jobs/workflows/test_us_master_schedule.py` | `692c9a8d6ed2bcc629ed823ce2e221549b43ea5b` | #3649 | 変更：廃止済みのマスター更新シミュレーションを外し、現在の日次に使う時刻・DST、手動の起点、NY日跨ぎ後の再ラベル防止を確認。｜関連135試験・公式CI 48340100645。
 - [x] `tests/jobs/workflows/test_validate_workflow_inputs.py` | `593c4371e7280db8d434c440a1a6135aa21cecd8` | — | 保持: 不正値を再掲せずCLIを終了し保持日数など廃止した引数を拒否。test_cli_reports_contract_without_echoing_malicious_value
 - [x] `tests/jobs/workflows/test_web_deployment_target.py` | `77a9d965f491456641b3977c2943b371ebdeab02` | — | 保持: pushとPRで同じソース・設定を検証。古い検証結果から現在の配備完了を推定しない。test_web_push_and_pull_request_validate_the_same_inputs; _check_target
 - [x] `tools/diagnostics/__init__.py` | `111799780d6abaf63dbd7a5904c5f7d55d417030` | — | 保持: 診断パッケージの初期化コードなし、保持済入力の手動診断を起動しない。package docstring / inspect_economic_confirmation_gaps.inspect
