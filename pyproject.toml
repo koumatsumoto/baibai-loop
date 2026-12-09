@@ -257,6 +257,12 @@ source_modules = ["baibai_engine.machine_analysis.screening"]
 forbidden_modules = ["baibai_engine.portfolio"]
 
 [[tool.importlinter.contracts]]
+name = "opportunity assessments do not depend on trade proposals or personal accounts"
+type = "forbidden"
+source_modules = ["baibai_engine.opportunities"]
+forbidden_modules = ["baibai_engine.investment_judgment", "baibai_engine.portfolio"]
+
+[[tool.importlinter.contracts]]
 name = "investment judgment is the top-level domain engine (lower layers do not import it)"
 type = "forbidden"
 # Research composes decision packets with portfolio state. Forbid reverse edges
