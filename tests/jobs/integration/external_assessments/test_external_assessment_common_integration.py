@@ -345,20 +345,20 @@ def test_invalid_raw_container_keeps_retained_originals_and_allows_healthy_sourc
     assert staging.read_terminal(store, staging.read_plan(store, selected[1]["run_id"])) is not None
 
 
-@pytest.mark.parametrize("unexpected_forecast", [False, True])
-def test_minkabu_fresh_forecast_readback_with_a_separate_tradingview_update(
-    publication, unexpected_forecast
+@pytest.mark.parametrize("unexpected_score", [False, True])
+def test_kabumap_fresh_score_readback_with_a_separate_tradingview_update(
+    publication, unexpected_score
 ):
     store, previous, handle, database, mirror, directory = publication
-    plan = _plan(previous, run_id="minkabu-common-forecast", sources=("minkabu",))
-    responses = pair_responses("minkabu", "7203", received_at_utc=RECEIVED)
+    plan = _plan(previous, run_id="kabumap-common-score", sources=("kabumap",))
+    responses = pair_responses("kabumap", "7203", received_at_utc=RECEIVED)
     observation = external_assessment_decode_attempt(responses)
     _stage(
         store,
         plan,
         0,
         [
-            ("minkabu", "7203", "observed", responses[0].attempt_id, observation, 200),
+            ("kabumap", "7203", "observed", responses[0].attempt_id, observation, 200),
         ],
         responses,
     )
@@ -372,7 +372,7 @@ def test_minkabu_fresh_forecast_readback_with_a_separate_tradingview_update(
             "(snapshot_date,ticker,provider_symbol,fetched_at_utc,fetch_status) VALUES (?,?,?,?,?)",
             ("2026-09-30", "7203", "TSE:7203", RECEIVED.isoformat(), "ok"),
         )
-    if unexpected_forecast:
+    if unexpected_score:
         external_assessment_save_observations(
             database,
             [
@@ -385,9 +385,9 @@ def test_minkabu_fresh_forecast_readback_with_a_separate_tradingview_update(
             ],
         )
     publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
-    fresh = directory / "minkabu-fresh-readback"
+    fresh = directory / "kabumap-fresh-readback"
     assert not fresh.exists()
-    if unexpected_forecast:
+    if unexpected_score:
         with pytest.raises(LakePublishError, match="unrelated external"):
             verify_and_seal(store, state, handle=handle, directory=fresh)
         assert staging.read_terminal(store, plan) is None
@@ -395,7 +395,7 @@ def test_minkabu_fresh_forecast_readback_with_a_separate_tradingview_update(
     results = verify_and_seal(store, state, handle=handle, directory=fresh)
     assert results[0]["readback"] == "verified"
     assert staging.read_terminal(store, plan)["observations"] == 1
-    assert any("analyst_forecast_observations" in str(path) for path in fresh.rglob("*.parquet"))
+    assert any("quants_score_observations" in str(path) for path in fresh.rglob("*.parquet"))
 
 
 def test_terminal_failure_resumes_only_pending_source_from_fresh_hydration(
@@ -471,7 +471,7 @@ def test_terminal_failure_resumes_only_pending_source_from_fresh_hydration(
         store, resumed, handle=handle, directory=directory / "resumed-readback"
     )
     assert len(result) == 1
-    assert result[0]["source"] == "rakuten"
+    assert result[0]["source"] == "kabumap"
     assert result[0]["readback"] == "verified"
     assert store.values[first_key].body == first_terminal
     assert external_assessment_history_digests(fresh) == history

@@ -77,8 +77,8 @@ def _source_count(database):
         return conn.execute("SELECT COUNT(*) FROM equity_web_source_responses").fetchone()[0]
 
 
-def test_three_independent_sources_and_rakuten_retry_rebuild_from_l1_only(publication):
-    store, previous, _, database, _, directory = publication
+def test_two_active_sources_preserve_retained_rakuten_originals_for_isolated_rebuild(publication):
+    store, previous, _, database, mirror, directory = publication
     monex = pair_responses("monex", "7203", received_at_utc=RECEIVED, value="--")
     retry = pair_responses("rakuten", "7203", received_at_utc=RECEIVED, malformed=True)[:1]
     rakuten = pair_responses("rakuten", "7203", received_at_utc=RECEIVED, value="3.25")
@@ -94,17 +94,21 @@ def test_three_independent_sources_and_rakuten_retry_rebuild_from_l1_only(public
         )
         for source, responses in (("monex", monex), ("rakuten", rakuten), ("kabumap", kabumap))
     ]
+    # 楽天はすでに保存されている原本・評価であり、今回の日次引渡しではない。
+    assert equity_web_import_responses(database, (*retry, *rakuten)) == 3
+    assert rebuild_attempts(database, attempt_ids=(rakuten[0].attempt_id,)) == 1
+    publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
     plans = []
-    for entry, originals in zip(entries, (monex, (*retry, *rakuten), kabumap), strict=True):
+    for entry, originals in ((entries[0], monex), (entries[2], kabumap)):
         source = entry[0]
-        plan = _plan(previous, run_id=f"{source}-three-media", sources=(source,))
+        plan = _plan(previous, run_id=f"{source}-two-active-sources", sources=(source,))
         _stage(store, plan, 0, [entry], originals)
         plans.append(plan)
-    results = integrate_ready_plans(publication, plans, "three-media")
-    assert len(results) == 3
+    results = integrate_ready_plans(publication, plans, "two-active-sources")
+    assert len(results) == 2
     assert all(result["readback"] == "verified" for result in results)
-    assert sum(result["rows_added"] for result in results) == 3
-    assert sum(result["source_responses_added"] for result in results) == 5
+    assert sum(result["rows_added"] for result in results) == 2
+    assert sum(result["source_responses_added"] for result in results) == 2
     assert external_assessment_decode_attempt(monex).consensus_target is None
     assert _source_count(database) == 5
     assert len(equity_web_history_digests(database, months={(2026, 9)})) == 1

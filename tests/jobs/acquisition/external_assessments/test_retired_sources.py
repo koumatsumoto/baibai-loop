@@ -6,13 +6,30 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.helpers.external_assessment_publication import (
+    RECEIVED,
+    _stage,
+    pair_responses,
+    prepare_plan,
+)
 from tests.helpers.external_assessment_stages import FakeObjectStore, plan
+from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.machine_analysis.observations.external_assessments.normalization import (
     kabumap,
 )
-from baibai_jobs.acquisition.external_assessments import cli, collection, daily, sources, staging
+from baibai_engine.machine_analysis.observations.external_assessments.normalization.decode import (
+    decode_attempt,
+)
+from baibai_jobs.acquisition.external_assessments import (
+    cli,
+    collection,
+    daily,
+    sources,
+    staging,
+)
 from baibai_jobs.acquisition.external_assessments.cohorts import load_plan, plan_bytes
+from baibai_jobs.integration import external_assessment_ready as ready
 
 # Captured before retirement of Rakuten and Minkabu.
 _MONEX_BINDING = "47eb0e52e995cae364a846f82de9b3e6f87cc49ecf2dcdf3f1e8a50bcecc7c5c"
@@ -66,6 +83,39 @@ def test_retained_plan_is_readable_but_unattempted_pairs_cannot_resume(monkeypat
     with pytest.raises(ValueError, match="unsupported external assessment source"):
         daily.acquire_cohort(store, saved, 0)
     assert store.objects == before
+
+
+@pytest.mark.parametrize("source", ["rakuten", "minkabu"])
+def test_retired_handoff_is_inspectable_but_excluded_from_write_and_daily_integration(
+    monkeypatch, source
+):
+    store = MemoryR2Store()
+    old = replace(plan(sources=(source,)), run_id=f"{source}-historical")
+    staging.save_new_plan(store, old)
+    originals = pair_responses(source, "7203", received_at_utc=RECEIVED)
+    _stage(
+        store,
+        old,
+        0,
+        [(source, "7203", "observed", originals[0].attempt_id, decode_attempt(originals), 200)],
+        originals,
+    )
+    # 旧sourceが有効だった状態で保存済みの引渡しを作り、廃止後の経路を通す。
+    with monkeypatch.context() as before_retirement:
+        before_retirement.setattr(ready, "SOURCES", (*collection.SOURCES, source))
+        ref = ready.save_ready(store, prepare_plan(store, old))
+
+    before = store.values.copy()
+    monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: store)
+    args = ["--selection-json", json.dumps([{"source": source, "run_id": old.run_id}])]
+    assert sources.main(["inspect", *args]) == 0
+    assert sources.main(["ready", *args]) == 1
+    store.get_keys.clear()
+    assert ready.available_ready(store) == ([], [])
+    with pytest.raises(ValueError, match="only a current external assessment source"):
+        ready.load_ready(store, ref)
+    assert not any("/confirmed-stages/" in key for key in store.get_keys)
+    assert store.values == before
 
 
 def test_retiring_other_sources_preserves_monex_binding():
