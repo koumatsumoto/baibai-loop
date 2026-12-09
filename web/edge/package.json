@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "test": "vitest run",
+    "test": "node --test scripts/verify-opportunity-release.test.mjs && vitest run",
     "typecheck": "tsc --noEmit",
     "types": "wrangler types --env-file .dev.vars.example --include-runtime false",
     "types:check": "wrangler types --env-file .dev.vars.example --include-runtime false --check"
