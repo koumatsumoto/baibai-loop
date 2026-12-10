@@ -1,25 +1,15 @@
-"""指定企業の保存行を原文と照合し、有限のCaseを同じ根拠から再開する。"""
+"""指定企業と比較銘柄の保存行を、対応するモデルの世代から読む。"""
 
 from datetime import timedelta
 
 import pytest
 from tests.helpers.archived_technical_financial import archived_context_args, seed_archived_context
-from tests.helpers.research_selection import selected_target
 
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
     ResearchRequest,
-    selection_sha256,
 )
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
@@ -47,52 +37,17 @@ def test_nonselected_and_capacity_outside_detail_reads_original_policy_and_full_
 @pytest.mark.parametrize(
     ("target", "state"), [("3456", "input_unresolved"), ("5678", "research_candidate")]
 )
-def test_new_selection_prepares_and_resumes_from_saved_inputs_without_run_store(
-    tmp_path, target, state
-):
+def test_named_comparison_reads_its_published_financial_state(tmp_path, target, state):
     path = tmp_path / "runs"
-    fixed, _, now = seed_archived_context(path)
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(text="未確定の比較理由を調べる", scope="discover_new"),
-        research_as_of=fixed.as_of,
-        input_known_at=now,
-        generation_id=fixed.generation_id,
-        screening_selection_id="technical-policy",
-        selection_summary="G未確定を合格ではなく予備調査として選ぶ",
-        targets=(selected_target(target),),
+    _, _, now = seed_archived_context(path)
+    before = path.read_bytes()
+    context = load_generated_selection_context(
+        **archived_context_args(path, now), comparison_tickers=(target,)
     )
-    prepared = prepare_selected_workspace(
-        draft=draft,
-        db_path=tmp_path / "app",
-        workspace=tmp_path / "workspace",
-        runs_path=path,
-        now=now,
-    )
-    saved = selection_binding(OperationService(tmp_path / "app").get(prepared.operation_id).payload)
-    digest = selection_sha256(saved)
-    projection = project_research_inputs(saved)
-    saved_result = projection["screening_selection"]["result"]
-    assert "full_result_ref" not in saved_result
-    assert saved_result["comparison_rows"][0]["financial_gate"]["state"] == state
-    assert tuple(r.ticker for r in saved.inputs.screening_selection.result.rows) == tuple(
-        t.ticker for t in saved.targets
-    )
-    path.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=tmp_path / "app",
-        workspace=tmp_path / "workspace",
-        now=now + timedelta(days=1),
-    )
-    assert resumed.operation_id == prepared.operation_id
-    assert (
-        selection_sha256(
-            selection_binding(OperationService(tmp_path / "app").get(prepared.operation_id).payload)
-        )
-        == digest
-    )
-    assert project_research_inputs(saved) == projection
+    (row,) = context["screening"]["comparison_rows"]
+    assert (row["ticker"], row["financial_gate"]["state"]) == (target, state)
+    assert set(context["model_inputs"]["securities"]) == {target}
+    assert path.read_bytes() == before
 
 
 def test_publication_cutoff_generation_and_page_are_enforced(tmp_path):
@@ -112,21 +67,11 @@ def test_publication_cutoff_generation_and_page_are_enforced(tmp_path):
 
 
 @pytest.mark.parametrize("indexed", [False, True])
-def test_case_pins_explicit_contrast_and_scope_without_promoting_or_using_later_generation(
+def test_named_comparison_uses_its_publication_without_promoting_the_comparison(
     tmp_path,
     indexed,
 ):
-    import gzip
-    import sqlite3
-    from hashlib import sha256
-
-    from baibai_engine.investment_judgment.trade_proposal.discovery_context import (
-        saved_discovery_context,
-    )
-    from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
-    from baibai_engine.investment_judgment.workflow.operation.service import OperationConflictError
-
-    runs, app, workspace = tmp_path / "runs", tmp_path / "app", tmp_path / "case"
+    runs, app = tmp_path / "runs", tmp_path / "app"
     fixed, source, now = seed_archived_context(runs)
     selection_id = "technical-policy"
     if indexed:
@@ -151,85 +96,33 @@ def test_case_pins_explicit_contrast_and_scope_without_promoting_or_using_later_
         now = read_publication(path=runs, selection_id=selection_id).published_at + timedelta(
             seconds=1
         )
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(text="有限の根拠を比べる", scope="discover_new"),
-        research_as_of=fixed.as_of,
-        input_known_at=now,
+    before = runs.read_bytes()
+    result = load_generated_selection_context(
+        request=ResearchRequest(
+            text="同じ世代で比較する", scope="specified_stocks", requested_tickers=("1234",)
+        ),
         generation_id=fixed.generation_id,
         screening_selection_id=selection_id,
-        selection_summary="成長仮説と未観測の対照",
-        targets=(selected_target("1234"),),
+        research_as_of=fixed.as_of,
+        known_at=now,
+        runs_path=runs,
+        db_path=app,
         comparison_tickers=("5678", "9999"),
     )
-    result = prepare_selected_workspace(
-        draft=draft, db_path=app, workspace=workspace, runs_path=runs, now=now
+    assert result["generation_id"] == fixed.generation_id
+    assert tuple(result["requested_tickers"]) == ("1234",)
+    securities = result["model_inputs"]["securities"]
+    assert set(securities) == {"1234", "5678", "9999"}
+    assert (
+        securities["5678"]["models"]["company_growth"]
+        == fixed.result("company_growth", "5678").payload
     )
-    saved = selection_binding(OperationService(app).get(result.operation_id).payload)
-    screen = saved.inputs.screening_selection
-    with sqlite3.connect(runs) as c:
-        wire = gzip.decompress(
-            c.execute(
-                "SELECT payload_gzip FROM screening_selection WHERE selection_id=?",
-                (selection_id,),
-            ).fetchone()[0]
-        )
-    assert screen.source_sha256 == sha256(wire).hexdigest() != result.selection_sha256
-    assert screen.universe_tickers == source.universe_tickers
-    assert {t for group in screen.population_groups for t in group.tickers} == set(
-        source.universe_tickers
-    )
-    row_id = (lambda row: row["ticker"]) if indexed else (lambda row: row.ticker)
-    assert {row_id(x) for x in screen.result.rows} == {"1234", "5678"}
-    assert screen.result.rows == tuple(
-        r for r in source.result.rows if row_id(r) in {"1234", "5678"}
-    )
-    assert result.selected_tickers == ("1234",)
-    assert saved.inputs.generation.result("company_growth", "5678") == fixed.result(
-        "company_growth", "5678"
-    )
-    assert saved.inputs.generation.result("company_growth", "2345") is None
-    assert set(saved.inputs.saved_company_context) == {"1234"}
-    projected = project_research_inputs(saved)["screening_selection"]
     if indexed:
-        assert "candidate_count" not in projected
-        assert projected["explorable_count_not_investment_eligibility"] == len(
-            source.universe_tickers
-        )
-        assert all(type(g["models_recorded"]) is bool for g in projected["population"])
-    assert projected["outside_published_universe"] == ["9999"]
-    assert projected["no_saved_screening_detail"] == ["9999"]
-    details = saved_discovery_context(saved, selection_hash=result.selection_sha256)
-    assert [x["ticker"] for x in details["rows"]] == ["1234"]
-    assert [x["ticker"] for x in details["comparison_rows"]] == ["5678"]
-    if indexed:
-        assert details["comparison_rows"][0] == next(
-            r for r in source.result.rows if r["ticker"] == "5678"
-        )
-        assert details["policy"] == {"method": "opportunity-discovery-v3"}
-        assert "technical_policy_id" not in details
-    assert details["comparisons_not_in_saved_rows"] == ["9999"]
-    altered = saved.model_dump(mode="json")
-    altered["inputs"]["screening_selection"]["result"]["rows"][0]["name"] = "later disclosure"
-    with pytest.raises(OperationConflictError, match="screening selection differs"):
-        OperationService(tmp_path / "other", runs_path=runs).start(
-            session_kind="capital-allocation",
-            as_of=fixed.as_of,
-            started_at=now,
-            payload=OperationPayload(checkpoint="test", artifacts=(altered,)),
-        )
-    assert not (tmp_path / "other").exists()
-    runs.rename(tmp_path / "unavailable")
-    replay = resume_selected_workspace(
-        operation_id=result.operation_id, db_path=app, workspace=tmp_path / "resumed", now=now
-    )
-    assert replay.selection_sha256 == result.selection_sha256
-    assert (replay.workspace / "domain-inputs.yaml").read_bytes() == (
-        workspace / "domain-inputs.yaml"
-    ).read_bytes()
-    with pytest.raises(ValueError, match="distinct non-target"):
-        type(draft).model_validate({**draft.model_dump(), "comparison_tickers": ["1234"]})
-    with pytest.raises(ValueError, match="comparison evidence exceeds"):
-        type(draft).model_validate(
-            {**draft.model_dump(), "comparison_tickers": ["2001", "2002", "2003", "2004"]}
-        )
+        rows = result["discovery"]["rows"]
+        assert rows == [row for row in source.result.rows if row["ticker"] in {"1234", "5678"}]
+    else:
+        screen = result["screening"]
+        assert [r["ticker"] for r in screen["comparison_rows"]] == ["1234", "5678"]
+        assert screen["not_in_saved_rows"] == screen["outside_universe"] == ["9999"]
+    assert runs.read_bytes() == before
+    assert not app.exists()

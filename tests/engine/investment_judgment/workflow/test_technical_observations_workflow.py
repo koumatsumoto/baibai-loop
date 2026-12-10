@@ -1,6 +1,4 @@
-"""市場の窓・絶対/相対騰落・売買代金は、同じ世代の有限Caseで再読する。"""
-
-from datetime import timedelta
+"""市場の窓・絶対/相対騰落・売買代金を、指定した世代の比較銘柄から読む。"""
 
 import pytest
 from tests.engine.machine_analysis.screening.test_activity_context import (
@@ -11,27 +9,13 @@ from tests.engine.machine_analysis.screening.test_activity_context import (
 from tests.engine.machine_analysis.screening.test_technical_strategy import _strategy_models
 from tests.helpers.archived_technical_financial import stored_publication, stored_row
 from tests.helpers.model_generation import publish_generation
-from tests.helpers.research_selection import selected_target
 from tests.helpers.technical_discovery import _metadata
 
-from baibai_engine.investment_judgment.trade_proposal.discovery_context import (
-    saved_discovery_context,
-)
-from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
     ResearchRequest,
-    selection_sha256,
 )
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
 )
 from baibai_engine.machine_analysis.generation.contracts import GenerationSubject, ModelGeneration
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
@@ -126,51 +110,14 @@ def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
     assert conditions["benchmarks"]["1306"]["down"]["own_mean_return"] < 0
     assert conditions["benchmarks"]["1321"]["down"]["days"] == 25
 
-    prepared = prepare_selected_workspace(
-        draft=GeneratedResearchSelectionDraft(
-            schema_version=2,
-            request=request,
-            research_as_of=meta.as_of,
-            input_known_at=now,
-            generation_id=meta.generation_id,
-            screening_selection_id=identity,
-            selection_summary="期間・比較対象と実際に観測できた商いを分ける",
-            targets=(selected_target(),),
-        ),
-        workspace=tmp_path / "case",
-        db_path=app,
-        runs_path=runs,
-        now=now,
-    )
-    operation = OperationService(app)
-    saved = selection_binding(operation.get(prepared.operation_id).payload)
-    original = selection_sha256(saved)
-    runs.rename(tmp_path / "source-offline")
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=app,
-        workspace=tmp_path / "case",
-        now=now + timedelta(days=1),
-    )
-    frozen = selection_binding(operation.get(resumed.operation_id).payload)
-    assert selection_sha256(frozen) == original
-    projection = project_research_inputs(frozen)
-    assert projection["securities"]["1234"]["models"] == expected
-    # 提案の薄いTAからは同じCaseの元モデルを辿る。旧診断から75日線や売買代金を逆算しない。
-    gen = frozen.inputs.generation
-    proposal = project_generated_inputs(gen, proposal_view=True)["securities"]["1234"]["models"]
-    ta = gen.result("technical_analysis", "1234")
-    assert proposal["technical_analysis"]["full_result_ref"] == (
-        f"/inputs/generation/models/{gen.models.index(ta)}/payload"
-    )
-    average = ta.payload["moving_averages"]["sma_75bar"]
+    average = actual["technical_analysis"]["moving_averages"]["sma_75bar"]
     assert (
         average["value"],
         average["window_bars"],
         average["window_start_date"],
         average["window_end_date"],
     ) == (105.0, 75, "2026-07-28", "2026-11-13")
-    turnover = proposal["market_context"]["price"][FIELD]
+    turnover = actual["market_context"]["price"][FIELD]
     assert turnover == activity
     amounts = (400_000, 20, 100_000) if archive else (0, 9, None)
     assert (
@@ -183,13 +130,8 @@ def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
         average["window_end_date"],
         "2026-11-12",
     )
-    result = projection["screening_selection"]["result"]
-    at_selection = saved_discovery_context(frozen, selection_hash=original)
-    assert at_selection["role"] == "selection_time_discovery_evidence_not_final_judgment"
     if archive:
-        historical = result["comparison_rows"][0]["technical"]
-        assert historical == at_selection["rows"][0]["technical"] == recorded.technical
-        assert (route in historical["matched_routes"]) == (source_kind == "archive_with_route")
-    else:
-        assert result["rows"] == at_selection["rows"] == [observed]
-    assert not runs.exists()
+        assert (route in recorded.technical["matched_routes"]) == (
+            source_kind == "archive_with_route"
+        )
+    assert not app.exists()
