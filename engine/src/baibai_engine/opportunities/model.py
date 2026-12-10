@@ -1,7 +1,6 @@
 """Reviewed, per-share economic assessments. No order, portfolio or account inputs."""
 
 import hashlib
-import json
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -21,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.perspectives import PerspectiveModel
 
 
@@ -224,9 +224,7 @@ class OpportunityAssessment(_Record):
         return self
 
     def digest(self) -> str:
-        canonical = json.dumps(
-            self.model_dump(mode="json"), ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        )
+        canonical = encode_json(self.model_dump(mode="json"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 

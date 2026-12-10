@@ -91,8 +91,13 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
     previousSelection.current = selected
     // On small screens the chosen report replaces the list. Keep keyboard focus with the reader.
     if (previous === selected || window.matchMedia('(min-width: 48rem)').matches) return
-    if (selected !== null) detailPanel.current?.focus()
-    else if (previous !== null) document.getElementById(`candidate-${previous}`)?.focus()
+    if (selected !== null) {
+      // Do not centre the tall report (and skip its conclusion) when transferring focus.
+      detailPanel.current?.focus({ preventScroll: true })
+      detailPanel.current?.scrollIntoView({ block: 'start' })
+    } else if (previous !== null) {
+      document.getElementById(`candidate-${previous}`)?.focus()
+    }
   }, [selected])
 
   return (
@@ -133,7 +138,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
             <OpportunityList items={view.items} selected={selected} />
           </div>
           {detail ? (
-            <section aria-label={`${detail.ticker}の評価詳細`} className="grid min-w-0 gap-2" ref={detailPanel} tabIndex={-1}>
+            <section aria-label={`${detail.ticker}の評価詳細`} className="grid min-w-0 scroll-mt-16 gap-2" ref={detailPanel} tabIndex={-1}>
               <Link className="route-choice w-fit px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>候補一覧に戻る</Link>
               <OpportunityDetail item={detail} />
             </section>

@@ -37,7 +37,7 @@ export function OpportunityModelChart({ assessments }: { assessments: Assessment
     <figure aria-labelledby={title} className="min-w-0 space-y-3">
       <figcaption>
         <h3 className="font-semibold" id={title}>割安評価を支える・弱める7モデル</h3>
-        <p className="mt-1 text-sm text-muted-foreground">棒は割安とみる根拠の強さ、信頼度はその根拠の確かさを示します。信頼度は勝率ではありません。</p>
+        <p className="mt-1 text-sm text-muted-foreground">棒は、割安とみる判断を支えるか、弱めるかと、その度合いを示します。信頼度は根拠の確かさで、勝率ではありません。</p>
       </figcaption>
       <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground">
         <span>← 逆風</span><span>中立</span><span>追い風 →</span>

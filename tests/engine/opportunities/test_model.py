@@ -161,6 +161,30 @@ def test_perspective_rejects_invalid_direction_confidence_and_empty_explanation(
         draft(model_assessments=[row | change])
 
 
+def test_reviewing_a_headwind_does_not_reprice_the_same_weighted_scenarios():
+    inputs = {
+        "quote_price": "80",
+        "current_value_per_share": "100",
+        "scenarios": [case("up", "100", "0.6"), case("down", "70", "0.4")],
+        "probability_kind": "subjective",
+        "probability_basis": "Demand assumptions in the issuer outlook.",
+    }
+    headwind = {
+        "model_id": "market_context",
+        "strength": -2,
+        "confidence": "high",
+        "summary": "金利上昇は強い逆風。想定済みのためシナリオは据え置く。",
+    }
+    before = cleared(draft(**inputs)).public_view()
+    after = cleared(draft(**inputs, model_assessments=[headwind])).public_view()
+    assert (before["value_discount"], before["value_upside"]) == ("0.2", "0.25")
+    assert (before["expected_profit_per_share"], before["expected_return"]) == ("8", "0.1")
+    assert before["probability_of_gain"] == "0.6"
+    assert after.pop("model_assessments") == [headwind]
+    assert after.pop("assessment_id") != before.pop("assessment_id")
+    assert after == before
+
+
 def test_no_model_is_unknown_not_a_zero_expectation():
     unknown = cleared(draft(conclusion="undetermined", evidence=[])).public_view()
     assert unknown["scenarios"] == []

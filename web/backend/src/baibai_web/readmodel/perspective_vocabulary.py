@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from baibai_web.readmodel.opportunities import PerspectiveModel as PerspectiveModel
+from baibai_engine.primitives.perspectives import PerspectiveModel as PerspectiveModel
 
 PerspectiveAssessment = Literal[
     "supportive", "mixed", "adverse", "neutral", "insufficient", "not_applicable"
