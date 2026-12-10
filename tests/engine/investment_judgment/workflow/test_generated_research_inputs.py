@@ -1,36 +1,19 @@
-"""保存モデル→Selection→再開・提案入力の経路。投資成績やAI判断の証明ではない。"""
+"""固定世代の保存モデルを調査に渡す。採用判断やポートフォリオには依存しない。"""
 
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
 
 import pytest
-import yaml
-from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
-from tests.helpers.research_selection import selected_target
 from tests.helpers.retained_model_generation import seed_generation
 
-from baibai_engine.investment_judgment.trade_proposal.contracts import GeneratedLiquidityContext
-from baibai_engine.investment_judgment.trade_proposal.inputs import proposal_liquidity_context
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
     ResearchRequest,
-    parse_selection,
-    selection_sha256,
 )
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.generation.query import read_generation, read_model_inputs
@@ -74,56 +57,36 @@ def test_generated_context_does_not_reselect_and_keeps_non_candidates(tmp_path, 
     assert set(result["model_inputs"]["securities"]) == {"5678"}
 
 
+def _fixed_context(runs, generation, *, tickers=("1234",), selection=None):
+    return load_generated_selection_context(
+        request=ResearchRequest(
+            text="指定企業を比較する", scope="specified_stocks", requested_tickers=tickers
+        ),
+        generation_id=generation.generation_id,
+        screening_selection_id=selection,
+        research_as_of=AS_OF,
+        known_at=NOW,
+        runs_path=runs,
+        db_path=runs.parent / "absent-app",
+    )
+
+
 @pytest.mark.parametrize("with_price_path", [False, True])
-def test_prepare_resume_and_proposal_use_saved_generation_not_mutable_inputs(
-    tmp_path, monkeypatch, with_price_path
-):
+def test_price_path_and_turnover_use_published_generation(tmp_path, with_price_path):
     runs = tmp_path / "runs.sqlite"
     generation = seed_generation(runs, now=NOW, as_of=AS_OF, with_price_path=with_price_path)
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(
-            text="調査する", scope="specified_stocks", requested_tickers=("1234",)
-        ),
-        research_as_of=AS_OF,
-        input_known_at=NOW,
-        generation_id=generation.generation_id,
-        screening_selection_id="policy-1",
-        selection_summary="根拠を比較",
-        targets=(selected_target(),),
-    )
-
-    workspace = tmp_path / "research"
-    db = tmp_path / "app.sqlite"
-    prepared = prepare_selected_workspace(
-        draft=draft,
-        db_path=db,
-        workspace=workspace,
-        runs_path=runs,
-        now=NOW,
-    )
-    saved = selection_binding(OperationService(db).get(prepared.operation_id).payload)
-    assert saved.schema_version == 5
-    assert saved.inputs.screening_selection.result.policy.earnings_limit == 20
-    digest = selection_sha256(saved)
-    original = project_research_inputs(saved)
-    assert "machine_valuation" not in original["securities"]["1234"]
-    assert original["screening_selection"]["result"]["policy"]["earnings_limit"] == 20
-    assert "not_generated" in original["securities"]["1234"]
-    assert ("price_path" in original["securities"]["1234"]["technical_analysis"]) == with_price_path
-    (adv,) = proposal_liquidity_context(saved)
-    assert isinstance(adv, GeneratedLiquidityContext)
-    assert adv.adv_yen == Decimal("125000000")
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id, db_path=db, workspace=workspace, now=NOW
-    )
-    assert resumed.selection_sha256 == digest
-    assert yaml.safe_load((workspace / "domain-inputs.yaml").read_text()) == original
-    assert project_research_inputs(parse_selection(saved.model_dump(mode="json"))) == original
+    original = runs.read_bytes()
+    context = _fixed_context(runs, generation)
+    entry = context["model_inputs"]["securities"]["1234"]
+    assert "machine_valuation" not in entry
+    assert "not_generated" in entry
+    assert ("price_path" in entry["technical_analysis"]) == with_price_path
+    assert entry["market_context"]["price"]["avg_turnover_20d_oku"] == 1.25
+    assert context["screening"] is None
+    assert runs.read_bytes() == original
 
 
-def test_current_v5_projection_is_detached_and_keeps_selection_hash(tmp_path):
+def test_projection_is_detached_from_saved_financial_model(tmp_path):
     runs = tmp_path / "runs"
     seed_generation(runs, now=NOW, as_of=AS_OF)
     saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=runs)
@@ -131,15 +94,12 @@ def test_current_v5_projection_is_detached_and_keeps_selection_hash(tmp_path):
     projection = project_generated_inputs(saved)
     projection["securities"]["1234"]["company_financials"]["earnings_price"]["earnings_yield"] = 999
     assert saved.model_dump_json() == before
-    current = seed_generated_selection(
-        runs=tmp_path / "current-runs", now=NOW, tickers=("1234",), models=saved.models
+    assert (
+        read_model_inputs(
+            "fixed-synthetic", subjects=("1234", "market"), path=runs
+        ).model_dump_json()
+        == before
     )
-    raw = current.model_dump(mode="json")
-    restored = parse_selection(raw)
-    projected = project_research_inputs(restored)
-    projected["securities"]["1234"]["company_financials"]["earnings_price"]["earnings_yield"] = 999
-    assert restored.model_dump(mode="json") == raw
-    assert selection_sha256(restored) == selection_sha256(current)
 
 
 @pytest.mark.parametrize(
@@ -164,17 +124,14 @@ def test_fixed_selection_preserves_actual_and_forecast_dividends_and_signed_fina
         payload={"financial": financial},
     )
     runs = tmp_path / "runs"
-    selected = seed_generated_selection(
-        runs=runs, now=NOW, tickers=("1234", "5678"), models=(model,)
-    )
-    payload, digest = selected.model_dump(mode="json"), selection_sha256(selected)
-    runs.unlink()
-    saved = parse_selection(payload)
-    securities = project_research_inputs(saved)["securities"]
+    from tests.helpers.model_generation import generation
+
+    fixed = generation().model_copy(update={"models": (model,)})
+    publish_generation(fixed, path=runs)
+    evidence = _fixed_context(runs, fixed, tickers=("1234", "5678"))
+    securities = evidence["model_inputs"]["securities"]
     assert securities["1234"]["company_financials"]["financial"] == financial
     assert "company_financials" in securities["5678"]["not_generated"]
-    assert saved.model_dump(mode="json") == payload
-    assert selection_sha256(saved) == digest
 
 
 def test_generation_after_cutoff_is_rejected(tmp_path):
@@ -263,8 +220,8 @@ def test_policy_published_after_cutoff_is_not_admitted(tmp_path, explicit):
         assert load_generated_selection_context(**kwargs)["status"] == "inputs_required"
 
 
-def test_scoped_additional_models_reach_fixed_selection_and_resume(tmp_path):
-    """追加モデル・業種・複数市場を保存から再開まで通し、候補政策とは分離する。"""
+def test_scoped_additional_models_reach_research_with_only_relevant_shared_subjects(tmp_path):
+    """追加モデル・業種・複数市場を保存世代から読み、候補政策とは分離する。"""
     from baibai_engine.machine_analysis.generation.contracts import (
         GeneratedModel,
         GenerationSubject,
@@ -353,56 +310,20 @@ def test_scoped_additional_models_reach_fixed_selection_and_resume(tmp_path):
     assert "9999" not in projected["securities"]
     assert "sector:unrelated" not in projected["shared_subjects"]
 
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(
-            text="固定した複数モデルを比較",
-            scope="specified_stocks",
-            requested_tickers=("1234", "5678", "7777"),
-        ),
-        research_as_of=AS_OF,
-        input_known_at=NOW,
-        generation_id=generation.generation_id,
-        selection_summary="候補政策を変えず追加モデルを調査する",
-        targets=(selected_target("1234"), selected_target("5678"), selected_target("7777")),
+    context = _fixed_context(runs, generation, tickers=("1234", "5678", "7777"))["model_inputs"]
+    assert (
+        context["securities"]["1234"]["models"]["stress_probe"]
+        == projected["securities"]["1234"]["models"]["stress_probe"]
     )
-    workspace, database = tmp_path / "research", tmp_path / "application.sqlite"
-    prepared = prepare_selected_workspace(
-        draft=draft, db_path=database, workspace=workspace, runs_path=runs, now=NOW
-    )
-    saved = selection_binding(OperationService(database).get(prepared.operation_id).payload)
-    # 入力slice自身からは、落とされた市場共有subjectを復元できない。
-    # 初回admissionは元Generationの完全headerを使って照合する。
-    truncated = read_model_inputs(
-        generation.generation_id, subjects=("1234", "5678", "7777", "sector:food"), path=runs
-    )
-    altered = saved.model_dump(mode="json")
-    altered["inputs"]["generation"] = truncated.model_dump(mode="json")
-    assert parse_selection(altered).inputs.generation == truncated
-    rejected = tmp_path / "rejected.sqlite"
-    with pytest.raises(ValueError, match="differs from its canonical generation"):
-        OperationService(rejected, runs_path=runs).start(
-            session_kind="capital-allocation",
-            as_of=AS_OF,
-            started_at=NOW,
-            payload=OperationPayload(checkpoint="start", artifacts=(altered,)),
-        )
-    assert not rejected.exists()
-    before = project_research_inputs(saved)
-    digest = selection_sha256(saved)
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id, db_path=database, workspace=workspace, now=NOW
-    )
-    assert resumed.selection_sha256 == digest
-    assert yaml.safe_load((workspace / "domain-inputs.yaml").read_text()) == before
-    assert project_research_inputs(parse_selection(saved.model_dump(mode="json"))) == before
+    assert context["securities"]["5678"]["not_generated"] == ["stress_probe"]
+    assert context["shared_subjects"] == projected["shared_subjects"]
+    assert context["securities"]["7777"] == projected["securities"]["7777"]
+    assert "9999" not in context["securities"]
 
 
 def test_v1_generation_metadata_and_fixed_slice_do_not_gain_new_default_fields(tmp_path):
     import json
     import sqlite3
-    from contextlib import closing
 
     from baibai_engine.machine_analysis.generation.contracts import (
         GenerationMetadata,
@@ -437,9 +358,10 @@ def test_v1_generation_metadata_and_fixed_slice_do_not_gain_new_default_fields(t
 
 
 @pytest.mark.parametrize("legacy_social", [False, True])
-def test_shared_trend_payloads_survive_selection_and_operation_resume(tmp_path, legacy_social):
+def test_shared_trend_payload_and_source_revision_reach_selection_unchanged(
+    tmp_path, legacy_social
+):
     import sqlite3
-    from contextlib import closing
 
     from baibai_engine.machine_analysis.generation.contracts import (
         GeneratedModel,
@@ -510,24 +432,7 @@ def test_shared_trend_payloads_survive_selection_and_operation_resume(tmp_path, 
         }
     )
     publish_generation(new, path=runs)
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(
-            text="保存された政策主張を調べる", scope="specified_stocks", requested_tickers=("1234",)
-        ),
-        research_as_of=AS_OF,
-        input_known_at=NOW,
-        generation_id=new.generation_id,
-        screening_selection_id=None,
-        selection_summary="合成の予定と事実を区別する",
-        targets=(selected_target(),),
-    )
-    workspace, db = tmp_path / "research", tmp_path / "app.sqlite"
-    prepared = prepare_selected_workspace(
-        draft=draft, db_path=db, workspace=workspace, runs_path=runs, now=NOW
-    )
-    saved = selection_binding(OperationService(db).get(prepared.operation_id).payload)
-    before = project_research_inputs(saved)
+    before = _fixed_context(runs, new)["model_inputs"]
     shared = before["shared_subjects"]["market:global"]["models"]["social_trends"]
     assert shared == social
     assert (
@@ -538,12 +443,6 @@ def test_shared_trend_payloads_survive_selection_and_operation_resume(tmp_path, 
     assert any(row["claim"]["kind"] == "announced_plan" for row in shared["observations"])
     assert stored_old_rows() == old_bytes
     assert read_generation(old.generation_id, path=runs).model_dump_json() == old_decoded
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id, db_path=db, workspace=workspace, now=NOW
-    )
-    assert resumed.selection_sha256 == selection_sha256(saved)
-    assert yaml.safe_load((workspace / "domain-inputs.yaml").read_text()) == before
 
 
 def test_market_display_semantics_compaction_is_lossless_and_detached():
@@ -743,78 +642,9 @@ def test_saved_generation_market_view_uses_exact_full_payload_reference(tmp_path
     assert saved.model_dump_json() == before
 
 
-def test_old_full_market_workspace_requires_explicit_display_repair_and_keeps_authored_work(
-    tmp_path,
-):
-    from baibai_engine.investment_judgment.workflow.workspace.files import (
-        ResearchWorkspaceConflictError,
-    )
-
-    runs = tmp_path / "runs"
-    original = seed_generation(runs, now=NOW, as_of=AS_OF)
-    common = {"known_at_applied": False, "point_in_time_guaranteed": False}
-    market = {
-        "reading": {
-            "read_semantics": common,
-            "series": [
-                {
-                    "series_id": "synthetic",
-                    "latest_value": 0,
-                    "read_semantics": {**common, "vintage_cutoff": None},
-                }
-            ],
-        }
-    }
-    generation = original.model_copy(
-        update={
-            "generation_id": "display-repair-synthetic",
-            "models": tuple(
-                model.model_copy(update={"payload": market}) if model.subject == "market" else model
-                for model in original.models
-            ),
-        }
-    )
-    publish_generation(generation, path=runs)
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(text="調査", scope="specified_stocks", requested_tickers=("1234",)),
-        research_as_of=AS_OF,
-        input_known_at=NOW,
-        generation_id=generation.generation_id,
-        selection_summary="固定モデルの表示だけを更新",
-        targets=(selected_target(),),
-    )
-    workspace = tmp_path / "workspace"
-    db = tmp_path / "app.sqlite"
-    prepared = prepare_selected_workspace(
-        draft=draft, db_path=db, workspace=workspace, runs_path=runs, now=NOW
-    )
-    before = OperationService(db).get(prepared.operation_id).payload.model_dump_json()
-    inputs = workspace / "domain-inputs.yaml"
-    old_view = yaml.safe_load(inputs.read_text())
-    old_view["market_context"] = market
-    inputs.write_text(yaml.safe_dump(old_view, allow_unicode=True))
-    authored = workspace / "authored-review.yaml"
-    authored.write_text("author: keep this analysis\n")
-    with pytest.raises(ResearchWorkspaceConflictError, match="generated input drift"):
-        resume_selected_workspace(
-            operation_id=prepared.operation_id, db_path=db, workspace=workspace, now=NOW
-        )
-    repaired = resume_selected_workspace(
-        operation_id=prepared.operation_id, db_path=db, workspace=workspace, now=NOW, force=True
-    )
-    assert repaired.selection_sha256 == prepared.selection_sha256
-    assert OperationService(db).get(prepared.operation_id).payload.model_dump_json() == before
-    assert authored.read_text() == "author: keep this analysis\n"
-    assert (
-        "read_semantics_inheritance"
-        in yaml.safe_load(inputs.read_text())["market_context"]["reading"]
-    )
-
-
 @pytest.mark.parametrize("schema_version", [1, 2])
 @pytest.mark.parametrize("shared_input", [False, True])
-def test_native_descriptor_is_compact_in_l3_and_exact_reference_survives_resume(
+def test_native_descriptor_is_compact_in_research_and_refers_to_exact_generation(
     tmp_path, schema_version, shared_input
 ):
     import hashlib
@@ -895,52 +725,23 @@ def test_native_descriptor_is_compact_in_l3_and_exact_reference_survives_resume(
         }
     )
     publish_generation(generation, path=runs)
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(
-            text="調査する", scope="specified_stocks", requested_tickers=("1234",)
-        ),
-        research_as_of=AS_OF,
-        input_known_at=NOW,
-        generation_id=generation.generation_id,
-        selection_summary="固定入力を確認",
-        targets=(selected_target(),),
-    )
-    workspace, app = tmp_path / "workspace", tmp_path / "app"
-    prepared = prepare_selected_workspace(
-        draft=draft, db_path=app, workspace=workspace, runs_path=runs, now=NOW
-    )
-    saved = selection_binding(OperationService(app).get(prepared.operation_id).payload)
-    digest = selection_sha256(saved)
-    if shared_input:
-        import sqlite3
-
-        with closing(sqlite3.connect(app)) as connection:
-            stored_payload = connection.execute("SELECT payload FROM operation_session").fetchone()[
-                0
-            ]
-        assert '"scopes"' not in stored_payload
-        assert '"receipts"' not in stored_payload
-        # Resume needs saved models and identity only, not the retained input tree.
-        store.values.clear()
-    projection = project_research_inputs(saved)
+    projection = _fixed_context(runs, generation)["model_inputs"]
     entry = projection["analysis_source"]["inputs"]["financial"]
     assert "descriptor" not in entry
     assert entry["summary"]["normal_empty_days"] == 2201
     assert len(json.dumps(projection["analysis_source"])) < 3000
-    exact = saved.model_dump(mode="json")
-    for part in entry["full_result_ref"].strip("/").split("/"):
+    ref = entry["generation_input_ref"]
+    assert ref == {
+        "generation_id": generation.generation_id,
+        "json_pointer": "/inputs/financial/descriptor",
+    }
+    exact = read_model_inputs(ref["generation_id"], subjects=("1234",), path=runs).model_dump(
+        mode="json"
+    )
+    for part in ref["json_pointer"].strip("/").split("/"):
         exact = exact[part]
     assert exact == descriptor
     assert hashlib.sha256(canonical_json(exact).encode()).hexdigest() == entry["sha256"]
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id, db_path=app, workspace=workspace, now=NOW
-    )
-    assert resumed.selection_sha256 == digest
-    rebound = selection_binding(OperationService(app).get(prepared.operation_id).payload)
-    assert rebound.inputs.generation.inputs["financial"].descriptor == descriptor
-    assert yaml.safe_load((workspace / "domain-inputs.yaml").read_text()) == projection
 
 
 def test_market_display_keeps_retained_tradingview_evidence():

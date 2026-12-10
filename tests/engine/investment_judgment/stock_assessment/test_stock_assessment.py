@@ -16,7 +16,6 @@ from tests.helpers.assessment_v1 import (
     undetermined_case,
     update_review_hash,
 )
-from tests.helpers.proposal import evaluate_buy_terms
 
 from baibai_engine.investment_judgment.independent_review.contracts import (
     AssessmentReview,
@@ -38,7 +37,6 @@ from baibai_engine.investment_judgment.stock_assessment.store import (
     publish_reviewed_assessment,
     require_assessment_ref,
 )
-from baibai_engine.investment_judgment.trade_proposal.contracts import QuoteInput
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.schema import SCHEMA_SQL
 
@@ -885,7 +883,7 @@ def test_invalid_same_day_publication_header_does_not_hide_behind_valid_revision
         latest_assessment_id(connection, "1234")
 
 
-def test_material_unknown_and_downside_loss_can_reach_buy_terms(connection):
+def test_reviewed_assessment_can_report_an_unknown_with_a_quantified_downside(connection):
     document, review = pair_payload()
     risk = document["permanent_loss_risks"][4]
     risk.update(
@@ -901,35 +899,9 @@ def test_material_unknown_and_downside_loss_can_reach_buy_terms(connection):
     )
     update_review_hash(document, review)
     pair = publish(connection, document, review)
-    result = evaluate_buy_terms(
-        pair.document,
-        reviewed=True,
-        latest=True,
-        as_of=date(2026, 10, 14),
-        quote=QuoteInput(
-            ticker="1234",
-            price_yen=Decimal(1100),
-            price_as_of=date(2026, 10, 14),
-            price_basis="last_close_unadjusted",
-            source_ref="fixture:daily_bars",
-        ),
-        proposed_limit_yen=Decimal(1000),
-        basis_confirmed=True,
-        market_price_max_age_days=7,
-        held_quantity=0,
-        active_reservation=False,
-        proposal_executed=False,
-        available_cash_yen=Decimal(100000),
-        budget_max_yen=Decimal(100000),
-        board_lot=100,
-    )
     assert pair.evaluation.assessment_status == "ready_with_warnings"
     assert pair.document.permanent_loss_risks[4].assessment == "unknown"
     assert pair.document.permanent_loss_risks[4].evidence_status == "partially_verified"
-    assert result.hard_blockers == ()
-    assert result.quantity == 100
-    assert result.maximum_price_yen == Decimal(1000)
-    assert result.current_price_above_maximum is True
     assert pair.document.valuation.downside.terminal_value_per_share_yen == Decimal(700)
     # Acceptance prose cannot repair an unevaluated case or unverified primary observations.
     document["investment_case"]["status"] = "uncertain"
