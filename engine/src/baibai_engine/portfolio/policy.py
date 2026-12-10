@@ -14,7 +14,6 @@ class RiskBudgetPolicy(TypedDict):
     max_ticker_concentration_pct: float
     max_sector_concentration_pct: float
     max_common_factor_concentration_pct: float
-    max_adv_participation_pct: float
 
 
 class OrderConstraints(TypedDict):
@@ -44,7 +43,6 @@ PORTFOLIO_POLICY: PolicyConfig = {
         "max_ticker_concentration_pct": 10.0,
         "max_sector_concentration_pct": 40.0,
         "max_common_factor_concentration_pct": 35.0,
-        "max_adv_participation_pct": 5.0,
     },
     "order_constraints": {"board_lot": 100},
     "valuation": {
