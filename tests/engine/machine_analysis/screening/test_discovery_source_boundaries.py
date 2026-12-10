@@ -47,6 +47,30 @@ def test_book_source_and_path_value_remain_distinct_from_raw_balance_and_forecas
     assert read(data)["book_equity"] is None
 
 
+@pytest.mark.parametrize("profit_basis", ["consolidated", "nonconsolidated"])
+def test_capital_productivity_does_not_mix_known_profit_and_book_scopes(profit_basis):
+    data = payloads()
+    company = data["company_financials"]
+    company["earnings_price"]["statement_basis"] = profit_basis
+    book = company["financial"]["book_equity"] = {**BOOK, "statement_basis": profit_basis}
+    aligned = read(data)
+    path_id = "capital_productivity"
+    other_paths = [p for p in aligned["coordinates"] if p["path_id"] != path_id]
+    capital = next(p for p in aligned["coordinates"] if p["path_id"] == path_id)
+    assert (capital["price_value"], capital["business_value"]) == (2.0, 0.05)
+
+    other_basis = "nonconsolidated" if profit_basis == "consolidated" else "consolidated"
+    book["statement_basis"] = other_basis
+    mixed = read(data)
+    assert mixed["coordinates"] == other_paths
+    assert path_id not in mixed["matched_paths"]["financial"]
+    assert mixed["book_equity"]["statement_basis"] == book["statement_basis"]
+    assert (company["financial"]["pbr"], company["earnings_price"]["earnings_yield"]) == (0.5, 0.1)
+
+    book["statement_basis"] = "primary_unknown"
+    assert read(data)["coordinates"] == aligned["coordinates"]
+
+
 @pytest.mark.parametrize(
     ("fields", "adjustments", "expected"),
     [
