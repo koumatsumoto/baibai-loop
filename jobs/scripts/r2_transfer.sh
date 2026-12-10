@@ -360,7 +360,7 @@ upload_portfolio_views() {
 }
 
 usage() {
-  printf 'usage: %s {pull-machine [--daily-preflight]|hydrate-market-for-daily|pull-portfolio-market|pull-app|pull-indicators|push-indicators [--recheck-source SOURCE]...|upload-portfolio-views DIR}\n' "$0"
+  printf 'usage: %s {pull-machine [--daily-preflight]|hydrate-market-for-daily|pull-portfolio-market|pull-app|pull-indicators|push-indicators [--recheck-source SOURCE]...|upload-portfolio-views DIR [--require-current-main]}\n' "$0"
   printf 'App publication: jobs/scripts/publish.sh --help\n'
 }
 
@@ -375,7 +375,7 @@ validate_command() {
       done
       ;;
     upload-portfolio-views)
-      [[ $# -eq 2 && -n "$2" && "$2" != -* ]]
+      [[ $# -ge 2 && -n "$2" && "$2" != -* && ( $# -eq 2 || ( $# -eq 3 && "$3" == --require-current-main ) ) ]]
       ;;
     pull-machine)
       [[ $# -eq 1 || ( $# -eq 2 && "$2" == "--daily-preflight" && -n "${PUBLICATION_LEASE_HANDLE:-}" ) ]]
@@ -413,6 +413,14 @@ validate_command "$@" || { usage >&2; exit 2; }
 if [[ "$1" == upload-portfolio-views && "${GITHUB_ACTIONS:-}" != true ]]; then
   printf 'refusing serving upload outside GitHub Actions\n' >&2
   exit 2
+fi
+# Daily pins checkout to GITHUB_SHA. A rerun must not replace views from a newer revision.
+if [[ "$1" == upload-portfolio-views && "${3:-}" == --require-current-main ]]; then
+  current_sha="$(gh api --hostname github.com --method GET "repos/${GITHUB_REPOSITORY:?}/git/ref/heads/main" --jq '.object.sha')"
+  if [[ "$current_sha" != "${GITHUB_SHA:?}" ]]; then
+    printf 'main changed; regenerate portfolio views from current main without repeating daily publication.\n' >&2
+    exit 1
+  fi
 fi
 (cd "${repo_root}" && uv run python -m baibai_jobs.observability.repository_layout)
 load_credentials
