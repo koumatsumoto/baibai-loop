@@ -1,4 +1,4 @@
-"""個別評価・資本配分・保有判断へ同じ権利単位の価値換算を産む純粋算術。
+"""個別銘柄の一株価値と条件付きリターンを計算する。
 
 換算は条件付き、税費用控除前、分配再投資なし。期待値や IRR ではない。
 企業調査の根拠に基づく仮定は Stock Assessment で評価し、Independent Review で検証する。
@@ -78,47 +78,6 @@ def project_return(
             (ratio - 1) * 100,
             (ratio ** (1 / horizon) - 1) * 100 if wealth else Decimal(-100),
         )
-
-
-def project_buy_capital(
-    base: Projection,
-    downside: Projection,
-    *,
-    horizon_months: int,
-    limit: Decimal,
-    cash: Decimal,
-    quantity: int,
-    author_selected: bool,
-) -> dict[str, object]:
-    """同じ未拘束cashの全量指値成立例。既保有/予約の価値や約定確率は含めない。"""
-    with localcontext() as arithmetic:
-        arithmetic.prec = 50
-        _positive(limit, "price_yen")
-        _horizon(horizon_months)
-        notional = limit * quantity
-        unspent = cash - notional
-        result: dict[str, object] = {
-            "scope": "available_cash_only",
-            "execution_assumption": "full_fill_at_limit",
-            "return_basis": "conditional_pretax_without_reinvestment",
-            "investor_taxes_and_fees_included": False,
-            "cash_basis": "constant_nominal_without_interest",
-            "horizon_months": horizon_months,
-            "quantity_basis": "author_selected" if author_selected else "quantity_ceiling",
-            "quantity": quantity,
-            "limit_price_yen": str(limit),
-            "notional_yen": str(notional),
-            "unspent_cash_yen": str(unspent),
-            "cash_only_terminal_value_yen": str(cash),
-        }
-        for name, projection in (("base", base), ("downside", downside)):
-            total = _terminal_wealth(projection) * quantity
-            result[name] = {
-                "investment_total_value_yen": str(total),
-                "profit_loss_yen": str(total - notional),
-                "capital_total_value_yen": str(unspent + total),
-            }
-        return result
 
 
 def maximum_entry_price(

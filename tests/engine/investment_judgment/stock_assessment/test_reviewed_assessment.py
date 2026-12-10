@@ -20,7 +20,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
 from baibai_engine.investment_judgment.stock_assessment.scenario import (
     Projection,
     maximum_entry_price,
-    project_buy_capital,
     project_return,
     required_total_value,
     valuation_conditions,
@@ -64,48 +63,6 @@ def test_conditional_financial_examples(terminal, cash, price, months, total, an
     )
     assert result.total_return_pct == Decimal(total)
     assert abs(result.annualized_return_pct - Decimal(annual)) < Decimal("1e-40")
-
-
-@pytest.mark.parametrize("months", [12, 18, 36])
-def test_buy_capital_compares_terminal_cash_not_annualized_returns(months):
-    result = project_buy_capital(
-        projection("1200.25", "33.75"),
-        projection(0, 0),
-        horizon_months=months,
-        limit=Decimal("1000"),
-        cash=Decimal("250000"),
-        quantity=100,
-        author_selected=True,
-    )
-    assert result["horizon_months"] == months
-    assert result["unspent_cash_yen"] == "150000"
-    assert result["base"] == {
-        "investment_total_value_yen": "123400.00",
-        "profit_loss_yen": "23400.00",
-        "capital_total_value_yen": "273400.00",
-    }
-    assert result["downside"] == {
-        "investment_total_value_yen": "0",
-        "profit_loss_yen": "-100000",
-        "capital_total_value_yen": "150000",
-    }
-
-
-@pytest.mark.parametrize(
-    ("limit", "months", "message"),
-    [(Decimal(0), 12, "price_yen must be positive"), (Decimal(1000), 0, "horizon_months")],
-)
-def test_buy_capital_keeps_positive_price_and_period(limit, months, message):
-    with pytest.raises(ValueError, match=message):
-        project_buy_capital(
-            projection(),
-            projection(),
-            horizon_months=months,
-            limit=limit,
-            cash=Decimal(250000),
-            quantity=100,
-            author_selected=True,
-        )
 
 
 def test_raw_price_boundary_and_inverse():

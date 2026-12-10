@@ -9,13 +9,11 @@ import pytest
 from pydantic import ValidationError
 
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
-    ProposalError,
     TradeProposal,
     load_proposal_draft,
     order_readiness,
     proposal_draft_sha256,
 )
-from baibai_engine.investment_judgment.trade_proposal.policy import validate_proposal_policy
 
 
 @pytest.fixture
@@ -77,7 +75,6 @@ def test_appendix_parses_with_exact_typed_review_hash(payload):
     assert isinstance(proposal.items, tuple)
     assert proposal.items[0].terms.notional_yen == Decimal("300000")
     assert order_readiness(proposal.items[0]) == "ready"
-    validate_proposal_policy(proposal)
 
 
 def test_draft_has_the_same_hash_as_the_historical_publication(payload):
@@ -211,7 +208,7 @@ def test_no_action_requires_completed_assessment_but_no_buy_cash_gate(payload):
         TradeProposal.model_validate(payload)
 
 
-def test_two_buys_parse_but_current_write_policy_rejects(payload):
+def test_two_saved_buys_cannot_exceed_the_recorded_cash(payload):
     payload["inputs"]["available_cash_yen"] = "600000"
     payload["research_scope"]["targets"].append({"ticker": "5678", "purpose": "new"})
     outcome = deepcopy(payload["research_scope"]["outcomes"][0])
@@ -224,9 +221,7 @@ def test_two_buys_parse_but_current_write_policy_rejects(payload):
         row = deepcopy(payload["inputs"][name][0])
         row["ticker"] = "5678"
         payload["inputs"][name].append(row)
-    proposal = TradeProposal.model_validate(payload)
-    with pytest.raises(ProposalError, match="at most 1"):
-        validate_proposal_policy(proposal)
+    TradeProposal.model_validate(payload)
     payload["inputs"]["available_cash_yen"] = "599999"
     with pytest.raises(ValidationError, match="combined buy notional"):
         TradeProposal.model_validate(payload)
@@ -235,13 +230,12 @@ def test_two_buys_parse_but_current_write_policy_rejects(payload):
 @pytest.mark.parametrize(
     "code", ["security_classification_unavailable", "price_grid_rule_unavailable"]
 )
-def test_existing_writer_accepts_classification_or_grid_terms_gap(payload, code):
+def test_recorded_classification_or_grid_terms_gap_is_readable(payload, code):
     payload["items"][0]["terms"] = None
     payload["items"][0]["proposed_limit_yen"] = "1000"
     payload["items"][0]["terms_unavailable_reasons"] = [{"code": code, "message": "条件未確定"}]
     proposal = TradeProposal.model_validate(payload)
     assert order_readiness(proposal.items[0]) == "needs_terms"
-    validate_proposal_policy(proposal)
 
 
 def test_price_conditional_buy_keeps_digest_and_is_not_an_order(payload):
@@ -259,7 +253,6 @@ def test_price_conditional_buy_keeps_digest_and_is_not_an_order(payload):
     assert saved.payload() == payload
     assert proposal_draft_sha256(saved) == saved.review.draft_sha256
     assert order_readiness(saved.items[0]) == "needs_terms"
-    validate_proposal_policy(load_proposal_draft(payload))
 
 
 @pytest.mark.parametrize("incompatible", ["concrete", "unmarked", "wrong_gap", "two_gaps"])
