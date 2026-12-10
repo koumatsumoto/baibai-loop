@@ -14,7 +14,6 @@ from tests.helpers.db_seed import seed_ledger
 from tests.helpers.screening_sqlite import seed_daily_bars
 
 from baibai_engine.cli.portfolio import main
-from baibai_engine.investment_judgment.trade_proposal.inputs import collect_proposal_inputs
 from baibai_engine.machine_analysis.observations.prices.price_models import JQuantsDailyBar
 from baibai_engine.portfolio.holdings.valuation import current_portfolio, prepare_holding_history
 from baibai_engine.portfolio.ledger.drafts import (
@@ -34,7 +33,6 @@ from baibai_engine.portfolio.performance.calculate import (
     compute_portfolio_outcome,
     outcome_to_payload,
 )
-from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_web.readmodel.builders import dashboard
 from baibai_web.sources.db_sources import CurrentJpMarketSource, DbLedgerSource
 
@@ -303,7 +301,7 @@ def _market(tmp_path):
     return path
 
 
-def test_confirmed_conversion_connects_portfolio_and_new_proposal_inputs(tmp_path):
+def test_confirmed_conversion_revalues_the_current_portfolio(tmp_path):
     service = _service(tmp_path)
     market = _market(tmp_path)
     assert current_portfolio(service.load(), sqlite_path=market, now=NOW).total_capital_yen is None
@@ -311,22 +309,8 @@ def test_confirmed_conversion_connects_portfolio_and_new_proposal_inputs(tmp_pat
     portfolio = current_portfolio(service.load(), sqlite_path=market, now=NOW)
     assert portfolio.total_capital_yen == 1000000
     assert portfolio.holdings[0].quantity == 200
-    with closing(connect_read_only(tmp_path / "app.sqlite")) as connection:
-        connection.execute("BEGIN")
-        inputs = collect_proposal_inputs(
-            connection,
-            tickers=(),
-            proposal_id="",
-            now=NOW,
-            current_listing=None,
-            sqlite_path=market,
-            budget_min_yen=200000,
-            budget_max_yen=300000,
-        )
-    assert inputs.positions[0].quantity == 200
-    assert inputs.positions[0].quantity_basis_confirmed
-    assert inputs.positions[0].cost_yen == 100000
-    assert inputs.total_capital_yen == 1000000
+    assert portfolio.holdings[0].deployed_cost_yen == 100000
+    assert portfolio.holdings[0].market_value_yen is not None
     _sell(service, 200, "full-sale")
     assert (
         current_portfolio(service.load(), sqlite_path=market, now=NOW).total_capital_yen == 1010000
@@ -647,33 +631,12 @@ def test_closed_position_keeps_received_contradiction_after_confirmed_conversion
         current_portfolio(service.load(), sqlite_path=market, now=NOW)
 
 
-def test_share_conversion_never_rewrites_the_original_proposal(tmp_path):
-    from tests.helpers.proposal import (
-        PUBLISHED,
-        backend_case,
-        read_saved_proposal,
-        reviewed_proposal,
-    )
-
-    from baibai_engine.investment_judgment.trade_proposal.contracts import proposal_draft_sha256
-    from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-
-    case = backend_case(tmp_path, holding=True)
-    saved = TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
-    ).publish(reviewed_proposal(case, action="hold"))
-    original = saved.model_dump(mode="json")
-    original_sha = proposal_draft_sha256(saved)
-    # A subsequent human-confirmed unit change must not restate the terms in a saved decision.
-    updated = _apply(
-        LedgerStoreService(case.app),
-        basis_date=date(2026, 10, 16),
-        confirmed_at=datetime.fromisoformat("2026-10-16T18:00:00+09:00"),
-    )
-    assert updated.schema_version == 4
-    recovered = read_saved_proposal(proposal_id=saved.proposal_id, db_path=case.app)
-    assert recovered.model_dump(mode="json") == original
-    assert proposal_draft_sha256(recovered) == original_sha
+def test_share_conversion_preserves_the_original_broker_fill(tmp_path):
+    service = _service(tmp_path)
+    before = next(e for e in service.load().events if e.type == "execution")
+    assert before.quantity == 100
+    assert before.price_yen == Decimal("1000")
+    after = _apply(service)
+    assert after.schema_version == 4
+    assert next(e for e in after.events if e.type == "execution") == before
+    assert sum(lot.quantity for lot in _state(service).lots["1234"]) == 200

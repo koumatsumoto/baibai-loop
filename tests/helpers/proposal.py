@@ -1,9 +1,7 @@
 """正式writerと現行schemaで作る投資提案の合成fixture。"""
 
-import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,19 +18,8 @@ from baibai_engine.investment_judgment.trade_proposal.scaffold import scaffold_p
 from baibai_engine.investment_judgment.trade_proposal.warnings import build_proposal_warnings
 from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.machine_analysis.observations.stocks.listing_master import (
-    JapanListingAttributes,
-    ListingMasterRow,
-    ListingSlice,
-)
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    CurrentListingMarket,
-    encode_current_listing_master,
-    read_local_listing_master,
-)
 from baibai_engine.portfolio.ledger.events import OpeningBalanceEvent, PortfolioLedgerDocument
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-from baibai_engine.storage.sqlite.application.write import initialize_database
 from tests.helpers.assessment_v1 import (
     assessment_id,
     pair_payload,
@@ -40,51 +27,18 @@ from tests.helpers.assessment_v1 import (
 )
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.generated_selection import seed_generated_selection
-from tests.helpers.screening_sqlite import add_source_coverage, seed_daily_bars
+from tests.helpers.jp_portfolio_inputs import (
+    PREPARED,
+    read_jp_listing,
+    seed_portfolio_inputs,
+    write_jp_listing,
+)
 
-PREPARED = datetime.fromisoformat("2026-10-14T16:10:00+09:00")
+read_jp_proposal_listing = read_jp_listing
+write_jp_proposal_listing = write_jp_listing
+
 PUBLISHED = datetime.fromisoformat("2026-10-14T16:20:00+09:00")
 PROPOSAL_ID = "investment-proposal-00000000-0000-4000-8000-000000000003"
-
-
-def write_jp_proposal_listing(
-    path: Path,
-    *,
-    tickers=("1234",),
-    received_at=PREPARED,
-    session=None,
-    market_segment="Prime",
-    product_category="011",
-    sector="情報・通信業",
-) -> CurrentListingMarket:
-    current = CurrentListingMarket(
-        ListingSlice(
-            "JP",
-            session or received_at.date(),
-            tuple(
-                ListingMasterRow(
-                    ("XTKS", f"{ticker}0"),
-                    "合成企業",
-                    "common_stock" if product_category == "011" else "etf",
-                    "listed",
-                    japan=JapanListingAttributes(product_category, market_segment, sector),
-                )
-                for ticker in tickers
-            ),
-        ),
-        "jquants",
-        received_at,
-        max(1, len(tickers)),
-    )
-    path.write_bytes(encode_current_listing_master({"JP": current}))
-    return current
-
-
-def read_jp_proposal_listing(path: Path) -> CurrentListingMarket | None:
-    try:
-        return read_local_listing_master(path).get("JP")
-    except FileNotFoundError:
-        return None
 
 
 def seed_context_ledger(app: Path, at: datetime) -> None:
@@ -129,97 +83,20 @@ def backend_case(
     models=(),
 ):
     """実writerで固定選定/Operationと評価・Reviewのpairを作る。新Operation行のSQL seedはしない。"""
-    app, market = tmp_path / "app.sqlite", tmp_path / "market.sqlite"
-    initialize_database(app)
-    events = [
-        {
-            "type": "opening_balance",
-            "event_id": "synthetic-opening",
-            "occurred_at": opening_at,
-            "amount_yen": cash_yen,
-        }
-    ]
-    if holding:
-        events.extend(
-            [
-                {
-                    "type": "reservation",
-                    "event_id": "synthetic-initial-order",
-                    "reservation_id": "synthetic-initial-reservation",
-                    "order_id": "synthetic-initial-broker-order",
-                    "occurred_at": "2026-10-14T09:01:00+09:00",
-                    "ticker": "1234",
-                    "side": "buy",
-                    "sector": "情報・通信業",
-                    "common_factors": ["domestic-demand"],
-                    "decision_reference": "synthetic-retained-reference",
-                    "quantity": 100,
-                    "price_guard_yen": "900",
-                    "expires_at": "2026-10-14T15:30:00+09:00",
-                },
-                {
-                    "type": "execution",
-                    "event_id": "synthetic-initial-fill",
-                    "execution_id": "synthetic-initial-execution",
-                    "occurred_at": "2026-10-14T09:02:00+09:00",
-                    "ticker": "1234",
-                    "side": "buy",
-                    "reservation_id": "synthetic-initial-reservation",
-                    "decision_reference": "synthetic-retained-reference",
-                    "quantity": 100,
-                    "price_yen": "900",
-                },
-            ]
-        )
-        if active_sell:
-            events.append(
-                {
-                    "type": "reservation",
-                    "event_id": "synthetic-sell-order",
-                    "reservation_id": "synthetic-sell-reservation",
-                    "order_id": "synthetic-sell-broker-order",
-                    "occurred_at": "2026-10-14T09:03:00+09:00",
-                    "ticker": "1234",
-                    "side": "sell",
-                    "sector": "情報・通信業",
-                    "common_factors": ["domestic-demand"],
-                    "decision_reference": None,
-                    "quantity": 100,
-                    "price_guard_yen": "800",
-                    "expires_at": "2026-10-15T15:30:00+09:00",
-                }
-            )
-    ledger = PortfolioLedgerDocument.model_validate(
-        {
-            "schema_version": 3,
-            "portfolio_scope": "repository_only",
-            "as_of": "2026-10-14T15:00:00+09:00",
-            "events": events,
-        }
+    source = seed_portfolio_inputs(
+        tmp_path,
+        holding=holding,
+        active_sell=active_sell,
+        cash_yen=cash_yen,
+        opening_at=opening_at,
+        tickers=tickers,
     )
-    seed_ledger(app, ledger)
-    listing_path = tmp_path / "current-listings.json"
-    write_jp_proposal_listing(listing_path, tickers=tickers)
-    seed_daily_bars(market, [(ticker, "2026-10-14", 1100.0, 1.0) for ticker in tickers])
-    with closing(sqlite3.connect(market)) as connection, connection:
-        connection.executemany(
-            "INSERT INTO jquants_market_calendar(day,holiday_division) VALUES (?,?)",
-            [
-                (
-                    (PREPARED.date() + timedelta(days=offset)).isoformat(),
-                    int((PREPARED.date() + timedelta(days=offset)).weekday() < 5),
-                )
-                for offset in range(16)
-            ],
-        )
-        add_source_coverage(
-            connection,
-            source="jquants_market_calendar",
-            coverage_key="synthetic-proposal-calendar",
-            min_date=PREPARED.date().isoformat(),
-            max_date=(PREPARED.date() + timedelta(days=15)).isoformat(),
-            record_count=16,
-        )
+    app, market, ledger, listing_path = (
+        source.app,
+        source.market,
+        source.ledger,
+        source.listing_path,
+    )
     document, review = pair_payload(
         as_of=assessment_as_of,
         quote_as_of=assessment_quote_as_of,
@@ -285,7 +162,7 @@ def backend_case(
         app=app,
         market=market,
         listing_path=listing_path,
-        listing_reader=partial(read_jp_proposal_listing, listing_path),
+        listing_reader=source.listing_reader,
         listing_args=["--current-listing-master", str(listing_path)],
         runs=runs,
         ledger=ledger,
