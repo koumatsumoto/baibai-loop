@@ -11,7 +11,7 @@ from baibai_engine.cli.investment_judgment import build_parser as jp_research_pa
     [
         (
             jp_research_parser,
-            ("selection-context", "stock-assessment-evaluate"),
+            ("selection-context", "calculate"),
             (
                 "trade-proposal-context",
                 "trade-proposal-compare-holdings",
@@ -25,6 +25,7 @@ from baibai_engine.cli.investment_judgment import build_parser as jp_research_pa
                 "stock-assessment-scaffold",
                 "independent-review-scaffold",
                 "stock-assessment-promote",
+                "stock-assessment-evaluate",
             ),
         ),
         (

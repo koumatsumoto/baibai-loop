@@ -18,7 +18,7 @@ def _choices(parser) -> set[str]:
     return set(subparsers.choices)
 
 
-def test_research_cli_exposes_selection_and_assessment_without_trade_instructions() -> None:
+def test_research_cli_exposes_research_inputs_without_trade_instructions() -> None:
     choices = _choices(build_research_parser())
     assert {
         "market-context",
@@ -26,7 +26,6 @@ def test_research_cli_exposes_selection_and_assessment_without_trade_instruction
         "company-research",
         "shared-context",
         "calculate",
-        "stock-assessment-evaluate",
     } <= choices
     assert not any(name.startswith("trade-proposal-") for name in choices)
 

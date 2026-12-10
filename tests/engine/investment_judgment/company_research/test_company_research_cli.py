@@ -3,6 +3,8 @@
 import json
 from datetime import datetime
 
+import pytest
+
 from baibai_engine.cli.investment_judgment import main
 
 NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
@@ -141,3 +143,14 @@ def test_partial_authoring_and_revisit_cli(tmp_path, capsys):
     scaffold["document"]["unresolved_questions"] = ["変更済みの別内容"]
     draft.write_text(json.dumps(scaffold), encoding="utf-8")
     assert main([*prefix, "save", str(draft), "--db", str(path)], now=NOW) == 4
+
+
+def test_exact_company_research_rejects_an_assessment_id_without_opening_app(tmp_path):
+    app = tmp_path / "app.sqlite"
+    with pytest.raises(SystemExit) as rejected:
+        main(
+            ["company-research", "get", "--assessment-id", "old-assessment", "--db", str(app)],
+            now=NOW,
+        )
+    assert rejected.value.code == 2
+    assert not app.exists()

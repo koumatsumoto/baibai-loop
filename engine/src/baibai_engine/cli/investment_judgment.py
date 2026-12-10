@@ -36,7 +36,6 @@ _DELEGATES = {
     "market-context": ("baibai_engine.cli.market_assessment", True),
     "shared-context": ("baibai_engine.cli.shared_model_context", False),
     "calculate": ("baibai_engine.cli.assessment_calculation", False),
-    "stock-assessment-evaluate": ("baibai_engine.cli.stock_assessment", True),
 }
 
 
@@ -103,7 +102,6 @@ def build_parser() -> argparse.ArgumentParser:
     context_parser.add_argument("--db", type=Path)
     context_parser.add_argument("--runs-path", type=Path, default=RUNS_DB_PATH)
     context_parser.add_argument("--out", type=Path)
-    delegate("stock-assessment-evaluate", "evaluate a Stock Assessment draft (read-only)")
     delegate("calculate", "calculate draft numbers from typed inputs (JSON, no writes)")
     return parser
 
