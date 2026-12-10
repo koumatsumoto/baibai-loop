@@ -2,7 +2,6 @@
 
 import json
 
-import pytest
 from tests.engine.investment_judgment.company_research.brief_data import (
     NOW,
     make_hypothesis,
@@ -14,10 +13,7 @@ from baibai_engine.investment_judgment.company_research.context import company_c
 from baibai_engine.investment_judgment.company_research.query import research_catalog
 
 
-@pytest.mark.parametrize("kind", ["research", "assessment"])
-def test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_unknowns(
-    tmp_path, kind
-):
+def test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_unknowns(tmp_path):
     path = tmp_path / "app"
     sources = [make_source("company"), make_source("external", day="2026-08-31", local=True)]
     hypotheses = [
@@ -25,10 +21,10 @@ def test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_
         make_hypothesis("外部値は同じ対象期・基準の独立予想か", ["external", "company"]),
         make_hypothesis("未取得の業界見通しが計画を支持するか", []),
     ]
-    context = save_evidence_context(path, kind, sources, hypotheses)
+    context = save_evidence_context(path, sources, hypotheses)
     retained = context.model_dump_json()
     before = path.read_bytes()
-    brief = research_catalog(path, as_of=NOW.date(), known_at=NOW)["items"][0][kind]
+    brief = research_catalog(path, as_of=NOW.date(), known_at=NOW)["items"][0]["research"]
     expected = {
         source["source_id"]: {
             key: source[key] for key in ("source_id", "source_tier", "as_of", "retrieved_at")
@@ -53,18 +49,15 @@ def test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("kind", ["research", "assessment"])
-def test_hypothesis_citations_are_bounded_explicitly_without_changing_retained_context(
-    tmp_path, kind
-):
+def test_hypothesis_citations_are_bounded_explicitly_without_changing_retained_context(tmp_path):
     sources = [make_source(f"source-{index}") for index in range(6)]
     hypotheses = [
         make_hypothesis(f"仮説{index}" * 100, [source["source_id"] for source in sources])
         for index in range(6)
     ]
-    context = save_evidence_context(tmp_path / "app", kind, sources, hypotheses)
+    context = save_evidence_context(tmp_path / "app", sources, hypotheses)
     retained = context.model_dump_json()
-    brief = company_context_brief(context)[kind]
+    brief = company_context_brief(context)["research"]
     assert len(brief["hypotheses"]) == 3
     for hypothesis in brief["hypotheses"]:
         assert len(hypothesis["statement"]) == 240
@@ -77,8 +70,7 @@ def test_hypothesis_citations_are_bounded_explicitly_without_changing_retained_c
     assert context.model_dump_json() == retained
 
 
-@pytest.mark.parametrize("kind", ["research", "assessment"])
-def test_same_external_ref_is_bounded_without_locator_or_source_clock_collapse(tmp_path, kind):
+def test_same_external_ref_is_bounded_without_locator_or_source_clock_collapse(tmp_path):
     sources = [
         make_source(f"copy-{index}", day="2026-08-31" if index else "2026-10-14")
         for index in range(6)
@@ -93,7 +85,6 @@ def test_same_external_ref_is_bounded_without_locator_or_source_clock_collapse(t
     sources.append(make_source("different-ref"))
     context = save_evidence_context(
         tmp_path / "app",
-        kind,
         sources,
         [
             make_hypothesis("出典の違いを確認する", ["copy-0", "copy-1", "local"]),
@@ -101,7 +92,7 @@ def test_same_external_ref_is_bounded_without_locator_or_source_clock_collapse(t
         ],
     )
     original = context.model_dump_json()
-    brief = company_context_brief(context)[kind]
+    brief = company_context_brief(context)["research"]
     first, second, local_brief = brief["hypotheses"][0]["sources"]
     assert first["source_tier"] == "primary"
     assert second["source_tier"] == "secondary"

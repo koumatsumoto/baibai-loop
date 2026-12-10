@@ -1,25 +1,16 @@
-"""再訪時の材料。未review研究と過去のreview済み評価を別枠で表す。"""
+"""銘柄を再調査するための部分調査と、その発見表示。"""
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field
 
 from baibai_engine.investment_judgment.company_research.contracts import (
     HypothesisCheck,
-    ObservedFact,
-    ResearchFindings,
     Source,
 )
 from baibai_engine.investment_judgment.company_research.document import ResearchRecord
-from baibai_engine.investment_judgment.contracts import NonEmptyStr
-from baibai_engine.investment_judgment.stock_assessment.document import AssessmentRef
-from baibai_engine.investment_judgment.stock_assessment.price_value import (
-    PriceValueCase,
-    recorded_price_observation,
-)
 
 
 class _Context(BaseModel):
@@ -42,87 +33,12 @@ class AvailableResearch(_Context):
     record: ResearchRecord
 
 
-class AssessmentValuationContext(_Context):
-    status: Literal["resolved", "unresolved"]
-    unresolved_reason: str | None
-
-
-class HistoricalPriceCase(_Context):
-    # The containing assessment already retains the observed facts, including alternate quotes.
-    market_price_fact_id: NonEmptyStr | None
-    case: PriceValueCase
-
-    def brief(self, facts: tuple[ObservedFact, ...]) -> dict[str, JsonValue]:
-        quote = next((fact for fact in facts if fact.fact_id == self.market_price_fact_id), None)
-        result = self.case.model_dump(mode="json")
-        result.setdefault("acquisition_limit", None)
-        result["observed_quote"] = recorded_price_observation(quote)
-        # Keep the authored price reversal together with its qualifications; the general
-        # business argument/evidence list is only a pointer to the same exact pair.
-        conditions = self.case.price_compatible_conditions
-        if conditions is not None and len(conditions) > 400:
-            result["price_compatible_conditions"] = conditions[:399] + "…"
-            result["price_compatible_conditions_truncated"] = True
-        if len(self.case.value_fact_ids) > 3:
-            result["value_fact_ids"] = list(self.case.value_fact_ids[:3])
-            result["value_fact_ids_omitted"] = len(self.case.value_fact_ids) - 3
-        return result
-
-
-class AssessmentReviewContext(_Context):
-    reviewed_at: AwareDatetime
-    primary_source_check: Literal["verified", "partially_verified", "unverified"]
-    checked_source_ids: tuple[NonEmptyStr, ...]
-    review_scope: NonEmptyStr
-    strongest_countercase: NonEmptyStr
-    uncertainty_acceptance_reason: NonEmptyStr | None
-
-
-class AvailableAssessment(_Context):
-    status: Literal["available"] = "available"
-    role: Literal["historical_reviewed_assessment_not_current_readiness"] = (
-        "historical_reviewed_assessment_not_current_readiness"
-    )
-    reference: AssessmentRef
-    ticker: str
-    as_of: date
-    published_at: AwareDatetime
-    stance: Literal["supported", "uncertain", "unsupported"]
-    sources: tuple[Source, ...]
-    facts: tuple[ObservedFact, ...]
-    findings: ResearchFindings
-    # 旧固定 Selection は未記録のまま保持し、現在の評価から補完しない。
-    strongest_countercase: NonEmptyStr | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-
-    valuation_context: AssessmentValuationContext | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-
-    historical_price_case: HistoricalPriceCase | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-
-    independent_review: AssessmentReviewContext | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-
-    invalidation_conditions: tuple[NonEmptyStr, ...] | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-
-
 class CompanyContext(_Context):
     research: Annotated[AvailableResearch | NotFound | Unreadable, Field(discriminator="status")]
-    assessment: Annotated[
-        AvailableAssessment | NotFound | Unreadable, Field(discriminator="status")
-    ]
 
 
 def company_context_brief(context: CompanyContext) -> dict[str, object]:
     """有限の発見表示。直近資料日を全根拠の再確認済みとせず、全文はexact refで読む。"""
-    result: dict[str, object] = {}
     research = context.research
     if isinstance(research, AvailableResearch):
         record = research.record
@@ -147,103 +63,8 @@ def company_context_brief(context: CompanyContext) -> dict[str, object]:
                 "text_truncated": len(note.text) > 400,
                 **_source_brief(note.source_ids, document.sources),
             }
-        result["research"] = research_brief
-    else:
-        result["research"] = _absence_brief(research)
-    assessment = context.assessment
-    if isinstance(assessment, AvailableAssessment):
-        result["assessment"] = {
-            "status": assessment.status,
-            "role": assessment.role,
-            "reference": assessment.reference.model_dump(mode="json"),
-            "as_of": assessment.as_of.isoformat(),
-            "published_at": assessment.published_at.isoformat(),
-            "stance": assessment.stance,
-            **(
-                {
-                    "strongest_countercase": assessment.strongest_countercase[:400],
-                    "strongest_countercase_truncated": len(assessment.strongest_countercase) > 400,
-                }
-                if assessment.strongest_countercase is not None
-                else {}
-            ),
-            **(
-                {
-                    "invalidation_conditions": [
-                        {"text": text[:400], "text_truncated": len(text) > 400}
-                        for text in assessment.invalidation_conditions[:3]
-                    ],
-                    "invalidation_conditions_omitted": max(
-                        0, len(assessment.invalidation_conditions) - 3
-                    ),
-                }
-                if assessment.invalidation_conditions is not None
-                else {}
-            ),
-            **(
-                {
-                    "independent_review": _review_brief(
-                        assessment.independent_review, assessment.sources
-                    )
-                }
-                if assessment.independent_review is not None
-                else {}
-            ),
-            **(
-                {"valuation_context": _valuation_brief(assessment.valuation_context)}
-                if assessment.valuation_context is not None
-                else {}
-            ),
-            **(
-                {"price_value_case": assessment.historical_price_case.brief(assessment.facts)}
-                if assessment.historical_price_case is not None
-                else {}
-            ),
-            "business_understanding": assessment.findings.business_understanding[:400],
-            "value_gap_explanation": assessment.findings.value_gap_explanation[:400],
-            "value_gap_explanation_truncated": len(assessment.findings.value_gap_explanation) > 400,
-            "realization": {
-                "mechanism": assessment.findings.realization.mechanism[:400],
-                "timing": assessment.findings.realization.timing,
-                "timing_reason": assessment.findings.realization.timing_reason[:240],
-                "delay_risk": assessment.findings.realization.delay_risk[:240],
-            },
-            **_hypotheses_brief(assessment.findings.hypotheses, assessment.sources),
-            **_questions_brief(assessment.findings.unresolved_questions),
-            "source_dates": sorted({item.as_of.isoformat() for item in assessment.sources})[-3:],
-            "display": "brief_only; use exact reference for all evidence and counterarguments",
-        }
-    else:
-        result["assessment"] = _absence_brief(assessment)
-    return result
-
-
-def _valuation_brief(valuation: AssessmentValuationContext) -> dict[str, object]:
-    reason = valuation.unresolved_reason
-    return {
-        "status": valuation.status,
-        "unresolved_reason": reason[:400] if reason is not None else None,
-        "unresolved_reason_truncated": reason is not None and len(reason) > 400,
-    }
-
-
-def _review_brief(
-    review: AssessmentReviewContext, sources: tuple[Source, ...]
-) -> dict[str, object]:
-    return {
-        "reviewed_at": review.reviewed_at.isoformat(),
-        "primary_source_check": review.primary_source_check,
-        **{
-            name: {"text": text[:400], "text_truncated": len(text) > 400}
-            for name, text in (
-                ("review_scope", review.review_scope),
-                ("strongest_countercase", review.strongest_countercase),
-                ("uncertainty_acceptance_reason", review.uncertainty_acceptance_reason),
-            )
-            if text is not None
-        },
-        **_source_brief(review.checked_source_ids, sources),
-    }
+        return {"research": research_brief}
+    return {"research": _absence_brief(research)}
 
 
 def _questions_brief(questions: tuple[str, ...]) -> dict[str, object]:

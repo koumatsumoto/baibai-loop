@@ -89,7 +89,7 @@ def test_partial_authoring_and_revisit_cli(tmp_path, capsys):
     )
     context = json.loads(capsys.readouterr().out)
     assert context["research"]["record"] == saved
-    assert context["assessment"]["status"] == "not_found"
+    assert set(context) == {"research"}
     assert (
         main(
             [

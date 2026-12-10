@@ -24,14 +24,13 @@ def _hypotheses(results):
     ]
 
 
-@pytest.mark.parametrize("kind", ["research", "assessment"])
-def test_later_refutation_and_unknown_are_excerpts_in_original_relative_order(tmp_path, kind):
+def test_later_refutation_and_unknown_are_excerpts_in_original_relative_order(tmp_path):
     path = tmp_path / "app"
     hypotheses = _hypotheses(["supported"] * 3 + ["refuted", "unresolved"])
-    context = save_evidence_context(path, kind, [make_source("same-source")], hypotheses)
+    context = save_evidence_context(path, [make_source("same-source")], hypotheses)
     original = context.model_dump_json()
     before = path.read_bytes()
-    brief = company_context_brief(context)[kind]
+    brief = company_context_brief(context)["research"]
     assert [row["statement"] for row in brief["hypotheses"]] == [
         item["statement"] for item in (hypotheses[0], hypotheses[3], hypotheses[4])
     ]
@@ -39,24 +38,19 @@ def test_later_refutation_and_unknown_are_excerpts_in_original_relative_order(tm
     assert brief["hypotheses_omitted"] == 2
     assert brief["omitted_hypothesis_results"] == ["supported"]
     assert "exact reference" in brief["display"]
-    assert brief["role"] == (
-        "unreviewed_research"
-        if kind == "research"
-        else "historical_reviewed_assessment_not_current_readiness"
-    )
+    assert brief["role"] == "unreviewed_research"
     brief["omitted_hypothesis_results"].clear()
     brief["hypotheses"][0]["result"] = "refuted"
     assert context.model_dump_json() == original
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("kind", ["research", "assessment"])
-def test_omission_result_kinds_are_bounded_not_independent_votes(tmp_path, kind):
+def test_omission_result_kinds_are_bounded_not_independent_votes(tmp_path):
     results = ["supported"] * 3 + ["refuted"] * 20 + ["unresolved", "supported"]
     context = save_evidence_context(
-        tmp_path / "app", kind, [make_source("same-source")], _hypotheses(results)
+        tmp_path / "app", [make_source("same-source")], _hypotheses(results)
     )
-    brief = company_context_brief(context)[kind]
+    brief = company_context_brief(context)["research"]
     assert len(brief["hypotheses"]) == 3
     assert brief["hypotheses_omitted"] == 22
     assert brief["omitted_hypothesis_results"] == ["refuted", "supported"]
@@ -64,13 +58,12 @@ def test_omission_result_kinds_are_bounded_not_independent_votes(tmp_path, kind)
     assert "result_counts" not in brief
 
 
-@pytest.mark.parametrize("kind", ["research", "assessment"])
 @pytest.mark.parametrize("count", [1, 3])
-def test_untruncated_old_record_does_not_get_synthetic_omission_fields(tmp_path, kind, count):
+def test_untruncated_old_record_does_not_get_synthetic_omission_fields(tmp_path, count):
     context = save_evidence_context(
-        tmp_path / "app", kind, [make_source("same-source")], _hypotheses(["unresolved"] * count)
+        tmp_path / "app", [make_source("same-source")], _hypotheses(["unresolved"] * count)
     )
-    brief = company_context_brief(context)[kind]
+    brief = company_context_brief(context)["research"]
     assert len(brief["hypotheses"]) == count
     assert "hypotheses_omitted" not in brief
     assert "omitted_hypothesis_results" not in brief
@@ -105,7 +98,6 @@ def test_same_selection_context_exposes_omission_without_changing_candidates_or_
     app, runs = tmp_path / "app", tmp_path / "runs"
     context = save_evidence_context(
         app,
-        "research",
         [make_source("same-source")],
         _hypotheses(["supported"] * 3 + ["refuted"]),
     )
@@ -140,15 +132,10 @@ def test_same_selection_context_exposes_omission_without_changing_candidates_or_
         (["refuted", "supported", "unresolved"], [0, 1, 2]),
     ],
 )
-@pytest.mark.parametrize("kind", ["research", "assessment"])
-def test_result_coverage_does_not_prioritize_a_result_or_count_votes(
-    tmp_path, kind, results, indices
-):
+def test_result_coverage_does_not_prioritize_a_result_or_count_votes(tmp_path, results, indices):
     hypotheses = _hypotheses(results)
-    context = save_evidence_context(
-        tmp_path / "app", kind, [make_source("same-source")], hypotheses
-    )
-    brief = company_context_brief(context)[kind]
+    context = save_evidence_context(tmp_path / "app", [make_source("same-source")], hypotheses)
+    brief = company_context_brief(context)["research"]
     assert [row["statement"] for row in brief["hypotheses"]] == [
         hypotheses[i]["statement"] for i in indices
     ]
@@ -156,16 +143,15 @@ def test_result_coverage_does_not_prioritize_a_result_or_count_votes(
     assert brief.get("hypotheses_omitted", 0) == len(results) - len(indices)
 
 
-@pytest.mark.parametrize("kind", ["research", "assessment"])
 @pytest.mark.parametrize("length", [239, 240, 241])
 def test_each_hypothesis_excerpt_reports_its_own_truncation_without_rewriting_evidence(
-    tmp_path, kind, length
+    tmp_path, length
 ):
     hypothesis = make_hypothesis("仮" * length, ["one"])
     hypothesis["reason"] = "根" * (480 - length)
-    context = save_evidence_context(tmp_path / "app", kind, [make_source("one")], [hypothesis])
+    context = save_evidence_context(tmp_path / "app", [make_source("one")], [hypothesis])
     original = context.model_dump_json()
-    brief = company_context_brief(context)[kind]
+    brief = company_context_brief(context)["research"]
     item = brief["hypotheses"][0]
     assert item["statement"] == hypothesis["statement"][:240]
     assert item["reason"] == hypothesis["reason"][:240]
@@ -177,14 +163,13 @@ def test_each_hypothesis_excerpt_reports_its_own_truncation_without_rewriting_ev
     assert context.model_dump_json() == original
 
 
-@pytest.mark.parametrize("kind", ["research", "assessment"])
 def test_unicode_excerpt_retains_existing_codepoint_boundary_without_fetching_more_sources(
-    tmp_path, kind
+    tmp_path,
 ):
     hypothesis = make_hypothesis("株" * 239 + "😀末尾の限定", [])
     hypothesis["reason"] = "未" * 239 + "株限定"
-    context = save_evidence_context(tmp_path / "app", kind, [], [hypothesis])
-    item = company_context_brief(context)[kind]["hypotheses"][0]
+    context = save_evidence_context(tmp_path / "app", [], [hypothesis])
+    item = company_context_brief(context)["research"]["hypotheses"][0]
     assert item["statement"] == "株" * 239 + "😀"
     assert item["reason"] == "未" * 239 + "株"
     assert item["statement_truncated"] is True

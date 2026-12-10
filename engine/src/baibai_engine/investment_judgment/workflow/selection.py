@@ -21,7 +21,6 @@ from pydantic import (
 )
 
 from baibai_engine.investment_judgment.company_research.context import (
-    AvailableAssessment,
     AvailableResearch,
     CompanyContext,
 )
@@ -244,14 +243,6 @@ class GeneratedResearchSelectionV5(_Contract):
                     or record.recorded_at > self.input_known_at
                 ):
                     raise ValueError("saved Research differs from ticker or cutoff")
-            if isinstance(context.assessment, AvailableAssessment):
-                assessment = context.assessment
-                if (
-                    assessment.ticker != ticker
-                    or assessment.as_of > self.research_as_of
-                    or assessment.published_at > self.input_known_at
-                ):
-                    raise ValueError("saved Assessment differs from ticker or cutoff")
         return self
 
     @model_validator(mode="after")
