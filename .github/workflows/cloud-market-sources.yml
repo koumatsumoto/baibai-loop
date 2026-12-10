@@ -83,6 +83,10 @@ jobs:
               print('asof=' + day.isoformat(), file=stream)
               print('edinet_all=' + str(not slot and source == 'all').lower(), file=stream)
           PY
+          if [[ -n "$SCHEDULE" ]]; then
+            read -r minute hour _ <<< "$SCHEDULE"
+            printf '定期取得枠 **%02d:%02d UTC** / GitHubのrun作成時刻 `%s`（原本受領時刻ではありません）。\n' "$hour" "$minute" "$RUN_CREATED_AT" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   source:
     needs: plan
