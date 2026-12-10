@@ -46,6 +46,16 @@ describe('published opportunities', () => {
     expect(html).not.toMatch(/bucket\.r2|買付株数|現金残高|投入金額|発注指値/)
   })
 
+  it('leads with the conclusion and rationale and links directly to its single countercase', () => {
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item }))
+    const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
+    expect(headings.slice(0, 3)).toEqual(['割安度は未確定', '評価の根拠', '価格と評価価値'])
+    const target = html.match(/href="#([^"]+)">この評価への反証を読む<\/a>/)?.[1]
+    expect(target).toBeTruthy()
+    expect(html).toContain(`id="${target}" tabindex="-1">反証</h3>`)
+    expect(headings.filter(title => title === '反証')).toHaveLength(1)
+  })
+
   it('links the public EDINET filing PDF from a Japanese opportunity report', () => {
     const url = 'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf'
     const jp = { ...item, market: 'JP', currency: 'JPY', ticker: '5078', evidence: [{ label: '半期報告書', public_url: url }] }

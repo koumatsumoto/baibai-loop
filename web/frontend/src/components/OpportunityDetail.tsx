@@ -1,3 +1,5 @@
+import { useId } from 'react'
+
 import { OPPORTUNITY_CONCLUSIONS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatFraction, formatLocalAmount } from '../lib/format'
@@ -5,6 +7,7 @@ import { OpportunityModelChart } from './OpportunityModelChart'
 import { SectionCard } from './SectionCard'
 
 export function OpportunityDetail({ item }: { item: OpportunityItem }) {
+  const countercaseId = useId()
   const { currency } = item
   return (
     <SectionCard title={`${item.ticker} · ${item.share_class}`} padded>
@@ -13,6 +16,11 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
           <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
           <p className="mt-1 text-sm text-muted-foreground">評価基準日 <time dateTime={item.as_of}>{item.as_of}</time> · 評価期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></p>
         </div>
+        <section>
+          <h3 className="font-medium">評価の根拠</h3>
+          <p className="whitespace-pre-line">{item.rationale}</p>
+          <a className="text-sm underline" href={`#${countercaseId}`}>この評価への反証を読む</a>
+        </section>
         <section className="grid gap-2">
           <h3 className="font-semibold">価格と評価価値</h3>
           <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
@@ -35,10 +43,9 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
             </p>
           )}
         </section>
-        <section><h3 className="font-medium">評価の根拠</h3><p className="whitespace-pre-line">{item.rationale}</p></section>
         <OpportunityModelChart assessments={item.model_assessments} />
         <div className="grid gap-4">
-          <section><h3 className="font-medium">反証</h3><p className="whitespace-pre-line">{item.countercase}</p></section>
+          <section><h3 className="scroll-mt-16 font-medium" id={countercaseId} tabIndex={-1}>反証</h3><p className="whitespace-pre-line">{item.countercase}</p></section>
           <section><h3 className="font-medium">再評価する条件</h3><p className="whitespace-pre-line">{item.revisit_when}</p></section>
           {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="whitespace-pre-line">{item.gi_effect}</p></section>}
         </div>
