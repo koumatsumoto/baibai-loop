@@ -9,9 +9,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from tests.helpers.jp_portfolio_inputs import seed_portfolio_inputs
 from tests.helpers.lake_policy import narrow_release_policy
 from tests.helpers.outcome_publication import _publication
-from tests.helpers.proposal import backend_case
 from tests.helpers.screening_sqlite import add_source_coverage, seed_daily_bars
 
 from baibai_engine.portfolio.performance.store import PortfolioOutcomeStore
@@ -46,7 +46,7 @@ NOW = datetime.fromisoformat("2026-10-16T18:00:00+09:00")
 
 @pytest.fixture
 def portfolio_lake(tmp_path, monkeypatch, request):
-    case = backend_case(tmp_path / "source", holding=True)
+    case = seed_portfolio_inputs(tmp_path / "source", holding=True)
     PortfolioOutcomeStore(case.app).publish(_publication())
     missing = getattr(request, "param", "none")
     seed_daily_bars(

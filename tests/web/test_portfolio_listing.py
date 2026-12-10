@@ -5,9 +5,8 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from tests.helpers.jp_portfolio_inputs import seed_portfolio_inputs
 from tests.helpers.outcome_publication import _publication
-from tests.helpers.proposal import backend_case
-from tests.helpers.proposal_records import records_case as records_case
 from tests.helpers.screening_sqlite import seed_daily_bars
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
@@ -49,7 +48,7 @@ from baibai_web.sources import db_sources
 def test_pinned_current_jp_master_changes_only_the_held_listing_display_name(
     tmp_path, mocker, caplog, state
 ):
-    case = backend_case(tmp_path, holding=True)
+    case = seed_portfolio_inputs(tmp_path, holding=True)
     PortfolioOutcomeStore(case.app).publish(_publication())
     if state == "closed_jst":
         # 00:30 Saturday in Tokyo, yet still Friday in UTC.

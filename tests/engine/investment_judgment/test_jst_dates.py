@@ -15,15 +15,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     assessment_core_hash,
     evaluate_assessment,
 )
-from baibai_engine.investment_judgment.trade_proposal.contracts import (
-    PositionInput,
-    QuoteInput,
-    RemainingReward,
-)
-from baibai_engine.investment_judgment.trade_proposal.holding_policy import (
-    evaluate_holding_proposal,
-)
-from baibai_engine.portfolio.policy import PORTFOLIO_POLICY
 
 JST_MORNING = "2026-10-14T08:30:00+09:00"
 UTC_MORNING = "2026-10-13T23:30:00Z"
@@ -130,53 +121,6 @@ def test_assessment_rejects_utc_date_that_is_next_day_in_tokyo():
         "market_price observation time mismatch"
         in _evaluate(assessment, review, now="2026-10-15T10:00:00+09:00").errors
     )
-
-
-@pytest.mark.parametrize(
-    ("price_date", "expected_action", "expected_reason"),
-    [
-        ("2026-10-14", "hold", "sufficient_remaining_reward"),
-        ("2026-10-13", "defer", "quote_missing_or_stale"),
-        ("2026-10-22", "defer", "quote_missing_or_stale"),
-    ],
-)
-def test_position_quote_age_uses_native_date_without_receipt_clock(
-    price_date, expected_action, expected_reason
-):
-    assessment_payload, _ = pair_payload(as_of="2026-10-21", quote_as_of="2026-10-14")
-    assessment = StockAssessmentDocument.model_validate(assessment_payload)
-    quote = QuoteInput(
-        ticker="1234",
-        price_yen=1000,
-        price_as_of=price_date,
-        price_basis="last_close_unadjusted",
-        source_ref="fixture",
-    )
-    result = evaluate_holding_proposal(
-        assessment,
-        position=PositionInput(
-            ticker="1234",
-            sector="情報・通信業",
-            common_factors=(),
-            quantity=100,
-            cost_yen=1000,
-            quantity_basis_confirmed=True,
-            original_investment_reason="合成の投資理由",
-        ),
-        as_of=datetime.fromisoformat("2026-10-21T17:00:00+09:00").date(),
-        quote=quote,
-        price_basis_confirmed=True,
-        remaining_reward=RemainingReward(status="sufficient", reason="残存見返りを確認"),
-        case_reassessment_reason="現在の仮説維持を確認",
-        primary_verified=True,
-        reviewed=True,
-        latest=True,
-        max_quote_age_days=PORTFOLIO_POLICY["valuation"]["market_price_max_age_days"],
-    )
-    assert (result.action, result.reason_code) == (expected_action, expected_reason)
-    assert (result.current_price_projection is not None) is (expected_action == "hold")
-    if result.current_price_projection is not None:
-        assert result.current_price_projection["price_as_of"] == "2026-10-14"
 
 
 def test_daily_close_needs_its_native_date_not_an_invented_clock():
