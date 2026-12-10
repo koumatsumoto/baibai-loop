@@ -1,6 +1,6 @@
 interface:
   display_name: "Baibai Investment Judgment"
-  short_description: "企業調査・銘柄評価・独立検証・売買提案"
-  default_prompt: "Use $investment-judgment to run this Baibai Loop operation."
+  short_description: "日米の候補・指定銘柄の割安度と見返りを調べ、独立査読して公開する"
+  default_prompt: "$investment-judgment を使い、日米の候補または指定銘柄について、企業の一次資料と市場環境から現在価格に対する一株の見返りと反証を調べ、独立査読した評価を公開する。"
 policy:
   allow_implicit_invocation: true
