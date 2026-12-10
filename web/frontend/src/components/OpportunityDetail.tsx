@@ -17,9 +17,9 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
           <h3 className="font-semibold">価格と評価価値</h3>
           <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
             <div><dt>比較価格（1株）</dt><dd>{formatLocalAmount(item.quote_price, currency)} · <time dateTime={item.quote_date}>{item.quote_date}</time></dd></div>
-            {item.current_value_per_share != null && <div><dt>現在の評価価値（1株）</dt><dd>{formatLocalAmount(item.current_value_per_share, currency)}</dd></div>}
+            {item.current_value_per_share != null && <div><dt>評価時点の1株価値</dt><dd>{formatLocalAmount(item.current_value_per_share, currency)}</dd></div>}
             {item.value_discount != null && <div><dt>割安度（評価価値に対して）</dt><dd>{formatFraction(item.value_discount)}</dd></div>}
-            {item.value_upside != null && <div><dt>現在の評価価値までの差（比較価格に対して）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
+            {item.value_upside != null && <div><dt>評価時点の1株価値までの差（比較価格に対して）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
           </dl>
         </section>
         <section className="grid gap-2">
