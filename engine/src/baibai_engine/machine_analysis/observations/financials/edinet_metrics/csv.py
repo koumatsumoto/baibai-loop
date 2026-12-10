@@ -35,7 +35,7 @@ def parse_csv_zip_metric_record(
     period_start: date | None = None,
     period_end: date | None = None,
 ) -> EdinetMetricRecord:
-    native_rows = _read_csv_zip_rows(content)
+    native_rows = read_csv_zip_rows(content)
     if not native_rows:
         return EdinetMetricRecord(
             ticker=ticker,
@@ -259,7 +259,7 @@ _TAGS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
+def read_csv_zip_rows(content: bytes) -> list[dict[str, str]]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
     except zipfile.BadZipFile as exc:
