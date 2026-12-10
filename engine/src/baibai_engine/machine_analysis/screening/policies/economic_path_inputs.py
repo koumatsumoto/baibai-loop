@@ -278,8 +278,13 @@ def project_economic_coordinates(
     # 利益と同じ期間の普通株/平均資本を実測したROEではない。
     pbr = _positive(financial.get("pbr"))
     financial_cap = _positive(financial.get("market_cap"))
+    book_basis = _text(_object(financial.get("book_equity")).get("statement_basis"))
+    profit_basis = earnings_read.statement_basis if earnings_read is not None else None
+    # 同じ時価総額でも、連結利益と単体簿価（またはその逆）は比較できない。
+    mixed_scope = {profit_basis, book_basis} == {"consolidated", "nonconsolidated"}
     if (
-        pbr is not None
+        not mixed_scope
+        and pbr is not None
         and y is not None
         and cap is not None
         and financial_cap is not None
