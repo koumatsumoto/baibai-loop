@@ -7,11 +7,8 @@ from datetime import timedelta
 from hashlib import sha256
 
 import pytest
-import yaml
 from tests.helpers import proposal as helper
-from tests.helpers.proposal import PROPOSAL_ID
 
-from baibai_engine.cli.investment_judgment import main as investment_cli
 from baibai_engine.investment_judgment.trade_proposal import service as service_owner
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     ProposalConflictError,
@@ -75,53 +72,6 @@ def _signed_omission(case, omitted_fields):
     assert proposal.payload() == raw
     assert proposal_draft_sha256(proposal) == raw["review"]["draft_sha256"]
     return proposal
-
-
-def test_current_cli_context_and_draft_keep_saved_windows_and_publish(case, tmp_path, capsys):
-    path = tmp_path / "proposal.yaml"
-    assert (
-        investment_cli(
-            [
-                "trade-proposal-context",
-                "--proposal-id",
-                PROPOSAL_ID,
-                "--operation-id",
-                case.operation.operation_id,
-                "--db",
-                str(case.app),
-                *case.listing_args,
-                "--sqlite-path",
-                str(case.market),
-                "--out",
-                str(path),
-            ],
-            now=helper.PREPARED,
-        )
-        == 0
-    )
-    context = json.loads(capsys.readouterr().out)
-    row = context["liquidity_context"][0]
-    assert yaml.safe_load(path.read_text())["liquidity_context"] == [row]
-    assert row["price_window_end"] == "2026-10-07"
-    assert row["analysis_as_of"] == "2026-10-14"
-    assert row["adv_yen"] == "100000000.0"
-    assert row["turnover_window"] == {
-        "start_date": "2026-09-10",
-        "end_date": "2026-10-07",
-        "price_bar_count": 20,
-        "valid_turnover_count": 19,
-        "median_yen": "100000000.0",
-    }
-    proposal = helper.reviewed_proposal(case)
-    assert proposal.payload()["liquidity_context"] == [row]
-    service = TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: helper.PUBLISHED,
-    )
-    assert service.check(proposal).valid
-    assert service.publish(proposal).liquidity_context == proposal.liquidity_context
 
 
 def test_multi_target_proposal_keeps_each_securitys_saved_liquidity(tmp_path):

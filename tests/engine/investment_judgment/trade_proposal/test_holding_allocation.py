@@ -1,12 +1,7 @@
-import json
-from decimal import Decimal
-from hashlib import sha256
-
 import pytest
 from pydantic import ValidationError
-from tests.helpers.proposal import PREPARED, PUBLISHED, backend_case, reviewed_proposal
+from tests.helpers.proposal import PREPARED, backend_case, reviewed_proposal
 
-from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     ProposalError,
     TradeProposalDraft,
@@ -15,7 +10,6 @@ from baibai_engine.investment_judgment.trade_proposal.holding_allocation import 
     AllocationAlternatives,
     compare_holding_allocations,
 )
-from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 
 
 @pytest.fixture
@@ -286,36 +280,3 @@ def test_future_source_is_not_admitted(draft):
     raw["dividend_windows"]["1234"]["known_at"] = "2026-10-14T16:10:00.000001+09:00"
     with pytest.raises(ProposalError, match="cutoff"):
         compare_holding_allocations(draft, AllocationAlternatives.model_validate(raw))
-
-
-def test_cli_draft_and_exact_saved_source_use_same_inputs_without_writes(tmp_path, capsys):
-    case = backend_case(tmp_path, holding=True)
-    proposal = reviewed_proposal(case, action="hold")
-    issued = TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
-    ).publish(proposal)
-    draft_path = tmp_path / "draft.json"
-    draft_path.write_text(proposal.model_dump_json())
-    case_file = tmp_path / "case.json"
-    case_file.write_text(
-        plans(
-            sector=proposal.inputs.positions[0].sector,
-            alternatives={"full": {"1234": 100}},
-            dividend_windows={},
-        ).model_dump_json()
-    )
-    before = sha256(case.app.read_bytes()).hexdigest()
-    cmd = ["trade-proposal-compare-holdings", str(case_file)]
-    assert main([*cmd, "--draft", str(draft_path)]) == 0
-    drafted = json.loads(capsys.readouterr().out)
-    assert main([*cmd, "--db", str(case.app), "--proposal-id", issued.proposal_id]) == 0
-    saved = json.loads(capsys.readouterr().out)
-    assert saved.pop("source_role") == "exact_saved_proposal_not_current_terms"
-    assert drafted.pop("source_role") == "draft_not_verified_publication"
-    assert saved == drafted
-    assert saved["draft_sha256"] == issued.review.draft_sha256
-    assert Decimal(saved["alternatives"]["full"]["gross_recovery_yen"]) == 110000
-    assert sha256(case.app.read_bytes()).hexdigest() == before

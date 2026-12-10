@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import json
 import sqlite3
-from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -18,17 +16,13 @@ from tests.helpers.proposal import (
     PUBLISHED,
     backend_case,
     bind_review,
-    fixture_review,
     read_saved_proposal,
     reviewed_proposal,
 )
 from tests.helpers.screening_sqlite import seed_daily_bars
 
-from baibai_engine.cli import investment_judgment as judgment_cli
-from baibai_engine.cli.investment_judgment import main
 from baibai_engine.cli.operation import main as operation_main
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
-from baibai_engine.investment_judgment.trade_proposal import contracts as proposal_contracts
 from baibai_engine.investment_judgment.trade_proposal import service as proposal_service
 from baibai_engine.investment_judgment.trade_proposal.conditions import no_action_blocker
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
@@ -49,7 +43,6 @@ from baibai_engine.investment_judgment.trade_proposal.inputs import (
 from baibai_engine.investment_judgment.trade_proposal.preview import preview_current_terms
 from baibai_engine.investment_judgment.trade_proposal.scaffold import scaffold_proposal
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
-from baibai_engine.investment_judgment.workflow import selection as selection_owner
 from baibai_engine.investment_judgment.workflow.operation.progress import progress_binding
 from baibai_engine.investment_judgment.workflow.operation.service import OperationCompletionError
 from baibai_engine.investment_judgment.workflow.selection import selection_sha256
@@ -82,42 +75,6 @@ def _ledger_snapshot(path):
             table: connection.execute(f"SELECT * FROM {table}").fetchall()
             for table in ("ledger_event", "ledger_meta")
         }
-
-
-@pytest.mark.parametrize("complete", [False, True])
-def test_authoring_context_uses_one_fixed_selection(tmp_path, capsys, mocker, complete):
-    case = backend_case(tmp_path, tickers=("1234",) if complete else ("1234", "5678"))
-    parse_selection = mocker.spy(selection_owner, "parse_selection")
-    rc = main(
-        [
-            "trade-proposal-context",
-            "--operation-id",
-            case.operation.operation_id,
-            "--proposal-id",
-            PROPOSAL_ID,
-            "--db",
-            str(case.app),
-            *case.listing_args,
-            "--sqlite-path",
-            str(case.market),
-        ],
-        now=PREPARED,
-    )
-    captured = capsys.readouterr()
-    assert not captured.err
-    payload = yaml.safe_load(captured.out)
-    if complete:
-        assert rc == 0
-        assert payload["research_scope"]["selection_sha256"] == selection_sha256(case.selected)
-        assert payload["research_scope"]["operation_id"] == case.operation.operation_id
-    else:
-        assert rc == 3
-        assert payload == {
-            "status": "invalid_source",
-            "operation_id": None,
-            "reason": "selected targets must be covered by reviewed and unfinished outcomes",
-        }
-    assert parse_selection.call_count == 1
 
 
 def test_real_selection_pair_scope_publish_atomic_and_ledger_unchanged(case):
@@ -234,7 +191,7 @@ def test_published_unbound_unfinished_proposal_cannot_be_skipped(case, monkeypat
 
 
 def test_required_acquisition_failure_is_resumable_without_issuing_an_investment_defer(
-    case, tmp_path, capsys
+    case, capsys
 ):
     service = TradeProposalService(
         case.app,
@@ -247,8 +204,6 @@ def test_required_acquisition_failure_is_resumable_without_issuing_an_investment
         action="defer",
         proposal_id="investment-proposal-00000000-0000-4000-8000-000000000021",
     )
-    draft = tmp_path / "new-proposal.yaml"
-    draft.write_text(yaml.safe_dump(authored.payload()))
     operation_id = case.operation.operation_id
     record = [
         "--db",
@@ -275,28 +230,6 @@ def test_required_acquisition_failure_is_resumable_without_issuing_an_investment
     assert outcome.acquisition_failed
     before = _counts(case.app)
 
-    repo_inputs = ["--db", str(case.app), "--sqlite-path", str(case.market), *case.listing_args]
-    for args in (
-        [
-            "trade-proposal-context",
-            "--operation-id",
-            operation_id,
-            "--proposal-id",
-            authored.proposal_id,
-            "--out",
-            str(tmp_path / "must-not-write.yaml"),
-        ],
-        ["trade-proposal-check", str(draft)],
-        ["trade-proposal-publish", str(draft)],
-    ):
-        assert main([*args, *repo_inputs], now=PUBLISHED) == 3
-        response = capsys.readouterr()
-        assert json.loads(response.out) == {
-            "status": "acquisition_retry_required",
-            "tickers": ["1234"],
-        }
-        assert response.err == ""
-    assert not (tmp_path / "must-not-write.yaml").exists()
     with pytest.raises(OperationCompletionError, match="required evidence acquisition failed"):
         case.operations.complete(
             operation_id, result="未回復", next="資料を再確認", completed_at=PUBLISHED
@@ -429,98 +362,6 @@ def test_unfinished_completion_prevents_later_new_proposal_publication(case):
     assert case.operations.get(completed.operation_id) == completed
 
 
-def test_cli_yaml_output_failure_preserves_successful_publication(
-    case, tmp_path, monkeypatch, capsys
-):
-    proposal = reviewed_proposal(case)
-    draft = tmp_path / "proposal.yaml"
-    draft.write_text(yaml.safe_dump(proposal.payload()))
-
-    def fail_output(*_args, **_kwargs):
-        raise yaml.YAMLError("synthetic publication output failure")
-
-    monkeypatch.setattr("baibai_engine.cli.investment_judgment.yaml.safe_dump", fail_output)
-    with pytest.raises(yaml.YAMLError, match="synthetic publication output failure"):
-        main(
-            [
-                "trade-proposal-publish",
-                str(draft),
-                "--db",
-                str(case.app),
-                *case.listing_args,
-                "--sqlite-path",
-                str(case.market),
-            ],
-            now=PUBLISHED,
-        )
-    assert capsys.readouterr().out == ""
-    stored = read_saved_proposal(proposal_id=proposal.proposal_id, db_path=case.app)
-    assert stored.model_dump(mode="json", exclude={"published_at"}) == proposal.payload()
-    assert stored.published_at == PUBLISHED
-
-
-def test_context_and_work_file_keep_one_app_market_and_reviewed_pair_snapshot(
-    case, tmp_path, monkeypatch, capsys
-):
-    from baibai_engine.investment_judgment.trade_proposal import inputs, scaffold
-
-    draft = tmp_path / "work.yaml"
-    counts = Counter()
-
-    def count(owner):
-        original = getattr(inputs, owner)
-
-        def observed(*args, **kwargs):
-            counts[owner] += 1
-            return original(*args, **kwargs)
-
-        monkeypatch.setattr(inputs, owner, observed)
-
-    for owner in ("connect_read_only", "connect_market_read_only", "require_assessment_ref"):
-        count(owner)
-    project = scaffold.scaffold_proposal
-
-    def intervening_correction(context):
-        with closing(sqlite3.connect(case.market)) as market, market:
-            market.execute("UPDATE jquants_daily_bars SET close=900 WHERE ticker='1234'")
-        return project(context)
-
-    monkeypatch.setattr(scaffold, "scaffold_proposal", intervening_correction)
-    before = case.app.read_bytes()
-    assert (
-        main(
-            [
-                "trade-proposal-context",
-                "--operation-id",
-                case.operation.operation_id,
-                "--proposal-id",
-                PROPOSAL_ID,
-                "--db",
-                str(case.app),
-                *case.listing_args,
-                "--sqlite-path",
-                str(case.market),
-                "--out",
-                str(draft),
-            ],
-            now=PREPARED,
-        )
-        == 0
-    )
-    context = yaml.safe_load(capsys.readouterr().out)
-    work = yaml.safe_load(draft.read_text())
-    assert counts == dict.fromkeys(
-        ("connect_read_only", "connect_market_read_only", "require_assessment_ref"), 1
-    )
-    assert context["inputs"] == work["inputs"]
-    assert float(work["inputs"]["quotes"][0]["price_yen"]) == 1100
-    with closing(sqlite3.connect(case.market)) as market:
-        assert market.execute(
-            "SELECT close FROM jquants_daily_bars WHERE ticker='1234'"
-        ).fetchone() == (900,)
-    assert case.app.read_bytes() == before
-
-
 @pytest.mark.parametrize(
     ("field", "seed"),
     [
@@ -599,109 +440,6 @@ def test_author_can_retain_a_source_caution_without_using_a_scaffold_as_the_deci
     assert service.publish(bound).items[0].review_conditions == (source,)
 
 
-@pytest.mark.parametrize("legacy_publication_time", [False, True])
-def test_one_context_authored_unsigned_check_later_review_publish_and_exact_retry(
-    case, tmp_path, capsys, monkeypatch, legacy_publication_time
-):
-    draft = tmp_path / "proposal.yaml"
-    common = ["--db", str(case.app), *case.listing_args, "--sqlite-path", str(case.market)]
-    assert (
-        main(
-            [
-                "trade-proposal-context",
-                "--operation-id",
-                case.operation.operation_id,
-                "--proposal-id",
-                PROPOSAL_ID,
-                "--out",
-                str(draft),
-                *common,
-            ],
-            now=PREPARED,
-        )
-        == 0
-    )
-    context = yaml.safe_load(capsys.readouterr().out)
-    raw = yaml.safe_load(draft.read_text())
-    assert "published_at" not in raw
-    assert raw["review"] is None
-    for field in ("proposal_id", "research_scope", "inputs", "liquidity_context"):
-        assert raw[field] == context[field]
-    untouched = case.app.read_bytes()
-    for command in ("trade-proposal-check", "trade-proposal-publish"):
-        assert main([command, str(draft), *common], now=PREPARED) == 3
-        capsys.readouterr()
-    raw["items"][0]["action"] = "no_action"
-    draft.write_text(yaml.safe_dump(raw))
-    assert main(["trade-proposal-check", str(draft), *common], now=PREPARED) == 3
-    capsys.readouterr()
-    raw.update(headline="合成見送り", comparison="現金維持との比較", forgone="買付を見送る")
-    raw["items"][0].update(
-        rationale="観測終値では利益に対して割高なため現金を維持する。",
-        review_conditions=["次回の決算で反復利益を確認する。"],
-    )
-    if legacy_publication_time:
-        raw["published_at"] = PREPARED.isoformat()
-    draft.write_text(yaml.safe_dump(raw))
-    assert main(["trade-proposal-check", str(draft), *common], now=PREPARED) == 0
-    checked = yaml.safe_load(capsys.readouterr().out)
-    assert checked["review_binding"] == "unreviewed"
-    assert checked["valid"]
-    assert checked["check_scope"] == "authored_draft_precheck"
-    for unsigned in (raw, {key: value for key, value in raw.items() if key != "review"}):
-        with pytest.raises(ValidationError, match="review"):
-            TradeProposal.model_validate({**unsigned, "published_at": PUBLISHED.isoformat()})
-    assert main(["trade-proposal-publish", str(draft), *common], now=PREPARED) == 4
-    assert "review is required" in capsys.readouterr().err
-    assert case.app.read_bytes() == untouched
-
-    future = (PUBLISHED + timedelta(microseconds=1)).astimezone(UTC)
-    raw["review"] = fixture_review(checked["draft_sha256"], reviewed_at=future.isoformat())
-    draft.write_text(yaml.safe_dump(raw))
-    assert main(["trade-proposal-check", str(draft), *common], now=PUBLISHED) == 3
-    too_early = yaml.safe_load(capsys.readouterr().out)
-    assert too_early["review_binding"] == "match"
-    assert [reason["code"] for reason in too_early["blockers"]] == ["proposal_time_after_publish"]
-    assert main(["trade-proposal-publish", str(draft), *common], now=PUBLISHED) == 3
-    capsys.readouterr()
-    assert case.app.read_bytes() == untouched
-
-    reviewed_at = PUBLISHED.astimezone(UTC)
-    raw["review"] = fixture_review(checked["draft_sha256"], reviewed_at=reviewed_at.isoformat())
-    draft.write_text(yaml.safe_dump(raw))
-    draft_bytes = draft.read_bytes()
-    assert main(["trade-proposal-check", str(draft), *common], now=PUBLISHED) == 0
-    checked_again = yaml.safe_load(capsys.readouterr().out)
-    assert checked_again["valid"] is True
-    assert checked_again["review_binding"] == "match"
-    assert checked_again["draft_sha256"] == checked["draft_sha256"]
-
-    parsed_types = []
-
-    def parse(payload):
-        parsed_types.append(type(payload))
-        return load_proposal_draft(payload)
-
-    monkeypatch.setattr(proposal_contracts, "load_proposal_draft", parse)
-    monkeypatch.setattr(proposal_service, "load_proposal_draft", parse)
-    published_at = PUBLISHED + timedelta(minutes=1)
-    assert main(["trade-proposal-publish", str(draft), *common], now=published_at) == 0
-    assert parsed_types == [dict]
-    published = TradeProposal.model_validate(yaml.safe_load(capsys.readouterr().out))
-    assert published.prepared_at == PREPARED
-    assert published.review.reviewed_at == reviewed_at
-    assert published.published_at == published_at
-    assert proposal_draft_sha256(published) == checked["draft_sha256"]
-    assert draft.read_bytes() == draft_bytes
-
-    stored_bytes = case.app.read_bytes()
-    # Exact retries are historical reads, even when the caller's clock predates Review.
-    assert main(["trade-proposal-publish", str(draft), *common], now=PREPARED) == 0
-    assert TradeProposal.model_validate(yaml.safe_load(capsys.readouterr().out)) == published
-    assert case.app.read_bytes() == stored_bytes
-    assert draft.read_bytes() == draft_bytes
-
-
 def test_future_review_is_rejected_even_with_a_later_caller_publication_time(case):
     raw = reviewed_proposal(case).payload()
     raw["review"]["reviewed_at"] = (PUBLISHED + timedelta(minutes=1)).isoformat()
@@ -746,10 +484,7 @@ def test_service_boundaries_reject_an_invalid_nested_typed_draft(case):
     assert case.app.read_bytes() == before
 
 
-@pytest.mark.parametrize("via_cli", [False, True])
-def test_new_publication_uses_jst_date_after_writer_acquisition(
-    case, tmp_path, monkeypatch, capsys, via_cli
-):
+def test_new_publication_uses_jst_date_after_writer_acquisition(case, monkeypatch):
     proposal = reviewed_proposal(case)
     instant = PUBLISHED.replace(hour=23, minute=59, second=59)
     after_midnight = instant + timedelta(seconds=2)
@@ -758,11 +493,6 @@ def test_new_publication_uses_jst_date_after_writer_acquisition(
     )
     assert service.check(proposal).valid
     before = case.app.read_bytes()
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return instant.astimezone(tz)
 
     connect = proposal_service.connect_existing
 
@@ -778,92 +508,11 @@ def test_new_publication_uses_jst_date_after_writer_acquisition(
         return connection
 
     monkeypatch.setattr(proposal_service, "connect_existing", connect_crossing_midnight)
-    if via_cli:
-        monkeypatch.setattr(proposal_service, "datetime", Clock)
-        monkeypatch.setattr(judgment_cli, "datetime", Clock)
-        path = tmp_path / "proposal.yaml"
-        path.write_text(yaml.safe_dump(proposal.payload()))
-        assert (
-            main(
-                [
-                    "trade-proposal-publish",
-                    str(path),
-                    "--db",
-                    str(case.app),
-                    *case.listing_args,
-                    "--sqlite-path",
-                    str(case.market),
-                ]
-            )
-            == 3
-        )
-        assert "基準日は本日" in capsys.readouterr().out
-    else:
-        with pytest.raises(ProposalError, match="基準日は本日"):
-            service.publish(proposal)
+    with pytest.raises(ProposalError, match="基準日は本日"):
+        service.publish(proposal)
     assert instant == after_midnight
     assert case.app.read_bytes() == before
     assert _counts(case.app)["investment_proposal"] == 0
-
-
-def test_cli_context_check_and_preview_keep_limit_arithmetic_separate_from_the_close(
-    case, tmp_path, capsys
-):
-    common = ["--db", str(case.app), *case.listing_args, "--sqlite-path", str(case.market)]
-    assert (
-        main(
-            [
-                "trade-proposal-context",
-                "--operation-id",
-                case.operation.operation_id,
-                "--proposal-id",
-                PROPOSAL_ID,
-                *common,
-            ],
-            now=PREPARED,
-        )
-        == 0
-    )
-    context = yaml.safe_load(capsys.readouterr().out)["calculations"]["1234"]
-    calculations = [context["buy_at_actual_quote"], context["calculation_at_maximum_price"]]
-    proposal = reviewed_proposal(case)
-    draft = tmp_path / "proposal.yaml"
-    draft.write_text(yaml.safe_dump(proposal.payload()))
-    assert main(["trade-proposal-check", str(draft), *common], now=PUBLISHED) == 0
-    checked = yaml.safe_load(capsys.readouterr().out)
-    assert checked["valid"] is True
-    assert checked["draft_sha256"] == proposal.review.draft_sha256
-    calculations.append(checked["calculations"]["1234"])
-    service = TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
-    )
-    saved = service.publish(proposal)
-    before = case.app.read_bytes()
-    assert (
-        main(
-            ["trade-proposal-preview", "--proposal-id", proposal.proposal_id, *common],
-            now=PUBLISHED,
-        )
-        == 0
-    )
-    row = yaml.safe_load(capsys.readouterr().out)["items"][0]
-    calculations.extend((row["current_quote_calculation"], row["saved_limit_revalidation"]))
-    for calculation, limit in zip(
-        calculations, ("1100.0", "1000", "1000", "1100", "1000"), strict=True
-    ):
-        assert calculation["current_price_projection"]["price_yen"] == 1100
-        ceiling = calculation["limit_price_projection"]
-        assert ceiling["price_context"] == "buy_limit_ceiling"
-        assert Decimal(ceiling["calculation_price_yen"]) == Decimal(limit)
-        assert Decimal(ceiling["observed_quote"]["price_yen"]) == 1100
-        assert ceiling["observed_quote"]["price_as_of"] == PREPARED.date().isoformat()
-        assert ceiling["observed_quote"]["price_basis"] == "last_close_unadjusted"
-        assert not {"price_yen", "price_as_of", "price_basis"} & ceiling.keys()
-    assert case.app.read_bytes() == before
-    assert read_saved_proposal(proposal_id=proposal.proposal_id, db_path=case.app) == saved
 
 
 def test_place_limit_publishes_and_previews_separate_quote_and_ceiling(case, mocker):
@@ -2092,55 +1741,25 @@ def test_selected_buy_quantity_publication_uses_existing_ceiling(tmp_path, quant
 
 @pytest.mark.parametrize(
     "entry",
-    ["trade-proposal-check", "trade-proposal-publish", "service-precheck", "service-publish"],
+    ["service-precheck", "service-publish"],
 )
 @pytest.mark.parametrize("bad_yaml", ["duplicate", "malformed"])
-def test_authored_proposal_yaml_fails_before_check_or_publish(
-    case, tmp_path, capsys, entry, bad_yaml
-):
+def test_authored_proposal_yaml_fails_before_check_or_publish(case, entry, bad_yaml):
     reviewed = reviewed_proposal(case, action="no_action").model_dump(mode="json")
     private = "private-synthetic-proposal-text"
     complete = yaml.safe_dump(reviewed, sort_keys=False, allow_unicode=True)
     text = f"headline: {private}\n{complete}" if bad_yaml == "duplicate" else f"{private}: [\n"
-    draft = tmp_path / "ambiguous.yaml"
-    draft.write_text(text, encoding="utf-8")
     before = case.app.read_bytes()
-    if entry.startswith("service-"):
-        service = TradeProposalService(
-            case.app,
-            listing_reader=case.listing_reader,
-            sqlite_path=case.market,
-            clock=lambda: PUBLISHED,
-        )
-        operation = service.precheck_authored if entry == "service-precheck" else service.publish
-        with pytest.raises(ValueError, match=r"^invalid proposal YAML$"):
-            operation(text)
-    else:
-        assert (
-            main(
-                [
-                    entry,
-                    str(draft),
-                    "--db",
-                    str(case.app),
-                    *case.listing_args,
-                    "--sqlite-path",
-                    str(case.market),
-                ],
-                now=PUBLISHED,
-            )
-            == 3
-        )
-        result = capsys.readouterr()
-        assert result.err == ""
-        assert yaml.safe_load(result.out) == {
-            "status": "invalid_source",
-            "operation_id": None,
-            "reason": "invalid proposal YAML",
-        }
-        assert private not in result.out
+    service = TradeProposalService(
+        case.app,
+        listing_reader=case.listing_reader,
+        sqlite_path=case.market,
+        clock=lambda: PUBLISHED,
+    )
+    operation = service.precheck_authored if entry == "service-precheck" else service.publish
+    with pytest.raises(ValueError, match=r"^invalid proposal YAML$"):
+        operation(text)
     assert case.app.read_bytes() == before
-    assert draft.read_text(encoding="utf-8") == text
 
 
 def test_no_action_does_not_use_optional_listing_for_economic_comparison(tmp_path):

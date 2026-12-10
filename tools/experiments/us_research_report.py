@@ -1,4 +1,4 @@
-"""Review USD research or save and read a non-executable decision in an isolated App."""
+"""Read US primary evidence and prepare reviewed USD research."""
 
 from __future__ import annotations
 
@@ -46,20 +46,12 @@ from baibai_engine.investment_judgment.us_proposal import (
     ReviewedReport,
     SipCloseProof,
     SIPRetainedCloseUnavailable,
-    USProposalDraft,
-    USProposalIdInUse,
-    USProposalPriceUnverified,
-    USProposalReview,
     admit_new_us_report,
     draft_digest,
-    load_latest_us_proposal,
-    load_us_proposal,
-    prepare_us_proposal,
     render_reviewed_report,
     require_close_receipt,
     retained_sip_daily_close,
     reviewed_report,
-    save_us_proposal,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.filesystem import write_private_bytes_new
@@ -69,7 +61,6 @@ from baibai_engine.storage.objects.r2 import (
     R2Error,
     R2OperationStopped,
 )
-from baibai_engine.storage.sqlite.application.read import connect_read_only
 from baibai_jobs.integration.us_daily_handoff import receive_us_daily_calendar, write_calendar_proof
 from baibai_jobs.integration.us_sec_source import read_retained_sec_filing
 from baibai_jobs.integration.us_sip_request_window import SIP_DAILY_DELAY
@@ -400,17 +391,7 @@ def build_parser() -> _Parser:
     check = commands.add_parser("check-render")
     check.add_argument("saved", type=Path)
     check.add_argument("rendered", type=Path)
-    digest = commands.add_parser("proposal-digest", help="bind a USD decision to reviewed analysis")
-    publish = commands.add_parser("proposal-save", help="save the reviewed decision in an App copy")
-    for command in (digest, publish):
-        command.add_argument("saved_analysis", type=Path)
-        command.add_argument("decision", type=Path)
-    publish.add_argument("proposal_review", type=Path)
-    publish.add_argument("--db", type=Path, required=True)
-    show = commands.add_parser("proposal-show", help="read an exact or latest saved US decision")
-    show.add_argument("--db", type=Path, required=True)
-    show.add_argument("--proposal-id")
-    for authoring in (draft_digest_command, save, digest, publish):
+    for authoring in (draft_digest_command, save):
         authoring.add_argument(
             "--runs-path", type=Path, help="pinned local Runs for a screening-based report"
         )
@@ -547,62 +528,11 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 if args.rendered.read_bytes() != content:
                     raise ValueError("rendered content differs")
                 print("PASS exact private analytical report render")
-        elif args.command == "proposal-show":
-            stage = "US App read"
-            with closing(connect_read_only(args.db)) as connection:
-                record = (
-                    load_latest_us_proposal(connection)
-                    if args.proposal_id is None
-                    else load_us_proposal(connection, args.proposal_id)
-                )
-            print(canonical_json(None if record is None else record.model_dump(mode="json")))
-            return 1 if record is None else 0
-        else:
-            stage = "US proposal draft"
-            analysis = ReviewedReport.model_validate(_read(args.saved_analysis))
-            decision = USProposalDraft.model_validate(_read(args.decision))
-            proof = _proof(analysis.draft, args)
-            if args.command == "proposal-digest":
-                digest_value = prepare_us_proposal(
-                    decision,
-                    analysis,
-                    current=_current_calendar(args),
-                    checked_at=checked_time(),
-                    sip_proof=proof,
-                    runs_path=args.runs_path,
-                )
-            else:
-                stage = "US proposal save"
-                review = USProposalReview.model_validate(_read(args.proposal_review))
-                saved_proposal = save_us_proposal(
-                    args.db,
-                    decision,
-                    analysis,
-                    review,
-                    read_current=lambda: _current_calendar(args),
-                    clock=checked_time,
-                    sip_proof=proof,
-                    runs_path=args.runs_path,
-                )
-                digest_value = saved_proposal.review.draft_sha256
-            print(
-                canonical_json({"proposal_id": decision.proposal_id, "draft_sha256": digest_value})
-            )
     except R2OperationStopped:
         print("FAIL R2 reads stopped", file=sys.stderr)
         return 2
     except SIPRetainedCloseUnavailable as error:
         print(f"FAIL US native daily close: {error.reason}", file=sys.stderr)
-        return 2
-    except USProposalPriceUnverified:
-        print("FAIL US proposal price unverified", file=sys.stderr)
-        return 2
-    except USProposalIdInUse:
-        print(
-            "FAIL US proposal save: ID already exists; "
-            "read it with proposal-show --db <same App> --proposal-id <requested ID>",
-            file=sys.stderr,
-        )
         return 2
     except (OSError, ValueError, TypeError, ArithmeticError, RuntimeError, sqlite3.Error) as error:
         if isinstance(error, LakePublishError) and (

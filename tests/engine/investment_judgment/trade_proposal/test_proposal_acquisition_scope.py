@@ -1,18 +1,14 @@
 """Independent current requests and shared capital allocation stay distinct."""
 
-import json
-
 from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
 from tests.helpers.proposal import (
     PREPARED,
-    PROPOSAL_ID,
     PUBLISHED,
     backend_case,
     read_saved_proposal,
     reviewed_proposal,
 )
 
-from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
 from baibai_engine.investment_judgment.workflow.operation.progress import (
     progress_binding,
@@ -25,9 +21,7 @@ from baibai_engine.investment_judgment.workflow.workspace.selected_prepare impor
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 
 
-def test_shared_allocation_remains_unresolved_but_independent_request_can_continue(
-    tmp_path, capsys
-):
+def test_shared_allocation_remains_unresolved_but_independent_request_can_continue(tmp_path):
     case = backend_case(tmp_path, tickers=("1234", "5678"))
     ledger = LedgerStoreService(case.app).load()
     shared = case.operations.record_unfinished(
@@ -38,30 +32,6 @@ def test_shared_allocation_remains_unresolved_but_independent_request_can_contin
         acquisition_failed=True,
         now=PREPARED,
     )
-    draft = tmp_path / "shared-proposal.yaml"
-    assert (
-        main(
-            [
-                "trade-proposal-context",
-                "--operation-id",
-                shared.operation_id,
-                "--proposal-id",
-                PROPOSAL_ID,
-                "--db",
-                str(case.app),
-                "--sqlite-path",
-                str(case.market),
-                "--out",
-                str(draft),
-            ],
-            now=PREPARED,
-        )
-        == 3
-    )
-    response = capsys.readouterr()
-    assert json.loads(response.out) == {"status": "acquisition_retry_required", "tickers": ["5678"]}
-    assert not draft.exists()
-
     closed = case.operations.complete(
         shared.operation_id,
         acquisition_unresolved=True,
