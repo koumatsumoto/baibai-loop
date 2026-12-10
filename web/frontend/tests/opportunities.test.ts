@@ -123,6 +123,23 @@ describe('published opportunities', () => {
     expect(noCases).toContain('再評価する条件：次の定期開示')
   })
 
+  it('shows different downside exposures even when two assessments have the same weighted return', () => {
+    const scenario = (label: string, profit: number) => ({
+      label, terminal_value: String(100 + profit), distributions: '0', probability: '0.5',
+      profit_per_share: String(profit), return_fraction: String(profit / 100),
+    })
+    const render = (up: number, down: number) => renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(OpportunityList, { selected: null, items: [{
+        ...item, expected_return: '0.10', scenarios: [scenario('回復', up), scenario('低迷', down)],
+      }] })))
+    const narrow = render(25, -5)
+    const wide = render(60, -40)
+    for (const html of [narrow, wide]) expect(html).toContain('期待収益率（期間累計） 10%')
+    expect(narrow).toContain('提示シナリオの1株損益 低迷：-5 USD ／ 回復：25 USD')
+    expect(wide).toContain('提示シナリオの1株損益 低迷：-40 USD ／ 回復：60 USD')
+    expect(render(10, 10)).not.toContain('提示シナリオの1株損益')
+  })
+
   it.each([['jp', 'JPY'], ['us', 'USD']] as const)('keeps %s publication time separate from an unchanged assessment and quote', (market, currency) => {
     const older = { ...item, market: market.toUpperCase(), currency, quote_date: '2026-12-04', as_of: '2026-12-07' }
     const newer = { ...older, assessment_id: 'another', ticker: 'YYYY', quote_date: '2026-12-09', as_of: '2026-12-10' }

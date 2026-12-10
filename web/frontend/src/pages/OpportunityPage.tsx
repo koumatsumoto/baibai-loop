@@ -31,6 +31,7 @@ function ScenarioOutcomes({ item }: { item: OpportunityItem }) {
     if (Number(sample.profit_per_share) < Number(low.profit_per_share)) low = sample
     if (Number(sample.profit_per_share) > Number(high.profit_per_share)) high = sample
   }
+  if (low === high && item.expected_return != null) return null
   const describe = (scenario: typeof first) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, item.currency)}`
   return <span className="break-words text-sm">提示シナリオの1株損益 {describe(low)}{high !== low && ` ／ ${describe(high)}`}</span>
 }
@@ -53,12 +54,9 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
               <span className="text-sm text-muted-foreground">評価基準日 {item.as_of} · 評価期間末 {item.horizon_end}</span>
               <span className="line-clamp-2 break-words text-sm">{item.rationale}</span>
               {item.value_discount != null && <span className="text-sm">評価時点の価値に対する割安度 {formatFraction(item.value_discount)}</span>}
-              {item.expected_return != null ? <span className="text-sm">期待収益率（期間累計） {formatFraction(item.expected_return)}</span> : (
-                <>
-                  <ScenarioOutcomes item={item} />
-                  <span className="line-clamp-2 break-words text-sm text-muted-foreground">再評価する条件：{item.revisit_when}</span>
-                </>
-              )}
+              {item.expected_return != null && <span className="text-sm">期待収益率（期間累計） {formatFraction(item.expected_return)}</span>}
+              <ScenarioOutcomes item={item} />
+              {item.expected_return == null && <span className="line-clamp-2 break-words text-sm text-muted-foreground">再評価する条件：{item.revisit_when}</span>}
             </Link>
           </li>
         ))}
