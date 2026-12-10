@@ -2,12 +2,15 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 
 import pytest
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
 from baibai_engine.opportunities.model import OpportunityAssessment, ReviewedOpportunity
 from baibai_engine.opportunities.store import initialize_store, save_reviewed
+from baibai_engine.primitives.json import encode_json
+from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
 from baibai_jobs.cli import main
 from baibai_jobs.publication.opportunities import publish_staged, stage_reviewed
@@ -126,6 +129,27 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
     assert private.values["opportunities/current/us.json"].body == us_before
     assert us != second
     assert serving.put_keys == [JP_KEY, JP_KEY]
+
+
+def test_older_publisher_leaves_another_serving_schema_untouched(tmp_path):
+    db = tmp_path / "reviewed.sqlite"
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    _save_finding(db)
+    digest = stage_reviewed(db, "JP", private=private)
+    content = {"schema_version": 2, "market": "JP", "status": "empty", "items": []}
+    payload = encode_json(
+        {
+            **content,
+            "generation": sha256(encode_json(content).encode()).hexdigest(),
+            "published_at": NOW.isoformat(),
+        }
+    ).encode()
+    put_private(serving, JP_KEY, payload, previous_etag=None)
+
+    with pytest.raises(LakePublishError, match="invalid opportunity serving object"):
+        publish_staged("JP", digest, private=private, serving=serving, now=NOW)
+    assert serving.values[JP_KEY].body == payload
+    assert serving.put_keys == [JP_KEY]
 
 
 def test_readback_failure_recovers_same_saved_generation_and_stale_retry_cannot_undo_it(
