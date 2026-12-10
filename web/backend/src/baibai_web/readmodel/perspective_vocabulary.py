@@ -2,15 +2,8 @@
 
 from typing import Literal
 
-PerspectiveModel = Literal[
-    "company_financials",
-    "company_growth",
-    "market_context",
-    "external_assessment",
-    "technical_analysis",
-    "industry_trends",
-    "social_trends",
-]
+from baibai_engine.primitives.perspectives import PerspectiveModel as PerspectiveModel
+
 PerspectiveAssessment = Literal[
     "supportive", "mixed", "adverse", "neutral", "insufficient", "not_applicable"
 ]

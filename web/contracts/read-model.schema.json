@@ -891,6 +891,13 @@
           "default": null,
           "title": "Gi Effect"
         },
+        "model_assessments": {
+          "items": {
+            "$ref": "#/$defs/OpportunityModelAssessment"
+          },
+          "title": "Model Assessments",
+          "type": "array"
+        },
         "scenarios": {
           "items": {
             "$ref": "#/$defs/OpportunityScenario"
@@ -1017,6 +1024,56 @@
         "value_upside"
       ],
       "title": "OpportunityItem",
+      "type": "object"
+    },
+    "OpportunityModelAssessment": {
+      "properties": {
+        "model_id": {
+          "enum": [
+            "company_financials",
+            "company_growth",
+            "market_context",
+            "external_assessment",
+            "technical_analysis",
+            "industry_trends",
+            "social_trends"
+          ],
+          "title": "Model Id",
+          "type": "string"
+        },
+        "strength": {
+          "enum": [
+            -2,
+            -1,
+            0,
+            1,
+            2
+          ],
+          "title": "Strength",
+          "type": "integer"
+        },
+        "confidence": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "summary": {
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_id",
+        "strength",
+        "confidence",
+        "summary"
+      ],
+      "title": "OpportunityModelAssessment",
       "type": "object"
     },
     "OpportunityScenario": {

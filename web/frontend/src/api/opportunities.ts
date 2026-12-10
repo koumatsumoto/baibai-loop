@@ -41,6 +41,17 @@ export const OPPORTUNITY_CONCLUSIONS = {
   undetermined: '割安度は未確定',
 } as const
 
+// The report always displays the full roster, independently of which models the author assessed.
+export const OPPORTUNITY_MODEL_LABELS = {
+  company_financials: '企業財務',
+  company_growth: '企業成長',
+  technical_analysis: 'テクニカル',
+  external_assessment: '外部評価',
+  market_context: '市場環境',
+  social_trends: '社会動向',
+  industry_trends: '産業動向',
+} as const satisfies Record<NonNullable<OpportunityItem['model_assessments']>[number]['model_id'], string>
+
 export type OpportunityMarket = keyof typeof OPPORTUNITY_MARKETS
 
 export function opportunityMarket(value: string | undefined): OpportunityMarket | undefined {
@@ -72,6 +83,18 @@ function optional(value: unknown, predicate: (value: unknown) => boolean): boole
   return value == null || predicate(value)
 }
 
+function validModelAssessments(value: unknown): boolean {
+  if (!Array.isArray(value)) return false
+  const seen = new Set<string>()
+  for (const row of value) {
+    if (!record(row) || typeof row.model_id !== 'string' || !Object.hasOwn(OPPORTUNITY_MODEL_LABELS, row.model_id)
+      || seen.has(row.model_id) || typeof row.strength !== 'number' || !Number.isInteger(row.strength) || Math.abs(row.strength) > 2
+      || (row.confidence !== 'low' && row.confidence !== 'medium' && row.confidence !== 'high') || !text(row.summary)) return false
+    seen.add(row.model_id)
+  }
+  return true
+}
+
 function day(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
   const time = Date.parse(value)
@@ -86,6 +109,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
   return ['assessment_id', 'ticker', 'share_class', 'rationale', 'countercase', 'revisit_when']
     .every(key => text(value[key]))
     && (value.conclusion === 'supported' || value.conclusion === 'not_supported' || value.conclusion === 'undetermined')
+    && (value.model_assessments === undefined || validModelAssessments(value.model_assessments))
     && Array.isArray(value.evidence) && value.evidence.every(source => record(source)
       && text(source.label) && optional(source.public_url, text))
     && Array.isArray(value.scenarios) && value.scenarios.every(scenario => record(scenario)

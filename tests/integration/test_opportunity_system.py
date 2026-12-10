@@ -54,6 +54,14 @@ def _save(
             "revisit_when": "Review the next filing.",
             "evidence": [{"label": "Public issuer filing"}],
             "author": "fixture-author",
+            "model_assessments": [
+                {
+                    "model_id": "company_growth",
+                    "strength": 1,
+                    "confidence": "low",
+                    "summary": "増収は追い風だが、継続受注は未確認。",
+                }
+            ],
             "scenarios": [
                 {
                     "label": "Example upside",
@@ -140,6 +148,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert checked_preview.model_dump(mode="json")["items"] == preview["items"]
     assert [item["assessment_id"] for item in preview["items"]] == [jp_id]
     assert preview["items"][0]["expected_return"] is None
+    assert checked_preview.items[0].model_assessments[0].model_id == "company_growth"
     assert not serving.values
 
     jp_source, us_source = stage("JP"), stage("US")
@@ -148,7 +157,18 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     release("US", us_source)
     jp_key, us_key = "opportunities/jp.json", "opportunities/us.json"
     us_before = serving.values[us_key].body
-    assert OpportunityView.model_validate_json(us_before).market == "US"
+    us_view = OpportunityView.model_validate_json(us_before)
+    assert us_view.market == "US"
+    assert us_view.items[0].model_assessments[0].model_dump() == {
+        "model_id": "company_growth",
+        "strength": 1,
+        "confidence": "low",
+        "summary": "増収は追い風だが、継続受注は未確認。",
+    }
+    assert (
+        json.loads(serving.values[jp_key].body)["items"][0]["model_assessments"]
+        == (json.loads(us_before)["items"][0]["model_assessments"])
+    )
     assert [item["assessment_id"] for item in json.loads(us_before)["items"]] == [us_id]
     assert b"fixture-author" not in us_before
     assert b"fixture-independent-reviewer" not in us_before

@@ -206,7 +206,9 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株の初回出力は問いと件数。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。米国株は `candidates` の `instrument_id` を使う。選んだら、同じRunsファイル・世代の観測を下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
 
-口座情報、旧App、正式な売買提案は使わない。評価の下書きには、対象の株式クラス・現地通貨、基準価格とその日付、評価期間、原典、割安かどうかの理由・最も強い反証を書く。確率の根拠がなければ数値を補わない。指定銘柄の調査でも同じ経路を使う。`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT" --runs-path "$PINNED_RUNS"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。指定銘柄で `no saved issuer observation` が出る場合は、候補から外れたと判断しない。発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を別に確認し、下の下書き・査読に進む。存在しないモデル値や世代を埋めない。
+執筆と査読は[日米共通のレポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)に従う。口座情報、旧App、正式な売買提案は使わない。
+
+`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT" --runs-path "$PINNED_RUNS"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。指定銘柄で `no saved issuer observation` が出る場合は、候補から外れたと判断しない。発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を別に確認し、下の下書き・査読に進む。存在しないモデル値や世代を埋めない。
 
 日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で候補・順位は変えない。
 

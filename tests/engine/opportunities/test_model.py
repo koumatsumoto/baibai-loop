@@ -113,6 +113,78 @@ def test_win_probability_alone_does_not_rank_expected_return(up, down, prob, oth
     assert item["probability_of_gain"] == prob
 
 
+def test_perspectives_are_authored_research_not_a_profit_probability_or_an_average():
+    neutral = {
+        "model_id": "social_trends",
+        "strength": 0,
+        "confidence": "high",
+        "summary": "制度改正の対象外で、売上への直接影響はない。",
+    }
+    supportive = {
+        "model_id": "company_financials",
+        "strength": 2,
+        "confidence": "low",
+        "summary": "設備投資後の現金は増えたが、運転資金の季節性が残る。",
+    }
+    old = draft()
+    # The reviewed digest from before model assessments existed.
+    assert old.digest() == "400747c5c29227eeab2ce6027ff2f4cd164bbc6997b4dbf4b3f9e4f2b9e1deae"
+    assert draft(model_assessments=[]).digest() == old.digest()
+    assert "model_assessments" not in cleared(old).public_view()
+    a = draft(model_assessments=[neutral, supportive])
+    reviewed = cleared(a)
+    view = reviewed.public_view()
+    assert view["model_assessments"] == [neutral, supportive]
+    assert view["probability_of_gain"] is None
+    assert view["expected_return"] is None
+    assert reviewed.assessment_id != old.digest()
+    with pytest.raises(ValidationError, match="exact assessment"):
+        ReviewedOpportunity(assessment=draft(model_assessments=[neutral]), review=reviewed.review)
+    with pytest.raises(ValidationError, match="one assessment per model"):
+        draft(model_assessments=[neutral, neutral])
+    with pytest.raises(ValidationError, match="attributed evidence"):
+        draft(conclusion="undetermined", evidence=[], model_assessments=[supportive])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"strength": 3}, {"strength": True}, {"confidence": "0.8"}, {"summary": "   "}],
+)
+def test_perspective_rejects_invalid_direction_confidence_and_empty_explanation(change):
+    row = {
+        "model_id": "market_context",
+        "strength": -1,
+        "confidence": "low",
+        "summary": "金利上昇。",
+    }
+    with pytest.raises(ValidationError):
+        draft(model_assessments=[row | change])
+
+
+def test_reviewing_a_headwind_does_not_reprice_the_same_weighted_scenarios():
+    inputs = {
+        "quote_price": "80",
+        "current_value_per_share": "100",
+        "scenarios": [case("up", "100", "0.6"), case("down", "70", "0.4")],
+        "probability_kind": "subjective",
+        "probability_basis": "Demand assumptions in the issuer outlook.",
+    }
+    headwind = {
+        "model_id": "market_context",
+        "strength": -2,
+        "confidence": "high",
+        "summary": "金利上昇は強い逆風。想定済みのためシナリオは据え置く。",
+    }
+    before = cleared(draft(**inputs)).public_view()
+    after = cleared(draft(**inputs, model_assessments=[headwind])).public_view()
+    assert (before["value_discount"], before["value_upside"]) == ("0.2", "0.25")
+    assert (before["expected_profit_per_share"], before["expected_return"]) == ("8", "0.1")
+    assert before["probability_of_gain"] == "0.6"
+    assert after.pop("model_assessments") == [headwind]
+    assert after.pop("assessment_id") != before.pop("assessment_id")
+    assert after == before
+
+
 def test_no_model_is_unknown_not_a_zero_expectation():
     unknown = cleared(draft(conclusion="undetermined", evidence=[])).public_view()
     assert unknown["scenarios"] == []
