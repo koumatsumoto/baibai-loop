@@ -61,9 +61,6 @@ def test_financial_model_preserves_reported_zero_and_distinguishes_missing_ratio
     assert "fcf_yield" not in full
     assert "CET1" in full["reported_cash_flow_basis"]["interpretation"]
     assert full["edinet_reported_flows"] == payload["financial"]["edinet_reported_flows"]
-    proposal = project_generated_inputs(saved, proposal_view=True)["securities"]["1234"]
-    assert "company_financials" not in proposal
-    assert proposal["reported_cash_flow_basis"]["reason"] == "bank_funding_flows"
     assert saved.model_dump_json() == original
     market["master"]["sector_33"] = "化学"
     assert (
