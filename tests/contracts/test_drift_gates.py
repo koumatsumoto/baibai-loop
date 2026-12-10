@@ -14,7 +14,7 @@ from tools.quality.drift import (
     check_repository_paths,
 )
 
-from baibai_engine.cli.operation import build_parser as build_operation_parser
+from baibai_engine.cli.market_assessment import build_parser as build_market_assessment_parser
 from baibai_jobs.maintenance.market.cli import build_parser as build_market_parser
 from baibai_web.contracts_export import generated_files
 from baibai_web.contracts_export import main as export_readmodel
@@ -301,23 +301,30 @@ def test_documented_command_gate_rejects_a_named_option_with_no_value(tmp_path, 
     ]
 
 
-@pytest.mark.parametrize("other_option", ["--format json", "'--format=json with spaces'"])
+@pytest.mark.parametrize("other_option", ["--db another.sqlite", "'--db=file with spaces'"])
 def test_documented_command_gate_rejects_a_parent_option_missing_its_value(tmp_path, other_option):
-    args = f"--db {other_option} show"
-    _skill(tmp_path, f"```bash\nuv run baibai-engine operation {args}\n```\n")
+    args = f"--db {other_option} head"
+    _skill(
+        tmp_path, f"```bash\nuv run baibai-engine investment-judgment market-context {args}\n```\n"
+    )
 
     with pytest.raises(SystemExit) as result:
-        build_operation_parser().parse_args(shlex.split(args))
+        build_market_assessment_parser().parse_args(shlex.split(args))
     assert result.value.code == 2
     assert check_documented_commands.check(tmp_path) == [
-        ".agents/skills/demo/SKILL.md: baibai-engine operation: omits value for --db"
+        ".agents/skills/demo/SKILL.md: baibai-engine investment-judgment market-context: omits value for --db"
     ]
 
 
 @pytest.mark.parametrize(
     ("entry", "build_parser", "args", "path_attribute"),
     [
-        ("baibai-engine operation", build_operation_parser, "--db {path} --format json show", "db"),
+        (
+            "baibai-engine investment-judgment market-context",
+            build_market_assessment_parser,
+            "--db {path} head",
+            "db",
+        ),
         (
             "baibai-jobs maintain-market",
             build_market_parser,
@@ -341,7 +348,7 @@ def test_documented_command_gate_matches_argparse_for_quoted_dash_leading_paths(
 @pytest.mark.parametrize(
     ("relative", "args"),
     [
-        ("docs/reference/screening-runtime.md", "operation --db <APP> --format json show"),
+        ("docs/reference/screening-runtime.md", "opportunity list --market JP --db <APP>"),
         (
             "docs/reference/stock-assessment.md",
             "opportunity list --market JP --db <APP>",
