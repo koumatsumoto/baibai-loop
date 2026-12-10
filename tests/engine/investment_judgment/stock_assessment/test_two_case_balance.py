@@ -6,7 +6,6 @@ from decimal import Decimal
 
 import pytest
 from tests.helpers.assessment_v1 import pair_payload
-from tests.helpers.proposal import evaluate_buy_terms
 
 from baibai_engine.investment_judgment.stock_assessment.calculation import (
     CalculationInput,
@@ -17,7 +16,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     assessment_core_hash,
     current_price_projection,
 )
-from baibai_engine.investment_judgment.trade_proposal.contracts import QuoteInput
 
 
 def document_payload(*, base=1200, downside=800, cash=0, months=12, rate=12):
@@ -120,44 +118,24 @@ def test_distribution_counts_once_and_hypothetical_price_and_quantity_do_not_cha
     )
 
 
-def test_current_and_limit_comparisons_use_their_own_price_without_a_new_gate():
-    # A severe opposite case can still be a reviewed, explicitly accepted conditional buy.
+def test_current_and_hypothetical_comparisons_use_their_own_price_without_an_order():
+    # Alternative price arithmetic does not create an order or a portfolio decision.
     document = StockAssessmentDocument.model_validate(document_payload(base=1120, downside=0))
     before = assessment_core_hash(document)
-    as_of = document.input_snapshot.as_of
-    result = evaluate_buy_terms(
-        document,
-        reviewed=True,
-        latest=True,
-        as_of=as_of,
-        quote=QuoteInput(
-            ticker="1234",
-            price_yen=Decimal(1000),
-            price_as_of=as_of,
-            price_basis="last_close_unadjusted",
-            source_ref="synthetic:quote",
-        ),
-        proposed_limit_yen=Decimal(800),
-        basis_confirmed=True,
-        market_price_max_age_days=7,
-        held_quantity=0,
-        active_reservation=False,
-        proposal_executed=False,
-        available_cash_yen=Decimal(1000000),
-        budget_max_yen=Decimal(300000),
-        board_lot=100,
-        selected_quantity=100,
+    numbers = calculate(
+        CalculationInput.model_validate(
+            calculation_payload(document.model_dump(), price_comparison={"price_yen": "800"})
+        )
     )
-    assert result.hard_blockers == ()
-    assert result.quantity == 100
-    assert result.maximum_price_yen == 1000
-    original = result.current_price_projection["two_case_balance"]
-    limit = result.limit_price_projection["two_case_balance"]
+    original = numbers["projection_numbers"]["two_case_balance"]
+    alternative = numbers["price_comparison_numbers"]
+    limit = alternative["two_case_balance"]
+    assert alternative["order_readiness_assessed"] is False
     assert Decimal(original["nominal_cash"]["comparator_total_value_yen"]) == 1000
     assert Decimal(limit["nominal_cash"]["comparator_total_value_yen"]) == 800
     assert original["required_return"]["break_even_base_weight_pct"] == "100.00"
     assert limit["required_return"]["break_even_base_weight_pct"] == "80.00"
-    assert result.capital_comparison["downside"]["profit_loss_yen"] == "-80000"
+    assert limit["downside_profit_loss_per_share_yen"] == "-800"
     assert assessment_core_hash(document) == before
 
 
