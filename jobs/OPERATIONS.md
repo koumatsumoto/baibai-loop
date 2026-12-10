@@ -206,7 +206,22 @@ uv run baibai-engine investment-judgment selection-context \
   --market "$MARKET" --runs-path "$PINNED_RUNS"
 ```
 
-日本株の初回出力は問いと件数。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。米国株は `candidates` の `instrument_id` を使う。選んだら、同じRunsファイル・世代の観測を下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
+日本株の初回出力は問いと件数。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。
+
+米国株は問いによって配列が異なる。通常の候補（問いなし、`earning_power`、`operating_recovery`）は `candidates[].instrument_id`、全対象（`universe`）と材料不足（`input_gap`）は `subjects[].instrument_id` を読む。後者に `candidates` がないのは候補0件という意味ではない。点検で見つけた銘柄は個別に調査できるが、一覧にあるだけでは選抜実績に数えない。
+
+米国株の応答は1ページ最大24件で、割安順ではない。続きを調べるには、最初と同じコマンド・問い・Runsを使い、初回応答の `research_as_of`、`input_known_at`、`generation_id`、`screening_selection_id` を固定し、直前の `next_page` を渡す。
+
+```bash
+# 例：universe の続き。環境変数は上記の応答値。next_page が null なら最終ページ。
+uv run baibai-engine investment-judgment selection-context \
+  --request '割安候補を探す' --scope discover_new --market US --runs-path "$PINNED_RUNS" \
+  --discovery-question universe --research-asof "$AS_OF" --known-at "$KNOWN_AT" \
+  --generation-id "$GENERATION_ID" \
+  --screening-selection-id "$SELECTION_ID" --screening-page "$NEXT_PAGE"
+```
+
+選んだら、同じRunsファイル・世代の観測を下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
 
 執筆と査読は[日米共通のレポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)に従う。口座情報、旧App、正式な売買提案は使わない。
 
@@ -234,6 +249,14 @@ uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MA
 SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
   GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="$SOURCE_SHA"
 ```
+
+公開後は、[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場だけを[配信検証CLI](../web/edge/scripts/verify-opportunity-release.mjs)で読み戻す。
+
+```bash
+node web/edge/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID"
+```
+
+`VIEW_GENERATION` は公開側で確認した表示内容のSHA-256、`ASSESSMENT_ID` は保存した査読済み評価のID。照合するWeb応答から期待値を採らず、非公開正本の `SOURCE_SHA` を配信版に流用しない。片市場の更新で他市場を再公開する必要はない。
 
 | 初回切替・復旧 | 完了条件 |
 | --- | --- |

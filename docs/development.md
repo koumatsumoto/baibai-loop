@@ -83,4 +83,4 @@ npm --prefix web/edge run typecheck
 npm --prefix web/edge test
 ```
 
-`npm --prefix web/frontend run dev` は画面資産だけを配信し、APIやSQLiteには接続しない。認証API、実データ、実画面・配備は[Webの運用](../jobs/OPERATIONS.md#web-serving)へ。経済指標の変更では[保存観測の確認](../jobs/OPERATIONS.md#指標観測とregistryの修正)も参照する。
+`npm --prefix web/frontend run dev` は画面資産だけを配信し、APIやSQLiteには接続しない。割安評価の公開・認証APIの読戻し・実画面の確認は[銘柄評価の運用](../jobs/OPERATIONS.md#reviewed-opportunities)、資産状況の表示更新は[保有・運用Web](../jobs/OPERATIONS.md#web-serving)へ。経済指標の変更では[保存観測の確認](../jobs/OPERATIONS.md#指標観測とregistryの修正)も参照する。
