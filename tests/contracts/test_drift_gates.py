@@ -343,8 +343,8 @@ def test_documented_command_gate_matches_argparse_for_quoted_dash_leading_paths(
     [
         ("docs/reference/screening-runtime.md", "operation --db <APP> --format json show"),
         (
-            "docs/reference/trade-proposal.md",
-            "investment-judgment trade-proposal-compare-holdings cases.yaml --draft proposal.yaml",
+            "docs/reference/stock-assessment.md",
+            "opportunity list --market JP --db <APP>",
         ),
     ],
 )
