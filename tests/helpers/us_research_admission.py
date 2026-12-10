@@ -25,8 +25,6 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
 )
 from baibai_engine.investment_judgment.us_proposal import (
     ReportDraft,
-    ReviewedReport,
-    USProposalDraft,
     prepare_us_proposal,
     save_us_proposal,
 )
@@ -246,20 +244,13 @@ def save_with_synthetic_current(path, decision, analysis, review, *, published_a
 
 def run_with_synthetic_current(args: list[str]) -> int:
     """Exercise the real authoring CLI with the fixture calendar and clock."""
-    research = args[0] in {"draft-digest", "save"}
-    if not research and args[0] not in {"proposal-digest", "proposal-save"}:
+    if args[0] not in {"draft-digest", "save"}:
         return run_cli(args)
     path = Path(args[1])
     try:
-        if research:
-            draft = ReportDraft.model_validate_json(path.read_bytes())
-            # Save fixtures run after review, independently of the review file's clock.
-            now = draft.prepared_at + timedelta(hours=2) if args[0] == "save" else draft.prepared_at
-        else:
-            draft = ReviewedReport.model_validate_json(path.read_bytes()).draft
-            decision = USProposalDraft.model_validate_json(Path(args[2]).read_bytes())
-            # Fixed relative to the fixture's authorship, not any supplied review time.
-            now = decision.prepared_at + timedelta(hours=2)
+        draft = ReportDraft.model_validate_json(path.read_bytes())
+        # Save fixtures run after review, independently of the review file's clock.
+        now = draft.prepared_at + timedelta(hours=2) if args[0] == "save" else draft.prepared_at
     except (ValueError, OSError):
         return run_cli(args)
     reading = _synthetic_calendar(draft, now)

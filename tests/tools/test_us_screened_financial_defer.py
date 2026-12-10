@@ -1,4 +1,4 @@
-"""Replay a finance-only discovery through the real non-executing US proposal and serving."""
+"""Replay finance-only discovery through a reviewed, private US research report."""
 
 import gzip
 import json
@@ -6,7 +6,6 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from pathlib import Path
 
 from tests.helpers.us_research_admission import (
     calendar_flags,
@@ -16,7 +15,6 @@ from tests.jobs.integration import test_us_financial_publication as financial
 from tests.tools.test_us_research_report import _draft, _write
 from tools.experiments.us_research_report import main
 
-from baibai_engine.investment_judgment.us_proposal import USProposalDraft
 from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
 )
@@ -24,8 +22,6 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     sec_filing_index_url,
 )
 from baibai_engine.machine_analysis.screening import selection_store
-from baibai_engine.storage.paths import APPLICATION_DB_PATH
-from baibai_engine.storage.sqlite.application.write import initialize_database
 from baibai_engine.storage.sqlite.snapshot import create_snapshot
 
 _PUBLISHED = datetime(2026, 11, 28, 13, tzinfo=UTC)
@@ -164,72 +160,5 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
     assert main(["render", str(reviewed)]) == 0
     private_report = capsys.readouterr().out.encode()
     assert sha256(private_report).hexdigest() == analysis["rendered_sha256"]
-
-    decision_prepared = report_reviewed + timedelta(hours=1)
-    decision_reviewed = decision_prepared + timedelta(hours=1)
-    publish_at = decision_reviewed + timedelta(hours=1)
-    observed_at = datetime.fromisoformat(raw["financial_evidence"][0]["observed_at"])
-    citation = {
-        "label": "合成SEC CompanyFacts 10-Q 四半期営業利益の前年同期比較",
-        "observed_at": observed_at.astimezone(UTC).isoformat().replace("+00:00", "Z"),
-    }
-    perspectives = [
-        {
-            "model": "company_financials",
-            "assessment": "supportive",
-            "summary": "同じ発行体の比較可能な四半期で営業利益が10から30 USDに改善。",
-            "sources": [citation],
-        },
-        {
-            "model": "company_growth",
-            "assessment": "mixed",
-            "summary": "四半期の回復は確認したが、一時費用の反転なら持続成長とはいえない。",
-            "sources": [citation],
-        },
-    ]
-    decision = _write(
-        tmp_path / "decision.json",
-        {
-            "proposal_id": "us-proposal-financial-only-synthetic",
-            "author_identity": "synthetic decision author",
-            "prepared_at": decision_prepared.isoformat(),
-            "action": "defer",
-            "reason": "比較に使える同じ立会の株価を確認できていない。",
-            "revisit_when": "同一取引銘柄の適格な価格が確認できたとき。",
-            "model_perspectives": perspectives,
-        },
-    )
-    # Independent review does not replace verified price evidence.
-    authored = USProposalDraft.model_validate_json(Path(decision).read_bytes()).model_dump(
-        mode="json"
-    )
-    decision_binding = {
-        "proposal_id": authored["proposal_id"],
-        "draft_sha256": _wire_sha({"analysis": analysis, "decision": authored}),
-    }
-    review_wire = {
-        **decision_binding,
-        "reviewer_identity": "independent synthetic decision reviewer",
-        "reviewed_at": decision_reviewed.isoformat(),
-        "conclusion": "pass",
-        "notes": "株価を補わず保留する当時の合成判断を別担当で確認。",
-    }
-    decision_review = _write(tmp_path / "decision-review.json", review_wire)
-    app = tmp_path / APPLICATION_DB_PATH
-    initialize_database(app)
-    before = app.read_bytes()
-    for command, clock in (
-        (["proposal-digest", str(reviewed), decision, *flags], decision_prepared),
-        (
-            ["proposal-save", str(reviewed), decision, decision_review, "--db", str(app), *flags],
-            publish_at,
-        ),
-    ):
-        assert main(command, now=clock) == 2
-        output = capsys.readouterr()
-        assert (output.out, output.err) == ("", "FAIL US proposal price unverified\n")
-    assert app.read_bytes() == before
-    assert main(["proposal-show", "--db", str(app)]) == 1
-    assert capsys.readouterr().out == "null\n"
 
     assert sha256(runs.read_bytes()).hexdigest() == original_runs

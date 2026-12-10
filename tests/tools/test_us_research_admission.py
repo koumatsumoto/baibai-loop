@@ -45,7 +45,7 @@ def _inputs(tmp_path, ticker="BRK.B"):
     return draft, path, calendar, ["--daily-close-proof", capture]
 
 
-@pytest.mark.parametrize("command", ["draft-digest", "save", "proposal-digest", "proposal-save"])
+@pytest.mark.parametrize("command", ["draft-digest", "save"])
 def test_authoring_requires_calendar_without_a_roster(command, capsys):
     with pytest.raises(SystemExit) as result:
         main([command, "--help"])

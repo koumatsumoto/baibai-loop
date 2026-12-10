@@ -15,7 +15,7 @@ from baibai_engine.cli import (
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 
 
-@pytest.mark.parametrize("command", ["company", "retrospective", "proposal"])
+@pytest.mark.parametrize("command", ["company", "retrospective"])
 @pytest.mark.parametrize("collision", ["existing", "dangling_symlink", "concurrent"])
 def test_authoring_export_never_replaces_an_existing_path(
     tmp_path, monkeypatch, capsys, command, collision
@@ -37,7 +37,7 @@ def test_authoring_export_never_replaces_an_existing_path(
     if command == "company":
         monkeypatch.setattr(company_research, "scaffold_research", scaffold)
         args = ["company-research", "scaffold", "--ticker", "1234", "--asof", "2026-10-14"]
-    elif command == "retrospective":
+    else:
         monkeypatch.setattr(judgment_retrospective, "scaffold_retrospective", scaffold)
         args = [
             "judgment-retrospective",
@@ -46,22 +46,6 @@ def test_authoring_export_never_replaces_an_existing_path(
             assessment_id(),
             "--asof",
             "2026-10-14",
-        ]
-    else:
-        monkeypatch.setattr(
-            "baibai_engine.investment_judgment.trade_proposal.inputs.build_proposal_context",
-            lambda **_kwargs: object(),
-        )
-        monkeypatch.setattr(
-            "baibai_engine.investment_judgment.trade_proposal.scaffold.scaffold_proposal",
-            lambda _context: scaffold(),
-        )
-        args = [
-            "trade-proposal-context",
-            "--operation-id",
-            "synthetic-operation",
-            "--proposal-id",
-            "synthetic-proposal",
         ]
     assert (
         investment_judgment.main(

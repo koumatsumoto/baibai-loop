@@ -3,7 +3,6 @@
 import json
 import socket
 import sqlite3
-from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -51,9 +50,6 @@ from baibai_engine.machine_analysis.screening.contracts import (
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import R2Error
-from baibai_engine.storage.paths import APPLICATION_DB_PATH
-from baibai_engine.storage.sqlite.application.write import initialize_database
-from baibai_web.materialize import export_read_models
 
 _DAY = date(2026, 11, 27)
 _PUBLISHED = datetime(2026, 11, 28, 13, tzinfo=UTC)
@@ -180,11 +176,10 @@ def screening(tmp_path, monkeypatch):
     return prepare
 
 
-def test_screened_report_and_proposal_are_signed_and_self_contained_after_save(
+def test_screened_research_requires_the_original_screening_basis_at_save(
     tmp_path, capsys, screening
 ):
     runs, raw = screening()
-    venue = raw["venue"]
     raw.update(
         official_close=_draft()["official_close"],
         unresolved=["合成の事業採算資料が未開示。"],
@@ -209,54 +204,6 @@ def test_screened_report_and_proposal_are_signed_and_self_contained_after_save(
     assert capsys.readouterr().err == "FAIL draft\n"
     assert main([*save, *flags]) == 0
     assert capsys.readouterr().err == ""
-    decision = _write(
-        tmp_path / "decision.json",
-        {
-            "proposal_id": "us-proposal-screened-synthetic",
-            "author_identity": "synthetic decision owner",
-            "prepared_at": "2026-11-28T17:00:00Z",
-            "action": "defer",
-            "reason": "当該立会の終値は確認済みだが、事業採算が未開示。",
-            "revisit_when": "事業採算の開示時。",
-        },
-    )
-    digest = ["proposal-digest", analysis, decision]
-    assert main(digest) == 2
-    assert capsys.readouterr().err == "FAIL US proposal draft\n"
-    assert main([*digest, *flags]) == 0
-    second_binding = json.loads(capsys.readouterr().out)
-    review = _write(
-        tmp_path / "decision-review.json",
-        {
-            **second_binding,
-            "reviewer_identity": "synthetic proposal peer",
-            "reviewed_at": "2026-11-28T18:00:00Z",
-            "conclusion": "pass",
-            "notes": "分析とは独立に選抜・判断範囲を確認。",
-        },
-    )
-    app = tmp_path / APPLICATION_DB_PATH
-    initialize_database(app)
-    publish = ["proposal-save", analysis, decision, review, "--db", str(app)]
-    assert main(publish) == 2
-    assert capsys.readouterr().err == "FAIL US proposal save\n"
-    assert main([*publish, *flags]) == 0
-    assert json.loads(capsys.readouterr().out) == second_binding
-    runs.unlink()
-    assert (
-        main(["proposal-show", "--db", str(app), "--proposal-id", second_binding["proposal_id"]])
-        == 0
-    )
-    saved = json.loads(capsys.readouterr().out)
-    assert saved["analysis"]["draft"]["screening_basis"] == raw["screening_basis"]
-    assert saved["analysis"]["review"]["draft_sha256"] == first_binding["draft_sha256"]
-    assert saved["review"]["draft_sha256"] == second_binding["draft_sha256"]
-    export_read_models(tmp_path, tmp_path / "serving")
-    served = json.loads((tmp_path / "serving/views/latest-us-proposal.json").read_bytes())[
-        "proposal"
-    ]
-    assert (served["venue"], served["draft_sha256"]) == (venue, second_binding["draft_sha256"])
-    assert "screening_basis" not in served
 
 
 def _retained_sip_fixture(screening):
@@ -326,24 +273,16 @@ def _native_sip_flags(runs, raw, *, screened):
 
 
 @pytest.mark.parametrize("screened", [True, False], ids=["screened", "targeted"])
-def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_alpaca(
+def test_current_native_sip_can_bind_analysis_without_querying_alpaca(
     tmp_path, capsys, monkeypatch, screening, screened
 ):
     runs, raw, day, bar = _retained_sip_fixture(screening)
-    app = tmp_path / APPLICATION_DB_PATH
-
-    class InspectRead(CheckedMemoryR2Store):
-        def get_checked_object(self, key, *, max_bytes):
-            if app.exists():
-                with closing(sqlite3.connect(app, timeout=0)) as check:
-                    check.execute("BEGIN IMMEDIATE")
-            return super().get_checked_object(key, max_bytes=max_bytes)
 
     def no_network(*_args, **_kwargs):
         pytest.fail("using retained evidence attempted a provider connection")
 
     monkeypatch.setattr(socket.socket, "connect", no_network)
-    store = InspectRead()
+    store = CheckedMemoryR2Store()
     monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
     key = f"{PREFIX}{_DAY}.json"
     day["bars"].append({**bar, "symbol": "GOOG", "asset_id": str(UUID(int=2))})
@@ -378,60 +317,6 @@ def test_current_native_sip_can_bind_analysis_decision_and_web_without_querying_
     assert "Alpaca SIPの無調整日足終値: USD 119.94" in rendered
     assert "保持L1" in rendered
     assert "/bars/" not in rendered
-    decision = _write(
-        tmp_path / "native-decision.json",
-        {
-            "proposal_id": "us-proposal-native-synthetic",
-            "author_identity": "synthetic decision author",
-            "prepared_at": "2026-11-28T17:00:00Z",
-            "action": "no_action",
-            "reason": "合成の比較。",
-            "revisit_when": "比較の条件が変わったとき。",
-        },
-    )
-    assert main(["proposal-digest", analysis, decision, *flags]) == 0
-    proposal_binding = json.loads(capsys.readouterr().out)
-    review = _write(
-        tmp_path / "proposal-peer.json",
-        {
-            **proposal_binding,
-            "reviewer_identity": "independent synthetic decision reviewer",
-            "reviewed_at": "2026-11-28T18:00:00Z",
-            "conclusion": "pass",
-            "notes": "現金との比較と価格を確認。",
-        },
-    )
-    initialize_database(app)
-    publish = ["proposal-save", analysis, decision, review, "--db", str(app), *flags]
-    # A changed source or later receipt must not pass even at the same quoted price.
-    for edit in (
-        {"receipt_sha256": "c" * 64},
-        {"received_at": "2026-11-28T14:00:00.000001Z"},
-    ):
-        day["bars"][0] = {**bar, **edit}
-        store.store_object(key, canonical_json(day).encode())
-        assert main(publish) == 2
-        capsys.readouterr()
-        with closing(sqlite3.connect(app)) as check:
-            assert check.execute("SELECT count(*) FROM us_equity_proposal").fetchone() == (0,)
-    day["bars"][0] = bar
-    store.store_object(key, canonical_json(day).encode())
-    assert main(publish) == 0
-    assert json.loads(capsys.readouterr().out) == proposal_binding
-    assert store.get_keys == [key] * 7
-    assert not store.put_keys
-    export_read_models(tmp_path, tmp_path / "serving")
-    served = json.loads((tmp_path / "serving/views/latest-us-proposal.json").read_bytes())[
-        "proposal"
-    ]
-    assert served["draft_sha256"] == proposal_binding["draft_sha256"]
-    assert served["screening_session_et"] == (_DAY.isoformat() if screened else None)
-    assert (served["ticker"], served["venue"]) == ("GOOGL", "XNAS")
-    assert served["comparison_price"] == {
-        "origin": "alpaca_sip_daily_close",
-        "price_usd": "119.94",
-        "observed_at": "2026-11-27T18:20:00Z",
-    }
 
 
 @pytest.mark.parametrize("screened", [True, False], ids=["screened", "targeted"])
@@ -613,9 +498,7 @@ def test_unreadable_runs_is_a_draft_error_not_a_traceback(
     assert capsys.readouterr().err == "FAIL draft\n"
 
 
-def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_close(
-    tmp_path, capsys, screening
-):
+def test_screened_friday_close_can_be_reviewed_before_the_next_close(tmp_path, capsys, screening):
     runs, raw = screening(with_sec=True)
     prior = date(2026, 11, 25)
     monday = date(2026, 11, 30)
@@ -688,195 +571,6 @@ def test_screened_friday_close_can_reach_a_reviewed_decision_before_the_next_clo
     assert (
         author(["save", draft, research_review, "--output", str(analysis), *flags], now=cutoff) == 0
     )
-    decision = _write(
-        tmp_path / "decision.json",
-        {
-            "proposal_id": "us-proposal-screened-prior",
-            "author_identity": "decision author",
-            "prepared_at": cutoff.isoformat(),
-            "action": "no_action",
-            "reason": "Synthetic cash comparison.",
-            "revisit_when": "When the compared terms change.",
-        },
-    )
-    digest = ["proposal-digest", str(analysis), decision, *flags]
-    assert author(digest, now=cutoff) == 0
-    decision_binding = json.loads(capsys.readouterr().out)
-    decision_review = review("decision-peer", decision_binding, cutoff)
-    app = tmp_path / "private.sqlite"
-    initialize_database(app)
-    save = ["proposal-save", str(analysis), decision, decision_review, "--db", str(app), *flags]
-
-    active_digests = []
-    for action in ("buy", "hold", "sell"):
-        action_basis = (
-            {"kind": "price_conditional_entry", "valuation_ceiling_usd_per_share": "125"}
-            if action == "buy"
-            else {
-                "kind": "thesis_intact" if action == "hold" else "thesis_invalidated",
-                "original_thesis": "Synthetic prior thesis.",
-                "financial_evidence_number": 1,
-            }
-        )
-        active = _write(
-            tmp_path / f"{action}.json",
-            {
-                **json.loads(Path(decision).read_text()),
-                "proposal_id": f"us-proposal-screened-prior-{action}",
-                "action": action,
-                "action_basis": {
-                    **action_basis,
-                    "position": {
-                        "source": "owner_confirmation",
-                        **{key: raw[key] for key in ("venue", "ticker", "share_class")},
-                        "confirmed_at": cutoff.isoformat(),
-                        "state": "not_held" if action == "buy" else "held",
-                    },
-                },
-            },
-        )
-        args = ["proposal-digest", str(analysis), active, *flags]
-        # Same verified NY close and current position.
-        assert author(args, now=cutoff) == 0
-        active_digests.append((args, json.loads(capsys.readouterr().out)))
-
-    assert author(save, now=datetime(2026, 11, 30, 21, 1, tzinfo=UTC)) == 2
-    assert capsys.readouterr().err == "FAIL US proposal save\n"
-    assert author(save, now=cutoff) == 0
-    capsys.readouterr()
-    assert (
-        author(
-            ["proposal-show", "--db", str(app), "--proposal-id", decision_binding["proposal_id"]]
-        )
-        == 0
-    )
-    saved = json.loads(capsys.readouterr().out)
-    signed = saved["analysis"]["draft"]
-    assert signed["expected_session_et"] == signed["daily_close"]["session_et"] == str(_DAY)
-    assert signed["screening_basis"] == raw["screening_basis"]
-    assert saved["review"]["draft_sha256"] == decision_binding["draft_sha256"]
-
-    # A newer actual close invalidates the reviewed price inside the App transaction.
-    buy_command, buy_binding = active_digests[0]
-    buy_review = review("active-decision-peer", buy_binding, cutoff)
-    buy_save = [
-        "proposal-save",
-        str(analysis),
-        buy_command[2],
-        buy_review,
-        "--db",
-        str(app),
-        *flags,
-    ]
-    before = app.read_bytes()
-    assert author(buy_save, now=datetime(2026, 11, 30, 21, 1, tzinfo=UTC)) == 2
-    assert capsys.readouterr().err == "FAIL US proposal save\n"
-    assert app.read_bytes() == before
-    assert author(buy_save, now=cutoff) == 0
-    assert json.loads(capsys.readouterr().out) == buy_binding
-    assert (
-        author(["proposal-show", "--db", str(app), "--proposal-id", buy_binding["proposal_id"]])
-        == 0
-    )
-    saved_buy = json.loads(capsys.readouterr().out)
-    assert saved_buy["decision"]["action"] == "buy"
-    assert saved_buy["analysis"]["review"]["reviewer_identity"] == "analysis-peer"
-    assert saved_buy["review"]["reviewer_identity"] == "active-decision-peer"
-    assert saved_buy["review"]["draft_sha256"] == buy_binding["draft_sha256"]
-
-
-@pytest.mark.parametrize("action", ["no_action", "defer", "buy", "hold", "sell"])
-def test_same_completed_price_and_target_preserve_a_review_across_the_next_open(
-    tmp_path, screening, capsys, action
-):
-    close = datetime(2026, 11, 27, 18, tzinfo=UTC)
-    cutoff = close + timedelta(hours=1)
-    next_open = datetime(2026, 11, 30, 15, tzinfo=UTC)
-    runs, raw = screening(with_sec=True, published=close + timedelta(minutes=30))
-    calendar = write_calendar_capture(
-        tmp_path / "calendar.json",
-        start=_DAY,
-        end=next_open.date(),
-        sessions={_DAY: "13:00", next_open.date(): "16:00"},
-        received_at=cutoff,
-    )
-    capture = tmp_path / "friday-price.json"
-    observation = write_sip_daily_price(
-        capture, ticker="GOOGL", session_et=_DAY, received_at=cutoff, price="120"
-    )
-    raw.update(
-        cutoff_at=cutoff.isoformat(),
-        prepared_at=cutoff.isoformat(),
-        daily_close=sip_daily_close_fields(
-            observation, ticker="GOOGL", session_et=_DAY, session_close_at=close, cutoff_at=cutoff
-        ),
-        comparison=_draft()["comparison"],
-        unresolved=[],
-    )
-    draft = _write(tmp_path / "draft.json", raw)
-    current = ["--daily-close-proof", str(capture), *calendar_flags(calendar)]
-    flags = [*current, "--runs-path", str(runs)]
-
-    def review(name):
-        return _write(
-            tmp_path / f"{name}.json",
-            {
-                **json.loads(capsys.readouterr().out),
-                "reviewer_identity": name,
-                "reviewed_at": cutoff.isoformat(),
-                "conclusion": "pass",
-                "notes": "Independent review of this synthetic example.",
-            },
-        )
-
-    assert author(["draft-digest", draft, *flags], now=cutoff) == 0
-    analysis = tmp_path / "analysis.json"
-    analysis_review = review("analysis reviewer")
-    assert (
-        author(["save", draft, analysis_review, "--output", str(analysis), *flags], now=cutoff) == 0
-    )
-    payload = {
-        "proposal_id": "us-proposal-screened-rollover",
-        "author_identity": "decision author",
-        "prepared_at": cutoff.isoformat(),
-        "action": action,
-        "reason": "Synthetic independently reviewed case.",
-        "revisit_when": "When the evidence changes.",
-    }
-    advisory = action in {"no_action", "defer"}
-    if not advisory:
-        position = {
-            "source": "owner_confirmation",
-            **{key: raw[key] for key in ("venue", "ticker", "share_class")},
-            "confirmed_at": cutoff.isoformat(),
-            "state": "not_held" if action == "buy" else "held",
-        }
-        details = (
-            {"kind": "price_conditional_entry", "valuation_ceiling_usd_per_share": "125"}
-            if action == "buy"
-            else {
-                "kind": "thesis_intact" if action == "hold" else "thesis_invalidated",
-                "original_thesis": "Synthetic prior hypothesis.",
-                "financial_evidence_number": 1,
-            }
-        )
-        payload["action_basis"] = {**details, "position": position}
-    decision = _write(tmp_path / "decision.json", payload)
-    digest = ["proposal-digest", str(analysis), decision]
-    assert author([*digest, *flags], now=cutoff) == 0
-    decision_review = review("decision reviewer")
-    app = tmp_path / "isolated.sqlite"
-    initialize_database(app)
-    save = ["proposal-save", str(analysis), decision, decision_review, "--db", str(app)]
-
-    assert author([*digest, *current], now=next_open) == 2  # Missing pinned Selection.
-    assert capsys.readouterr().err == "FAIL US proposal draft\n"
-    assert author([*digest, *flags], now=next_open) == 0
-    capsys.readouterr()
-    assert author([*save, *flags], now=next_open) == 0
-    saved = json.loads(capsys.readouterr().out)
-    signed = json.loads(Path(decision_review).read_bytes())
-    assert saved["draft_sha256"] == signed["draft_sha256"]
 
 
 def test_latest_screening_may_precede_the_independently_verified_valuation_close(
@@ -964,64 +658,6 @@ def test_latest_screening_may_precede_the_independently_verified_valuation_close
     assert saved["daily_close"]["session_et"] == str(monday)
     assert author(["render", str(analysis)]) == 0
     assert f"選抜の価格日（ET）: {_DAY}" in capsys.readouterr().out
-    # This is an opinion, not an order. Current identity, position and raw SIP still apply.
-    decision = _write(
-        tmp_path / "decision.json",
-        {
-            "proposal_id": "us-proposal-lag-example",
-            "author_identity": "decision author",
-            "prepared_at": cutoff.isoformat(),
-            "action": "buy",
-            "reason": "Synthetic conditional case.",
-            "revisit_when": "When the reviewed evidence changes.",
-            "action_basis": {
-                "kind": "price_conditional_entry",
-                "valuation_ceiling_usd_per_share": "130",
-                "position": {
-                    "source": "owner_confirmation",
-                    **{key: raw[key] for key in ("venue", "ticker", "share_class")},
-                    "confirmed_at": cutoff.isoformat(),
-                    "state": "not_held",
-                },
-            },
-        },
-    )
-    assert author(["proposal-digest", str(analysis), decision, *flags], now=cutoff) == 0
-    decision_binding = json.loads(capsys.readouterr().out)
-    reviewed = _write(
-        tmp_path / "decision-review.json",
-        {
-            **decision_binding,
-            "reviewer_identity": "decision reviewer",
-            "reviewed_at": cutoff.isoformat(),
-            "conclusion": "pass",
-            "notes": "Verified independent price evidence and basis.",
-        },
-    )
-    later = cutoff + timedelta(minutes=10)
-    screening(day=monday, published=later)
-    # A future publication does not invalidate what was known at the earlier cutoff.
-    assert digest() == 0
-    capsys.readouterr()
-    app = tmp_path / APPLICATION_DB_PATH
-    initialize_database(app)
-    save = ["proposal-save", str(analysis), decision, reviewed, "--db", str(app), *flags]
-    # It does prevent *new* publication once available. No record is written on failure.
-    assert author(save, now=later) == 2
-    assert capsys.readouterr().err == "FAIL US proposal save\n"
-    with sqlite3.connect(app) as connection:
-        assert connection.execute("SELECT COUNT(*) FROM us_equity_proposal").fetchone()[0] == 0
-    assert author(save, now=cutoff) == 0
-    capsys.readouterr()
-    export_read_models(tmp_path, tmp_path / "serving")
-    served = json.loads((tmp_path / "serving/views/latest-us-proposal.json").read_bytes())[
-        "proposal"
-    ]
-    assert served["action"] == "buy"
-    assert served["comparison_price"]["price_usd"] == "135"
-    assert (served["screening_session_et"], served["session_et"]) == (str(_DAY), str(monday))
-    assert "screening_basis" not in served
-    assert served["action_basis"]["condition_met_at_recorded_close"] is False
 
 
 def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
@@ -1110,17 +746,3 @@ def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
     assert saved["review"]["draft_sha256"] == first["draft_sha256"]
     assert saved["draft"]["cutoff_at"] == cutoff.isoformat().replace("+00:00", "Z")
     assert saved["draft"]["expected_session_et"] == str(_DAY)
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        ("proposal-digest", "report.json", "decision.json"),
-        ("proposal-save", "report.json", "decision.json", "review.json", "--db", "app.sqlite"),
-    ],
-)
-def test_a_second_calendar_is_only_used_to_check_research(command, capsys):
-    with pytest.raises(SystemExit) as error:
-        author([*command, "--checked-calendar-proof", "extra-calendar.json"])
-    assert error.value.code == 2
-    assert capsys.readouterr().err == "FAIL arguments\n"

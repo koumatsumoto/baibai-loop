@@ -12,7 +12,6 @@ from tests.helpers.proposal_records import SECOND_PROPOSAL_ID, ref, snapshot
 from tests.helpers.proposal_records import records_case as records_case
 from tests.helpers.serving import read_latest_proposal
 
-from baibai_engine.cli import investment_judgment
 from baibai_engine.investment_judgment.trade_proposal.contracts import (
     ProposalConflictError,
     proposal_draft_sha256,
@@ -275,86 +274,6 @@ def test_exact_refs_duplicates_cycles_chains_and_immutable(records_case):
             with pytest.raises(sqlite3.IntegrityError, match="immutable"):
                 c.execute(query)
         assert c.execute("SELECT COUNT(*) FROM proposal_correction").fetchone()[0] == 1
-
-
-def test_cli_report_roundtrip_and_conflicting_report(records_case, tmp_path, capsys):
-    case, a, b, service, _draft = records_case
-    report = HumanProposalReportDraft(
-        report_id="report-cli",
-        proposal_ref=ref(a),
-        outcome="not_purchased",
-        statement="購入しなかった。",
-        reported_at=PUBLISHED + timedelta(minutes=5),
-    )
-    path = tmp_path / "report.json"
-    path.write_text(report.model_dump_json())
-    assert (
-        investment_judgment.main(["proposal-records", "--db", str(case.app), "report", str(path)])
-        == 0
-    )
-    assert (
-        investment_judgment.main(["proposal-records", "--db", str(case.app), "show", a.proposal_id])
-        == 0
-    )
-    assert "not_purchased" in capsys.readouterr().out
-    with pytest.raises(ProposalConflictError, match="immutable"):
-        service.report(report.model_copy(update={"statement": "changed"}))
-
-    with pytest.raises(ProposalConflictError, match="immutable"):
-        service.report(report.model_copy(update={"proposal_ref": ref(b)}))
-
-
-@pytest.mark.parametrize("command", ["report", "correct"])
-@pytest.mark.parametrize(
-    "state", ["missing_parent", "missing_file", "unwritten", "unversioned", "unsupported"]
-)
-def test_record_append_does_not_initialize_or_migrate_another_store(
-    records_case, tmp_path, capsys, command, state
-):
-    case, a, b, _service, correction = records_case
-    app = tmp_path / "other" / "app #1?.sqlite"
-    if state != "missing_parent":
-        app.parent.mkdir()
-    if state == "unwritten":
-        app.touch()
-    elif state in {"unversioned", "unsupported"}:
-        with closing(sqlite3.connect(app)) as connection, connection:
-            connection.execute("CREATE TABLE unrelated_state(value TEXT)")
-            connection.execute("INSERT INTO unrelated_state VALUES ('retained')")
-            if state == "unsupported":
-                connection.execute("PRAGMA user_version=999")
-    draft = tmp_path / "record.json"
-    if command == "report":
-        draft.write_text(
-            HumanProposalReportDraft(
-                report_id="synthetic-not-purchased",
-                proposal_ref=ref(a),
-                outcome="not_purchased",
-                statement="合成の非購入報告。",
-                reported_at=PUBLISHED + timedelta(minutes=5),
-            ).model_dump_json()
-        )
-        arguments = [command, str(draft)]
-    else:
-        draft.write_text(correction.model_dump_json())
-        arguments = [
-            command,
-            str(draft),
-            "--expected-latest-id",
-            b.proposal_id,
-            "--expected-latest-sha256",
-            proposal_draft_sha256(b),
-        ]
-    entries_before = set(tmp_path.rglob("*"))
-    original = case.app.read_bytes()
-    before = app.read_bytes() if app.exists() else None
-
-    assert investment_judgment.main(["proposal-records", "--db", str(app), *arguments]) == 3
-
-    assert capsys.readouterr().out == ""
-    assert (app.read_bytes() if app.exists() else None) == before
-    assert set(tmp_path.rglob("*")) == entries_before
-    assert case.app.read_bytes() == original
 
 
 @pytest.mark.parametrize("already_corrected", [False, True])

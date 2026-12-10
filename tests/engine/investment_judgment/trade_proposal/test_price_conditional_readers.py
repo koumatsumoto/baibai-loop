@@ -69,67 +69,6 @@ def _cli(capsys, *argv, now=_NOW):
     return json.loads(capsys.readouterr().out)
 
 
-def test_current_preview_does_not_report_an_author_ceiling_as_a_saved_order(signed_history, capsys):
-    case, a, old, b = signed_history
-    before = case.app.read_bytes(), case.market.read_bytes()
-    for record in (b, old, a):
-        output = _cli(
-            capsys,
-            "trade-proposal-preview",
-            "--proposal-id",
-            record.proposal_id,
-            "--db",
-            str(case.app),
-            "--sqlite-path",
-            str(case.market),
-            *case.listing_args,
-        )
-        row = output["items"][0]
-        assert output["saved_proposal_id"] == record.proposal_id
-        if record == a:
-            assert row["saved_terms"]["quantity"] == 300
-            assert row["saved_limit_revalidation"]["quantity"] == 300
-            assert row["saved_ceiling_calculation"] is None
-            continue
-        assert output["status"] == "blocked"
-        assert row["saved_terms"] is None
-        assert row["saved_order_readiness"] == "needs_terms"
-        assert row["saved_limit_revalidation"] is None
-        assert row["saved_economic_decision"] == (_MARKER if record == b else None)
-        (reason,) = row["saved_terms_unavailable_reasons"]
-        assert reason == record.items[0].terms_unavailable_reasons[0].model_dump(mode="json")
-        assert row["saved_proposed_limit_yen"] == "1000"
-        calc = row["saved_ceiling_calculation"]
-        assert calc["limit_price_projection"] is not None
-        assert calc["quantity"] == row["current_quote_calculation"]["quantity"] == 0
-        assert calc["maximum_quantity"] is calc["capital_comparison"] is None
-        assert [why["code"] for why in row["blockers"]] == ["order_terms_unconfirmed"]
-    assert (case.app.read_bytes(), case.market.read_bytes()) == before
-
-
-def test_current_context_does_not_reuse_historical_limit_or_order_readiness(signed_history, capsys):
-    case, a, old, b = signed_history
-    before = case.app.read_bytes()
-    for saved in (a, old, b):
-        output = _cli(
-            capsys,
-            "trade-proposal-context",
-            "--operation-id",
-            case.operation.operation_id,
-            "--proposal-id",
-            _NEXT_ID,
-            "--db",
-            str(case.app),
-            "--sqlite-path",
-            str(case.market),
-            now=saved.published_at,
-        )
-        assert "previous_buy_context" not in output
-        assert "reported_buy_proposal_records" not in output
-        assert output["research_scope"]["targets"] == [{"ticker": "1234", "purpose": "new"}]
-    assert case.app.read_bytes() == before
-
-
 def test_thin_follow_up_and_exact_manual_replay_do_not_reclassify_b(signed_history, capsys):
     case, a, old, b = signed_history
     document, review = pair_payload(review_number=90)
