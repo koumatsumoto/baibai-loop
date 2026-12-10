@@ -3,45 +3,32 @@
 from datetime import timedelta
 
 import pytest
-from pydantic import TypeAdapter
 from tests.engine.machine_analysis.screening.test_financial_input_review import case
 from tests.engine.machine_analysis.screening.test_unresolved_financial_input_review import (
     unresolved_case,
 )
-from tests.helpers.archived_technical_financial import (
-    FOUR_STOCK_ORDER,
-    stored_publication,
-    stored_row,
-)
 from tests.helpers.model_generation import publish_generation
-from tests.helpers.research_selection import selected_target
 from tests.helpers.technical_discovery import _metadata
 
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
-    ResearchRequest,
-    selection_sha256,
-)
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
 )
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
     GenerationSubject,
     ModelGeneration,
 )
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
+from baibai_engine.machine_analysis.screening.policies.discovery import (
+    evaluate_discovery_rows,
+    project_discovery_row,
+)
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 
-def seed(path, *, stale=False, unresolved=False):
+def financial_generation(path, *, stale=False, unresolved=False):
     payloads = {
         "1234": case(reason="missing_capital_basis", technical=False),
         "2345": case(expansion=True, reason="missing_capital_basis", technical=False),
@@ -87,110 +74,59 @@ def seed(path, *, stale=False, unresolved=False):
     )
     fixed = ModelGeneration(**dict(metadata), models=tuple(generated))
     publish_generation(fixed, path=path)
-    reason = {
-        "path_id": "earning_power",
-        "reason": "stale_price" if stale else "missing_capital_basis",
-        "price_date": "2026-11-12" if stale else "2026-11-13",
-        "expected_price_date": "2026-11-13",
-        "generation_id": fixed.generation_id,
-    }
-    rows = (
-        stored_row(
-            "1234",
-            lane="input_review",
-            gate={"state": "input_unresolved" if unresolved else "not_selected"},
-            paths={"input_review_reasons": [reason]},
-        ),
-        stored_row(
-            "2345",
-            lane="input_review",
-            gate={
-                "state": "not_selected",
-                "checks": {"positive_net_assets": {"state": "not_met", "value": -22.0}},
-            },
-            paths={"input_review_reasons": [reason]},
-        ),
-        stored_row("3456", lane="alternative_financial_research", gate={"state": "not_selected"}),
-        stored_row("4567", lane="no_current_hypothesis", gate={"state": "not_selected"}),
-    )
-    selection = stored_publication(fixed.generation_id, rows, order=FOUR_STOCK_ORDER, page_size=1)
-    identity = "archived-financial-review"
-    ScreeningSelectionStore(path).publish(identity, selection)
-    publication = read_publication(path=path, selection_id=identity)
-    return fixed, selection, identity, publication.published_at + timedelta(seconds=1)
+    return fixed
 
 
 @pytest.mark.parametrize("stale", [False, True])
 @pytest.mark.parametrize("unresolved", [False, True])
-def test_review_reasons_survive_finite_detail_and_saved_selection_resume(
+def test_indexed_details_preserve_price_reason_and_separate_known_negative_growth(
     tmp_path, stale, unresolved
 ):
-    path = tmp_path / "runs"
-    fixed, selected, identity, now = seed(path, stale=stale, unresolved=unresolved)
-    original_bytes = path.read_bytes()
+    path, app = tmp_path / "runs", tmp_path / "app"
+    fixed = financial_generation(path, stale=stale, unresolved=unresolved)
+    assert fixed.subject_plan is not None
+    rows = {
+        ticker: project_discovery_row(
+            ticker, models=tuple(m for m in fixed.models if m.subject == ticker), metadata=fixed
+        )
+        for ticker in fixed.subject_plan
+    }
+    identity = discovery_publication_id(fixed.generation_id)
+    ScreeningSelectionStore(path).publish(
+        identity, evaluate_discovery_rows(fixed, tickers=tuple(rows), rows=rows)
+    )
+    published = read_publication(path=path, selection_id=identity).published_at
+    before = path.read_bytes()
     kwargs = dict(
         request=ResearchRequest(text="株数基準の確認", scope="discover_new"),
         generation_id=fixed.generation_id,
         screening_selection_id=identity,
-        research_as_of=None,
-        known_at=now,
+        research_as_of=fixed.as_of,
+        known_at=published,
         runs_path=path,
-        db_path=tmp_path / "app",
+        db_path=app,
+        comparison_tickers=("1234", "2345"),
     )
     with pytest.raises(ValueError, match="not yet published"):
-        load_generated_selection_context(**{**kwargs, "known_at": now - timedelta(seconds=2)})
+        load_generated_selection_context(**{**kwargs, "known_at": published - timedelta(seconds=1)})
     with pytest.raises(ValueError, match="differs"):
         load_generated_selection_context(**{**kwargs, "generation_id": "different"})
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=kwargs["request"],
-        research_as_of=fixed.as_of,
-        input_known_at=now,
-        generation_id=fixed.generation_id,
-        screening_selection_id=identity,
-        selection_summary="株数不足と既知の成長非合致を区別し、原典確認を明示選択する",
-        targets=(selected_target("1234"), selected_target("2345")),
+    detail = load_generated_selection_context(**kwargs)
+    observed = {row["ticker"]: row for row in detail["discovery"]["rows"]}
+    assert set(observed) == {"1234", "2345"}
+    assert observed["1234"]["financial_state"] == (
+        "input_unresolved" if unresolved else "not_selected"
     )
-    prepared = prepare_selected_workspace(
-        draft=draft,
-        db_path=tmp_path / "app",
-        workspace=tmp_path / "workspace",
-        runs_path=path,
-        now=now,
-    )
-    operation = OperationService(tmp_path / "app").get(prepared.operation_id)
-    saved = selection_binding(operation.payload)
-    digest = selection_sha256(saved)
-    projection = project_research_inputs(saved)
+    assert observed["2345"]["financial_state"] == "not_selected"
+    assert all(row["matched_paths"]["financial"] == [] for row in observed.values())
+    reason = "stale_price" if stale else "missing_capital_basis"
+    assert "financial:" + reason in observed["1234"]["missing"]
+    securities = detail["model_inputs"]["securities"]
     assert (
-        projection["screening_selection"]["result"]["comparison_rows"][1]["financial_gate"]["state"]
-        == "not_selected"
+        securities["1234"]["models"]["company_financials"]["earnings_price"]["unavailable_reason"]
+        == reason
     )
-    saved_rows = {r.ticker: r for r in selected.result.rows}
-    for row in projection["screening_selection"]["result"]["comparison_rows"]:
-        assert row == TypeAdapter(type(saved_rows[row["ticker"]])).dump_python(
-            saved_rows[row["ticker"]], mode="json"
-        )
-    assert (
-        projection["screening_selection"]["result"]["comparison_rows"][1]["financial_gate"][
-            "checks"
-        ]["positive_net_assets"]["value"]
-        == -22.0
-    )
-    assert path.read_bytes() == original_bytes
-    path.rename(tmp_path / "runs-not-available")
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=tmp_path / "app",
-        workspace=tmp_path / "workspace",
-        now=now + timedelta(days=1),
-    )
-    assert resumed.operation_id == prepared.operation_id
-    assert (
-        selection_sha256(
-            selection_binding(OperationService(tmp_path / "app").get(prepared.operation_id).payload)
-        )
-        == digest
-    )
-    assert project_research_inputs(saved) == projection
-    assert not path.exists()
+    growth = securities["2345"]["models"]["company_growth"]
+    assert growth["periods"][-1]["observations"][-1]["metrics"]["net_assets"]["value"] == -22.0
+    assert path.read_bytes() == before
+    assert not app.exists()

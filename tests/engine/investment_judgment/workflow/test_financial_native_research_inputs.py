@@ -1,4 +1,4 @@
-"""native財務から通常生成・保存Selection・CLI再開までの固定参照を確認する。"""
+"""native財務を通常のL2世代へ渡し、固定参照から原資料の再取得まで検証する。"""
 
 import hashlib
 import json
@@ -8,37 +8,21 @@ from datetime import UTC, date, datetime, timedelta
 
 import pyarrow.parquet as pq
 import pytest
-import yaml
 from pydantic import ValidationError
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing_session
 from tests.helpers.model_generation import materialize_generation, publish_generation
 from tests.helpers.r2_store import MemoryR2Store
-from tests.helpers.research_selection import selected_target
 
-from baibai_engine.cli.operation import main as operation_main
 from baibai_engine.data_collection.providers.jquants.contracts import JQuantsPage
 from baibai_engine.data_collection.providers.jquants.financial_native import (
     HEAD_KEY,
     FinancialAttempt,
     FinancialL1,
 )
-from baibai_engine.investment_judgment.company_research.context import CompanyContext, NotFound
-from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchInputsV5,
-    GeneratedResearchSelectionDraft,
-    GeneratedResearchSelectionV5,
-    ResearchRequest,
-)
-from baibai_engine.investment_judgment.workflow.selection_policy import CURRENT_RESEARCH_CAPACITY
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.inputs import read_and_generate_models
@@ -79,14 +63,6 @@ def _attempt(identity, day, rows, *, at=AT):
     )
 
 
-def _selection_from_cli(app, operation_id, capsys):
-    assert operation_main(["--db", str(app), "--format", "json", "show", operation_id]) == 0
-    operation = json.loads(capsys.readouterr().out)
-    return next(
-        item for item in operation["payload"]["artifacts"] if item["kind"] == "research_selection"
-    )
-
-
 def _resolve(selection, pointer):
     value = selection
     for part in pointer.lstrip("/").split("/"):
@@ -94,9 +70,7 @@ def _resolve(selection, pointer):
     return value
 
 
-def test_production_native_generation_reference_survives_source_advance_and_cache_loss(
-    tmp_path, monkeypatch, capsys
-):
+def test_native_generation_reference_survives_source_advance_and_cache_loss(tmp_path):
     store = MemoryR2Store()
     native = tmp_path / "native"
     owner = FinancialL1(store, native)
@@ -152,7 +126,7 @@ def test_production_native_generation_reference_survives_source_advance_and_cach
             financial_input=financial,
         )
         generated = materialize_generation(stream)
-    runs, app, workspace = tmp_path / "runs", tmp_path / "app", tmp_path / "workspace"
+    runs, app = tmp_path / "runs", tmp_path / "app"
     publish_generation(generated, path=runs)
     context = load_generated_selection_context(
         request=ResearchRequest(
@@ -178,29 +152,9 @@ def test_production_native_generation_reference_survives_source_advance_and_cach
         hashlib.sha256(canonical_json(context_exact).encode()).hexdigest()
         == context_entry["sha256"]
     )
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(
-            text="財務を確認する", scope="specified_stocks", requested_tickers=("1301",)
-        ),
-        research_as_of=AS_OF,
-        input_known_at=evaluated_at,
-        generation_id=generated.generation_id,
-        selection_summary="固定した財務と受領不足を確認する",
-        targets=(selected_target("1301"),),
-    )
-    prepared = prepare_selected_workspace(
-        draft=draft, db_path=app, workspace=workspace, runs_path=runs, now=evaluated_at
-    )
-    saved = _selection_from_cli(app, prepared.operation_id, capsys)
-    original = yaml.safe_load((workspace / "domain-inputs.yaml").read_text())
-    entry = original["analysis_source"]["inputs"]["financial"]
-    assert entry["summary"] == expected_summary
-    assert "descriptor" not in entry
-    exact = _resolve(saved, entry["full_result_ref"])
-    assert exact == financial.identity.descriptor
-    assert hashlib.sha256(canonical_json(exact).encode()).hexdigest() == entry["sha256"]
-    assert len(canonical_json(original["analysis_source"]).encode()) < 4000
+    assert len(canonical_json(context["model_inputs"]["analysis_source"]).encode()) < 4000
+    saved_input = persisted.inputs["financial"]
+    assert saved_input == financial.identity
 
     # A later source correction cannot change the earlier fixed membership or its
     # raw pack. No immutable copy of the complete daily head is published.
@@ -212,12 +166,9 @@ def test_production_native_generation_reference_survives_source_advance_and_cach
     market.unlink()
     shutil.rmtree(native)
     shutil.rmtree(tmp_path / "mirror")
-    (workspace / "domain-inputs.yaml").unlink()
     del store.values[HEAD_KEY]
 
-    # The exact InputSnapshot exposed by the ordinary Operation CLI remains a
-    # usable cold-rebuild input. Retained shared root/months and raw packs suffice.
-    saved_input = InputSnapshot.model_validate(saved["inputs"]["generation"]["inputs"]["financial"])
+    # A fixed generation identifies the retained raw packs without the later financial head.
     reads_before = len(store.get_keys)
     cold = tmp_path / "cold"
     result = rebuild_saved_input(store, saved_input, start=START, end=AS_OF, output=cold)
@@ -241,24 +192,7 @@ def test_production_native_generation_reference_survives_source_advance_and_cach
     )
     assert not (cold / "head.json").exists()
 
-    def forbidden(*args, **kwargs):
-        pytest.fail("saved Research must not reread source or generation caches")
-
-    monkeypatch.setattr(FinancialL1, "fixed", forbidden)
-    monkeypatch.setattr(store, "get_bytes", forbidden)
-    monkeypatch.setattr(
-        "baibai_engine.investment_judgment.workflow.operation.service.read_research_model_inputs_from_connection",
-        forbidden,
-    )
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id, db_path=app, workspace=workspace, now=evaluated_at
-    )
-    assert resumed.selection_sha256 == prepared.selection_sha256
-    rebound = _selection_from_cli(app, prepared.operation_id, capsys)
-    assert rebound == saved
-    assert _resolve(rebound, entry["full_result_ref"]) == exact
-    assert yaml.safe_load((workspace / "domain-inputs.yaml").read_text()) == original
-    assert not runs.exists()
+    assert not app.exists()
 
 
 def test_native_descriptor_and_generation_identity_cannot_be_substituted(tmp_path):
@@ -287,30 +221,5 @@ def test_native_descriptor_and_generation_identity_cannot_be_substituted(tmp_pat
         publish_generation(
             generation.model_copy(update={"inputs": {"financial": changed}}), path=runs
         )
-    altered = GeneratedResearchSelectionV5(
-        request=ResearchRequest(
-            text="固定原本から調査", scope="specified_stocks", requested_tickers=("1234",)
-        ),
-        research_as_of=AS_OF,
-        input_known_at=AT,
-        selection_summary="保存入力の参照を確認",
-        targets=(selected_target("1234"),),
-        capacity=CURRENT_RESEARCH_CAPACITY,
-        inputs=GeneratedResearchInputsV5(
-            generation=fixed.model_copy(update={"inputs": {"financial": changed}}),
-            saved_company_context={
-                "1234": CompanyContext(research=NotFound(), assessment=NotFound())
-            },
-        ),
-    )
-    app = tmp_path / "app"
-    with pytest.raises(ValueError, match="differs from its canonical generation"):
-        OperationService(app, runs_path=runs).start(
-            session_kind="capital-allocation",
-            as_of=AS_OF,
-            started_at=AT,
-            payload=OperationPayload(
-                checkpoint="start", artifacts=(altered.model_dump(mode="json"),)
-            ),
-        )
-    assert not app.exists()
+    reread = read_research_model_inputs(generation.generation_id, targets=("1234",), path=runs)
+    assert reread.inputs["financial"] == fixed.inputs["financial"] == identity

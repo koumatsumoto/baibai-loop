@@ -1,48 +1,24 @@
-"""共有材料との関連理由を初回から固定再開へ渡し、旧行へ後補完しない。"""
+"""個社から関連する業種の資料だけを、選択した世代で参照する。"""
 
 from copy import deepcopy
-from dataclasses import replace
-from datetime import timedelta
 
-import pytest
-from pydantic import TypeAdapter
-from tests.engine.investment_judgment.workflow.test_financial_input_review_context import seed
-from tests.helpers.archived_technical_financial import stored_publication, stored_row
+from tests.engine.investment_judgment.workflow.test_financial_input_review_context import (
+    financial_generation,
+)
 from tests.helpers.discovery_source_examples import BASIS, SUBJECT
 from tests.helpers.model_generation import publish_generation
-from tests.helpers.research_selection import selected_target
 
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
-    ResearchRequest,
-    selection_sha256,
-)
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
 )
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
-)
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationSubject
-from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
-from baibai_engine.machine_analysis.screening.policies.technical_financial import (
-    TechnicalFinancialPolicy,
-)
-from baibai_engine.machine_analysis.screening.selection_query import read_publication
-from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
-from baibai_engine.primitives.json import encode_json
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_finite_comparison_and_runless_resume_keep_saved_relation(tmp_path, legacy):
-    path = tmp_path / "runs"
-    original, _, _, _ = seed(path)
+def test_named_detail_preserves_related_sector_and_its_basis(tmp_path):
+    path, app = tmp_path / "runs", tmp_path / "app"
+    original = financial_generation(path)
     plan = deepcopy(original.subject_plan)
-    context = {"related_subjects": [SUBJECT], "related_subject_basis": {SUBJECT: BASIS}}
     plan["1234"] = plan["1234"].model_copy(
         update={"related_subjects": (SUBJECT,), "related_subject_basis": {SUBJECT: BASIS}}
     )
@@ -61,83 +37,23 @@ def test_finite_comparison_and_runless_resume_keep_saved_relation(tmp_path, lega
         }
     )
     publish_generation(fixed, path=path)
-    row = stored_row("1234", lane="input_review", related=None if legacy else context)
-    selected = stored_publication(fixed.generation_id, (row,), order=("1234",))
-    if legacy:
-        selected = replace(
-            selected,
-            result=replace(
-                selected.result,
-                policy=TechnicalFinancialPolicy(method="technical-financial-discovery-v24"),
-            ),
-        )
-    codec = TypeAdapter(ScreeningSelection)
-    canonical = encode_json(codec.dump_python(selected, mode="json"))
-    ScreeningSelectionStore(path).publish("related-context-policy", selected)
-    publication = read_publication(path=path, selection_id="related-context-policy")
-    now = publication.published_at + timedelta(seconds=1)
-    args = dict(
-        request=ResearchRequest(text="事業との関連と調査母集団を分ける", scope="discover_new"),
-        generation_id=None,
-        screening_selection_id="related-context-policy",
-        research_as_of=None,
-        known_at=now,
-        runs_path=path,
-        db_path=tmp_path / "app",
-    )
     before = path.read_bytes()
     detail = load_generated_selection_context(
-        **(
-            args
-            | {
-                "request": ResearchRequest(
-                    text="関連業種を照合", scope="specified_stocks", requested_tickers=("1234",)
-                ),
-                "generation_id": fixed.generation_id,
-                "screening_selection_id": None,
-            }
-        )
-    )
-    source_plan = detail["model_inputs"]["analysis_source"]["subject_plan"]
-    assert source_plan["1234"]["related_subject_basis"] == {SUBJECT: BASIS}
-    assert detail["model_inputs"]["shared_subjects"][SUBJECT]["models"] == {
-        "industry_trends": shared.payload
-    }
-    restored = read_publication(path=path, selection_id="related-context-policy").selection
-    assert encode_json(codec.dump_python(restored, mode="json")) == canonical
-    assert path.read_bytes() == before
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=args["request"],
-        research_as_of=fixed.as_of,
-        input_known_at=now,
+        request=ResearchRequest(
+            text="関連業種を照合", scope="specified_stocks", requested_tickers=("1234",)
+        ),
         generation_id=fixed.generation_id,
-        screening_selection_id="related-context-policy",
-        selection_summary="関連情報を曝露量・調査所属・利益改善の認定にしない",
-        targets=(selected_target("1234"),),
-    )
-    prepared = prepare_selected_workspace(
-        draft=draft,
-        db_path=tmp_path / "app",
-        workspace=tmp_path / "workspace",
+        screening_selection_id=None,
+        research_as_of=fixed.as_of,
+        known_at=fixed.evaluation_time,
         runs_path=path,
-        now=now,
+        db_path=app,
     )
-    saved = selection_binding(OperationService(tmp_path / "app").get(prepared.operation_id).payload)
-    projection = project_research_inputs(saved)
-    assert projection["shared_subjects"][SUBJECT]["models"]["industry_trends"] == shared.payload
-    digest = selection_sha256(saved)
-    path.rename(tmp_path / "unavailable-runs")
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=tmp_path / "app",
-        workspace=tmp_path / "workspace",
-        now=now + timedelta(days=1),
-    )
-    assert resumed.operation_id == prepared.operation_id
-    reread = selection_binding(
-        OperationService(tmp_path / "app").get(prepared.operation_id).payload
-    )
-    assert selection_sha256(reread) == digest
-    assert project_research_inputs(reread) == projection
-    assert not path.exists()
+    inputs = detail["model_inputs"]
+    assert set(inputs["securities"]) == {"1234"}
+    assert inputs["analysis_source"]["subject_plan"]["1234"]["related_subject_basis"] == {
+        SUBJECT: BASIS
+    }
+    assert inputs["shared_subjects"][SUBJECT]["models"] == {"industry_trends": shared.payload}
+    assert path.read_bytes() == before
+    assert not app.exists()

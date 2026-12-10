@@ -1,33 +1,15 @@
-"""指定企業の個別・共有モデルを読み、保存した入力から再開する。"""
+"""個社・対照・共有材料の根拠を、固定したL2世代から読み分ける。"""
 
 import json
-import sqlite3
-from contextlib import closing
-from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 
 import pytest
-import yaml
 from tests.helpers.model_generation import publish_generation
-from tests.helpers.research_selection import selected_target
-from tests.helpers.retained_economic_selection import retained_economic_result
 from tests.helpers.retained_model_generation import seed_generation
 
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
-    ResearchRequest,
-    parse_selection,
-    selection_sha256,
-)
-from baibai_engine.investment_judgment.workflow.workspace.files import (
-    ResearchWorkspaceConflictError,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
+from baibai_engine.investment_judgment.workflow.selection_query import (
+    load_generated_selection_context,
 )
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
@@ -40,12 +22,6 @@ from baibai_engine.machine_analysis.models.company_growth.models import (
     PeriodState,
     Value,
 )
-from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
-from baibai_engine.machine_analysis.screening.policies.economic_paths import (
-    PathNormalization,
-    RankedPath,
-)
-from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 NOW = datetime(2026, 10, 25, 9, tzinfo=UTC)
 AS_OF = date(2026, 10, 23)
@@ -150,155 +126,7 @@ def seed_economic_generation(path, *, scoped=True, shared_market=None):
         }
     )
     publish_generation(generation, path=path)
-    evidence = {
-        "operating_observation": {
-            "measurement": "quarter",
-            "period_start": "2026-07-01",
-            "period_end": "2026-09-30",
-            "statement_basis": "consolidated",
-            "metric": "operating_profit",
-            "observation": {"value": -40.0, "reason": None, "documents": [{"id": "source-1"}]},
-        },
-        "operating_change": {
-            "from_value": -70.0,
-            "to_value": -40.0,
-            "difference": 30.0,
-            "reason": "nonpositive_base",
-            "measurement": "quarter",
-            "from_start": "2025-07-01",
-            "from_end": "2025-09-30",
-            "to_start": "2026-07-01",
-            "to_end": "2026-09-30",
-        },
-        "book_provenance": "individual_book_source_scope_and_measurement_date_not_exposed",
-    }
-    card_context = {
-        "financial": {
-            "fcf_ttm": -20.0,
-            "cash": 100.0,
-            "debt": 90.0,
-            "edinet_source_doc_id": "doc-1",
-            "tradable_share_change_yoy": 0.05,
-            "earnings_forecast_source": {
-                "status": "available",
-                "fiscal_year_end": "2027-03-31",
-                "statement_basis": "consolidated",
-                "disclosed_date": "2026-10-20",
-                "disclosure_number": "20261020150001",
-                "disclosed_time": "15:00:00",
-                "forecast_profit_source_records": "record-profit",
-                "forecast_eps_source_records": "record-eps",
-            },
-        },
-        "growth_comparison_basis": "source_reported_economic_scope_unverified",
-        "latest_growth_changes": {
-            "operating_profit": {
-                "latest_quarter": evidence["operating_change"],
-                "selected_variant": "quarter",
-                "selected_comparison": evidence["operating_change"],
-            }
-        },
-        "price_momentum": {
-            "value": None,
-            "status": "unavailable",
-            "reason": "missing_endpoint",
-            "start_date": "2025-09-30",
-            "end_date": "2026-09-30",
-            "reference_date": "2026-10-23",
-        },
-        "external_assessment": {
-            "minkabu_latest": {
-                "strong_buy_count": 0,
-                "buy_count": 2,
-                "analyst_eps_yen": 0,
-                "origin": None,
-                "share_basis": None,
-            },
-            "comparisons": [
-                {
-                    "distributor": "rakuten",
-                    "metric": "rating",
-                    "state": "first_observation",
-                    "latest_value": 3.5,
-                    "latest_count": 0,
-                    "comparable": False,
-                    "delta": None,
-                    "origin": "same-origin",
-                    "target_period": "FY2027",
-                },
-                {
-                    "metric": "earnings",
-                    "state": "increased",
-                    "comparable": True,
-                    "delta": 10.0,
-                    "origin": "same-origin",
-                    "target_period": "FY2027",
-                },
-                *(
-                    {
-                        "metric": "earnings",
-                        "state": state,
-                        "comparable": False,
-                        "delta": None,
-                        "origin": "same-origin",
-                        "target_period": "FY2027",
-                    }
-                    for state in ("recovered", "count_changed", "not_comparable")
-                ),
-            ],
-        },
-        "full_result_reference": {"generation_id": generation.generation_id},
-    }
-    saved = retained_economic_result(context=card_context)
-    # rank/percentileは明示した過去値。生成モデルから順位を再選抜しない。
-    result = replace(
-        saved,
-        eligible_count=2,
-        cards=tuple(
-            replace(
-                saved.cards[0],
-                ticker=ticker,
-                name=ticker,
-                sector="food",
-                rank=rank,
-                priority=percentile,
-                strongest_path="operating_recovery",
-                paths=(
-                    RankedPath(
-                        path_id="operating_recovery",
-                        variant="quarter",
-                        price_value=price,
-                        business_value=business,
-                        price_group="food",
-                        business_group="food",
-                        price_percentile=percentile,
-                        business_percentile=percentile,
-                        price_population=2,
-                        business_population=2,
-                        score=percentile,
-                        evidence=evidence,
-                        normalization=PathNormalization(percentile, 2, midrank),
-                    ),
-                ),
-                model_revisions=dict.fromkeys(
-                    (*stock_ids, "stress_probe", "catalyst_probe"), "probe-v1"
-                ),
-                not_generated=(),
-            )
-            for rank, ticker, price, business, percentile, midrank in (
-                (1, "5678", 0.2, 0.06, 0.75, 2.0),
-                (2, "1234", 0.1, 0.03, 0.25, 1.0),
-            )
-        ),
-    )
-    screening = ScreeningSelection(generation.generation_id, ("1234", "5678", "9999"), result)
-    ScreeningSelectionStore(path).publish("economic-policy", screening)
-    with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute(
-            "UPDATE screening_selection SET published_at=? WHERE selection_id=?",
-            ((NOW - timedelta(seconds=30)).isoformat(), "economic-policy"),
-        )
-    return generation, screening
+    return generation
 
 
 @pytest.mark.parametrize("scoped", [False, True])
@@ -308,7 +136,7 @@ def test_generation_only_context_cli_keeps_complete_growth_and_all_detail_models
     from baibai_engine.cli.investment_judgment import main
 
     runs = tmp_path / "runs"
-    generation, _ = seed_economic_generation(runs, scoped=scoped)
+    generation = seed_economic_generation(runs, scoped=scoped)
     before = runs.read_bytes()
     assert (
         main(
@@ -357,8 +185,8 @@ def test_generation_only_context_cli_keeps_complete_growth_and_all_detail_models
     assert runs.read_bytes() == before
 
 
-def test_prepare_saves_full_economic_policy_and_chosen_models_then_resumes_without_runs(tmp_path):
-    runs = tmp_path / "runs"
+def test_named_research_retains_shared_market_semantics_without_unrelated_companies(tmp_path):
+    runs, app = tmp_path / "runs", tmp_path / "app"
     semantics = {"point_in_time_guaranteed": False, "known_at_applied": False}
     point = {
         "date": "2026-10-23",
@@ -389,41 +217,27 @@ def test_prepare_saves_full_economic_policy_and_chosen_models_then_resumes_witho
             "series": [{**row, "read_semantics": semantics} for row in (ranked, unreadable)],
         },
     }
-    generation, screening = seed_economic_generation(runs, shared_market=shared_market)
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(text="比較して調査", scope="discover_new"),
-        research_as_of=AS_OF,
-        input_known_at=NOW,
+    generation = seed_economic_generation(runs, shared_market=shared_market)
+    before = runs.read_bytes()
+    result = load_generated_selection_context(
+        request=ResearchRequest(
+            text="会社と市場の根拠を比較する", scope="specified_stocks", requested_tickers=("1234",)
+        ),
         generation_id=generation.generation_id,
-        screening_selection_id="economic-policy",
-        selection_summary="有限カードから選定",
-        targets=(selected_target("1234"),),
-    )
-    workspace, db = tmp_path / "research", tmp_path / "app.sqlite"
-    prepared = prepare_selected_workspace(
-        draft=draft,
-        db_path=db,
-        workspace=workspace,
+        screening_selection_id=None,
+        research_as_of=AS_OF,
+        known_at=NOW,
         runs_path=runs,
-        now=NOW,
+        db_path=app,
     )
-    saved = selection_binding(OperationService(db).get(prepared.operation_id).payload)
-    assert saved.inputs.screening_selection.result.cards == tuple(
-        card for card in screening.result.cards if card.ticker == "1234"
+    inputs = result["model_inputs"]
+    assert set(inputs["securities"]) == {"1234"}
+    assert set(inputs["shared_subjects"]) == {"market", "sector:food", "sector:funding"}
+    assert (
+        inputs["securities"]["1234"]["models"]["company_growth"]
+        == generation.result("company_growth", "1234").payload
     )
-    assert saved.inputs.generation.result("company_growth", "1234") == generation.result(
-        "company_growth", "1234"
-    )
-    assert saved.inputs.generation.result("catalyst_probe", "1234") == generation.result(
-        "catalyst_probe", "1234"
-    )
-    assert saved.inputs.generation.result("company_growth", "5678") is None
-    original = project_research_inputs(saved)
-    raw, digest = saved.model_dump(mode="json"), selection_sha256(saved)
-    assert saved.inputs.generation.result("market_context", "market").payload == shared_market
-    prepared_view = yaml.safe_load((workspace / "domain-inputs.yaml").read_text())
-    shared_view = prepared_view["shared_subjects"]["market"]
+    shared_view = inputs["shared_subjects"]["market"]
     assert shared_view["not_generated"] == []
     fixed_market = shared_view["models"]["market_context"]
     assert fixed_market["market"] == {"benchmark_ticker": "1321", "points": [point]}
@@ -435,148 +249,5 @@ def test_prepare_saves_full_economic_policy_and_chosen_models_then_resumes_witho
         {**ranked, "read_semantics": {}},
         {**unreadable, "read_semantics": {}},
     ]
-    assert prepared_view == original
-    growth_projection = original["securities"]["1234"]["models"]["company_growth"]
-    assert yaml.safe_load((workspace / "manifest.yaml").read_text())["company_growth_periods"] == 12
-    assert growth_projection["display_scope"]["period_count"] == 12
-    complete = raw
-    for segment in growth_projection["full_result_ref"].strip("/").split("/"):
-        complete = complete[int(segment)] if isinstance(complete, list) else complete[segment]
-    assert complete == generation.result("company_growth", "1234").payload
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=db,
-        workspace=workspace,
-        now=NOW,
-        force=True,
-    )
-    assert resumed.selection_sha256 == digest
-    assert yaml.safe_load((workspace / "domain-inputs.yaml").read_text()) == original
-    restored = parse_selection(raw)
-    assert restored.model_dump(mode="json") == raw
-    assert selection_sha256(restored) == digest
-
-
-@pytest.mark.parametrize("periods", [None, 24])
-@pytest.mark.parametrize("force", [False, True])
-@pytest.mark.parametrize("source", ["operation", "selection"])
-def test_omitted_growth_periods_resume_inherits_workspace_for_api_and_cli(
-    tmp_path, capsys, periods, force, source
-):
-    from baibai_engine.cli.investment_judgment import main
-
-    runs = tmp_path / "runs"
-    generation, _ = seed_economic_generation(runs)
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(
-            text="長期の問いを調査", scope="specified_stocks", requested_tickers=("1234",)
-        ),
-        research_as_of=AS_OF,
-        input_known_at=NOW,
-        generation_id=generation.generation_id,
-        selection_summary="保存した長期変化を使う",
-        targets=(selected_target("1234"),),
-    )
-    workspace, db = tmp_path / "research", tmp_path / "app.sqlite"
-    prepare_arguments = dict(draft=draft, runs_path=runs, db_path=db, workspace=workspace, now=NOW)
-    prepared = prepare_selected_workspace(**prepare_arguments, company_growth_periods=periods)
-    saved = selection_binding(OperationService(db).get(prepared.operation_id).payload)
-    raw, digest = saved.model_dump(mode="json"), selection_sha256(saved)
-    output, manifest = workspace / "domain-inputs.yaml", workspace / "manifest.yaml"
-    expected_output, expected_manifest = output.read_bytes(), manifest.read_bytes()
-    projection = yaml.safe_load(expected_output)["securities"]["1234"]["models"]["company_growth"]
-    assert projection["display_scope"]["period_count"] == 20
-    assert projection["display_scope"]["latest_period_limit"] == periods
-    assert yaml.safe_load(expected_manifest)["company_growth_periods"] == periods
-    authored = workspace / "assessment-draft.yaml"
-    authored.write_text("執筆済みdraftを保つ", encoding="utf-8")
-    selection_file = tmp_path / "selection.json"
-    selection_file.write_text(draft.model_dump_json(), encoding="utf-8")
-    runs.unlink()
-
-    if source == "selection":
-        resumed = prepare_selected_workspace(**prepare_arguments, force=force)
-        source_arguments = ["--selection-file", str(selection_file)]
-    else:
-        resumed = resume_selected_workspace(
-            operation_id=prepared.operation_id,
-            db_path=db,
-            workspace=workspace,
-            now=NOW,
-            force=force,
-        )
-        source_arguments = ["--operation-id", prepared.operation_id]
-    assert resumed.status == "resumed"
-    assert resumed.selection_sha256 == digest
-    assert output.read_bytes() == expected_output
-    assert manifest.read_bytes() == expected_manifest
-
-    assert (
-        main(
-            [
-                "prepare",
-                *source_arguments,
-                "--db",
-                str(db),
-                "--workspace",
-                str(workspace),
-                "--runs-path",
-                str(runs),
-                *(["--force"] if force else []),
-            ],
-            now=NOW,
-        )
-        == 0
-    )
-    assert json.loads(capsys.readouterr().out)["selection_sha256"] == digest
-    assert output.read_bytes() == expected_output
-    assert manifest.read_bytes() == expected_manifest
-    assert authored.read_text(encoding="utf-8") == "執筆済みdraftを保つ"
-    restored = selection_binding(OperationService(db).get(prepared.operation_id).payload)
-    assert restored.model_dump(mode="json") == raw
-    assert selection_sha256(restored) == digest
-
-
-@pytest.mark.parametrize(("initial", "changed"), [(None, 12), (24, None)])
-def test_explicit_growth_period_change_still_requires_force(tmp_path, initial, changed):
-    runs = tmp_path / "runs"
-    generation, _ = seed_economic_generation(runs)
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(
-            text="表示範囲を切り替える", scope="specified_stocks", requested_tickers=("1234",)
-        ),
-        research_as_of=AS_OF,
-        input_known_at=NOW,
-        generation_id=generation.generation_id,
-        selection_summary="固定入力は変更しない",
-        targets=(selected_target("1234"),),
-    )
-    workspace, db = tmp_path / "research", tmp_path / "app.sqlite"
-    prepared = prepare_selected_workspace(
-        draft=draft,
-        runs_path=runs,
-        db_path=db,
-        workspace=workspace,
-        now=NOW,
-        company_growth_periods=initial,
-    )
-    output, manifest = workspace / "domain-inputs.yaml", workspace / "manifest.yaml"
-    before = output.read_bytes(), manifest.read_bytes()
-    arguments = dict(
-        operation_id=prepared.operation_id,
-        db_path=db,
-        workspace=workspace,
-        now=NOW,
-        company_growth_periods=changed,
-    )
-    with pytest.raises(ResearchWorkspaceConflictError, match="generated input drift"):
-        resume_selected_workspace(**arguments)
-    assert (output.read_bytes(), manifest.read_bytes()) == before
-    resumed = resume_selected_workspace(**arguments, force=True)
-    assert resumed.selection_sha256 == prepared.selection_sha256
-    growth = yaml.safe_load(output.read_text())["securities"]["1234"]["models"]["company_growth"]
-    assert growth["display_scope"]["latest_period_limit"] == changed
-    assert yaml.safe_load(manifest.read_text())["company_growth_periods"] == changed
+    assert runs.read_bytes() == before
+    assert not app.exists()
