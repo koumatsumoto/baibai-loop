@@ -57,10 +57,6 @@ DOMAINS: Mapping[str, Domain] = {
         module="baibai_engine.cli.technical_analysis",
         summary="read-only price analysis and selected TA/Market sections from a fixed generation",
     ),
-    "operation": Domain(
-        module="baibai_engine.cli.operation",
-        summary="operation sessions: one active workflow at a time, with completion checks",
-    ),
     "opportunity": Domain(
         module="baibai_engine.cli.opportunity",
         summary="account-independent stock assessments, review, and current readback",
@@ -71,10 +67,7 @@ DOMAINS: Mapping[str, Domain] = {
     ),
     "investment-judgment": Domain(
         module="baibai_engine.cli.investment_judgment",
-        summary=(
-            "Investment Judgment: Company Research, Stock Assessment, "
-            "Independent Review, Trade Proposal"
-        ),
+        summary="research discovery, company evidence, market context and valuation calculations",
     ),
     "db": Domain(
         module="baibai_engine.cli.database",
