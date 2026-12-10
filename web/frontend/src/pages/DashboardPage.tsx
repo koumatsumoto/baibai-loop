@@ -499,6 +499,7 @@ export function DashboardPage() {
 
       {data !== null && data.ledger_error === null && data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
 
+      {outcomes === null && outcomesError === null && <p className="text-sm text-muted-foreground" role="status">運用成績を読み込んでいます</p>}
       {outcomesError !== null
         ? <Alert><CircleAlert /><AlertTitle>運用成績を読み込めません</AlertTitle><AlertDescription>{outcomesError}</AlertDescription></Alert>
         : outcomes && (outcomes.error !== null

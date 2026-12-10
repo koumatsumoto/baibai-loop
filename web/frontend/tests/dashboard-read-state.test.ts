@@ -241,6 +241,7 @@ it('keeps portfolio information visible when the independent outcomes request fa
   const html = render()
   expect(html).toContain('資産と損益')
   expect(html).toContain('保有銘柄はありません')
+  expect(html).not.toContain('運用成績を読み込んでいます')
   expect(html).toContain('運用成績を読み込めません')
   expect(html).not.toContain('Dashboard read error')
 })
@@ -258,6 +259,7 @@ it('keeps portfolio information visible while outcomes are pending', () => {
   expect(html).toContain('資産と損益')
   expect(html).toContain('資産・保有・未約定注文の表示データ生成')
   expect(html).toContain('保有銘柄はありません')
+  expect(html).toMatch(/role="status"[^>]*>運用成績を読み込んでいます/)
   expect(html).not.toContain('運用成績はまだありません')
 })
 
@@ -392,6 +394,7 @@ it('describes a readable empty outcome store as no outcomes', () => {
   hooks.values.set(0, dashboard())
   hooks.values.set(1, { error: null, outcomes: [] })
   const html = render()
+  expect(html).not.toContain('運用成績を読み込んでいます')
   expect(html).toContain('運用成績はまだありません')
   expect(html).not.toContain('運用成績を読み込めません')
 })
