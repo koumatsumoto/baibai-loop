@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, ConfigDict, Field, StringConstraints, ValidationInfo
 
+from baibai_engine.primitives.perspectives import PerspectiveModel as PerspectiveModel
 from baibai_engine.primitives.stocks import normalize_ticker
 
 _CONFIG = ConfigDict(frozen=True, strict=True, extra="forbid", allow_inf_nan=False)
@@ -25,15 +26,6 @@ INTEGER_VERSION = BeforeValidator(_integer_version)
 _TICKER = r"^[0-9A-Z]{4}$"
 
 
-PerspectiveModel = Literal[
-    "company_financials",
-    "company_growth",
-    "market_context",
-    "external_assessment",
-    "technical_analysis",
-    "industry_trends",
-    "social_trends",
-]
 PerspectiveAssessment = Literal[
     "supportive", "mixed", "adverse", "neutral", "insufficient", "not_applicable"
 ]

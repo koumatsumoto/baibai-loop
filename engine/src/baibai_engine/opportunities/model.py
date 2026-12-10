@@ -21,6 +21,8 @@ from pydantic import (
     model_validator,
 )
 
+from baibai_engine.primitives.perspectives import PerspectiveModel
+
 
 def _decimal_input(value: object) -> object:
     if not isinstance(value, (str, Decimal)):
@@ -139,6 +141,15 @@ class Scenario(_Record):
         return self.terminal_value + self.distributions - quote
 
 
+class ModelAssessment(_Record):
+    """L3の執筆者が、この価格での割安仮説への作用と根拠の確かさを別々に記す。"""
+
+    model_id: PerspectiveModel
+    strength: Annotated[int, Field(strict=True, ge=-2, le=2)]
+    confidence: Literal["low", "medium", "high"]
+    summary: Text
+
+
 class OpportunityAssessment(_Record):
     """A new research finding, not a migration of an order label or a position."""
 
@@ -157,6 +168,10 @@ class OpportunityAssessment(_Record):
     revisit_when: Text
     evidence: tuple[Evidence, ...]
     gi_effect: Text | None = None
+    # Missing perspectives are not neutral marks; keep a report without marks byte-identical.
+    model_assessments: tuple[ModelAssessment, ...] = Field(
+        default=(), exclude_if=lambda rows: not rows
+    )
     current_value_per_share: Positive | None = None
     scenarios: tuple[Scenario, ...] = ()
     probability_kind: Literal["subjective", "observed"] | None = None
@@ -187,10 +202,13 @@ class OpportunityAssessment(_Record):
             raise ValueError("quote and outcomes must use the market's native currency")
         if not self.quote_date <= self.as_of < self.horizon_end:
             raise ValueError("dates must satisfy quote_date <= as_of < horizon_end")
+        if len({row.model_id for row in self.model_assessments}) != len(self.model_assessments):
+            raise ValueError("model_assessments must contain at most one assessment per model")
         if not self.evidence and (
             self.conclusion != "undetermined"
             or self.current_value_per_share is not None
             or self.scenarios
+            or self.model_assessments
         ):
             raise ValueError(
                 "an economic conclusion or numeric valuation requires attributed evidence"
@@ -257,6 +275,7 @@ class ReviewedOpportunity(_Record):
                 "countercase",
                 "revisit_when",
                 "gi_effect",
+                "model_assessments",
                 "current_value_per_share",
                 "probability_kind",
                 "probability_basis",

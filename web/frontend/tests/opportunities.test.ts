@@ -93,6 +93,28 @@ describe('published opportunities', () => {
     expect(noCases).toContain('再評価する条件：次の定期開示')
   })
 
+  it('preserves a partial assessment without turning an omitted perspective into neutral', () => {
+    const parse = (entry: unknown) => parseOpportunityView({ ...frame, items: [entry] }, 'us').items[0]
+    const rows = [
+      { model_id: 'company_growth', strength: 0, confidence: 'high', summary: '利益の伸びと希薄化が相殺する。' },
+      { model_id: 'market_context', strength: -2, confidence: 'low', summary: '金利上昇が評価を抑える。' },
+    ]
+    expect(parse(item).model_assessments).toBeUndefined()
+    expect(parse({ ...item, model_assessments: [] }).model_assessments).toEqual([])
+    expect(parse({ ...item, model_assessments: rows }).model_assessments).toEqual(rows)
+  })
+
+  it('rejects ambiguous model assessments rather than inventing a direction or confidence', () => {
+    const row = { model_id: 'company_financials', strength: 1, confidence: 'medium', summary: '現金創出力が支える。' }
+    for (const invalid of [
+      null, {}, [row, row], [{ ...row, model_id: 'other' }], [{ ...row, strength: '1' }],
+      [{ ...row, strength: 3 }], [{ ...row, confidence: '80%' }], [{ ...row, summary: '  ' }],
+    ]) {
+      expect(() => parseOpportunityView({ ...frame, items: [{ ...item, model_assessments: invalid }] }, 'us'))
+        .toThrow('Invalid opportunity view')
+    }
+  })
+
   it('keeps empty, unpublished, unreadable, and unauthorized distinct', () => {
     expect(parseOpportunityView({ ...frame, status: 'empty', items: [] }, 'us').status).toBe('empty')
     expect(() => parseOpportunityView({ ...frame, items: [] }, 'us')).toThrow('Invalid opportunity view')

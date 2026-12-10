@@ -136,6 +136,7 @@ export interface OpportunityItem {
   revisit_when: string
   evidence: OpportunityEvidence[]
   gi_effect?: string | null
+  model_assessments?: OpportunityModelAssessment[]
   scenarios: OpportunityScenario[]
   probability_kind?: 'subjective' | 'observed' | null
   probability_basis?: string | null
@@ -145,6 +146,13 @@ export interface OpportunityItem {
   current_value_per_share?: string | null
   value_discount?: string | null
   value_upside: string | null
+}
+
+export interface OpportunityModelAssessment {
+  model_id: 'company_financials' | 'company_growth' | 'market_context' | 'external_assessment' | 'technical_analysis' | 'industry_trends' | 'social_trends'
+  strength: -2 | -1 | 0 | 1 | 2
+  confidence: 'low' | 'medium' | 'high'
+  summary: string
 }
 
 export interface OpportunityScenario {

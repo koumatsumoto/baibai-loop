@@ -113,6 +113,54 @@ def test_win_probability_alone_does_not_rank_expected_return(up, down, prob, oth
     assert item["probability_of_gain"] == prob
 
 
+def test_perspectives_are_authored_research_not_a_profit_probability_or_an_average():
+    neutral = {
+        "model_id": "social_trends",
+        "strength": 0,
+        "confidence": "high",
+        "summary": "制度改正の対象外で、売上への直接影響はない。",
+    }
+    supportive = {
+        "model_id": "company_financials",
+        "strength": 2,
+        "confidence": "low",
+        "summary": "設備投資後の現金は増えたが、運転資金の季節性が残る。",
+    }
+    old = draft()
+    # The reviewed digest from before model assessments existed.
+    assert old.digest() == "400747c5c29227eeab2ce6027ff2f4cd164bbc6997b4dbf4b3f9e4f2b9e1deae"
+    assert draft(model_assessments=[]).digest() == old.digest()
+    assert "model_assessments" not in cleared(old).public_view()
+    a = draft(model_assessments=[neutral, supportive])
+    reviewed = cleared(a)
+    view = reviewed.public_view()
+    assert view["model_assessments"] == [neutral, supportive]
+    assert view["probability_of_gain"] is None
+    assert view["expected_return"] is None
+    assert reviewed.assessment_id != old.digest()
+    with pytest.raises(ValidationError, match="exact assessment"):
+        ReviewedOpportunity(assessment=draft(model_assessments=[neutral]), review=reviewed.review)
+    with pytest.raises(ValidationError, match="one assessment per model"):
+        draft(model_assessments=[neutral, neutral])
+    with pytest.raises(ValidationError, match="attributed evidence"):
+        draft(conclusion="undetermined", evidence=[], model_assessments=[supportive])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"strength": 3}, {"strength": True}, {"confidence": "0.8"}, {"summary": "   "}],
+)
+def test_perspective_rejects_invalid_direction_confidence_and_empty_explanation(change):
+    row = {
+        "model_id": "market_context",
+        "strength": -1,
+        "confidence": "low",
+        "summary": "金利上昇。",
+    }
+    with pytest.raises(ValidationError):
+        draft(model_assessments=[row | change])
+
+
 def test_no_model_is_unknown_not_a_zero_expectation():
     unknown = cleared(draft(conclusion="undetermined", evidence=[])).public_view()
     assert unknown["scenarios"] == []

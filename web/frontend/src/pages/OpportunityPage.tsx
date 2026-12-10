@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 
 import {
@@ -41,6 +41,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           <li key={item.assessment_id}>
             <Link
               aria-current={item.assessment_id === selected ? 'page' : undefined}
+              id={`candidate-${item.assessment_id}`}
               className="route-choice grid gap-1 p-4 focus-visible:outline-2 focus-visible:outline-ring"
               to={{ search: new URLSearchParams({ assessment: item.assessment_id }).toString() }}
             >
@@ -67,6 +68,8 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
 function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   const [params] = useSearchParams()
   const selected = params.get('assessment')
+  const previousSelection = useRef(selected)
+  const detailPanel = useRef<HTMLElement>(null)
   const [state, setState] = useState<ReadState>({ status: 'loading' })
   const [retry, setRetry] = useState(0)
   const current = OPPORTUNITY_MARKETS[market]
@@ -83,6 +86,15 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   }, [market, current.path, retry])
 
   const detail = selected === null ? undefined : view?.items.find(item => item.assessment_id === selected)
+  useEffect(() => {
+    const previous = previousSelection.current
+    previousSelection.current = selected
+    // On small screens the chosen report replaces the list. Keep keyboard focus with the reader.
+    if (previous === selected || window.matchMedia('(min-width: 48rem)').matches) return
+    if (selected !== null) detailPanel.current?.focus()
+    else if (previous !== null) document.getElementById(`candidate-${previous}`)?.focus()
+  }, [selected])
+
   return (
     <PageShell
       title={`割安評価 · ${current.label}`}
@@ -117,8 +129,15 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       {view?.status === 'empty' && <p role="status">公開された評価は0件です。発見候補がないという意味ではありません。</p>}
       {view?.status === 'ready' && (
         <div className="grid items-start gap-5 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]">
-          <OpportunityList items={view.items} selected={selected} />
-          {detail ? <OpportunityDetail item={detail} /> : (
+          <div className={detail ? 'hidden min-w-0 md:block' : 'min-w-0'}>
+            <OpportunityList items={view.items} selected={selected} />
+          </div>
+          {detail ? (
+            <section aria-label={`${detail.ticker}の評価詳細`} className="grid min-w-0 gap-2" ref={detailPanel} tabIndex={-1}>
+              <Link className="route-choice w-fit px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>候補一覧に戻る</Link>
+              <OpportunityDetail item={detail} />
+            </section>
+          ) : (
             <p className="text-sm text-muted-foreground" role="status">
               {selected === null ? '候補を選ぶと評価の根拠と反証を表示します。' : '指定した評価は現在の公開内容にありません。'}
             </p>

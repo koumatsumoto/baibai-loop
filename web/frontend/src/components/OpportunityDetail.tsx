@@ -1,6 +1,7 @@
 import { OPPORTUNITY_CONCLUSIONS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatFraction, formatLocalAmount } from '../lib/format'
+import { OpportunityModelChart } from './OpportunityModelChart'
 import { SectionCard } from './SectionCard'
 
 export function OpportunityDetail({ item }: { item: OpportunityItem }) {
@@ -8,25 +9,35 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
   return (
     <SectionCard title={`${item.ticker} · ${item.share_class}`} padded>
       <div className="grid gap-5 break-words">
-        <h3 className="font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
-        <dl className="grid gap-3 sm:grid-cols-2">
-          <div><dt>評価基準日</dt><dd><time dateTime={item.as_of}>{item.as_of}</time></dd></div>
-          <div><dt>評価期間末</dt><dd><time dateTime={item.horizon_end}>{item.horizon_end}</time></dd></div>
-          <div><dt>比較価格（1株）</dt><dd>{formatLocalAmount(item.quote_price, currency)} · <time dateTime={item.quote_date}>{item.quote_date}</time></dd></div>
-          {item.current_value_per_share != null && <div><dt>現在の評価価値（1株）</dt><dd>{formatLocalAmount(item.current_value_per_share, currency)}</dd></div>}
-          {item.value_discount != null && <div><dt>割安度（評価価値に対して）</dt><dd>{formatFraction(item.value_discount)}</dd></div>}
-          {item.value_upside != null && <div><dt>現在の評価価値までの差（比較価格に対して）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
-          <div><dt>期待損益（1株）</dt><dd>{item.expected_profit_per_share == null ? '未算出' : formatLocalAmount(item.expected_profit_per_share, currency)}</dd></div>
-          <div><dt>期待収益率</dt><dd>{item.expected_return == null ? '未算出' : formatFraction(item.expected_return)}</dd></div>
-          {item.probability_of_gain != null && <div><dt>利益となる確率（評価上の推定）</dt><dd>{formatFraction(item.probability_of_gain)}</dd></div>}
-        </dl>
-        {item.probability_basis && (
-          <p className="whitespace-pre-line text-sm">
-            <strong>確率の根拠{item.probability_kind === 'subjective' ? '（主観推定）' : item.probability_kind === 'observed' ? '（観測）' : ''}：</strong>{item.probability_basis}
-          </p>
-        )}
+        <div className="border-l-2 border-primary-action pl-3">
+          <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">評価基準日 <time dateTime={item.as_of}>{item.as_of}</time> · 評価期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></p>
+        </div>
+        <section className="grid gap-2">
+          <h3 className="font-semibold">価格と評価価値</h3>
+          <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+            <div><dt>比較価格（1株）</dt><dd>{formatLocalAmount(item.quote_price, currency)} · <time dateTime={item.quote_date}>{item.quote_date}</time></dd></div>
+            {item.current_value_per_share != null && <div><dt>現在の評価価値（1株）</dt><dd>{formatLocalAmount(item.current_value_per_share, currency)}</dd></div>}
+            {item.value_discount != null && <div><dt>割安度（評価価値に対して）</dt><dd>{formatFraction(item.value_discount)}</dd></div>}
+            {item.value_upside != null && <div><dt>現在の評価価値までの差（比較価格に対して）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
+          </dl>
+        </section>
+        <section className="grid gap-2">
+          <h3 className="font-semibold">評価期間の見通し</h3>
+          <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
+            <div><dt>期待損益（1株）</dt><dd>{item.expected_profit_per_share == null ? '未算出' : formatLocalAmount(item.expected_profit_per_share, currency)}</dd></div>
+            <div><dt>期待収益率</dt><dd>{item.expected_return == null ? '未算出' : formatFraction(item.expected_return)}</dd></div>
+            {item.probability_of_gain != null && <div><dt>利益となる確率（評価上の推定）</dt><dd>{formatFraction(item.probability_of_gain)}</dd></div>}
+          </dl>
+          {item.probability_basis && (
+            <p className="whitespace-pre-line text-sm">
+              <strong>確率の根拠{item.probability_kind === 'subjective' ? '（主観推定）' : item.probability_kind === 'observed' ? '（観測）' : ''}：</strong>{item.probability_basis}
+            </p>
+          )}
+        </section>
+        <section><h3 className="font-medium">評価の根拠</h3><p className="whitespace-pre-line">{item.rationale}</p></section>
+        <OpportunityModelChart assessments={item.model_assessments} />
         <div className="grid gap-4">
-          <section><h3 className="font-medium">評価の根拠</h3><p className="whitespace-pre-line">{item.rationale}</p></section>
           <section><h3 className="font-medium">反証</h3><p className="whitespace-pre-line">{item.countercase}</p></section>
           <section><h3 className="font-medium">再評価する条件</h3><p className="whitespace-pre-line">{item.revisit_when}</p></section>
           {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="whitespace-pre-line">{item.gi_effect}</p></section>}
