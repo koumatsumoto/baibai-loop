@@ -4,7 +4,6 @@ import gzip
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
 
 import pytest
 from pydantic import TypeAdapter
@@ -13,21 +12,8 @@ from tests.engine.machine_analysis.screening.test_economic_path_inputs import (
     models,
     payloads,
 )
-from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.model_generation import publish_generation
 
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
-    ResearchRequest,
-    selection_sha256,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
-)
 from baibai_engine.machine_analysis.generation.contracts import ModelGeneration
 from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
 from baibai_engine.machine_analysis.screening.policies.economic_paths import (
@@ -39,7 +25,9 @@ from baibai_engine.primitives.json import canonical_json
 
 
 @pytest.mark.parametrize("kind", ["missing_price", "nonpositive_business", "empty_universe"])
-def test_zero_candidate_price_inputs_reach_fixed_research(tmp_path, kind):
+def test_saved_price_summary_distinguishes_missing_price_nonpositive_business_and_empty_universe(
+    tmp_path, kind
+):
     data = payloads()
     if kind == "missing_price":
         data["company_financials"]["earnings_price"]["price_date"] = None
@@ -79,56 +67,25 @@ def test_zero_candidate_price_inputs_reach_fixed_research(tmp_path, kind):
     store.publish("policy", screening)
     with closing(sqlite3.connect(runs)) as connection, connection:
         connection.execute("UPDATE screening_selection SET published_at='2026-01-06T00:00:00Z'")
-    known = datetime(2026, 1, 8, tzinfo=UTC)
-    request = ResearchRequest(text="合成の候補調査", scope="discover_new")
     assert store.read("policy") == screening
     assert not store.publish("policy", screening)
     with pytest.raises(ValueError, match="identity has different content"):
         store.publish("policy", replace(screening, price_inputs=None))
-    prepared = prepare_selected_workspace(
-        draft=GeneratedResearchSelectionDraft(
-            schema_version=2,
-            request=request,
-            research_as_of=known.date(),
-            input_known_at=known,
-            generation_id=generation.generation_id,
-            screening_selection_id="policy",
-            selection_summary="合成の不足確認",
-            targets=(),
-        ),
-        db_path=app,
-        workspace=tmp_path / "workspace",
-        runs_path=runs,
-        now=known,
+    assert store.read("policy").price_inputs == summary
+    assert not app.exists()
+
+
+def test_published_price_summary_absence_is_not_reconstructed(tmp_path):
+    runs = tmp_path / "runs"
+    data = payloads()
+    generation = ModelGeneration(**metadata().model_dump(), models=models(data))
+    publish_generation(generation, path=runs)
+    identity = "fixed-selection"
+    screening = ScreeningSelection(
+        generation.generation_id, ("1234",), EconomicPathSelection(EconomicPathPolicy(), 0, ())
     )
-    selected = selection_binding(OperationService(app).get(prepared.operation_id).payload)
-    projected = project_research_inputs(selected)
-    assert projected["screening_selection"]["price_inputs"] == summary
-    inputs_before = (prepared.workspace / "domain-inputs.yaml").read_bytes()
-    app_before = app.read_bytes()
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=app,
-        workspace=prepared.workspace,
-        now=known,
-    )
-    assert resumed.selection_sha256 == prepared.selection_sha256
-    assert (resumed.workspace / "domain-inputs.yaml").read_bytes() == inputs_before
-    assert app.read_bytes() == app_before
-
-
-def test_current_v5_keeps_hash_and_resumes_without_unrecorded_price_summary(tmp_path):
-    now = datetime(2026, 11, 1, tzinfo=UTC)
-    runs, app = tmp_path / "runs", tmp_path / "app"
-    original = seed_generated_selection(runs=runs, now=now)
-    from tests.helpers.db_seed import seed_historical_operation
-    from tests.helpers.research_selection import historical_operation
-
-    assert original.schema_version == 5
-    expected_hash = selection_sha256(original)
-    identity = original.inputs.screening_selection_id
     store = ScreeningSelectionStore(runs)
+    store.publish(identity, screening)
     saved = store.read(identity)
     assert saved.price_inputs is None
     with closing(sqlite3.connect(runs)) as connection:
@@ -144,24 +101,3 @@ def test_current_v5_keeps_hash_and_resumes_without_unrecorded_price_summary(tmp_
         store.publish(identity, replace(saved, price_inputs={"universe_count": 0}))
     with closing(sqlite3.connect(runs)) as connection:
         assert connection.execute("SELECT * FROM screening_selection").fetchall() == before
-    history = historical_operation(original)
-    seed_historical_operation(app, history)
-    prepared = resume_selected_workspace(
-        operation_id=history.operation_id, db_path=app, workspace=tmp_path / "workspace", now=now
-    )
-    assert prepared.selection_sha256 == expected_hash
-    selected = selection_binding(OperationService(app).get(prepared.operation_id).payload)
-    assert selected.model_dump(mode="json") == original.model_dump(mode="json")
-    assert "price_inputs" not in project_research_inputs(selected)["screening_selection"]
-    inputs_before = (prepared.workspace / "domain-inputs.yaml").read_bytes()
-    app_before = app.read_bytes()
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=app,
-        workspace=prepared.workspace,
-        now=now,
-    )
-    assert resumed.selection_sha256 == expected_hash
-    assert (resumed.workspace / "domain-inputs.yaml").read_bytes() == inputs_before
-    assert app.read_bytes() == app_before

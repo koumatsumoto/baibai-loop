@@ -1,22 +1,45 @@
+from dataclasses import replace
 from datetime import date, timedelta
 from itertools import permutations
 
 import pytest
-from tests.engine.machine_analysis.models.company_growth.test_company_growth import (
-    amount,
-    change,
-    document,
-    observation,
-    states,
-)
 
-from baibai_engine.machine_analysis.models.company_growth.calculations import build_changes
+from baibai_engine.machine_analysis.models.company_growth.calculations import (
+    build_changes,
+    build_period_states,
+)
 from baibai_engine.machine_analysis.models.company_growth.models import (
     FINANCIAL_SECTOR_INAPPLICABLE,
     Observation,
     PeriodState,
     Value,
 )
+
+
+def statement(year, quarter, sales, profit=None, parent=None, **edits):
+    from baibai_engine.machine_analysis.observations.financials.jquants_models import (
+        JQuantsFinancialSummary,
+    )
+
+    end = date(year, 6 if quarter == 1 else 9, 30)
+    original = JQuantsFinancialSummary(
+        ticker="1234",
+        disclosed_at=end + timedelta(days=35),
+        disclosure_number=f"{year}-{quarter}",
+        document_type=f"{quarter}QFinancialStatements_Consolidated_JP",
+        period_start=date(year, 4, 1),
+        period_end=end,
+        fiscal_year_end=date(year + 1, 3, 31),
+        fiscal_period=f"{quarter}Q",
+        sales=sales,
+        operating_profit=profit,
+        profit=parent,
+    )
+    return replace(original, **edits)
+
+
+def observation(state, kind):
+    return next(row for row in state.observations if row.measurement == kind)
 
 
 def period(start, end, value):
@@ -151,39 +174,54 @@ def test_sector_inapplicability_never_overrides_a_missing_or_incomparable_prior(
 def test_latest_statement_scope_is_independent_of_unrelated_share_field(
     kind, basis, standard, unavailable, reported_shares
 ):
-    prior = document(2023, 1, 80, 11, 5)
-    original = document(2024, 1, 100, 10, 7, ShOutFY=1_000)
-    correction = document(
+    prior = statement(2023, 1, 80, 11, 5)
+    original = statement(2024, 1, 100, 10, 7, shares_outstanding=1_000)
+    correction = statement(
         2024,
         1,
         None,
-        DiscNo="scope-only",
-        DiscDate="2024-09-01",
-        DocType=kind,
-        ShOutFY=reported_shares,
+        disclosure_number="scope-only",
+        disclosed_at=date(2024, 9, 1),
+        document_type=kind,
+        shares_outstanding=reported_shares,
     )
-    cohorts = states([prior, original, correction])
+    cohorts = build_period_states([prior, original, correction], sector=None)
     latest = cohorts[-1]
     reported = observation(latest, "reported")
     assert (reported.statement_basis, reported.accounting_standard) == (basis, standard)
     for metric, prior_amount, current_amount in (("sales", 80, 100), ("parent_profit", 5, 7)):
         reading = reported.metrics[metric]
-        comparison = change(build_changes(cohorts), latest.period_end, metric)
+        comparison = next(
+            item
+            for item in build_changes(cohorts)
+            if item.metric == metric
+            and item.to_end == latest.period_end
+            and item.measurement == "reported"
+        )
         if unavailable is None:
             assert reading.value == current_amount
             assert comparison.rate == pytest.approx((current_amount - prior_amount) / prior_amount)
         else:
             assert reading.value is comparison.rate is comparison.difference is None
             assert reading.reason == comparison.reason == unavailable
-    assert amount(latest, "balance", "issued_shares").value == 1_000
+    assert observation(latest, "balance").metrics["issued_shares"].value == 1_000
 
 
 @pytest.mark.parametrize("notice", ["EarnForecastRevision", "DividendForecastRevision"])
 def test_notice_without_actuals_cannot_change_scope_or_create_period(notice):
-    original = document(2024, 1, 0, 0)
-    revision = document(2024, 1, None, DiscNo="revision", DiscDate="2024-09-01", DocType=notice)
-    unobserved = document(2024, 2, None, DocType="2QFinancialStatements_NonConsolidated_IFRS")
-    (cohort,) = states([original, revision, unobserved])
+    original = statement(2024, 1, 0, 0)
+    revision = statement(
+        2024,
+        1,
+        None,
+        disclosure_number="revision",
+        disclosed_at=date(2024, 9, 1),
+        document_type=notice,
+    )
+    unobserved = statement(
+        2024, 2, None, document_type="2QFinancialStatements_NonConsolidated_IFRS"
+    )
+    (cohort,) = build_period_states([original, revision, unobserved], sector=None)
     reported = observation(cohort, "reported")
     assert (reported.statement_basis, reported.accounting_standard) == ("consolidated", "JP")
     assert reported.metrics["sales"].value == 0
