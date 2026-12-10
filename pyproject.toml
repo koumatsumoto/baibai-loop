@@ -341,7 +341,6 @@ source_modules = [
   "baibai_engine.investment_judgment.stock_assessment.scenario", "baibai_engine.investment_judgment.stock_assessment.valuation",
   "baibai_engine.investment_judgment.stock_assessment.cash_share_cb", "baibai_engine.investment_judgment.stock_assessment.document",
   "baibai_engine.investment_judgment.independent_review.contracts",
-  "baibai_engine.investment_judgment.trade_proposal.contracts",
 ]
 forbidden_modules = [
   "baibai_engine.storage",
@@ -352,18 +351,6 @@ forbidden_modules = [
   "baibai_engine.investment_judgment.stock_assessment.store",
   "baibai_engine.investment_judgment.draft_files",
 ]
-# The common-stock grid is a pure domain helper.
-ignore_imports = [
-  "baibai_engine.investment_judgment.trade_proposal.contracts -> baibai_engine.portfolio.holdings.price_grid",
-]
-
-[[tool.importlinter.contracts]]
-name = "saved proposal reads do not import App writers directly"
-type = "forbidden"
-source_modules = ["baibai_engine.investment_judgment.trade_proposal.query"]
-forbidden_modules = ["baibai_engine.storage.sqlite.application.write"]
-allow_indirect_imports = true
-
 [[tool.importlinter.contracts]]
 name = "reviewed assessment storage does not depend on workflow orchestration"
 type = "forbidden"

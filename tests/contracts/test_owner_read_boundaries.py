@@ -20,7 +20,6 @@ from baibai_engine.investment_judgment.stock_assessment.store import (
     AssessmentStoreService,
     load_reviewed_assessment,
 )
-from baibai_engine.investment_judgment.trade_proposal.query import load_investment_proposal
 from baibai_engine.machine_analysis.generation.runners.market_reading import reading_snapshot
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
@@ -147,32 +146,6 @@ def test_assessment_reader_rejects_noncurrent_or_nonstrict_payload_versions(
         pytest.raises(ValueError, match="schema_version"),
     ):
         load_reviewed_assessment(connection, pair.assessment_id)
-    assert app.read_bytes() == original
-
-
-@pytest.mark.parametrize("version", [0, 99, True, 1.0, "1"])
-def test_stored_proposal_reader_rejects_noncurrent_or_nonstrict_versions(tmp_path: Path, version):
-    # Exercise the retained record reader without invoking a retired proposal writer.
-    app = tmp_path / "app.sqlite"
-    fixture = (
-        Path(__file__).resolve().parents[1] / "fixtures/domain-assessment-proposal-synthetic.json"
-    )
-    raw = json.loads(fixture.read_text(encoding="utf-8"))["investment_proposal"]
-    raw["schema_version"] = version
-    initialize_database(app)
-    with closing(sqlite3.connect(app)) as connection, connection:
-        connection.execute(
-            "INSERT INTO investment_proposal "
-            "(proposal_id, as_of, prepared_at, published_at, request_scope, payload, draft_sha256) "
-            "VALUES (:proposal_id, :as_of, :prepared_at, :published_at, :request_scope, :payload, :digest)",
-            {**raw, "payload": json.dumps(raw), "digest": raw["review"]["draft_sha256"]},
-        )
-    original = app.read_bytes()
-    with (
-        closing(connect_application_read_only(app)) as connection,
-        pytest.raises(ValueError, match="schema_version"),
-    ):
-        load_investment_proposal(connection, raw["proposal_id"])
     assert app.read_bytes() == original
 
 
