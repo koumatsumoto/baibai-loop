@@ -280,7 +280,7 @@ def project_economic_coordinates(
     financial_cap = _positive(financial.get("market_cap"))
     book_basis = _text(_object(financial.get("book_equity")).get("statement_basis"))
     profit_basis = earnings_read.statement_basis if earnings_read is not None else None
-    # 同じ時価総額でも、連結利益と単体簿価（またはその逆）は比較できない。
+    # 同じ時価総額でも、連結利益と単体簿価、または単体利益と連結簿価は比較できない。
     mixed_scope = {profit_basis, book_basis} == {"consolidated", "nonconsolidated"}
     if (
         not mixed_scope
