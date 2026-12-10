@@ -23,11 +23,10 @@ def test_research_cli_exposes_selection_and_assessment_without_trade_instruction
     assert {
         "market-context",
         "selection-context",
-        "prepare",
-        "stock-assessment-scaffold",
-        "independent-review-scaffold",
+        "company-research",
+        "shared-context",
+        "calculate",
         "stock-assessment-evaluate",
-        "stock-assessment-promote",
     } <= choices
     assert not any(name.startswith("trade-proposal-") for name in choices)
 
@@ -42,7 +41,6 @@ def test_opportunity_cli_exposes_evidence_and_reviewed_assessments() -> None:
         "investment-judgment",
         "portfolio",
         "opportunity",
-        "operation",
         "market-context",
         "technical-analysis",
     ],

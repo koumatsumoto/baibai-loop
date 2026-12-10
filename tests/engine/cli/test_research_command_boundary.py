@@ -19,6 +19,12 @@ from baibai_engine.cli.investment_judgment import build_parser as jp_research_pa
                 "trade-proposal-publish",
                 "trade-proposal-preview",
                 "proposal-records",
+                "judgment-retrospective",
+                "prepare",
+                "status",
+                "stock-assessment-scaffold",
+                "independent-review-scaffold",
+                "stock-assessment-promote",
             ),
         ),
         (
@@ -30,11 +36,11 @@ from baibai_engine.cli.investment_judgment import build_parser as jp_research_pa
 )
 def test_research_cli_exposes_evaluation_not_retired_trade_commands(parser, retained, removed):
     commands = parser()
-    help_text = commands.format_help()
+    choices = next(action.choices for action in commands._actions if action.dest == "command")
     for name in retained:
-        assert name in help_text
+        assert name in choices
     for name in removed:
-        assert name not in help_text
+        assert name not in choices
         with pytest.raises(SystemExit) as rejected:
             commands.parse_args([name])
         assert rejected.value.code == 2
