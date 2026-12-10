@@ -14,7 +14,7 @@ def build_outcomes(db_path: Path) -> OutcomesView:
             return OutcomesView(error="保存済み運用成績のstoreがありません。", outcomes=[])
         outcomes = [PortfolioOutcomeView.model_validate(value) for value in saved]
     except (OSError, ValueError, TypeError, RuntimeError, sqlite3.Error):
-        # A broken outcome must not block independent ledger/proposal publication.
+        # A broken outcome must not block independent ledger publication.
         # Do not expose stored payloads or reader diagnostics to the browser.
         return OutcomesView(error="保存済み運用成績を読み取れません。", outcomes=[])
     return OutcomesView(error=None, outcomes=outcomes)

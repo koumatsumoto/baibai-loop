@@ -1,4 +1,4 @@
-/** 保有・運用成績・保存提案の読取専用配信。 */
+/** 銘柄評価・資産・運用成績の読取専用配信。 */
 
 import routeContract from '../../contracts/routes.json'
 
