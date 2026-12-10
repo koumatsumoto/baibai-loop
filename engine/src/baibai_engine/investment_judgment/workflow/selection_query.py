@@ -10,7 +10,6 @@ from typing import Any, cast
 
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
 from baibai_engine.investment_judgment.company_research.query import read_company_contexts
-from baibai_engine.investment_judgment.judgment_retrospective.holdings import holding_review_history
 from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
 from baibai_engine.investment_judgment.market_assessment.query import latest_assessment
 from baibai_engine.investment_judgment.workflow.book_prices import read_book_prices
@@ -137,10 +136,10 @@ def load_generated_selection_context(
             if index.status == "no_publication" and screening_selection_id is not None:
                 raise ValueError("unknown or not yet published screening selection")
             app = database_path(db_path)
-            held, history = (
-                _ledger_positions(app, known_at, as_of, request.requested_tickers)
+            held = (
+                _ledger_positions(app, known_at)
                 if index.status == "indexed" and request.scope == "review_positions"
-                else (None, None)
+                else None
             )
             requested, comparisons = _evidence_subjects(request, held, comparison_tickers)
             detail = bool(comparison_tickers) or request.scope != "discover_new"
@@ -188,17 +187,15 @@ def load_generated_selection_context(
                 indexed["capacity"] = research_capacity(request.scope, len(held or ())).model_dump(
                     mode="json"
                 )
-                indexed.update(_holding_context(request, held, history))
+                indexed.update(_holding_context(request, held))
             return indexed
         if generation_id is None:
             raise ValueError("an explicit generation is required")
         if screening_page:
             raise ValueError("choose explicit company detail or one discovery question page")
         app_path = database_path(db_path)
-        held, history = (
-            _ledger_positions(app_path, known_at, as_of, request.requested_tickers)
-            if request.scope == "review_positions"
-            else (None, None)
+        held = (
+            _ledger_positions(app_path, known_at) if request.scope == "review_positions" else None
         )
         requested, comparisons = _evidence_subjects(request, held, comparison_tickers)
         detail_targets = set(comparisons)
@@ -221,11 +218,7 @@ def load_generated_selection_context(
             "candidate_tickers": [],
             "candidate_order_semantics": "explicit_subjects_not_screening_candidates",
             "requested_tickers": requested,
-            **(
-                _holding_context(request, held, history)
-                if request.scope == "review_positions"
-                else {}
-            ),
+            **(_holding_context(request, held) if request.scope == "review_positions" else {}),
             "model_inputs": model_inputs,
             **_judgments(app_path, comparisons, as_of, known_at),
         }
@@ -242,12 +235,9 @@ def _evidence_subjects(
     return requested, tuple(sorted(targets.union(comparisons)))
 
 
-def _holding_context(
-    request: ResearchRequest, held: tuple[str, ...] | None, history: dict[str, object] | None
-) -> dict[str, Any]:
+def _holding_context(request: ResearchRequest, held: tuple[str, ...] | None) -> dict[str, Any]:
     return {
         "held_tickers": held,
-        "holding_review_history": history,
         "holding_scope": "no_ledger_record"
         if held is None
         else "current_ledger_replayed_to_fact_cutoff",
@@ -280,23 +270,17 @@ def _judgments(
     }
 
 
-def _ledger_positions(
-    app_path: Path, known_at: datetime, review_as_of: date, requested: tuple[str, ...]
-) -> tuple[tuple[str, ...] | None, dict[str, object] | None]:
+def _ledger_positions(app_path: Path, known_at: datetime) -> tuple[str, ...] | None:
     if not app_path.exists():
-        return None, None
+        return None
     with closing(connect_read_only(app_path)) as connection:
         connection.execute("BEGIN")
         ledger = load_ledger_document(connection)
         if ledger is None:
-            return None, None
+            return None
         state = replay_events_through(ledger.events, known_at)
-        held = tuple(
+        return tuple(
             sorted(t for t, lots in state.lots.items() if any(lot.quantity > 0 for lot in lots))
-        )
-        selected = set(held).intersection(requested) if requested else set(held)
-        return held, holding_review_history(
-            connection, ledger, selected, as_of=review_as_of, known_at=known_at
         )
 
 
