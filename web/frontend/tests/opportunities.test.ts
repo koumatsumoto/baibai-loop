@@ -7,7 +7,7 @@ import { ApiError } from '../src/api/client'
 import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence } from '../src/api/opportunities'
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
-import { OpportunityList } from '../src/pages/OpportunityPage'
+import { MarketPublicationTime, OpportunityList } from '../src/pages/OpportunityPage'
 
 const item = {
   assessment_id: 'assessment-synthetic', market: 'US', ticker: 'XXXX', share_class: '普通株',
@@ -65,9 +65,9 @@ describe('published opportunities', () => {
     }))
     const html = render(assessed)
     expect(html).toContain('割安度（評価価値に対して）</dt><dd>20%</dd>')
-    expect(html).toContain('現在の評価価値までの差（比較価格に対して）</dt><dd>25%</dd>')
+    expect(html).toContain('評価時点の1株価値までの差（比較価格に対して）</dt><dd>25%</dd>')
     expect(html).toContain('期待収益率</dt><dd>未算出</dd>')
-    expect(render({ ...assessed, value_upside: null })).not.toContain('現在の評価価値までの差')
+    expect(render({ ...assessed, value_upside: null })).not.toContain('評価時点の1株価値までの差')
     expect(() => render({ ...assessed, value_upside: 0.25 })).toThrow('Invalid opportunity view')
     expect(() => render({ ...assessed, value_upside: undefined })).toThrow('Invalid opportunity view')
   })
@@ -78,10 +78,10 @@ describe('published opportunities', () => {
     }, createElement(OpportunityList, { items: [entry], selected: null })))
     const html = render({ ...item, expected_return: '0', value_discount: '0.20' })
     expect(html).toContain('基準価格 100.00 USD（2026-12-08）')
-    expect(html).toContain('評価期間 2026-12-09〜2027-12-09')
+    expect(html).toContain('評価基準日 2026-12-09 · 評価期間末 2027-12-09')
     expect(html).toContain('割安度は未確定')
     expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
-    expect(html).toContain('現在価値に対する割安度 20%')
+    expect(html).toContain('評価時点の価値に対する割安度 20%')
     expect(html).toContain('期待収益率 0%')
     expect(html).not.toContain('提示シナリオの1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
@@ -89,7 +89,7 @@ describe('published opportunities', () => {
     expect(unknown).toContain('提示シナリオの1株損益 基本：10 USD')
     expect(unknown).toContain('再評価する条件：次の定期開示')
     expect(unknown).not.toContain('期待収益率')
-    expect(unknown).not.toContain('現在価値に対する割安度')
+    expect(unknown).not.toContain('評価時点の価値に対する割安度')
     const ordinary = item.scenarios[0]
     const unweighted = render({ ...item, expected_return: null, scenarios: [
       { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
@@ -100,6 +100,23 @@ describe('published opportunities', () => {
     const noCases = render({ ...item, scenarios: [] })
     expect(noCases).not.toMatch(/提示シナリオの1株損益|期待収益率/)
     expect(noCases).toContain('再評価する条件：次の定期開示')
+  })
+
+  it.each([['jp', 'JPY'], ['us', 'USD']] as const)('keeps %s publication time separate from an unchanged assessment and quote', (market, currency) => {
+    const older = { ...item, market: market.toUpperCase(), currency, quote_date: '2026-12-04', as_of: '2026-12-07' }
+    const newer = { ...older, assessment_id: 'another', ticker: 'YYYY', quote_date: '2026-12-09', as_of: '2026-12-10' }
+    const view = parseOpportunityView({ ...frame, market: older.market, published_at: '2026-12-10T17:05:00Z', items: [older, newer] }, market)
+    const meta = renderToStaticMarkup(createElement(MarketPublicationTime, { publishedAt: view.published_at }))
+    expect(meta).toContain('この市場の一覧公開日時：<time dateTime="2026-12-10T17:05:00Z">2026-12-11 02:05 JST</time>')
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: view.items, selected: null })))
+    const olderCard = list.split('</li>')[0]
+    expect(olderCard).toContain('100.00 ' + currency + '（2026-12-04）')
+    expect(olderCard).toContain('評価基準日 2026-12-07')
+    expect(olderCard).not.toMatch(/2026-12-10|2026-12-11/)
+    const report = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
+    expect(report).toContain('評価基準日 <time dateTime="2026-12-07">2026-12-07</time>')
+    expect(report).toContain('評価時点の1株価値</dt>')
+    expect(report).not.toMatch(/2026-12-10|2026-12-11/)
   })
 
   it('preserves a partial assessment without turning an omitted perspective into neutral', () => {

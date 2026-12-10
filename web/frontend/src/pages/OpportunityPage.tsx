@@ -11,13 +11,15 @@ import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
 import { SectionCard } from '../components/SectionCard'
 import { Button } from '../components/ui/button'
-import { formatFraction, formatLocalAmount } from '../lib/format'
+import { formatFraction, formatJstDateTime, formatLocalAmount } from '../lib/format'
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
   | { status: 'loaded', view: OpportunityView }
 
-const PUBLISHED_AT = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tokyo' })
+export function MarketPublicationTime({ publishedAt }: { publishedAt: string }) {
+  return <p className="text-sm text-muted-foreground">この市場の一覧公開日時：<time dateTime={publishedAt}>{formatJstDateTime(publishedAt)} JST</time></p>
+}
 
 // Compare only the explicitly authored cases. These are not odds or bounds on all outcomes.
 function ScenarioOutcomes({ item }: { item: OpportunityItem }) {
@@ -48,9 +50,9 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
               <span className="break-words font-medium">{item.ticker} · {item.share_class}</span>
               <span className="text-sm text-muted-foreground">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
               <span className="text-sm">基準価格 {formatLocalAmount(item.quote_price, item.currency)}（{item.quote_date}）</span>
-              <span className="text-sm text-muted-foreground">評価期間 {item.as_of}〜{item.horizon_end}</span>
+              <span className="text-sm text-muted-foreground">評価基準日 {item.as_of} · 評価期間末 {item.horizon_end}</span>
               <span className="line-clamp-2 break-words text-sm">{item.rationale}</span>
-              {item.value_discount != null && <span className="text-sm">現在価値に対する割安度 {formatFraction(item.value_discount)}</span>}
+              {item.value_discount != null && <span className="text-sm">評価時点の価値に対する割安度 {formatFraction(item.value_discount)}</span>}
               {item.expected_return != null ? <span className="text-sm">期待収益率 {formatFraction(item.expected_return)}</span> : (
                 <>
                   <ScenarioOutcomes item={item} />
@@ -104,7 +106,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
     <PageShell
       title={`割安評価 · ${current.label}`}
       lead="発見候補のうち、根拠を確認して公開した評価を表示します。売買を指示するものではありません。"
-      meta={view && <p className="text-sm text-muted-foreground">公開 <time dateTime={view.published_at}>{PUBLISHED_AT.format(new Date(view.published_at))} JST</time></p>}
+      meta={view && <MarketPublicationTime publishedAt={view.published_at} />}
       width="reading"
     >
       <nav aria-label="割安評価の市場" className="grid w-full max-w-64 grid-cols-2 gap-1">
