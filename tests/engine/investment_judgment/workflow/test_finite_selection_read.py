@@ -158,6 +158,8 @@ def test_current_selection_keeps_portfolio_replay_opt_in(tmp_path, monkeypatch, 
         expected = ["2331"] if holdings == "held" else []
         assert set(held["model_inputs"]["securities"]) == set(expected)
         assert not held.get("candidate_tickers")
+        assert "holding_review_history" not in held
+        assert not reads(sql, "investment_proposal")
         assert held["requested_tickers"] == expected
         assert held["held_tickers"] == (None if holdings == "unimported" else expected)
         assert held["holding_scope"] == (
