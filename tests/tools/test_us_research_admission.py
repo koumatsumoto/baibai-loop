@@ -15,7 +15,7 @@ from tests.helpers.us_research_admission import (
 from tests.tools.test_us_research_report_daily_close import DAY, _input
 from tools.experiments.us_research_report import main
 
-from baibai_engine.investment_judgment.us_proposal import (
+from baibai_engine.investment_judgment.us_research import (
     ReportDraft,
     ReviewedReport,
     draft_digest,
