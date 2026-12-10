@@ -329,7 +329,6 @@ forbidden_modules = [
   "baibai_engine.cli.app",
   "baibai_engine.data_collection.transport",
   "baibai_engine.cli.portfolio",
-  "baibai_engine.cli.stock_assessment",
   "baibai_engine.cli.investment_judgment",
 ]
 
