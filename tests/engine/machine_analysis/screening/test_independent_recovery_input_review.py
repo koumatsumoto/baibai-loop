@@ -182,15 +182,13 @@ def test_native_recovery_reaches_input_gap_without_inventing_a_match(
     # This fixture has no usable technical history even when its financial inputs are complete.
     assert row["technical_state"] == "unavailable"
     assert result["discovery"]["total"] == 1
-    assert result["discovery"]["rows"] == (
-        [
-            {
-                "ticker": _TICKER,
-                "observations": row,
-                "detail_args": ["--compare-ticker", _TICKER],
-            }
-        ]
-    )
+    assert result["discovery"]["rows"] == [
+        {
+            "ticker": _TICKER,
+            "observations": row,
+            "detail_args": ["--compare-ticker", _TICKER],
+        }
+    ]
 
 
 @pytest.mark.parametrize(
