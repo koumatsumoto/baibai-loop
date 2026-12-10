@@ -27,11 +27,11 @@ from typing import cast
 from tools.quality.drift.check_cli_help import build_parser, delegated_parser
 
 _SCAN_DIRECTORIES = (".agents/skills",)
-# Also check readback, holding comparison and the standalone offline Research runbook.
+# Also check screening, stock assessment, and the offline US research runbook.
 _SCAN_FILES = (
     "jobs/OPERATIONS.md",
     "docs/reference/screening-runtime.md",
-    "docs/reference/trade-proposal.md",
+    "docs/reference/stock-assessment.md",
     "docs/reference/us-research-mvp.md",
 )
 _FENCE = re.compile(r"^\s*```")

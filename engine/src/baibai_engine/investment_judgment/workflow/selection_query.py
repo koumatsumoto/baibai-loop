@@ -8,33 +8,22 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import TypeAdapter
-
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
 from baibai_engine.investment_judgment.company_research.query import read_company_contexts
 from baibai_engine.investment_judgment.judgment_retrospective.holdings import holding_review_history
 from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
 from baibai_engine.investment_judgment.market_assessment.query import latest_assessment
 from baibai_engine.investment_judgment.workflow.book_prices import read_book_prices
-from baibai_engine.investment_judgment.workflow.case_screening import (
-    read_case_screening_from_connection,
-)
 from baibai_engine.investment_judgment.workflow.discovery import (
     PriceCoordinateMinimum,
     discovery_context,
 )
 from baibai_engine.investment_judgment.workflow.selection import (
-    CaseScreening,
     ResearchRequest,
     validate_japanese_research_codes,
 )
 from baibai_engine.investment_judgment.workflow.selection_policy import research_capacity
 from baibai_engine.machine_analysis.generation.contracts import GenerationMarket, ModelInputSlice
-from baibai_engine.machine_analysis.screening.contracts import ScreeningResult
-from baibai_engine.machine_analysis.screening.policies.economic_paths import EconomicPathSelection
-from baibai_engine.machine_analysis.screening.policies.technical_financial import (
-    TechnicalFinancialSelection,
-)
 from baibai_engine.portfolio.ledger.events import replay_events_through
 from baibai_engine.portfolio.ledger.read import load_ledger_document
 from baibai_engine.primitives.stocks import normalize_ticker, sector_33_peer_key
@@ -136,7 +125,7 @@ def load_generated_selection_context(
     ) as runs:
         if runs is not None:
             runs.execute("BEGIN")
-        # 最新は一度だけ解決する。旧本文を読む権限を暗黙の最新IDに引き継がない。
+        # 指定・最新とも索引だけで解決し、旧順位表から明細を復元しない。
         if resolve_publication:
             index = read_discovery_index_from_connection(
                 runs,
@@ -147,66 +136,60 @@ def load_generated_selection_context(
             )
             if index.status == "no_publication" and screening_selection_id is not None:
                 raise ValueError("unknown or not yet published screening selection")
-            if index.status != "publication_without_index" or not (
-                screening_selection_id is not None and (not overview or comparison_tickers)
-            ):
-                app = database_path(db_path)
-                held, history = (
-                    _ledger_positions(app, known_at, as_of, request.requested_tickers)
-                    if index.status == "indexed" and request.scope == "review_positions"
-                    else (None, None)
-                )
-                requested, comparisons = _evidence_subjects(request, held, comparison_tickers)
-                detail = bool(comparison_tickers) or request.scope != "discover_new"
-                if detail and screening_page:
-                    raise ValueError(
-                        "choose explicit company detail or one discovery question page"
-                    )
-                book_prices = None
-                if index.status == "indexed" and reported_pbr_max is not None:
-                    assert index.generation_id is not None
-                    assert index.as_of is not None
-                    assert runs is not None
-                    book_prices = read_book_prices(
-                        runs,
-                        generation_id=index.generation_id,
-                        as_of=index.as_of,
-                        maximum=reported_pbr_max,
-                        listings=index.listing_dates(),
-                    )
-                indexed = discovery_context(
-                    index,
-                    request=request,
-                    as_of=as_of,
-                    known_at=known_at,
-                    path=runs_path,
-                    db_path=db_path,
-                    minimum=price_coordinate_min,
-                    book_prices=book_prices,
-                    question=discovery_question,
-                    page=screening_page,
-                    comparisons=comparisons if detail else None,
-                )
-                if indexed["status"] != "ready" or not detail:
-                    return indexed
+            app = database_path(db_path)
+            held, history = (
+                _ledger_positions(app, known_at, as_of, request.requested_tickers)
+                if index.status == "indexed" and request.scope == "review_positions"
+                else (None, None)
+            )
+            requested, comparisons = _evidence_subjects(request, held, comparison_tickers)
+            detail = bool(comparison_tickers) or request.scope != "discover_new"
+            if detail and screening_page:
+                raise ValueError("choose explicit company detail or one discovery question page")
+            book_prices = None
+            if index.status == "indexed" and reported_pbr_max is not None:
                 assert index.generation_id is not None
+                assert index.as_of is not None
                 assert runs is not None
-                models = read_research_model_inputs_from_connection(
-                    runs, index.generation_id, targets=comparisons
+                book_prices = read_book_prices(
+                    runs,
+                    generation_id=index.generation_id,
+                    as_of=index.as_of,
+                    maximum=reported_pbr_max,
+                    listings=index.listing_dates(),
                 )
-                if models is None:
-                    raise ValueError("chosen model generation is unavailable")
-                _validate_model_cutoff(models, as_of, known_at)
-                indexed["model_inputs"] = _model_context(models, set(comparisons))
-                indexed.update(_judgments(app, comparisons, as_of, known_at))
-                indexed["requested_tickers"] = requested
-                if request.scope == "review_positions":
-                    indexed["capacity"] = research_capacity(
-                        request.scope, len(held or ())
-                    ).model_dump(mode="json")
-                    indexed.update(_holding_context(request, held, history))
+            indexed = discovery_context(
+                index,
+                request=request,
+                as_of=as_of,
+                known_at=known_at,
+                path=runs_path,
+                db_path=db_path,
+                minimum=price_coordinate_min,
+                book_prices=book_prices,
+                question=discovery_question,
+                page=screening_page,
+                comparisons=comparisons if detail else None,
+            )
+            if indexed["status"] != "ready" or not detail:
                 return indexed
-            generation_id = index.generation_id
+            assert index.generation_id is not None
+            assert runs is not None
+            models = read_research_model_inputs_from_connection(
+                runs, index.generation_id, targets=comparisons
+            )
+            if models is None:
+                raise ValueError("chosen model generation is unavailable")
+            _validate_model_cutoff(models, as_of, known_at)
+            indexed["model_inputs"] = _model_context(models, set(comparisons))
+            indexed.update(_judgments(app, comparisons, as_of, known_at))
+            indexed["requested_tickers"] = requested
+            if request.scope == "review_positions":
+                indexed["capacity"] = research_capacity(request.scope, len(held or ())).model_dump(
+                    mode="json"
+                )
+                indexed.update(_holding_context(request, held, history))
+            return indexed
         if generation_id is None:
             raise ValueError("an explicit generation is required")
         if screening_page:
@@ -220,26 +203,7 @@ def load_generated_selection_context(
         requested, comparisons = _evidence_subjects(request, held, comparison_tickers)
         detail_targets = set(comparisons)
 
-        finite_evidence = None
-        if screening_selection_id is not None:
-            assert runs is not None
-            fixed = read_case_screening_from_connection(
-                runs,
-                screening_selection_id,
-                subjects=tuple(sorted(detail_targets)),
-                known_at=known_at,
-                expected_generation_id=generation_id,
-            )
-            if fixed is None:
-                raise ValueError("screening publication unavailable for the chosen generation")
-            finite_evidence = _archived_subject_evidence(fixed[0], fixed[1], detail_targets)
-        models = (
-            read_research_model_inputs(generation_id, targets=comparisons, path=runs_path)
-            if runs is None
-            else read_research_model_inputs_from_connection(
-                runs, generation_id, targets=comparisons
-            )
-        )
+        models = read_research_model_inputs(generation_id, targets=comparisons, path=runs_path)
         if models is None:
             raise ValueError("chosen model generation is unavailable")
         _validate_model_cutoff(models, as_of, known_at)
@@ -247,18 +211,13 @@ def load_generated_selection_context(
         return {
             "schema_version": 3,
             "status": "ready",
-            **(
-                {"read_cost": "explicit_full_saved_publication"}
-                if screening_selection_id is not None
-                else {}
-            ),
             "request": request.model_dump(mode="json"),
             "research_as_of": as_of.isoformat(),
             "input_known_at": known_at.isoformat(),
             "generation_id": generation_id,
             "screening_selection_id": screening_selection_id,
             "capacity": research_capacity(request.scope, len(held or ())).model_dump(mode="json"),
-            "screening": finite_evidence,
+            "screening": None,
             "candidate_tickers": [],
             "candidate_order_semantics": "explicit_subjects_not_screening_candidates",
             "requested_tickers": requested,
@@ -301,39 +260,6 @@ def _holding_context(
             if request.requested_tickers
             else {}
         ),
-    }
-
-
-def _archived_subject_evidence(
-    published_at: datetime, selection: CaseScreening, tickers: set[str]
-) -> dict[str, Any]:
-    """固定の旧原本は一つの圧縮本文。証拠は指定銘柄分だけ、保存時のまま返す。"""
-    result = selection.result
-    # read_case_screening already retained only the subjects actually requested.
-    original = TypeAdapter[ScreeningResult](ScreeningResult).dump_python(result, mode="json")
-    if isinstance(result, TechnicalFinancialSelection):
-        present = {row.ticker for row in result.rows}
-        evidence = {
-            "comparison_rows": sorted(original["rows"], key=lambda row: row["ticker"]),
-            "technical_policy_id": result.technical_policy_id,
-            "financial_policy_id": result.financial_policy_id,
-        }
-    elif isinstance(result, EconomicPathSelection):
-        present = set(result.tickers)
-        evidence = {"cards": original["cards"]}
-    elif "views" in original:  # Other retained pre-index form: the two as-published views.
-        present = set(result.tickers)
-        evidence = {"views": original["views"]}
-    else:
-        raise ValueError("expected an unindexed historical screening publication")
-    return {
-        "source_sha256": selection.source_sha256,
-        "published_at": published_at.isoformat(),
-        "scope": "explicit_subjects_of_saved_publication",
-        "policy": original["policy"],
-        "not_in_saved_rows": sorted(tickers - present),
-        "outside_universe": sorted(tickers.difference(selection.universe_tickers)),
-        **evidence,
     }
 
 

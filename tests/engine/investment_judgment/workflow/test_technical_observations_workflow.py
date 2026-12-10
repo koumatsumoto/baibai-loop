@@ -102,12 +102,24 @@ def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
         runs_path=runs,
         db_path=app,
     )
-    evidence = load_generated_selection_context(**context, comparison_tickers=("1234",))
     if archive:
-        assert evidence["screening"]["comparison_rows"][0]["technical"] == recorded.technical
+        evidence = load_generated_selection_context(
+            **(
+                context
+                | {
+                    "request": ResearchRequest(
+                        text="価格モデル本体を読む",
+                        scope="specified_stocks",
+                        requested_tickers=("1234",),
+                    ),
+                    "screening_selection_id": None,
+                }
+            )
+        )
         assert FIELD not in recorded.technical
         assert "market_conditioned_60d" not in recorded.technical
     else:
+        evidence = load_generated_selection_context(**context, comparison_tickers=("1234",))
         assert evidence["discovery"]["rows"] == [observed]
         assert observed["technical_state"] == "matched"
         assert observed["price_ready"] is True

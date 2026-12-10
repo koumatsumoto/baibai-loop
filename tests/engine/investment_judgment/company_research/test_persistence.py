@@ -403,7 +403,7 @@ def test_catalog_includes_assessment_only_and_revisits_noncandidate(tmp_path):
     assert historical["research"]["status"] == "not_found"
     assert historical["assessment"]["reference"]["core_sha256"] == pair.core_sha256
     assert "not_current_readiness" in historical["assessment"]["role"]
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=())
+    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=())
     context = load_generated_selection_context(
         request=selected.request,
         generation_id=selected.inputs.generation.generation_id,
@@ -414,7 +414,7 @@ def test_catalog_includes_assessment_only_and_revisits_noncandidate(tmp_path):
         db_path=path,
         comparison_tickers=("5678",),
     )
-    assert context["candidate_tickers"] == []
+    assert "candidate_tickers" not in context
     assert context["saved_company_context"]["5678"]["assessment"] == historical["assessment"]
     assert context["generation_id"] == selected.inputs.generation.generation_id
     with closing(connect_read_only(path)) as connection:
@@ -472,7 +472,7 @@ def test_revisit_brief_keeps_new_earnings_source_date_in_bounded_noncandidate_co
     assert brief["reference"] == reference
     assert "brief_only" in brief["display"]
 
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=())
+    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=())
     context = load_generated_selection_context(
         request=selected.request,
         generation_id=selected.inputs.generation.generation_id,
@@ -483,7 +483,7 @@ def test_revisit_brief_keeps_new_earnings_source_date_in_bounded_noncandidate_co
         db_path=path,
         comparison_tickers=("1234",),
     )
-    assert context["candidate_tickers"] == []
+    assert "candidate_tickers" not in context
     assert context["saved_company_context"]["1234"][kind] == brief
     context["saved_company_context"]["1234"][kind]["source_dates"].clear()
     assert read(path).model_dump_json() == original

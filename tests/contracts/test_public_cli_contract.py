@@ -7,6 +7,7 @@ import pytest
 
 from baibai_engine.cli.app import main
 from baibai_engine.cli.investment_judgment import build_parser as build_research_parser
+from baibai_engine.cli.opportunity import build_parser as build_opportunity_parser
 from baibai_jobs.cli import _COMMANDS
 from baibai_jobs.cli import main as collection_main
 from baibai_jobs.maintenance.market.cli import build_parser as build_source_parser
@@ -17,7 +18,7 @@ def _choices(parser) -> set[str]:
     return set(subparsers.choices)
 
 
-def test_research_cli_exposes_selection_assessment_and_proposal() -> None:
+def test_research_cli_exposes_selection_and_assessment_without_trade_instructions() -> None:
     choices = _choices(build_research_parser())
     assert {
         "market-context",
@@ -27,11 +28,12 @@ def test_research_cli_exposes_selection_assessment_and_proposal() -> None:
         "independent-review-scaffold",
         "stock-assessment-evaluate",
         "stock-assessment-promote",
-        "trade-proposal-context",
-        "trade-proposal-check",
-        "trade-proposal-publish",
-        "trade-proposal-preview",
     } <= choices
+    assert not any(name.startswith("trade-proposal-") for name in choices)
+
+
+def test_opportunity_cli_exposes_evidence_and_reviewed_assessments() -> None:
+    assert _choices(build_opportunity_parser()) == {"evidence", "draft", "digest", "save", "list"}
 
 
 @pytest.mark.parametrize(
@@ -39,6 +41,7 @@ def test_research_cli_exposes_selection_assessment_and_proposal() -> None:
     [
         "investment-judgment",
         "portfolio",
+        "opportunity",
         "operation",
         "market-context",
         "technical-analysis",
