@@ -3,7 +3,6 @@
 from datetime import UTC, date, datetime
 
 import pytest
-from tests.engine.machine_analysis.models.company_growth.test_company_growth import document
 from tests.engine.machine_analysis.observations.financials.test_pdf_jp_restatement import (
     ASOF,
     docs,
@@ -14,9 +13,6 @@ from baibai_engine.investment_judgment.workflow import generated_inputs
 from baibai_engine.machine_analysis.generation.contracts import ModelInputSlice
 from baibai_engine.machine_analysis.models.company_growth.generation import generate_company_growth
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
-from baibai_engine.machine_analysis.observations.financials.financial_documents import (
-    normalize_financial_summary,
-)
 from baibai_engine.machine_analysis.observations.financials.pdf_selection import (
     prepare_pdf_financials,
 )
@@ -34,8 +30,28 @@ def growth_payload(kind):
             input_release=release,
             pdf_input=prepare_pdf_financials(docs(), (pdf(), pdf(True)), as_of=ASOF),
         ).model_dump(mode="json")
+    from calendar import monthrange
+
+    from baibai_engine.machine_analysis.observations.financials.jquants_models import (
+        JQuantsFinancialSummary,
+    )
+
+    # Calendar-year synthetic filings. The display must preserve reported zero and missing profit separately.
     rows = [
-        normalize_financial_summary(document(year, quarter, 1000 * quarter, op=None, profit=0))
+        JQuantsFinancialSummary(
+            ticker="1234",
+            disclosed_at=date(year + 1, 1, 15),
+            disclosure_number=f"{year}-{quarter}",
+            document_type=f"{quarter}QFinancialStatements_Consolidated_JP"
+            if quarter < 4
+            else "FYFinancialStatements_Consolidated_JP",
+            period_start=date(year, 1, 1),
+            period_end=date(year, quarter * 3, monthrange(year, quarter * 3)[1]),
+            fiscal_year_end=date(year, 12, 31),
+            fiscal_period="FY" if quarter == 4 else f"{quarter}Q",
+            sales=1000 * quarter,
+            profit=0,
+        )
         for year in range(2020, 2024)
         for quarter in range(1, 5)
     ]

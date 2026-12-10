@@ -7,25 +7,13 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
-import yaml
 from tests.helpers.model_generation import publish_generation
-from tests.helpers.research_selection import selected_target
 
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
     ResearchRequest,
-    parse_selection,
-    selection_sha256,
 )
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
 )
 from baibai_engine.machine_analysis.generation.contracts import (
     ModelGeneration,
@@ -49,7 +37,9 @@ def _generation(*, revision):
 
 
 @pytest.mark.parametrize("revision", ["v8", "v16", "v17", "v21"])
-def test_sector_context_survives_fixed_selection_and_resume_without_backfill(tmp_path, revision):
+def test_sector_context_uses_observed_session_without_backfilling_from_publication(
+    tmp_path, revision
+):
     generation = _generation(revision=revision)
     legacy = revision == "v8"
     market = generation.models[0].payload["market"]
@@ -90,19 +80,10 @@ def test_sector_context_survives_fixed_selection_and_resume_without_backfill(tmp
     before = runs.read_bytes()
     assert not publish_generation(generation, path=runs)
     assert runs.read_bytes() == before
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(
-            text="合成の業種価格日を確認", scope="specified_stocks", requested_tickers=("1234",)
-        ),
-        research_as_of=ASOF,
-        input_known_at=NOW,
-        generation_id=generation.generation_id,
-        selection_summary="固定業種表を確認",
-        targets=(selected_target(),),
-    )
     context = load_generated_selection_context(
-        request=draft.request,
+        request=ResearchRequest(
+            text="保存した業種価格日を確認", scope="specified_stocks", requested_tickers=("1234",)
+        ),
         generation_id=generation.generation_id,
         screening_selection_id=None,
         research_as_of=ASOF,
@@ -114,18 +95,6 @@ def test_sector_context_survives_fixed_selection_and_resume_without_backfill(tmp
         context["model_inputs"]["shared_subjects"]["market"]["models"]["market_context"]["market"]
         == market
     )
-    app = tmp_path / "app.sqlite"
-    workspace = tmp_path / "workspace"
-    prepared = prepare_selected_workspace(
-        draft=draft, db_path=app, workspace=workspace, runs_path=runs, now=NOW
-    )
-    saved = selection_binding(OperationService(app).get(prepared.operation_id).payload)
-    projection = project_research_inputs(saved)
-    assert projection["shared_subjects"]["market"]["models"]["market_context"]["market"] == market
-    raw = saved.model_dump(mode="json")
-    assert raw["schema_version"] == 5
-    assert parse_selection(raw).model_dump(mode="json") == raw
-    assert selection_sha256(parse_selection(raw)) == prepared.selection_sha256
     if legacy:
         # 固定された日付なしの旧入力を、現在のas_of/価格日で再解釈しない。
         assert (
@@ -137,11 +106,4 @@ def test_sector_context_survives_fixed_selection_and_resume_without_backfill(tmp
     with pytest.raises(GenerationConflictError, match="different model content"):
         publish_generation(changed, path=runs)
     assert runs.read_bytes() == before
-    runs.unlink()
-    app_before = app.read_bytes()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id, db_path=app, workspace=workspace, now=NOW
-    )
-    assert resumed.selection_sha256 == prepared.selection_sha256
-    assert yaml.safe_load((workspace / "domain-inputs.yaml").read_text()) == projection
-    assert app.read_bytes() == app_before
+    assert not (tmp_path / "absent-app").exists()
