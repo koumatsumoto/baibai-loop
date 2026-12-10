@@ -83,9 +83,7 @@ def seed_generated_selection(
     contexts = (
         read_company_contexts(db, tickers=tickers, as_of=as_of, known_at=now)
         if db is not None
-        else {
-            ticker: CompanyContext(research=NotFound(), assessment=NotFound()) for ticker in tickers
-        }
+        else {ticker: CompanyContext(research=NotFound()) for ticker in tickers}
     )
     return GeneratedResearchSelectionV5(
         request=ResearchRequest(

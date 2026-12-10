@@ -1,13 +1,10 @@
-"""企業調査・評価の両側で同じ資料と仮説を保存する合成データ。"""
+"""部分調査の仮説と出典を保存するための合成データ。"""
 
 from datetime import datetime
-
-from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
 
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.company_research.query import read_company_contexts
 from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
-from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 
 NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 
@@ -38,29 +35,19 @@ def make_hypothesis(statement, source_ids, *, result="unresolved"):
     }
 
 
-def save_evidence_context(path, kind, sources, hypotheses):
-    if kind == "research":
-        ResearchStoreService(path, clock=lambda: NOW).save(
-            ResearchDraft.model_validate(
-                {
-                    "research_id": "synthetic-evidence-brief",
-                    "document": {
-                        "ticker": "1234",
-                        "as_of": "2026-10-14",
-                        "investigated_scope": "出典共有と時計の違いを確認する合成研究",
-                        "sources": sources,
-                        "hypotheses": hypotheses,
-                    },
-                }
-            )
+def save_evidence_context(path, sources, hypotheses):
+    ResearchStoreService(path, clock=lambda: NOW).save(
+        ResearchDraft.model_validate(
+            {
+                "research_id": "synthetic-evidence-brief",
+                "document": {
+                    "ticker": "1234",
+                    "as_of": "2026-10-14",
+                    "investigated_scope": "出典共有と時計の違いを確認する合成研究",
+                    "sources": sources,
+                    "hypotheses": hypotheses,
+                },
+            }
         )
-    else:
-        document, review = pair_payload()
-        document["input_snapshot"]["sources"].extend(sources)
-        document["findings"]["hypotheses"] = hypotheses
-        review["checked_source_ids"].extend(item["source_id"] for item in sources)
-        update_review_hash(document, review)
-        AssessmentStoreService(path, clock=lambda: NOW).publish_reviewed_assessment(
-            assessment_id(), document, review
-        )
+    )
     return read_company_contexts(path, tickers=("1234",), as_of=NOW.date(), known_at=NOW)["1234"]

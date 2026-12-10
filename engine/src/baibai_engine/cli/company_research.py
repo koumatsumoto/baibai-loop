@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     get.add_argument("--research-id", required=True)
     get.add_argument("--sha256", help="require this exact research payload digest")
     latest = commands.add_parser(
-        "latest", help="read separate saved Research and Assessment context"
+        "latest", help="read the latest saved partial research at the requested cutoff"
     )
     latest.add_argument("--ticker", required=True)
     catalog = commands.add_parser(
