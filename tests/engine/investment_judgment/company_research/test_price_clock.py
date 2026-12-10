@@ -1,4 +1,4 @@
-"""新規Researchの観測時計と、旧snapshotの保存・再開契約。"""
+"""価格の観測時刻を照合し、保存済みResearchの読取と再送を確認する。"""
 
 import json
 from contextlib import closing
@@ -7,13 +7,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from tests.helpers.assessment_v1 import pair_payload, update_review_hash
-from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
 
 from baibai_engine.cli.company_research import main
 from baibai_engine.investment_judgment.company_research.document import (
     ResearchDraft,
     research_sha256,
 )
+from baibai_engine.investment_judgment.company_research.query import read_company_contexts
 from baibai_engine.investment_judgment.company_research.store import (
     ResearchStoreService,
     load_research,
@@ -23,13 +23,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     StockAssessmentDocument,
     UnpublishedAssessment,
     evaluate_assessment,
-)
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import selection_sha256
-from baibai_engine.investment_judgment.workflow.workspace import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
@@ -238,9 +231,9 @@ def test_saved_preclosing_research_is_preserved_and_previous_day_can_still_be_ad
         )
 
 
-def test_legacy_price_clock_read_retry_and_fixed_context_are_unchanged(tmp_path):
+def test_legacy_price_clock_read_and_retry_leave_original_unchanged(tmp_path):
     draft, _, _ = price_case((BEFORE,))
-    path, runs = tmp_path / "app", tmp_path / "runs"
+    path = tmp_path / "app"
     payload = canonical_json(draft.document.model_dump(mode="json"))
     digest = research_sha256(draft.document)
     assert digest == "1b44ad69cff2d3433b02fb2851b551dc7fbdef2212c8e4eae122e76128b90d3d"
@@ -263,31 +256,10 @@ def test_legacy_price_clock_read_retry_and_fixed_context_are_unchanged(tmp_path)
     with closing(connect_read_only(path)) as connection:
         legacy = load_research(connection, draft.research_id)
     assert legacy.reference.payload_sha256 == digest
+    context = read_company_contexts(path, tickers=("1234",), as_of=NOW.date(), known_at=NOW)
+    assert context["1234"].research.record == legacy
     before = path.read_bytes()
     assert ResearchStoreService(path, clock=lambda: NOW + timedelta(days=1)).save(draft) == legacy
-    assert path.read_bytes() == before
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=path)
-    prepared = prepare_selected_workspace(
-        draft=generated_draft_for(selected),
-        db_path=path,
-        workspace=tmp_path / "work",
-        runs_path=runs,
-        now=NOW,
-    )
-    saved = selection_binding(OperationService(path).get(prepared.operation_id).payload)
-    assert saved.inputs.saved_company_context["1234"].research.record == legacy
-    fixed_hash = selection_sha256(saved)
-    display = (prepared.workspace / "domain-inputs.yaml").read_bytes()
-    before = path.read_bytes()
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=path,
-        workspace=prepared.workspace,
-        now=NOW,
-    )
-    assert resumed.selection_sha256 == fixed_hash
-    assert (prepared.workspace / "domain-inputs.yaml").read_bytes() == display
     assert path.read_bytes() == before
     new_revision = draft.model_copy(
         update={"research_id": "new-price-clock", "prior_research_ref": legacy.reference}

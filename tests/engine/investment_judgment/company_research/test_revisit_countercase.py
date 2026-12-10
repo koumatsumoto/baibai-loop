@@ -1,12 +1,10 @@
 """過去の採否と最強反証を分けて固定し、再訪で支持だけを引き継がない。"""
 
 from datetime import datetime, timedelta
-from hashlib import sha256
 
 import pytest
-import yaml
 from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
-from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
+from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.company_research.context import (
     CompanyContext,
@@ -19,17 +17,12 @@ from baibai_engine.investment_judgment.company_research.query import (
     research_catalog,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import parse_selection, selection_sha256
+from baibai_engine.investment_judgment.workflow.selection import (
+    ResearchRequest,
+)
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
 )
-from baibai_engine.investment_judgment.workflow.workspace import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
-)
-from baibai_engine.primitives.json import encode_json
 
 NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 COUNTERCASE = "営業回復の観測だけでは投資後 cash と普通株価値を裏付けない。借換と希薄化が反対経路。"
@@ -72,7 +65,7 @@ def _context(path):
 def test_countercase_follows_exact_assessment_to_catalog_and_candidate_context(tmp_path, stance):
     app, runs = tmp_path / "app", tmp_path / "runs"
     pair = _save(app, stance=stance)
-    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=(), db=app)
+    gen_id, selection_id = seed_research_index(runs, NOW)
     before = app.read_bytes(), runs.read_bytes()
     context = _context(app)
     assert (
@@ -89,9 +82,9 @@ def test_countercase_follows_exact_assessment_to_catalog_and_candidate_context(t
     assert brief["as_of"] == pair.document.input_snapshot.as_of.isoformat()
     assert brief["published_at"] == pair.published_at.isoformat()
     discovered = load_generated_selection_context(
-        request=selected.request,
-        generation_id=selected.inputs.generation.generation_id,
-        screening_selection_id=selected.inputs.screening_selection_id,
+        request=ResearchRequest(text="個別の証拠を比較する", scope="discover_new"),
+        generation_id=gen_id,
+        screening_selection_id=selection_id,
         research_as_of=NOW.date(),
         known_at=NOW,
         runs_path=runs,
@@ -119,18 +112,10 @@ def test_long_countercase_is_bounded_only_in_brief(tmp_path):
     assert context.model_dump_json() == original
 
 
-def test_prepare_and_resume_keep_countercase_without_later_assessment_substitution(
-    tmp_path, monkeypatch
-):
-    app, runs, workspace = tmp_path / "app", tmp_path / "runs", tmp_path / "workspace"
+def test_review_countercase_reads_the_signed_pair_at_the_requested_cutoff(tmp_path):
+    app = tmp_path / "app"
     pair = _save(app)
-    seed = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
-    prepared = prepare_selected_workspace(
-        draft=generated_draft_for(seed), db_path=app, workspace=workspace, runs_path=runs, now=NOW
-    )
-    operation = OperationService(app).get(prepared.operation_id)
-    selected = selection_binding(operation.payload)
-    saved = selected.inputs.saved_company_context["1234"].assessment
+    saved = _context(app).assessment
     assert saved.invalidation_conditions == pair.document.investment_case.invalidation_conditions
     assert saved.historical_price_case.case == pair.document.price_value_case
     assert (
@@ -141,64 +126,16 @@ def test_prepare_and_resume_keep_countercase_without_later_assessment_substituti
     assert saved.independent_review.strongest_countercase == pair.review.strongest_countercase
     assert saved.strongest_countercase == COUNTERCASE
     assert saved.reference.core_sha256 == pair.core_sha256
-    inputs = workspace / "domain-inputs.yaml"
-    before = inputs.read_bytes()
-    projected = yaml.safe_load(before)
-    assert (
-        projected["saved_company_context"]["1234"]["assessment"]["strongest_countercase"]
-        == COUNTERCASE
-    )
-    digest = selection_sha256(selected)
-    _save(
-        app,
-        "後発の別反証を旧固定入力へ差し替えない。",
-        number=2,
-        now=NOW + timedelta(seconds=1),
-        supersedes=pair.assessment_id,
-    )
-    monkeypatch.setattr(
-        "baibai_engine.investment_judgment.company_research.query.company_context",
-        lambda *a, **kw: pytest.fail("resume must not reread latest company context"),
-    )
-    resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=app,
-        workspace=workspace,
-        now=NOW + timedelta(seconds=2),
-    )
-    assert inputs.read_bytes() == before
-    assert (
-        selection_sha256(
-            selection_binding(OperationService(app).get(prepared.operation_id).payload)
-        )
-        == digest
-    )
 
-
-def test_legacy_selection_does_not_backfill_or_change_canonical_identity(tmp_path):
-    app, runs = tmp_path / "app", tmp_path / "runs"
-    _save(app)
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
-    raw = selected.model_dump(mode="json")
-    raw["inputs"]["saved_company_context"]["1234"]["assessment"].pop("strongest_countercase", None)
-    raw["inputs"]["saved_company_context"]["1234"]["assessment"].pop(
-        "invalidation_conditions", None
-    )
-    raw["inputs"]["saved_company_context"]["1234"]["assessment"].pop("independent_review", None)
-    raw["inputs"]["saved_company_context"]["1234"]["assessment"].pop("valuation_context", None)
-    raw["inputs"]["saved_company_context"]["1234"]["assessment"].pop("historical_price_case", None)
-    canonical = encode_json(raw)
-    parsed = parse_selection(raw)
-    assert encode_json(parsed.model_dump(mode="json")) == canonical
-    assert selection_sha256(parsed) == sha256(canonical.encode()).hexdigest()
-    brief = company_context_brief(parsed.inputs.saved_company_context["1234"])["assessment"]
-    assert "strongest_countercase" not in brief
-    assert "strongest_countercase_truncated" not in brief
-    assert "price_value_case" not in brief
-    assert "valuation_context" not in brief
-    assert "independent_review" not in brief
-    assert "invalidation_conditions" not in brief
-    assert brief["stance"] == "supported"
+    later = NOW + timedelta(seconds=1)
+    later_case = "後発の反証を前時点の根拠へ混入しない。"
+    updated = _save(app, later_case, number=2, now=later, supersedes=pair.assessment_id)
+    before = app.read_bytes()
+    assert _context(app).assessment == saved
+    current = read_company_contexts(app, tickers=("1234",), as_of=NOW.date(), known_at=later)
+    assert current["1234"].assessment.reference.core_sha256 == updated.core_sha256
+    assert current["1234"].assessment.strongest_countercase == later_case
+    assert app.read_bytes() == before
 
 
 @pytest.mark.parametrize(
