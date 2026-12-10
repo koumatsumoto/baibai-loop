@@ -123,8 +123,12 @@ class Evidence(_Record):
         link = self.public_url
         if link:
             url = urlsplit(link)
-            prefixes = _PUBLIC_SOURCE_PATHS.get(url.hostname or "", ())
-            if not url.path.startswith(prefixes) or ".." in unquote(url.path).split("/"):
+            public_path = (
+                re.fullmatch(r"/searchdocument/pdf/S[0-9A-Z]{7}\.pdf", url.path) is not None
+                if url.hostname == "disclosure2dl.edinet-fsa.go.jp"
+                else url.path.startswith(_PUBLIC_SOURCE_PATHS.get(url.hostname or "", ()))
+            )
+            if not public_path or ".." in unquote(url.path).split("/"):
                 link = None
         return {"label": self.label, "public_url": link}
 

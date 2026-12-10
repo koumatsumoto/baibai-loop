@@ -26,10 +26,12 @@ export function publicOpportunityEvidence(value: string | null | undefined): str
   try {
     const url = new URL(value)
     const paths: Readonly<Record<string, readonly string[]>> = PUBLIC_EVIDENCE
-    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash
-      || !Object.hasOwn(paths, url.hostname)
-      || !paths[url.hostname]?.some(prefix => url.pathname.startsWith(prefix))) return undefined
-    return url.href
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash) return undefined
+    if (url.hostname === 'disclosure2dl.edinet-fsa.go.jp') {
+      return /^\/searchdocument\/pdf\/S[A-Z0-9]{7}\.pdf$/.test(url.pathname) ? url.href : undefined
+    }
+    return Object.hasOwn(paths, url.hostname) && paths[url.hostname]?.some(prefix => url.pathname.startsWith(prefix))
+      ? url.href : undefined
   } catch {
     return undefined
   }

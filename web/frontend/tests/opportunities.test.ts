@@ -46,6 +46,15 @@ describe('published opportunities', () => {
     expect(html).not.toMatch(/bucket\.r2|買付株数|現金残高|投入金額|発注指値/)
   })
 
+  it('links the public EDINET filing PDF from a Japanese opportunity report', () => {
+    const url = 'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf'
+    const jp = { ...item, market: 'JP', currency: 'JPY', ticker: '5078', evidence: [{ label: '半期報告書', public_url: url }] }
+    const saved = parseOpportunityView({ ...frame, market: 'JP', items: [jp] }, 'jp')
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+    expect(html).toContain('href="' + url + '"')
+    expect(html).toContain('半期報告書')
+  })
+
   it('shows the two current-value ratios independently of the forward return', () => {
     const assessed = {
       ...item, quote_price: '80', current_value_per_share: '100', value_discount: '0.20',
@@ -138,6 +147,10 @@ describe('published opportunities', () => {
     'https://localhost/private',
     'https://www.sec.gov/Archives/edgar/data/1234/report.htm?token=fake',
     'https://www.sec.gov/private/report',
+    'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf?page=2',
+    'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf#page=2',
+    'https://disclosure2dl.edinet-fsa.go.jp/other/pdf/S100Z7NE.pdf',
+    'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/not-a-filing.pdf',
     'data:,not-a-link',
   ])('does not create a link for an unproved public address (%s)', source => {
     expect(publicOpportunityEvidence(source)).toBeUndefined()

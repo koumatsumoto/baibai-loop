@@ -341,6 +341,9 @@ def test_current_identity_is_market_specific_and_does_not_guess_provider_aliases
     [
         ("https://fred.stlouisfed.org/series/DGS10", True),
         ("https://www.jpx.co.jp/markets/equities/suspended/view.html", True),
+        ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf", True),
+        ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/latest.pdf", False),
+        ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/list/S100Z7NE.pdf", False),
         ("https://www.sec.gov/private/report", False),
         ("https://www.sec.gov/Archives/edgar/data/../../private/path", False),
         ("https://example.com/opaque/document-id", False),
