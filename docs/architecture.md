@@ -37,7 +37,7 @@
 | 分析入力と索引の固定 | [経済L1](../jobs/src/baibai_jobs/integration/economic_sources.py)・[市場受領](../jobs/src/baibai_jobs/integration/sources.py) → [モデルと索引](../jobs/src/baibai_jobs/integration/models.py) | [JPのモデル入力](../engine/src/baibai_engine/machine_analysis/generation/inputs.py)と[索引の構築](../engine/src/baibai_engine/machine_analysis/screening/policies/discovery.py)は別。生成中に提供元へ取り直さず、表示や個社照会で再選抜しない。日次の実行・再開は[運用手順](../jobs/OPERATIONS.md#daily)。 |
 | 銘柄評価の執筆・保存 | [評価CLI](../engine/src/baibai_engine/cli/opportunity.py) → [評価と査読](../engine/src/baibai_engine/opportunities/model.py) → [現行評価の保存・読取](../engine/src/baibai_engine/opportunities/store.py) | 日米とも市場・銘柄・株式クラスに対応する査読済みの評価を読む。候補順位を割安判定に変換せず、台帳・口座を経由しない。 |
 | 約定・cash・保有・成績 | [台帳](../engine/src/baibai_engine/portfolio/ledger/) → [保有](../engine/src/baibai_engine/portfolio/holdings/)・[成績](../engine/src/baibai_engine/portfolio/performance/) | 報告された事実を保ち、銘柄の評価や調査完了と混ぜない。 |
-| 保存・公開・表示 | [保存機構](../engine/src/baibai_engine/storage/)／[Machineの切替](../jobs/src/baibai_jobs/publication/machine_current.py)／[Webの表示生成と配信](../web/README.md#実装と配信) | storageはSQLite・snapshot・条件付き転送を担当し、採否や業務規則を決めない。公開と表示はデータの正本を決める処理と保存済みデータを読む処理に分ける。 |
+| 保存・公開・表示 | [保存機構](../engine/src/baibai_engine/storage/)／[Machineの切替](../jobs/src/baibai_jobs/publication/machine_current.py)／[Webの表示生成と配信](../web/README.md#データの流れ) | storageはSQLite・snapshot・条件付き転送を担当し、採否や業務規則を決めない。公開と表示はデータの正本を決める処理と保存済みデータを読む処理に分ける。 |
 
 [baibai-engine](../engine/src/baibai_engine/cli/app.py)は人間・AI向けCLI、[baibai-jobs](../jobs/src/baibai_jobs/cli.py)は取得・統合・公開用。引数は各CLIのhelp、実行・検証は[開発手順](development.md)、公開や障害対応は[運用手順](../jobs/OPERATIONS.md)に従う。importの向きはデータの流れとは別で、許可境界は[pyproject.toml](../pyproject.toml)が持つ。
 
@@ -86,6 +86,6 @@
 | 個別の原典・受領 | 提供元ごとの原本・受領記録、または所管SQLite。米国株の[無調整SIP日足](../engine/src/baibai_engine/data_collection/providers/alpaca_sip_native.py)はNY立会日別のnative受領で、Market/Runsへ系列を複製しない。指定した出典・受領を読み、後日の値で埋めない。 |
 | 銘柄評価 | [銘柄評価の保存と配信](../jobs/OPERATIONS.md#reviewed-opportunities)。[執筆用SQLite](../engine/src/baibai_engine/opportunities/store.py)は査読済みの差分を用意する場所。本番公開の正本は、[公開担当](../jobs/src/baibai_jobs/publication/opportunities.py)が既存の評価と突き合わせて保存する非公開の市場別ファイル。手元の一部の銘柄で市場全体を上書きしない。現地通貨・基準価格・期間は評価時点のもの。読取時の最新価格で再計算しない。 |
 | 本人の取引、入出金、保有・成績／依頼時の市場判断 | [独立したApp](../jobs/OPERATIONS.md#application-db-を反映する)。取引は本人の報告から、任意の市場判断は明示依頼の記録から読む。いずれも個別銘柄の割安評価の前提ではない。 |
-| Webの表示 | 銘柄評価は指定された市場・正本のSHA-256から表示に必要な項目だけを生成する。評価ID、正本のハッシュ、市場別の配信版は意味が異なる。それとは別に、既存の[保有・成績の表示データ](../web/README.md#実装と配信)はAppと取得できたMarket観測から作る。単独の表示生成ではMarketが読めなくてもAppの内容を出せるが、未確認の時価は埋めない。`baibai-serving` のviewは派生物であり、正本ではない。 |
+| Webの表示 | 銘柄評価は指定された市場・正本のSHA-256から表示に必要な項目だけを生成する。評価ID、正本のハッシュ、市場別の配信版は意味が異なる。それとは別に、既存の[保有・成績の表示データ](../web/README.md#データの流れ)はAppと取得できたMarket観測から作る。単独の表示生成ではMarketが読めなくてもAppの内容を出せるが、未確認の時価は埋めない。`baibai-serving` のviewは派生物であり、正本ではない。 |
 
 Lakeの公開は、今回の必須入力・必要範囲と同じ世代であることを確認する。前世代にあった任意データや古い開始日は公開条件にしない。再利用する原本の検証と、leaseによる公開権限・条件付き切替は別に保つ。
