@@ -131,7 +131,7 @@ uv run --offline python -m tools.experiments.us_research_mvp --bundle "$MANIFEST
 
 ## 許可済みの実受領を束ねる
 
-IEX＋SECは固定原本の診断と調査の下調べに限る。`uv run --offline python -m tools.experiments.us_research_mvp` は合成例、`--bundle "$MANIFEST"` は私有の原本束を読み、`research_candidate` / `hold_for_evidence` を返す。`売買判断: 未実施（調査のみ）` は、査読済みの見送りとは別。IEX分割調整済みの観測20日分は平均・乖離の参考で、広域SIPや売買代金ではない。
+IEX＋SECは固定原本の診断と調査の下調べに限る。`uv run --offline python -m tools.experiments.us_research_mvp` は合成例、`--bundle "$MANIFEST"` は私有の原本束を読み、`research_candidate` / `hold_for_evidence` を返す。どちらも調査を続けるための状態で、割安かどうかの結論ではない。査読済みの評価は[日米共通の手順](../../jobs/OPERATIONS.md#reviewed-opportunities)で公開する。IEX分割調整済みの観測20日分は平均・乖離の参考で、広域SIPや売買代金ではない。
 
 - [Alpaca v2の日足](https://docs.alpaca.markets/us/reference/stockbars)は `DailyBarsQuery` の固定IEX要求と対応する全ページを整形せず保存する。実要求・応答URL、実際の全文受領・日時・SHAを記録し、終端欠落、部分応答、再保存時刻で補った束を使わない。
 - [SEC Submissions / CompanyFacts](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)と提出証拠を別受領。CIK・symbolの対応、提出書表紙の市場・株式クラス、実際に使用した提出の対象列を照合する。公表時刻不明なら受付時刻で埋めず、締切までに実受領した正規提出索引で確認できた事実だけを使う。索引のcontent系ヘッダーは実応答にある値をそのまま保存し、本文や長さの後付けはしない。
