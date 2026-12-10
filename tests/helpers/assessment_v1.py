@@ -11,9 +11,9 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
 )
 
 APPENDIX_ASSESSMENT_PUBLICATION = json.loads(
-    (
-        Path(__file__).resolve().parents[1] / "fixtures/domain-assessment-synthetic.json"
-    ).read_text(encoding="utf-8")
+    (Path(__file__).resolve().parents[1] / "fixtures/domain-assessment-synthetic.json").read_text(
+        encoding="utf-8"
+    )
 )["assessment_publication"]
 
 
