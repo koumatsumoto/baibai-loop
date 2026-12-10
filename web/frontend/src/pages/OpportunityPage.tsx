@@ -86,7 +86,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   return (
     <PageShell
       title={`割安評価 · ${current.label}`}
-      lead="発見候補のうち、根拠を確認して公開した評価を表示します。売買を指示するものではありません。"
+      lead="市場探索または銘柄指定で調査し、独立査読を経て公開した一株評価を表示します。売買を指示するものではありません。"
       meta={view && <p className="text-sm text-muted-foreground">公開 <time dateTime={view.published_at}>{PUBLISHED_AT.format(new Date(view.published_at))} JST</time></p>}
       width="reading"
     >

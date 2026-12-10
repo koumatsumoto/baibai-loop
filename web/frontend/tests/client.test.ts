@@ -60,7 +60,7 @@ describe('fetchJson headers', () => {
     expect(requestHeaders().get('Accept')).toBe('application/json')
   })
 
-  it.each(['/api/dashboard', '/api/proposal/latest'] as const)('adds the existing bearer password for %s', async path => {
+  it.each(['/api/dashboard', '/api/opportunities/jp'] as const)('adds the existing bearer password for %s', async path => {
     const password = 'stored-view-secret'
     setViewPassword(password)
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
@@ -90,7 +90,7 @@ describe('fetchJson 401 handling', () => {
     const unsubscribe = subscribeAuthRequired(listener)
     fetchMock.mockResolvedValue(jsonResponse({}, 403))
     try {
-      await expect(fetchJson('/api/proposal/latest')).rejects.toMatchObject({ status: 403 })
+      await expect(fetchJson('/api/opportunities/jp')).rejects.toMatchObject({ status: 403 })
       expect(requestHeaders().get('Authorization')).toBe('Bearer stored-view-secret')
       expect(getViewPassword()).toBe('stored-view-secret')
       expect(listener).not.toHaveBeenCalled()
@@ -99,7 +99,7 @@ describe('fetchJson 401 handling', () => {
     }
   })
 
-  it.each(['/api/dashboard', '/api/proposal/latest'] as const)('clears the rejected password and reopens the gate for %s', async path => {
+  it.each(['/api/dashboard', '/api/opportunities/jp'] as const)('clears the rejected password and reopens the gate for %s', async path => {
     setViewPassword('rejected-secret')
     const listener = vi.fn()
     const unsubscribe = subscribeAuthRequired(listener)

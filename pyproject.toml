@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "baibai-loop"
 version = "0.1.0"
-description = "AI-assisted equity research and trade proposals for human investment decisions in Japanese and US markets."
+description = "AI-assisted equity discovery and reviewed per-share valuation in Japanese and US markets."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
