@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from tests.helpers.assessment_v1 import assessment_id, pair_payload, update_review_hash
-from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
+from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.company_research.context import AvailableResearch, Unreadable
 from baibai_engine.investment_judgment.company_research.document import (
@@ -27,19 +27,11 @@ from baibai_engine.investment_judgment.company_research.store import (
     require_research_ref,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionV5,
-    parse_selection,
-    selection_sha256,
+    ResearchRequest,
 )
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
-)
-from baibai_engine.investment_judgment.workflow.workspace import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
 )
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.sqlite.application.read import connect_read_only
@@ -403,11 +395,11 @@ def test_catalog_includes_assessment_only_and_revisits_noncandidate(tmp_path):
     assert historical["research"]["status"] == "not_found"
     assert historical["assessment"]["reference"]["core_sha256"] == pair.core_sha256
     assert "not_current_readiness" in historical["assessment"]["role"]
-    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=())
+    gen_id, selection_id = seed_research_index(runs, NOW)
     context = load_generated_selection_context(
-        request=selected.request,
-        generation_id=selected.inputs.generation.generation_id,
-        screening_selection_id=selected.inputs.screening_selection_id,
+        request=ResearchRequest(text="個別の証拠を比較する", scope="discover_new"),
+        generation_id=gen_id,
+        screening_selection_id=selection_id,
         research_as_of=NOW.date(),
         known_at=NOW,
         runs_path=runs,
@@ -416,7 +408,7 @@ def test_catalog_includes_assessment_only_and_revisits_noncandidate(tmp_path):
     )
     assert "candidate_tickers" not in context
     assert context["saved_company_context"]["5678"]["assessment"] == historical["assessment"]
-    assert context["generation_id"] == selected.inputs.generation.generation_id
+    assert context["generation_id"] == gen_id
     with closing(connect_read_only(path)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM company_research").fetchone()[0] == 1
     # A partial new Research must not hide an existing Assessment conclusion.
@@ -472,11 +464,11 @@ def test_revisit_brief_keeps_new_earnings_source_date_in_bounded_noncandidate_co
     assert brief["reference"] == reference
     assert "brief_only" in brief["display"]
 
-    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=())
+    gen_id, selection_id = seed_research_index(runs, NOW)
     context = load_generated_selection_context(
-        request=selected.request,
-        generation_id=selected.inputs.generation.generation_id,
-        screening_selection_id=selected.inputs.screening_selection_id,
+        request=ResearchRequest(text="個別の証拠を比較する", scope="discover_new"),
+        generation_id=gen_id,
+        screening_selection_id=selection_id,
         research_as_of=AS_OF,
         known_at=NOW,
         runs_path=runs,
@@ -490,62 +482,42 @@ def test_revisit_brief_keeps_new_earnings_source_date_in_bounded_noncandidate_co
     assert research_catalog(path, as_of=AS_OF, known_at=NOW - timedelta(seconds=1))["items"] == []
 
 
-def test_selection_v5_freezes_research_and_signed_assessment_without_rereading_latest(
-    tmp_path, monkeypatch
-):
+def test_selected_company_context_matches_research_and_review_at_its_cutoff(tmp_path):
     path, runs = tmp_path / "app", tmp_path / "runs"
-    r1 = ResearchStoreService(path, clock=lambda: NOW - timedelta(seconds=1)).save(
-        draft(evidence=True)
-    )
-    ResearchStoreService(path, clock=lambda: NOW).save(draft("unselected", ticker="5678"))
+    store = ResearchStoreService(path, clock=lambda: NOW)
+    r1 = store.save(draft(evidence=True))
+    store.save(draft("unselected", ticker="5678"))
     document, review = pair_payload()
-    assessments = AssessmentStoreService(path, clock=lambda: NOW)
-    pair = assessments.publish_reviewed_assessment(assessment_id(), document, review)
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=path)
-    prepared = prepare_selected_workspace(
-        draft=generated_draft_for(selected),
-        db_path=path,
-        workspace=tmp_path / "workspace",
-        runs_path=runs,
-        now=NOW,
+    pair = AssessmentStoreService(path, clock=lambda: NOW).publish_reviewed_assessment(
+        assessment_id(), document, review
     )
-    operation = OperationService(path).get(prepared.operation_id)
-    saved = selection_binding(operation.payload)
-    assert isinstance(saved, GeneratedResearchSelectionV5)
-    assert set(saved.inputs.saved_company_context) == {"1234"}
-    frozen = saved.inputs.saved_company_context["1234"]
-    assert frozen.research.record == r1
-    assert frozen.assessment.reference.core_sha256 == pair.core_sha256
-    assert frozen.assessment.reference.review_id == pair.review.review_id
-    before = (tmp_path / "workspace/domain-inputs.yaml").read_bytes()
-    digest = selection_sha256(saved)
-    latest = ResearchStoreService(path, clock=lambda: NOW + timedelta(seconds=1)).save(
-        draft("r2", prior=r1.reference)
-    )
-    assert read(path, known_at=NOW + timedelta(seconds=2)).research.record == latest
-    assert assessments.publish_reviewed_assessment(assessment_id(), document, review) == pair
-    runs.unlink()
-    monkeypatch.setattr(
-        "baibai_engine.investment_judgment.company_research.query.company_context",
-        lambda *a, **kw: pytest.fail("resume must not reread current context"),
-    )
-    resume_selected_workspace(
-        operation_id=prepared.operation_id,
-        db_path=path,
-        workspace=tmp_path / "workspace",
-        now=NOW + timedelta(seconds=2),
-    )
-    assert (tmp_path / "workspace/domain-inputs.yaml").read_bytes() == before
-    assert (
-        selection_sha256(
-            selection_binding(OperationService(path).get(prepared.operation_id).payload)
-        )
-        == digest
-    )
-    raw = saved.model_dump(mode="json")
-    raw["inputs"]["saved_company_context"].clear()
-    with pytest.raises(ValueError, match="exactly cover"):
-        parse_selection(raw)
+    gen_id, selection_id = seed_research_index(runs, NOW, tickers=("1234",))
+
+    def context(at):
+        return load_generated_selection_context(
+            request=ResearchRequest(
+                text="指定銘柄の根拠", scope="specified_stocks", requested_tickers=("1234",)
+            ),
+            generation_id=gen_id,
+            screening_selection_id=selection_id,
+            research_as_of=AS_OF,
+            known_at=at,
+            runs_path=runs,
+            db_path=path,
+        )["saved_company_context"]
+
+    original = context(NOW)
+    assert set(original) == {"1234"}
+    refs = original["1234"]
+    assert refs["research"]["reference"] == r1.reference.model_dump(mode="json")
+    assert refs["assessment"]["reference"]["core_sha256"] == pair.core_sha256
+    assert refs["assessment"]["reference"]["review_id"] == pair.review.review_id
+    later = NOW + timedelta(seconds=1)
+    r2 = ResearchStoreService(path, clock=lambda: later).save(draft("r2", prior=r1.reference))
+    before = path.read_bytes(), runs.read_bytes()
+    assert context(NOW) == original
+    assert context(later)["1234"]["research"]["reference"] == r2.reference.model_dump(mode="json")
+    assert (path.read_bytes(), runs.read_bytes()) == before
 
 
 def test_unwritten_store_is_absence_but_missing_current_table_is_not(tmp_path):
