@@ -260,7 +260,11 @@ forbidden_modules = ["baibai_engine.portfolio"]
 name = "opportunity assessments do not depend on trade proposals or personal accounts"
 type = "forbidden"
 source_modules = ["baibai_engine.opportunities"]
-forbidden_modules = ["baibai_engine.investment_judgment", "baibai_engine.portfolio"]
+forbidden_modules = [
+  "baibai_engine.investment_judgment",
+  "baibai_engine.portfolio",
+  "baibai_engine.storage.sqlite.application",
+]
 
 [[tool.importlinter.contracts]]
 name = "investment judgment is the top-level domain engine (lower layers do not import it)"
@@ -293,10 +297,7 @@ ignore_imports = [
   # The normal opportunity handoff reads the sealed index; its presentation consumes only its shape.
   "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.discovery_index",
   "baibai_engine.investment_judgment.workflow.discovery -> baibai_engine.machine_analysis.screening.discovery_contract",
-  "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.policies.economic_paths",
-  "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.policies.technical_financial",
   "baibai_engine.investment_judgment.workflow.inputs -> baibai_engine.machine_analysis.screening.policies.technical_financial",
-  "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.contracts",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.selection_query",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.contracts",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.discovery_contract",
