@@ -137,18 +137,6 @@ def test_review_reasons_survive_finite_detail_and_saved_selection_resume(
         runs_path=path,
         db_path=tmp_path / "app",
     )
-    detail = load_generated_selection_context(**kwargs, comparison_tickers=("1234", "2345", "4567"))
-    saved_rows = {row.ticker: row for row in selected.result.rows}
-    for row in detail["screening"]["comparison_rows"]:
-        assert row == TypeAdapter(type(saved_rows[row["ticker"]])).dump_python(
-            saved_rows[row["ticker"]], mode="json"
-        )
-    assert (
-        detail["screening"]["comparison_rows"][1]["financial_gate"]["checks"][
-            "positive_net_assets"
-        ]["value"]
-        == -22.0
-    )
     with pytest.raises(ValueError, match="not yet published"):
         load_generated_selection_context(**{**kwargs, "known_at": now - timedelta(seconds=2)})
     with pytest.raises(ValueError, match="differs"):
@@ -177,6 +165,17 @@ def test_review_reasons_survive_finite_detail_and_saved_selection_resume(
     assert (
         projection["screening_selection"]["result"]["comparison_rows"][1]["financial_gate"]["state"]
         == "not_selected"
+    )
+    saved_rows = {r.ticker: r for r in selected.result.rows}
+    for row in projection["screening_selection"]["result"]["comparison_rows"]:
+        assert row == TypeAdapter(type(saved_rows[row["ticker"]])).dump_python(
+            saved_rows[row["ticker"]], mode="json"
+        )
+    assert (
+        projection["screening_selection"]["result"]["comparison_rows"][1]["financial_gate"][
+            "checks"
+        ]["positive_net_assets"]["value"]
+        == -22.0
     )
     assert path.read_bytes() == original_bytes
     path.rename(tmp_path / "runs-not-available")

@@ -86,9 +86,18 @@ def test_finite_comparison_and_runless_resume_keep_saved_relation(tmp_path, lega
         db_path=tmp_path / "app",
     )
     before = path.read_bytes()
-    detail = load_generated_selection_context(**args, comparison_tickers=("1234",))
-    row = detail["screening"]["comparison_rows"][0]
-    assert ("related_subject_context" in row) is not legacy
+    detail = load_generated_selection_context(
+        **(
+            args
+            | {
+                "request": ResearchRequest(
+                    text="関連業種を照合", scope="specified_stocks", requested_tickers=("1234",)
+                ),
+                "generation_id": fixed.generation_id,
+                "screening_selection_id": None,
+            }
+        )
+    )
     source_plan = detail["model_inputs"]["analysis_source"]["subject_plan"]
     assert source_plan["1234"]["related_subject_basis"] == {SUBJECT: BASIS}
     assert detail["model_inputs"]["shared_subjects"][SUBJECT]["models"] == {

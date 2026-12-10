@@ -22,9 +22,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     parse_selection,
     selection_sha256,
 )
-from baibai_engine.investment_judgment.workflow.selection_query import (
-    load_generated_selection_context,
-)
 from baibai_engine.investment_judgment.workflow.workspace.files import (
     ResearchWorkspaceConflictError,
 )
@@ -302,62 +299,6 @@ def seed_economic_generation(path, *, scoped=True, shared_market=None):
             ((NOW - timedelta(seconds=30)).isoformat(), "economic-policy"),
         )
     return generation, screening
-
-
-def context(path, *, request=None, comparison_tickers=(), db_path=None):
-    return load_generated_selection_context(
-        request=request or ResearchRequest(text="調査する", scope="discover_new"),
-        generation_id=None,
-        screening_selection_id="economic-policy",
-        research_as_of=AS_OF,
-        known_at=NOW,
-        runs_path=path,
-        db_path=db_path or path.parent / "absent",
-        comparison_tickers=comparison_tickers,
-    )
-
-
-@pytest.mark.parametrize("specified", [False, True])
-@pytest.mark.parametrize("scoped", [False, True])
-def test_explicit_candidate_and_non_candidate_details_keep_all_n_models(
-    tmp_path, monkeypatch, specified, scoped
-):
-    runs = tmp_path / "runs"
-    generation, _ = seed_economic_generation(runs, scoped=scoped)
-    monkeypatch.setattr(
-        "baibai_engine.investment_judgment.workflow.generated_inputs.project_company_growth",
-        lambda *a, **kw: pytest.fail("明示した会社の完全な成長履歴に表示用の表は不要"),
-    )
-    request = (
-        ResearchRequest(
-            text="指定を調査する", scope="specified_stocks", requested_tickers=("9999",)
-        )
-        if specified
-        else None
-    )
-    result = context(
-        runs, request=request, comparison_tickers=("1234",) if specified else ("1234", "9999")
-    )
-    assert result["candidate_tickers"] == []
-    assert set(result["model_inputs"]["securities"]) == {"1234", "9999"}
-    assert "5678" not in result["model_inputs"]["securities"]
-    if scoped:
-        assert "sector:other" in result["model_inputs"]["shared_subjects"]
-    for ticker in ("1234", "9999"):
-        details = result["model_inputs"]["securities"][ticker]
-        models = details["models"] if scoped else details
-        assert {"stress_probe", "catalyst_probe"}.issubset(models)
-        assert models["stress_probe"] == generation.result("stress_probe", ticker).payload
-        growth = models["company_growth"]
-        assert growth == generation.result("company_growth", ticker).payload
-        assert len(growth["periods"]) == 20
-        assert "full_result_ref" not in growth
-        older_observations = growth["periods"][0]["observations"]
-        assert older_observations[0]["measurement"] == "annual_ttm"
-        assert older_observations[0]["metrics"]["sales"]["value"] == 2005.0
-        assert older_observations[1]["measurement"] == "quarter"
-        assert older_observations[1]["metrics"]["sales"]["value"] == 200.5
-        assert details["not_generated"] == []
 
 
 @pytest.mark.parametrize("scoped", [False, True])

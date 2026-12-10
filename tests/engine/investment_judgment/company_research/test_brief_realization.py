@@ -50,7 +50,7 @@ def test_catalog_and_selection_brief_keep_historical_realization_without_retimin
     }
     pair, context = _save(app, realization)
     original = context.model_dump_json()
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
+    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=("1234",), db=app)
     selection_digest = selection_sha256(selected)
     before = app.read_bytes(), runs.read_bytes()
 
@@ -75,7 +75,7 @@ def test_catalog_and_selection_brief_keep_historical_realization_without_retimin
         comparison_tickers=("1234",),
     )
     assert discovered["saved_company_context"]["1234"]["assessment"] == brief
-    assert discovered["candidate_tickers"] == []  # No promotion or ranking from the timing text.
+    assert "candidate_tickers" not in discovered  # No promotion or ranking from the timing text.
     assert (
         research_catalog(app, as_of=NOW.date(), known_at=NOW - timedelta(seconds=1))["items"] == []
     )

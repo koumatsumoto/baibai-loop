@@ -72,7 +72,7 @@ def _context(path):
 def test_countercase_follows_exact_assessment_to_catalog_and_candidate_context(tmp_path, stance):
     app, runs = tmp_path / "app", tmp_path / "runs"
     pair = _save(app, stance=stance)
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=(), db=app)
+    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=(), db=app)
     before = app.read_bytes(), runs.read_bytes()
     context = _context(app)
     assert (
@@ -99,7 +99,7 @@ def test_countercase_follows_exact_assessment_to_catalog_and_candidate_context(t
         comparison_tickers=("1234",),
     )
     assert discovered["saved_company_context"]["1234"]["assessment"] == brief
-    assert discovered["candidate_tickers"] == []
+    assert "candidate_tickers" not in discovered
     assert (
         research_catalog(app, as_of=NOW.date(), known_at=NOW - timedelta(seconds=1))["items"] == []
     )

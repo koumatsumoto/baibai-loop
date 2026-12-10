@@ -25,25 +25,6 @@ from baibai_engine.machine_analysis.screening.selection_query import read_public
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 
-def test_nonselected_and_capacity_outside_detail_reads_original_policy_and_full_models(tmp_path):
-    path = tmp_path / "runs"
-    fixed, _, now = seed_archived_context(path)
-
-    context = load_generated_selection_context(
-        **archived_context_args(path, now), comparison_tickers=("2345", "6789")
-    )
-    records = {row["ticker"]: row for row in context["screening"]["comparison_rows"]}
-    assert records["2345"]["financial_gate"]["state"] == "not_selected"
-    assert records["6789"]["financial_gate"]["state"] == "input_unresolved"
-    growth = next(
-        model.payload
-        for model in fixed.models
-        if model.subject == "2345" and model.model_id == "company_growth"
-    )
-    assert context["model_inputs"]["securities"]["2345"]["models"]["company_growth"] == growth
-    assert context["generation_id"] == fixed.generation_id
-
-
 @pytest.mark.parametrize(
     ("target", "state"), [("3456", "input_unresolved"), ("5678", "research_candidate")]
 )

@@ -59,7 +59,7 @@ def test_discover_new_preserves_selected_noncandidate_from_fixed_generation(tmp_
     )
 
     runs = tmp_path / "runs"
-    value = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",))
+    value = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=("1234",))
     context = load_generated_selection_context(
         comparison_tickers=("1234",),
         request=value.request,
@@ -71,7 +71,7 @@ def test_discover_new_preserves_selected_noncandidate_from_fixed_generation(tmp_
         db_path=tmp_path / "app",
     )
     assert context["status"] == "ready"
-    assert context["candidate_tickers"] == []
+    assert "candidate_tickers" not in context
     original = runs.read_bytes()
     prepared = prepare(tmp_path, value=value)
     saved = selection_binding(OperationService(tmp_path / "app").get(prepared.operation_id).payload)

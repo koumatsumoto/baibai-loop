@@ -211,7 +211,7 @@ def test_v1_freezes_market_receipt_not_author_or_check_time(tmp_path, delta_us):
     draft_path.write_text(yaml.safe_dump(late.payload()))
     assert main([*command, "--check"], now=late.published_at) == 0
     selected = seed_generated_selection(
-        runs=runs, now=NOW, tickers=("1234",), scope="specified_stocks", db=app
+        indexed=True, runs=runs, now=NOW, tickers=("1234",), scope="specified_stocks", db=app
     )
     receipt = NOW + timedelta(microseconds=delta_us)
     assert main([*command, "--expected-head", prior.context_id], now=receipt) == 0

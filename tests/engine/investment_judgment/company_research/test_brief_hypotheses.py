@@ -109,7 +109,9 @@ def test_same_selection_context_exposes_omission_without_changing_candidates_or_
         [make_source("same-source")],
         _hypotheses(["supported"] * 3 + ["refuted"]),
     )
-    selection = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
+    selection = seed_generated_selection(
+        indexed=True, runs=runs, now=NOW, tickers=("1234",), db=app
+    )
     before = app.read_bytes(), runs.read_bytes()
     selected = load_generated_selection_context(
         request=selection.request,
@@ -125,7 +127,7 @@ def test_same_selection_context_exposes_omission_without_changing_candidates_or_
     assert brief == company_context_brief(context)["research"]
     assert brief["hypotheses_omitted"] == 1
     assert brief["omitted_hypothesis_results"] == ["supported"]
-    assert selected["candidate_tickers"] == []
+    assert "candidate_tickers" not in selected
     assert (app.read_bytes(), runs.read_bytes()) == before
 
 

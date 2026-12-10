@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
-from tests.helpers.model_generation import empty_selection, generation, publish_generation
+from tests.helpers.model_generation import (
+    empty_selection,
+    generation,
+    indexed_fixture_selection,
+    publish_generation,
+)
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
@@ -21,7 +26,10 @@ def _context(tmp_path):
     runs, app = tmp_path / "runs.sqlite", tmp_path / "app.sqlite"
     fixed = generation()
     publish_generation(fixed, path=runs)
-    ScreeningSelectionStore(runs).publish("fixed-selection", empty_selection(fixed.generation_id))
+    store = ScreeningSelectionStore(runs)
+    store.publish("fixed-selection", empty_selection(fixed.generation_id))
+    identity, selection = indexed_fixture_selection(fixed, ("1234",))
+    store.publish(identity, selection)
     with closing(sqlite3.connect(runs)) as connection, connection:
         connection.execute(
             "UPDATE screening_selection SET published_at=?",
@@ -37,7 +45,7 @@ def _context(tmp_path):
         "--scope",
         "discover_new",
         "--screening-selection-id",
-        "fixed-selection",
+        identity,
         "--runs-path",
         str(runs),
         "--db",
@@ -133,8 +141,10 @@ def test_context_export_keeps_normal_replacement_and_stdout(tmp_path, capsys):
     runs, app, argv = _context(tmp_path)
     before = runs.read_bytes(), app.read_bytes()
     output = tmp_path / "context.json"
-    # The fixture is an actual legacy publication, not an indexed current opportunity set.
-    assert main([*argv, "--out", str(output)], now=NOW) == 3
+    # The old index-less publication remains visibly unavailable in the exported JSON.
+    legacy_args = argv.copy()
+    legacy_args[legacy_args.index("--screening-selection-id") + 1] = "fixed-selection"
+    assert main([*legacy_args, "--out", str(output)], now=NOW) == 3
     assert output.read_text() == capsys.readouterr().out
     assert json.loads(output.read_text())["missing_inputs"] == [
         {"code": "unindexed_legacy_publication"}

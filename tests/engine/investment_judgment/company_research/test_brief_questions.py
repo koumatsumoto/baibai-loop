@@ -126,7 +126,7 @@ def test_display_excerpt_does_not_rewrite_fixed_selection_or_original_question(t
     question = "確認" * 130 + "元の数値や未解決の条件は原本で読む"
     app, runs = tmp_path / "app", tmp_path / "runs"
     context = _save(app, kind, [question, "利益", "資金", "権利"])
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
+    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=("1234",), db=app)
     original = selected.model_dump_json()
     digest = selection_sha256(selected)
     before = app.read_bytes(), runs.read_bytes()
@@ -144,7 +144,7 @@ def test_display_excerpt_does_not_rewrite_fixed_selection_or_original_question(t
     assert brief == company_context_brief(context)[kind]
     assert brief["unresolved_questions"] == [question[:239] + "…", "利益", "資金"]
     assert brief["unresolved_questions_omitted"] == 1
-    assert result["candidate_tickers"] == []
+    assert "candidate_tickers" not in result
     parsed = parse_selection(selected.model_dump(mode="json"))
     assert parsed.model_dump_json() == original
     assert selection_sha256(parsed) == digest

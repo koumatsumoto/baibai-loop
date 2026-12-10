@@ -2,11 +2,10 @@
 
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
 from tests.helpers.retained_model_generation import seed_generation
 
 from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
@@ -71,21 +70,18 @@ def _saved_generation(runs, schema_version):
         }
     )
     publish_generation(generation, path=runs)
-    selections = ScreeningSelectionStore(runs)
-    selections.publish(
-        "context-policy",
-        replace(selections.read("policy-1"), generation_id=generation.generation_id),
-    )
+    identity, selection = indexed_fixture_selection(generation, ("0001", "1234"))
+    ScreeningSelectionStore(runs).publish(identity, selection)
     with closing(sqlite3.connect(runs)) as connection, connection:
         connection.execute("UPDATE screening_selection SET published_at=?", (NOW.isoformat(),))
-    return generation
+    return generation, identity
 
 
 @pytest.mark.parametrize("schema_version", [1, 2])
 @pytest.mark.parametrize("scope", ["specified_stocks", "discover_new"])
 def test_selection_context_references_read_the_same_fixed_models(tmp_path, schema_version, scope):
     runs = tmp_path / "runs.sqlite"
-    generation = _saved_generation(runs, schema_version)
+    generation, identity = _saved_generation(runs, schema_version)
     context = load_generated_selection_context(
         comparison_tickers=("1234",) if scope == "discover_new" else (),
         request=ResearchRequest(
@@ -94,7 +90,7 @@ def test_selection_context_references_read_the_same_fixed_models(tmp_path, schem
             requested_tickers=("1234",) if scope == "specified_stocks" else (),
         ),
         generation_id=generation.generation_id,
-        screening_selection_id="context-policy",
+        screening_selection_id=identity,
         research_as_of=AS_OF,
         known_at=NOW,
         runs_path=runs,

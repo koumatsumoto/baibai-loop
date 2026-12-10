@@ -3,8 +3,6 @@
 from dataclasses import replace
 from datetime import timedelta
 
-import pytest
-from pydantic import TypeAdapter
 from tests.engine.machine_analysis.screening.test_capital_action_input_review import (
     REASON,
     native_generation,
@@ -28,13 +26,11 @@ from baibai_engine.investment_judgment.workflow.workspace.selected_prepare impor
     prepare_selected_workspace,
     resume_selected_workspace,
 )
-from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
 from baibai_engine.machine_analysis.screening.policies.technical_financial import (
     TechnicalFinancialPolicy,
 )
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
-from baibai_engine.primitives.json import encode_json
 
 
 def seed(path, *, version=None):
@@ -86,7 +82,18 @@ def test_action_gap_survives_detail_prepare_and_runless_resume(tmp_path):
     path = tmp_path / "runs"
     fixed, _, now = seed(path)
     original = path.read_bytes()
-    detail = load_generated_selection_context(**arguments(path, now), comparison_tickers=("1001",))
+    detail = load_generated_selection_context(
+        **(
+            arguments(path, now)
+            | {
+                "request": ResearchRequest(
+                    text="資本観測を照合", scope="specified_stocks", requested_tickers=("1001",)
+                ),
+                "generation_id": fixed.generation_id,
+                "screening_selection_id": None,
+            }
+        )
+    )
     cf = detail["model_inputs"]["securities"]["1001"]["models"]["company_financials"]
     assert cf["earnings_price"]["unavailable_reason"] == REASON
     assert cf["earnings_price"]["market_cap_yen"] is None
@@ -139,22 +146,3 @@ def test_action_gap_survives_detail_prepare_and_runless_resume(tmp_path):
     assert selection_sha256(reread) == digest
     assert project_research_inputs(reread) == projection
     assert not path.exists()
-
-
-@pytest.mark.parametrize("version", range(1, 7))
-def test_old_policy_keeps_absence_despite_available_capital_model(tmp_path, version):
-    path = tmp_path / "runs"
-    _fixed, selected, now = seed(path, version=version)
-    codec = TypeAdapter(ScreeningSelection)
-    canonical = encode_json(codec.dump_python(selected, mode="json"))
-    original = path.read_bytes()
-    detail = load_generated_selection_context(**arguments(path, now), comparison_tickers=("1001",))
-    row = detail["screening"]["comparison_rows"][0]
-    assert row["screening_lane"] == "no_current_hypothesis"
-    assert "input_review_reasons" not in row["financial_paths"]
-    cf = detail["model_inputs"]["securities"]["1001"]["models"]["company_financials"]
-    assert cf["earnings_price"]["unavailable_reason"] == REASON
-    restored = read_publication(path=path, selection_id="capital-action-selection").selection
-    assert encode_json(codec.dump_python(restored, mode="json")) == canonical
-    ScreeningSelectionStore(path).publish("capital-action-selection", selected)
-    assert path.read_bytes() == original

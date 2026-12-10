@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
-from tests.helpers.model_generation import empty_selection, generation, publish_generation
+from tests.helpers.model_generation import generation, indexed_fixture_selection, publish_generation
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
@@ -24,7 +24,8 @@ def seed(tmp_path):
     runs, app = tmp_path / "runs", tmp_path / "app"
     fixed = generation()
     publish_generation(fixed, path=runs)
-    ScreeningSelectionStore(runs).publish("fixed-selection", empty_selection(fixed.generation_id))
+    identity, selection = indexed_fixture_selection(fixed, ("1234",))
+    ScreeningSelectionStore(runs).publish(identity, selection)
     with closing(sqlite3.connect(runs)) as connection, connection:
         connection.execute(
             "UPDATE screening_selection SET published_at=?",
@@ -37,7 +38,7 @@ def seed(tmp_path):
         "--scope",
         "discover_new",
         "--screening-selection-id",
-        "fixed-selection",
+        identity,
         "--compare-ticker",
         "1234",
         "--runs-path",
@@ -63,7 +64,7 @@ def test_explicit_cutoff_excludes_later_recorded_research(tmp_path, capsys, cuto
     arguments += ["--research-asof", document["as_of"]]
     assert main(arguments, now=NOW) == 0
     original = json.loads(capsys.readouterr().out)
-    assert original["candidate_tickers"] == []
+    assert "candidate_tickers" not in original
     assert original["saved_company_context"]["1234"]["research"]["reference"] == (
         first.reference.model_dump(mode="json")
     )
@@ -76,6 +77,11 @@ def test_explicit_cutoff_excludes_later_recorded_research(tmp_path, capsys, cuto
     repeated = json.loads(capsys.readouterr().out)
     assert datetime.fromisoformat(repeated["input_known_at"]) == NOW
     repeated["input_known_at"] = original["input_known_at"]
+    # The repeat command preserves the supplied timezone spelling for the same instant.
+    repeat_args = repeated["repeat_command_args"]
+    cutoff_index = repeat_args.index("--known-at") + 1
+    assert datetime.fromisoformat(repeat_args[cutoff_index]) == NOW
+    repeat_args[cutoff_index] = original["repeat_command_args"][cutoff_index]
     assert repeated == original
 
     # 省略時は現在の照合を続ける。モデルは同じでも、後のResearchは読める。

@@ -20,6 +20,7 @@ from baibai_engine.investment_judgment.workflow.operation.progress import select
 from baibai_engine.investment_judgment.workflow.operation.service import OperationService
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchSelectionDraft,
+    ResearchRequest,
     selection_sha256,
 )
 from baibai_engine.investment_judgment.workflow.selection_query import (
@@ -99,10 +100,20 @@ def test_legacy_observation_is_not_a_recomputed_common_share_fact(tmp_path, reco
     now = read_publication(path=source_path, selection_id=sid).published_at + timedelta(seconds=1)
     original = source_path.read_bytes()
     arguments = archived_context_args(source_path, now) | {"screening_selection_id": sid}
-    detail = load_generated_selection_context(**arguments, comparison_tickers=(ticker,))
-    archive = detail["screening"]["comparison_rows"][0]
-    assert archive["financial_gate"] == row.financial_gate
-    assert archive["financial_paths"] == row.financial_paths
+    detail = load_generated_selection_context(
+        **(
+            arguments
+            | {
+                "request": ResearchRequest(
+                    text="指定銘柄のモデル観測を照合する",
+                    scope="specified_stocks",
+                    requested_tickers=(ticker,),
+                ),
+                "generation_id": fixed.generation_id,
+                "screening_selection_id": None,
+            }
+        )
+    )
     raw = detail["model_inputs"]["securities"][ticker]["models"]["company_financials"]
     assert raw["financial"]["forecast_eps_yen"] == FORECAST["forecast_eps_yen"]
     assert raw["financial"]["earnings_forecast_source"] == FORECAST["earnings_forecast_source"]
@@ -137,7 +148,9 @@ def test_legacy_observation_is_not_a_recomputed_common_share_fact(tmp_path, reco
     assert {k: v for k, v in fixed_view.items() if k != "full_result_ref"} == {
         k: v for k, v in raw.items() if k != "generation_model_ref"
     }
-    assert projection["screening_selection"]["result"]["comparison_rows"] == [archive]
+    (archive,) = projection["screening_selection"]["result"]["comparison_rows"]
+    assert archive["financial_gate"] == row.financial_gate
+    assert archive["financial_paths"] == row.financial_paths
     assert source_path.read_bytes() == original
     source_path.rename(tmp_path / "unavailable-source")
     resumed = resume_selected_workspace(

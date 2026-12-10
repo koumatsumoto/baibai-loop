@@ -137,6 +137,7 @@ def test_selection_quote_warning_does_not_change_fixed_workspace_inputs(tmp_path
     app = tmp_path / "app"
     workspace = tmp_path / "workspace"
     fixed = seed_generated_selection(
+        indexed=True,
         runs=runs,
         now=NOW,
         tickers=("1001",),

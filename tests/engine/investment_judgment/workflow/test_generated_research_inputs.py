@@ -1,5 +1,6 @@
 """保存モデル→Selection→再開・提案入力の経路。投資成績やAI判断の証明ではない。"""
 
+import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -7,7 +8,7 @@ from decimal import Decimal
 import pytest
 import yaml
 from tests.helpers.generated_selection import seed_generated_selection
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
 from tests.helpers.research_selection import selected_target
 from tests.helpers.retained_model_generation import seed_generation
 
@@ -33,6 +34,7 @@ from baibai_engine.investment_judgment.workflow.workspace.selected_prepare impor
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.generation.query import read_generation, read_model_inputs
+from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 NOW = datetime(2026, 10, 25, 9, tzinfo=UTC)
 AS_OF = date(2026, 10, 23)
@@ -40,7 +42,14 @@ AS_OF = date(2026, 10, 23)
 
 def test_generated_context_does_not_reselect_and_keeps_non_candidates(tmp_path, monkeypatch):
     path = tmp_path / "runs.sqlite"
-    seed_generation(path, now=NOW, as_of=AS_OF)
+    fixed = seed_generation(path, now=NOW, as_of=AS_OF)
+    identity, index = indexed_fixture_selection(fixed, ("1234",))
+    ScreeningSelectionStore(path).publish(identity, index)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute(
+            "UPDATE screening_selection SET published_at=? WHERE selection_id=?",
+            (NOW.isoformat(), identity),
+        )
     request = ResearchRequest(text="比較する", scope="discover_new")
 
     def forbidden(*args, **kwargs):
@@ -52,7 +61,7 @@ def test_generated_context_does_not_reselect_and_keeps_non_candidates(tmp_path, 
     result = load_generated_selection_context(
         request=request,
         generation_id=None,
-        screening_selection_id="policy-1",
+        screening_selection_id=identity,
         research_as_of=AS_OF,
         known_at=NOW,
         runs_path=path,
@@ -61,7 +70,7 @@ def test_generated_context_does_not_reselect_and_keeps_non_candidates(tmp_path, 
     )
     assert result["generation_id"] == "fixed-synthetic"
     assert result["model_inputs"]["securities"]["5678"]["not_generated"]
-    assert result["candidate_tickers"] == []
+    assert "candidate_tickers" not in result
     assert set(result["model_inputs"]["securities"]) == {"5678"}
 
 
@@ -191,7 +200,14 @@ def test_context_cli_uses_fixed_generation_and_keeps_comparison_subjects(tmp_pat
     from baibai_engine.cli.investment_judgment import main
 
     runs = tmp_path / "runs.sqlite"
-    seed_generation(runs, now=NOW, as_of=AS_OF)
+    fixed = seed_generation(runs, now=NOW, as_of=AS_OF)
+    identity, index = indexed_fixture_selection(fixed, ("1234",))
+    ScreeningSelectionStore(runs).publish(identity, index)
+    with closing(sqlite3.connect(runs)) as db, db:
+        db.execute(
+            "UPDATE screening_selection SET published_at=? WHERE selection_id=?",
+            (NOW.isoformat(), identity),
+        )
     before = runs.read_bytes()
     assert (
         main(
@@ -204,7 +220,7 @@ def test_context_cli_uses_fixed_generation_and_keeps_comparison_subjects(tmp_pat
                 "--generation-id",
                 "fixed-synthetic",
                 "--screening-selection-id",
-                "policy-1",
+                identity,
                 "--runs-path",
                 str(runs),
                 "--db",
@@ -219,9 +235,9 @@ def test_context_cli_uses_fixed_generation_and_keeps_comparison_subjects(tmp_pat
     result = json.loads(capsys.readouterr().out)
     assert result["request"]["scope"] == "discover_new"
     assert result["generation_id"] == "fixed-synthetic"
-    assert result["candidate_tickers"] == []
-    assert result["screening"]["not_in_saved_rows"] == ["5678"]
-    assert all(not entry["companies"] for entry in result["screening"]["views"])
+    assert "candidate_tickers" not in result
+    assert result["discovery"]["outside_universe"] == ["5678"]
+    assert not result["discovery"]["rows"]
     assert set(result["model_inputs"]["securities"]) == {"5678"}
     assert result["model_inputs"]["securities"]["5678"]["not_generated"]
     assert runs.read_bytes() == before
