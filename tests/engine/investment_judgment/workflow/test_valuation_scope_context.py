@@ -4,11 +4,10 @@ import json
 from datetime import UTC, date, datetime
 
 import pytest
-from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.model_generation import publish_generation
 
 from baibai_engine.cli.investment_judgment import main
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
+from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.selection_query import _model_context
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
@@ -16,10 +15,23 @@ from baibai_engine.machine_analysis.generation.contracts import (
     InputSnapshot,
     ModelGeneration,
 )
+from baibai_engine.machine_analysis.generation.query import read_model_inputs
 
 _DAY = date(2026, 12, 1)
 _FREEZE = datetime(2026, 12, 1, 8, tzinfo=UTC)
 _NOW = datetime(2026, 12, 1, 9, tzinfo=UTC)
+
+
+def _saved_models(path, ticker, *models):
+    generation = ModelGeneration(
+        generation_id="valuation-scope-fixture",
+        as_of=_DAY,
+        evaluation_time=_FREEZE,
+        inputs={"market": InputSnapshot(kind="lake_release", reference="fixed", sha256="a" * 64)},
+        models=models,
+    )
+    publish_generation(generation, path=path)
+    return read_model_inputs(generation.generation_id, subjects=(ticker,), path=path)
 
 
 def _financial_model(ticker, *, edinet_scope, book_scope, net_ratio=-0.2, ev_ratio=7.5):
@@ -163,11 +175,10 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
         calculation_revision="fixture",
         payload={"master": {"sector_33": sector, "snapshot_date": _DAY.isoformat()}},
     )
-    selected = seed_generated_selection(
-        runs=tmp_path / "runs", now=_NOW, tickers=("151A",), models=(financial, market)
-    )
-    fixed = project_research_inputs(selected)
-    shown = _model_context(selected.inputs.generation, {"151A"})
+    generation = _saved_models(tmp_path / "runs", "151A", financial, market)
+    raw = generation.model_dump_json()
+    fixed = project_generated_inputs(generation)
+    shown = _model_context(generation, {"151A"})
 
     def annual(view):
         ratios = view["securities"]["151A"]["company_financials"]["financial"]
@@ -179,7 +190,7 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
         "reported_period_quality": "exact",
     }
     assert annual(shown) == {**annual(fixed), **({"consolidation_basis": scope} if scope else {})}
-    assert project_research_inputs(selected) == fixed
+    assert generation.model_dump_json() == raw
 
 
 @pytest.mark.parametrize("period_kind", ["annual", "interim"])
@@ -197,11 +208,9 @@ def test_named_ev_multiple_identifies_the_denominator_period_without_rewriting_f
             "consolidation_basis": "non_consolidated",
         },
     )
-    selected = seed_generated_selection(
-        runs=tmp_path / "runs", now=_NOW, tickers=("4391",), models=(financial,)
-    )
-    generation = selected.inputs.generation
-    fixed = project_research_inputs(selected)
+    generation = _saved_models(tmp_path / "runs", "4391", financial)
+    raw = generation.model_dump_json()
+    fixed = project_generated_inputs(generation)
 
     def values(view):
         return view["securities"]["4391"]["company_financials"]["financial"]
@@ -219,4 +228,4 @@ def test_named_ev_multiple_identifies_the_denominator_period_without_rewriting_f
         assert "ev_ebitda_denominator" not in shown
     assert "ev_ebitda_denominator" not in values(_model_context(generation, set()))
     assert values(fixed)["ttm_quality_ev_ebitda"] == "exact"
-    assert project_research_inputs(selected) == fixed
+    assert generation.model_dump_json() == raw
