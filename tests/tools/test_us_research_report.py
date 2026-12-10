@@ -14,7 +14,7 @@ from tests.helpers.us_research_admission import (
 )
 from tools.experiments.us_research_report import build_parser
 
-from baibai_engine.investment_judgment.us_proposal import (
+from baibai_engine.investment_judgment.us_research import (
     ReportDraft,
     ReportReview,
     ReviewedReport,

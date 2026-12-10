@@ -17,7 +17,7 @@ from tools.experiments.us_research_report import _calendar_proof, _daily_close_p
 
 from baibai_engine.data_collection.providers.alpaca import BARS_URL, DailyBarsQuery
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
-from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
+from baibai_engine.investment_judgment.us_research import sip_daily_close_fields
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.objects.r2 import LakePublishError
 

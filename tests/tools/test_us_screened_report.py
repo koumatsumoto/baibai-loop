@@ -23,7 +23,7 @@ from tools.experiments.us_research_report import main as author
 
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
 from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX
-from baibai_engine.investment_judgment.us_proposal import (
+from baibai_engine.investment_judgment.us_research import (
     ReportDraft,
     admit_new_us_report,
     sip_daily_close_fields,

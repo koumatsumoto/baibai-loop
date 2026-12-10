@@ -25,7 +25,7 @@ from tools.experiments.us_research_report import _calendar_proof, _daily_close_p
 from tools.experiments.us_research_report import main as research_cli
 
 from baibai_engine.data_collection.providers.alpaca_calendar import CALENDAR_URL
-from baibai_engine.investment_judgment.us_proposal import sip_daily_close_fields
+from baibai_engine.investment_judgment.us_research import sip_daily_close_fields
 from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
     normalize_alpaca_daily_bars,
@@ -33,8 +33,6 @@ from baibai_engine.machine_analysis.observations.prices.alpaca_normalization imp
 from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
     encode_current_listing_master,
 )
-from baibai_engine.storage.paths import APPLICATION_DB_PATH
-from baibai_engine.storage.sqlite.application.write import initialize_database
 from baibai_jobs.integration import source_handoff, us_daily_handoff
 
 _PAPER_AUTH = ("fixture-paper-id", "fixture-paper-secret")
@@ -215,7 +213,7 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
         assert not isinstance(fixed, str)
         assert len(normalize_alpaca_daily_bars(fixed)) == batch["expected"]
         if ticker in spec["symbols"]:
-            _app_roundtrip(
+            _research_roundtrip(
                 tmp_path, capsys, pinned, manifest, calendar, fixed, venue=venue, ticker=ticker
             )
 
@@ -280,7 +278,7 @@ def test_additional_primary_venue_requires_its_generated_daily_handoff(
     )
     assert fixed.query.end_at == wire_end_at
     assert committed
-    _app_roundtrip(
+    _research_roundtrip(
         tmp_path,
         capsys,
         pinned,
@@ -349,7 +347,7 @@ def test_direct_handoff_freezes_end_after_receiving_the_calendar_and_across_page
     assert spec["end_at"] == "2026-11-30T21:00:30+00:00"
 
 
-def _app_roundtrip(
+def _research_roundtrip(
     tmp_path, capsys, pinned, manifest, calendar, fixed, *, venue, ticker, acquired_at=_CUTOFF
 ):
     # Use the native files at the same real CLI stages as an operator.
@@ -436,17 +434,6 @@ def _app_roundtrip(
         )
         == 0
     )
-    decision = _write(
-        tmp_path / "decision.json",
-        {
-            "proposal_id": "us-proposal-synthetic-local-handoff",
-            "author_identity": "synthetic decision author",
-            "prepared_at": when(4),
-            "action": "no_action",
-            "reason": "合成の比較で見送り。",
-            "revisit_when": "根拠更新時。",
-        },
-    )
     # New batch commit markers need not record the old request-list digest.
     result = json.loads(original_result)
     result.pop("listing_master_sha256")
@@ -461,77 +448,15 @@ def _app_roundtrip(
         manifest.write_text(json.dumps(spec))
         assert research_cli(initial, now=at) == 2
         assert capsys.readouterr().err == "FAIL draft\n"
-        assert (
-            research_cli(
-                ["proposal-digest", analysis, decision, *context],
-                now=acquired_at + timedelta(minutes=4),
-            )
-            == 2
-        )
-        assert capsys.readouterr().err == "FAIL US proposal draft\n"
         manifest.write_bytes(original_proof)
-    # A formal author with only the batch still has its fixed pages, but not
-    # the generated handoff that the analytical author actually verified.
-    report.unlink()
-    assert (
-        research_cli(
-            ["proposal-digest", analysis, decision, *context],
-            now=acquired_at + timedelta(minutes=4),
-        )
-        == 2
-    )
-    assert capsys.readouterr().err == "FAIL US proposal draft\n"
-    report.write_bytes(original_result)
-    assert (
-        research_cli(
-            ["proposal-digest", analysis, decision, *context],
-            now=acquired_at + timedelta(minutes=4),
-        )
-        == 0
-    )
-    proposal_binding = json.loads(capsys.readouterr().out)
-    decision_review = _write(
-        tmp_path / "decision-review.json",
-        {
-            **proposal_binding,
-            "reviewer_identity": "synthetic judgment peer",
-            "reviewed_at": when(5),
-            "conclusion": "pass",
-            "notes": "合成の判断を独立確認。",
-        },
-    )
-    db = tmp_path / APPLICATION_DB_PATH
-    initialize_database(db)
-    publication = [
-        "proposal-save",
-        analysis,
-        decision,
-        decision_review,
-        "--db",
-        str(db),
-        *context,
-    ]
-    before = db.read_bytes()
-    report.unlink()
-    assert research_cli(publication, now=acquired_at + timedelta(minutes=6)) == 2
-    assert capsys.readouterr().err == "FAIL US proposal draft\n"
-    assert db.read_bytes() == before
-    report.write_bytes(original_result)
-    assert research_cli(publication, now=acquired_at + timedelta(minutes=6)) == 0
-    assert json.loads(capsys.readouterr().out) == proposal_binding
+    saved = json.loads(analysis_path.read_bytes())
+    assert saved["review"]["draft_sha256"] == binding["draft_sha256"]
+    assert saved["draft"]["daily_close"] == raw["daily_close"]
+    assert saved["draft"]["calendar_source_url"] == CALENDAR_URL
     manifest.unlink()
-    assert (
-        research_cli(
-            ["proposal-show", "--db", str(db), "--proposal-id", proposal_binding["proposal_id"]]
-        )
-        == 0
-    )
+    assert research_cli(["render", analysis]) == 0
     output = capsys.readouterr()
-    saved = json.loads(output.out)
     assert output.err == ""
-    assert saved["review"]["draft_sha256"] == proposal_binding["draft_sha256"]
-    assert saved["analysis"]["draft"]["daily_close"] == raw["daily_close"]
-    assert saved["analysis"]["draft"]["calendar_source_url"] == CALENDAR_URL
     assert "next_page_token" not in output.out
     assert all(token not in output.out for token in (*_ENV.values(), _PRIVATE_HEADER))
 

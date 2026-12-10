@@ -23,10 +23,8 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
     USRegularSession,
 )
-from baibai_engine.investment_judgment.us_proposal import (
+from baibai_engine.investment_judgment.us_research import (
     ReportDraft,
-    prepare_us_proposal,
-    save_us_proposal,
 )
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
@@ -216,29 +214,6 @@ def _synthetic_calendar(draft: ReportDraft, checked_at: datetime) -> AlpacaCalen
         checked_at.astimezone(_NY).date(),
         (USRegularSession(day, opened, draft.session_close_at),),
         draft.cutoff_at,
-    )
-
-
-def prepare_with_synthetic_current(decision, analysis, *, sip_proof=None):
-    now = decision.prepared_at
-    return prepare_us_proposal(
-        decision,
-        analysis,
-        current=_synthetic_calendar(analysis.draft, now),
-        checked_at=now,
-        sip_proof=sip_proof,
-    )
-
-
-def save_with_synthetic_current(path, decision, analysis, review, *, published_at, sip_proof=None):
-    return save_us_proposal(
-        path,
-        decision,
-        analysis,
-        review,
-        read_current=lambda: _synthetic_calendar(analysis.draft, published_at),
-        clock=lambda: published_at,
-        sip_proof=sip_proof,
     )
 
 

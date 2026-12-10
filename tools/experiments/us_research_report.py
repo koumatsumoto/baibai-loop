@@ -39,7 +39,7 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import (
 )
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
-from baibai_engine.investment_judgment.us_proposal import (
+from baibai_engine.investment_judgment.us_research import (
     CloseProof,
     ReportDraft,
     ReportReview,

@@ -17,7 +17,7 @@ from baibai_engine.data_collection.providers.alpaca_auctions import (
     SipAuctionReceipt,
     read_nasdaq_official_close,
 )
-from baibai_engine.investment_judgment.us_proposal import ReportDraft, sip_official_close_fields
+from baibai_engine.investment_judgment.us_research import ReportDraft, sip_official_close_fields
 
 DAY = date(2025, 6, 2)
 CLOSE = datetime(2025, 6, 2, 20, tzinfo=UTC)
