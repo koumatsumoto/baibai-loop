@@ -204,6 +204,8 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株の初回出力は問いと件数。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。米国株は `candidates` の `instrument_id` を使う。選んだら、同じRunsファイル・世代の観測を下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
 
+**日本株の調査を途中で保存する場合**は、`baibai-engine investment-judgment company-research` を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
+
 評価に口座情報は使わない。評価の下書きには、対象の株式クラス・現地通貨、基準価格とその日付、評価期間、原典、割安かどうかの理由・最も強い反証を書く。確率の根拠がなければ数値を補わない。指定銘柄の調査でも同じ経路を使う。`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT" --runs-path "$PINNED_RUNS"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。指定銘柄で `no saved issuer observation` が出る場合は、候補から外れたと判断しない。発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を別に確認し、下の下書き・査読に進む。存在しないモデル値や世代を埋めない。
 
 ```bash
