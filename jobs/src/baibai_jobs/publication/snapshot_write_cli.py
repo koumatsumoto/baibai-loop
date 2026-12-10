@@ -227,7 +227,7 @@ def hydrate_release(
     """Fill the working store from one resolved release, never from a second head."""
     deferred = None
     if mode == "portfolio":
-        # App owns saved proposals/outcomes. Names come from the pinned listing file.
+        # Portfolio facts live in App. Only prices and the calendar come from Market.
         dataset_names: tuple[str, ...] = (
             "jquants.daily_bars",
             "jquants.market_calendar",
