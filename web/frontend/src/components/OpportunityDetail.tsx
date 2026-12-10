@@ -34,7 +34,7 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
           <h3 className="font-semibold">評価期間の見通し</h3>
           <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
             <div><dt>期待損益（1株）</dt><dd>{item.expected_profit_per_share == null ? '未算出' : formatLocalAmount(item.expected_profit_per_share, currency)}</dd></div>
-            <div><dt>期待収益率</dt><dd>{item.expected_return == null ? '未算出' : formatFraction(item.expected_return)}</dd></div>
+            <div><dt>期待収益率（期間累計）</dt><dd>{item.expected_return == null ? '未算出' : formatFraction(item.expected_return)}</dd></div>
             {item.probability_of_gain != null && <div><dt>利益となる確率（評価上の推定）</dt><dd>{formatFraction(item.probability_of_gain)}</dd></div>}
           </dl>
           {item.probability_basis && (
@@ -60,7 +60,7 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
                     <div><dt>期間末価値</dt><dd>{formatLocalAmount(scenario.terminal_value, currency)}</dd></div>
                     <div><dt>期間中の分配</dt><dd>{formatLocalAmount(scenario.distributions, currency)}</dd></div>
                     <div><dt>損益</dt><dd>{formatLocalAmount(scenario.profit_per_share, currency)}</dd></div>
-                    <div><dt>比較価格からの収益率</dt><dd>{formatFraction(scenario.return_fraction)}</dd></div>
+                    <div><dt>比較価格からの収益率（期間累計）</dt><dd>{formatFraction(scenario.return_fraction)}</dd></div>
                     {scenario.probability != null && <div><dt>シナリオの確率</dt><dd>{formatFraction(scenario.probability)}</dd></div>}
                   </dl>
                 </li>

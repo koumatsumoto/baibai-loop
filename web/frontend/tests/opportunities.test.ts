@@ -76,10 +76,21 @@ describe('published opportunities', () => {
     const html = render(assessed)
     expect(html).toContain('割安度（評価価値に対して）</dt><dd>20%</dd>')
     expect(html).toContain('評価時点の1株価値までの差（比較価格に対して）</dt><dd>25%</dd>')
-    expect(html).toContain('期待収益率</dt><dd>未算出</dd>')
+    expect(html).toContain('期待収益率（期間累計）</dt><dd>未算出</dd>')
     expect(render({ ...assessed, value_upside: null })).not.toContain('評価時点の1株価値までの差')
     expect(() => render({ ...assessed, value_upside: 0.25 })).toThrow('Invalid opportunity view')
     expect(() => render({ ...assessed, value_upside: undefined })).toThrow('Invalid opportunity view')
+  })
+
+  it('identifies a two-year return including distributions as cumulative on list and report', () => {
+    const assessment = { ...item, horizon_end: '2028-12-09', expected_profit_per_share: '16', expected_return: '0.16',
+      scenarios: [{ label: '基本', terminal_value: '110', distributions: '6', profit_per_share: '16', return_fraction: '0.16', probability: '1' }],
+    }
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: [assessment], selected: null })))
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: assessment }))
+    expect(list).toContain('期待収益率（期間累計） 16%')
+    expect(detail).toContain('期待収益率（期間累計）</dt><dd>16%</dd>')
+    expect(detail).toContain('比較価格からの収益率（期間累計）</dt><dd>16%</dd>')
   })
 
   it('lets readers compare quote, dates, thesis and calculated values before opening a report', () => {
@@ -92,7 +103,7 @@ describe('published opportunities', () => {
     expect(html).toContain('割安度は未確定')
     expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
     expect(html).toContain('評価時点の価値に対する割安度 20%')
-    expect(html).toContain('期待収益率 0%')
+    expect(html).toContain('期待収益率（期間累計） 0%')
     expect(html).not.toContain('提示シナリオの1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
     const unknown = render({ ...item, expected_return: null, value_discount: null })

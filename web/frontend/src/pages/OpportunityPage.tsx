@@ -53,7 +53,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
               <span className="text-sm text-muted-foreground">評価基準日 {item.as_of} · 評価期間末 {item.horizon_end}</span>
               <span className="line-clamp-2 break-words text-sm">{item.rationale}</span>
               {item.value_discount != null && <span className="text-sm">評価時点の価値に対する割安度 {formatFraction(item.value_discount)}</span>}
-              {item.expected_return != null ? <span className="text-sm">期待収益率 {formatFraction(item.expected_return)}</span> : (
+              {item.expected_return != null ? <span className="text-sm">期待収益率（期間累計） {formatFraction(item.expected_return)}</span> : (
                 <>
                   <ScenarioOutcomes item={item} />
                   <span className="line-clamp-2 break-words text-sm text-muted-foreground">再評価する条件：{item.revisit_when}</span>
