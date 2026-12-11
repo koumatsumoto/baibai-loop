@@ -65,7 +65,9 @@ def latest_research_id(
     return None if latest is None else latest[1]
 
 
-def load_research(connection: sqlite3.Connection, research_id: str) -> ResearchRecord:
+def load_research(
+    connection: sqlite3.Connection, research_id: str, *, expected_sha256: str | None = None
+) -> ResearchRecord:
     row = connection.execute(
         "SELECT ticker, as_of, recorded_at, payload, payload_sha256 "
         "FROM company_research WHERE research_id=?",
@@ -77,7 +79,7 @@ def load_research(connection: sqlite3.Connection, research_id: str) -> ResearchR
         document = ResearchDocument.model_validate_json(str(row[3]))
         if (str(row[0]), str(row[1])) != (document.ticker, document.as_of.isoformat()):
             raise ValueError("Research metadata differs from payload")
-        return ResearchRecord(
+        record = ResearchRecord(
             reference=ResearchRef(research_id=research_id, payload_sha256=str(row[4])),
             recorded_at=_datetime(str(row[2])),
             prior_research_ref=None,
@@ -85,12 +87,8 @@ def load_research(connection: sqlite3.Connection, research_id: str) -> ResearchR
         )
     except ValueError as error:
         raise ResearchReadError(f"unreadable Research {research_id}: {error}") from error
-
-
-def require_research_ref(connection: sqlite3.Connection, reference: ResearchRef) -> ResearchRecord:
-    record = load_research(connection, reference.research_id)
-    if record.reference != reference:
-        raise ResearchReadError("Research reference differs from stored content")
+    if expected_sha256 is not None and record.reference.payload_sha256 != expected_sha256:
+        raise ResearchReadError("Research reference digest mismatch")
     return record
 
 
