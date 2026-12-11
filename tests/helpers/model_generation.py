@@ -1,5 +1,7 @@
-"""モデル保存と現行候補政策の接続を調べる有限の合成入力。旧政策の再開fixtureとは分ける。"""
+"""モデル保存と現行候補政策の接続を調べる有限の合成入力。"""
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -12,13 +14,8 @@ from baibai_engine.machine_analysis.generation.contracts import (
     ModelGenerationStream,
 )
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
-from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
 from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.machine_analysis.screening.policies.discovery import evaluate_discovery_rows
-from baibai_engine.machine_analysis.screening.policies.economic_paths import (
-    EconomicPathPolicy,
-    EconomicPathSelection,
-)
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 
@@ -44,12 +41,17 @@ def indexed_fixture_selection(generation, tickers):
     )
 
 
-def empty_selection(generation_id, *, tickers=("1234",), candidate_limit=20):
-    return ScreeningSelection(
-        generation_id,
-        tickers,
-        EconomicPathSelection(EconomicPathPolicy(candidate_limit=candidate_limit), 0, ()),
-    )
+def empty_selection(generation_id, *, tickers=("1234",)):
+    fixed = generation().model_copy(update={"generation_id": generation_id})
+    return indexed_fixture_selection(fixed, tickers)[1]
+
+
+def seed_retired_header(path, generation_id, identity, published_at):
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "INSERT INTO screening_selection VALUES (?,?,?,?)",
+            (identity, generation_id, published_at.isoformat(), b"not a current Selection"),
+        )
 
 
 def generation(*, value=0.100049):

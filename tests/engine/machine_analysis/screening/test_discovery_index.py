@@ -6,20 +6,14 @@ import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
-from hashlib import sha256
 
 import pytest
-from tests.helpers.archived_technical_financial import (
-    SIX_STOCK_ORDER,
-    stored_publication,
-    stored_row,
-)
+from tests.helpers.model_generation import seed_retired_header
 from tests.helpers.technical_financial import _seed
 
 from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
 from baibai_engine.machine_analysis.screening import discovery_index
 from baibai_engine.machine_analysis.screening.discovery_contract import (
-    DiscoveryPolicy,
     discovery_publication_id,
 )
 from baibai_engine.machine_analysis.screening.policies.discovery import (
@@ -33,26 +27,6 @@ from baibai_engine.primitives.json import encode_json
 def fixed(path):
     full = _seed(path)
     meta = GenerationMetadata.model_validate(full.model_dump(exclude={"models"}))
-    # A historical publication is a declared input, never reconstructed from current models.
-    growth = ["profit_growth", "operating_recovery"]
-    recorded = [
-        ("1234", "growth_research", "matched", "research_candidate", growth),
-        ("2345", "no_current_hypothesis", "matched", "not_selected", []),
-        ("3456", "input_review", "matched", "input_unresolved", []),
-        ("4567", "growth_research", "unavailable", "research_candidate", growth),
-        ("5678", "growth_research", "unavailable", "research_candidate", growth),
-        ("6789", "input_review", "matched", "input_unresolved", []),
-    ]
-    legacy = stored_publication(
-        meta.generation_id,
-        [
-            stored_row(
-                t, lane=lane, technical={"state": ta}, gate={"state": g, "matched_routes": routes}
-            )
-            for t, lane, ta, g, routes in recorded
-        ],
-        order=SIX_STOCK_ORDER,
-    )
     subjects = tuple(sorted(t for t, plan in meta.subject_plan.items() if plan.scope == "stock"))
     rows = {
         t: project_discovery_row(
@@ -61,86 +35,47 @@ def fixed(path):
         for t in subjects
     }
     compact = evaluate_discovery_rows(meta, tickers=subjects, rows=rows)
-    identity = f"selection-{meta.generation_id}-opportunity-discovery-v1"
-    compact = replace(
-        compact,
-        result=replace(compact.result, policy=DiscoveryPolicy(method="opportunity-discovery-v1")),
-    )
-    return meta, legacy, compact, identity
+    return meta, compact, discovery_publication_id(meta.generation_id)
 
 
 def test_publication_scope_clocks_values_and_old_body_is_never_opened(tmp_path, monkeypatch):
     path = tmp_path / "runs"
     assert discovery_index.read_discovery_index(path=path).status == "no_publication"
-    meta, legacy, compact, identity = fixed(path)
+    meta, compact, identity = fixed(path)
     store = ScreeningSelectionStore(path)
-    assert store.publish("historic", legacy)
+    seed_retired_header(path, meta.generation_id, "historic", meta.evaluation_time)
     with monkeypatch.context() as m:
         m.setattr(gzip, "decompress", lambda *_: pytest.fail("legacy lookup opened the full body"))
         none = discovery_index.read_discovery_index(path=path, selection_id="unknown")
         assert none.status == "no_publication"
         old = discovery_index.read_discovery_index(path=path, selection_id="historic")
         assert (old.status, old.selection_id, old.generation_id, old.rows) == (
-            "publication_without_index",
+            "noncurrent_index",
             "historic",
             meta.generation_id,
             (),
         )
     assert store.publish(identity, compact)
     assert not store.publish(identity, compact)
-    with closing(sqlite3.connect(path)) as conn:
-        (wire,) = conn.execute(
-            "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (identity,)
-        ).fetchone()
-    assert sha256(gzip.decompress(wire)).hexdigest() == (
-        "7f234ba481f9ecd8339dfd57462884d054f3a9d34aff34fc6e5052bb4af9c741"
+    current = discovery_index.read_discovery_index(path=path)
+    assert (current.status, current.selection_id, current.rows) == (
+        "indexed",
+        identity,
+        compact.result.rows,
     )
-    with monkeypatch.context() as m:
-        m.setattr(gzip, "decompress", lambda *_: pytest.fail("implicit read opened the old index"))
-        latest = discovery_index.read_discovery_index(path=path)
-    assert (latest.status, latest.selection_id, latest.rows) == ("noncurrent_index", identity, ())
-    archived = discovery_index.read_discovery_index(path=path, selection_id=identity)
-    assert archived.status == "indexed"
-    assert archived.selection_id == identity
-    assert archived.universe_tickers == legacy.universe_tickers
-    for r, old in zip(archived.rows, legacy.result.rows, strict=True):
-        assert (r["ticker"], r["screening_lane"], r["technical_state"], r["financial_state"]) == (
-            old.ticker,
-            old.screening_lane,
-            old.technical["state"],
-            old.financial_gate["state"],
-        )
-        assert r["matched_paths"] == {
-            "financial": old.financial_paths["matched_routes"],
-            "growth": old.financial_gate["matched_routes"],
-        }
-        assert r["coordinates"] == [
-            {
-                k: v[k]
-                for k in (
-                    "path_id",
-                    "variant",
-                    "price_group",
-                    "business_group",
-                    "price_value",
-                    "business_value",
-                )
-            }
-            for v in old.financial_paths["paths"]
-            if v["eligible"]
-        ]
-        assert {"technical", "financial_gate", "financial_paths", "evidence"}.isdisjoint(r)
+    assert current.universe_tickers == compact.universe_tickers
+    assert identity != "historic"
     assert (
         discovery_index.read_discovery_index(
-            path=path, selection_id=identity, known_at=archived.published_at
+            path=path, selection_id=identity, known_at=current.published_at
         ).rows
-        == archived.rows
+        == current.rows
     )
     assert (
         discovery_index.read_discovery_index(
             path=path,
             selection_id=identity,
-            known_at=archived.published_at - timedelta(microseconds=1),
+            known_at=current.published_at - timedelta(microseconds=1),
         ).status
         == "no_publication"
     )
@@ -154,13 +89,13 @@ def test_publication_scope_clocks_values_and_old_body_is_never_opened(tmp_path, 
         discovery_index.read_discovery_index(
             path=path, known_at=meta.evaluation_time.replace(tzinfo=None)
         )
-    assert store.read("historic") == legacy
+    assert store.read("historic") is None
 
 
 @pytest.mark.parametrize("alteration", ["omit", "extra", "replace"])
 def test_first_discovery_publication_must_cover_the_saved_stock_plan(tmp_path, alteration):
     runs = tmp_path / "runs"
-    _, _, compact, identity = fixed(runs)
+    _, compact, identity = fixed(runs)
     rows = compact.result.rows
     unplanned = {**rows[-1], "ticker": "901A"}
     changed_rows = {
@@ -183,47 +118,10 @@ def test_first_discovery_publication_must_cover_the_saved_stock_plan(tmp_path, a
     assert store.read(identity) == compact
 
 
-def test_retained_discovery_scope_still_reads_and_retries_exactly(tmp_path):
-    from pydantic import TypeAdapter
-
-    from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
-
-    runs = tmp_path / "runs"
-    _, _, compact, identity = fixed(runs)
-    historical = replace(
-        compact,
-        universe_tickers=compact.universe_tickers[:-1],
-        result=replace(compact.result, rows=compact.result.rows[:-1]),
-    )
-    payload = encode_json(TypeAdapter(ScreeningSelection).dump_python(historical, mode="json"))
-    with closing(sqlite3.connect(runs)) as connection, connection:
-        connection.execute(
-            "INSERT INTO screening_selection VALUES (?,?,?,?)",
-            (
-                identity,
-                compact.generation_id,
-                "2026-11-21T00:00:00+00:00",
-                gzip.compress(payload.encode()),
-            ),
-        )
-    store = ScreeningSelectionStore(runs)
-    before = runs.read_bytes()
-    assert store.read(identity) == historical
-    assert (
-        discovery_index.read_discovery_index(path=runs, selection_id=identity).universe_tickers
-        == historical.universe_tickers
-    )
-    assert store.publish(identity, historical) is False
-    with pytest.raises(ValueError, match="selection identity has different content"):
-        store.publish(identity, compact)
-    assert runs.read_bytes() == before
-
-
 def test_missing_source_is_an_explicit_member_not_an_absent_or_duplicate_row(tmp_path):
     path = tmp_path / "runs"
-    meta, _, compact, _ = fixed(path)
+    meta, compact, _ = fixed(path)
     identity = discovery_publication_id(meta.generation_id)
-    compact = replace(compact, result=replace(compact.result, policy=DiscoveryPolicy()))
     t = compact.universe_tickers[1]
     sparse = evaluate_discovery_rows(
         meta,
@@ -247,8 +145,8 @@ def test_missing_source_is_an_explicit_member_not_an_absent_or_duplicate_row(tmp
         store.publish(identity, broken)
     with pytest.raises(ValueError, match="identity"):
         store.publish("wrong", sparse)
-    with pytest.raises(ValueError, match="version or identity"):
-        store.publish(identity.removesuffix("v1") + "unknown", sparse)
+    with pytest.raises(ValueError, match="identity"):
+        store.publish(identity.removesuffix("v3") + "unknown", sparse)
     with closing(sqlite3.connect(path)) as c, c:
         blob = c.execute(
             "select payload_gzip from screening_selection where selection_id=?", (identity,)
@@ -275,7 +173,7 @@ def test_writer_rejects_incomplete_evidence_instead_of_publishing_empty_meaning(
     tmp_path, field, partial
 ):
     path = tmp_path / "runs"
-    _, _, source, identity = fixed(path)
+    _, source, identity = fixed(path)
     only = source.result.rows[0]
     altered = replace(
         source,
@@ -286,18 +184,15 @@ def test_writer_rejects_incomplete_evidence_instead_of_publishing_empty_meaning(
     assert discovery_index.read_discovery_index(path=path).status == "no_publication"
 
 
-@pytest.mark.parametrize("archived", [False, True], ids=["implicit-current", "fixed-archived"])
+@pytest.mark.parametrize("pinned", [False, True], ids=["implicit-current", "fixed-current"])
 @pytest.mark.parametrize("bad", [True, False, "0.50", "NaN", float("nan"), float("inf")])
-def test_non_numbers_and_nonfinite_amounts_never_become_observed_value(tmp_path, bad, archived):
+def test_non_numbers_and_nonfinite_amounts_never_become_observed_value(tmp_path, bad, pinned):
     from pydantic import TypeAdapter, ValidationError
 
     from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
 
     path = tmp_path / "runs"
-    meta, _, source, identity = fixed(path)
-    if not archived:
-        identity = discovery_publication_id(meta.generation_id)
-        source = replace(source, result=replace(source.result, policy=DiscoveryPolicy()))
+    _, source, identity = fixed(path)
     coord = {
         "path_id": "earning_power",
         "variant": "annual_ttm",
@@ -321,7 +216,7 @@ def test_non_numbers_and_nonfinite_amounts_never_become_observed_value(tmp_path,
         wire = json.dumps(original, allow_nan=True).encode()
         c.execute("update screening_selection set payload_gzip=?", (gzip.compress(wire),))
     with pytest.raises(ValidationError):
-        discovery_index.read_discovery_index(path=path, selection_id=identity if archived else None)
+        discovery_index.read_discovery_index(path=path, selection_id=identity if pinned else None)
     with pytest.raises(ValidationError):
         TypeAdapter(ScreeningSelection).validate_python(original)
     row = source.result.rows[selected]
@@ -339,66 +234,26 @@ def test_non_numbers_and_nonfinite_amounts_never_become_observed_value(tmp_path,
         store.publish(identity, require)
 
 
-def test_saved_v1_and_new_v3_require_exact_policy_identity(tmp_path, monkeypatch):
-    runs = tmp_path / "runs"
-    meta, _, v1, old_id = fixed(runs)
-    store = ScreeningSelectionStore(runs)
-    assert store.publish(old_id, v1)
-    with closing(sqlite3.connect(runs)) as connection:
-        (old_blob,) = connection.execute(
-            "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (old_id,)
-        ).fetchone()
-    new_id = discovery_publication_id(meta.generation_id)
-    v3 = replace(v1, result=replace(v1.result, policy=DiscoveryPolicy()))
-    assert new_id.endswith("-opportunity-discovery-v3")
-    # The unrelated sealed-price v2 prototype's ID must not be repurposed.
-    with pytest.raises(ValueError, match="unknown discovery publication version"):
-        store.publish(new_id.removesuffix("v3") + "v2", v3)
-    assert new_id != old_id
-    with pytest.raises(ValueError, match="identity differs from its policy"):
-        store.publish(old_id, v3)
-    with pytest.raises(ValueError, match="identity differs from its policy"):
-        store.publish(new_id, v1)
-    assert store.publish(new_id, v3)
-    assert store.read(old_id) == v1
-    # The daily JP format is identified by its own publication ID, even on a generic read.
-    from baibai_engine.machine_analysis.screening.contracts import SELECTION_CODECS
-
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            SELECTION_CODECS["JP"],
-            "validate_python",
-            lambda *_: pytest.fail("current JP index was decoded as a legacy ranking"),
-        )
-        assert store.read(new_id) == v3
-
-    def high_peak(*_args, **_kwargs):
-        pytest.fail("full index must not combine JSON decoding with schema validation")
-
-    monkeypatch.setattr(discovery_index.JP_DISCOVERY_CODEC, "validate_json", high_peak)
-    assert (
-        discovery_index.read_discovery_index(path=runs, selection_id=old_id).rows == v1.result.rows
-    )
-    assert (
-        discovery_index.read_discovery_index(path=runs, selection_id=new_id).rows == v3.result.rows
-    )
-    with closing(sqlite3.connect(runs)) as connection:
-        (retained_blob,) = connection.execute(
-            "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (old_id,)
-        ).fetchone()
-    assert retained_blob == old_blob
-
-
+@pytest.mark.parametrize("old_format", ["v1", "v2", "unknown"])
 @pytest.mark.parametrize("pinned", [False, True])
-def test_unknown_discovery_index_does_not_open_body(tmp_path, monkeypatch, pinned):
-    runs = tmp_path / "runs"
-    _, _, v1, old_id = fixed(runs)
-    assert ScreeningSelectionStore(runs).publish(old_id, v1)
-    reserved = old_id.removesuffix("v1") + "v2"
-    with closing(sqlite3.connect(runs)) as connection, connection:
-        connection.execute("UPDATE screening_selection SET selection_id=?", (reserved,))
-    before = runs.read_bytes()
-    monkeypatch.setattr(gzip, "decompress", lambda *_: pytest.fail("unknown index body was opened"))
-    with pytest.raises(ValueError, match="unknown discovery publication version or identity"):
-        discovery_index.read_discovery_index(path=runs, selection_id=reserved if pinned else None)
-    assert runs.read_bytes() == before
+def test_noncurrent_jp_selection_is_not_read_or_republished(
+    tmp_path, monkeypatch, old_format, pinned
+):
+    path = tmp_path / "runs"
+    meta, current, current_id = fixed(path)
+    old_id = current_id.removesuffix("v3") + old_format
+    seed_retired_header(path, meta.generation_id, old_id, meta.evaluation_time)
+    store = ScreeningSelectionStore(path)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="identity"):
+        store.publish(old_id, current)
+    with monkeypatch.context() as patch:
+        patch.setattr(gzip, "decompress", lambda *_: pytest.fail("read retired body"))
+        result = discovery_index.read_discovery_index(
+            path=path, selection_id=old_id if pinned else None
+        )
+        assert (result.status, result.rows) == ("noncurrent_index", ())
+        assert store.read(old_id) is None
+    assert path.read_bytes() == before
+    assert store.publish(current_id, current)
+    assert store.read(current_id) == current

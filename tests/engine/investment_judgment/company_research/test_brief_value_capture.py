@@ -66,9 +66,7 @@ def test_value_capture_only_research_reaches_catalog_and_selection_without_adopt
     assert not record.document.hypotheses
     assert not record.document.unresolved_questions
     original = context.model_dump_json()
-    selection = seed_generated_selection(
-        indexed=True, runs=runs, now=NOW, tickers=("1234",), db=app
-    )
+    selection = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
     selection_digest = selection_sha256(selection)
     before = app.read_bytes(), runs.read_bytes()
 

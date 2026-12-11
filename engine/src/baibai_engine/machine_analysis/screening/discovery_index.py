@@ -1,4 +1,4 @@
-"""現行索引を読み、旧索引は公表IDの明示時だけ開く。索引のない原本の明示読は別経路。"""
+"""現行の公表索引を読む。旧形式から現在の候補を作らない。"""
 
 from __future__ import annotations
 
@@ -13,9 +13,8 @@ from baibai_engine.machine_analysis.screening.contracts import (
     validate_selection_source,
 )
 from baibai_engine.machine_analysis.screening.discovery_contract import (
-    DISCOVERY_METHOD,
     DiscoveryIndexRead,
-    discovery_publication_method,
+    discovery_publication_id,
 )
 from baibai_engine.machine_analysis.screening.selection_query import (
     find_publication_header,
@@ -71,11 +70,7 @@ def read_discovery_index_from_connection(
         datetime.fromisoformat(evaluation),
         datetime.fromisoformat(published),
     )
-    method = discovery_publication_method(identity, generation)
-    if method is None:
-        return DiscoveryIndexRead("publication_without_index", *clocks)
-    # 最新が旧版なら、本文を開いたり別の現行版へ遡ったりしない。
-    if selection_id is None and method != DISCOVERY_METHOD:
+    if identity != discovery_publication_id(generation):
         return DiscoveryIndexRead("noncurrent_index", *clocks)
     (wire,) = connection.execute(
         "SELECT payload_gzip FROM screening_selection WHERE selection_id=?", (identity,)

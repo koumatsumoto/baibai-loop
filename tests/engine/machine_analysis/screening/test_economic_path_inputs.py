@@ -9,7 +9,6 @@ import pytest
 from pydantic import TypeAdapter
 from tests.helpers.external_assessment_observations import valuation
 from tests.helpers.model_generation import materialize_generation, publish_generation
-from tests.helpers.retained_economic_selection import retained_economic_result
 
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -17,7 +16,6 @@ from baibai_engine.machine_analysis.generation.contracts import (
     GenerationMetadata,
     GenerationSubject,
     InputSnapshot,
-    ModelGeneration,
 )
 from baibai_engine.machine_analysis.models.company_financials.earnings import (
     EarningsPrice,
@@ -45,7 +43,6 @@ from baibai_engine.machine_analysis.screening.policies.discovery import (
     evaluate_discovery_rows,
     project_discovery_row,
 )
-from baibai_engine.machine_analysis.screening.policies.economic_paths import EconomicPathSelection
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
 
@@ -224,24 +221,6 @@ def test_growth_policy_bounds_history_without_changing_coordinates_or_saved_payl
     monkeypatch.setattr(economic_path_inputs, "_growth_policy_inputs", lambda payload: payload)
     assert project(data) == result
     assert canonical_json(data) == before
-
-
-def test_retained_v4_selection_has_its_original_canonical_hash_and_absences():
-    selected = retained_economic_result()
-    retained = selected.cards[0].context
-    assert retained["capital_action_context"] == {
-        "observations": [],
-        "share_basis_adjustments": [],
-        "capital_basis_reason": None,
-    }
-    saved = TypeAdapter(EconomicPathSelection).dump_python(selected, mode="json")
-    assert "turnover_window" not in saved["cards"][0]["context"]
-    # Fixed saved bytes from before window projection; no historical rank recomputation.
-    assert sha256(canonical_json(saved).encode()).hexdigest() == (
-        "31dfe3c282d5aced68d54872768986538e0d4a3b358213529e9297c82c78adeb"
-    )
-    assert "moving_averages" not in saved["cards"][0]["context"]
-    assert "price_path" not in saved["cards"][0]["context"]
 
 
 def test_price_change_moves_price_axes_not_business_axes():
@@ -453,11 +432,9 @@ def test_current_selection_id_and_digest_preserve_published_rows():
     )
     payload = TypeAdapter(ScreeningSelection).dump_python(selection, mode="json")
     assert payload["result"]["policy"] == {"method": "opportunity-discovery-v3"}
-    # Unchanged normal row values and canonical fields; only the index policy differs.
-    payload["result"]["policy"]["method"] = "opportunity-discovery-v1"
     assert (
         sha256(canonical_json(payload).encode()).hexdigest()
-        == "592d88d04649a84c07122126f3060ba46c9eebe3b937e4bbb96cf9322b639e7f"
+        == "f1ce675c28949ee3d5e1221ba3a824444247e5f25983aa7a393a1e1d6d7e5147"
     )
 
 
@@ -586,20 +563,6 @@ def test_capital_proxy_uses_pbr_not_unselected_equity_or_edinet_scope():
     assert capital["business_value"] == pytest.approx(0.05)
     data["company_financials"]["financial"]["market_cap"] = 999.0
     assert active(project(data), "capital_productivity") is None
-
-
-def test_economic_result_roundtrip_and_history_identity(tmp_path):
-    header = metadata()
-    generation = ModelGeneration(**header.model_dump(), models=models(payloads()))
-    runs = tmp_path / "runs.sqlite"
-    publish_generation(generation, path=runs)
-    result = ScreeningSelection(header.generation_id, ("1234",), retained_economic_result())
-    store = ScreeningSelectionStore(runs)
-    assert store.publish("policy-new", result)
-    assert not store.publish("policy-new", result)
-    assert store.read("policy-new") == result
-    codec = TypeAdapter(ScreeningSelection)
-    assert codec.validate_json(codec.dump_json(result)) == result
 
 
 def test_identical_growth_date_matches_collapse_without_duplicate_votes():

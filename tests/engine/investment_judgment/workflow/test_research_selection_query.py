@@ -52,7 +52,7 @@ def test_missing_generation_and_empty_published_candidates_are_distinct(tmp_path
     path = tmp_path / "runs"
     assert context(path)["missing_inputs"] == [{"code": "no_model_publication"}]
     assert not path.exists()
-    selected = seed_generated_selection(indexed=True, runs=path, now=NOW, tickers=("1234",))
+    selected = seed_generated_selection(runs=path, now=NOW, tickers=("1234",))
     result = context(path, selected=selected, comparisons=("1234",))
     assert result["status"] == "ready"
     assert "candidate_tickers" not in result
@@ -77,7 +77,6 @@ def test_comparisons_do_not_change_request_policy_or_saved_observations(tmp_path
         ),
     )
     selected = seed_generated_selection(
-        indexed=True,
         runs=path,
         now=NOW,
         tickers=("1234", "5678"),
@@ -187,7 +186,7 @@ def test_selection_context_keeps_ledger_metadata_and_events_in_one_snapshot(tmp_
 
     monkeypatch.setattr(selection_query, "connect_read_only", connect)
     runs = tmp_path / "runs"
-    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=("1234",))
+    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",))
     result = context(runs, selected=selected, scope="review_positions")
     assert result["status"] == "ready"
     assert result["holding_scope"] == "current_ledger_replayed_to_fact_cutoff"

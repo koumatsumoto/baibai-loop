@@ -27,6 +27,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.service imp
 from baibai_engine.machine_analysis.observations.prices.calendar_context import (
     read_price_calendar,
 )
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.machine_analysis.screening.selection_query import read_case_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.storage.sqlite.application.read import (
@@ -222,7 +223,7 @@ def test_damaged_fixed_selection_is_not_an_absent_id(tmp_path: Path) -> None:
     path = tmp_path / "runs.sqlite"
     fixed = generation()
     publish_generation(fixed, path=path)
-    selection_id = "fixed-selection"
+    selection_id = discovery_publication_id(fixed.generation_id)
     ScreeningSelectionStore(path).publish(selection_id, empty_selection(fixed.generation_id))
     known_at = max(datetime.now(UTC), fixed.evaluation_time)
     assert (

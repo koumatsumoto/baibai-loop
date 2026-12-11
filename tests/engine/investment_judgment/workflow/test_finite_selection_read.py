@@ -68,7 +68,7 @@ def test_unindexed_publication_never_opens_archived_evidence(
 ):
     runs, app = tmp_path / "runs", tmp_path / "app"
     gen, archive, now = seed_archived_context(runs)
-    archived_at = read_publication(path=runs, selection_id="technical-policy").published_at
+    archived_at = now - timedelta(seconds=1)
     if with_earlier_index:
         identity = discovery_publication_id(gen.generation_id)
         ScreeningSelectionStore(runs).publish(
@@ -106,7 +106,7 @@ def test_unindexed_publication_never_opens_archived_evidence(
         runs, app, capsys, now, "--scope", scope, *selection, *tickers, *comparison, expected=3
     )
     assert result["status"] == "inputs_required"
-    assert result["missing_inputs"] == [{"code": "unindexed_legacy_publication"}]
+    assert result["missing_inputs"] == [{"code": "current_discovery_index_required"}]
     assert result["screening_selection_id"] == "technical-policy"
     assert result["generation_id"] == gen.generation_id
     assert {"candidate_tickers", "repeat_command_args", "model_inputs", "held_tickers"}.isdisjoint(

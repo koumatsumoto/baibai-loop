@@ -81,11 +81,6 @@ class ScreeningSelectionStore:
         # model_copyは制約を迂回する。全社snapshotを再構築せず政策設定だけ再検証する。
         policy = selection.result.policy
         type(policy).model_validate(policy.model_dump(mode="python"))
-        # 探索結果は下の原本検証で全行を母集団と照合する。候補を再選定しない。
-        if not isinstance(selection.result, (DiscoverySelection, USDiscoverySelection)) and not set(
-            selection.result.tickers
-        ).issubset(selection.universe_tickers):
-            raise ValueError("selected companies must belong to the explicit universe")
         validate_selection_source(
             selection, selection_id=selection_id, generation_id=selection.generation_id
         )
@@ -113,9 +108,7 @@ class ScreeningSelectionStore:
                 if gzip.decompress(existing[0]) != payload:
                     raise ValueError("selection identity has different content")
                 return False
-            if metadata is not None and isinstance(
-                selection.result, (DiscoverySelection, USDiscoverySelection)
-            ):
+            if metadata is not None:
                 # Use the saved plan, not model availability or a new universe.
                 require_discovery_stock_plan(metadata, selection.universe_tickers)
                 if isinstance(selection.result, USDiscoverySelection):

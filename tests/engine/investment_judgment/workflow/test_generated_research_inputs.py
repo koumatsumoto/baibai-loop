@@ -17,6 +17,7 @@ from baibai_engine.investment_judgment.workflow.selection_query import (
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.generation.query import read_generation, read_model_inputs
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 NOW = datetime(2026, 10, 25, 9, tzinfo=UTC)
@@ -207,7 +208,7 @@ def test_policy_published_after_cutoff_is_not_admitted(tmp_path, explicit):
     kwargs = dict(
         request=ResearchRequest(text="調査", scope="discover_new"),
         generation_id=None,
-        screening_selection_id="policy-1" if explicit else None,
+        screening_selection_id=discovery_publication_id("fixed-synthetic") if explicit else None,
         research_as_of=AS_OF,
         known_at=NOW - timedelta(seconds=45),
         runs_path=runs,

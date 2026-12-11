@@ -10,10 +10,10 @@ import pytest
 from tests.helpers.db_seed import seed_ledger
 from tests.helpers.ledger import load_portfolio_ledger
 from tests.helpers.model_generation import (
-    empty_selection,
     generation,
     indexed_fixture_selection,
     publish_generation,
+    seed_retired_header,
 )
 
 from baibai_engine.cli.investment_judgment import main
@@ -27,7 +27,7 @@ def _context(tmp_path):
     fixed = generation()
     publish_generation(fixed, path=runs)
     store = ScreeningSelectionStore(runs)
-    store.publish("fixed-selection", empty_selection(fixed.generation_id))
+    seed_retired_header(runs, fixed.generation_id, "fixed-selection", NOW)
     identity, selection = indexed_fixture_selection(fixed, ("1234",))
     store.publish(identity, selection)
     with closing(sqlite3.connect(runs)) as connection, connection:
@@ -147,7 +147,7 @@ def test_context_export_keeps_normal_replacement_and_stdout(tmp_path, capsys):
     assert main([*legacy_args, "--out", str(output)], now=NOW) == 3
     assert output.read_text() == capsys.readouterr().out
     assert json.loads(output.read_text())["missing_inputs"] == [
-        {"code": "unindexed_legacy_publication"}
+        {"code": "current_discovery_index_required"}
     ]
     for _ in range(2):
         assert main([*argv, "--compare-ticker", "1234", "--out", str(output)], now=NOW) == 0

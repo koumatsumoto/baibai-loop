@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from tests.helpers.archived_technical_financial import seed_archived_context
+from tests.helpers.model_generation import seed_retired_header
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.workflow.discovery import PriceCoordinateMinimum, _explore
@@ -294,7 +295,7 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     assert list(held["model_inputs"]["securities"]) == ["2345"]
     # 旧世代で元本文を勝手に開かず、索引なしを候補0件としない。
     legacy = cli([*base, "--screening-selection-id", "technical-policy"], expected=3)
-    assert legacy["missing_inputs"] == [{"code": "unindexed_legacy_publication"}]
+    assert legacy["missing_inputs"] == [{"code": "current_discovery_index_required"}]
     assert "candidate_tickers" not in legacy
     assert all("--compare-ticker" not in q["append_args"] for q in first["discovery"]["questions"])
 
@@ -368,19 +369,8 @@ def test_cli_implicit_discovery_stops_at_newest_old_index(
                     DiscoverySelection(DiscoveryPolicy(), rows, {}),
                 ),
             )
-        clock.now.return_value = now + timedelta(seconds=2)
-        archived_policy = DiscoveryPolicy(method="opportunity-discovery-v1")
-        archived_id = discovery_publication_id(
-            generation.generation_id, method=archived_policy.method
-        )
-        store.publish(
-            archived_id,
-            ScreeningSelection(
-                generation.generation_id,
-                source.universe_tickers,
-                DiscoverySelection(archived_policy, rows, {}),
-            ),
-        )
+        archived_id = f"selection-{generation.generation_id}-opportunity-discovery-v1"
+        seed_retired_header(runs, generation.generation_id, archived_id, now + timedelta(seconds=2))
     now += timedelta(seconds=3)
     args = [
         "selection-context",
@@ -407,10 +397,11 @@ def test_cli_implicit_discovery_stops_at_newest_old_index(
         assert "discovery" not in result
         decompress.assert_not_called()
 
-    assert main([*args, "--screening-selection-id", archived_id], now=now) == 0
-    historic = json.loads(capsys.readouterr().out)
-    assert historic["status"] == "ready"
-    assert historic["screening_selection_id"] == archived_id
-    assert historic["discovery"]["coverage"]["universe_count"] == len(rows)
+        assert main([*args, "--screening-selection-id", archived_id], now=now) == 3
+        pinned = json.loads(capsys.readouterr().out)
+        assert pinned["status"] == "inputs_required"
+        assert pinned["missing_inputs"] == [{"code": "current_discovery_index_required"}]
+        assert "discovery" not in pinned
+        decompress.assert_not_called()
     assert runs.read_bytes() == before
     assert not app.exists()

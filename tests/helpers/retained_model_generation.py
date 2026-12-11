@@ -1,4 +1,4 @@
-"""旧Y/YM保存入力の再開用fixture。過去政策を再実行しない。"""
+"""個社モデルの読取テスト用に生成世代と現行索引を固定する。"""
 
 import sqlite3
 from contextlib import closing
@@ -10,15 +10,8 @@ from baibai_engine.machine_analysis.generation.contracts import (
     ModelGeneration,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
-from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
-from baibai_engine.machine_analysis.screening.policies.two_views import (
-    CandidateView,
-    RankedCompany,
-    TwoViewPolicy,
-    ViewSelection,
-)
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
 
 
 def seed_generation(path, *, now, as_of, with_price_path=False):
@@ -61,20 +54,8 @@ def seed_generation(path, *, now, as_of, with_price_path=False):
         models=tuple(models),
     )
     publish_generation(generation, path=path)
-    ScreeningSelectionStore(path).publish(
-        "policy-1",
-        ScreeningSelection(
-            generation.generation_id,
-            ("1234", "5678"),
-            ViewSelection(
-                policy=TwoViewPolicy(earnings_limit=20, combined_limit=20),
-                views=(
-                    CandidateView("earnings-price", 20, 1, (RankedCompany("1234", 1, 0.12),)),
-                    CandidateView("earnings-price-response", 20, 0, ()),
-                ),
-            ),
-        ),
-    )
+    identity, selection = indexed_fixture_selection(generation, ("1234",))
+    ScreeningSelectionStore(path).publish(identity, selection)
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "UPDATE screening_selection SET published_at=?",
