@@ -11,7 +11,7 @@ function isDateOnly(value: string): boolean {
 }
 
 // Date-only values use midnight solely for formatting; offset-less times use JST.
-function toInstant(value: string): Date {
+export function toInstant(value: string): Date {
   if (isDateOnly(value)) return new Date(`${value}T00:00:00+09:00`)
   const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value)
   return new Date(hasZone ? value : `${value}+09:00`)
