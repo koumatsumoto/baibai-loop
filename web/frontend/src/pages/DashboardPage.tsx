@@ -240,7 +240,7 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
           </div>
           <div className="flex flex-col items-end gap-1">
             <TradingViewWatchlistExportButton
-              filename={`${recordedOnly ? 'recorded-holdings' : 'holdings'}${ledgerAsOf ? `-${ledgerAsOf.slice(0, 10)}` : ''}-tradingview.txt`}
+              filename={`${recordedOnly ? 'recorded-holdings' : 'holdings'}${ledgerAsOf ? `-${formatJstDateTime(ledgerAsOf).slice(0, 10)}` : ''}-tradingview.txt`}
               label={recordedOnly ? '表示中の銘柄のみをTradingView用TXTに出力' : '保有銘柄をTradingView用TXTに出力'}
               tickers={holdings.map((holding) => holding.ticker)}
             />
