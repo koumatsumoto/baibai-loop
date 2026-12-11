@@ -339,7 +339,7 @@ def resolve_stream(
     if newest_stored is not None and release_candidate.observed_at <= newest_stored:
         return StreamOutcome(
             stream,
-            f"already current through {newest_stored.isoformat()}",
+            f"latest release {newest_stored.isoformat()} already recorded",
             resolved=True,
         )
     # A month cannot be reported before it has ended, so a release_candidate at or past the
@@ -353,15 +353,6 @@ def resolve_stream(
             f"which is not a month that can have been reported yet",
             resolved=False,
         )
-    # Keep append operations contiguous; historical gaps need their own source research.
-    if newest_stored is not None and _previous_month(release_candidate.observed_at) > newest_stored:
-        return StreamOutcome(
-            stream,
-            f"the manifest ends at {newest_stored.isoformat()} and the index only lists "
-            f"{release_candidate.observed_at.isoformat()}; the months between have to be added "
-            f"by hand first",
-            resolved=False,
-        )
     if context is None:
         raise IndicatorsProviderError(
             f"{stream} needs a fetch to verify {release_candidate.observed_at} but no fetch "
@@ -369,6 +360,8 @@ def resolve_stream(
         )
     value = verified_value(release_candidate, context=context)
     detail = f"{release_candidate.observed_at.isoformat()} = {value} from {release_candidate.url}"
+    if newest_stored is not None and _previous_month(release_candidate.observed_at) > newest_stored:
+        detail += f"; intervening months after {newest_stored.isoformat()} remain missing"
     if not write:
         return StreamOutcome(stream, f"{detail} (not written)", resolved=True)
     _append_verified_entry(release_candidate, manifest_path=manifest_path)
@@ -486,14 +479,16 @@ def main(argv: list[str] | None = None) -> int:
                 ImportError,
             ) as exc:
                 outcomes.append(StreamOutcome(stream, str(exc), resolved=False))
+                if isinstance(exc, SourceWithheldError) and exc.status_code == HTTPStatus.FORBIDDEN:
+                    print("Official PDF access refused; stopping this pass.", file=sys.stderr)
+                    break
     for outcome in outcomes:
         marker = "ok" if outcome.resolved else "unresolved"
         print(f"{marker}: {outcome.stream}: {outcome.detail}")
     unresolved = [outcome.stream for outcome in outcomes if not outcome.resolved]
     if unresolved:
         print(
-            f"error: {len(unresolved)} stream(s) still need a hand-added entry: "
-            f"{', '.join(unresolved)}",
+            f"error: {len(unresolved)} stream(s) unresolved: {', '.join(unresolved)}",
             file=sys.stderr,
         )
         return 1
