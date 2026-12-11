@@ -169,7 +169,8 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo ko
 | --- | --- |
 | L2の観測と日米の候補 | `jobs/scripts/r2_transfer.sh pull-machine`。同じポインタのMarket/Runsを取得し、Marketを展開する。日次用の `--daily-preflight` は付けない。 |
 | 台帳、保存済みの途中調査・市場判断 | [Appだけを取得](#application-db-を反映する)。候補と観測は別途Runsから読む。 |
-| 経済原本も含む作業コピー | [`jobs/scripts/pull.sh`](scripts/pull.sh) はMachine取得後に経済DBを取得する。経済だけ失敗したら、Machineを取り直さず `jobs/scripts/r2_transfer.sh pull-indicators` を使う。 |
+| [経済指標を読む](#指標観測とregistryの修正)ための原本だけ | `jobs/scripts/r2_transfer.sh pull-indicators`。Market・Runs・Appは取得しない。 |
+| Market・Runsと経済原本 | [`jobs/scripts/pull.sh`](scripts/pull.sh) はMachine、経済DBの順に取得する。経済DBの取得だけが失敗したら、Machineはそのまま使い、経済原本だけを取り直す。 |
 
 Lakeの公開版だけを知りたい場合は次を使う。確認するのはmanifestまでで、データ本体やRunsの確認にはならない。
 
@@ -435,18 +436,18 @@ current-onlyは実取得日を使い、他handoffの日付は動かさない。�
 PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activity Index。ISM/Output/Composite、旧値/snippet、拒否後fallbackで代用しない。原文/抽出・速報/確報・対象月・公表/配信時計を分け、完全PITとしない。
 
 <a id="指標観測とregistryの修正"></a>
-原本訂正は再取得/明示再構築、系列/式はL2定義、取得条件はData Collectionで変更する。式変更だけで再取得せず、local DELETEをcloud mergeへ流さない。
-
-登録系列の一覧にはDBは不要。作業コピーを取得した場合、読取と検証も同じ `LOCAL_INDICATORS_COPY` を使う。未指定なら通常の経済DBを読む。
+登録系列の一覧にDBは不要。読取と検証では、既定で[取得した経済DB](#fixed-release-read)を使う。別の作業コピーを読む場合は、両方に同じ `LOCAL_INDICATORS_COPY` を渡す。
 
 | 確認するもの | コマンド |
 | --- | --- |
 | L1の取得元（`source_id`） | `uv run baibai-jobs acquire-economic list` |
 | L2の経済系列（`series_id`、派生系列を含む） | `uv run baibai-engine market-context indicators list` |
-| 指定日までの市場環境 | `uv run baibai-engine market-context reading --asof "${ASOF:?}" ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
+| [指定日を基準に再計算した経済指標](../docs/reference/model-observations.md#reading) | `uv run baibai-engine market-context reading --asof "${ASOF:?}" ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
 | 保存済み経済原本の整合 | `uv run baibai-jobs validate-market-context-stores ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
 
-原本の整合確認はL2の算式やL3の判断の検証ではない。経済原本を更新したときだけ公開する。
+原本の整合確認はL2の算式やL3の判断の検証ではない。
+
+原本の訂正は再取得か明示的な再構築で行う。取得条件はL1、系列や算式はL2で変更する。算式だけの変更で再取得しない。手元の削除はクラウドへ反映せず、経済原本を更新したときだけ公開する。
 
 **PMIの公表翌週。** `uv run python -m tools.pmi_manifest --dry-run` は公式の掲載状況を照会するが、リポジトリの登録表は書き換えない。過去の月に欠けがあっても、検証できた最新の確報はその月だけ登録できる。間の月は欠測のまま残し、最新月の値で補完しない。確認だけならここで終える。更新する場合だけ `uv run python -m tools.pmi_manifest` を別に実行し、終了結果と差分を確認して対象月を取得し、公表値を照合してからcommitする。URL訂正/同URL差替えと抽出式変更を分け、式だけなら保存PDFを再読する。403で通知が省略されてもUNAVAILABLE/Actions失敗は残り、未公表と推定しない。
 
