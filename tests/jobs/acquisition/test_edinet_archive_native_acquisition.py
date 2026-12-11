@@ -489,6 +489,10 @@ def test_xbrl_identity_does_not_satisfy_csv_original(tmp_path):
     assert fixed.read_archive("S100ONE", 1) == xbrl.body
     assert fixed.metadata("S100ONE", 1).received_at_utc == xbrl.received_at
     assert fixed.read_archive("S100ONE", 5) == csv
+    assert {path.name for path in owner.directory.glob("*.object")} == {
+        fixed.metadata("S100ONE", 1).sha256 + ".object",
+        fixed.metadata("S100ONE", 5).sha256 + ".object",
+    }
 
 
 @pytest.mark.parametrize("status", [401, 403])

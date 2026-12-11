@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -265,9 +266,7 @@ class EdinetArchiveL1:
         )
         return self.resume_work()
 
-    def _put(self, key: str, body: bytes, *, etag: str | None) -> None:
-        path = self.directory / (_digest(body) + ".object")
-        write_bytes_atomic(path, body)
+    def _put(self, key: str, path: Path, body: bytes, *, etag: str | None) -> None:
         try:
             self.store.put_file(
                 key,
@@ -286,6 +285,7 @@ class EdinetArchiveL1:
             saved = _read(self.store, key)
             if saved is None or saved[0] != body:
                 raise
+            return
         saved = _read(self.store, key)
         if saved is None or saved[0] != body:
             raise LakePublishError("EDINET archive write outcome is unconfirmed")
@@ -312,7 +312,8 @@ class EdinetArchiveL1:
             raise LakeCASConflict("EDINET archive initialization conflicts with an existing head")
         entries = {item.key: item for item in current.archives}
         for item in incoming.archives:
-            body = (self.directory / (item.sha256 + ".object")).read_bytes()
+            path = self.directory / (item.sha256 + ".object")
+            body = path.read_bytes()
             NativeArchive(item, body)
             previous = entries.get(item.key)
             if previous is not None and previous.sha256 != item.sha256:
@@ -322,7 +323,7 @@ class EdinetArchiveL1:
             key = _body_key(item.sha256)
             existing = _read(self.store, key)
             if existing is None:
-                self._put(key, body, etag=None)
+                self._put(key, path, body, etag=None)
             elif existing[0] != body:
                 raise LakePublishError("EDINET immutable archive hash mismatch")
         candidate = _Head(
@@ -334,6 +335,10 @@ class EdinetArchiveL1:
         )
         body = candidate.body()
         if saved is None or body != saved[0]:
-            self._put(HEAD_KEY, body, etag=saved[1] if saved else None)
+            # 再開時は原本とpendingから最新の索引を組み直す。各世代の全件索引は残さない。
+            with TemporaryDirectory(dir=self.directory) as work:
+                path = Path(work) / "head.json"
+                path.write_bytes(body)
+                self._put(HEAD_KEY, path, body, etag=saved[1] if saved else None)
         pending_path.unlink()
         return FixedEdinetArchives(self.store, body)
