@@ -19,6 +19,9 @@ from baibai_engine.data_collection.providers.edinet.annual_filings import (
     usable_document,
 )
 from baibai_engine.data_collection.providers.edinet.archive_native import FixedEdinetArchives
+from baibai_engine.data_collection.providers.edinet.document_events import (
+    QuarantinedDocumentEvent,
+)
 from baibai_engine.data_collection.providers.edinet.fields import (
     filing_submitted_at,
     is_usable_filing_status,
@@ -100,10 +103,14 @@ def read_comparison_population(
         raise ValueError("filing history cutoff differs from comparison cutoff")
     documents, quarantined = filing_history.filings, filing_history.quarantined
     selected = set(tickers) if tickers is not None else None
-    blocked_tickers = {
-        event.ticker
-        for event in quarantined
-        if event.ticker is not None and event.document_type in COMPARISON_PERIOD_BY_DOC_TYPE
+    events_by_ticker: dict[str, list[QuarantinedDocumentEvent]] = {}
+    for event in quarantined:
+        if event.ticker is not None and event.document_type in COMPARISON_PERIOD_BY_DOC_TYPE:
+            events_by_ticker.setdefault(event.ticker, []).append(event)
+    corrected = {
+        doc["parentDocID"]
+        for doc in documents
+        if doc.get("docTypeCode") in {"130", "170"} and doc.get("parentDocID")
     }
     blocked_ids = {value for event in quarantined for value in (event.doc_id, event.target_doc_id)}
     observations: dict[str, FilingComparisons] = {}
@@ -132,7 +139,10 @@ def read_comparison_population(
         if stamp.date() > as_of or (known_at is not None and stamp > known_at):
             continue
         reason = "comparison_archive_not_received"
-        if ticker in blocked_tickers or doc_id in blocked_ids:
+        if doc_id in blocked_ids or any(
+            doc_id in corrected or not event.precedes_original(doc)
+            for event in events_by_ticker.get(ticker, ())
+        ):
             reason = "comparison_document_events_unresolved"
         elif not usable_document(doc):
             reason = "comparison_document_unavailable"

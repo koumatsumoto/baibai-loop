@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any
 
 from baibai_engine.data_collection.providers.edinet.document_events import (
+    QuarantinedDocumentEvent,
     canonicalize_document_events,
 )
 from baibai_engine.data_collection.providers.edinet.fields import (
@@ -72,6 +73,8 @@ def annual_documents(
             orphan_ticker = parse_sec_code(doc["secCode"])
             _, orphan_end = document_period(doc)
             unresolved.setdefault(orphan_ticker, []).append((event_days.get(key, ""), orphan_end))
+    events_by_ticker: dict[str, list[tuple[str, QuarantinedDocumentEvent]]] = {}
+    corrected = {str(root["docID"]) for key, root in roots.items() if key != root["docID"]}
     for event in quarantined:
         linked = [
             by_id[key]
@@ -91,7 +94,7 @@ def annual_documents(
         )
         if ticker is None:
             continue
-        unresolved.setdefault(ticker, []).append((event_days.get(event.doc_id, ""), None))
+        events_by_ticker.setdefault(ticker, []).append((event_days.get(event.doc_id, ""), event))
     families: dict[str, list[dict[str, Any]]] = {}
     latest: dict[str, tuple[date, str, str]] = {}
     included: set[str] = set()
@@ -114,7 +117,13 @@ def annual_documents(
         if end is None:
             stamp = str(root.get("submitDateTime") or "")
             unknown[ticker] = max(unknown.get(ticker, ("", "")), (stamp, root_id))
-        if str(root["docID"]) in unresolved_roots or any(
+        if root_id in unresolved_roots or any(
+            (not day or not root_submitted or day >= root_submitted)
+            and (root_id in corrected or not event.precedes_original(root))
+            for day, event in events_by_ticker.get(ticker, ())
+        ):
+            continue
+        if any(
             (orphan_end is None or end is None or orphan_end >= end)
             and (not day or not root_submitted or day >= root_submitted)
             for day, orphan_end in unresolved.get(ticker, ())
