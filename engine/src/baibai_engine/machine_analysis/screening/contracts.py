@@ -86,6 +86,13 @@ class USSelectionRow(BaseModel):
     financial: USFinancialSelection | None = Field(default=None, exclude_if=lambda x: x is None)
 
     @property
+    def financial_input_unresolved(self) -> bool:
+        return self.financial is not None and (
+            self.financial.growth.state == "input_unresolved"
+            or self.financial.recovery_input_gap is not None
+        )
+
+    @property
     def admits_research(self) -> bool:
         # Keep the measured technical state even when a proved non-common class is excluded.
         if self.financial is not None and self.financial.common_stock is False:

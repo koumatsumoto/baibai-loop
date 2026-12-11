@@ -28,19 +28,11 @@ from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observati
     SecIssuerFinancialObservations,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ListingKey
-from baibai_engine.machine_analysis.screening.contracts import USSelectionRow
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 _PAGE_SIZE = 24
 _NY = ZoneInfo("America/New_York")
 _ISSUER = TypeAdapter(SecIssuerFinancialObservations)
-
-
-def _financial_input_unresolved(row: USSelectionRow) -> bool:
-    financial = row.financial
-    return financial is not None and (
-        financial.growth.state == "input_unresolved" or financial.recovery_input_gap is not None
-    )
 
 
 def _financial_coverage(connection: Connection, saved: SavedUSDiscoverySelection) -> dict[str, Any]:
@@ -140,7 +132,7 @@ def _read_page(
         matched = tuple(
             row
             for row in saved.result.rows
-            if row.technical_state == "unavailable" or _financial_input_unresolved(row)
+            if row.technical_state == "unavailable" or row.financial_input_unresolved
         )
     elif question is None:
         matched = tuple(admitted)
@@ -236,7 +228,7 @@ def _read_page(
                     bool(r.financial and r.financial.admits_research) for r in saved.result.rows
                 ),
                 "financial_input_unresolved_count": sum(
-                    _financial_input_unresolved(r) for r in saved.result.rows
+                    r.financial_input_unresolved for r in saved.result.rows
                 ),
             }
             if multi
