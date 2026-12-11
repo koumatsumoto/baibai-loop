@@ -57,8 +57,8 @@ def seed_short_reports(store, market: Path, directory: Path) -> None:
                 "DICName": contractor,
                 "FundName": fund,
                 "ShrtPosToSO": ratio,
-                "ShrtPosInShs": shares,
-                "ShrtPosInTrdUnits": units,
+                "ShrtPosShares": shares,
+                "ShrtPosUnits": units,
             }
         )
     at = datetime.fromisoformat(coverage[0])
