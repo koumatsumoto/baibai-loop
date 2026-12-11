@@ -771,6 +771,27 @@ LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize 
 
 `--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。省略時は現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。取扱銘柄一覧を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。[表示生成workflow](../.github/workflows/cloud-materialize.yml)は同じlease内でR2へ表示をアップロードし、取得し直した内容と生成物を照合する。実際の銘柄評価の受入は[市場別の評価を読み戻す手順](#reviewed-opportunities)で別に確認する。
 
+**Dashboard・運用成績の配信本文を確認する。** 下の手順は各画面の認証済みHTTP 200と、現在のR2オブジェクトとのバイト一致だけを確認する。日米の銘柄評価には[市場別の配信検証](#reviewed-opportunities)を使う。
+
+```bash
+(
+  set +x; set -euo pipefail; umask 077
+  export AWS_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:?}" AWS_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY:?}" AWS_DEFAULT_REGION=auto
+  dir=$(mktemp -d); trap 'rm -rf -- "$dir"' EXIT
+  for pair in dashboard:portfolio-dashboard outcomes:outcomes; do
+    route=${pair%:*}; name=${pair#*:}
+    aws s3api get-object --bucket baibai-serving --key "views/$name.json" --endpoint-url "https://${R2_ACCOUNT_ID:?}.r2.cloudflarestorage.com" "$dir/r2" >/dev/null
+    code=$(curl --disable -sS --max-time 30 -o "$dir/web" -w '%{http_code}' --header @- \
+      "https://baibai-loop.koumatsumoto.workers.dev/api/$route" <<<"Authorization: Bearer ${VIEW_PASSWORD:?}")
+    [[ $code == 200 ]] || { echo "/api/$route: HTTP $code（本文は未照合）" >&2; exit 1; }
+    cmp -s "$dir/r2" "$dir/web" || { echo "/api/$route: HTTP 200だがR2と別内容" >&2; exit 1; }
+    printf '/api/%s SHA-256: ' "$route"; sha256sum < "$dir/r2"
+  done
+)
+```
+
+次回は対象attemptの公開ステップ成功直後に実行し、既存の作業記録にrun ID・attempt・照合時刻・出力された2つのSHAだけを残す。これは照合時点の記録で、2オブジェクトの取得は一括ではない。通常のActionsには生成物のSHAが残らず、同一App世代や特定runが書いたことを後追いでは証明できない。
+
 [Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。これを理由に旧形式の互換実装を残さない。
 
 ```bash
