@@ -324,7 +324,9 @@ def test_unsound_annual_supplement_does_not_displace_the_verified_current_anchor
     )
     assert result is not None
     assert isinstance(result.periodic, SecFiscalQuarterInput)
-    assert result.preceding_year is None
+    assert result.preceding_year is not None
+    assert result.preceding_year.current_year == SecReportedDuration(date(2025, 1, 1), _ANNUAL_END)
+    assert result.preceding_year.prior_year is None
 
 
 def test_alternative_revenue_concepts_can_confirm_dates_without_choosing_conflicting_amounts():
@@ -356,7 +358,9 @@ def test_other_concept_cannot_select_one_of_two_competing_operating_prior_period
     )
     assert result is not None
     assert isinstance(result.periodic, SecFiscalQuarterInput)
-    assert result.preceding_year is None
+    assert result.preceding_year is not None
+    assert result.preceding_year.current_year == SecReportedDuration(date(2025, 1, 1), _ANNUAL_END)
+    assert result.preceding_year.prior_year is None
 
 
 def test_a_complete_operating_pair_keeps_its_dates_despite_a_competing_other_concept():
@@ -785,20 +789,28 @@ def test_exact_duplicate_source_spans_and_receipts_are_not_ambiguous():
     assert repeated.periodic.current_quarter == clean.periodic.current_quarter
 
 
-def test_annual_without_prior_comparison_can_anchor_quarter_but_is_not_substituted_for_ttm():
-    quarter, annual, rows = _packet()
-    rows.pop(1)
+def test_quarterly_ttm_after_transition_year_uses_only_its_three_reported_amounts():
+    # Rigetti's FY2022 10-K compares 12 months with 11. Only the full year enters Q1 2023 TTM.
+    annual_end, quarter_end = date(2022, 12, 31), date(2023, 3, 31)
+    annual = _evidence("10-K", sequence=1, end=annual_end)
+    quarter = _evidence("10-Q", sequence=2, end=quarter_end)
+    rows = [
+        _row(annual, date(2022, 1, 1), annual_end, -109_080_000),
+        _row(annual, date(2021, 2, 1), date(2021, 12, 31), -34_129_000),
+        _row(quarter, date(2023, 1, 1), quarter_end, -22_020_000),
+        _row(quarter, date(2022, 1, 1), date(2022, 3, 31), -25_272_000),
+    ]
     result = _select((quarter, annual), rows)
     assert result is not None
     assert isinstance(result.periodic, SecFiscalQuarterInput)
-    assert result.periodic.reporting_quarter == "Q3"
-    assert result.preceding_year is None
-    assert (
-        observe_sec_financial_operands(
-            result.periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
-        ).ttm_operating_income
-        == "prior_fiscal_year_missing"
-    )
+    assert result.preceding_year is not None
+    assert result.preceding_year.prior_year is None
+    income = observe_sec_financial_operands(
+        result.periodic, result.preceding_year, expected_cik=_CIK, cutoff=_CUTOFF
+    ).ttm_operating_income
+    assert isinstance(income, SecTTMOperatingIncome)
+    assert income.amount_usd == Decimal(-105_828_000)
+    assert (income.period.start, income.period.end) == (date(2022, 4, 1), quarter_end)
 
 
 @pytest.mark.parametrize("weeks", [52, 53])

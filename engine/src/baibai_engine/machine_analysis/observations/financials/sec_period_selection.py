@@ -126,7 +126,7 @@ def select_sec_fiscal_periods(
             quarter.prior_ytd.start,
             index,
         ),
-        _annual_input(capture, previous, columns) if columns[1] is not None else None,
+        _annual_input(capture, previous, columns),
     )
 
 

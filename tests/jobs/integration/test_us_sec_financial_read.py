@@ -247,6 +247,9 @@ def originals(target, annual_columns):
     )
 
 
+@pytest.mark.parametrize(
+    "annual_columns", [(date(2024, 1, 1), 137), (date(2024, 2, 1), 137)], ids=["year", "transition"]
+)
 def test_native_filing_and_cover_are_replayed_only_at_their_actual_clocks(target, originals):
     store, period, cover, cutoff = originals
     before_cover = read_fixed_us_sec_financial(
@@ -303,7 +306,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     )
 
 
-@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v23"])
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v24"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -321,7 +324,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v24"
+    assert result.reference == bundle + ":recipe:native-fiscal-v25"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
