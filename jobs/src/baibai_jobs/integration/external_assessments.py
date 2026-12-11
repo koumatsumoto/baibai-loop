@@ -406,12 +406,13 @@ def verify_and_seal(
     prepared = []
     for result in state["plans"]:
         item = load_ready(store, result["reference"])
-        prepared.append((item, result))
-        observations.extend(
+        own = [
             observation
             for stage, _ in item.stages.values()
             for observation in stage.result.observations
-        )
+        ]
+        prepared.append((item, result, own))
+        observations.extend(own)
     retained = (
         same_run_readback
         if same_run_readback is not None and same_run_readback.name == pointer.manifest_sha256
@@ -437,14 +438,9 @@ def verify_and_seal(
             partitions=changed,
         )
     results = []
-    for item, result in prepared:
+    for item, result, own in prepared:
         verify_held(store, handle)
         plan = item.plan
-        own = [
-            observation
-            for stage, _ in item.stages.values()
-            for observation in stage.result.observations
-        ]
         terminal: dict[str, object] = {
             "format": PARTIAL_TERMINAL_FORMAT if item.confirmed_partial else PUBLISHED_FORMAT,
             "plan_sha256": plan.plan_sha256,
@@ -454,15 +450,13 @@ def verify_and_seal(
             "observations": len(own),
             "readback": "verified",
         }
-        if item.confirmed_partial:
+        if item.confirmed_partial or item.cumulative:
             terminal["state_counts"] = item.accounting["state_counts"]
             terminal["receipt_date_coverage"] = receipt_date_coverage(plan, own)
         if item.cumulative:
             terminal["format"] = "external-assessment-integration-ack-v1"
             terminal["reference"] = result["reference"]
             terminal["bundle_receipts"] = result["bundle_receipts"]
-            terminal["state_counts"] = item.accounting["state_counts"]
-            terminal["receipt_date_coverage"] = receipt_date_coverage(plan, own)
             key = acknowledgement_key(plan, result["reference"])
             existing = read_acknowledgement(store, item, result["reference"])
         else:
