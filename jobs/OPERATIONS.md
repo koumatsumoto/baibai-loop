@@ -730,6 +730,8 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 
 [表示生成](../web/backend/src/baibai_web/materialize.py)の入口は二つ。[日次](#daily)はMachine公開成功後、その作業MarketとL2が使った同じ私有の取扱銘柄一覧を渡す。表示だけの更新は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-materialize.yml --ref main`。lease内でApp、現行Marketの日足・立会暦、取扱銘柄一覧を取得する。Runsは読まない。Marketを確認できなければAppだけを使い、一覧だけが読めなければ確認済みの価格と銘柄コードを使う。失敗はrunに残し、旧入力で埋めない。
 
+日次の表示更新に失敗した場合、公開ログの `portfolio_views_failed_stage` でApp取得・表示生成・公開のどこで止まったかを確認する。公開段階には現行 `main` の照合も含まれるため、この表示だけではR2に書き込んだかは分からない。
+
 **生成中に `main` が更新された場合:** `Confirm the generated views are from current main` が `main changed` で失敗し、`Upload serving objects` がスキップされたら、生成済みの表示は公開されていない。[Re-run jobsや `gh run rerun` は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、上記の表示生成だけを現行の `main` で新規起動する。成功済みのApp PUTや日次の再実行は不要。ガードやleaseを迂回せず、新しいrunの現在版確認・表示アップロード・lease返却がすべて成功したことを確認する。
 
 ```bash

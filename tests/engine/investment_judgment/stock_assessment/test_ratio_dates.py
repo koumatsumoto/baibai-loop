@@ -89,6 +89,25 @@ def test_different_operand_dates_need_not_match_the_ratio_date(metric_date):
     )
 
 
+def test_snapshot_ratio_cannot_use_tomorrows_share_count():
+    inputs = inputs_payload(numerator=120_000_000, denominator=1_000_000, denominator_unit="shares")
+    shares = inputs["input_snapshot"]["facts"][-1]
+    shares["fact_kind"] = "shares_outstanding"
+    metric = inputs["derived"]["metrics"][0]
+    metric["as_of"] = inputs["input_snapshot"]["as_of"]
+    moved = deepcopy(shares)
+    moved.update(fact_id="post_split", as_of="2026-09-08", value=2_000_000)
+    inputs["input_snapshot"]["facts"].append(moved)
+
+    # An unused subsequent fact need not block calculating the original 120 yen per share.
+    assert (
+        calculate(CalculationInput.model_validate(inputs))["derived"]["metrics"][0]["value"] == 120
+    )
+    metric.update(as_of="2026-09-08", input_fact_ids=["numerator", "post_split"])
+    with pytest.raises(ValueError, match="metric ratio follows the assessment date"):
+        calculate(CalculationInput.model_validate(inputs))
+
+
 def test_old_pair_hash_readback_and_retry_survive_new_date_check():
     document, review = ratio_pair(price_case=None)
     document["input_snapshot"]["facts"] = [

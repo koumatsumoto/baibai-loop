@@ -156,7 +156,9 @@ def build_parser() -> argparse.ArgumentParser:
     broker_fact_parser.add_argument("--db", type=Path)
     broker_fact_parser.add_argument("--decision-reference")
     broker_fact_parser.add_argument(
-        "--direct-fact", action="store_true", help="explicitly record a buy without a proposal"
+        "--direct-fact",
+        action="store_true",
+        help="draft a human-reported buy using its explicit ticker",
     )
     broker_fact_parser.add_argument(
         "--status", choices=("open", "filled", "cancelled", "expired"), required=True
