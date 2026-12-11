@@ -92,6 +92,35 @@ def test_book_records_the_selected_denominator_not_net_assets_or_edinet_scope():
     assert result.consolidation_basis == "standalone"
 
 
+@pytest.mark.parametrize(
+    ("assets", "ratio", "retained"),
+    [(2000.0, None, False), (None, 0.0, False), (None, 0.6, True), (None, None, True)],
+)
+def test_partial_correction_cannot_leave_a_superseded_book_pair(assets, ratio, retained):
+    initial = row(bps=None)
+    revised = replace(
+        initial,
+        disclosed_at=AS_OF,
+        disclosure_number="q1-correction",
+        total_assets=assets,
+        equity_to_asset_ratio=ratio,
+        cash_eq=120.0,
+    )
+    result = snapshot(revised, initial)
+    assert result.cash_to_market_cap == 120 / 800
+    if retained:
+        assert result.book_equity["disclosure_number"] == "q1"
+        assert result.pbr == pytest.approx(800 / 2400)
+    else:
+        assert result.same_state_equity_yen is None
+        assert result.book_equity is None
+        assert result.pbr is None
+        direct = snapshot(initial, replace(revised, bps=25.0))
+        assert direct.book_equity["method"] == "bps_times_reported_period_shares"
+        assert direct.book_equity["disclosure_number"] == "q1-correction"
+        assert direct.pbr == pytest.approx(800 / 2000)
+
+
 def test_newer_forecast_does_not_redate_retained_book():
     forecast = JQuantsFinancialSummary(
         ticker="1001",

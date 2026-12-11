@@ -160,9 +160,19 @@ def _latest_non_null_row(
 def _latest_complete_row(
     summaries: Sequence[JQuantsFinancialSummary], field_names: Sequence[str]
 ) -> JQuantsFinancialSummary | None:
-    """指定した値を同時に観測した最新行を返す。"""
-
-    return _latest_actual_row(summaries, field_names=field_names)
+    """同じ開示で揃った値が、その会計期でなお有効な行を返す。"""
+    selected = _latest_actual_row(summaries, field_names=field_names)
+    if selected is None:
+        return None
+    period = accounting_period_identity(selected)
+    rows = [row for row in summaries if accounting_period_identity(row) == period]
+    if len(rows) > 1:
+        # 片側だけの訂正で旧組を使い続けず、別開示の値同士も掛け合わせない。
+        for field in field_names:
+            current = _latest_non_null_row(rows, field)
+            if current is None or getattr(current, field) != getattr(selected, field):
+                return None
+    return selected
 
 
 # 1 株当たりで開示される field。期をまたぐ和・差を作れないので TTM 合成へ渡さない。
