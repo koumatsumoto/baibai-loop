@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 
@@ -98,7 +98,6 @@ def _input(tmp_path, ticker, *, fault=None, price="120.0100"):
             "source_json_pointer": f"/bars/{ticker}/0",
         },
     )
-    raw["comparison"]["horizon_et"] = (datetime.now(UTC) + timedelta(days=450)).date().isoformat()
     return raw, manifest, body_path
 
 
