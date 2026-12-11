@@ -40,16 +40,16 @@ uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" publi
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" show --context-id "${NEW_CONTEXT_ID:?}"
 ```
 
-特定の情報締切で個社調査に渡る判断は、発行の読戻しではなく `latest --asof` と `--known-at` で別に確認する。
+## 個社調査の時点で使える判断を選ぶ
+
+日米とも `opportunity evidence` で市場・業種の観測を読めても、Appに保存した市場判断は含まれない。日本株の `selection-context` で個社詳細を開くと、利用できる判断の要点が `saved_market_context_assessment` に入る。本文を読むには、調査と同じ対象日・情報締切を `latest` に指定する。
 
 ```bash
 uv run baibai-engine investment-judgment market-context --db "${APP_DB:?}" latest --asof "${ASOF:?}" --known-at "${AWARE_DATETIME:?}"
 ```
 
-## 選択と履歴
+`latest` は対象日が `--asof` 以前で、`--known-at` までに受け付けた最新の一件を選ぶ。例えば本文の `published_at` が17:59でも、受付が18:02なら、18:00の調査ではその前の判断を使う。該当なしは `null`。選んだ本文に不整合があっても古い判断で代用しない。
 
-新しい保存形式では、対象日がas_of以前で、実際の発行受付が照会のknown_atまでに済んだ一件を選ぶ。本文のpublished_atを前に書いても、発行受付を早めた扱いにはならない。旧本文は申告された時刻で照会・選定に現れることがあるが、当時すでに利用できたことを実受領で証明するものではない。週末の受付を対象日末で切らず、提供元の公表時刻を取得時刻に読み替えない。
+`show` は指定した一件、`history` は全件の保存本文を返す。履歴の先頭が調査時点で使えたとは限らず、本文からは受付時刻や差し替え関係を確認できない。受付時刻のない旧形式では申告時刻で選ぶため、当時の利用可否は断定しない。
 
-市場観測の情報締切は、公開時刻や個社評価の基準時刻とは別に読む。締切の分からない資料に、公開までの新情報を確認済みとして補わない。
-
-exact ID/historyは保存本文・入力・引用・supersedesを検証し、新writer/cutoff/projectionで書換えない。旧抽出を新判断の必須構造にせず、旧runner入力がなければ本文の範囲だけを示す。latestは選択一件の不整合を旧値で埋めず、全L3履歴検査を前提にしない。
+金曜分を週末に受け付けた場合も、金曜末ではなく調査の締切と照らし合わせる。市場判断がどこまでの情報を含むかは本文の `known_at` で確認する。提供元の公表時刻を取得時刻に読み替えず、情報締切が不明なら発行までの新情報を確認済みとみなさない。
