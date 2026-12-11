@@ -168,7 +168,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo ko
 | 確認したいもの | 必要な取得 |
 | --- | --- |
 | L2の観測と日米の候補 | `jobs/scripts/r2_transfer.sh pull-machine`。同じポインタのMarket/Runsを取得し、Marketを展開する。日次用の `--daily-preflight` は付けない。 |
-| 本人報告の取引・入出金 | [Appだけを取得](#application-db-を反映する)。Webの表示生成ではRunsを取得できない。 |
+| 台帳、保存済みの途中調査・市場判断 | [Appだけを取得](#application-db-を反映する)。候補と観測は別途Runsから読む。 |
 | 経済原本も含む作業コピー | [`jobs/scripts/pull.sh`](scripts/pull.sh) はMachine取得後に経済DBを取得する。経済だけ失敗したら、Machineを取り直さず `jobs/scripts/r2_transfer.sh pull-indicators` を使う。 |
 
 Lakeの公開版だけを知りたい場合は次を使う。確認するのはmanifestまでで、データ本体やRunsの確認にはならない。
@@ -229,7 +229,9 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で候補・順位は変えない。
 
-**日本株の調査を途中で保存する場合**は、`baibai-engine investment-judgment company-research` を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
+<a id="company-research"></a>
+
+**日本株の調査を途中で保存する場合**は、[Appの作業コピー](#application-db-を反映する)を用意し、`baibai-engine investment-judgment company-research` を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
 
 ```bash
 uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
@@ -325,16 +327,16 @@ FRED確認state自体の欠落は[通常recheck-source](#経済原本)へ。他s
 
 ## application DB を反映する
 
-空の作業領域へpullし、DBとstores/.r2-generations/baibai.sqlite.etagを同じ組で使う。版は取得した本文と同じ応答から取り、配置前に現正本と異なれば中止する。同じ作業領域に対する `pull-app` が重なった場合、後から来た取得はDB・取得世代を変えずに停止する。別の作業領域やR2側のwriterを止めるロックではない。更新済みの組があれば再pullしない。
+Appは台帳と任意の調査記録の保存先で、[査読済みの銘柄評価](#reviewed-opportunities)とは別に扱う。
 
-Appには本人の報告に基づく取引・資金と、明示依頼で保存する独立の[市場判断](../.agents/skills/market-context-assessment/SKILL.md)がある。個別銘柄の割安評価の保存先ではない。
+取得したDBとETag（既定は `stores/.r2-generations/baibai.sqlite.etag`）を同じ組で使う。版は取得した本文と同じ応答から取り、配置前に現正本と異なれば中止する。同じ作業領域に対する `pull-app` が重なった場合、後から来た取得はDB・取得世代を変えずに停止する。別の作業領域やR2側のwriterを止めるロックではない。更新済みの組があれば再pullしない。
 
-1. **取得**: `R2_STORES_BUCKET=baibai-stores jobs/scripts/r2_transfer.sh pull-app`。この段階は読み取り鍵で足りる。
-2. **作業コピーに記録する**: 本人の取引・入出金は[台帳手順](../.agents/skills/ledger-record/SKILL.md#確認と反映)、依頼を受けた独立の市場判断は[市場判断の手順](../.agents/skills/market-context-assessment/SKILL.md)に従う。保存した対象を同じ作業コピーから読み戻す。
+1. **取得**: Appをまだ取得していない作業ツリーのルートで `R2_STORES_BUCKET=baibai-stores jobs/scripts/r2_transfer.sh pull-app` を実行する。読み取り鍵で足りる。取得後は `APP_DB="$PWD/stores/application/baibai.sqlite"` とし、各CLIに `--db "$APP_DB"` で渡す。`publish.sh` はこの固定パスを読むため、変数だけを変えても別のDBは反映できない。
+2. **作業コピーに記録する**: [本人報告の取引・入出金](../.agents/skills/ledger-record/SKILL.md#確認と反映)、[日本株の途中調査](#company-research)、[明示依頼の市場判断](../.agents/skills/market-context-assessment/SKILL.md)は、それぞれの手順で保存し、同じDBから対象を読み戻す。
    公開前に確認だけ行う場合は `jobs/scripts/publish.sh --bucket baibai-stores --app-only --check` を使う。取得時のETagと現行のR2世代を照合し、作業コピーのスナップショットと台帳を検査する。R2への書込みやWeb更新の起動は行わない。
 3. **本番反映**: 対象の作業コピーと取得時のETagを使い、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" jobs/scripts/publish.sh --bucket baibai-stores --app-only` を実行する。競合時は未反映の変更を保ち、最新の正本に適用し直す。結果が不明なら正本を読み戻し、同じ変更を重ねない。
 
-台帳の反映とWebの表示更新は別。台帳の更新だけが成功したときは、台帳を再送せず[表示生成](#web-serving)を再開する。
+Appの反映と保有・成績の表示更新は別。Appの反映だけが成功したときは、Appを再送せず[表示生成](#web-serving)を再開する。
 <a id="inspect-local-application-db"></a>
 ### ローカルの application DB を確認する
 
@@ -657,15 +659,17 @@ uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}"
 <a id="edinet-research-facts"></a>
 ### EDINET factsの取得と読取
 
-固定releaseから[facts reader](../engine/src/baibai_engine/machine_analysis/observations/financials/edinet_facts/)を使い、文書/ticker/対象JST日とusable_documentを確認する。日末cutoffはintraday PITでなく、未選択は書類不存在を意味しない。segment/debtはdocID・期・連結・通貨を揃え、抽出行だけで全債務/資金余命を確定しない。
+**公開値の確認**では、[固定したリリースを作業用SQLiteに展開](#local-release-hydrate)し、収録された表だけを読む。事業別の数値は `edinet_segment_facts`、返済期限別の元本は `edinet_debt_schedule` にある。いずれも[任意の補足資料](../docs/reference/model-observations.md#edinet-research-facts)で、未収録・抽出0行・値の欠測をゼロとみなさない。
 
-facts scopeはL1取得範囲。L2品質でglobal開始日/docID集合を狭めず、failed/未提供/交代のfamilyも出所と共に保つ。初回annual取得は明示initialize成功後だけ有効化する。途中失敗は同じrefreshで再開し、ticker限定で他社/globalを置換しない。offline extractのinitializeは将来GETを有効にしない。
+銘柄と提出日（JST）で絞り、[訂正・取下げ後も利用できる書類](../engine/src/baibai_engine/data_collection/providers/edinet/annual_filings.py)と `source_doc_id` を照合する。日末の一覧から日中の状態は分からず、対象外でも書類がないとは限らない。比較時は対象期・連結範囲・通貨を揃え、抽出行だけで全債務や資金余命を判断しない。
+
+**年次XBRLの継続取得**は、銘柄を限定せず次の初回取得に成功すると有効になる。途中で失敗したら同じコマンドで再開する。取得範囲はL1で管理し、抽出の成否や `--ticker` 指定で全体の開始日・対象書類を狭めない。
 
 ```bash
 uv run baibai-jobs maintain-market refresh-edinet-facts --asof "${ASOF:?}" --initialize --sqlite-path "${STAGED_MARKET_SQLITE:?}"
 ```
 
-手動refreshのSQLには年次scopeの保存済みXBRLを残すので、再抽出だけなら同じSQLでextract-edinet-factsを使う。大量保有報告のXBRLや財務指標CSVを新規に複写しない。全原本が必要なら[明示cold再構築](#zipscopeの通常取得と固定consumer)を使う。stored_onは初回保存UTC日で公表時刻でない。未対応0行/failedと鮮度を分ける。
+**再抽出**は手動取得に使ったSQLiteで `extract-edinet-facts` を実行する。このコマンドでは `--initialize` を付けても継続取得は始まらない。手動取得で新たに複写するのは年次対象のXBRLだけ。大量保有報告のXBRLや財務指標CSVも必要なら[全原本を再構築する](#zipscopeの通常取得と固定consumer)。`stored_on` は初回保存日（UTC）であり、公表日ではない。抽出失敗や書式未対応による0行と、原本の鮮度は分けて確認する。
 
 <a id="edinet-metrics-revision"></a>
 metric revisionは抽出/選択の意味変更だけで更新し、配置/import/retryやfacts revisionと分ける。隔離copyで保存CSVを再抽出・比較後、同じleaseでfresh pull/hydrate→extract-edinet-metrics→共通公開→固定readback。期待外差/失敗は止め、変更後hydrateや旧copyの本番復元はしない。
@@ -744,7 +748,7 @@ LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize 
   --root "${INPUT_WORKTREE:?確認するAppを置いた作業ツリーのルートを指定}" --output-dir "$LOCAL_VIEWS"
 ```
 
-`--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。`APP_COPY` を設定しただけでは入力は切り替わらず、省略すると現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。取扱銘柄一覧を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。[表示生成workflow](../.github/workflows/cloud-materialize.yml)は同じlease内でR2へ表示をアップロードし、取得し直した内容と生成物を照合する。実際の銘柄評価の受入は[市場別の評価を読み戻す手順](#reviewed-opportunities)で別に確認する。
+`--root` には、確認する `stores/application/baibai.sqlite` がある作業ツリーを指定する。省略時は現在のディレクトリを読む。出力は手元の表示だけで、Appの更新も本番配信もしない。取扱銘柄一覧を固定済みなら `--current-listing-master "$CURRENT_LISTING_MASTER"` で表示名を補える。[表示生成workflow](../.github/workflows/cloud-materialize.yml)は同じlease内でR2へ表示をアップロードし、取得し直した内容と生成物を照合する。実際の銘柄評価の受入は[市場別の評価を読み戻す手順](#reviewed-opportunities)で別に確認する。
 
 [Web workflow](../.github/workflows/web.yml)は `main` push後、UI・Worker・共有契約・Node版・workflowのWeb入力を比較し、変更があれば検証後にWorkerとUIを自動配備する。PRと `main` 以外での手動起動は検証だけ。配信データの公開とは独立しており、新しいデータ形式への切替中に一時的に表示が崩れることは許容する。これを理由に旧形式の互換実装を残さない。
 

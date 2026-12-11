@@ -1,4 +1,4 @@
-"""部分調査の自己完結snapshot。価格評価・Reviewの完成条件は持たない。"""
+"""調査を途中から再開できるように、出典・事実・仮説と残る問いをまとめる。"""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""部分調査の保存・exact読取・有限catalog。Reviewや提案へ自動昇格しない。"""
+"""途中調査は割安判定ではないため、保存しても銘柄評価を公開しない。"""
 
 from __future__ import annotations
 
