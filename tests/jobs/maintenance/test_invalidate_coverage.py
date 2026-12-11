@@ -187,7 +187,7 @@ def test_cli_missing_store_stops_without_provider_or_parent_creation(tmp_path, m
     def unexpected(*args, **kwargs):
         raise AssertionError("provider or configuration accessed")
 
-    monkeypatch.setattr(cli, "load_project_env", lambda: None)
+    monkeypatch.setattr(cli, "load_project_env", unexpected)
     monkeypatch.setattr(cli, "EDINETRefresh", unexpected)
     monkeypatch.setattr(cli.SourceMaintenanceConfig, "from_env", unexpected)
     assert (

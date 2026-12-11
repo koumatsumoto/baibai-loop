@@ -168,12 +168,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     invalidate_parser = subparsers.add_parser(
         "invalidate-coverage",
-        help="invalidate fetch coverage without deleting stored observations",
+        help="clear local SQLite coverage without deleting observations or L1 receipts",
     )
     invalidate_parser.add_argument(
         "--source",
         required=True,
-        help="coverage source name to invalidate (rejected with the known list if unknown)",
+        help="local coverage source; this does not force a native provider request",
     )
     invalidate_parser.add_argument(
         "--start",
@@ -228,8 +228,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    load_project_env()
-
     if args.command == "rebuild-edinet-lists":
         return rebuild_edinet_lists_command(
             sqlite_path=Path(args.sqlite_path),
@@ -238,14 +236,14 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command == "invalidate-coverage":
-        # invalidate-coverage only edits local source_coverage bookkeeping; no
-        # provider credentials are needed.
         return invalidate_coverage_command(
             sqlite_path=Path(args.sqlite_path),
             source=args.source,
             start=_parse_iso_date(args.start) if args.start else None,
             end=_parse_iso_date(args.end) if args.end else None,
         )
+
+    load_project_env()
 
     if args.command == "refresh-tse-capital-policy":
         return refresh_tse_capital_policy_command(
