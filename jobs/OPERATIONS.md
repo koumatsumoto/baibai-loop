@@ -246,7 +246,7 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
 
 **日本株の調査を途中で保存する場合**は、[Appの作業コピー](#application-db-を反映する)を用意し、`baibai-engine investment-judgment company-research` を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
 
-**日米共通の評価を書く。** 評価日の価格・株式クラス・権利を原典で確かめ、口座情報を判断に使わない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。`draft` は作成済みの原稿を検証して表示する。
+**日米共通の評価を書く。** 評価時点で入手できた原典から、株式クラス・権利・無調整価格を確かめる。`quote_date` はその価格の現地立会日、`as_of` は評価日。休場日に評価しても価格の日付は変えない。口座情報は判断に使わない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。`draft` は作成済みの原稿を検証して表示する。
 
 ```bash
 uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
