@@ -64,8 +64,10 @@ GETが成功しても実行が完了したとは限らない。`status: complete
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
-  --jq '.jobs[] | {name, status, conclusion}'
+  --jq '.jobs[] | {name, status, conclusion, failed_steps: [.steps[]? | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name]}'
 ```
+
+`failed_steps` は失敗・取消・時間切れになった工程名。空でも未実行の工程は成功ではない。`daily` で失敗したのが保有Web表示だけなら、対象attemptのMachine公開・受領の確定（seal）・lease解放を確認し、[表示だけを再開する](#web-serving)。日次やAppを再送しない。市場ごとの新規採用か前回分の保持かは、ジョブの成否ではなく公開結果で判断する。`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
 
 手動の `asof` は日本株の[モデル基準日](src/baibai_jobs/schedule.py)で、米国の立会日や全sourceの観測日ではない。省略時は元の実行作成日（日本時間）。日本株の価格はこの日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も前日指定は不要で、別の日を評価したいときだけ `-f asof=YYYY-MM-DD` を加える。定期実行では元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。
 
