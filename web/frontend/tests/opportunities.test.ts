@@ -33,7 +33,7 @@ describe('published opportunities', () => {
   it('shows a reviewed comparison, not an order or allocation, and leaves unestimated results blank', () => {
     const saved = parseOpportunityView(frame, 'us')
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
-    expect(html).toContain('割安度は未確定')
+    expect(html).toContain('割安の判断は未確定')
     expect(html).toContain('100.00 USD')
     expect(html).toContain('110.00 USD')
     expect(html).toContain('9.09%')
@@ -50,7 +50,7 @@ describe('published opportunities', () => {
     ['jp', 'JP', 'JPY'], ['us', 'US', 'USD'],
   ] as const)('%s conclusion contract', (route, market, currency) => {
     it.each([
-      ['supported', '割安の根拠あり'], ['not_supported', '割安の根拠なし'], ['undetermined', '割安度は未確定'],
+      ['supported', '割安の根拠あり'], ['not_supported', '割安の仮説を支持せず'], ['undetermined', '割安の判断は未確定'],
     ])('shows the published conclusion in both the list and detail (%s)', (conclusion, label) => {
       const view = parseOpportunityView({ ...frame, market, items: [{ ...item, market, currency, conclusion }] }, route)
       const list = renderToStaticMarkup(createElement(MemoryRouter, null,
@@ -70,7 +70,7 @@ describe('published opportunities', () => {
   it('leads with the conclusion and rationale and links directly to its single countercase', () => {
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
-    expect(headings.slice(0, 3)).toEqual(['割安度は未確定', '評価の根拠', '価格と評価価値'])
+    expect(headings.slice(0, 3)).toEqual(['割安の判断は未確定', '評価の根拠', '価格と評価価値'])
     expect(html).toContain('href="#countercase">この評価への反証を読む</a>')
     expect(html).toContain('id="countercase" tabindex="-1">反証</h3>')
     expect(headings.filter(title => title === '反証')).toHaveLength(1)
@@ -135,7 +135,7 @@ describe('published opportunities', () => {
     const html = render({ ...item, expected_return: '0', value_discount: '0.20' })
     expect(html).toContain('基準価格 100.00 USD（2026-12-08）')
     expect(html).toContain('評価基準日 2026-12-09 · 評価期間末 2027-12-09')
-    expect(html).toContain('割安度は未確定')
+    expect(html).toContain('割安の判断は未確定')
     expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
     expect(html).toContain('評価時点の価値に対する割安度 20%')
     expect(html).toContain('期待収益率（期間累計） 0%')

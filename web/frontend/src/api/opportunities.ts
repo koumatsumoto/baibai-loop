@@ -43,8 +43,8 @@ export function publicOpportunityEvidence(value: string | null | undefined): str
 
 export const OPPORTUNITY_CONCLUSIONS = {
   supported: '割安の根拠あり',
-  not_supported: '割安の根拠なし',
-  undetermined: '割安度は未確定',
+  not_supported: '割安の仮説を支持せず',
+  undetermined: '割安の判断は未確定',
 } as const satisfies Record<OpportunityItem['conclusion'], string>
 
 // The report always displays the full roster, independently of which models the author assessed.
