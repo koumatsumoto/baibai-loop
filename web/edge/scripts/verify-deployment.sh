@@ -109,4 +109,4 @@ if [[ "${http_status}" != 308 ]]; then
   exit 1
 fi
 
-printf 'HTTP smoke verified %s current API routes, protected negative probes, and HTTPS redirect; publication contents were not checked\n' "${#paths[@]}"
+printf 'HTTP smoke verified status and headers for %s API paths and negative probes; HTTP origin returned 308. Redirect target and response bodies not checked.\n' "${#paths[@]}"
