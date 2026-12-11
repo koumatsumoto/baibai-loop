@@ -1,4 +1,4 @@
-"""現行Operation用の明示生成fixture。未指定モデルや流動性を作らない。"""
+"""未指定のモデルや流動性を補うと、根拠の不足を検証できない。"""
 
 import sqlite3
 from contextlib import closing
