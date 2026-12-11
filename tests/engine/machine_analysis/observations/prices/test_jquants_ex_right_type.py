@@ -10,6 +10,7 @@ from tests.helpers.price_native import project_price_records
 
 from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.prices.adjusted_prices import read_price_bars
+from baibai_engine.machine_analysis.observations.prices.price_basis import share_unit_factor
 from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsAdjustmentFactorEvent,
     JQuantsDailyBar,
@@ -111,7 +112,7 @@ def test_provider_market_cap_survives_sqlite_and_lake_without_price(tmp_path, ra
 
 @pytest.mark.parametrize("kind", ["1", "2", "3", "unknown-future-kind"])
 @pytest.mark.parametrize("close", [None, 100.0])
-def test_adjusted_readers_reject_reported_action_without_factor(tmp_path, kind, close):
+def test_missing_reported_factor_limits_adjusted_history_to_the_ex_date(tmp_path, kind, close):
     start, action, end = date(2026, 10, 13), date(2026, 10, 14), date(2026, 10, 15)
     database = tmp_path / "market.sqlite"
     rows = [
@@ -128,8 +129,17 @@ def test_adjusted_readers_reject_reported_action_without_factor(tmp_path, kind, 
     ]
     project_price_records(database, rows)
     before = database.read_bytes()
-    with pytest.raises(JQuantsProviderError, match="no usable adjustment factor"):
-        read_price_bars(database, tickers=("1301",), start=start, end=end)
+    (event,) = read_adjustment_factor_bars(database, start, end)
+    assert (event.traded_at, event.ex_right_type, event.adjustment_factor) == (action, kind, None)
+    assert share_unit_factor(event) == (1.0 if kind == "3" else None)
+    assert read_adjustment_factor_bars(database, start, start) == []
+    before_action = read_price_bars(database, tickers=("1301",), start=start, end=start)["1301"]
+    assert [(bar.traded_at, bar.price) for bar in before_action] == [(start, 200.0)]
+    post_action = ([] if close is None else [(action, close)]) + [(end, 100.0)]
+    adjusted = read_price_bars(database, tickers=("1301",), start=start, end=end)["1301"]
+    assert [(bar.traded_at, bar.price) for bar in adjusted] == post_action
+    raw = read_daily_bars(database, start, end)
+    assert [(bar.traded_at, bar.close) for bar in raw] == [(start, 200.0), *post_action]
     assert database.read_bytes() == before
 
 
@@ -217,10 +227,8 @@ def test_boolean_factor_is_not_a_numeric_action_or_market_cap(tmp_path, value, k
             "SELECT close, adjustment_factor, market_cap_million_yen FROM jquants_daily_bars"
         ).fetchone() == (100.0, None, None)
     if kind is not None:
-        with pytest.raises(JQuantsProviderError, match="corrupt adjustment factor"):
-            read_adjustment_factor_bars(database, day, day)
-        with pytest.raises(JQuantsProviderError, match="no usable adjustment factor"):
-            read_price_bars(database, start=day, end=day)
+        (event,) = read_adjustment_factor_bars(database, day, day)
+        assert (event.ex_right_type, event.adjustment_factor) == (kind, None)
     else:
         assert read_adjustment_factor_bars(database, day, day) == []
-        assert read_price_bars(database, start=day, end=day)["1301"][0].price == 100.0
+    assert read_price_bars(database, start=day, end=day)["1301"][0].price == 100.0

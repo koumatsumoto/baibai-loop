@@ -122,6 +122,7 @@ def test_new_empty_response_withdraws_all_old_rows(tmp_path):
     "invalid",
     [
         pytest.param({"C": 0.0}, id="zero-close"),
+        pytest.param({"C": 110.0, "AdjFactor": None, "ExRT": "1"}, id="one-missing-action-factor"),
         pytest.param({"C": -100.0}, id="negative-close"),
         pytest.param({"Code": True}, id="boolean-code"),
         pytest.param({"Date": "2026-11-02junk"}, id="junk-date"),
@@ -207,7 +208,13 @@ def test_invalid_native_prices_do_not_enter_market_model_populations(tmp_path, i
             )
         )
     broken = generation.result("market_context", "1301").payload
-    if "C" in invalid:
+    if "ExRT" in invalid:
+        assert broken["price"]["resolved_date"] == as_of.isoformat()
+        assert broken["price"]["close"] == 110.0
+        path = generation.result("technical_analysis", "1301").payload["price_path"]
+        assert path["current_price"] == 110.0
+        assert path["observations"]["R20"]["coverage"]["complete"] is False
+    elif "C" in invalid:
         assert broken["price"]["resolved_date"] == as_of.isoformat()
         assert broken["price"]["close"] is None
     else:

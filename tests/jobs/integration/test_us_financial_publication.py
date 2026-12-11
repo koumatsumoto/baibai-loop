@@ -84,7 +84,13 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None, previo
     concepts = data["facts"]["us-gaap"]
     sales = concepts["Revenues"]["units"]["USD"]
     concepts["OperatingIncomeLoss"] = {
-        "units": {"USD": [{**point, "val": val} for point, val in zip(sales, income, strict=True)]}
+        "units": {
+            "USD": [
+                {**point, "val": val}
+                for point, val in zip(sales, income, strict=True)
+                if val is not None
+            ]
+        }
     }
     raw = dumps(data).encode()
     filing = replace(
@@ -374,6 +380,28 @@ def _with_price(ready, target, *, rebound=False):
         for r in ready.technical.rows
     )
     return replace(ready, technical=replace(ready.technical, models=(model,), rows=rows))
+
+
+@pytest.mark.parametrize(("income", "has_current"), [((30, None), True), ((None, 10), False)])
+def test_input_review_distinguishes_current_margin_from_missing_comparison(
+    tmp_path, income, has_current
+):
+    ready = _financial_input(income=income)
+    target = ready.technical.rows[0].target
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, _with_price(ready, target)) == "published"
+    saved = read_publication(path=path, market="US")
+    member = next(r for r in saved.selection.result.rows if r.instrument_id == target.instrument_id)
+    assert member.financial.growth.state == "input_unresolved"
+    assert not member.admits_research
+    gaps = _read(path, question="input_gap")
+    visible = next(r for r in gaps["subjects"] if r["instrument_id"] == target.instrument_id)
+    reasons = visible["financial"]["growth"]["missing"]
+    assert reasons == list(member.financial.growth.missing)
+    assert "quarter_operating_margin_increase" in reasons
+    assert ("quarter_operating_margin_observed" in reasons) is not has_current
+    assert not visible["admits_research"]
+    assert _read(path)["candidates"] == []
 
 
 def test_input_review_explains_a_financial_gap_even_with_a_price_without_admitting_it(tmp_path):

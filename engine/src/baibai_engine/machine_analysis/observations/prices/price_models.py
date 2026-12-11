@@ -85,7 +85,8 @@ class JQuantsAdjustmentFactorEvent:
 
     ticker: str
     traded_at: date
-    adjustment_factor: float
+    # A reported action may have no usable ratio; never substitute a unit factor.
+    adjustment_factor: float | None
     ex_right_type: str | None = None
 
     @field_validator("ticker", mode="before")
@@ -95,9 +96,8 @@ class JQuantsAdjustmentFactorEvent:
 
     @field_validator("adjustment_factor")
     @classmethod
-    def _finite_adjustment_factor(cls, value: float) -> float:
+    def _finite_adjustment_factor(cls, value: float | None) -> float | None:
         validated = validate_finite(value)
-        assert validated is not None
-        if validated <= 0:
+        if validated is not None and validated <= 0:
             raise ValueError("adjustment_factor must be positive")
         return validated

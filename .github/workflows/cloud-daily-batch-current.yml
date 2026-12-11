@@ -256,21 +256,25 @@ jobs:
         run: |
           # Validation errors may include private application payloads.
           umask 077
-          set +e
-          (
-            set -e
-            jobs/scripts/r2_transfer.sh pull-app
-            args=(--output-dir "$RUNNER_TEMP/serving")
-            if [[ "${LISTING_MASTER_AVAILABLE:-false}" == true ]]; then
-              args+=(--current-listing-master "$RUNNER_TEMP/current-listing-master.json")
-            fi
-            uv run python -m baibai_web.materialize "${args[@]}"
-            jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" --require-current-main
-          ) > "$RUNNER_TEMP/portfolio-views-private.log" 2>&1
-          code=$?
-          set -e
-          printf 'portfolio_views_exit_code=%s\n' "$code"
-          exit "$code"
+          private_log="$RUNNER_TEMP/portfolio-views-private.log"
+          : > "$private_log"
+          private_step() {
+            local stage="$1" code
+            shift
+            "$@" >> "$private_log" 2>&1 || {
+              code=$?
+              printf 'portfolio_views_failed_stage=%s\nportfolio_views_exit_code=%s\n' "$stage" "$code"
+              exit "$code"
+            }
+          }
+          private_step pull-app jobs/scripts/r2_transfer.sh pull-app
+          args=(--output-dir "$RUNNER_TEMP/serving")
+          if [[ "${LISTING_MASTER_AVAILABLE:-false}" == true ]]; then
+            args+=(--current-listing-master "$RUNNER_TEMP/current-listing-master.json")
+          fi
+          private_step materialize uv run python -m baibai_web.materialize "${args[@]}"
+          private_step upload-portfolio-views jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" --require-current-main
+          printf 'portfolio_views_exit_code=0\n'
 
       - name: Release publication lease
         id: lease-release

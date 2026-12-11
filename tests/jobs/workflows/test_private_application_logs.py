@@ -105,6 +105,13 @@ def _run_steps(steps, tmp_path, env):
     return results
 
 
+def _public_result(workflow, code, failed_stage=""):
+    if workflow != "daily":
+        return ""
+    failed = f"portfolio_views_failed_stage={failed_stage}\n" if failed_stage else ""
+    return f"{failed}portfolio_views_exit_code={code}\n"
+
+
 @pytest.mark.parametrize("fail_at", ["", "pull-app", "materialize", "upload-portfolio-views"])
 def test_command_output_stays_private_and_failure_stops_later_commands(
     tmp_path, application_workflow, fail_at
@@ -113,9 +120,7 @@ def test_command_output_stays_private_and_failure_stops_later_commands(
     results = _run_steps(steps, tmp_path, {**_portfolio_commands(tmp_path), "FAIL_AT": fail_at})
     expected = 23 if fail_at else 0
     assert results[-1].returncode == expected
-    assert "".join(item.stdout for item in results) == (
-        f"portfolio_views_exit_code={expected}\n" if name == "daily" else ""
-    )
+    assert "".join(item.stdout for item in results) == _public_result(name, expected, fail_at)
     assert all(item.stderr == "" for item in results)
     commands = ["pull-app", "materialize", "upload-portfolio-views"]
     if fail_at:
@@ -178,9 +183,7 @@ def test_real_materialize_protects_private_validation_and_preserves_success(
     results = _run_steps(steps, tmp_path, env)
     assert results[-1].returncode == direct.returncode
     assert canary not in "".join(item.stdout + item.stderr for item in results)
-    assert "".join(item.stdout for item in results) == (
-        f"portfolio_views_exit_code={direct.returncode}\n" if name == "daily" else ""
-    )
+    assert "".join(item.stdout for item in results) == _public_result(name, direct.returncode)
     assert all(item.stderr == "" for item in results)
     commands = ["pull-app", "materialize", "upload-portfolio-views"]
     for directory in ("direct", "serving"):
@@ -233,8 +236,8 @@ def test_real_materialize_write_failure_stays_private_and_stops_upload(
     results = _run_steps(steps, root, env)
 
     assert results[-1].returncode == direct.returncode
-    assert "".join(item.stdout for item in results) == (
-        f"portfolio_views_exit_code={direct.returncode}\n" if name == "daily" else ""
+    assert "".join(item.stdout for item in results) == _public_result(
+        name, direct.returncode, "materialize"
     )
     assert all(item.stderr == "" for item in results)
     assert canary not in "".join(item.stdout + item.stderr for item in results)

@@ -149,6 +149,8 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
         raise ValueError("derived metric_id must be unique")
     results = []
     for metric in metrics:
+        if metric.as_of > snapshot.as_of:
+            raise ValueError(f"metric {metric.metric_id} follows the assessment date")
         value, errors = ratio_value_from_facts(
             metric_id=metric.metric_id,
             input_fact_ids=metric.input_fact_ids,
