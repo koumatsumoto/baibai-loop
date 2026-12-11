@@ -173,6 +173,12 @@ def test_equal_recheck_uses_existing_l2_but_not_old_confirmation(tmp_path):
         store.get_keys.count(f"{MARGIN_ALERTS_INPUT.prefix}selections/{prior_selection}.json") == 1
     )
     assert second.new_objects == 0
+    with closing(sqlite3.connect(market)) as conn:
+        assert conn.execute(
+            "SELECT fetched_at_utc FROM source_coverage "
+            "WHERE source='jquants_margin_alerts' AND coverage_end=?",
+            (DAY.isoformat(),),
+        ).fetchall() == [((AT + timedelta(hours=1)).isoformat(),)]
     cold = tmp_path / "cold.sqlite"
     materialize_saved_input(store, saved, output=cold)
     assert rows(market) == rows(cold)
