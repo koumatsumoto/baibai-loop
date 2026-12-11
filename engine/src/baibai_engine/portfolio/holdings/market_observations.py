@@ -1,21 +1,7 @@
-"""資本確認工程で市場quote・権利単位・発注営業日の読み取り入力を産む。
+"""保有資産の評価と運用成績の計算に使う終値・株数の基準・取引日を読む。
 
-The read-only market runtime copy supplies both the previous business-day close
-for a judgment instant and same-date holding-basis closes.
-
-Portfolio/Position owns this quote and share-basis reader; Research consumes it
-without making Portfolio/Position depend on Research. Storage observations owns
-the physical schema version; these read-only queries use that contract directly.
-An absent store or genuinely missing observation has no value. Schema mismatches
-and SQL errors propagate; they are not ordinary missing market data.
-
-For target-session planning, the resolved price is the raw/unadjusted ``close`` on the full-universe
-daily bars' latest observed market-wide date eligible at that instant (today at or
-after its session close, otherwise prior). This reader does not certify full-market coverage. A
-missing ticker row or NULL ``close`` on that exact date returns no price; an older
-ticker row is never used as a substitute. A raw quote is an observation, not a
-claim that its price/share basis matches another date. Consumers check that
-relationship over the required period, separately from reading the price.
+銘柄ごとに古い値で補うと評価日が混在するため、市場全体で観測した直近取引日の
+未調整終値だけを使う。価格や株数を期間内で比較できるかは、終値の取得とは別に判定する。
 """
 
 from __future__ import annotations
