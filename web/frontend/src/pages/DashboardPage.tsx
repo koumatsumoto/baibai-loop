@@ -401,7 +401,9 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
         </TableCell>
         <TableCell className="text-right">{reservation.side === 'sell' ? '—' : <YenAmount className="font-medium" value={reservation.reserved_yen} />}</TableCell>
         <TableCell className="pr-5 text-right sm:pr-6">
-          {reservation.expiry_label ?? '未指定'}
+          {reservation.expiry_label ?? (reservation.expires_at === null ? '未指定' : (
+            <time dateTime={reservation.expires_at}>{formatJstDateTime(reservation.expires_at)} JST</time>
+          ))}
           {reservation.expires_at !== null && Date.parse(reservation.expires_at) < generatedTime && (
             <span className="mt-1 block whitespace-normal text-xs text-muted-foreground">期限経過・結果未確認</span>
           )}

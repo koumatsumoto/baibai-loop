@@ -21,6 +21,7 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_document_sto
     ObservedFilingHistory,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv import (
+    csv_amount_text,
     read_csv_zip_rows,
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_models import EdinetMetricRecord
@@ -154,12 +155,12 @@ def _periods(
         amounts = {}
         for key, tag in _TAGS.items():
             found = [
-                (r["ユニットID"], (r["値"] or "").strip())
+                (r["ユニットID"], r["値"])
                 for r in rows
                 if r["コンテキストID"] == context and r["要素ID"] == "jpigp_cor:" + tag
             ]
             try:
-                values = {int(value) for unit, value in found if unit == "JPY"}
+                values = {int(csv_amount_text(value)) for unit, value in found if unit == "JPY"}
                 amount = (
                     values.pop() if len(values) == 1 and all(u == "JPY" for u, _ in found) else None
                 )

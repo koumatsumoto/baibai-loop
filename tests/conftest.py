@@ -7,15 +7,20 @@ from uuid import uuid4
 
 import pytest
 
+from baibai_engine.storage.paths import (
+    APPLICATION_DB_PATH,
+    INDICATORS_DB_PATH,
+    MARKET_DB_PATH,
+    RUNS_DB_PATH,
+)
+
 # Redirect App/run defaults through env; explicit paths and shell transfers can bypass
 # that redirect. `r2_transfer.sh` resolves store paths from its own checkout, so the
 # session fingerprint below also watches all canonical DB paths. It detects common
 # mutations after the test run; it neither prevents I/O nor proves no store was read.
-_REAL_DB_DEFAULTS = (
-    Path("stores/application/baibai.sqlite"),
-    Path("stores/screening/runs.sqlite"),
-    Path("stores/market_context/indicators.sqlite"),
-    Path("stores/market/market.sqlite"),
+_REAL_DB_DEFAULTS = tuple(
+    Path(__file__).resolve().parents[1] / relative
+    for relative in (APPLICATION_DB_PATH, RUNS_DB_PATH, INDICATORS_DB_PATH, MARKET_DB_PATH)
 )
 
 
