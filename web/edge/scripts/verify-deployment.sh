@@ -74,6 +74,9 @@ request() {
     printf '%s %s: unexpected CORS response header\n' "${label}" "${path}" >&2
     return 1
   fi
+  if [[ "${expected_status}" == *'|'* ]]; then
+    printf '%s: HTTP %s (accepted: %s)\n' "${path}" "${status}" "${expected_status}"
+  fi
 }
 
 # Verify the same route inventory that the Worker and generated view tests use.
@@ -106,4 +109,4 @@ if [[ "${http_status}" != 308 ]]; then
   exit 1
 fi
 
-printf 'verified %s current API routes, protected negative probes, and HTTPS redirect\n' "${#paths[@]}"
+printf 'HTTP smoke verified %s current API routes, protected negative probes, and HTTPS redirect; publication contents were not checked\n' "${#paths[@]}"
