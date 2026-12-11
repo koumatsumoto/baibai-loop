@@ -587,7 +587,7 @@ uv run baibai-jobs jquants-financial-native acquire --directory "${NEW_WORK:?新
 <a id="calendar-native-l1"></a>
 **取扱銘柄一覧と取引暦。** [外部評価](#external-assessment-acquisition)の照会対象と、価格・信用などが使う立会日は別に決める。取引暦が不明・一部受領なら、休場とはみなさない。
 
-masterは明示した日付を取得し、過去L2を使わない。`jquants-master-native acquire --asof`は指定日の間を埋めず、未来日を拒否する。calendarの明示取得は他source/L2/release不要で、必要範囲を指定する。空/partialを成功へ変えない。
+masterは明示した日付を取得し、過去L2を使わない。`jquants-master-native acquire --asof`は指定日の間を埋めず、未来日を拒否する。取引暦の日次取得は対象日の7日前から45日後までの未受領日だけを照会する。窓外の過去日に欠けがあっても当日分を止めない。過去の暦が必要な場合は `jquants-calendar-native acquire --start … --end …` に期間を指定する。いずれも空応答や一部受領を完了とは扱わない。
 
 日付不正で利用できないcalendar原本も残す。新しい価格の休場証拠は対象日・日別内容SHA・区分を採用原本と照合し、旧Selectionの再生は休場判定の要件にしない。日付契約の切替時は、既存headを固定して有効な採用日をすべて原本と照合する。価格の休場候補だけでなく、取引日を使う信用・取扱銘柄一覧等の経路も同じ暦を参照するため。旧取得処理が残っていないこととhead同一性を確認し、不一致があれば該当期間だけ新しい受領として明示訂正する。通常dailyで全期間は再取得しない。
 
