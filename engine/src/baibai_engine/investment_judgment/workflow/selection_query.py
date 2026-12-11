@@ -391,8 +391,7 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
         dict[str, Any],
         project_generated_inputs(models, full_growth_tickers=detail_targets),
     )
-    # Selection未保存のcontextは、現存する固定generationを参照する。
-    # prepare後の投影だけがapplication DB内のSelectionを参照できる。
+    # 省略した入力は、抜粋の並びに依存せず元の生成データから引けるようにする。
     for name, identity in models.inputs.items():
         if identity.kind == "native_l1":
             entry = model_inputs["analysis_source"]["inputs"][name]
@@ -425,8 +424,7 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             and model.subject in detail_targets
             and (security := model_inputs["securities"].get(model.subject)) is not None
         ):
-            # These notes belong only to selection; the fixed workspace projection
-            # must stay byte-identical when resumed against the same saved inputs.
+            # 比較上の注意は調査用の表示に添え、保存した財務モデル自体は変えない。
             _label_selected_annual_ratios(payload)
             warning = _valuation_price_warning(model.payload)
             if warning is not None:
