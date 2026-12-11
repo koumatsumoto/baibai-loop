@@ -56,6 +56,7 @@ uv run lint-imports
 | 変更した契約 | 最初のテスト |
 | --- | --- |
 | 受領の読戻しとseal | [JPX原本・投影のseal](../tests/jobs/publication/test_jpx_verification.py) |
+| [経済指標の読取](../jobs/OPERATIONS.md#指標観測とregistryの修正) | [公表日で選ぶ系列と後日改定を含む系列の違い](../tests/engine/machine_analysis/observations/economic_indicators/test_indicator_owner_read.py) |
 | 探索の問いとページ送り | [入力不足・分類・固定した個社比較](../tests/engine/investment_judgment/workflow/test_discovery_questions.py) |
 | 日米の評価を記録・表示する境界 | [同じ本文の独立査読・保存と市場別読戻し](../tests/integration/test_opportunity_system.py) |
 
@@ -84,4 +85,4 @@ npm --prefix web/edge run typecheck
 npm --prefix web/edge test
 ```
 
-`npm --prefix web/frontend run dev` は画面資産だけを配信し、APIやSQLiteには接続しない。割安評価の公開・認証APIの読戻し・実画面の確認は[銘柄評価の運用](../jobs/OPERATIONS.md#reviewed-opportunities)、資産状況の表示更新は[保有・運用Web](../jobs/OPERATIONS.md#web-serving)へ。経済指標の変更では[保存観測の確認](../jobs/OPERATIONS.md#指標観測とregistryの修正)も参照する。
+`npm --prefix web/frontend run dev` は画面資産だけを配信し、APIやSQLiteには接続しない。割安評価の公開・認証APIの読戻し・実画面の確認は[銘柄評価の運用](../jobs/OPERATIONS.md#reviewed-opportunities)、資産状況の表示更新は[保有・運用Web](../jobs/OPERATIONS.md#web-serving)へ。

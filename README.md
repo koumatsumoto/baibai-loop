@@ -10,7 +10,7 @@
 | 日米の査読済み銘柄評価を見る・保存する | [銘柄評価画面](web/README.md#表示の意味)／[銘柄評価の保存と配信](jobs/OPERATIONS.md#reviewed-opportunities) |
 | 日米の候補や指定銘柄の割安度を調べる | [判断の基準](docs/doctrine.md) → [原典・市場環境・反証の調べ方](.agents/skills/investment-judgment/SKILL.md) |
 | 米国株の一次資料・USD建ての調査方法を確かめる | [終値・企業開示・独立査読](docs/reference/us-research-mvp.md) |
-| 市場環境を調べる | [市場判断](.agents/skills/market-context-assessment/SKILL.md) |
+| 市場環境を調べる | [保存済みの経済指標を読む](jobs/OPERATIONS.md#指標観測とregistryの修正)／[市場判断を発行する（明示依頼時のみ）](.agents/skills/market-context-assessment/SKILL.md) |
 | 自分の取引を記録し、保有や成績を見る | [本人報告に基づく台帳](.agents/skills/ledger-record/SKILL.md)／[資産状況](web/README.md#表示の意味) |
 
 リポジトリの変更時は[AGENTS.md](AGENTS.md)に従う。

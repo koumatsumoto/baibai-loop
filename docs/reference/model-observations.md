@@ -191,9 +191,9 @@ Company Research factsは年次/訂正と比較年度の任意入力。外部/�
 <a id="reading"></a>
 ## 経済Reading
 
-[固定観測とdated規則](../../engine/src/baibai_engine/machine_analysis/generation/runners/market_reading.py)による記述で、regime/合成score/売買signalではない。水準/前年比・窓・観測数・samplingを読み、履歴不足/stale/失敗/分布端を分ける。latestは保存最終観測、公表見込みはcadence/lag推定で、現在値/公式calendarを保証しない。L2系列を原本storeへ複製しない。
+経済指標の水準や前年比は、集計期間・観測数・頻度と合わせて読む。観測のない日を補わず、履歴不足・更新の遅れ・取得失敗を、値が分布の端にある場合と区別する。最新値は対象期間内の最後の観測で、次回公表日は推定。相場の総合点や売買の合図ではない。
 
-暦日を人工補完しない。`recomputed_from_current_store`は後日取得/改訂込みでResearchのknown_atを適用しない。公表vintageを持つsourceだけ対象日で制限し、bulk受領時計で当時既知の履歴を一律に落とさない。
+`--asof` は観測の基準日であり、調査の情報締切（`known_at`）ではない。[現在の保存値から再計算する](../../engine/src/baibai_engine/machine_analysis/generation/runners/market_reading.py)ため、公表日で版を選べる系列だけをその日までの公表分に絞る。一括取得の日時は公表日とは限らず、後日の改定を含む場合がある。L2の計算結果を[原本](../architecture.md#store-authority)に書き戻さない。
 
 比較窓内に最新の水準があっても比較可能な正の前年値がなければ、最新前年比とその順位は不明のままにする。十分な分布履歴がある場合も起こり、取得失敗や原本非公表の原因を計算結果だけで決めない。計算時の説明は既存notesで共有表/CLIへ渡し、旧保存Reading・Selectionへ後補完しない。前月/前々月や13か月の変化で前年比を代用しない。
 
