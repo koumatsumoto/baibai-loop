@@ -184,6 +184,15 @@ def decide_outcome(
     return OUTCOME_FAILED
 
 
+def _notice_date(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
 def render_generation(notice: Mapping[str, object]) -> list[str]:
     """Report only results from a confirmed joint Machine/Lake publication."""
 
@@ -205,14 +214,9 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
     if us_adoption is not None and us_status != "absent":
         publications = notice.get("screening_publications")
         header = publications.get("US") if isinstance(publications, Mapping) else None
-        day = header.get("model_as_of") if isinstance(header, Mapping) else None
-        if isinstance(day, str):
-            try:
-                price_session = date.fromisoformat(day)
-            except ValueError:
-                pass
-            else:
-                us_adoption += f" / 価格立会日: {price_session.isoformat()}"
+        day = _notice_date(header.get("model_as_of")) if isinstance(header, Mapping) else None
+        if day:
+            us_adoption += f" / 価格立会日: {day}"
     us_lines = [] if us_adoption is None else [f"米国株選抜（Runs）: {us_adoption}"]
     summary = notice.get("screening_summary")
     pool = summary.get("planned_stocks") if isinstance(summary, dict) else None
@@ -229,7 +233,15 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
     if isinstance(coverage, dict):
         valid, universe = coverage.get("valid_count"), coverage.get("universe_count")
         if type(valid) is int and type(universe) is int and 0 <= valid <= universe:
-            lines.append(f"日本株の同日価格観測: 適格{valid}/{universe}社")
+            price_line = f"日本株の価格観測: 適格{valid}/{universe}社"
+            # 照合基準日はモデル対象日とも、個別銘柄の終値を取得できた日とも限らない。
+            expected = coverage.get("expected_price_dates")
+            if isinstance(expected, dict) and len(expected) == 1:
+                session, count = next(iter(expected.items()))
+                day = _notice_date(session)
+                if day and type(count) is int and count == universe:
+                    price_line += f" / 価格照合基準日: {day}"
+            lines.append(price_line)
     return [*lines, *us_lines]
 
 
@@ -243,7 +255,13 @@ def render_deferred_inputs(report: Mapping[str, object]) -> list[str]:
             continue
         reasons = sanitize_one_line(result["deferred_inputs"], 180)
         input_date = sanitize_one_line(result.get("input_asof") or "未取得")
-        lines.append(f"入力延期: {sanitize_one_line(source)} / {reasons} / 保存一覧日={input_date}")
+        line = f"入力延期: {sanitize_one_line(source)} / {reasons} / 保存一覧日={input_date}"
+        if "snapshot_asof" in result:
+            line += f" / 保存指標の基準日={_notice_date(result['snapshot_asof']) or '未確認'}"
+        missing = result.get("missing_archive_count")
+        if type(missing) is int and missing > 0:
+            line += f" / 原本不足{missing}件"
+        lines.append(line)
     return lines[:4]
 
 

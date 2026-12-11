@@ -528,6 +528,49 @@ def test_economic_next_input_only_reports_a_blocked_advance(state, outcome, labe
     assert "economic-boj" not in message
 
 
+def test_daily_notice_separates_the_run_from_retained_price_and_metric_dates(tmp_path, monkeypatch):
+    notice = _notice(
+        tmp_path / "notice.json",
+        asof="2026-12-11",
+        company_count=3690,
+        model_count=18451,
+        screening_summary={"planned_stocks": 3690},
+        screening_price_inputs={
+            "valid_count": 3660,
+            "universe_count": 3690,
+            "expected_price_dates": {"2026-12-10": 3690},
+        },
+    )
+    metrics = {
+        "input_asof": "2026-12-11",
+        "snapshot_asof": "2026-12-10",
+        "deferred_inputs": ["csv_archives_unavailable"],
+        "missing_archive_count": 1,
+        "quarantined_events": [{"doc_id": "not-for-notification"}],
+    }
+    report = tmp_path / "applied.json"
+    report.write_text(json.dumps({"extractions": {"edinet-metrics": metrics}}))
+    _, transport = _run_main(
+        tmp_path,
+        monkeypatch,
+        "--batch-exit-code",
+        "0",
+        "--integration-report-path",
+        str(report),
+        "--machine-publication-outcome",
+        "success",
+        "--portfolio-views-outcome",
+        "success",
+        notice=notice,
+    )
+    message = _sent(transport)
+    assert "[OK]" in message
+    assert "対象日: 2026-12-11" in message
+    assert "適格3660/3690社 / 価格照合基準日: 2026-12-10" in message
+    assert "保存一覧日=2026-12-11 / 保存指標の基準日=2026-12-10 / 原本不足1件" in message
+    assert "not-for-notification" not in message
+
+
 def test_successful_integration_notice_keeps_deferred_input_and_real_source_day():
     message = render_message(
         outcome=discord.OUTCOME_OK,
@@ -816,18 +859,30 @@ def test_deferred_input_text_is_single_line_and_keeps_the_run_link():
     assert message.endswith(f"Run: <{RUN_URL}>")
 
 
-@pytest.mark.parametrize("valid", [0, 1])
-def test_price_observations_do_not_decide_the_discovery_population(valid):
+@pytest.mark.parametrize(
+    ("valid", "expected", "suffix"),
+    [
+        (0, {}, ""),
+        (0, {"missing": 2}, ""),
+        (1, {"2026-12-10": 1, "missing": 1}, ""),
+        (0, {"2026-12-10": 2}, " / 価格照合基準日: 2026-12-10"),
+    ],
+)
+def test_price_observations_do_not_decide_the_discovery_population(valid, expected, suffix):
     notice = {
         "models_ready": True,
         "company_count": 2,
         "model_count": 10,
         "screening_summary": {"planned_stocks": 2},
-        "screening_price_inputs": {"valid_count": valid, "universe_count": 2},
+        "screening_price_inputs": {
+            "valid_count": valid,
+            "universe_count": 2,
+            "expected_price_dates": expected,
+        },
     }
     lines = discord.render_generation(notice)
     assert lines[0] == "日本株のモデル生成: 2社 / 10件 / 探索母集団2社"
-    assert lines[1] == f"日本株の同日価格観測: 適格{valid}/2社"
+    assert lines[1] == f"日本株の価格観測: 適格{valid}/2社{suffix}"
     assert len(lines) == 2
 
 
