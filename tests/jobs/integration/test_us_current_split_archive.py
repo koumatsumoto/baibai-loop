@@ -93,6 +93,9 @@ def test_uses_archive_only_for_current_model_longer_windows(capture, project, si
     assert model.subject == plain_model.subject
     assert model.payload["as_of"] == plain_model.payload["as_of"]
     assert model.payload["bar_count"] == size
+    stats = model.payload["price_path"]["observations"]["G60"]["path_statistics"]
+    assert stats["status"] == ("available" if size >= 61 else "incomplete_price_window")
+    assert stats["turnover_comparison"] is None
     assert model.payload.get("older_price_basis") == (
         "alpaca_sip_split_current_literal_ticker" if size > 21 else None
     )
