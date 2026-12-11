@@ -116,17 +116,6 @@ def load_ledger_in_transaction(
     return document, _append_head(connection)
 
 
-def optional_ledger_head(connection: sqlite3.Connection) -> int | None:
-    """未導入と、読取済みの空prefix (0) を区別する。全取引のreplayはしない。"""
-    if not _require_schema(connection):
-        return None
-    if connection.execute("SELECT 1 FROM ledger_meta WHERE singleton=1").fetchone() is None:
-        if _append_head(connection):
-            raise LedgerConflictError("ledger rows exist without metadata")
-        return None
-    return _append_head(connection)
-
-
 def load_ledger_events(
     connection: sqlite3.Connection,
     *,

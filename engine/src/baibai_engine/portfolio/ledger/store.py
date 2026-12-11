@@ -20,7 +20,6 @@ from baibai_engine.portfolio.ledger.events import (
 )
 from baibai_engine.portfolio.ledger.read import (
     LedgerConflictError,
-    ledger_append_head,
     load_ledger_in_transaction,
 )
 from baibai_engine.primitives.json import canonical_json
@@ -85,9 +84,9 @@ class LedgerStoreService:
                 )
                 if binding_addition is not None:
                     add_manual_fact_binding(connection, binding_addition, additions=additions)
-                _append_events(connection, additions)
+                _append_events(connection, additions, after=current_head)
                 _replace_meta(connection, replacement)
-                stored, _ = load_ledger_in_transaction(connection)
+                stored, stored_head = load_ledger_in_transaction(connection)
                 if stored != replacement:
                     raise LedgerConflictError(
                         "replacement order does not match append-only replay ordering"
@@ -97,7 +96,7 @@ class LedgerStoreService:
                 connection.rollback()
                 raise
         return LedgerApplyResult(
-            append_head=current_head + len(additions),
+            append_head=stored_head,
             event_ids=tuple(event.event_id for event in additions),
         )
 
@@ -160,10 +159,11 @@ def _meta_values(document: PortfolioLedgerDocument) -> tuple[object, ...]:
     )
 
 
-def _append_events(connection: sqlite3.Connection, events: Sequence[LedgerEvent]) -> None:
-    append_seq = ledger_append_head(connection)
+def _append_events(
+    connection: sqlite3.Connection, events: Sequence[LedgerEvent], *, after: int
+) -> None:
     next_orders: dict[str, int] = {}
-    for event in events:
+    for append_seq, event in enumerate(events, start=after + 1):
         occurred_at = _utc_text(event.occurred_at)
         if occurred_at not in next_orders:
             row = connection.execute(
@@ -176,7 +176,6 @@ def _append_events(connection: sqlite3.Connection, events: Sequence[LedgerEvent]
             next_orders[occurred_at] = int(row[0]) + 1
         same_order = next_orders[occurred_at]
         next_orders[occurred_at] += 1
-        append_seq += 1
         try:
             connection.execute(
                 """
