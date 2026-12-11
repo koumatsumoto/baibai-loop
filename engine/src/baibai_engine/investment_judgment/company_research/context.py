@@ -56,13 +56,19 @@ def company_context_brief(context: CompanyContext) -> dict[str, object]:
             "source_dates": sorted({item.as_of.isoformat() for item in document.sources})[-3:],
             "display": "brief_only; use exact reference for all evidence and counterarguments",
         }
-        if document.value_capture_hypothesis is not None:
-            note = document.value_capture_hypothesis
-            research_brief["value_capture_hypothesis"] = {
+        # 発見表示は一件に絞り、価値仮説がまだなければ出典のある事業理解を示す。
+        for field, note in (
+            ("value_capture_hypothesis", document.value_capture_hypothesis),
+            ("business_understanding", document.business_understanding),
+        ):
+            if note is None:
+                continue
+            research_brief[field] = {
                 "text": note.text[:400],
                 "text_truncated": len(note.text) > 400,
                 **_source_brief(note.source_ids, document.sources),
             }
+            break
         return {"research": research_brief}
     return {"research": _absence_brief(research)}
 
