@@ -45,6 +45,11 @@ def read_native_series(
         )
     observations = []
     dated_tails: dict[date, date] = {}
+    current_month = (
+        replace(series, source_url=urljoin(series.source_url, "../jgbcm.csv"))
+        if series.provider == "mof_jgb"
+        else None
+    )
     for snapshot in read_snapshots(connection, start, end, source_id=series.source_id):
         records = snapshot.records
         # An explicit missing cell in a dated MOF row is not an undated print gap.
@@ -52,10 +57,18 @@ def read_native_series(
         if mof_month_end and records:
             day = snapshot.observed_at
             dated_tails[day.replace(day=1)] = day
-        value = _one_value(series, records)
+        source = series
+        if current_month is not None:
+            # 当月の訂正は欠測も含めて履歴より優先し、採用値の出典も同じ表にする。
+            current = tuple(
+                row for row in records if row.get("source_url") == current_month.source_url
+            )
+            if current:
+                source, records = current_month, current
+        value = _one_value(source, records)
         if value is not None:
             observation = reading_observation(
-                series,
+                source,
                 observed_at=snapshot.observed_at,
                 value=value,
                 vintage_at=snapshot.fetched_at,
@@ -118,14 +131,6 @@ def _yahoo_bar_context(
 
 
 def _one_value(series: SeriesDefinition, records: Sequence[Mapping[str, object]]) -> float | None:
-    if not records:
-        return None
-    if series.provider == "mof_jgb":
-        # The current-month file supersedes overlapping history rows, including
-        # explicit missing cells. Both files remain available in the L1 snapshot.
-        current_url = urljoin(series.source_url, "../jgbcm.csv")
-        current = [row for row in records if row.get("source_url") == current_url]
-        records = current or records
     return single_observation_value(
         {_record_value(series, row) for row in records},
         conflict=f"conflicting native inputs for {series.series_id}",

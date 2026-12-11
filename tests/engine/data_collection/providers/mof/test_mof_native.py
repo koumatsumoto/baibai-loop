@@ -60,7 +60,9 @@ def test_current_month_missing_cell_overrides_history_and_prior_value(tmp_path, 
     with closing(db.open_read_only_connection(path)) as connection:
         reader = build_store_observation_reader(connection, series=load_definitions().series)
         assert reader(series.series_id, first, first) == ()
-        assert reader("jp.10y", first, first)[0].value == 2.3
+        revised, historic = reader("jp.10y", first, second)
+        assert (revised.value, revised.source_url) == (2.3, current_url)
+        assert (historic.value, historic.source_url) == (2.1, series.source_url)
         snapshot = next(read_snapshots(connection, first, first, source_id=series.source_id))
         assert snapshot.records == (
             {
