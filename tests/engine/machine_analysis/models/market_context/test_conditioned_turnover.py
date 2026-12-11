@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from baibai_engine.machine_analysis.models.market_context.activity import market_conditioned_returns
+from baibai_engine.machine_analysis.models.market_context.activity import MarketConditions
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
 
 ASOF = date(2026, 11, 13)
@@ -15,13 +15,14 @@ assert DATES is not None
 
 
 def observe(*, own=None, turnover=None, benchmarks=None, calendar=FIXED):
-    return market_conditioned_returns(
-        prices=dict.fromkeys(DATES, 100.0) if own is None else own,
-        turnover={} if turnover is None else turnover,
+    return MarketConditions(
         benchmark_prices={"1321": dict.fromkeys(DATES, 100.0)}
         if benchmarks is None
         else benchmarks,
         calendar=calendar,
+    ).observe(
+        prices=dict.fromkeys(DATES, 100.0) if own is None else own,
+        turnover={} if turnover is None else turnover,
     )["benchmarks"]
 
 

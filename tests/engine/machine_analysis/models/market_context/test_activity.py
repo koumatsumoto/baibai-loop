@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 
 from baibai_engine.machine_analysis.models.market_context.activity import (
-    market_conditioned_returns,
+    MarketConditions,
     turnover_activity,
 )
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
@@ -18,11 +18,12 @@ assert DATES is not None
 
 
 def observe(own, nikkei, topix=None, *, turnover=None, calendar=FIXED):
-    return market_conditioned_returns(
-        prices=own,
-        turnover={} if turnover is None else turnover,
+    return MarketConditions(
         benchmark_prices={"1321": nikkei, **({} if topix is None else {"1306": topix})},
         calendar=calendar,
+    ).observe(
+        prices=own,
+        turnover={} if turnover is None else turnover,
     )
 
 
