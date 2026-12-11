@@ -12,15 +12,20 @@ _EXTERNAL = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)")
 _HEADING = re.compile(r"^#{1,6}\s+(?P<text>.+?)\s*$", re.MULTILINE)
 _HEADING_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _EXPLICIT_ANCHOR = re.compile(r'<a\s+id="(?P<id>[^"]+)"')
-# 試験データまで文書扱いしないよう、fixture は出典表だけを対象にする。
-_SCAN_FILES = ("README.md", "AGENTS.md", "SECURITY.md", "tests/fixtures/edinet/README.md")
+# 実行データや試験入力のツリーは走査せず、案内・出典表だけを読む。
+_SCAN_FILES = (
+    "README.md",
+    "AGENTS.md",
+    "SECURITY.md",
+    "stores/README.md",
+    "tests/fixtures/edinet/README.md",
+)
 _SCAN_DIRECTORIES = (
     "docs",
     "engine",
     "web",
     "jobs",
     "tools",
-    "stores",
     ".agents/skills",
 )
 _IGNORED_DIRECTORY_NAMES = frozenset({"node_modules", "dist", ".venv", "__pycache__"})

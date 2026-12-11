@@ -82,19 +82,28 @@ def test_markdown_link_gate_rejects_missing_target(tmp_path: Path, relative: str
     ]
 
 
-@pytest.mark.parametrize("ignored", ["node_modules", "dist", ".venv", "__pycache__"])
+@pytest.mark.parametrize(
+    "ignored",
+    [
+        "web/frontend/node_modules",
+        "web/frontend/dist",
+        "web/frontend/.venv",
+        "web/frontend/__pycache__",
+        "stores",
+        "tests/fixtures/edinet",
+    ],
+)
 def test_markdown_link_gate_does_not_walk_ignored_trees(tmp_path, monkeypatch, ignored):
-    web = tmp_path / "web"
-    ignored_tree = web / "frontend" / ignored / "nested"
+    ignored_tree = tmp_path / ignored / "nested"
     ignored_tree.mkdir(parents=True)
     (ignored_tree / "README.md").write_text("[excluded](missing.md)\n")
-    owned = web / "frontend" / "src" / "guide.md"
-    owned.parent.mkdir()
+    owned = tmp_path / "web/frontend/src/guide.md"
+    owned.parent.mkdir(parents=True)
     owned.write_text("[owned](missing.md)\n")
     scandir = os.scandir
 
     def checked(path):
-        assert ignored not in Path(path).relative_to(tmp_path).parts
+        assert not Path(path).is_relative_to(tmp_path / ignored)
         return scandir(path)
 
     monkeypatch.setattr(os, "scandir", checked)
