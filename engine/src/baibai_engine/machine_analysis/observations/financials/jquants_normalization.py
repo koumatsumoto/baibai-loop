@@ -1,7 +1,6 @@
 """Normalize native J-Quants financial records without a storage dependency."""
 
 from collections.abc import Iterable, Mapping
-from datetime import date
 from typing import Any
 
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
@@ -14,6 +13,7 @@ from baibai_engine.machine_analysis.observations.jquants_decode import (
 from baibai_engine.machine_analysis.observations.normalization import (
     NormalizedRows,
     code_quality,
+    date_iso,
 )
 
 
@@ -28,7 +28,7 @@ def normalize_financial_summaries(records: Iterable[Mapping[str, Any]]) -> Norma
         if quality == "excluded":
             excluded_count += 1
             continue
-        disclosed_at = _disclosure_day(record.get("DiscDate"))
+        disclosed_at = date_iso(record.get("DiscDate"))
         if ticker is None or disclosed_at is None:
             rejected_count += 1
             continue
@@ -52,16 +52,3 @@ def normalize_financial_summaries(records: Iterable[Mapping[str, Any]]) -> Norma
         # With no identified peer this is not proof of an empty disclosure day.
         raise JQuantsProviderError("financial source has no usable row with a native DiscNo")
     return NormalizedRows(rows=rows, rejected_count=rejected_count, excluded_count=excluded_count)
-
-
-def _disclosure_day(raw: object) -> str | None:
-    """A TDnet disclosure date, not a timestamp or an accounting period end."""
-    if not isinstance(raw, str):
-        return None
-    value = raw.removesuffix("T00:00:00")
-    if len(value) != 10 or value[4] != "-" or value[7] != "-":
-        return None
-    try:
-        return date.fromisoformat(value).isoformat()
-    except ValueError:
-        return None

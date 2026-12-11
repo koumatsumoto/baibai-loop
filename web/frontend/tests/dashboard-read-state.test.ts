@@ -49,6 +49,27 @@ function render(): string {
     createElement(MemoryRouter, null, page),
   ))
 }
+// Exercise the page's read effects and rerender with their results, without depending
+// on whether a read's error and response share a React state slot.
+async function renderAfterReads(settled = 2): Promise<string> {
+  render()
+  hooks.effects[0]()
+  await vi.waitFor(() => {
+    expect(hooks.setters.reduce((n, setter) => n + setter.mock.calls.length, 0)).toBe(settled)
+  })
+  hooks.setters.forEach((setter, index) => {
+    if (setter.mock.calls.length) hooks.values.set(index, setter.mock.lastCall![0])
+  })
+  hooks.setters = []
+  hooks.effects = []
+  return render()
+}
+
+function failOutcomes(source: string, message: string) {
+  if (source === 'request') vi.mocked(fetchJson).mockRejectedValueOnce(new Error(message))
+  else vi.mocked(fetchJson).mockResolvedValueOnce({ error: message, outcomes: [] })
+}
+
 afterEach(() => {
   vi.resetAllMocks()
   hooks.values.clear()
@@ -174,18 +195,8 @@ it.each([
     delete payload[field]
     const outcomes = { error: null, outcomes: [] }
     vi.mocked(fetchJson).mockResolvedValueOnce(payload).mockResolvedValueOnce(outcomes)
-    render()
-    hooks.effects[0]()
-    await vi.waitFor(() => {
-      expect(hooks.setters[3]).toHaveBeenCalledWith('資産状況の表示データが不正です。')
-      expect(hooks.setters[1]).toHaveBeenCalledWith(outcomes)
-    })
-    expect(hooks.setters[0]).not.toHaveBeenCalled()
-    hooks.values.set(3, hooks.setters[3].mock.calls[0][0])
-    hooks.values.set(1, outcomes)
-    hooks.setters = []
-    hooks.effects = []
-    const html = render()
+    const html = await renderAfterReads()
+    expect(html).toContain('資産状況の表示データが不正です。')
     expect(html).toContain('資産・保有・未約定注文を読み込めません')
     expect(html).toContain('運用成績はまだありません')
     expect(html).not.toContain('保有銘柄はありません')
@@ -235,10 +246,10 @@ it.each(['unresolved-reentry', 'quote-missing', 'normal'])(
   },
 )
 
-it('keeps portfolio information visible when the independent outcomes request fails', () => {
-  hooks.values.set(0, dashboard())
-  hooks.values.set(2, 'outcomes unavailable')
-  const html = render()
+it('keeps portfolio information visible when the independent outcomes request fails', async () => {
+  vi.mocked(fetchJson).mockResolvedValueOnce(dashboard())
+  failOutcomes('request', 'outcomes unavailable')
+  const html = await renderAfterReads()
   expect(html).toContain('資産と損益')
   expect(html).toContain('保有銘柄はありません')
   expect(html).not.toContain('運用成績を読み込んでいます')
@@ -277,10 +288,10 @@ it.each([{ outcomes: [] }, { outcomes: [{
   expect(html).not.toContain('表示データ生成')
 })
 
-it.each(['request', 'saved-view'])('shows an outcomes %s error while the portfolio request is pending', failure => {
-  if (failure === 'request') hooks.values.set(2, 'outcomes unavailable')
-  else hooks.values.set(1, { error: 'outcomes unavailable', outcomes: [] })
-  const html = render()
+it.each(['request', 'saved-view'])('shows an outcomes %s error while the portfolio request is pending', async failure => {
+  vi.mocked(fetchJson).mockImplementationOnce(() => new Promise(() => {}))
+  failOutcomes(failure, 'outcomes unavailable')
+  const html = await renderAfterReads(1)
   expect(html).toContain('運用成績を読み込めません')
   expect(html).toContain('outcomes unavailable')
   expect(html).toMatch(/role="status"[^>]*>資産状況を読み込んでいます/)
@@ -292,10 +303,10 @@ it.each([{ outcomes: [] }, { outcomes: [{
   outcome_id: 'retained-outcome', horizon: '1y', period_start_date: '2025-01-01',
   period_end_date: '2025-12-31', status: 'resolved', reason: null,
   portfolio_twr_pct: 10.2, benchmark_cumulative_return_pct: 8.2,
-}] }])('keeps readable outcomes visible when the portfolio request fails (%j)', ({ outcomes }) => {
-  hooks.values.set(1, { error: null, outcomes })
-  hooks.values.set(3, 'API request failed: 503 Service Unavailable')
-  const html = render()
+}] }])('keeps readable outcomes visible when the portfolio request fails (%j)', async ({ outcomes }) => {
+  vi.mocked(fetchJson).mockRejectedValueOnce(new Error('API request failed: 503 Service Unavailable'))
+    .mockResolvedValueOnce({ error: null, outcomes })
+  const html = await renderAfterReads()
   expect(html).toContain('資産・保有・未約定注文を読み込めません')
   expect(html).toContain('API request failed: 503 Service Unavailable')
   expect(html).toContain(outcomes.length ? 'retained-outcome' : '運用成績はまだありません')
@@ -305,52 +316,17 @@ it.each([{ outcomes: [] }, { outcomes: [{
   expect(html).not.toContain('表示データ生成')
 })
 
-it('shows both independent request errors without inventing empty data', () => {
-  hooks.values.set(2, 'outcomes unavailable')
-  hooks.values.set(3, 'portfolio unavailable')
-  const html = render()
+it.each(['request', 'saved-view'])('shows both independent errors when the portfolio and outcomes %s fail', async source => {
+  vi.mocked(fetchJson).mockRejectedValueOnce(new Error('portfolio unavailable'))
+  failOutcomes(source, 'outcomes unavailable')
+  const html = await renderAfterReads()
+  expect(html).toContain('資産・保有・未約定注文を読み込めません')
+  expect(html).toContain('運用成績を読み込めません')
   expect(html).toContain('portfolio unavailable')
   expect(html).toContain('outcomes unavailable')
   expect(html).not.toContain('運用成績はまだありません')
   expect(html).not.toContain('保有銘柄はありません')
 })
-
-it('keeps an unreadable outcome view distinct when the portfolio request also fails', () => {
-  hooks.values.set(1, { error: 'saved outcomes unavailable', outcomes: [] })
-  hooks.values.set(3, 'portfolio unavailable')
-  const html = render()
-  expect(html).toContain('portfolio unavailable')
-  expect(html).toContain('saved outcomes unavailable')
-  expect(html).not.toContain('運用成績はまだありません')
-})
-
-it('routes a portfolio request failure to its own state, not the outcomes error', async () => {
-  const outcomes = { error: null, outcomes: [] }
-  vi.mocked(fetchJson)
-    .mockRejectedValueOnce(new Error('portfolio unavailable'))
-    .mockResolvedValueOnce(outcomes)
-  DashboardPage()
-  hooks.effects[0]()
-  await Promise.resolve()
-  await Promise.resolve()
-  expect(hooks.setters[3]).toHaveBeenCalledWith('portfolio unavailable')
-  expect(hooks.setters[2]).not.toHaveBeenCalled()
-  expect(hooks.setters[1]).toHaveBeenCalledWith(outcomes)
-})
-
-it('routes an outcomes request failure to its own state, not the portfolio error', async () => {
-  vi.mocked(fetchJson)
-    .mockResolvedValueOnce(dashboard())
-    .mockRejectedValueOnce(new Error('outcomes unavailable'))
-  DashboardPage()
-  hooks.effects[0]()
-  await Promise.resolve()
-  await Promise.resolve()
-  expect(hooks.setters[2]).toHaveBeenCalledWith('outcomes unavailable')
-  expect(hooks.setters[3]).not.toHaveBeenCalled()
-  expect(hooks.setters[0]).toHaveBeenCalledWith(dashboard())
-})
-
 
 it('distinguishes asset display generation, last ledger record, and quote basis', () => {
   hooks.values.set(0, { ...dashboard(),
@@ -378,11 +354,10 @@ it('still shows the generation stamp when the ledger is absent or unreadable', (
   }
 })
 
-it.each(['request', 'saved-view'])('keeps the asset clock visible during an outcomes %s error', failure => {
-  hooks.values.set(0, dashboard())
-  if (failure === 'request') hooks.values.set(2, '保存済み運用成績を読み取れません。')
-  else hooks.values.set(1, { error: '保存済み運用成績を読み取れません。', outcomes: [] })
-  const html = render()
+it.each(['request', 'saved-view'])('keeps the asset clock visible during an outcomes %s error', async failure => {
+  vi.mocked(fetchJson).mockResolvedValueOnce(dashboard())
+  failOutcomes(failure, '保存済み運用成績を読み取れません。')
+  const html = await renderAfterReads()
   expect(html).toContain('資産と損益')
   expect(html).toContain('資産・保有・未約定注文の表示データ生成')
   expect(html).toContain('運用成績を読み込めません')
@@ -452,18 +427,7 @@ describe('wire-level read failures stay local to each saved view', () => {
       })
       throw new Error('unexpected fixture request')
     }))
-    render()
-    hooks.effects[0]()
-    await vi.waitFor(() => {
-      expect(hooks.setters[0].mock.calls.length + hooks.setters[3].mock.calls.length).toBe(1)
-      expect(hooks.setters[1].mock.calls.length + hooks.setters[2].mock.calls.length).toBe(1)
-    })
-    hooks.setters.forEach((setter, index) => {
-      if (setter.mock.calls.length) hooks.values.set(index, setter.mock.calls[0][0])
-    })
-    hooks.setters = []
-    hooks.effects = []
-    return render()
+    return renderAfterReads()
   }
 
   it.each([

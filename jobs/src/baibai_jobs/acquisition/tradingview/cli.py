@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from baibai_jobs.maintenance.tradingview_capture import retain_capture
-from baibai_jobs.observability.tradingview import failure_line
+from baibai_jobs.observability.tradingview import failure_category
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -25,11 +25,9 @@ def main(argv: list[str] | None = None, /) -> int:
     try:
         result = retain_capture(args.sqlite, args.capture)
     except Exception as exc:
-        # OAuth / HTTP exceptions may embed credential-bearing responses. Never
-        # print their body, exception chain, environment, or serialized state.
+        # This imports a local capture. Do not echo its content or private path.
         print(
-            failure_line(exc),
-            file=sys.stderr,
+            f"TradingView receipt import failed; category={failure_category(exc)}", file=sys.stderr
         )
         return 1
     print(json.dumps(result, sort_keys=True))
