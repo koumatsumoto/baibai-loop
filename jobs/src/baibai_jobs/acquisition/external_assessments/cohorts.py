@@ -16,19 +16,13 @@ from baibai_engine.data_collection.receipts.public_pages.models import (
     Source as ExternalAssessmentSource,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.models import (
-    AnalystForecastObservation as ExternalAssessmentAnalystForecastObservation,
-)
-from baibai_engine.machine_analysis.observations.external_assessments.models import (
-    AnalystRatingObservation as ExternalAssessmentAnalystRatingObservation,
-)
-from baibai_engine.machine_analysis.observations.external_assessments.models import (
-    ModelValuationObservation as ExternalAssessmentModelValuationObservation,
-)
-from baibai_engine.machine_analysis.observations.external_assessments.models import (
-    Observation as ExternalAssessmentObservation,
-)
-from baibai_engine.machine_analysis.observations.external_assessments.models import (
-    QuantsScoreObservation as ExternalAssessmentQuantsScoreObservation,
+    QUANTS_METRICS,
+    VALUATION_METRICS,
+    AnalystForecastObservation,
+    AnalystRatingObservation,
+    ModelValuationObservation,
+    Observation,
+    QuantsScoreObservation,
 )
 from baibai_engine.storage.json import canonical_json
 from baibai_jobs.acquisition.external_assessments.collection import (
@@ -43,6 +37,13 @@ from baibai_jobs.acquisition.external_assessments.identity import PLAN_FORMAT
 MAX_COHORT_TICKERS = 50
 DEFAULT_COHORT_TICKERS = 50
 _TICKER = re.compile(r"[0-9][0-9A-Z]{3}")
+# 保存済みの観測を読める配信元は、新規取得する SOURCES より多い。
+_OBSERVATION_MODELS: dict[str, type[Observation]] = {
+    "monex": ModelValuationObservation,
+    "kabumap": QuantsScoreObservation,
+    "minkabu": AnalystForecastObservation,
+    "rakuten": AnalystRatingObservation,
+}
 type PairState = Literal["success", "normal_null", "failure", "unattempted"]
 _STATES = frozenset({"success", "normal_null", "failure", "unattempted"})
 _FAILURE_REASONS = external_assessment_parse_failure_reasons | frozenset(
@@ -104,9 +105,7 @@ class RunPlan:
             or not self.sources
             or any(type(source) is not str for source in self.sources)
             or len(set(self.sources)) != len(self.sources)
-            or any(
-                source not in {"monex", "rakuten", "kabumap", "minkabu"} for source in self.sources
-            )
+            or any(source not in _OBSERVATION_MODELS for source in self.sources)
         ):
             raise ValueError("plan requires distinct supported sources")
 
@@ -148,27 +147,21 @@ def make_plan(
     )
 
 
-def _has_value(observation: ExternalAssessmentObservation) -> bool:
-    if isinstance(observation, ExternalAssessmentModelValuationObservation):
-        return any(
-            getattr(observation, metric) is not None
-            for metric in ("consensus_target", "per_company_forecast", "per_consensus", "pbr")
-        )
-    if isinstance(observation, ExternalAssessmentQuantsScoreObservation):
+def _observation_model(source: object) -> type[Observation]:
+    if not isinstance(source, str) or source not in _OBSERVATION_MODELS:
+        raise ValueError("unsupported pair source or state")
+    return _OBSERVATION_MODELS[source]
+
+
+def _has_value(observation: Observation) -> bool:
+    if isinstance(observation, ModelValuationObservation):
+        return any(getattr(observation, name) is not None for name in VALUATION_METRICS)
+    if isinstance(observation, QuantsScoreObservation):
         return any(
             getattr(observation, name) is not None
-            for name in (
-                "growth_score",
-                "undervaluation_score",
-                "size_score",
-                "technical_score",
-                "financial_health_score",
-                "market_trend_score",
-                "composite_score",
-                "industry_average_score",
-            )
+            for name in (*QUANTS_METRICS, "composite_score", "industry_average_score")
         )
-    if isinstance(observation, ExternalAssessmentAnalystForecastObservation):
+    if isinstance(observation, AnalystForecastObservation):
         return observation.rating_label is not None or observation.target_price_yen is not None
     return observation.rating is not None
 
@@ -180,16 +173,12 @@ class PairEntry:
     state: PairState
     reason: str | None
     http_status: int | None = None
-    observation: ExternalAssessmentObservation | None = None
+    observation: Observation | None = None
     attempt_id: str | None = None
 
     def __post_init__(self) -> None:
-        if (
-            not isinstance(cast("object", self.source), str)
-            or self.source not in {"monex", "rakuten", "kabumap", "minkabu"}
-            or not isinstance(cast("object", self.state), str)
-            or self.state not in _STATES
-        ):
+        expected = _observation_model(self.source)
+        if not isinstance(cast("object", self.state), str) or self.state not in _STATES:
             raise ValueError("unsupported pair source or state")
         if (
             type(self.ticker) is not str
@@ -213,15 +202,6 @@ class PairEntry:
                 raise ValueError("attempted pair requires a canonical attempt UUID")
         if self.state in {"success", "normal_null"}:
             observation = self.observation
-            expected = (
-                ExternalAssessmentModelValuationObservation
-                if self.source == "monex"
-                else ExternalAssessmentQuantsScoreObservation
-                if self.source == "kabumap"
-                else ExternalAssessmentAnalystForecastObservation
-                if self.source == "minkabu"
-                else ExternalAssessmentAnalystRatingObservation
-            )
             if (
                 not isinstance(observation, expected)
                 or observation.ticker != self.ticker
@@ -274,7 +254,7 @@ class CohortResult:
             raise ValueError("result requires immutable typed pair entries")
 
     @property
-    def observations(self) -> tuple[ExternalAssessmentObservation, ...]:
+    def observations(self) -> tuple[Observation, ...]:
         return tuple(entry.observation for entry in self.entries if entry.observation is not None)
 
     @property
@@ -311,7 +291,7 @@ def record_outcome(
     plan: RunPlan,
     result: CohortResult,
     outcome: ExternalAssessmentCollectionOutcome,
-    observation: ExternalAssessmentObservation | None = None,
+    observation: Observation | None = None,
 ) -> CohortResult:
     validate_result(plan, result)
     if outcome.status == "observed":
@@ -470,16 +450,13 @@ def load_plan(payload: bytes) -> RunPlan:
 
 
 def _observation_value(
-    observation: ExternalAssessmentObservation | None,
+    observation: Observation | None,
 ) -> dict[str, object] | None:
     if observation is None:
         return None
     value: dict[str, object] = observation.model_dump(mode="json")
     # 旧confirmed-stageの内容hashは、新しいdefault fieldで変えない。
-    if (
-        isinstance(observation, ExternalAssessmentQuantsScoreObservation)
-        and observation.availability == "available"
-    ):
+    if isinstance(observation, QuantsScoreObservation) and observation.availability == "available":
         value.pop("availability")
     return value
 
@@ -519,16 +496,7 @@ def load_result(plan: RunPlan, value: object) -> CohortResult:
         )
         observation = None
         if entry["observation"] is not None:
-            model = (
-                ExternalAssessmentModelValuationObservation
-                if entry["source"] == "monex"
-                else ExternalAssessmentQuantsScoreObservation
-                if entry["source"] == "kabumap"
-                else ExternalAssessmentAnalystForecastObservation
-                if entry["source"] == "minkabu"
-                else ExternalAssessmentAnalystRatingObservation
-            )
-            observation = model.model_validate(entry["observation"])
+            observation = _observation_model(entry["source"]).model_validate(entry["observation"])
         entries.append(
             PairEntry(
                 cast("ExternalAssessmentSource", entry["source"]),

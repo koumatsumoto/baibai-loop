@@ -17,7 +17,6 @@ from baibai_jobs.acquisition.external_assessments.cohorts import (
     load_result,
     plan_bytes,
     result_value,
-    validate_result,
 )
 from baibai_jobs.acquisition.external_assessments.identity import (
     COORDINATION_PREFIX,
@@ -188,7 +187,6 @@ class CohortStage:
 
 
 def stage_bytes(plan: RunPlan, stage: CohortStage) -> bytes:
-    validate_result(plan, stage.result)
     return json.dumps(
         {
             "format": STAGE_FORMAT,
