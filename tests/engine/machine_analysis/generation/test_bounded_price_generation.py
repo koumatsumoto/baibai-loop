@@ -13,15 +13,17 @@ from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing_session
 from tests.helpers.model_generation import materialize_generation
 
-from baibai_engine.machine_analysis.generation import inputs
+from baibai_engine.machine_analysis.generation import assembly, inputs
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.generation.store import ModelGenerationStore
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
     DEFAULT_TTM_RULES,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
-from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.prices import adjusted_prices
+from baibai_engine.machine_analysis.observations.prices.price_basis import (
+    cumulative_share_unit_factor_after,
+)
 from baibai_engine.storage.snapshots.writer import SealedSQLiteSnapshot, sealed_sqlite_snapshot
 
 _DAY = date(2026, 4, 14)
@@ -117,18 +119,31 @@ def test_invalid_price_for_current_peer_selected_company_or_benchmark_is_still_r
         materialize_generation(_generation(tmp_path, seal, ("2000",), tickers=("3000",)))
 
 
-def test_selected_issuer_keeps_share_adjustments_older_than_shared_price_window(tmp_path):
+def test_selected_issuer_keeps_share_adjustments_older_than_shared_price_window(tmp_path, mocker):
     market = _market(tmp_path, ("2000",))
     with closing(sqlite3.connect(market)) as db, db:
         db.execute(
             "INSERT INTO jquants_daily_bars(ticker,traded_at,close,adjustment_factor,ex_right_type) "
             "VALUES ('2000','2016-02-01',NULL,NULL,'1')"
         )
-    with (
-        sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as seal,
-        pytest.raises(JQuantsProviderError, match="corrupt adjustment factor row for 2000"),
-    ):
-        materialize_generation(_generation(tmp_path, seal, ("2000",)))
+    consumer = mocker.spy(assembly, "generate_financial_and_price_models")
+    with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "lake") as seal:
+        generation = materialize_generation(_generation(tmp_path, seal, ("2000",)))
+    consumer.assert_called_once()
+    events = consumer.call_args.kwargs["adjustment_events"]
+    (event,) = events
+    assert (event.ticker, event.traded_at, event.ex_right_type, event.adjustment_factor) == (
+        "2000",
+        date(2016, 2, 1),
+        "1",
+        None,
+    )
+    # A filing on the older share basis cannot cross the unknown split. A newer
+    # filing and a current raw quote require no conversion across this boundary.
+    assert cumulative_share_unit_factor_after(events, date(2016, 1, 31), _DAY) is None
+    assert cumulative_share_unit_factor_after(events, date(2016, 2, 2), _DAY) == 1.0
+    price = generation.result("market_context", "2000").payload["price"]
+    assert (price["resolved_date"], price["close"]) == (_DAY.isoformat(), 100.0)
 
 
 def test_expired_seal_refuses_runs_publication_without_a_header(tmp_path):
