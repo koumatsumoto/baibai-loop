@@ -63,19 +63,22 @@ def test_repository_path_gate_rejects_runtime_literal_outside_owner(tmp_path: Pa
     ]
 
 
-def test_markdown_link_gate_rejects_missing_target(tmp_path: Path) -> None:
-    (tmp_path / "README.md").write_text("[broken](./missing.md)\n", encoding="utf-8")
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "README.md",
+        "AGENTS.md",
+        "SECURITY.md",
+        "stores/README.md",
+        "tests/fixtures/edinet/README.md",
+    ],
+)
+def test_markdown_link_gate_rejects_missing_target(tmp_path: Path, relative: str) -> None:
+    guide = tmp_path / relative
+    guide.parent.mkdir(parents=True, exist_ok=True)
+    guide.write_text("[broken](./missing.md)\n", encoding="utf-8")
     assert check_markdown_links.check(tmp_path) == [
-        "README.md: missing Markdown link target ./missing.md"
-    ]
-
-
-def test_markdown_link_gate_scans_store_docs(tmp_path: Path) -> None:
-    stores = tmp_path / "stores"
-    stores.mkdir()
-    (stores / "README.md").write_text("[broken](./missing.md)\n", encoding="utf-8")
-    assert check_markdown_links.check(tmp_path) == [
-        "stores/README.md: missing Markdown link target ./missing.md"
+        f"{relative}: missing Markdown link target ./missing.md"
     ]
 
 
