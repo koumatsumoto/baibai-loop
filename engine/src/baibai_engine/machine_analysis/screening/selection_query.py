@@ -18,7 +18,6 @@ from baibai_engine.machine_analysis.generation.contracts import (
     InputSnapshot,
 )
 from baibai_engine.machine_analysis.screening.contracts import (
-    JP_DISCOVERY_CODEC,
     SELECTION_CODECS,
     ScreeningSelection,
     validate_selection_source,
@@ -133,12 +132,7 @@ def _decode_publication(
 def _checked_selection(
     parsed: object, identity: str, generation: GenerationMetadata
 ) -> ScreeningSelection:
-    # 現行のJP全銘柄索引は発行時のIDで分かる。旧順位表の候補型を同じ本文に試さない。
-    selection: ScreeningSelection
-    if generation.market == "JP" and identity == discovery_publication_id(generation.generation_id):
-        selection = JP_DISCOVERY_CODEC.validate_python(parsed)
-    else:
-        selection = SELECTION_CODECS[generation.market].validate_python(parsed)
+    selection = SELECTION_CODECS[generation.market].validate_python(parsed)
     validate_selection_source(
         selection,
         selection_id=identity,
@@ -233,6 +227,8 @@ def _publication_data(
     if header is None:
         return None
     identity, published, generation, _, _ = header
+    if market == "JP" and identity != discovery_publication_id(generation):
+        return None
     metadata, payload = connection.execute(
         "SELECT g.header,s.payload_gzip FROM screening_selection s "
         "JOIN model_generation g USING(generation_id) WHERE s.selection_id=?",

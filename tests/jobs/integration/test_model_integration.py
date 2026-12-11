@@ -27,6 +27,7 @@ from baibai_engine.machine_analysis.generation.contracts import (
 from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.models.company_financials.earnings import EarningsPrice
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.storage.snapshots.keys import current_release_pointer_key, release_manifest_key
@@ -509,7 +510,7 @@ def test_next_runs_keeps_only_new_publication_after_success(integration, monkeyp
     for identity in ("prior", "same-date-retry"):
         item = generation().model_copy(update={"generation_id": identity})
         publish_generation(item, path=path)
-        policies.publish(f"selection-{identity}", empty_selection(identity))
+        policies.publish(discovery_publication_id(identity), empty_selection(identity))
     # Same-as-of retries are distinct today. An exact newly published release is
     # current even when its as-of is older than both of those retained generations.
     if advance == "older-asof":

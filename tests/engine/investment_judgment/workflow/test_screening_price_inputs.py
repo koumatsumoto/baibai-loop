@@ -12,14 +12,10 @@ from tests.engine.machine_analysis.screening.test_economic_path_inputs import (
     models,
     payloads,
 )
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
 
 from baibai_engine.machine_analysis.generation.contracts import ModelGeneration
 from baibai_engine.machine_analysis.screening.contracts import ScreeningSelection
-from baibai_engine.machine_analysis.screening.policies.economic_paths import (
-    EconomicPathPolicy,
-    EconomicPathSelection,
-)
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
 
@@ -46,7 +42,6 @@ def test_saved_price_summary_distinguishes_missing_price_nonpositive_business_an
     generation = ModelGeneration(**metadata().model_dump(), models=models(data) if tickers else ())
     runs, app = tmp_path / "runs", tmp_path / "app"
     publish_generation(generation, path=runs)
-    # 保存された旧集計の読取を検証する。ここで旧候補政策を再計算しない。
     summary = {
         "universe_count": len(tickers),
         "valid_count": 1 if kind == "nonpositive_business" else 0,
@@ -57,21 +52,17 @@ def test_saved_price_summary_distinguishes_missing_price_nonpositive_business_an
         else {"missing" if kind == "missing_price" else "2026-01-05": 1},
         "expected_price_dates": {"2026-01-05": 1} if tickers else {},
     }
-    screening = ScreeningSelection(
-        generation.generation_id,
-        tickers,
-        EconomicPathSelection(EconomicPathPolicy(), 0, ()),
-        price_inputs=summary,
-    )
+    identity, selection = indexed_fixture_selection(generation, tickers)
+    screening = replace(selection, price_inputs=summary)
     store = ScreeningSelectionStore(runs)
-    store.publish("policy", screening)
+    store.publish(identity, screening)
     with closing(sqlite3.connect(runs)) as connection, connection:
         connection.execute("UPDATE screening_selection SET published_at='2026-01-06T00:00:00Z'")
-    assert store.read("policy") == screening
-    assert not store.publish("policy", screening)
+    assert store.read(identity) == screening
+    assert not store.publish(identity, screening)
     with pytest.raises(ValueError, match="identity has different content"):
-        store.publish("policy", replace(screening, price_inputs=None))
-    assert store.read("policy").price_inputs == summary
+        store.publish(identity, replace(screening, price_inputs=None))
+    assert store.read(identity).price_inputs == summary
     assert not app.exists()
 
 
@@ -80,10 +71,8 @@ def test_published_price_summary_absence_is_not_reconstructed(tmp_path):
     data = payloads()
     generation = ModelGeneration(**metadata().model_dump(), models=models(data))
     publish_generation(generation, path=runs)
-    identity = "fixed-selection"
-    screening = ScreeningSelection(
-        generation.generation_id, ("1234",), EconomicPathSelection(EconomicPathPolicy(), 0, ())
-    )
+    identity, selection = indexed_fixture_selection(generation, ("1234",))
+    screening = replace(selection, price_inputs=None)
     store = ScreeningSelectionStore(runs)
     store.publish(identity, screening)
     saved = store.read(identity)

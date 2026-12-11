@@ -11,14 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictInt, TypeAda
 if TYPE_CHECKING:
     from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
 
-type DiscoveryMethod = Literal["opportunity-discovery-v1", "opportunity-discovery-v3"]
 DISCOVERY_METHOD: Final = "opportunity-discovery-v3"
-_DISCOVERY_METHODS: tuple[DiscoveryMethod, ...] = ("opportunity-discovery-v1", DISCOVERY_METHOD)
 
 
 class DiscoveryPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    method: DiscoveryMethod = DISCOVERY_METHOD
+    method: Literal["opportunity-discovery-v3"] = DISCOVERY_METHOD
 
 
 _OBSERVATION = ConfigDict(strict=True, allow_inf_nan=False)
@@ -80,7 +78,7 @@ class DiscoveryRow(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class DiscoveryIndexRead:
-    status: Literal["no_publication", "publication_without_index", "noncurrent_index", "indexed"]
+    status: Literal["no_publication", "noncurrent_index", "indexed"]
     selection_id: str | None = None
     generation_id: str | None = None
     as_of: date | None = None
@@ -108,20 +106,8 @@ class DiscoverySelection:
         return tuple(row["ticker"] for row in self.rows)
 
 
-def discovery_publication_id(
-    generation_id: str, *, method: DiscoveryMethod = DISCOVERY_METHOD
-) -> str:
-    return f"selection-{generation_id}-{method}"
-
-
-def discovery_publication_method(selection_id: str, generation_id: str) -> DiscoveryMethod | None:
-    for method in _DISCOVERY_METHODS:
-        if selection_id == discovery_publication_id(generation_id, method=method):
-            return method
-    suffix = selection_id.removeprefix(f"selection-{generation_id}-")
-    if suffix.startswith("opportunity-discovery-") or "-opportunity-discovery-" in suffix:
-        raise ValueError("unknown discovery publication version or identity")
-    return None
+def discovery_publication_id(generation_id: str) -> str:
+    return f"selection-{generation_id}-{DISCOVERY_METHOD}"
 
 
 _ROW_CODEC = TypeAdapter(tuple[DiscoveryRow, ...])

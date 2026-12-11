@@ -132,19 +132,12 @@ def discovery_context(
     result["generation_as_of"] = data.as_of.isoformat() if data.as_of else None
     result["evaluated_at"] = data.evaluation_time.isoformat() if data.evaluation_time else None
     result["published_at"] = data.published_at.isoformat() if data.published_at else None
-    if data.status == "publication_without_index":
-        return {
-            **result,
-            "status": "inputs_required",
-            "missing_inputs": [{"code": "unindexed_legacy_publication"}],
-            "meaning": "発行時の索引が未記録。候補0社ではなく、保存した証拠本文も開いていない。",
-        }
     if data.status == "noncurrent_index":
         return {
             **result,
             "status": "inputs_required",
             "missing_inputs": [{"code": "current_discovery_index_required"}],
-            "meaning": "最新公表物の索引が旧版。候補ゼロではなく、開始には現行索引の発行が必要。",
+            "meaning": "現行形式の索引がない。候補ゼロではなく、探索には現行索引の発行が必要。",
         }
     base = [
         "investment-judgment",

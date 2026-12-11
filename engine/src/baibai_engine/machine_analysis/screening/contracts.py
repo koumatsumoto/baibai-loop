@@ -1,7 +1,7 @@
 """保存した候補政策の結果と、根拠にした生成世代。投資採否ではない。"""
 
 from dataclasses import dataclass
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal, Self, cast
 
 from pydantic import (
     BaseModel,
@@ -19,23 +19,14 @@ from baibai_engine.machine_analysis.generation.contracts import GenerationMarket
 from baibai_engine.machine_analysis.screening.discovery_contract import (
     DiscoverySelection as DiscoverySelection,
 )
-from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_method
-from baibai_engine.machine_analysis.screening.policies.economic_paths import EconomicPathSelection
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
-from baibai_engine.machine_analysis.screening.policies.technical_financial import (
-    TechnicalFinancialSelection,
-)
-from baibai_engine.machine_analysis.screening.policies.two_views import ViewSelection
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     RecoveryInputGap,
     USFinancialDiscovery,
     USOperatingRecovery,
 )
 
-# policy.methodの区別で読む。旧payloadへ新しい既定fieldを補わない。
-type JPScreeningResult = (
-    ViewSelection | EconomicPathSelection | TechnicalFinancialSelection | DiscoverySelection
-)
 US_TECHNICAL_METHOD: Final = "us-technical-discovery-v1"
 
 
@@ -131,7 +122,7 @@ class USDiscoverySelection:
         return tuple(row.instrument_id for row in self.rows if row.admits_research)
 
 
-type ScreeningResult = JPScreeningResult | USDiscoverySelection
+type ScreeningResult = DiscoverySelection | USDiscoverySelection
 
 
 def us_technical_publication_id(generation_id: str) -> str:
@@ -143,7 +134,7 @@ class ScreeningSelection[Result: ScreeningResult = ScreeningResult]:
     generation_id: str
     universe_tickers: tuple[str, ...]
     result: Result
-    # 未記録の旧成果へ集計を補わず、canonical/hashを保つ。
+    # 集計しない政策では、欠測を0件として渡さない。
     price_inputs: Annotated[
         dict[str, JsonValue] | None, Field(exclude_if=lambda value: value is None)
     ] = None
@@ -151,9 +142,9 @@ class ScreeningSelection[Result: ScreeningResult = ScreeningResult]:
 
 JP_DISCOVERY_CODEC: Final = TypeAdapter(ScreeningSelection[DiscoverySelection])
 
-# The saved market identifies the only eligible family of result schemas.
+# 保存世代の市場と本文の型は、入出力の境界で突き合わせる。
 SELECTION_CODECS: Final[dict[GenerationMarket, TypeAdapter[ScreeningSelection]]] = {
-    "JP": TypeAdapter(ScreeningSelection[JPScreeningResult]),
+    "JP": cast("TypeAdapter[ScreeningSelection]", JP_DISCOVERY_CODEC),
     "US": TypeAdapter(ScreeningSelection[USDiscoverySelection]),
 }
 
@@ -196,13 +187,9 @@ def validate_selection_source(
         return
     if selection_id in {us_id, multi_id}:
         raise ValueError("US technical selection identity differs from its format")
-    method = discovery_publication_method(selection_id, generation_id)
-    if isinstance(selection.result, DiscoverySelection):
-        if method != selection.result.policy.method:
-            raise ValueError("discovery publication identity differs from its policy")
-        if selection.result.tickers != selection.universe_tickers or len(
-            set(selection.universe_tickers)
-        ) != len(selection.universe_tickers):
-            raise ValueError("discovery result differs from the exact stock universe")
-    elif method is not None:
-        raise ValueError("discovery publication identity differs from its format")
+    if selection_id != discovery_publication_id(generation_id):
+        raise ValueError("discovery publication identity differs from its policy")
+    if result.tickers != selection.universe_tickers or len(set(result.tickers)) != len(
+        result.tickers
+    ):
+        raise ValueError("discovery result differs from the exact stock universe")

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 from baibai_engine.storage.sqlite.snapshot import (
     backup_to_new_file,
     create_snapshot,
@@ -282,7 +283,9 @@ def test_compact_transfer_copy_keeps_runs_readers_payloads_and_wal(tmp_path):
     original = generation()
     publish_generation(original, path=source)
     selection = empty_selection(original.generation_id)
-    ScreeningSelectionStore(source).publish("saved-selection", selection)
+    ScreeningSelectionStore(source).publish(
+        discovery_publication_id(original.generation_id), selection
+    )
     with closing(sqlite3.connect(source)) as connection:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA wal_autocheckpoint=0")
@@ -316,10 +319,15 @@ def test_compact_transfer_copy_keeps_runs_readers_payloads_and_wal(tmp_path):
                 captured.execute(f"UPDATE {table} SET rowid=42")
             captured.commit()
         assert read_generation(original.generation_id, path=output) == original
-        assert ScreeningSelectionStore(output).read("saved-selection") == selection
+        assert (
+            ScreeningSelectionStore(output).read(discovery_publication_id(original.generation_id))
+            == selection
+        )
         assert database_schema_version(output) == database_schema_version(source)
         assert not publish_generation(original, path=output)
-        assert not ScreeningSelectionStore(output).publish("saved-selection", selection)
+        assert not ScreeningSelectionStore(output).publish(
+            discovery_publication_id(original.generation_id), selection
+        )
 
 
 @pytest.mark.parametrize("free_pages", [False, True])

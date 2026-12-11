@@ -1,5 +1,7 @@
 """市場の窓・絶対/相対騰落・売買代金を、指定した世代の比較銘柄から読む。"""
 
+from datetime import UTC, datetime
+
 import pytest
 from tests.engine.machine_analysis.screening.test_activity_context import (
     ACTIVITY,
@@ -7,7 +9,6 @@ from tests.engine.machine_analysis.screening.test_activity_context import (
     INCOMPLETE_ACTIVITY,
 )
 from tests.engine.machine_analysis.screening.test_technical_strategy import _strategy_models
-from tests.helpers.archived_technical_financial import stored_publication, stored_row
 from tests.helpers.model_generation import publish_generation
 from tests.helpers.technical_discovery import _metadata
 
@@ -27,15 +28,14 @@ from baibai_engine.machine_analysis.screening.policies.discovery import (
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 
-@pytest.mark.parametrize("source_kind", ["index", "archive_with_route", "archive_without_route"])
-def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
+@pytest.mark.parametrize("source_kind", ["index", "generation"])
+def test_detached_market_evidence_keeps_same_source_for_generation_and_index_reads(
     tmp_path, source_kind
 ):
     runs, app = tmp_path / "runs", tmp_path / "app"
-    archive = source_kind != "index"
-    route = "price_strength_with_activity"
+    generation_only = source_kind == "generation"
     models = _strategy_models()
-    activity = ACTIVITY if archive else INCOMPLETE_ACTIVITY
+    activity = ACTIVITY if generation_only else INCOMPLETE_ACTIVITY
     models[1].payload["price"].update(
         {
             "close": 110.0,
@@ -54,28 +54,14 @@ def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
         }
     )
     publish_generation(ModelGeneration(**meta.model_dump(), models=models), path=runs)
-    if archive:
-        # 実際に保存した項目だけ。市場モデルに数値があっても、当時の行へ補わない。
-        identity = "archived-market"
-        routes = ["turnover_expansion"]
-        if source_kind == "archive_with_route":
-            routes.append(route)
-        recorded = stored_row(
-            "1234",
-            lane="input_review",
-            technical={
-                "state": "matched",
-                "matched_routes": routes,
-                "routes": {name: {"state": "matched"} for name in routes},
-            },
-        )
-        source = stored_publication(meta.generation_id, (recorded,), order=("1234",))
+    identity = discovery_publication_id(meta.generation_id)
+    observed = project_discovery_row("1234", models=models, metadata=meta)
+    if generation_only:
+        now = datetime.now(UTC)
     else:
-        identity = discovery_publication_id(meta.generation_id)
-        observed = project_discovery_row("1234", models=models, metadata=meta)
         source = evaluate_discovery_rows(meta, tickers=("1234",), rows={"1234": observed})
-    ScreeningSelectionStore(runs).publish(identity, source)
-    now = read_discovery_index(path=runs, selection_id=identity).published_at
+        ScreeningSelectionStore(runs).publish(identity, source)
+        now = read_discovery_index(path=runs, selection_id=identity).published_at
     request = ResearchRequest(text="市場下落時の株価と売買代金の被覆を比較", scope="discover_new")
     context = dict(
         request=request,
@@ -86,7 +72,7 @@ def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
         runs_path=runs,
         db_path=app,
     )
-    if archive:
+    if generation_only:
         evidence = load_generated_selection_context(
             **(
                 context
@@ -100,8 +86,6 @@ def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
                 }
             )
         )
-        assert FIELD not in recorded.technical
-        assert "market_conditioned_60d" not in recorded.technical
     else:
         evidence = load_generated_selection_context(**context, comparison_tickers=("1234",))
         assert evidence["discovery"]["rows"] == [observed]
@@ -131,7 +115,7 @@ def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
     ) == (105.0, 75, "2026-07-28", "2026-11-13")
     turnover = actual["market_context"]["price"][FIELD]
     assert turnover == activity
-    amounts = (400_000, 20, 100_000) if archive else (0, 9, None)
+    amounts = (400_000, 20, 100_000) if generation_only else (0, 9, None)
     assert (
         turnover["current_yen"],
         turnover["prior_valid_days"],
@@ -142,8 +126,4 @@ def test_detached_market_evidence_keeps_same_source_without_backfilling_old_row(
         average["window_end_date"],
         "2026-11-12",
     )
-    if archive:
-        assert (route in recorded.technical["matched_routes"]) == (
-            source_kind == "archive_with_route"
-        )
     assert not app.exists()

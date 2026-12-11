@@ -144,7 +144,7 @@ def test_real_split_replay_publishes_and_reads_only_its_own_market(run, tmp_path
     monkeypatch.setattr(selection_store, "datetime", PublicationClock)
     store = ScreeningSelectionStore(runs)
     with pytest.raises(ValueError, match="generation market"):
-        store.publish("not-a-us-policy", empty_selection(_US_ID, tickers=subjects))
+        store.publish(discovery_publication_id(_US_ID), empty_selection(_US_ID))
     wrong_jp = replace(us_selection, generation_id=_JP_ID)
     with pytest.raises(ValueError, match="generation market"):
         store.publish(us_technical_publication_id(_JP_ID), wrong_jp)

@@ -7,35 +7,8 @@ from tests.helpers.technical_financial import _seed
 from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
 from baibai_engine.machine_analysis.screening.policies import discovery as observations
 from baibai_engine.machine_analysis.screening.policies.technical_financial import (
-    TechnicalFinancialPolicy,
-    TechnicalFinancialRow,
     financial_screening_lane,
 )
-
-
-def row(ticker, routes=("a",), state="research_candidate"):
-    return TechnicalFinancialRow(
-        ticker,
-        ticker,
-        "業種",
-        {
-            "state": "matched" if routes else "not_matched",
-            "matched_routes": list(routes),
-            "routes": {},
-            "price_context": {"ready": True},
-        },
-        {"state": state, "matched_routes": [], "routes": {}, "checks": {}},
-        {"matched_routes": [], "paths": []},
-        financial_screening_lane(
-            growth_state=state, technical_match=bool(routes), financial_path_match=False
-        ),
-    )
-
-
-@pytest.mark.parametrize("size", [0, -1, 37, True])
-def test_page_size_is_bounded_not_a_research_budget(size):
-    with pytest.raises(ValidationError):
-        TechnicalFinancialPolicy(page_size=size)
 
 
 @pytest.mark.parametrize(

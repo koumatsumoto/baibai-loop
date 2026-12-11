@@ -18,10 +18,10 @@ from baibai_engine.machine_analysis.screening.selection_store import ScreeningSe
 def test_publication_cutoff_generation_and_page_are_enforced(tmp_path):
     path = tmp_path / "runs"
     _, _, now = seed_archived_context(path)
-    publication = read_publication(path=path, selection_id="technical-policy")
+    published_at = now - timedelta(seconds=1)
     with pytest.raises(ValueError, match="not yet published"):
         load_generated_selection_context(
-            **archived_context_args(path, publication.published_at - timedelta(microseconds=1))
+            **archived_context_args(path, published_at - timedelta(microseconds=1))
         )
     changed = archived_context_args(path, now)
     changed["generation_id"] = "another-generation"
@@ -76,7 +76,7 @@ def test_named_comparison_uses_its_publication_without_promoting_the_comparison(
     )
     if not indexed:
         assert result["status"] == "inputs_required"
-        assert result["missing_inputs"] == [{"code": "unindexed_legacy_publication"}]
+        assert result["missing_inputs"] == [{"code": "current_discovery_index_required"}]
         assert runs.read_bytes() == before
         return
     assert result["generation_id"] == fixed.generation_id
