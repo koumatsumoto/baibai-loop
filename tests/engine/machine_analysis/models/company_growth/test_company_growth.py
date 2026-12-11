@@ -435,7 +435,8 @@ def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_pat
         payload={"earnings_price": {"earnings_yield": None}, "financial": None},
     )
     baseline = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), models=(financial,))
-    monkeypatch.setattr(socket, "socket", lambda *_a, **_kw: pytest.fail("network used"))
+    for method in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, method, lambda *_a, **_kw: pytest.fail("network used"))
     growth = company_growth(
         records, ticker="1234", as_of=NOW.date(), start=date(2024, 4, 1), end=date(2024, 6, 30)
     )
