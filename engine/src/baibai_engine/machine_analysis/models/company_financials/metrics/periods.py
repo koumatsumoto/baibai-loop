@@ -306,21 +306,9 @@ def _ttm_components(
     """
     if field in _PER_SHARE_FIELDS:
         raise ValueError(f"{field} is per share; compose the yen line and convert once at the end")
-    # 非実績開示は過去の実績を取り消さない。必要fieldの欠損は選択後に判定する。
-    actuals = _actual_rows(summaries)
-    anchor = _latest_actual_row(actuals)
-    cohort = (
-        latest_disclosure_candidates(
-            [
-                row
-                for row in actuals
-                if accounting_period_identity(row) == accounting_period_identity(anchor)
-            ]
-        )
-        if anchor is not None
-        else []
-    )
-    latest = _latest_actual_row(cohort, field_names=(field,))
+    # 実績配当を含む予想修正も、決算の訂正ではない。
+    actuals = reporting_basis_rows(_actual_rows(summaries))
+    latest = _latest_consistent_actual(actuals, (field,))
     if latest is None or latest.period_start is None or latest.period_end is None:
         return ()
     latest_value = getattr(latest, field)
