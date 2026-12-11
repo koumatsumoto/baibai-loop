@@ -46,6 +46,27 @@ describe('published opportunities', () => {
     expect(html).not.toMatch(/bucket\.r2|買付株数|現金残高|投入金額|発注指値/)
   })
 
+  describe.each([
+    ['jp', 'JP', 'JPY'], ['us', 'US', 'USD'],
+  ] as const)('%s conclusion contract', (route, market, currency) => {
+    it.each([
+      ['supported', '割安の根拠あり'], ['not_supported', '割安の根拠なし'], ['undetermined', '割安度は未確定'],
+    ])('shows the published conclusion in both the list and detail (%s)', (conclusion, label) => {
+      const view = parseOpportunityView({ ...frame, market, items: [{ ...item, market, currency, conclusion }] }, route)
+      const list = renderToStaticMarkup(createElement(MemoryRouter, null,
+        createElement(OpportunityList, { items: view.items, selected: null })))
+      const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
+      expect(list).toContain(label)
+      expect(detail).toContain(label)
+    })
+
+    it('does not project a trade instruction as a valuation', () => {
+      expect(() => parseOpportunityView({
+        ...frame, market, items: [{ ...item, market, currency, conclusion: 'buy' }],
+      }, route)).toThrow('Invalid opportunity view')
+    })
+  })
+
   it('leads with the conclusion and rationale and links directly to its single countercase', () => {
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
