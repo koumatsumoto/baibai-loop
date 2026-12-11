@@ -35,11 +35,11 @@ class Client:
             raise self.error
 
 
-def test_initial_window_and_retained_ancient_gap_keep_53_day_scope(tmp_path):
+def test_daily_window_rolls_forward_and_leaves_old_gaps_for_explicit_backfill(tmp_path):
     store = MemoryR2Store()
     owner = CalendarL1(store, tmp_path)
     owner.initialize()
-    first, last = calendar_window(owner.fixed(), DAY)
+    first, last = calendar_window(DAY)
     assert first == DAY - timedelta(days=7)
     assert last == DAY + timedelta(days=45)
     assert len(interval(first, last)) == 53
@@ -52,17 +52,28 @@ def test_initial_window_and_retained_ancient_gap_keep_53_day_scope(tmp_path):
     ]
     next_owner = CalendarL1(store, tmp_path / "next")
     second = Client(at=AT + timedelta(days=1))
-    first2, last2 = calendar_window(next_owner.fixed(), DAY + timedelta(days=1))
-    assert first2 == first
+    ancient = DAY - timedelta(days=400)
+    next_owner.commit([attempt("ancient-empty", ancient, hour=1, rows=[])])
+    first2, last2 = calendar_window(DAY + timedelta(days=1))
+    assert first2 == first + timedelta(days=1)
     assert last2 == last + timedelta(days=1)
-    acquire_calendar_native(next_owner, window=DAY + timedelta(days=1), client=second)
+    result, fixed = acquire_calendar_native(
+        next_owner, window=DAY + timedelta(days=1), client=second
+    )
+    assert result["incomplete"] == 0
     assert second.calls == [
         ("market_calendar", {"from": last2.strftime("%Y%m%d"), "to": last2.strftime("%Y%m%d")})
     ]
-    ancient = DAY - timedelta(days=400)
-    next_owner.commit([attempt("ancient-empty", ancient, hour=30, rows=[])])
-    assert calendar_window(next_owner.fixed(), DAY)[0] == ancient
-    assert ancient in next_owner.fixed().plan(start=ancient, end=DAY)
+    assert fixed.plan(start=ancient, end=ancient) == (ancient,)
+    backfill = Client(at=AT + timedelta(days=2))
+    _, repaired = acquire_calendar_native(
+        CalendarL1(store, tmp_path / "backfill"), window=(ancient, ancient), client=backfill
+    )
+    assert backfill.calls == [
+        ("market_calendar", dict.fromkeys(("from", "to"), ancient.strftime("%Y%m%d")))
+    ]
+    assert repaired.plan(start=ancient, end=ancient) == ()
+    assert repaired.plan(start=first, end=last2) == ()
 
 
 def test_missing_dates_become_bounded_ranges_not_refetch_of_fulfilled_overlap(tmp_path):
