@@ -99,6 +99,10 @@ def test_price_partial_or_no_page_failure_is_durable_and_recoverable(tmp_path, n
         clock=lambda: AT,
     )
     assert report["failed"] == 1
+    (path,) = owner.directory.glob("attempt-*.json")
+    saved = PriceAttempt.from_value(json.loads(path.read_bytes()))
+    assert saved.failure == "JQuantsAcquisitionError"
+    assert len(saved.pages) == (0 if no_pages else 1)
     failed = owner.fixed()
     assert next(failed.requests(store, days=[DAY])).error is not None
     fresh = PriceL1(store, tmp_path / "next")
@@ -574,10 +578,11 @@ def test_final_rate_limit_halts_shared_quota_after_preserving_price_failure(tmp_
     assert next(owner.fixed().requests(store, days=[DAY])).error == "JQuantsRateLimitError"
 
 
-def test_price_cli_acquisition_replay_and_fixed_head_rebuild(tmp_path, monkeypatch):
+def test_price_cli_acquisition_replay_and_fixed_head_rebuild(tmp_path, monkeypatch, mocker):
     import pyarrow.parquet as pq
 
     from baibai_jobs import cli
+    from baibai_jobs.acquisition import jquants_full_day_native
     from baibai_jobs.acquisition import jquants_price_native as acquisition
     from baibai_jobs.integration import price_native as integration
 
@@ -590,6 +595,7 @@ def test_price_cli_acquisition_replay_and_fixed_head_rebuild(tmp_path, monkeypat
     monkeypatch.setattr(integration, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(acquisition, "JQuantsHTTP", lambda _: Client())
     work = str(tmp_path / "work")
+    writes = mocker.spy(jquants_full_day_native, "write_json_atomic")
     assert cli.main(["jquants-price-native", "initialize", "--directory", work]) == 0
     assert (
         cli.main(
@@ -606,6 +612,7 @@ def test_price_cli_acquisition_replay_and_fixed_head_rebuild(tmp_path, monkeypat
         )
         == 0
     )
+    assert [len(call.args[1]["pages"]) for call in writes.call_args_list] == [0, 1]
     assert cli.main(["jquants-price-native", "commit-work", "--directory", work]) == 0
     assert (
         cli.main(

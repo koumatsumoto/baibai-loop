@@ -93,31 +93,28 @@ def acquire_full_day_native(
             sleep(3.0)
         identity, started = uuid.uuid4().hex, clock()
         pages: list[JQuantsPage] = []
-        failure = None
         path = owner.directory / ("attempt-" + identity + ".json")
-        # Write identity before acquisition; each page is retained before the
-        # generator is resumed to request the following page.
-        write_json_atomic(path, owner.attempt_type(identity, day, started, ()).value())
+        # 中断しても同じ受領を再開できるよう、次のHTTPより先に保存する。
+        item = owner.attempt_type(identity, day, started, ())
+        write_json_atomic(path, item.value())
         try:
             for page in client.pages(
                 owner.contract.source,
                 {owner.contract.query_date_key: day.strftime(owner.contract.query_date_format)},
             ):
                 pages.append(page)
-                write_json_atomic(
-                    path, owner.attempt_type(identity, day, started, tuple(pages)).value()
-                )
+                item = owner.attempt_type(identity, day, started, tuple(pages))
+                write_json_atomic(path, item.value())
         except Exception as error:
-            failure = type(error).__name__
+            item = owner.attempt_type(identity, day, started, tuple(pages), type(error).__name__)
+            write_json_atomic(path, item.value())
             if isinstance(error, (JQuantsRateLimitError, AcquisitionDeadlineExceeded)):
                 totals["halted"] = 1
-        item = owner.attempt_type(identity, day, started, tuple(pages), failure)
-        write_json_atomic(path, item.value())
         attempts.append(item)
         if current_target_first and day == end:
             # A later failure or runner timeout must not discard today's native receipt.
             commit(item)
-        if failure:
+        if item.failure:
             break
     if attempts:
         commit()
