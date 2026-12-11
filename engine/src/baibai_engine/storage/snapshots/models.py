@@ -20,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.snapshots.contracts import LakeDataset, ParquetSourceKind, freeze_catalog
 from baibai_engine.storage.snapshots.keys import (
     LakeLayer,
@@ -501,15 +502,7 @@ def load_lake_model_json[LakeModelT: BaseModel](
 
 def canonical_lake_model_bytes(model: BaseModel) -> bytes:
     """Serialize one validated lake model for immutable storage and digesting."""
-    return (
-        json.dumps(
-            model.model_dump(mode="json"),
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
-        + b"\n"
-    )
+    return canonical_json(model.model_dump(mode="json")) + b"\n"
 
 
 def validate_dataset_contract(manifest: DatasetManifest, contract: LakeDataset) -> None:
