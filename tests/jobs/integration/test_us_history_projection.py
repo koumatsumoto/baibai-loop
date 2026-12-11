@@ -316,6 +316,26 @@ def test_single_ordinary_price_correction_preserves_the_longer_prefix(rolling_pr
     assert not _refresh(output, capture)
 
 
+@pytest.mark.parametrize("latest_only", [False, True])
+def test_empty_settled_window_preserves_short_history_without_hiding_new_marks(
+    rolling_projection, latest_only
+):
+    output = rolling_projection
+    positive = ArchiveActivity.POSITIVE_VOLUME
+    bars = {"NEW": [_bar(_ADD, volume=1)]}
+    if latest_only:
+        bars["OUT"] = [_bar(_LATEST, volume=1)]
+    capture = _rolling_capture(("NEW", "OUT"), bars)
+    assert _refresh(output, capture)
+    assert _marks(output, "OUT") == (ArchiveMark(_PRIOR, Decimal("103"), positive),)
+    assert _marks(output, "NEW") == (ArchiveMark(_ADD, Decimal("101"), positive),)
+    assert not _refresh(output, capture)
+
+    no_trade = {**_bar(_PRIOR, volume=0), "n": 0}
+    assert _refresh(output, _rolling_capture(("OUT",), {"OUT": [no_trade]}))
+    assert _marks(output, "OUT") == (ArchiveMark(_PRIOR, Decimal("101"), ArchiveActivity.NO_TRADE),)
+
+
 def test_no_traded_overlap_may_start_new_window_but_empty_never_can(rolling_projection):
     output = rolling_projection
     before = output.read_bytes()
