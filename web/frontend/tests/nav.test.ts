@@ -96,18 +96,37 @@ describe('deep links into the current market publication', () => {
     }
   }
 
+  const entry = {
+    assessment_id: 'current', market: 'US', currency: 'USD', ticker: 'CURRENT', share_class: '普通株',
+    as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100', horizon_end: '2027-12-09',
+    conclusion: 'undetermined', rationale: '調査中', countercase: '需要減少', revisit_when: '次回決算',
+    evidence: [], scenarios: [], current_value_per_share: null, value_discount: null, value_upside: null,
+  } satisfies OpportunityItem
+  const view: OpportunityView = {
+    schema_version: 1, status: 'ready', market: 'US', generation: 'a'.repeat(64), published_at: '2026-12-09T12:00:00Z',
+    items: [entry],
+  }
+
+  it.each([
+    ['A', 'B', 'B'],
+    ['A', 'common', '普通株'],
+    ['ordinary', 'adr', 'ADR'],
+    ['common', 'preferred', '優先株'],
+    ['common', 'ordinary', '普通株（ordinary）'],
+    ['普通株', 'common', '普通株（common）'],
+    ['common', '普通株', '普通株'],
+    ['B', 'class-a', 'class-a'],
+  ])('distinguishes the focused report for the same ticker (%s → %s)', async (first, second, label) => {
+    const html = await renderPublication('/opportunities/us?assessment=second', {
+      ...view, items: [{ ...entry, share_class: first }, { ...entry, assessment_id: 'second', share_class: second }],
+    })
+    expect(html).toContain(`aria-label="米国株、CURRENT、${label}の評価詳細"`)
+  })
+
   it.each(['ready', 'empty'] as const)('explains a missing bookmarked assessment before the %s market list', async status => {
-    const entry = {
-      assessment_id: 'current', market: 'US', currency: 'USD', ticker: 'CURRENT', share_class: '普通株',
-      as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100', horizon_end: '2027-12-09',
-      conclusion: 'undetermined', rationale: '調査中', countercase: '需要減少', revisit_when: '次回決算',
-      evidence: [], scenarios: [], current_value_per_share: null, value_discount: null, value_upside: null,
-    } satisfies OpportunityItem
-    const view: OpportunityView = {
-      schema_version: 1, status, market: 'US', generation: 'a'.repeat(64), published_at: '2026-12-09T12:00:00Z',
-      items: status === 'ready' ? [entry] : [],
-    }
-    const html = await renderPublication('/opportunities/us?assessment=removed', view)
+    const html = await renderPublication('/opportunities/us?assessment=removed', {
+      ...view, status, items: status === 'ready' ? [entry] : [],
+    })
     const missing = html.indexOf('指定した評価は現在の公開内容にありません。')
     const current = html.indexOf(status === 'ready' ? '評価済み候補' : '公開された評価は0件です。')
     expect(missing).toBeGreaterThanOrEqual(0)
