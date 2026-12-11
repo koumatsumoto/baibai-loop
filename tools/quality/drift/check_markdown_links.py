@@ -12,9 +12,8 @@ _EXTERNAL = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)")
 _HEADING = re.compile(r"^#{1,6}\s+(?P<text>.+?)\s*$", re.MULTILINE)
 _HEADING_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _EXPLICIT_ANCHOR = re.compile(r'<a\s+id="(?P<id>[^"]+)"')
-_ROOT_FILES = ("README.md", "AGENTS.md")
-# Responsibility roots carry current ownership and operations documents.
-# Historical studies remain in fixed Git commits, not a second documentation tree.
+# 試験データまで文書扱いしないよう、fixture は出典表だけを対象にする。
+_SCAN_FILES = ("README.md", "AGENTS.md", "SECURITY.md", "tests/fixtures/edinet/README.md")
 _SCAN_DIRECTORIES = (
     "docs",
     "engine",
@@ -48,7 +47,7 @@ def _anchors(text: str) -> set[str]:
 
 
 def _scan_paths(root: Path) -> list[Path]:
-    paths = [root / name for name in _ROOT_FILES if (root / name).is_file()]
+    paths = [root / name for name in _SCAN_FILES if (root / name).is_file()]
     for relative in _SCAN_DIRECTORIES:
         directory = root / relative
         if directory.is_dir():
