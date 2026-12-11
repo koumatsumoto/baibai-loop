@@ -91,9 +91,6 @@ def read_us_discovery_context(
         raise ValueError("pin --screening-selection-id for a later page or explicit generation")
     base = {
         "market": "US",
-        "purpose": "screening_input_inspection"
-        if question in ("input_gap", "universe")
-        else "technical_discovery_only",
         "research_as_of": as_of.isoformat(),
         "input_known_at": known_at.isoformat(),
     }
@@ -111,7 +108,12 @@ def read_us_discovery_context(
                 return {**base, **_read_page(connection, saved, page, question)}
     if selection_id is not None:
         raise ValueError("unknown or not yet published US screening selection")
-    return {**base, "status": "inputs_required", "reason": "no_saved_us_selection"}
+    return {
+        **base,
+        "status": "inputs_required",
+        "reason": "no_saved_us_selection",
+        "discovery_question": question,
+    }
 
 
 def _read_page(
@@ -222,9 +224,9 @@ def _read_page(
         )
     return {
         "status": "ready",
+        "purpose": "multi_path_discovery_only" if multi else "technical_discovery_only",
         **(
             {
-                "purpose": "multi_path_discovery_only",
                 "discovery_question": question,
                 "technical_matched_count": sum(
                     r.technical_state == "matched" for r in saved.result.rows

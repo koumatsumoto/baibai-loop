@@ -1,5 +1,5 @@
 import type { OpportunityItem, OpportunityView } from './types'
-import { ApiError } from './client'
+import { ApiError, UnpublishedViewError } from './client'
 
 export const OPPORTUNITY_MARKETS = {
   jp: { market: 'JP', currency: 'JPY', label: '日本株', path: '/api/opportunities/jp' },
@@ -66,7 +66,8 @@ function record(value: unknown): value is Record<string, unknown> {
 
 export function opportunityReadFailure(reason: unknown): 'unpublished' | 'unauthorized' | 'error' {
   const status = reason instanceof ApiError ? reason.status : undefined
-  return status === 404 ? 'unpublished' : status === 401 || status === 403 ? 'unauthorized' : 'error'
+  if (reason instanceof UnpublishedViewError) return 'unpublished'
+  return status === 401 || status === 403 ? 'unauthorized' : 'error'
 }
 
 function text(value: unknown): value is string {

@@ -63,7 +63,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-
 GETが成功しても実行が完了したとは限らない。`status: completed` と `conclusion` を読み、表示された `run_attempt` を `ATTEMPT` に指定して上表のジョブを確認する。`scope=saved-inputs` で `us-market` がスキップされるのは正常。
 
 ```bash
-GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
   --jq '.jobs[] | {name, status, conclusion}'
 ```
 
@@ -88,7 +88,7 @@ EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-
 
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
-[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。対象日と結果は[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・銘柄評価の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。
+[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。対象日と結果は[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・銘柄評価の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。監視ジョブの成功は、判定と必要な通知を終えたという意味。経済取得で `MISSING` が届いたときは、対象runの各sourceの取得結果を確認する。全体が失敗でも受領済みのsourceがあるため、全件欠測とは限らず、取得済みの群を再起動しない。
 
 | 通知 | 確認すること |
 | --- | --- |
@@ -105,7 +105,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 共通日次の定期枠は22:43 JST（ニューヨークは冬08:43、夏09:43）。米国の通常立会の引け前なので、日本株と同じ日付の米国終値はまだ取得しない。立会は元runの時刻とAlpaca PaperのNY立会暦で決まり、起動が遅れても別の立会には切り替えない。
 
-米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。対象立会の日足が保存済みなら再取得せず、同じ取得が実行中なら重ねて起動しない。保存結果を確認してから、下記3の `saved-inputs` でRunsへの採用を確認する。日本株用の `asof` で米国立会は指定しない。
+米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。同じ取得が進行中なら重ねて起動しない。取引足が一部あれば、残りが未確認でも取得ジョブは成功しうる。`sip_prices.unverified` が0なら再取得は不要。未確認分が調査に必要な場合だけ、同じ立会・同じ対象で再開する（確認済み分は再照会しない）。保存結果を確認してから、下記3の `saved-inputs` でRunsへの採用を確認する。日本株用の `asof` で米国立会は指定しない。
 
 個別調査で最新の米国定期提出だけが欠けた場合は、[米国株調査](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。取扱一覧とSECディレクトリで銘柄を同定し、その場で受領したSubmissionsの最新決算期だけを通常の取得・保存経路に載せる。取得対象の選択だけを替え、原本・キュー・保存先を分けない。過去の日次索引は再生しない。原本取得の成否は `sec_filings.research_latest` で分かる。`ready` は今回の取得完了、`already_saved` は同じ提出の完了記録あり。それ以外の指定結果は、価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・銘柄評価配信を示さない。入力なしの日次取得は従来どおり。
 
@@ -258,13 +258,9 @@ node web/edge/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION
 
 `VIEW_GENERATION` は公開側で確認した表示内容のSHA-256、`ASSESSMENT_ID` は保存した査読済み評価のID。照合するWeb応答から期待値を採らず、非公開正本の `SOURCE_SHA` を配信版に流用しない。片市場の更新で他市場を再公開する必要はない。
 
-| 初回切替・復旧 | 完了条件 |
-| --- | --- |
-| 1. 新経路を配備 | 新しい書込・読取を先に配備し、通常の閲覧入口はまだ動かさない。評価元は既存の非公開ストアの `opportunities/current/{jp,us}.json`。Web向け `opportunities/{jp,us}.json` は表示用で、正本への書戻しには使わない。 |
-| 2. 初回の評価を投入 | 日米それぞれで実際の銘柄を評価・査読し、保存する。未公開・読取エラー・正当な評価0件を区別し、空の配信や合成例では受け入れない。 |
-| 3. 読戻して入口を切替 | 対象とした非公開正本の版から作った**全評価IDの集合**と認証済みAPI `/api/opportunities/jp`・`/api/opportunities/us` の市場別集合が一致することを確認する。[画面](../web/README.md#表示の意味)でも各市場の評価ID・銘柄・株式クラス・価格/価格日・評価期間・結論が保存値と一致してから通常の入口を切り替える。片市場だけの成功やバッチ成功だけで両市場を完了扱いにしない。 |
-| 4. 書込後に配信だけ失敗 | 新規保存や旧版の再投入はせず、**同じ正本SHA**で上記ワークフローを再実行する。別の書込が進みSHAが変わった場合は旧版を強制せず、新しい正本に対象の評価と他銘柄が残っていることを確認して最新の版を公開する。片方の失敗で他市場を巻き戻さない。 |
-| 5. 表示だけを切り戻す | 入口変更だけを取り消したPRを現在のmainから作り、通常のWeb配備で戻す。古いrunの再実行は最新mainとの照合でスキップされ得る。台帳・評価の正本・市場原本のリセット、配信物やバケットの削除、恒久的な二重書込は不要。 |
+**公開受入**：評価の正本は市場別の `opportunities/current/{jp,us}.json`。Web向けの `opportunities/{jp,us}.json` は表示専用で、正本へ書き戻さない。固定した正本から作った全評価IDの集合と、認証済みAPIの同じ市場の集合を比べる。[通常の画面](../web/README.md#表示の意味)では銘柄・株式クラス・価格と価格日・評価期間・結論を保存値と照合する。未公開、公開済み0件、読取失敗は区別し、実銘柄の受入に空の配信や合成例を使わない。
+
+**失敗時**：正本の保存後に配信だけが失敗したら、保存し直さず同じ `SOURCE_SHA` で対象市場だけを再公開する。別の評価で正本が進んでいれば、対象の評価と他銘柄が残っていることを確かめ、最新の版を使う。APIの本文が正しく画面だけに問題があれば、現行の入口を直して[Webを配備](#web-serving)する。評価の再公開や台帳の変更は不要。
 
 <a id="machine-publication"></a>
 ## 共通公開とmachineの復旧

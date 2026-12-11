@@ -10,7 +10,6 @@ from baibai_engine.investment_judgment.company_research.query import read_compan
 from baibai_engine.investment_judgment.workflow.case_screening import read_case_screening
 from baibai_engine.investment_judgment.workflow.selection import (
     GeneratedResearchInputsV5,
-    GeneratedResearchSelectionDraft,
     GeneratedResearchSelectionV5,
     ResearchRequest,
 )
@@ -108,35 +107,3 @@ def seed_generated_selection(
             saved_company_context=contexts,
         ),
     )
-
-
-def generated_draft_for(selection):
-    return GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=selection.request,
-        research_as_of=selection.research_as_of,
-        input_known_at=selection.input_known_at,
-        generation_id=selection.inputs.generation.generation_id,
-        screening_selection_id=selection.inputs.screening_selection_id,
-        selection_summary=selection.selection_summary,
-        targets=selection.targets,
-    )
-
-
-def legacy_selection_payload(selection, runs, *, version=4):
-    """Build historical fixtures from the original complete publication, never a finite Case."""
-    from pydantic import TypeAdapter
-
-    from baibai_engine.machine_analysis.screening.selection_query import read_selection
-
-    raw = selection.model_dump(mode="json")
-    raw["schema_version"] = version
-    raw.pop("comparison_tickers", None)
-    identity = selection.inputs.screening_selection_id
-    if identity is not None:
-        raw["inputs"]["screening_selection"] = TypeAdapter(ScreeningSelection).dump_python(
-            read_selection(identity, path=runs), mode="json"
-        )
-    if version == 3:
-        raw["inputs"].pop("saved_company_context", None)
-    return raw

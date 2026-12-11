@@ -195,7 +195,7 @@ describe('published opportunities', () => {
   it('keeps empty, unpublished, unreadable, and unauthorized distinct', () => {
     expect(parseOpportunityView({ ...frame, status: 'empty', items: [] }, 'us').status).toBe('empty')
     expect(() => parseOpportunityView({ ...frame, items: [] }, 'us')).toThrow('Invalid opportunity view')
-    expect(opportunityReadFailure(new ApiError(404, 'missing'))).toBe('unpublished')
+    expect(opportunityReadFailure(new ApiError(404, 'Not Found'))).toBe('error')
     expect(opportunityReadFailure(new ApiError(403, 'denied'))).toBe('unauthorized')
     expect(opportunityReadFailure(new TypeError('malformed'))).toBe('error')
     expect(opportunityReadFailure(new ApiError(500, 'unreadable'))).toBe('error')
