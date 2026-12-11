@@ -256,7 +256,7 @@ def test_terminal_missing_zero_and_unverified_stay_separate_across_actual_resume
     )
     assert again_code == 0
     assert again["status"] == "already_saved"
-    for field in ("sha256", "expected", "priced", "zero_volume"):
+    for field in ("sha256", "expected", "priced", "zero_volume", "missing", "unverified"):
         assert again[field] == done[field]
     assert again["shards_verified_by_head"] == 0
     assert not again_requests

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from datetime import UTC, date, datetime
 from functools import cache
@@ -142,6 +142,24 @@ class _Stopped(Exception):
         self.detail: dict[str, object] = {"status": status, "reason": reason}
         if http_status is not None:
             self.detail["http_status"] = http_status
+
+
+def _coverage_counts(
+    shards: Sequence[_ShardSeal], *, expected: int | None = None
+) -> dict[str, int | None]:
+    verified = sum(shard.expected for shard in shards)
+    if expected is None:
+        # Only the completion manifest already covers the entire plan.
+        expected = verified
+    priced = sum(shard.priced for shard in shards)
+    zero_volume = sum(shard.zero_volume for shard in shards)
+    return {
+        "expected": expected or None,
+        "priced": priced,
+        "zero_volume": zero_volume,
+        "missing": verified - priced - zero_volume,
+        "unverified": expected - verified if expected else None,
+    }
 
 
 def _plan_digest(plan: USHistoryPlan, *, roster_sha256: str, calendar_sha256: str) -> str:
@@ -404,9 +422,7 @@ def run_history_full(
                 "status": "already_saved",
                 "sha256": sha256(saved.payload).hexdigest(),
                 "manifest_bytes": len(saved.payload),
-                "priced": sum(part.priced for part in manifest.shards),
-                "zero_volume": sum(part.zero_volume for part in manifest.shards),
-                "expected": sum(part.expected for part in manifest.shards),
+                **_coverage_counts(manifest.shards),
                 "source_requests": 0,
                 "shards_saved_this_run": 0,
                 "shards_verified_by_head": 0,
@@ -597,20 +613,13 @@ def run_history_full(
             elif (kind := _statusless_r2_kind(error)) is not None:
                 report["checkpoint_failure_kind"] = kind
 
-    verified = sum(shard.expected for shard in seals)
-    priced = sum(shard.priced for shard in seals)
-    zero_volume = sum(shard.zero_volume for shard in seals)
     report.update(
         source_requests=source_requests,
         shards_verified=len(seals),
         shards_verified_by_head=verified_by_head,
         shards_saved_this_run=new_shards,
         pages_verified=sum(shard.pages for shard in seals),
-        expected=expected if expected else None,
-        priced=priced,
-        zero_volume=zero_volume,
-        missing=verified - priced - zero_volume,
-        unverified=expected - verified if expected else None,
+        **_coverage_counts(seals, expected=expected),
     )
     return code, report
 
