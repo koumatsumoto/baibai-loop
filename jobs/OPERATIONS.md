@@ -663,13 +663,19 @@ uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}"
 
 銘柄と提出日（JST）で絞り、[訂正・取下げ後も利用できる書類](../engine/src/baibai_engine/data_collection/providers/edinet/annual_filings.py)と `source_doc_id` を照合する。日末の一覧から日中の状態は分からず、対象外でも書類がないとは限らない。比較時は対象期・連結範囲・通貨を揃え、抽出行だけで全債務や資金余命を判断しない。
 
-**年次XBRLの継続取得**は、銘柄を限定せず次の初回取得に成功すると有効になる。途中で失敗したら同じコマンドで再開する。取得範囲はL1で管理し、抽出の成否や `--ticker` 指定で全体の開始日・対象書類を狭めない。
+**年次XBRLの継続取得**は、銘柄を限定せず、対象書類がある状態で初回のL1取得に成功すると始まる。`--ticker` で個別に取得しても全体の開始日や取得範囲は狭まらない。
+
+次は隔離環境の例。`--sqlite-path` は作業用SQLiteの指定で、原本と取得範囲はR2に書き込む。コマンドで指定した `R2_STORES_BUCKET` は `.env` より優先され、どちらにも指定がなければ `baibai-stores` が使われる。
 
 ```bash
-uv run baibai-jobs maintain-market refresh-edinet-facts --asof "${ASOF:?}" --initialize --sqlite-path "${STAGED_MARKET_SQLITE:?}"
+R2_STORES_BUCKET="${ISOLATED_BUCKET:?一覧とZIPを保存した隔離バケットを指定}" \
+  uv run baibai-jobs maintain-market refresh-edinet-facts \
+  --asof "${ASOF:?}" --initialize --sqlite-path "${STAGED_MARKET_SQLITE:?}"
 ```
 
-**再抽出**は手動取得に使ったSQLiteで `extract-edinet-facts` を実行する。このコマンドでは `--initialize` を付けても継続取得は始まらない。手動取得で新たに複写するのは年次対象のXBRLだけ。大量保有報告のXBRLや財務指標CSVも必要なら[全原本を再構築する](#zipscopeの通常取得と固定consumer)。`stored_on` は初回保存日（UTC）であり、公表日ではない。抽出失敗や書式未対応による0行と、原本の鮮度は分けて確認する。
+取得をやり直すときは、公開待ちの原本があれば[先に確定](#公開失敗の再開)し、同じコマンドで未保存分を取得する。L2の抽出に失敗しても、L1で確定した取得範囲は維持される。
+
+**再抽出**は同じSQLiteで `extract-edinet-facts` を実行する。`--initialize` を付けても継続取得は始まらない。手動取得で新たに複写するZIPは年次対象のXBRLだけ。[固定した一覧と全ZIPの再構築](#zipscopeの通常取得と固定consumer)でも、保存されていない原本は取得しない。`stored_on` は初回保存日（UTC）であり、公表日ではない。抽出失敗や書式未対応による0行と、原本の鮮度は分けて確認する。
 
 <a id="edinet-metrics-revision"></a>
 metric revisionは抽出/選択の意味変更だけで更新し、配置/import/retryやfacts revisionと分ける。隔離copyで保存CSVを再抽出・比較後、同じleaseでfresh pull/hydrate→extract-edinet-metrics→共通公開→固定readback。期待外差/失敗は止め、変更後hydrateや旧copyの本番復元はしない。
