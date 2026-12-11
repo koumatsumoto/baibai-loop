@@ -24,7 +24,6 @@ from baibai_engine.machine_analysis.observations.disclosures.jpx_models import (
     JPXRegulationSnapshot,
 )
 from baibai_engine.machine_analysis.observations.disclosures.jpx_sources import (
-    JPX_REGULATION_URLS,
     JPX_SPECIAL_CAUTION_SOURCE_NAME,
 )
 from baibai_engine.primitives.stocks import normalize_ticker
@@ -363,20 +362,6 @@ def parse_regulation_rows(
     if source_name == "上場廃止警告":
         return _parse_delisting_warning_html_rows(html, url)
     raise JPXProviderError(f"unsupported JPX HTML parser source: {source_name}")
-
-
-def parse_current_listing_designations(
-    content: bytes, url: str, content_type_header: str = ""
-) -> dict[str, tuple[str, ...]]:
-    """Read current listing designations from the receipt, not the historical L2 flags."""
-    if url != JPX_REGULATION_URLS["整理銘柄"]:
-        raise JPXProviderError(f"unexpected JPX listing designation source: {url}")
-    indexer = _current_designation_index(_decode_html_text(content, url, content_type_header))
-    current: dict[str, set[str]] = {}
-    for label in ("監理銘柄（確認中）", "監理銘柄（審査中）", "整理銘柄"):
-        for code in _current_designation_codes(indexer, label, url):
-            current.setdefault(parse_jpx_code(code), set()).add(label)
-    return {ticker: tuple(sorted(flags)) for ticker, flags in sorted(current.items())}
 
 
 def _decode_html_text(content: bytes, url: str, content_type_header: str = "") -> str:

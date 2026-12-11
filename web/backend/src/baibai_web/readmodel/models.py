@@ -4,10 +4,16 @@ from datetime import date, datetime
 from math import isfinite
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-class HoldingView(BaseModel):
+class _MaterializedView(BaseModel):
+    """Appの表示生成は既定値も省略せずに書く。入力時と配信時の必須項目は異なる。"""
+
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+
+class HoldingView(_MaterializedView):
     ticker: str
     company_name: str | None
     sector: str
@@ -20,7 +26,7 @@ class HoldingView(BaseModel):
     unrealized_pnl_pct: float | None
 
 
-class ReservationView(BaseModel):
+class ReservationView(_MaterializedView):
     reservation_id: str
     side: Literal["buy", "sell"]
     ticker: str
@@ -33,7 +39,7 @@ class ReservationView(BaseModel):
     route_label: str | None
 
 
-class WarningView(BaseModel):
+class WarningView(_MaterializedView):
     code: str
     scope: str
     key: str
@@ -42,7 +48,7 @@ class WarningView(BaseModel):
     overridden: bool
 
 
-class DashboardView(BaseModel):
+class DashboardView(_MaterializedView):
     generated_at: datetime
     ledger_exists: bool
     ledger_error: str | None
@@ -72,7 +78,7 @@ class DashboardView(BaseModel):
     warnings: list[WarningView]
 
 
-class PortfolioOutcomeView(BaseModel):
+class PortfolioOutcomeView(_MaterializedView):
     outcome_id: str
     horizon: str
     period_start_date: date
@@ -99,6 +105,6 @@ class PortfolioOutcomeView(BaseModel):
         return result if isfinite(result) else None
 
 
-class OutcomesView(BaseModel):
+class OutcomesView(_MaterializedView):
     error: str | None
     outcomes: list[PortfolioOutcomeView]

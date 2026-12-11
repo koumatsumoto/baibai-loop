@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from unittest.mock import Mock
 
 import pytest
 from tests.helpers.r2_store import CheckedMemoryR2Store
@@ -67,6 +68,9 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
 
     from baibai_jobs.publication import opportunities
 
+    # Pin the publication receipt independently of the machine running the test.
+    monkeypatch.setattr(opportunities, "datetime", Mock(wraps=datetime, now=lambda _: NOW))
+
     monkeypatch.setattr(
         opportunities,
         "Boto3R2Store",
@@ -103,28 +107,41 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
     _save_finding(db, ticker="A")
     peer = _save_finding(db, ticker="B")
     _save_finding(db, market="US")
-    us = stage_reviewed(db, "US", private=private)
+    us = stage_reviewed(db, "US", private=private, now=NOW)
     us_before = private.values["opportunities/current/us.json"].body
-    first = stage_reviewed(db, "JP", private=private)
+    first = stage_reviewed(db, "JP", private=private, now=NOW)
     publish_staged("JP", first, private=private, serving=serving, now=NOW)
-    updated = _save_finding(update, ticker="A", when=NOW + timedelta(days=1), reason="Updated.")
-    second = stage_reviewed(update, "JP", private=private)
+    # A Tokyo review stamped 09:00 is complete at midnight UTC, not before.
+    updated_at = NOW + timedelta(days=1)
+    updated = _save_finding(
+        update,
+        ticker="A",
+        when=datetime.fromisoformat("2026-12-11T09:00:00+09:00"),
+        reason="Updated.",
+    )
+    with pytest.raises(ValueError, match="precedes the completed review"):
+        stage_reviewed(update, "JP", private=private, now=updated_at - timedelta(seconds=1))
+    assert private.put_keys.count("opportunities/current/jp.json") == 1
+    second = stage_reviewed(update, "JP", private=private, now=updated_at)
     assert first != second
     # A second signature on identical evidence keeps the already-adopted review bytes.
     duplicate = tmp_path / "new-signature"
     _save_finding(duplicate, ticker="A", when=NOW + timedelta(days=3), reason="Updated.")
-    assert stage_reviewed(duplicate, "JP", private=private) == second
-    assert stage_reviewed(update, "JP", private=private) == second
+    assert stage_reviewed(duplicate, "JP", private=private, now=updated_at) == second
+    assert stage_reviewed(update, "JP", private=private, now=updated_at) == second
     assert private.put_keys.count("opportunities/current/jp.json") == 2
     with pytest.raises(ValueError, match="stale"):
-        stage_reviewed(db, "JP", private=private)
+        stage_reviewed(db, "JP", private=private, now=NOW)
     conflict = tmp_path / "conflict"
     _save_finding(conflict, ticker="A", when=NOW + timedelta(days=1), reason="Other.")
     with pytest.raises(ValueError, match="conflict"):
-        stage_reviewed(conflict, "JP", private=private)
+        stage_reviewed(conflict, "JP", private=private, now=updated_at)
     with pytest.raises(LakeCASConflict):
         publish_staged("JP", first, private=private, serving=serving, now=NOW)
-    publish_staged("JP", second, private=private, serving=serving, now=NOW)
+    with pytest.raises(ValueError, match="precedes the completed review"):
+        publish_staged("JP", second, private=private, serving=serving, now=NOW)
+    assert serving.put_keys == [JP_KEY]
+    publish_staged("JP", second, private=private, serving=serving, now=updated_at)
     assert json.loads(serving.values[JP_KEY].body)["items"] == [updated, peer]
     assert private.values["opportunities/current/us.json"].body == us_before
     assert us != second
@@ -135,7 +152,7 @@ def test_older_publisher_leaves_another_serving_schema_untouched(tmp_path):
     db = tmp_path / "reviewed.sqlite"
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     _save_finding(db)
-    digest = stage_reviewed(db, "JP", private=private)
+    digest = stage_reviewed(db, "JP", private=private, now=NOW)
     content = {"schema_version": 2, "market": "JP", "status": "empty", "items": []}
     payload = encode_json(
         {
@@ -158,10 +175,11 @@ def test_readback_failure_recovers_same_saved_generation_and_stale_retry_cannot_
     db = tmp_path / "latest.sqlite"
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     _save_finding(db)
-    old = stage_reviewed(db, "JP", private=private)
+    old = stage_reviewed(db, "JP", private=private, now=NOW)
     publish_staged("JP", old, private=private, serving=serving, now=NOW)
-    row = _save_finding(db, when=NOW + timedelta(days=1), reason="Updated.")
-    digest = stage_reviewed(db, "JP", private=private)
+    updated_at = NOW + timedelta(days=1)
+    row = _save_finding(db, when=updated_at, reason="Updated.")
+    digest = stage_reviewed(db, "JP", private=private, now=updated_at)
     get = serving.get_checked_object
     with monkeypatch.context() as patch:
 
@@ -172,16 +190,16 @@ def test_readback_failure_recovers_same_saved_generation_and_stale_retry_cannot_
 
         patch.setattr(serving, "get_checked_object", fail_after_put)
         with pytest.raises(LakePublishError, match="readback"):
-            publish_staged("JP", digest, private=private, serving=serving, now=NOW)
+            publish_staged("JP", digest, private=private, serving=serving, now=updated_at)
     # Recovery uses the durable source, never the originating local DB.
     db.unlink()
     latest = publish_staged(
-        "JP", digest, private=private, serving=serving, now=NOW + timedelta(minutes=4)
+        "JP", digest, private=private, serving=serving, now=updated_at + timedelta(minutes=4)
     )
     before = serving.values[JP_KEY].body
     assert json.loads(before)["items"] == [row]
     assert json.loads(before)["generation"] == latest
-    assert json.loads(before)["published_at"] == NOW.isoformat()
+    assert json.loads(before)["published_at"] == updated_at.isoformat()
     with pytest.raises(LakeCASConflict):
         publish_staged("JP", old, private=private, serving=serving, now=NOW + timedelta(days=1))
     assert serving.put_keys == [JP_KEY, JP_KEY]
@@ -192,13 +210,13 @@ def test_racing_writer_wins_without_automatic_rebase(tmp_path, monkeypatch):
     db = tmp_path / "reviewed.sqlite"
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     _save_finding(db)
-    old = stage_reviewed(db, "JP", private=private)
+    old = stage_reviewed(db, "JP", private=private, now=NOW)
     put = serving.put_file
 
     def race(key, path, **options):
         monkeypatch.setattr(serving, "put_file", put)
         _save_finding(db, ticker="SECOND")
-        newer = stage_reviewed(db, "JP", private=private)
+        newer = stage_reviewed(db, "JP", private=private, now=NOW)
         publish_staged("JP", newer, private=private, serving=serving, now=NOW)
         return put(key, path, **options)
 

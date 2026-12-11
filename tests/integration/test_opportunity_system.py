@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
+from unittest.mock import Mock
 
 import pytest
 from tests.helpers.r2_store import CheckedMemoryR2Store
@@ -108,6 +109,12 @@ def _save(
 def test_cli_to_serving_both_markets_without_any_app_database(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Pin the publication receipt independently of the machine running the test.
+    monkeypatch.setattr(
+        opportunities,
+        "datetime",
+        Mock(wraps=datetime, now=lambda _: datetime(2026, 12, 11, tzinfo=UTC)),
+    )
     db = tmp_path / "only-opportunities.sqlite"
     jp_id = _save(tmp_path, capsys, db, market="JP", ticker="1001", day="2026-12-09", price="100")
     us_id = _save(tmp_path, capsys, db, market="US", ticker="EXM", day="2026-12-09", price="100")

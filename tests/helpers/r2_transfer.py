@@ -50,6 +50,10 @@ if [[ "$1 $2" == "s3api head-object" ]]; then
   done
   slug="$(printf '%s' "$key" | tr / _)"
   if [[ -n "$wants_etag" ]]; then
+    if [[ "$key" == "${AWS_FAKE_FAIL_HEAD_KEY:-}" ]]; then
+      echo synthetic-private-value >&2
+      exit 254
+    fi
     # Counts the calls per key so a test can make one object change mid-pull:
     # the version query runs once before the downloads and once after.
     calls="${AWS_FAKE_STATE}/calls-${slug}"

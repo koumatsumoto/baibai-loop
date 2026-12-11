@@ -1,20 +1,8 @@
-"""Generate the read-model contract and the UI types built from it.
+"""二つの表示生成元に共通のJSON SchemaとUIの型を生成する。
 
-The `readmodel` models are the only description of the JSON the UI reads: `materialize`
-writes it to `views/*.json` for the Worker to serve. Restating that description in
-TypeScript by hand leaves two files that agree only as long as
-somebody remembers, and a backend rename lands in production the next batch while the
-UI keeps reading a field the payload no longer carries.
-
-So the TypeScript is generated from the models rather than written beside them, with
-the JSON Schema in between checked in as the reviewable artifact. A drift gate
-regenerates both and refuses a difference, which turns a rename into a red gate; the
-UI's own type check is what then names every place that read the old field.
-
-The TypeScript renderer supports the type shapes emitted by these models: objects,
-arrays, unions, literals, and scalar/date fields. Unsupported type shapes fail rather
-than being guessed. Numeric bounds and other runtime validation constraints remain
-in the JSON Schema and models; TypeScript types do not enforce those constraints.
+保有・成績はAppの表示生成、銘柄評価は市場別のJobsが書く。
+配信項目の必須・省略可は各表示モデルのserialization schemaで決まり、
+TypeScriptでは表せない値の制約もJSON Schemaには残る。
 """
 
 from __future__ import annotations
@@ -35,9 +23,7 @@ SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
 CONTRACT_SCHEMA_VERSION = 20
 
-# Every artifact the UI reads through `/api`, and the model that writes it. The keys are
-# the serving paths `web/contracts/routes.json` maps those routes to, and a test pins
-# the two against each other so a route added there without a model here is caught.
+# Artifacts written by the App materializer, keyed by their public serving paths.
 ROOT_VIEWS: Mapping[str, type[BaseModel]] = {
     "views/portfolio-dashboard.json": DashboardView,
     "views/outcomes.json": OutcomesView,
@@ -76,31 +62,8 @@ def build_schema() -> dict[str, object]:
         "title": "Baibai Loop read model",
         "schemaVersion": CONTRACT_SCHEMA_VERSION,
         "roots": {path: f"#/$defs/{model.__name__}" for path, model in sorted(views.items())},
-        "$defs": {
-            # The independent producer may omit optional fields, unlike App materialization.
-            name: definitions[name]
-            if name.startswith("Opportunity")
-            else _always_written(definitions[name])
-            for name in sorted(definitions)
-        },
+        "$defs": {name: definitions[name] for name in sorted(definitions)},
     }
-
-
-def _always_written(definition: object) -> object:
-    """Require every property the writer emits.
-
-    Pydantic marks a field with a default as optional, which describes constructing the
-    model rather than the JSON that leaves it: the export writes `model_dump_json`
-    without omitting fields. This schema describes the artifact, so a reader can rely
-    on every key being present.
-    """
-
-    if not isinstance(definition, dict):
-        return definition
-    properties = definition.get("properties")
-    if not isinstance(properties, dict):
-        return definition
-    return {**definition, "required": list(properties)}
 
 
 def render_schema(schema: Mapping[str, object]) -> str:
