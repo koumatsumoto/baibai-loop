@@ -7,54 +7,76 @@ import pytest
 import baibai_jobs.integration.source_handoff as handoff
 
 
-def test_native_ordinary_acquisition_never_resolves_legacy_release_or_creates_stage(
+def test_daily_financial_secures_current_disclosure_before_retrying_older_days(
     tmp_path, monkeypatch
 ):
+    from datetime import UTC, datetime
+
     from tests.helpers.r2_store import MemoryR2Store
 
     import baibai_engine.data_collection.providers.jquants.http as http
     import baibai_engine.storage.snapshots.objects as objects
-    import baibai_jobs.acquisition.jquants_financial_native as acquisition
+    from baibai_engine.data_collection.providers.jquants.contracts import (
+        JQuantsPage,
+        JQuantsRateLimitError,
+    )
+    from baibai_engine.data_collection.providers.jquants.financial_native import FinancialL1
+    from baibai_jobs.integration.financial_native import model_input
 
-    monkeypatch.setenv("BAIBAI_FINANCIAL_NATIVE", "false")
+    target = date(2026, 11, 4)
+    calls = []
+    before_stop = []
+    store = MemoryR2Store()
+    FinancialL1(store, tmp_path / "init").initialize()
+
+    class Client:
+        def close(self):
+            pass
+
+        def pages(self, source, params):
+            day = params["date"]
+            calls.append(day)
+            if day == "20261102" and not before_stop:
+                before_stop.append(FinancialL1(store, tmp_path / "checkpoint").resume())
+                raise JQuantsRateLimitError("synthetic quota stop")
+            body = b'{"data":[]}'
+            if day == "20261104":
+                body = (
+                    b'{"data":[{"Code":"13010","DiscDate":"2026-11-04","DiscNo":"1","Sales":42}]}'
+                )
+            yield JQuantsPage(source, params, datetime.now(UTC), body)
+
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    calls = []
-    store = MemoryR2Store()
-    store.close = lambda: None
-    client = type("Client", (), {"close": lambda _: None})()
+    monkeypatch.setenv("BAIBAI_FINANCIAL_NATIVE", "false")
+    monkeypatch.setattr(handoff, "FINANCIAL_HISTORY_DAYS", 2)
     monkeypatch.setattr(handoff, "Boto3R2Store", lambda **kw: store)
-    monkeypatch.setattr(http, "JQuantsHTTP", lambda *a: client)
+    monkeypatch.setattr(http, "JQuantsHTTP", lambda *a: Client())
     monkeypatch.setattr(
         objects, "open_lake", lambda **kw: pytest.fail("legacy release was resolved")
     )
     monkeypatch.setattr(
         handoff, "save_handoff", lambda *a, **kw: pytest.fail("native L1 became a stage copy")
     )
-
-    def acquire(owner, **kwargs):
-        calls.append((owner, kwargs))
-        return {"changed": 1, "failed": 0, "held": 0}
-
-    monkeypatch.setattr(acquisition, "acquire_financial_native", acquire)
-    assert (
-        handoff.main(
-            [
-                "acquire",
-                "--source",
-                "jquants-financial",
-                "--asof",
-                "2026-11-02",
-                "--directory",
-                str(tmp_path / "work"),
-            ]
-        )
-        == 0
-    )
-    assert calls[0][0].store is store
-    assert calls[0][1]["end"] == date(2026, 11, 2)
+    args = ["acquire", "--source", "jquants-financial", "--asof", str(target), "--directory"]
+    assert handoff.main([*args, str(tmp_path / "work")]) == 1
+    assert calls == ["20261104", "20261102"]
     assert output.read_text().splitlines() == ["stage_ready=false", "native_l1=true"]
     assert not (tmp_path / "work" / "receipts.sqlite").exists()
+    fixed = FinancialL1(store, tmp_path / "reader").resume()
+    adopted = before_stop[0].value()["scopes"][str(target)]["adopted"]
+    assert fixed.value()["scopes"][str(target)]["adopted"] == adopted
+    partial = model_input(store, fixed, as_of=target, evaluated_at=datetime.now(UTC))
+    assert [doc.sales for doc in partial.documents] == [42]
+    assert partial.identity.descriptor["summary"]["failed_days"] == 1
+
+    assert handoff.main([*args, str(tmp_path / "retry")]) == 0
+    assert calls[2:] == ["20261104", "20261102", "20261103"]
+    recovered = FinancialL1(store, tmp_path / "next-reader").resume()
+    assert recovered.value()["scopes"][str(target)]["adopted"] == adopted
+    complete = model_input(store, recovered, as_of=target, evaluated_at=datetime.now(UTC))
+    assert complete.documents == partial.documents
+    assert complete.identity.descriptor["summary"]["unresolved_ranges"] == []
 
 
 @pytest.mark.parametrize("failure_point", ["pack", "head"])
