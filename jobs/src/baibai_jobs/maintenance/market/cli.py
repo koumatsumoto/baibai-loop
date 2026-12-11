@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
-from contextlib import ExitStack
+from contextlib import closing
 from pathlib import Path
 
 from baibai_engine.cli.environment import load_project_env
@@ -261,11 +261,6 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
-    sqlite_path = config.sqlite_cache_dir / "market.sqlite"
-
-    if args.command in {"extract-edinet-metrics", "refresh-edinet-metrics"} and args.sqlite_path:
-        sqlite_path = Path(args.sqlite_path)
-
     if args.command == "build-tender-offer-exits":
         exits_path = Path(args.sqlite_path)
         if args.saved_input is not None:
@@ -282,76 +277,56 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "refresh-tender-offer-exits":
         exits_path = Path(args.sqlite_path)
-        with ExitStack() as resources:
-            exits_edinet = EDINETRefresh(
-                config.edinet_api_key,
-                sqlite_path=exits_path,
-            )
-            resources.callback(exits_edinet.close)
+        with closing(EDINETRefresh(config.edinet_api_key, sqlite_path=exits_path)) as refresh:
             return refresh_tender_offer_exits_command(
                 sqlite_path=exits_path,
                 asof_date=_parse_iso_date(args.asof),
-                download_csv_zip=exits_edinet.download_csv_zip,
+                download_csv_zip=refresh.download_csv_zip,
             )
 
-    if args.command == "extract-edinet-metrics":
+    sqlite_path = (
+        Path(args.sqlite_path) if args.sqlite_path else config.sqlite_cache_dir / "market.sqlite"
+    )
+    if args.command in {"extract-edinet-metrics", "refresh-edinet-metrics"}:
         if args.lookback_days < 0:
             print("--lookback-days must be zero or greater", file=sys.stderr)
             return 1
-        return extract_edinet_metrics_command(
-            asof_date=_parse_iso_date(args.asof),
-            lookback_days=args.lookback_days,
-            reader=EDINETReader(sqlite_path),
-            sqlite_path=sqlite_path,
-        )
+        if args.command == "extract-edinet-metrics":
+            return extract_edinet_metrics_command(
+                asof_date=_parse_iso_date(args.asof),
+                lookback_days=args.lookback_days,
+                reader=EDINETReader(sqlite_path),
+                sqlite_path=sqlite_path,
+            )
+        if not config.edinet_api_key:
+            print("EDINET_API_KEY is required for refresh-edinet-metrics", file=sys.stderr)
+            return 1
+        with closing(EDINETRefresh(config.edinet_api_key, sqlite_path=sqlite_path)) as refresh:
+            return refresh_edinet_metrics_command(
+                asof_date=_parse_iso_date(args.asof),
+                lookback_days=args.lookback_days,
+                reader=EDINETReader(sqlite_path),
+                acquisition=refresh,
+                sqlite_path=sqlite_path,
+            )
 
     if args.command == "extract-edinet-facts":
-        facts_path = Path(args.sqlite_path) if args.sqlite_path else sqlite_path
         return extract_edinet_facts_command(
             asof=_parse_iso_date(args.asof),
-            sqlite_path=facts_path,
-            reader=EDINETReader(facts_path),
+            sqlite_path=sqlite_path,
+            reader=EDINETReader(sqlite_path),
             initialize=args.initialize,
             tickers=tuple(args.ticker),
         )
 
     if args.command == "refresh-edinet-facts":
-        facts_path = Path(args.sqlite_path) if args.sqlite_path else sqlite_path
-        with ExitStack() as resources:
-            facts_edinet = EDINETRefresh(
-                config.edinet_api_key,
-                sqlite_path=facts_path,
-            )
-            resources.callback(facts_edinet.close)
+        with closing(EDINETRefresh(config.edinet_api_key, sqlite_path=sqlite_path)) as refresh:
             return refresh_edinet_facts_command(
                 asof=_parse_iso_date(args.asof),
-                sqlite_path=facts_path,
-                acquisition=facts_edinet,
+                sqlite_path=sqlite_path,
+                acquisition=refresh,
                 initialize=args.initialize,
                 tickers=tuple(args.ticker),
             )
 
-    with ExitStack() as resources:
-        edinet_refresh = (
-            EDINETRefresh(config.edinet_api_key, sqlite_path=sqlite_path)
-            if config.edinet_api_key and args.command == "refresh-edinet-metrics"
-            else None
-        )
-        if edinet_refresh is not None:
-            resources.callback(edinet_refresh.close)
-        if args.command == "refresh-edinet-metrics":
-            if args.lookback_days < 0:
-                print("--lookback-days must be zero or greater", file=sys.stderr)
-                return 1
-            if edinet_refresh is None:
-                print("EDINET_API_KEY is required for refresh-edinet-metrics", file=sys.stderr)
-                return 1
-            return refresh_edinet_metrics_command(
-                asof_date=_parse_iso_date(args.asof),
-                lookback_days=args.lookback_days,
-                reader=EDINETReader(sqlite_path),
-                acquisition=edinet_refresh,
-                sqlite_path=sqlite_path,
-            )
-
-        raise AssertionError(f"unreachable command: {args.command!r}")
+    raise AssertionError(f"unreachable command: {args.command!r}")

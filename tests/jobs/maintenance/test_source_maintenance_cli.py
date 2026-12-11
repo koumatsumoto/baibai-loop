@@ -231,17 +231,17 @@ def test_main_extract_edinet_metrics_missing_archive_preserves_old_metrics() -> 
 
 
 @pytest.mark.parametrize("command", ["extract-edinet-metrics", "refresh-edinet-metrics"])
-def test_main_rejects_negative_metric_lookback(command: str) -> None:
-    if command == "extract-edinet-metrics":
-        with patch.object(app, "EDINETReader", side_effect=AssertionError("reader constructed")):
-            result = _run_offline_metrics_cli(
-                [command, "--asof", "2026-04-24", "--lookback-days", "-1"]
-            )
-    else:
-        edinet = _SeamEDINETProvider()
-        result = _run_cli([command, "--asof", "2026-04-24", "--lookback-days", "-1"], edinet=edinet)
-    assert result.exit_code == 1
-    assert "--lookback-days must be zero or greater" in result.stderr
+def test_main_rejects_negative_metric_lookback(
+    command: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (
+        patch.dict(os.environ, {"EDINET_API_KEY": "synthetic"}),
+        patch.object(app, "load_project_env", return_value=None),
+        patch.object(app, "EDINETReader", side_effect=AssertionError("reader constructed")),
+        patch.object(app, "EDINETRefresh", side_effect=AssertionError("provider constructed")),
+    ):
+        assert app.main([command, "--asof", "2026-04-24", "--lookback-days", "-1"]) == 1
+    assert "--lookback-days must be zero or greater" in capsys.readouterr().err
 
 
 def test_main_refresh_edinet_metrics_acquires_only_needed_archive(tmp_path, monkeypatch) -> None:
