@@ -60,8 +60,8 @@ def acquire_full_day_native(
         if planned_days is None
         else planned_days
     )
-    # A live market cycle must secure its target before spending quota or time
-    # on revisions. Explicit ranges and the other sources retain their order.
+    # Daily prices and disclosures must survive a quota stop on older revisions.
+    # Explicit backfills keep their original order.
     if current_target_first and end in days:
         days = (end, *(day for day in days if day != end))
     if any(owner.directory.glob("attempt-*.json")):

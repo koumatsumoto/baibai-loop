@@ -31,6 +31,7 @@ def acquire_financial_native(
     client: JQuantsHTTP,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
+    current_target_first: bool = False,
 ) -> dict[str, int]:
     return acquire_full_day_native(
         owner,
@@ -40,6 +41,7 @@ def acquire_financial_native(
         client=client,
         clock=clock,
         sleep=sleep,
+        current_target_first=current_target_first,
     )
 
 

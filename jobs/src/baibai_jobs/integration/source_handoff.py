@@ -190,6 +190,7 @@ def _acquire_financial_l1(asof: date, directory: Path) -> bool:
             end=asof,
             revision_overlap_days=FINANCIAL_REVISION_OVERLAP_DAYS,
             client=client,
+            current_target_first=True,
         )
     return not bool(result["failed"] or result["held"])
 
