@@ -71,9 +71,8 @@ describe('published opportunities', () => {
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
     expect(headings.slice(0, 3)).toEqual(['割安度は未確定', '評価の根拠', '価格と評価価値'])
-    const target = html.match(/href="#([^"]+)">この評価への反証を読む<\/a>/)?.[1]
-    expect(target).toBeTruthy()
-    expect(html).toContain(`id="${target}" tabindex="-1">反証</h3>`)
+    expect(html).toContain('href="#countercase">この評価への反証を読む</a>')
+    expect(html).toContain('id="countercase" tabindex="-1">反証</h3>')
     expect(headings.filter(title => title === '反証')).toHaveLength(1)
   })
 

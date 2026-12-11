@@ -11,6 +11,6 @@
 
 ## データの流れ
 
-- **銘柄評価**：Jobs が市場別の査読済み正本から日米それぞれの配信物を作る。一覧と詳細は同じ版を読む。評価の生成・保存・再公開は[運用手順](../jobs/OPERATIONS.md#reviewed-opportunities)を参照。
+- **銘柄評価**：Jobs が市場別の査読済み正本から日米それぞれの配信物を作る。一覧と詳細は同じ版を読む。公開中の評価へのリンクは、末尾に `#countercase` があれば反証から開く。評価の生成・保存・再公開は[運用手順](../jobs/OPERATIONS.md#reviewed-opportunities)を参照。
 - **資産状況**：[表示生成](backend/src/baibai_web/materialize.py)が台帳・市場観測から資産と運用成績の表示データを作る。銘柄評価の配信物には書き込まない。
 - **配信**：[Worker](edge/src/index.ts) は[経路表](contracts/routes.json)のAPIを認証済みのGETで提供する。画面用schema・型は[生成ツール](backend/src/baibai_web/contracts_export.py)から生成し、手編集しない。Web変更の配備とデータ更新は別。配備と復旧は[運用手順](../jobs/OPERATIONS.md#web-serving)、ローカル検証は[開発手順](../docs/development.md#webの確認)を参照。
