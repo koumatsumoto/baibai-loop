@@ -65,6 +65,21 @@ describe('published opportunities', () => {
     expect(html).toContain('半期報告書')
   })
 
+  it('links the cited S&P Global PMI release but keeps other publisher pages as text', () => {
+    const release = 'https://www.pmi.spglobal.com/Public/Home/PressRelease/60d8366918004bd8bcdeb51eae94f575'
+    const entry = { ...item, evidence: [
+      { label: '日本の製造業PMI（2024年2月分）', public_url: release },
+      { label: '総合案内', public_url: 'https://www.pmi.spglobal.com/Public/Home/' },
+    ] }
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: entry }))
+    expect(html).toContain(`href="${release}" rel="noreferrer noopener" target="_blank">日本の製造業PMI（2024年2月分）</a>`)
+    expect(html).toContain('<li>総合案内</li>')
+    for (const other of [release.toUpperCase(), release + '?view=all', release + '#details',
+      release.replace('.com/', '.com:443/'), release.replace('60d8', '60D8')]) {
+      expect(publicOpportunityEvidence(other)).toBeUndefined()
+    }
+  })
+
   it('shows the two current-value ratios independently of the forward return', () => {
     const assessed = {
       ...item, quote_price: '80', current_value_per_share: '100', value_discount: '0.20',

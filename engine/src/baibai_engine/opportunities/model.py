@@ -123,11 +123,18 @@ class Evidence(_Record):
         link = self.public_url
         if link:
             url = urlsplit(link)
-            public_path = (
-                re.fullmatch(r"/searchdocument/pdf/S[0-9A-Z]{7}\.pdf", url.path) is not None
-                if url.hostname == "disclosure2dl.edinet-fsa.go.jp"
-                else url.path.startswith(_PUBLIC_SOURCE_PATHS.get(url.hostname or "", ()))
-            )
+            if url.hostname == "disclosure2dl.edinet-fsa.go.jp":
+                public_path = bool(re.fullmatch(r"/searchdocument/pdf/S[0-9A-Z]{7}\.pdf", url.path))
+            elif url.hostname == "www.pmi.spglobal.com":
+                # Same canonical public release as the PMI source; not its site or PDF contents.
+                public_path = bool(
+                    re.fullmatch(
+                        r"https://www\.pmi\.spglobal\.com/Public/Home/PressRelease/[0-9a-f]{32}",
+                        link,
+                    )
+                )
+            else:
+                public_path = url.path.startswith(_PUBLIC_SOURCE_PATHS.get(url.hostname or "", ()))
             if not public_path or ".." in unquote(url.path).split("/"):
                 link = None
         return {"label": self.label, "public_url": link}
