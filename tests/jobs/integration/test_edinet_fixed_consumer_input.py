@@ -364,10 +364,7 @@ def test_empty_scope_remains_uninitialized_and_malformed_list_is_reported(tmp_pa
     assert EDINETReader(output).list_documents(DAY)
 
 
-def test_compact_fixed_list_projection_can_supply_targeted_references_without_archives(tmp_path):
-    from baibai_engine.machine_analysis.observations.disclosures.tender_filing_lookup import (
-        read_tender_filing_references,
-    )
+def test_compact_fixed_list_preserves_filing_parties_without_archives(tmp_path):
     from baibai_jobs.integration.edinet_list_native import clear_verified_receipt_cache
 
     store = MemoryR2Store()
@@ -397,12 +394,16 @@ def test_compact_fixed_list_projection_can_supply_targeted_references_without_ar
     assert clear_verified_receipt_cache(fixed, market) == 1
     with closing(open_connection(market)) as conn:
         assert not conn.execute("SELECT 1 FROM edinet_list_responses").fetchall()
-        read = read_tender_filing_references(conn, tickers=("1234",), known_at=KNOWN)
-        assert read.status == "observed_lists"
-        (ref,) = read.references_by_ticker["1234"]
-        assert (ref.doc_id, ref.role) == ("SFICTREG", "offeror_filing")
-        assert read.origin_list_receipts[DAY].receipt_id == UUID(int=4).hex
-        assert read.origin_list_receipts[DAY].received_at == AT
+        receipt_id, received_at = conn.execute(
+            "SELECT selected_receipt_id, selected_received_at_utc "
+            "FROM edinet_document_lists WHERE doc_date = ?",
+            (DAY.isoformat(),),
+        ).fetchone()
+        assert receipt_id == UUID(int=4).hex
+        assert datetime.fromisoformat(received_at) == AT
+    company, offer = EDINETReader(market).list_documents(DAY)
+    assert anchor.items() <= company.items()
+    assert filing.items() <= offer.items()
 
 
 def test_daily_reads_the_relevant_annual_archive_without_opening_holder_reports(
