@@ -5,6 +5,9 @@ from datetime import datetime
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.company_research.query import read_company_contexts
 from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
+from baibai_engine.investment_judgment.workflow.selection_query import (
+    load_generated_selection_context,
+)
 
 NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 
@@ -51,3 +54,16 @@ def save_evidence_context(path, sources, hypotheses):
         )
     )
     return read_company_contexts(path, tickers=("1234",), as_of=NOW.date(), known_at=NOW)["1234"]
+
+
+def read_comparison_context(selection, *, app, runs):
+    return load_generated_selection_context(
+        request=selection.request,
+        generation_id=selection.inputs.generation.generation_id,
+        screening_selection_id=selection.inputs.screening_selection_id,
+        research_as_of=NOW.date(),
+        known_at=NOW,
+        runs_path=runs,
+        db_path=app,
+        comparison_tickers=("1234",),
+    )
