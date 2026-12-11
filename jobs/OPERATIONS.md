@@ -221,11 +221,14 @@ uv run baibai-engine investment-judgment selection-context \
   --screening-selection-id "$SELECTION_ID" --screening-page "$NEXT_PAGE"
 ```
 
-選んだら、同じRunsファイル・世代の観測を下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
+候補を選んだら、同じRuns・世代で個社と関連する業界・市場の観測を読む。銘柄指定なら選抜を経由しない。`SUBJECT` は日本株なら銘柄コード、米国株ならRunsの証券ID。
 
-執筆と査読は[日米共通のレポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)に従う。口座情報を割安評価の条件にしない。
+```bash
+uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" \
+  --subject "$SUBJECT" --runs-path "$PINNED_RUNS"
+```
 
-`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT" --runs-path "$PINNED_RUNS"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。指定銘柄で `no saved issuer observation` が出る場合は、候補から外れたと判断しない。発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を別に確認し、下の下書き・査読に進む。存在しないモデル値や世代を埋めない。
+個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
 日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で候補・順位は変えない。
 
@@ -233,20 +236,26 @@ uv run baibai-engine investment-judgment selection-context \
 
 **日本株の調査を途中で保存する場合**は、[Appの作業コピー](#application-db-を反映する)を用意し、`baibai-engine investment-judgment company-research` を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
 
+**日米共通の評価を書く。** 評価日の価格・株式クラス・権利を原典で確かめ、口座情報を判断に使わない。[レポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)と[評価・査読の形式](../engine/src/baibai_engine/opportunities/model.py)に従って原稿（`ASSESSMENT`）をJSONで作る。`draft` は作成済みの原稿を検証して表示する。
+
 ```bash
 uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
 uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
-# 別の査読者が同じ本文を確かめ、上のdigestを含む査読を用意する。
-uv run baibai-engine opportunity save --db "$OPPORTUNITY_DB" --assessment "$ASSESSMENT" --review "$REVIEW"
-uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB"
 ```
 
-`OPPORTUNITY_DB` は査読済み評価を渡すための**専用の作業ファイル**で、台帳でも本番の正本でもない。Market の日足・会社の財務原本と Runs の観測は現役の入力としてそのまま使い、今回の評価日の価格・株式クラス・権利を確かめて新規に評価・査読する。
-
-**保存して公開する**。一市場ずつ、次の順で実行する。例の `MARKET=JP` を `US` に変えても手順は同じ。保存と配信を続ける場合は、`gh` が使え、`GH_ACTIONS_TOKEN` が設定されているときだけ保存を始める。これは権限の確認ではない。配信せず正本に保存するだけなら `--stage-reviewed` を単独で実行する。
+**独立に査読して保存する。** 別の担当が原典と原稿を照合し、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` は査読済み評価専用の作業ファイルで、台帳でも本番の正本でもない。
 
 ```bash
-MARKET=JP
+(
+  set -e
+  uv run baibai-engine opportunity save --db "$OPPORTUNITY_DB" --assessment "$ASSESSMENT" --review "$REVIEW"
+  uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB" --market "$MARKET"
+)
+```
+
+**同じ市場で公開する。** `save` が返したIDを `ASSESSMENT_ID` に控え、対象市場の `list` でそのIDを確認してから、`MARKET` を変えずに進む。配信まで行う場合は、正本の更新前に `gh` と `GH_ACTIONS_TOKEN` の有無を確認する。これは権限の確認ではない。配信せず正本に保存するだけなら `--stage-reviewed` を単独で実行する。
+
+```bash
 # 公開を指定しない予行はローカルにある評価だけ。既に本番保存済みの他銘柄を含む全件一覧ではない。
 uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" &&
 # 査読済み評価を既存の非公開正本に加える。他銘柄は保持する。成功時の正本SHAを次へ渡す。
