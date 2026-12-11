@@ -3,6 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -116,14 +117,14 @@ def _run(db, *args, cutoff=_PUBLISHED):
             "--runs-path",
             str(db),
             "--db",
-            str(db.parent / "no-app.sqlite"),
+            str(db.expanduser().parent / "no-app.sqlite"),
             *args,
         ],
         now=_PUBLISHED,
     )
 
 
-def test_mixed_cli_us_reads_exact_split_and_default_is_still_jp(mixed, capsys):
+def test_mixed_cli_us_reads_exact_split_and_default_is_still_jp(mixed, capsys, monkeypatch):
     db, replay = mixed
     capsys.readouterr()
     before = sha256(db.read_bytes()).digest()
@@ -158,6 +159,12 @@ def test_mixed_cli_us_reads_exact_split_and_default_is_still_jp(mixed, capsys):
     assert jp["generation_id"] == "models-jp-intake"
     assert _run(db, "--market", "JP") == 0
     assert json.loads(capsys.readouterr().out) == jp
+
+    monkeypatch.setenv("HOME", str(db.parent))
+    monkeypatch.setenv("USERPROFILE", str(db.parent))
+    for market, expected_context in (("JP", jp), ("US", obj)):
+        assert _run(Path("~") / db.name, "--market", market) == 0
+        assert json.loads(capsys.readouterr().out) == expected_context
     assert sha256(db.read_bytes()).digest() == before
     assert not (db.parent / "no-app.sqlite").exists()
 
