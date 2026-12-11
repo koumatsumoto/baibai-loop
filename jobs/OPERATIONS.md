@@ -668,9 +668,11 @@ uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}"
 次は隔離環境の例。`--sqlite-path` は作業用SQLiteの指定で、原本と取得範囲はR2に書き込む。コマンドで指定した `R2_STORES_BUCKET` は `.env` より優先され、どちらにも指定がなければ `baibai-stores` が使われる。
 
 ```bash
-R2_STORES_BUCKET="${ISOLATED_BUCKET:?一覧とZIPを保存した隔離バケットを指定}" \
+(
+  export R2_STORES_BUCKET="${ISOLATED_BUCKET:?一覧とZIPを保存した隔離バケットを指定}" &&
   uv run baibai-jobs maintain-market refresh-edinet-facts \
-  --asof "${ASOF:?}" --initialize --sqlite-path "${STAGED_MARKET_SQLITE:?}"
+    --asof "${ASOF:?}" --initialize --sqlite-path "${STAGED_MARKET_SQLITE:?}"
+)
 ```
 
 取得をやり直すときは、公開待ちの原本があれば[先に確定](#公開失敗の再開)し、同じコマンドで未保存分を取得する。L2の抽出に失敗しても、L1で確定した取得範囲は維持される。
