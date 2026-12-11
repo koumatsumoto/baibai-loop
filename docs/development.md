@@ -70,6 +70,7 @@ uv run lint-imports
 
 ```bash
 npm --prefix web/frontend ci
+npm --prefix web/frontend run lint
 npm --prefix web/frontend run build
 npm --prefix web/frontend test
 ```

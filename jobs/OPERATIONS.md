@@ -328,6 +328,7 @@ Appには本人の報告に基づく取引・資金と、明示依頼で保存�
 
 1. **取得**: `R2_STORES_BUCKET=baibai-stores jobs/scripts/r2_transfer.sh pull-app`。この段階は読み取り鍵で足りる。
 2. **作業コピーに記録する**: 本人の取引・入出金は[台帳手順](../.agents/skills/ledger-record/SKILL.md#確認と反映)、依頼を受けた独立の市場判断は[市場判断の手順](../.agents/skills/market-context-assessment/SKILL.md)に従う。保存した対象を同じ作業コピーから読み戻す。
+   公開前に確認だけ行う場合は `jobs/scripts/publish.sh --bucket baibai-stores --app-only --check` を使う。取得時のETagと現行のR2世代を照合し、作業コピーのスナップショットと台帳を検査する。R2への書込みやWeb更新の起動は行わない。
 3. **本番反映**: 対象の作業コピーと取得時のETagを使い、`GH_TOKEN="${GH_ACTIONS_TOKEN:?}" jobs/scripts/publish.sh --bucket baibai-stores --app-only` を実行する。競合時は未反映の変更を保ち、最新の正本に適用し直す。結果が不明なら正本を読み戻し、同じ変更を重ねない。
 
 台帳の反映とWebの表示更新は別。台帳の更新だけが成功したときは、台帳を再送せず[表示生成](#web-serving)を再開する。

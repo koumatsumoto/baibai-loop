@@ -121,7 +121,7 @@ def latest_assessment_from_connection(
     as_of: date,
     known_at: datetime,
 ) -> StoredAssessment | None:
-    """呼出元のtransaction内で選ぶ。Operationの他の開始材料と断面を揃える。"""
+    """候補の選定と本文の読取りが同じ時点になるよう、呼出元の読取トランザクションを使う。"""
     require_aware(known_at)
     rows = connection.execute(
         "SELECT context_id,as_of,published_at,schema_version FROM market_context_assessment "

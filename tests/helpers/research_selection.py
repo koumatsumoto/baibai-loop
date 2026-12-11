@@ -24,7 +24,7 @@ def selected_target(ticker="1234", purpose="new"):
 def seed_research_index(
     runs: Path, now: datetime, *, tickers: tuple[str, ...] = ()
 ) -> tuple[str, str]:
-    """リサーチ照会用の現行索引を保存する。App DB・旧提案・Operationを使わない。"""
+    """探索照会の索引はモデルの保存先に置き、App DBを必要としない。"""
     fixed = generation().model_copy(
         update={"as_of": now.astimezone(JST).date(), "evaluation_time": now - timedelta(minutes=1)}
     )

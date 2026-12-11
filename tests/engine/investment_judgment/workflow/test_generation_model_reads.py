@@ -1,5 +1,3 @@
-"""保存前contextの省略参照はOperation内の未作成pathを指さない。"""
-
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime
