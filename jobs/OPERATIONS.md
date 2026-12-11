@@ -109,7 +109,9 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。同じ取得が進行中なら重ねて起動しない。取引足が一部あれば、残りが未確認でも取得ジョブは成功しうる。`sip_prices.unverified` が0なら再取得は不要。未確認分が調査に必要な場合だけ、同じ立会・同じ対象で再開する（確認済み分は再照会しない）。保存結果を確認してから、下記3の `saved-inputs` でRunsへの採用を確認する。日本株用の `asof` で米国立会は指定しない。
 
-個別調査で最新の米国定期提出だけが欠けた場合は、[米国株調査](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。取扱一覧とSECディレクトリで銘柄を同定し、その場で受領したSubmissionsの最新決算期だけを通常の取得・保存経路に載せる。取得対象の選択だけを替え、原本・キュー・保存先を分けない。過去の日次索引は再生しない。原本取得の成否は `sec_filings.research_latest` で分かる。`ready` は今回の取得完了、`already_saved` は同じ提出の完了記録あり。それ以外の指定結果は、価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・銘柄評価配信を示さない。入力なしの日次取得は従来どおり。
+米国企業の最新の定期報告書だけが欠けた場合は、[終値確認](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。`expected_date` は終値の対象日で、SECの取得では依頼の鮮度（ニューヨークの当日から7日前まで）の確認にだけ使う。過去の提出を日付で指定する機能ではない。取扱一覧とSECディレクトリで銘柄を同定し、受領したSubmissionsの最新決算期を通常と同じキュー・保存先で扱う。
+
+原本取得の成否は `sec_filings.research_latest` で分かる。`ready` は今回の取得完了、`already_saved` は同じ提出の完了記録あり。それ以外の指定結果は、価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・銘柄評価配信を示さない。
 
 定期枠の翌日（ニューヨーク時間）に初めてrunが作成されると、すぐに実行を始めても `run_origin_expired` で取得前に止まる。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 
@@ -612,7 +614,7 @@ uv run baibai-jobs jquants-financial-native acquire --directory "${NEW_WORK:?新
 <a id="calendar-native-l1"></a>
 **取扱銘柄一覧と取引暦。** [外部評価](#external-assessment-acquisition)の照会対象と、価格・信用などが使う立会日は別に決める。定期取得では、原本で当日の現物休場を確認できたら一覧を照会せず、直近の一覧を保つ。暦が不明・一部受領なら休場とはみなさない。明示した日付の手動取得は従来どおり行う。
 
-masterは明示した日付を取得し、過去L2を使わない。`jquants-master-native acquire --asof`は指定日の間を埋めず、未来日を拒否する。取引暦の日次取得は対象日の7日前から45日後までの未受領日だけを照会する。窓外の過去日に欠けがあっても当日分を止めない。過去の暦が必要な場合は `jquants-calendar-native acquire --start … --end …` に期間を指定する。いずれも空応答や一部受領を完了とは扱わない。
+masterは明示した日付を取得し、過去L2を使わない。`jquants-master-native acquire --asof`は指定日の間を埋めず、未来日を拒否する。取引暦の日次取得は対象日の7日前から45日後までの未受領日だけを照会する。窓外の過去日に欠けがあっても当日分を止めない。過去の暦が必要な場合は `jquants-calendar-native acquire --directory <NEW_WORK> --start <DATE> --end <DATE>` で新しい作業先と期間を指定する。いずれも空応答や一部受領を完了とは扱わない。
 
 日付不正で利用できないcalendar原本も残す。新しい価格の休場証拠は対象日・日別内容SHA・区分を採用原本と照合し、旧Selectionの再生は休場判定の要件にしない。日付契約の切替時は、既存headを固定して有効な採用日をすべて原本と照合する。価格の休場候補だけでなく、取引日を使う信用・取扱銘柄一覧等の経路も同じ暦を参照するため。旧取得処理が残っていないこととhead同一性を確認し、不一致があれば該当期間だけ新しい受領として明示訂正する。通常dailyで全期間は再取得しない。
 
@@ -655,15 +657,17 @@ uv run baibai-jobs rebuild-margin-interest-native --work-directory "${NEW_READ_W
 
 一覧→ZIP/scope→L2を分け、通常source/手動refresh/TOBはnativeへ原本を先に確定する。通常のnative archive取得はmarket DBを読まず、固定一覧原本とsource scopeからZIP候補を決める。明示の `maintain-market refresh-edinet-metrics` は固定一覧をmarket SQLiteへ投影し、その一覧行からCSV ZIP候補を選ぶ。どちらも抽出済みmetricsに依存しない。共通統合・モデル・publisherはplan/applied.jsonの同じ固定一覧/archive pairを使い、欠落を現在headや旧stageで埋めない。旧固定release readerと明示cold再構築は残す。
 
-head欠落を空initializeで埋めない。原本のない隔離環境だけで新規取得を始める。一覧とZIPを同じ隔離bucketに初期構築するときだけ、次の順に実行する。一覧CLIのbucketは環境変数で指定する。失敗時はそこで止め、保存済みの原本から必要な工程だけ再開する。
+head欠落を空initializeで埋めない。原本のない隔離環境だけで新規取得を始める。一覧とZIPを同じ隔離bucketに初期構築するときだけ、次の順に実行する。一覧には環境変数、ZIPには `--bucket` で同じバケットを指定する。失敗時はそこで止め、保存済みの原本から必要な工程だけ再開する。
+
+一覧の `--start` と指標の `--lookback-days` は省き、両方の対象期間を `asof` の540日前から当日までの541暦日（両端を含む）に揃える。過去日を `asof` にしても、一覧は実行当日（日本時間）を先に照会する。
 
 ```bash
 R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native initialize --directory "${NEW_LIST_INIT_WORK:?}" &&
 R2_STORES_BUCKET="${ISOLATED_BUCKET:?}" uv run baibai-jobs edinet-list-native acquire \
-  --start "${START_DATE:?}" --asof "${ASOF:?}" --directory "${NEW_LIST_WORK:?}" &&
+  --asof "${ASOF:?}" --directory "${NEW_LIST_WORK:?}" &&
 uv run baibai-jobs edinet-archives-native initialize --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_ARCHIVE_INIT_WORK:?}" &&
 uv run baibai-jobs edinet-archives-native acquire --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_METRICS_WORK:?}" \
-  --group edinet-metrics --asof "${ASOF:?}" --lookback-days 540 &&
+  --group edinet-metrics --asof "${ASOF:?}" &&
 uv run baibai-jobs edinet-archives-native acquire --bucket "${ISOLATED_BUCKET:?}" --directory "${NEW_FACTS_WORK:?}" \
   --group edinet-facts --asof "${ASOF:?}" --initialize-facts &&
 uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}" --directory "${READ_DIR:?}"
