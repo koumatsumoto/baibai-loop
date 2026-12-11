@@ -1,7 +1,10 @@
 """未解決の問いの値・順序・省略を、保存・再訪と同じ仕様で確認する。"""
 
 import pytest
-from tests.engine.investment_judgment.company_research.brief_data import NOW
+from tests.engine.investment_judgment.company_research.brief_data import (
+    NOW,
+    read_comparison_context,
+)
 from tests.helpers.generated_selection import seed_generated_selection
 
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
@@ -12,9 +15,6 @@ from baibai_engine.investment_judgment.company_research.query import (
 )
 from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
 from baibai_engine.investment_judgment.workflow.selection import parse_selection, selection_sha256
-from baibai_engine.investment_judgment.workflow.selection_query import (
-    load_generated_selection_context,
-)
 
 
 def _save(path, questions):
@@ -107,16 +107,7 @@ def test_display_excerpt_does_not_rewrite_fixed_selection_or_original_question(t
     original = selected.model_dump_json()
     digest = selection_sha256(selected)
     before = app.read_bytes(), runs.read_bytes()
-    result = load_generated_selection_context(
-        request=selected.request,
-        generation_id=selected.inputs.generation.generation_id,
-        screening_selection_id=selected.inputs.screening_selection_id,
-        research_as_of=NOW.date(),
-        known_at=NOW,
-        runs_path=runs,
-        db_path=app,
-        comparison_tickers=("1234",),
-    )
+    result = read_comparison_context(selected, app=app, runs=runs)
     brief = result["saved_company_context"]["1234"]["research"]
     assert brief == company_context_brief(context)["research"]
     assert brief["unresolved_questions"] == [question[:239] + "…", "利益", "資金"]

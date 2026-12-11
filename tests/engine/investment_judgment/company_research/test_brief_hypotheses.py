@@ -5,6 +5,7 @@ from tests.engine.investment_judgment.company_research.brief_data import (
     NOW,
     make_hypothesis,
     make_source,
+    read_comparison_context,
     save_evidence_context,
 )
 from tests.helpers.generated_selection import seed_generated_selection
@@ -12,9 +13,6 @@ from tests.helpers.generated_selection import seed_generated_selection
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
-from baibai_engine.investment_judgment.workflow.selection_query import (
-    load_generated_selection_context,
-)
 
 
 def _hypotheses(results):
@@ -103,16 +101,7 @@ def test_same_selection_context_exposes_omission_without_changing_candidates_or_
     )
     selection = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
     before = app.read_bytes(), runs.read_bytes()
-    selected = load_generated_selection_context(
-        request=selection.request,
-        generation_id=selection.inputs.generation.generation_id,
-        screening_selection_id=selection.inputs.screening_selection_id,
-        research_as_of=NOW.date(),
-        known_at=NOW,
-        runs_path=runs,
-        db_path=app,
-        comparison_tickers=("1234",),
-    )
+    selected = read_comparison_context(selection, app=app, runs=runs)
     brief = selected["saved_company_context"]["1234"]["research"]
     assert brief == company_context_brief(context)["research"]
     assert brief["hypotheses_omitted"] == 1

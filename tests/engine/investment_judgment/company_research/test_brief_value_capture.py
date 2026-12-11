@@ -1,9 +1,14 @@
 """市場・業界から企業cashへの作者仮説を、採択せず再訪の材料にする。"""
 
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
+from tests.engine.investment_judgment.company_research.brief_data import (
+    NOW,
+    make_source,
+    read_comparison_context,
+)
 from tests.helpers.generated_selection import seed_generated_selection
 
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
@@ -17,24 +22,7 @@ from baibai_engine.investment_judgment.company_research.store import (
     load_research,
 )
 from baibai_engine.investment_judgment.workflow.selection import selection_sha256
-from baibai_engine.investment_judgment.workflow.selection_query import (
-    load_generated_selection_context,
-)
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-
-NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
-
-
-def _source(identity, day="2026-10-14"):
-    return {
-        "source_id": identity,
-        "ticker": "1234",
-        "source_tier": "primary",
-        "ref": "https://example.test/report",
-        "as_of": day,
-        "retrieved_at": "2026-10-14T16:00:00+09:00",
-        "used_for": "資料日と取得日。比較対象期・因果・独立性は未確認",
-    }
 
 
 def _save(path, note, sources, *, note_field="value_capture_hypothesis"):
@@ -58,7 +46,11 @@ def _save(path, note, sources, *, note_field="value_capture_hypothesis"):
 @pytest.mark.parametrize("note_field", ["value_capture_hypothesis", "business_understanding"])
 def test_sourced_note_reaches_catalog_and_selection_without_adoption(tmp_path, note_field):
     app, runs = tmp_path / "app", tmp_path / "runs"
-    sources = [_source("unrelated"), _source("industry", "2026-08-31"), _source("company")]
+    sources = [
+        make_source("unrelated"),
+        make_source("industry", day="2026-08-31"),
+        make_source("company"),
+    ]
     note = {
         "text": (
             "年契約の管理サービスと一回限りの機器販売を分けて売上を開示する。"
@@ -101,16 +93,7 @@ def test_sourced_note_reaches_catalog_and_selection_without_adoption(tmp_path, n
     assert "exact reference" in brief["display"]
     assert not {"valuation", "stance", "adoption_status"} & brief.keys()
 
-    selected = load_generated_selection_context(
-        request=selection.request,
-        generation_id=selection.inputs.generation.generation_id,
-        screening_selection_id=selection.inputs.screening_selection_id,
-        research_as_of=NOW.date(),
-        known_at=NOW,
-        runs_path=runs,
-        db_path=app,
-        comparison_tickers=("1234",),
-    )
+    selected = read_comparison_context(selection, app=app, runs=runs)
     assert selected["saved_company_context"]["1234"]["research"] == brief
     assert "candidate_tickers" not in selected
     assert (
@@ -128,7 +111,7 @@ def test_sourced_note_reaches_catalog_and_selection_without_adoption(tmp_path, n
 
 
 def test_value_capture_excerpt_and_citations_are_bounded_but_exact_record_is_not(tmp_path):
-    sources = [_source(f"s{n}") for n in range(5)]
+    sources = [make_source(f"s{n}") for n in range(5)]
     text = "数量増\n→費用と必要資金\u2028→普通株cash。" * 40 + "未確認の限定は末尾にも残る"
     _, record, context = _save(
         tmp_path / "app", {"text": text, "source_ids": [s["source_id"] for s in sources]}, sources
