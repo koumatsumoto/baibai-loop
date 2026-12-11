@@ -287,10 +287,7 @@ push_key_if_version() {
 }
 
 pull_app() {
-  # application DB の正本はR2にある (判断は取得した作業copyで publish し、`push-app` で
-  # cloud へ反映する)。未公開変更を失わないよう、既存の作業copyは置換しない。
-  # ファイルがあれば止める。publish 済みで未 push の判断は再生成できず、上書きすると
-  # 復元手段が無い。CI は checkout 直後で stores/application/ が空なので素通りする。
+  # 未反映の台帳や市場判断はR2から復元できないため、既存の作業コピーを上書きしない。
   local key=baibai.sqlite target body version pull_fd
   target="$(store_path "${key}")"
   # Another pull must not retire our marker after our App and marker are installed.
