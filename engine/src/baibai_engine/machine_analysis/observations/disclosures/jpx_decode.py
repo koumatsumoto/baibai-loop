@@ -8,7 +8,6 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from html.parser import HTMLParser
 from io import BytesIO
-from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -613,19 +612,23 @@ def build_earnings_calendar_snapshot(
     entries: dict[str, date | None] = {}
     superseded: list[str] = []
     conflicts: list[str] = []
-    ordered = sorted(files, key=lambda source: _earnings_source_precedence(source, asof_date))
-    # URL orders traversal only. Equally current sources must agree on a date;
-    # explicit unknowns and conflicts block fallback to an older file.
-    for _, sources in groupby(
-        ordered, key=lambda source: _earnings_source_precedence(source, asof_date)[:2]
-    ):
-        candidates: dict[str, list[date | None]] = {}
-        for source in sources:
-            for ticker in source.undated_tickers:
-                candidates.setdefault(ticker, []).append(None)
-            for entry in source.entries:
-                candidates.setdefault(entry.ticker, []).append(entry.announcement_date)
-        for ticker, dates in candidates.items():
+    ranked: dict[tuple[int, int], dict[str, list[date | None]]] = {}
+    for source in sorted(files, key=lambda item: item.url):
+        priority = _earnings_source_precedence(source)
+        candidates = ranked.setdefault(priority, {})
+        for ticker in source.undated_tickers:
+            candidates.setdefault(ticker, []).append(None)
+        # An undecided issuer cannot make another issuer's expired daily date current.
+        unstamped_daily = priority[0] == _EARNINGS_RANK_ROLLING and source.published_on is None
+        if (unstamped_daily or not source.undated_tickers) and not any(
+            entry.announcement_date >= asof_date for entry in source.entries
+        ):
+            published = -source.published_on.toordinal() if source.published_on else 0
+            candidates = ranked.setdefault((_EARNINGS_RANK_NO_FORWARD_VIEW, published), {})
+        for entry in source.entries:
+            candidates.setdefault(entry.ticker, []).append(entry.announcement_date)
+    for priority in sorted(ranked):
+        for ticker, dates in ranked[priority].items():
             if ticker in entries:
                 superseded.extend(
                     f"{ticker}: kept {entries[ticker]}, dropped {on_date}"
@@ -709,27 +712,13 @@ def _is_rolling_earnings_file(url: str) -> bool:
     return Path(urlparse(url).path).stem.lower() == "kessan"
 
 
-def _earnings_source_precedence(
-    source: _EarningsCalendarFile, asof_date: date
-) -> tuple[int, int, str]:
-    """Order cohort files by how current their view of the schedule is.
-
-    A file with only past dates and no explicit unknowns is demoted. Unknown
-    schedules must retain their source precedence so older dates cannot replace
-    them. Publication order is kept inside each rank. URL gives stable traversal
-    only; equally ranked conflicting schedules remain unresolved during merge.
-    This is the adapter's policy, not an official JPX conflict-resolution rule.
-    """
-    published_rank = 0 if source.published_on is None else -source.published_on.toordinal()
-    if not source.undated_tickers and not any(
-        entry.announcement_date >= asof_date for entry in source.entries
-    ):
-        return (_EARNINGS_RANK_NO_FORWARD_VIEW, published_rank, source.url)
+def _earnings_source_precedence(source: _EarningsCalendarFile) -> tuple[int, int]:
+    """URL orders traversal only; equally current schedules must agree."""
     if _is_rolling_earnings_file(source.url):
-        return (_EARNINGS_RANK_ROLLING, 0, source.url)
+        return (_EARNINGS_RANK_ROLLING, 0)
     if source.published_on is None:
-        return (_EARNINGS_RANK_UNDATED, 0, source.url)
-    return (_EARNINGS_RANK_DATED, published_rank, source.url)
+        return (_EARNINGS_RANK_UNDATED, 0)
+    return (_EARNINGS_RANK_DATED, -source.published_on.toordinal())
 
 
 def _warn_on_unexpected_earnings_sources(files: Sequence[_EarningsCalendarFile]) -> None:
