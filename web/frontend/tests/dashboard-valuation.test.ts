@@ -1,12 +1,13 @@
 import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import type { TooltipContentProps } from 'recharts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { DashboardView, HoldingView, ReservationView } from '../src/api/types'
+import { AllocationTooltip } from '../src/components/AllocationChart'
 import { TooltipProvider } from '../src/components/ui/tooltip'
-import { AllocationTooltip, HoldingsTable, OutcomeCard, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
+import { HoldingsTable, OutcomeCard, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
 
 function holding(ticker: string): HoldingView {
   return {
@@ -39,6 +40,30 @@ function render(data: DashboardView): string {
 }
 
 describe('Dashboard valuation display', () => {
+  it('keeps the asset amounts readable if the optional chart fails to load', async () => {
+    vi.resetModules()
+    const load = vi.fn(() => { throw new Error('synthetic chart load error') })
+    vi.doMock('../src/components/AllocationChart', load)
+    try {
+      const { PortfolioAllocationCard: FreshCard } = await import('../src/pages/DashboardPage')
+      const empty = renderToStaticMarkup(createElement(FreshCard, { data: dashboard({ total_capital_yen: null }) }))
+      expect(empty).toContain('配分データなし')
+      expect(load).not.toHaveBeenCalled()
+      const stream = await renderToReadableStream(createElement(FreshCard, { data: dashboard() }))
+      await stream.allReady
+      const html = await new Response(stream).text()
+      expect(load).toHaveBeenCalledOnce()
+      expect(html).toContain('配分図を読み込めません。')
+      expect(html).toContain('￥210,000')
+      expect(html).toContain('￥110,000')
+      expect(html).toContain('￥100,000')
+      expect(html).not.toContain('配分データなし')
+    } finally {
+      vi.doUnmock('../src/components/AllocationChart')
+      vi.resetModules()
+    }
+  })
+
   it('shows the allocation label and amount in the chart tooltip', () => {
     const payload: TooltipContentProps['payload'] = [{ name: 'holdings', value: 110_000, graphicalItemId: 'allocation' }]
     const html = renderToStaticMarkup(createElement(AllocationTooltip, { active: true, payload }))

@@ -47,6 +47,11 @@ def read_market_observation(capture: MarketToolCapture) -> dict[str, Any]:
             quote = data[symbol]
             if not isinstance(quote, dict):
                 raise ValueError("market quote fields must be a mapping")
+            if "close" in capture.request_parameters["columns"] and not _positive_finite(
+                quote.get("close")
+            ):
+                quotes.append({"symbol": symbol, "status": "missing_or_invalid_close"})
+                continue
             mode = quote.get("update_mode")
             delay = None
             if isinstance(mode, str) and mode.startswith("delayed_streaming_"):
@@ -90,14 +95,23 @@ def read_market_observation(capture: MarketToolCapture) -> dict[str, Any]:
         last_bar_at = datetime.fromtimestamp(times[-1], UTC).isoformat() if times else None
     except (OverflowError, OSError) as error:
         raise ValueError("market bar timestamp is outside the supported range") from error
+    cutoff = int(capture.received_at_utc.timestamp())
+    usable = []
+    latest_problem = None
+    for bar in bars:
+        latest_problem = _bar_problem(bar, cutoff)
+        if latest_problem is None:
+            usable.append(bar)
     return {
         **base,
         "status": "received",
         "symbol": args["symbol"],
         "interval": args["interval"],
-        "bars": bars,
-        "last_bar_at": last_bar_at,
-        "last_bar_may_change": bool(bars),
+        "bars": usable,
+        **({"unusable_bar_count": len(bars) - len(usable)} if len(usable) != len(bars) else {}),
+        **({"latest_bar_status": latest_problem} if latest_problem is not None else {}),
+        "last_bar_at": last_bar_at if latest_problem is None else None,
+        "last_bar_may_change": bool(bars) and latest_problem is None,
         "notice": payload.get("notice"),
         "has_more": payload.get("has_more"),
         "update_mode": None,
@@ -178,14 +192,6 @@ def stored_market_context(path: Path, *, asof: date, known_at: datetime) -> dict
             by_symbol = {item["symbol"]: item for item in observation.get("observations", [])}
             for symbol in args["symbols"]:
                 item = by_symbol.get(symbol, {"symbol": symbol, "status": observation["status"]})
-                fields = item.get("fields", {})
-                close = fields.get("close") if isinstance(fields, dict) else None
-                if (
-                    item["status"] == "received"
-                    and "close" in args["columns"]
-                    and not _positive_finite(close)
-                ):
-                    item = {"symbol": symbol, "status": "missing_or_invalid_close"}
                 candidate = {
                     **item,
                     "receipt_id": receipt_id,
@@ -201,20 +207,10 @@ def stored_market_context(path: Path, *, asof: date, known_at: datetime) -> dict
         elif capture.tool_name in OHLCV_TOOL_IDENTIFIERS:
             symbol = args["symbol"]
             values = observation.get("bars", [])
-            last = values[-1] if values else None
-            status = observation["status"]
+            status = observation.get("latest_bar_status", observation["status"])
+            last = values[-1] if values and status == "received" else None
             if last is None and status == "received":
                 status = "missing_bars"
-            elif last is not None and last["t"] > int(capture.received_at_utc.timestamp()):
-                last, status = None, "future_bar_timestamp"
-            elif last is not None and not all(
-                _positive_finite(last.get(key)) for key in ("o", "h", "l", "c")
-            ):
-                last, status = None, "invalid_bar_values"
-            elif last is not None and not (
-                last["l"] <= min(last["o"], last["c"]) <= max(last["o"], last["c"]) <= last["h"]
-            ):
-                last, status = None, "inconsistent_bar_range"
             candidate = {
                 "symbol": symbol,
                 "status": status,
@@ -257,6 +253,16 @@ def stored_market_context(path: Path, *, asof: date, known_at: datetime) -> dict
             "supplemental_provider_observations_not_official_close_or_execution_price"
         ),
     }
+
+
+def _bar_problem(bar: dict[str, Any], cutoff: int) -> str | None:
+    if bar["t"] > cutoff:
+        return "future_bar_timestamp"
+    if not all(_positive_finite(bar.get(key)) for key in ("o", "h", "l", "c")):
+        return "invalid_bar_values"
+    if not bar["l"] <= min(bar["o"], bar["c"]) <= max(bar["o"], bar["c"]) <= bar["h"]:
+        return "inconsistent_bar_range"
+    return None
 
 
 def _usable_volume(value: Any) -> bool:

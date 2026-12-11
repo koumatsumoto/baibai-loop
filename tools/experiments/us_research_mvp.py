@@ -1,4 +1,4 @@
-"""Build a private, no-order US research proposal from fixed provider receipts."""
+"""固定した米国株の一次資料を照合し、調査候補と不足した根拠を示す。"""
 
 from __future__ import annotations
 

@@ -115,9 +115,9 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 1. **SIP日足**：現地暦で確定した立会の無調整足は価格比較用、分割調整済み足はテクニカル用。`pending_historical_sip` は照会可能時刻の前、`sip_request_end_at` は照会の終端で公式終値ではない。同じ立会・照会範囲で[再取得するのは未確認（`unverified`）だけ](src/baibai_jobs/integration/us_daily_prices.py)。応答が完了した未返却（`missing`）や出来高ゼロ（`zero_volume`）を埋めるために再実行しない。`no_observations` は受領範囲を確認済みだが採用できる取引足なし、`prices_unavailable` は取得できず全件未確認。直近SIPの明示拒否は `provider_reason=recent_sip_data_not_permitted` で識別し、403だけで理由を決めない。別日・IEXでは補完しない。
 2. **テクニカルと財務**：`split_technical` が不足なら成立しない指標を分ける。SECは発行体（`sec_identity`）・開示（`sec_filings`）・保存済み原本からの財務準備（`sec_prepared`）を別々に確認する。価格取得が成功しても、`not_attempted:r2_rejected` のSEC工程は未実行。これはR2の拒否で[残りのSEC処理を止めた結果](src/baibai_jobs/integration/us_market_daily.py)で、SECに開示がないという意味ではない。SEC照会は連絡先付きの `User-Agent` を使う。価格に依存する比較には引けまでの公表値を、それ以外の評価には調査締切までの公表値を使う。
-3. **Runsへの採用**：米国専用の `acquire` はRunsを公開しない。保存済み入力を採用する場合は[共通日次の `saved-inputs`](#daily)を使う。共通統合の `daily` は米国取得を待たず、その評価時点で使える入力を統合する。`screening_publications` で同じRunsの日米のGeneration・Selection・基準日・評価時刻・発行時刻を読む。米国は新規採用（`published`）・前回維持（`retained`、時刻も元のまま）・対象なし（`absent`、米国の組は `null`）を区別する。通知が `[OK]` でも新規採用とは限らず、基準日だけでは終値を確認できない。
+3. **Runsへの採用**：米国専用の `acquire` は入力を保存するだけで、Runsを公開しない。保存済み入力は[共通日次の `saved-inputs`](#daily)で統合する。米国の取得を待たず、統合時点の入力を使う。採用結果は `daily` ジョブのモデル生成ステップの出力で確認する。`us_technical_publication` が `published` なら新規採用、`retained` なら前回の組と時刻を維持、`absent` なら米国の組はない。同じ出力の `screening_publications.JP` と `.US` が各市場のGeneration・Selection・基準日・評価時刻・発行時刻を示す。通知の `[OK]` や日本株の基準日だけで米国の更新を判断しない。
 
-受入には同じrun/attemptの立会日、受領範囲・件数、新規採用か維持かを使う。過去の一覧や旧IDは要らない。選ばれた銘柄や個別に指定された銘柄は、同じ[銘柄評価](#reviewed-opportunities)で調査・査読する。モデルに採用されても、評価の保存・配信はまだ行われていない。
+取得と統合が別runなら、それぞれの対象attemptを確認する。取得側では立会日と受領件数、統合側では実際に採用した組を照合する。過去の一覧や旧IDは要らない。選ばれた銘柄や個別に指定された銘柄は、同じ[銘柄評価](#reviewed-opportunities)で調査・査読する。モデルに採用されても、評価の保存・配信はまだ行われていない。
 
 ### 本番の米国株調査に必要な原本だけを取得する
 

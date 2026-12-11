@@ -68,7 +68,6 @@ def seed_portfolio_inputs(
     tmp_path: Path,
     *,
     holding=False,
-    active_sell=False,
     cash_yen=300000,
     opening_at="2026-10-14T09:00:00+09:00",
     tickers=("1234",),
@@ -114,24 +113,6 @@ def seed_portfolio_inputs(
                 },
             ]
         )
-        if active_sell:
-            events.append(
-                {
-                    "type": "reservation",
-                    "event_id": "synthetic-sell-order",
-                    "reservation_id": "synthetic-sell-reservation",
-                    "order_id": "synthetic-sell-broker-order",
-                    "occurred_at": "2026-10-14T09:03:00+09:00",
-                    "ticker": "1234",
-                    "side": "sell",
-                    "sector": "情報・通信業",
-                    "common_factors": ["domestic-demand"],
-                    "decision_reference": None,
-                    "quantity": 100,
-                    "price_guard_yen": "800",
-                    "expires_at": "2026-10-15T15:30:00+09:00",
-                }
-            )
     ledger = PortfolioLedgerDocument.model_validate(
         {
             "schema_version": 3,
