@@ -46,6 +46,7 @@ class PortfolioOutcomePayload(BaseModel):
             "activation_pending",
             "insufficient_portfolio_history",
             "benchmark_unavailable",
+            "market_calendar_unavailable",
             "basis_mismatch",
             "missing_market_price",
             "corporate_action_unresolved",
