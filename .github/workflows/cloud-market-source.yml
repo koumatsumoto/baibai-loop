@@ -79,8 +79,18 @@ jobs:
           STAGE_ID: ${{ inputs.source }}-${{ inputs.asof }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: uv run python -m baibai_jobs.integration.source_handoff stage --source "$SOURCE" --stage-id "$STAGE_ID" --directory "$RUNNER_TEMP/source-handoff"
       - name: Market source result for ${{ inputs.asof }}
-        if: ${{ always() && steps.stage.outcome == 'success' && steps.stage.outputs.handoff != '' }}
-        run: echo 'Market source private receipts saved; common integration is separate'
+        if: >-
+          ${{ always() && ((steps.stage.outcome == 'success' && steps.stage.outputs.handoff != '')
+          || (steps.acquire.outcome == 'success' && steps.acquire.outputs.native_l1 == 'true'
+          && steps.stage.outcome == 'skipped')) }}
+        env:
+          RESULT: ${{ steps.stage.outcome == 'success' && 'handoff' || 'native' }}
+        run: |
+          if [[ "$RESULT" == handoff ]]; then
+            echo 'Market source private receipts saved; common integration is separate'
+          else
+            echo 'Market source native L1 step completed; common integration is separate'
+          fi
 
   notify:
     needs: acquire
