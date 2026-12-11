@@ -251,7 +251,7 @@ uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
 uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
 ```
 
-**独立に査読して保存する。** 別の担当が原典と原稿を照合し、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` は査読済み評価専用の作業ファイルで、台帳でも本番の正本でもない。
+**独立に査読して保存する。** 別の担当が原典と原稿を照合し、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
 
 ```bash
 (
@@ -261,15 +261,20 @@ uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
 )
 ```
 
-**同じ市場で公開する。** `save` が返したIDを `ASSESSMENT_ID` に控え、対象市場の `list` でそのIDを確認してから、`MARKET` を変えずに進む。配信まで行う場合は、正本の更新前に `gh` と `GH_ACTIONS_TOKEN` の有無を確認する。これは権限の確認ではない。配信せず正本に保存するだけなら `--stage-reviewed` を単独で実行する。
+**正本に反映する範囲を確認する。** `save` が返したIDを `ASSESSMENT_ID` に控える。このIDは照合用で、更新対象を絞る引数ではない。`--stage-reviewed` は作業ファイルにある指定市場の全評価を非公開の正本に統合する。`list` で対象IDが揃い、依頼外の評価がないことを確かめる。他の銘柄・株式クラスは正本に残る。
+
+**正本に保存する。** 配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。以下の予行で見えるのは手元の評価だけ。成功したら同じ市場の正本に保存し、そのSHAを受け取る。
 
 ```bash
-# 公開を指定しない予行はローカルにある評価だけ。既に本番保存済みの他銘柄を含む全件一覧ではない。
+unset SOURCE_SHA
 uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" &&
-# 査読済み評価を既存の非公開正本に加える。他銘柄は保持する。成功時の正本SHAを次へ渡す。
-command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]] &&
-  SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
-  GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="$SOURCE_SHA"
+  SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
+```
+
+**配信は市場単位。** 1件の更新でも、`SOURCE_SHA` で固定した正本の全評価から市場の表示を作り直す。既存のWeb表示には追記しない。保存済みで未配信の評価も含むため、正本の `records[].review.assessment_sha256` を照合し、全件を配信してよい場合だけ次に進む。
+
+```bash
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="${SOURCE_SHA:?}"
 ```
 
 公開後は、[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場だけを[配信検証CLI](../web/edge/scripts/verify-opportunity-release.mjs)で読み戻す。
