@@ -116,6 +116,9 @@ def test_two_ready_sources_use_one_common_publication_and_keep_separate_verified
     assert {item["release_id"] for item in terminals} == {published.release_id}
     assert len({item["plan_sha256"] for item in terminals}) == 2
     assert all(item["readback"] == "verified" for item in terminals)
+    assert all(
+        item["observations"] == 2 and "receipt_date_coverage" not in item for item in terminals
+    )
 
 
 def test_common_integration_replays_frozen_monex_v4_with_or_without_reference_eps(publication):
@@ -237,6 +240,7 @@ def test_explicit_partial_confirmation_keeps_access_halt_and_exact_partial_termi
     terminal = staging.read_terminal(store, plan)
     assert terminal["state_counts"]["failure"] == 1
     assert terminal["observations"] == 1
+    assert terminal["receipt_date_coverage"] == {"2026-10-01": {"monex": 1}}
     assert terminal["readback"] == "verified"
     assert store.values[staging.stage_key(plan, 0)].body == original
 

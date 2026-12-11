@@ -81,6 +81,7 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     assert staging.read_terminal(store, plan) is None
     ack = read_acknowledgement(store, load_ready(store, first), first)
     assert ack["state_counts"]["unattempted"] == 1
+    assert ack["receipt_date_coverage"] == {"2026-10-01": {"monex": 1}}
     store.get_keys.clear()
     assert available_ready(store) == ([], [])
     assert acknowledgement_key(plan, first) in store.get_keys
@@ -119,7 +120,8 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     assert state["failed"] == []
     assert state["plans"][0]["source_responses_added"] == 1
     publisher.publish_market_lake(sqlite_path=database, mirror_root=mirror, store=store)
-    verify_and_seal(store, state, handle=handle, directory=directory / "second")
+    (result,) = verify_and_seal(store, state, handle=handle, directory=directory / "second")
+    assert result["receipt_date_coverage"] == {"2026-10-01": {"monex": 2}}
     assert staging.read_terminal(store, plan) is None
     assert read_acknowledgement(store, load_ready(store, first), first) == ack
     assert available_ready(store) == ([], [])
