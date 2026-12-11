@@ -75,11 +75,12 @@ def generate_company_growth(
         sector=sector,
     )
     observed = tuple(sorted({state.period_end for state in states}))
-    displayed = tuple(
-        s for s in states if (start is None or start <= s.period_end) and s.period_end <= end
-    )
+    window_start = start or date.min
+    displayed = tuple(s for s in states if window_start <= s.period_end <= end)
     pdf = pdf_input.supplement if pdf_input is not None else None
-    available = bool(displayed or (pdf and pdf.comparisons))
+    available = bool(displayed) or (
+        pdf is not None and any(window_start <= item.period_end <= end for item in pdf.comparisons)
+    )
     return result.model_copy(
         update={
             "status": "available" if available else "unavailable",
@@ -92,9 +93,7 @@ def generate_company_growth(
             else COHORT_COMPARISON_REVISION,
             "input_release": input_release,
             "periods": displayed,
-            "changes": tuple(
-                c for c in changes if (start is None or start <= c.to_end) and c.to_end <= end
-            ),
+            "changes": tuple(c for c in changes if window_start <= c.to_end <= end),
             "coverage": Coverage(
                 observed_start=observed[0] if observed else None,
                 observed_end=observed[-1] if observed else None,
