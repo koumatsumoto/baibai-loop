@@ -84,7 +84,9 @@ def _adjustment_events_from_rows(
                 JQuantsAdjustmentFactorEvent(
                     ticker=str(ticker),
                     traded_at=date.fromisoformat(traded_at),
-                    adjustment_factor=float(adjustment_factor),
+                    adjustment_factor=None
+                    if adjustment_factor is None
+                    else float(adjustment_factor),
                     ex_right_type=ex_right_type,
                 )
             )

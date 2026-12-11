@@ -10,7 +10,6 @@ from itertools import batched, groupby
 from pathlib import Path
 
 import baibai_engine.machine_analysis.observations.prices.price_models as price_models
-from baibai_engine.machine_analysis.observations.jquants_decode import JQuantsProviderError
 from baibai_engine.machine_analysis.observations.prices.price_basis import asof_basis_prices
 from baibai_engine.storage.sqlite.read import read_store_if_written
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
@@ -83,13 +82,15 @@ def read_adjusted_bars(
     for ticker, group in groupby(rows, key=lambda row: row[0]):
         entries: list[tuple[date, float | None, float | None, float | None]] = []
         for _, traded_at, close, factor, turnover, action, high, low, volume in group:
-            _require_action_factor(ticker, traded_at, factor, action)
             if not isinstance(traded_at, str):
                 continue
             day = dates.get(traded_at)
             if day is None:
                 day = date.fromisoformat(traded_at)
                 dates[traded_at] = day
+            if action is not None and factor is None:
+                # Only closes before this ex-date need the unknown price conversion.
+                entries.clear()
             raw_close = float(close) if isinstance(close, int | float) else None
             if raw_close is not None and price_models.close_conflicts_with_jquants_row(
                 raw_close, high=high, low=low, volume=volume, turnover_value=turnover
@@ -118,11 +119,3 @@ def read_adjusted_bars(
             for (day, _, turnover), price in zip(valued, adjusted, strict=True)
         ]
     return bars
-
-
-def _require_action_factor(ticker: object, day: object, factor: object, kind: object) -> None:
-    """An observed action with no coefficient is corrupt input, not no adjustment."""
-    if kind is not None and factor is None:
-        raise JQuantsProviderError(
-            f"reported corporate action has no usable adjustment factor for {ticker} on {day}"
-        )

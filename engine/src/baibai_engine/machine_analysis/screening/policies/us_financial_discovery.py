@@ -147,6 +147,17 @@ def evaluate_us_financial_discovery(
         "not_applicable" if operating_margin_applicable is False else _positive(margin_change)
     )
     operating_current = _amount(operating.current) if operating is not None else None
+    current_sales = _amount(sales.current) if sales is not None else None
+    # Current margin needs this quarter's amounts, not a usable prior-year comparison.
+    current_margin_observed = (
+        operating_margin_applicable is True
+        and sales is not None
+        and operating is not None
+        and sales.current_period == operating.current_period
+        and current_sales is not None
+        and current_sales > 0
+        and operating_current is not None
+    )
     growth = growth_discovery_from_checks(
         {
             "positive_net_assets": _positive(observed_equity),
@@ -161,7 +172,9 @@ def evaluate_us_financial_discovery(
             "quarter_operating_margin_observed": (
                 "not_applicable"
                 if operating_margin_applicable is False
-                else _available(margin_change)
+                else "met"
+                if current_margin_observed
+                else "missing"
             ),
             "balance_quarter_basis": "met" if operating is not None and equity_ready else "missing",
             "annual_quarter_basis": "met" if annual_aligned else "missing",
