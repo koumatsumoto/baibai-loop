@@ -6,7 +6,7 @@
 
 米国個別の調査メモは手元で価格・原典を比較する資料で、保存しても公開されない。新しい日米共通のレポートには [査読済みの銘柄評価](../../jobs/OPERATIONS.md#reviewed-opportunities) を使う。私有メモを先に作る必要はない。
 
-保存済み原本を優先し、不足する資料に限り[手動取得](#手動で原本を用意するとき)へ進む。
+まず保存済みの原本を読み、不足する資料だけを[手動で取得する](#手動で原本を用意するとき)。`retained-close` と `sec-filing` は提供元に再照会せず、[認可済みの設定](../../jobs/OPERATIONS.md#actions-write-boundary)で非公開のR2（`baibai-stores`）に接続する。`uv --offline` が止めるのは依存の取得だけ。R2に接続できなければ、原本の有無は分からない。
 
 ## Alpaca SIPの日足終値で比較する
 
@@ -27,7 +27,8 @@ SECのCIKと最新の提出表紙で発行体・上場市場・普通株クラ�
 倍率が結論を左右する場合は、[評価モデルと期間](stock-assessment.md#valuation-model-choice)に従い、期末の利益や簿価、分配とその取得権、評価期間末をそろえ、倍率だけを変えて同額の米ドル現金との差を比べる。起点の倍率を据え置くなら、分母の定義、実績・予想の別、対象期間の取り方と長さをそろえる。そろわない場合は、起点の倍率とは呼ばず、基本ケースなどで仮定した倍率を固定した試算と明記する。公開評価では比較結果を `rationale` に示す。最も強い反証なら `countercase` に記す。
 買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を原典で照合する。公開評価では出典を `evidence` に、現金と株数を終価にどう反映したかを `rationale` に記す。保有を続ける株主への分配に買戻し額を加えない。
 集中が採否を左右する場合は、[事業集中の比較](stock-assessment.md#business-concentration)に従う。
-CompanyFactsの反映を待つ前に、受領済みの提出原文を調べる。次のコマンドは指定の提出を私有ファイルへ取り出すだけで、再取得・公開はしない。
+
+CompanyFactsの反映を待たず、受領済みの10-Q・10-Kとその訂正のうち、指定した1件の本文を新しい私有ファイルに取り出す。
 
    ```bash
    uv run --offline python -m tools.experiments.us_research_report sec-filing \
@@ -37,7 +38,8 @@ CompanyFactsの反映を待つ前に、受領済みの提出原文を調べる�
 
 提出番号・期末をSubmissionsと提出索引で照合し、原文で対象クラス・会計期間を確認する。`received_at` はシステムの受領時刻であって、今回の実読時刻ではない。
 
-CompanyFactsに見当たらなければ、発行体の10-Q・10-K・8-K添付やIR原本を直接調べる。必要な提出が未保存なら、[個別SEC取得](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)を使う。接続障害と未公表は区別し、代替原本で確認できた場合は元の経路の復旧を待たない。
+[個別SEC取得](../../jobs/OPERATIONS.md#米国株の日次入力)は、XNAS・XNYSの銘柄で最新決算期の対象書類が未保存のときに使う。提出番号は指定できない。過去の決算期の報告書、8-Kの添付資料、年次報告書の訂正（10-K/A）など対象外の資料が不足していれば、SECや発行体の原典を直接調べる。未取得を未公表とみなさない。
+
 財務を起点に調べるときは、財務選抜のある発行分で `selection-context --market US` の `--discovery-question earning_power`（利益の伸び）か `--discovery-question operating_recovery`（営業の回復）を選ぶ。問いを省いた一覧は保存順で、先頭が割安順や調査の優先順を示すわけではない。
 
 `universe` は保存済みの全対象、`input_gap` はテクニカル・成長・回復の判定に必要な材料が不足した対象を返す。当日価格のある普通株で成長の選抜条件を満たさなくても、引けまでの開示で前年の同じ四半期に比べて営業利益と利益率がともに改善していれば、回復の手がかりになる。発行体全体の同日株式時価が未確認なら改善幅を時価で測れないが、持続性を調べる価値があれば銘柄指定の評価で進む。点検結果だけを正式な選抜や割安の根拠にしない。引け後の開示は、評価時刻までに確認できれば価格に依存しない成長判定には使える。
@@ -47,7 +49,7 @@ CompanyFactsに見当たらなければ、発行体の10-Q・10-K・8-K添付や
 財務選抜を含む発行分では、同じ点検結果の `financial_coverage` に全対象の集計を出す。財務モデルの保存有無、成長判定の状態、判定材料の不足理由をモデルの有無別に確認できる。回復経路の不足は別集計とし、理由は一銘柄に複数付くことがある。モデルが保存済みでも、原本や比較期間が揃っているとは限らない。
 ## 手動で原本を用意するとき
 
-`uv --offline` は依存取得を止めるだけで、取得コマンドの通信を止めるものではない。ローカル取得は同じシェルにexportした `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` を使う。[認可済みの設定を読み込む手順](../../jobs/OPERATIONS.md#actions-write-boundary)に従い、同じAlpaca Paper口座でTrading CalendarとSIP Market Dataそれぞれの利用権を確認する。鍵・認証ヘッダー・原本はコミット、共有ログ、公開artifactに入れない。取得・保持・第三者配信は別の用途であり、認証Webであることだけで配信できるわけではない。[Alpacaの配信方針](https://alpaca.markets/support/redistribute-alpaca-api)
+Alpacaから手動で取得するときは、同じシェルにexportした `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` を使う。[認可済みの設定を読み込む手順](../../jobs/OPERATIONS.md#actions-write-boundary)に従い、同じAlpaca Paper口座でTrading CalendarとSIP Market Dataそれぞれの利用権を確認する。鍵・認証ヘッダー・原本はコミット、共有ログ、公開artifactに入れない。取得・保持・第三者配信は別の用途であり、認証Webであることだけで配信できるわけではない。[Alpacaの配信方針](https://alpaca.markets/support/redistribute-alpaca-api)
 
 ### Alpaca Assetsを調査母集団にする
 
