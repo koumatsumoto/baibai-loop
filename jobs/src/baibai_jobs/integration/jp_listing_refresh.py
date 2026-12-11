@@ -39,19 +39,7 @@ def refresh_current_jp_listings(
     A confirmed closure skips the master; it never means "use the closest old
     master". Acquisition already read the exact original; do not replay that pack.
     """
-    if evaluated_at.utcoffset() is None:
-        raise ValueError("current JP listing refresh requires an evaluation timezone")
-    if session > evaluated_at.astimezone(JST).date():
-        raise ValueError("current JP listing session has not started in Japan")
-    day = session.isoformat()
-    calendar_head = calendar.value()
-    scopes = verify_calendar_selection(
-        store,
-        scopes={day: calendar_head["days"].get(day, {})},
-        receipts=calendar_head["receipts"],
-        evaluated_at=evaluated_at,
-    )
-    session_is_open = calendar_day_session(scopes[day])
+    session_is_open = verified_jp_listing_session(store, session, evaluated_at, calendar)
     if session_is_open is None:
         raise ValueError("native JP calendar cannot prove the current cash-equity session")
     if not session_is_open:
@@ -68,6 +56,24 @@ def refresh_current_jp_listings(
         observations=capture.observations,
         complete=True,
     )
+
+
+def verified_jp_listing_session(
+    store: ListingMasterStore, session: date, evaluated_at: datetime, calendar: FixedCalendarL1
+) -> bool | None:
+    if evaluated_at.utcoffset() is None:
+        raise ValueError("current JP listing refresh requires an evaluation timezone")
+    if session > evaluated_at.astimezone(JST).date():
+        raise ValueError("current JP listing session has not started in Japan")
+    day = session.isoformat()
+    calendar_head = calendar.value()
+    scopes = verify_calendar_selection(
+        store,
+        scopes={day: calendar_head["days"].get(day, {})},
+        receipts=calendar_head["receipts"],
+        evaluated_at=evaluated_at,
+    )
+    return calendar_day_session(scopes[day])
 
 
 def _exact_master_request(

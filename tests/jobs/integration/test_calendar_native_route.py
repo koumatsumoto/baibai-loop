@@ -114,7 +114,7 @@ def test_schedule_uses_the_same_calendar_snapshot_as_its_acquisition_result(tmp_
     acquire = calendar.acquire_calendar_native
 
     def correct_after_acquisition(owner, **kwargs):
-        result = acquire(owner, **kwargs)
+        result = acquire(owner, **kwargs, clock=lambda: AT)
         # An independent writer opens the session after this batch has already fixed its calendar.
         owner.commit([attempt("later-open", hour=1)])
         return result
