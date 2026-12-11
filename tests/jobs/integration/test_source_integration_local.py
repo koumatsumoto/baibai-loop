@@ -73,6 +73,12 @@ def test_check_without_r2_reports_real_local_completeness(tmp_path, capsys, fail
         ]
     if failed_part == "edinet":
         assert summary["failed_extractions"] == {"edinet-metrics": {"exit_code": 1}}
+    if failed_part == "external_ready":
+        assert summary["external_ready_failure_count"] == 1
+        assert "invalid_ready" not in output.out
+    if failed_part == "external":
+        assert summary["external_failed_plan_count"] == 1
+        assert "decode_mismatch" not in output.out
     assert path.read_bytes() == before
     assert set(tmp_path.iterdir()) == entries_before
 

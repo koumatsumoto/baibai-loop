@@ -397,11 +397,15 @@ def main(argv: list[str] | None = None) -> int:
             _require_current_handoffs(item["entry"] for item in sealed_report["handoffs"])
         if args.command == "check":
             report = json.loads((directory / "applied.json").read_text())
+            external_failure_counts = {}
+            if ready_failures := report.get("external_failed"):
+                external_failure_counts["external_ready_failure_count"] = len(ready_failures)
+            if failed_plans := (report.get("external") or {}).get("failed"):
+                external_failure_counts["external_failed_plan_count"] = len(failed_plans)
             integration_failed = (
                 any(item["failed"] for item in report["handoffs"])
                 or any(item["exit_code"] for item in report["extractions"].values())
-                or bool(report.get("external_failed"))
-                or bool((report.get("external") or {}).get("failed"))
+                or bool(external_failure_counts)
             )
             source_gaps = [
                 {
@@ -430,6 +434,7 @@ def main(argv: list[str] | None = None) -> int:
                         else "completed",
                         "deferred_inputs": deferred,
                         "source_gaps": source_gaps,
+                        **external_failure_counts,
                         "failed_handoffs": [
                             {
                                 "source": item["entry"]["source"],
