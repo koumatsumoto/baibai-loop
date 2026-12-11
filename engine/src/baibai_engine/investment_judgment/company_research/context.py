@@ -49,7 +49,7 @@ def company_context_brief(context: CompanyContext) -> dict[str, object]:
             "reference": record.reference.model_dump(mode="json"),
             "as_of": document.as_of.isoformat(),
             "recorded_at": record.recorded_at.isoformat(),
-            "investigated_scope": document.investigated_scope[:400],
+            "investigated_scope": _excerpt(document.investigated_scope, 400),
             **_questions_brief(document.unresolved_questions),
             **_hypotheses_brief(document.hypotheses, document.sources),
             # Retained old sources must not hide newly added evidence on revisit.
@@ -73,12 +73,14 @@ def company_context_brief(context: CompanyContext) -> dict[str, object]:
     return {"research": _absence_brief(research)}
 
 
+def _excerpt(text: str, limit: int) -> str:
+    # 金額や末尾の限定で切れた抜粋を、完結した記述と誤認させない。
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def _questions_brief(questions: tuple[str, ...]) -> dict[str, object]:
     return {
-        # 金額や末尾の限定で切れた抜粋を、完結した問いと読ませない。
-        "unresolved_questions": [
-            text if len(text) <= 240 else text[:239] + "…" for text in questions[:3]
-        ],
+        "unresolved_questions": [_excerpt(text, 240) for text in questions[:3]],
         **({"unresolved_questions_omitted": len(questions) - 3} if len(questions) > 3 else {}),
     }
 
