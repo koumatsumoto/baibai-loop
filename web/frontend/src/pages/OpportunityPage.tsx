@@ -89,12 +89,15 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   useEffect(() => {
     const previous = previousSelection.current
     previousSelection.current = selected
-    // On small screens the chosen report replaces the list. Keep keyboard focus with the reader.
-    if (previous === selected || window.matchMedia('(min-width: 48rem)').matches) return
+    if (previous === selected) return
     if (selected !== null) {
-      // Do not centre the tall report (and skip its conclusion) when transferring focus.
-      detailPanel.current?.focus({ preventScroll: true })
-      detailPanel.current?.scrollIntoView({ block: 'start' })
+      const panel = detailPanel.current
+      if (!panel) return
+      // A long list can put the adjacent report above the sticky header.
+      if (window.matchMedia('(min-width: 48rem)').matches
+        && panel.getBoundingClientRect().top >= parseFloat(getComputedStyle(panel).scrollMarginTop)) return
+      panel.focus({ preventScroll: true })
+      panel.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
       document.getElementById(`candidate-${previous}`)?.focus()
     }
