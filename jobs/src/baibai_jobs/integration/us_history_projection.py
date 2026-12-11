@@ -161,6 +161,8 @@ def _replace_settled(
     floor = _basis_floor(db, symbol)
     effective_start = max(floor, start)
     observed = {day: value for day, value in observed.items() if day >= effective_start}
+    if not observed:
+        return  # No settled evidence to replace a short history entirely within this window.
     saved = {
         day: (Decimal(close), ArchiveActivity(activity))
         for day, close, activity in db.execute(
