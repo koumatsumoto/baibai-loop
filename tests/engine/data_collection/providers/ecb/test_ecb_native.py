@@ -80,12 +80,21 @@ def test_zip_receiver_reads_one_named_csv_without_interpreting_missing_currency(
     }
 
 
-def test_header_only_history_cannot_replace_a_valid_exchange_rate(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("bad_rows", "reason", "valid_rows"),
+    [
+        ("", "no dated observations", "2026-05-07,1.2,181\n"),
+        ("2026-05-08,1.2\n", "does not match its columns", "2026-05-08,1.2,N/A\n"),
+    ],
+)
+def test_malformed_history_cannot_replace_a_valid_exchange_rate(
+    tmp_path, monkeypatch, bad_rows, reason, valid_rows
+):
     day = date(2026, 5, 8)
     headers = "Date,USD,JPY\n"
     replies = iter(
         archive_bytes([("eurofxref-hist.csv", headers + rows)])
-        for rows in ("2026-05-08,1.2,180\n", "", "2026-05-07,1.2,181\n")
+        for rows in ("2026-05-08,1.2,180\n", bad_rows, valid_rows)
     )
     monkeypatch.setattr(ecb, "fetch_bytes", lambda *_, **__: next(replies))
     path = tmp_path / "economic.sqlite"
@@ -99,7 +108,7 @@ def test_header_only_history_cannot_replace_a_valid_exchange_rate(tmp_path, monk
     assert service.get_range("usd_jpy", start=day, end=day).observations[0].value == 150
     failure = refresh()
     assert isinstance(failure, SourceRefreshFailure)
-    assert "no dated observations" in failure.message
+    assert reason in failure.message
     assert service.get_range("usd_jpy", start=day, end=day).observations[0].value == 150
     assert isinstance(refresh(), SourceRefreshSuccess)
     assert service.get_range("usd_jpy", start=day, end=day).observations == ()

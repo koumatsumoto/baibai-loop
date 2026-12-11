@@ -84,8 +84,8 @@ def parse_ecb_reference_csv(text: str, *, start: date, end: date) -> NativeRecor
     by_date: dict[date, list[dict[str, object]]] = defaultdict(list)
     has_dated_rows = False
     for row in reader:
-        if None in row:
-            raise IndicatorsProviderError("ECB FX row has more fields than the header")
+        if None in row or None in row.values():
+            raise IndicatorsProviderError("ECB FX row does not match its columns")
         try:
             observed_at = date.fromisoformat(row["Date"])
         except (TypeError, ValueError) as error:

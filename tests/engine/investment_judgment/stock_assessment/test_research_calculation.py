@@ -250,7 +250,7 @@ def test_snapshot_projection_does_not_use_a_later_trading_day(tmp_path, capsys):
         ("2026-09-07", "2026-09-07T16:01:00+09:00", "contradicts"),
     ],
 )
-def test_waiting_requires_consistent_observation_receipts_only_for_the_opt_in(date_label, observed, message):
+def test_waiting_checks_observation_receipts_when_requested(date_label, observed, message):
     raw = _waiting_input()
     raw["input_snapshot"]["facts"][0].update(as_of=date_label, observed_at=observed)
     with pytest.raises(ValueError, match=message):

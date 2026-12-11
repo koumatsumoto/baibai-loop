@@ -377,7 +377,7 @@ export function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) 
       title="運用成績"
     >
       {outcomes.length === 0 ? (
-        <p className="py-8 text-center text-sm text-muted-foreground">運用成績はまだありません。</p>
+        <p className="py-8 text-center text-sm text-muted-foreground">公開済みの運用成績はまだありません。</p>
       ) : (
         <div className="divide-y">
           {outcomes.map((item) => (
@@ -390,8 +390,8 @@ export function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) 
               </div>
               <p className="break-all text-xs text-muted-foreground">{item.outcome_id}</p>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                <span>ポート TWR <PctBadge className="text-xs" value={item.portfolio_twr_pct} /></span>
-                <span>ベンチマーク <PctBadge className="text-xs" value={item.benchmark_cumulative_return_pct} /></span>
+                <span>資産の時間加重収益率（期間累計） <PctBadge className="text-xs" value={item.portfolio_twr_pct} /></span>
+                <span>配当込み TOPIX（期間累計） <PctBadge className="text-xs" value={item.benchmark_cumulative_return_pct} /></span>
               </div>
               {item.reason && <p className="text-xs text-muted-foreground">{item.reason}</p>}
             </div>
