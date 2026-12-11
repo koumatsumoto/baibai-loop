@@ -74,7 +74,6 @@ def inputs(tmp_path):
         period_end="2025-03-31",
         observed_at="2025-05-19T12:00:00Z",
     )
-    draft["comparison"]["horizon_et"] = (datetime.now(UTC) + timedelta(days=400)).date().isoformat()
     metadata_path = tmp_path / "synthetic-capture.json"
     original_path = tmp_path / "synthetic-native.json"
     _json(metadata_path, metadata)
