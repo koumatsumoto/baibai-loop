@@ -131,11 +131,7 @@ def test_commit_work_replays_without_fetch_and_does_not_fulfill_empty(
 ):
     import baibai_jobs.acquisition.jquants_calendar_native as cli
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     owner = CalendarL1(store, tmp_path)
     owner.initialize()
     empty = attempt("empty", rows=[])

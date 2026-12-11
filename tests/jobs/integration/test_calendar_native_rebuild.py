@@ -13,11 +13,7 @@ from baibai_jobs.integration import calendar_native as integration
 
 
 def saved_calendar(tmp_path):
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     source = CalendarL1(store, tmp_path / "native")
     source.initialize()
     source.commit(

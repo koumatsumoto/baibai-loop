@@ -228,11 +228,7 @@ def test_cli_end_to_end_uses_saved_input_after_head_disappears(tmp_path, monkeyp
     from baibai_jobs.acquisition import jquants_margin_alerts_native as acquisition
     from baibai_jobs.integration import margin_alerts_native as integration
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     monkeypatch.setattr(acquisition, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(integration, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(acquisition, "JQuantsHTTP", lambda _: Client())

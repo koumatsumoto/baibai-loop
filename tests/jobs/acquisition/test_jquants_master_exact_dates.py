@@ -41,11 +41,7 @@ def fixed_master_clock(monkeypatch):
 def test_exact_dates_clean_only_success_and_retain_work_for_replay_without_http(
     tmp_path, monkeypatch, capsys, fault, fixed_master_clock
 ):
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     MasterL1(store, tmp_path / "initialize").initialize()
     calls = []
 

@@ -722,7 +722,6 @@ def test_old_closed_gaps_outside_acquisition_window_reach_normal_daily_and_cold_
     (tmp_path / "runs.sqlite").unlink()
     shutil.rmtree(tmp_path / "mirror")
     store.get_keys.clear()
-    store.close = lambda: None
     monkeypatch.setattr(price_job, "Boto3R2Store", lambda **_: store)
     parse = mocker.spy(InputSnapshot, "model_validate_json")
     capsys.readouterr()

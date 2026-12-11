@@ -270,15 +270,11 @@ def test_cli_dispatch_acquires_commits_retries_and_rebuilds(tmp_path, monkeypatc
     from baibai_jobs.acquisition import jquants_financial_native as acquisition
     from baibai_jobs.integration import financial_native as integration
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
     class ClosingClient(Client):
         def close(self):
             pass
 
-    store = Store()
+    store = MemoryR2Store()
 
     def native_store(*, bucket, verify_put_with_head):
         assert verify_put_with_head is False
@@ -348,11 +344,7 @@ def test_commit_work_retry_keeps_current_unresolved_scope_failed(
     from baibai_engine.data_collection.providers.jquants.financial_native import FinancialAttempt
     from baibai_jobs.acquisition import jquants_financial_native as acquisition
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     owner = FinancialL1(store, tmp_path / "work")
     owner.initialize()
     monkeypatch.setattr(acquisition, "Boto3R2Store", lambda **_: store)
@@ -423,11 +415,7 @@ def test_commit_work_reports_current_scope_not_historical_failures(tmp_path, mon
     from baibai_engine.data_collection.providers.jquants.financial_native import FinancialAttempt
     from baibai_jobs.acquisition import jquants_financial_native as acquisition
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     owner = FinancialL1(store, tmp_path / "work")
     owner.initialize()
     monkeypatch.setattr(acquisition, "Boto3R2Store", lambda **_: store)
@@ -457,11 +445,7 @@ def test_commit_work_rejects_legacy_pending_head_without_changing_originals(
     from baibai_engine.data_collection.providers.jquants.financial_native import HEAD_KEY
     from baibai_jobs.acquisition import jquants_financial_native as acquisition
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     owner = FinancialL1(store, tmp_path / "work")
     owner.initialize()
     value = owner.fixed().value()
