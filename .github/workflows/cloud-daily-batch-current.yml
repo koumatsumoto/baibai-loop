@@ -242,10 +242,10 @@ jobs:
         if: ${{ always() && steps.source-seal.outcome == 'success' }}
         run: uv run python -m baibai_jobs.integration.sources check --directory "$RUNNER_TEMP/integration"
 
-      # Presentation follows core persistence; it never gates model generation or sealing.
+      # A failed source check does not block this Web step after core success; cancellation does.
       - name: Publish retained portfolio views
         id: portfolio-views
-        if: ${{ always() && steps.batch.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.batch.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLICATION_LEASE_HANDLE: ${{ runner.temp }}/publication-lease-handle.json
