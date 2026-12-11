@@ -251,3 +251,20 @@ def test_old_growth_payload_keeps_its_recorded_comparison_and_revision():
     assert change.from_value == 250_000_000_000
     assert change.difference > 0
     assert canonical_json(CompanyGrowth.model_validate(old).model_dump(mode="json")) == before
+
+
+@pytest.mark.parametrize(
+    ("start", "status"),
+    [(date(2026, 6, 30), "available"), (date(2026, 7, 1), "unavailable")],
+)
+def test_pdf_only_availability_respects_requested_accounting_period(start, status):
+    # 原本は保持するが、窓外のPDF比較だけで当該期間の成長を「観測済み」にしない。
+    base = models(documents=[], pdfs=[statement()])
+    generated = models(documents=[], pdfs=[statement()], growth_start=start)
+    growth = generated[1].payload
+    view = project_company_growth(growth, ticker="9268")
+    assert view["status"] == status
+    assert view["reason"] == (None if status == "available" else "accounting_period_not_observed")
+    assert view["reported"]["rows"] == growth["changes"] == []
+    assert growth["pdf_supplement"] == base[1].payload["pdf_supplement"]
+    assert generated[0] == base[0]
