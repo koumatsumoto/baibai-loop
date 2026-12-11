@@ -241,14 +241,15 @@ uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB"
 
 `OPPORTUNITY_DB` は査読済み評価を渡すための**専用の作業ファイル**で、台帳でも本番の正本でもない。Market の日足・会社の財務原本と Runs の観測は現役の入力としてそのまま使い、今回の評価日の価格・株式クラス・権利を確かめて新規に評価・査読する。
 
-**保存して公開する**。一市場ずつ、次の順で実行する。例の `MARKET=JP` を `US` に変えても手順は同じ。
+**保存して公開する**。一市場ずつ、次の順で実行する。例の `MARKET=JP` を `US` に変えても手順は同じ。保存と配信を続ける場合は、`gh` が使え、`GH_ACTIONS_TOKEN` が設定されているときだけ保存を始める。これは権限の確認ではない。配信せず正本に保存するだけなら `--stage-reviewed` を単独で実行する。
 
 ```bash
 MARKET=JP
 # 公開を指定しない予行はローカルにある評価だけ。既に本番保存済みの他銘柄を含む全件一覧ではない。
-uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET"
+uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" &&
 # 査読済み評価を既存の非公開正本に加える。他銘柄は保持する。成功時の正本SHAを次へ渡す。
-SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
+command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]] &&
+  SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
   GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="$SOURCE_SHA"
 ```
 
@@ -753,7 +754,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow web.yml --branch main --
 
 自動配備の復旧や現行mainの再配備には `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run web.yml --ref main` を使う。自動・手動の本番配備は同じキューで直列実行する。
 
-対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・銘柄評価emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。旧object/secretは削除しない。
+対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・銘柄評価emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。転送の照合は表示内容の正常性までは示さない。受入では台帳（`ledger_error`）、時価（`valuation_error`）、運用成績（`error`）を分けて確認し、読取失敗を0件として数えない。正常な表示はそのまま使う。旧object/secretは削除しない。
 
 <a id="web-authentication"></a>
 VIEW_PASSWORDをBearerとして使う。閲覧画面は空白なしの半角英数字・記号（印字可能ASCII）だけを受け付け、入力の前後空白を除くため、secretもこの範囲で用意する。実Workerのsecret更新は別途認可された操作として行い、秘密を本文・shell引数・logへ残さず、R2 credentialと混ぜない。
