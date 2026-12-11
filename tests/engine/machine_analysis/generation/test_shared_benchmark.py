@@ -25,6 +25,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
     DEFAULT_TTM_RULES,
 )
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
+from baibai_engine.machine_analysis.models.market_context import activity
 from baibai_engine.machine_analysis.screening.policies.discovery import project_discovery_row
 from baibai_engine.machine_analysis.screening.policies.technical_discovery import (
     evaluate_technical_strategy,
@@ -277,14 +278,14 @@ def test_new_and_legacy_saved_shapes_survive_correction_and_detached_l3_read(tmp
     assert [item.model_dump_json() for item in saved] == encoded
 
 
-def activity_source(tmp_path):
+def activity_source(tmp_path, tickers=("1001",)):
     calendar = {
         ASOF - timedelta(days=n): (ASOF - timedelta(days=n)).weekday() < 5 for n in range(100)
     }
     dates = sorted(day for day, business in calendar.items() if business)[-61:]
     rows = [
         (ticker, day.isoformat(), 98.0 if day == dates[-2] else 100.0, 1000.0)
-        for ticker in ("1001", "1321", "1306")
+        for ticker in (*tickers, "1321", "1306")
         for day in dates
     ]
     rows.append(("1001", (ASOF + timedelta(days=1)).isoformat(), 1e6, 1e6))
@@ -332,6 +333,20 @@ def test_exact_benchmark_ties_do_not_create_a_technical_match(tmp_path, close, e
     assert decision.price_ready
     assert (decision.state == "matched") is match
     assert comparison["relative_return"] == pytest.approx(excess, abs=0 if excess == 0 else 1e-14)
+
+
+def test_market_directions_are_prepared_once_across_issuer_batches(tmp_path, mocker):
+    tickers = tuple(str(i) for i in range(1001, 1066))
+    path, _ = activity_source(tmp_path, tickers)
+    returns = mocker.spy(activity, "_returns")
+    result = generate(path, tickers=tickers)
+    for ticker in (tickers[0], tickers[-1]):
+        market = result.result("market_context", ticker).payload
+        conditions = market["relative"]["market_conditioned_60d"]["benchmarks"]
+        for key in ("1321", "1306"):
+            expected = 1000000 if ticker == "1001" else 100000
+            assert conditions[key]["turnover"]["up"]["mean_yen"] == expected
+    assert returns.call_count == len(tickers) + 2
 
 
 def test_fixed_prices_feed_activity_and_recovery_and_survive_detached_l3_read(tmp_path):

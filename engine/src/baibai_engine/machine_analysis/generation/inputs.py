@@ -34,7 +34,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
 from baibai_engine.machine_analysis.models.market_context.activity import (
     ETF_PRICE_BENCHMARKS,
-    market_conditioned_returns,
+    MarketConditions,
     turnover_activity,
 )
 from baibai_engine.machine_analysis.models.market_context.benchmark import NIKKEI225_ETF_PROXY
@@ -164,7 +164,7 @@ class _MarketPriceInputs:
     turnover_values: TurnoverValues
     prepared: PreparedMarketContext
     benchmark_prices: dict[date, float]
-    activity_benchmarks: dict[str, dict[date, float]]
+    market_conditions: MarketConditions
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,7 +276,9 @@ def _read_market_price_inputs(
         turnover_values=turnover_values,
         prepared=prepared,
         benchmark_prices=benchmark_prices,
-        activity_benchmarks=activity_benchmarks,
+        market_conditions=MarketConditions(
+            benchmark_prices=activity_benchmarks, calendar=path_calendar
+        ),
     )
 
 
@@ -313,11 +315,9 @@ def _issuer_prices(
             if relative is None and turnover:
                 relative = context["relative"] = {}
             if isinstance(relative, dict):
-                relative["market_conditioned_60d"] = market_conditioned_returns(
+                relative["market_conditioned_60d"] = shared.market_conditions.observe(
                     prices={bar.traded_at: bar.price for bar in bars},
                     turnover=turnover,
-                    benchmark_prices=shared.activity_benchmarks,
-                    calendar=shared.calendar,
                 )
             price = context.get("price")
             if price is None and turnover:
