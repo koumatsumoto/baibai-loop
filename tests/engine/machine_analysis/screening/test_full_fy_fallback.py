@@ -203,6 +203,37 @@ def test_available_ttm_never_chooses_the_more_attractive_fy():
     assert not any(path["variant"] == "full_fy" for path in row["coordinates"])
 
 
+def test_dividend_notice_preserves_discovery_until_an_actual_earnings_revision():
+    fy = replace(document(2024, "FY", 1200.0, 180.0, 150.0), cfo=200.0)
+    notice = JQuantsFinancialSummary(
+        ticker=fy.ticker,
+        disclosed_at=date(2025, 5, 16),
+        disclosure_number="dividend-only",
+        document_type="DividendForecastRevision",
+        fiscal_period=fy.fiscal_period,
+        fiscal_year_end=fy.fiscal_year_end,
+        period_start=fy.period_start,
+        period_end=fy.period_end,
+        dps_actual_annual=5.0,
+    )
+    fixed = generation([fy, notice], as_of=notice.disclosed_at)
+    financial = fixed.result("company_financials", "1001").payload["financial"]
+    assert financial["dps_actual_annual"] == 5.0
+    row = project(fixed)
+    assert active(row, "earning_power")["price_value"] == pytest.approx(150.0 / 800.0)
+    assert row["coordinates"] == project(generation([fy], as_of=notice.disclosed_at))["coordinates"]
+    assert financial["ocf_ttm"] == 200.0
+
+    revised = replace(
+        fy, disclosed_at=date(2025, 5, 19), disclosure_number="revised-fy", profit=80.0
+    )
+    for as_of, statement in ((notice.disclosed_at, fy), (revised.disclosed_at, revised)):
+        current = generation([revised, notice, fy], as_of=as_of)
+        earnings = current.result("company_financials", "1001").payload["earnings_price"]
+        assert earnings["earnings_yield"] == pytest.approx(statement.profit / 800.0)
+        assert earnings["profit_components"][0]["disclosure_number"] == statement.disclosure_number
+
+
 def test_missing_profit_operand_is_not_a_missing_ttm_interval():
     rows = documents(prior_quarter=True)
     rows[2] = replace(rows[2], profit=None)
