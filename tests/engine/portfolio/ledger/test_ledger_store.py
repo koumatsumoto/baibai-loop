@@ -359,7 +359,7 @@ def test_related_events_follow_retained_payload_with_an_empty_reference_index(
         }
     )
     seed_ledger(path, source)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "UPDATE ledger_event SET decision_reference=? WHERE event_id='order'",
             (indexed_reference,),

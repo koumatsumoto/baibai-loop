@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from datetime import date, datetime
 
 import pytest
@@ -38,7 +39,7 @@ def test_outcome_checks_received_preperiod_share_actions_without_requiring_old_p
     args, application = _prepare_outcome_cli(tmp_path, ledger)
     market = tmp_path / "market.sqlite"
     # No pre-period calendar, price coverage or closing price is supplied.
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_daily_bars "
             "(ticker,traded_at,close,adjustment_factor,ex_right_type) VALUES (?,?,?,?,?)",
@@ -79,7 +80,7 @@ def test_unresolved_episode_after_period_end_does_not_change_prior_outcome(tmp_p
     raw["as_of"] = "2026-01-09T16:00:00+09:00"
     ledger = PortfolioLedgerDocument.model_validate(raw)
     args, application = _prepare_outcome_cli(tmp_path, ledger)
-    with sqlite3.connect(tmp_path / "market.sqlite") as connection:
+    with closing(sqlite3.connect(tmp_path / "market.sqlite")) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_daily_bars "
             "(ticker,traded_at,adjustment_factor,ex_right_type) VALUES ('1234','2026-01-08',0.5,'1')"

@@ -407,7 +407,7 @@ def test_outcome_read_failure_does_not_block_independent_views(tmp_path, damage)
     ledger = load_portfolio_ledger(Path("tests/fixtures/portfolio-ledger/representative.yaml"))
     seed_ledger(app, ledger)
     PortfolioOutcomeStore(app).publish(_publication())
-    with sqlite3.connect(app) as connection:
+    with closing(sqlite3.connect(app)) as connection, connection:
         if damage == "invalid_payload":
             connection.execute("UPDATE portfolio_outcome SET payload = '{}' ")
         elif damage == "missing_table":
