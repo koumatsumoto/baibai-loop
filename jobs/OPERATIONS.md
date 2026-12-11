@@ -177,7 +177,9 @@ Lakeの公開版だけを知りたい場合は次を使う。確認するのはm
 uv run baibai-jobs snapshots resolve --mirror stores --bucket baibai-stores --format json
 ```
 
-[Machine取得](src/baibai_jobs/publication/machine_pull.py)は両DBとLakeの検証・展開が済んでから作業DBを置換する。確かめたい版を取得できなければ、別の版を同じ結果とはみなさない。
+[Machine取得](src/baibai_jobs/publication/machine_pull.py)は両DBとLakeの検証・展開後に作業DBを置き換える。取得後は[日米の候補と終値の日付](#reviewed-opportunities)を確認できる。
+
+特定の日次と照合する場合は、モデル生成結果の `lake.release_id`・`lake.release_manifest_sha256` と取得結果の `release_id`・`release_manifest_sha256` が一致する版を使う。`screening_publications.JP` または `.US` の `generation_id`・`selection_id` を下の `selection-context` に `--generation-id`・`--screening-selection-id` で渡す。`pull-machine` が返す両IDは日本株専用。基準日だけでは発行分を特定できない。
 
 <a id="local-release-hydrate"></a>
 ### 完全local mirrorからのhydrate
@@ -196,17 +198,22 @@ uv run baibai-jobs snapshots hydrate \
 ParquetのSQLite由来をコードでは `sqlite_snapshot` と呼ぶ。公開済みParquetの `baibai.source_kind` に保存した `legacy_sqlite_import` は、既存objectのSHA・key・固定releaseの読取を変えないためそのまま使う。物理タグの変更は既存releaseの読取を含む別の契約移行とし、通常publishで既存objectを書き換えない。
 
 <a id="reviewed-opportunities"></a>
-## 日米の銘柄評価を保存して読み戻す
+## 日米の候補を調べ、銘柄評価を保存・公開する
 
-銘柄が未指定なら、[固定したRuns](#fixed-release-read)から候補と問いを読む。`MARKET` には `JP` または `US` を指定する。この一覧は割安順ではなく、調査の入口。口座・保有を記録する台帳DBは渡さない。
+新しい候補を探すときは[現在のRuns](#fixed-release-read)を使う。`pull-machine` で取得した場合は `PINNED_RUNS=stores/screening/runs.sqlite`。`MARKET` は `JP` または `US`。台帳DBは使わない。
 
 ```bash
 uv run baibai-engine investment-judgment selection-context \
   --request '割安候補を探す' --scope discover_new \
-  --market "$MARKET" --runs-path "$PINNED_RUNS"
+  --market "${MARKET:?}" --runs-path "${PINNED_RUNS:?}"
 ```
 
-日本株の初回出力は問いと件数。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。
+**選抜がどの立会の終値を使ったか**は、上のコマンドに `--discovery-question universe` を加えて調べる。調査日や発行日を[終値の観測日](../docs/reference/model-observations.md#daily-price-bases)とみなさない。
+
+- **日本株**：`discovery.rows[].observations` で観測日（`price_date`）と対象立会（`expected_price_date`）を比べ、`price_ready` で調整済み終値が使えるかを確認する。
+- **米国株**：財務だけの更新でも[新規採用](#米国株の日次入力)になる。対象立会は `price_session`。[無調整・調整済みの両方](../docs/reference/screening-runtime.md#発行物を固定して読む)が使えるかは `subjects[].price_ready` で確認する。価格が欠けても、SECの開示があれば財務から調査できる。
+
+日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
 米国株は問いによって配列が異なる。通常の候補（問いなし、`earning_power`、`operating_recovery`）は `candidates[].instrument_id`、全対象（`universe`）と材料不足（`input_gap`）は `subjects[].instrument_id` を読む。後者に `candidates` がないのは候補0件という意味ではない。点検で見つけた銘柄は個別に調査できるが、一覧にあるだけでは選抜実績に数えない。
 
@@ -284,8 +291,6 @@ Machineの正本は `lake/pointers/market/current.json` が指す一件のLake r
 新しいRunsの日本株には、そのreleaseのGenerationとSelectionだけを入れる。米国株は[新規採用または前回分の維持](#米国株の日次入力)を別に判定する。直前のRunsは財務比較のseedとして読み、旧DBをcloneして新しい組へ持ち越さない。本人の取引・入出金は別正本であり、この切替で変更しない。`model-integration` の `--runs` には他のSQLite利用者を閉じた専用の作業copyを指定する。公開成功後に手元の置換だけ失敗した場合は `local_runs_refreshed=false` となるため、そのcopyを使う前に `pull-machine` で更新する。
 
 [運用者が読む場合](#fixed-release-read)と異なり、日次の `pull-machine --daily-preflight` はleaseと現行契約を確認して取得までを行う。経済L1の後、`hydrate-market-for-daily` はMarket内の同じoriginから展開し、currentを読み直さない。`pull-portfolio-market` はMarketだけを取得し、そのreleaseの日足・立会暦を展開する。取扱銘柄一覧は別の私有ファイルとして固定する。正本の切替と衝突して取得できなければ、別世代の片方を混ぜず現行から取得し直す。
-
-取得結果の `generation_id` と `selection_id` は日本株のもの。日本株の `selection-context` ではそれぞれ `--generation-id` と `--screening-selection-id` に渡す。[米国株の探索](../docs/reference/us-research-mvp.md)では、`selection-context --market US --scope discover_new --request '保存済みの候補を確認'` に、同じRunsの `--runs-path`、NY基準日の `--research-asof`、時差付きの `--known-at` を渡す。出力の米国株 `generation_id` と `screening_selection_id` を使う。対象がすでに決まった受入では、手元の同じMarket/Runsとその市場の両IDを指定する。IDを省くと同じ基準日・締切でも別の発行分を読むことがある。過去の組は復元しない。
 
 `push-indicators` と `upload-portfolio-views` には `PUBLICATION_LEASE_HANDLE` が必要。App更新とsource固有CASのnative L1はこのleaseの対象外。途中でownerが失効・交代したら次writeを止める。leaseのverifyは延長ではない。
 
