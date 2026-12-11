@@ -1,8 +1,8 @@
 # 探索索引から調査対象を選ぶ
 
-現行のScreeningSelectionは「何が価格に対して安い可能性を作るか」を調べるための索引。[日次統合](../../jobs/src/baibai_jobs/integration/models.py)が一つのModelGenerationから[普通株の観測](../../engine/src/baibai_engine/machine_analysis/screening/policies/discovery.py)を取り出して発行する。行があるのはその世代で対象だったという意味で、割安や買付可能を示さない。
+ScreeningSelectionは、割安かもしれない銘柄を調べるために[日次統合](../../jobs/src/baibai_jobs/integration/models.py)が世代ごとに発行する索引。行があるだけでは、調査候補に選ばれたことも、割安であることも示さない。
 
-当世代の計画にある普通株は、モデルが未生成でも母集団に残す。初回発行で別の集合に差し替えず、過去の発行物の範囲は後から書き換えない。
+日本株では、当世代の計画にある[普通株](../../engine/src/baibai_engine/machine_analysis/screening/policies/discovery.py)を、モデルが未生成でも母集団に残す。米国株の `universe_count` は、普通株だけでなく、その世代の価格取得対象すべてを数える。財務経路のある選抜では、非普通株と確認できた証券はテクニカル条件に合っても候補に入らず、`technical_matched_count` には残る。種類が未確認ならテクニカル条件に合って候補に入る場合がある。実際の候補数は、問いを指定しない通常の照会の `matched_count` で読む。
 
 ## 発行物を固定して読む
 

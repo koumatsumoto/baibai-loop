@@ -220,7 +220,11 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
     if any(type(value) is not int or value < 0 for value in counts):
         return ["日本株のモデル生成: 完了 / 件数未確認", *us_lines]
     companies, models, pool = counts
-    lines = [f"日本株のモデル生成: {companies}社 / {models}件 / 探索母集団{pool}社"]
+    basis = summary.get("universe_basis") if isinstance(summary, dict) else None
+    if basis == "market_context_only":
+        return [f"日本株のモデル生成: {models}件（市場環境のみ。個別株は未評価）", *us_lines]
+    scope = "（財務と終値を確認できた企業のみ）" if basis == "priced_company_financials" else ""
+    lines = [f"日本株のモデル生成: {companies}社 / {models}件 / 探索母集団{pool}社{scope}"]
     coverage = notice.get("screening_price_inputs")
     if isinstance(coverage, dict):
         valid, universe = coverage.get("valid_count"), coverage.get("universe_count")

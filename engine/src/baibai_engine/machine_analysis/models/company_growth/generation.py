@@ -28,7 +28,7 @@ from baibai_engine.machine_analysis.observations.financials.jquants_models impor
 from baibai_engine.machine_analysis.observations.financials.pdf_selection import (
     PdfFinancialInput,
 )
-from baibai_engine.primitives.stocks import normalize_ticker
+from baibai_engine.primitives.stocks import normalize_ticker, sector_33_peer_key
 
 
 def generate_company_growth(
@@ -45,6 +45,8 @@ def generate_company_growth(
 ) -> CompanyGrowth:
     """固定入力から成長観測を作り、表示だけを会計期末で絞る。"""
     ticker = normalize_ticker(ticker)
+    # 9999「その他」は、利益率を適用できる非金融業の証拠ではない。
+    sector = sector_33_peer_key(sector)
     end = end or as_of
     if end > as_of or (start is not None and start > end):
         raise ValueError("company growth requires start <= end <= as_of")
