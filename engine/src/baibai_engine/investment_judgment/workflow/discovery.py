@@ -217,7 +217,12 @@ def _members(row: DiscoveryRow) -> set[str]:
     ):
         result.add("capital_change")
     price_observed = row["price_ready"] and row["price"] is not None
-    if row["missing"] or row["financial_state"] == "input_unresolved" or not price_observed:
+    if (
+        row["missing"]
+        or row["financial_state"] == "input_unresolved"
+        or row["technical_state"] == "unavailable"
+        or not price_observed
+    ):
         result.add("input_gap")
     if not row["coordinates"]:
         result.add("no_coordinate")

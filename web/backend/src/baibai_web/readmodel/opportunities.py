@@ -3,7 +3,9 @@
 from datetime import date
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
+
+from baibai_engine.primitives.perspectives import PerspectiveModel
 
 
 class OpportunityEvidence(BaseModel):
@@ -18,6 +20,13 @@ class OpportunityScenario(BaseModel):
     probability: str | None = None
     profit_per_share: str
     return_fraction: str
+
+
+class OpportunityModelAssessment(BaseModel):
+    model_id: PerspectiveModel
+    strength: Literal[-2, -1, 0, 1, 2]
+    confidence: Literal["low", "medium", "high"]
+    summary: str = Field(min_length=1)
 
 
 class OpportunityItem(BaseModel):
@@ -36,6 +45,9 @@ class OpportunityItem(BaseModel):
     revisit_when: str
     evidence: list[OpportunityEvidence]
     gi_effect: str | None = None
+    model_assessments: list[OpportunityModelAssessment] = Field(
+        default_factory=list, exclude_if=lambda rows: not rows
+    )
     scenarios: list[OpportunityScenario]
     probability_kind: Literal["subjective", "observed"] | None = None
     probability_basis: str | None = None

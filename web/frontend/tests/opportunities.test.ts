@@ -7,7 +7,7 @@ import { ApiError } from '../src/api/client'
 import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence } from '../src/api/opportunities'
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
-import { OpportunityList } from '../src/pages/OpportunityPage'
+import { MarketPublicationTime, OpportunityList } from '../src/pages/OpportunityPage'
 
 const item = {
   assessment_id: 'assessment-synthetic', market: 'US', ticker: 'XXXX', share_class: '普通株',
@@ -46,6 +46,25 @@ describe('published opportunities', () => {
     expect(html).not.toMatch(/bucket\.r2|買付株数|現金残高|投入金額|発注指値/)
   })
 
+  it('leads with the conclusion and rationale and links directly to its single countercase', () => {
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item }))
+    const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
+    expect(headings.slice(0, 3)).toEqual(['割安度は未確定', '評価の根拠', '価格と評価価値'])
+    const target = html.match(/href="#([^"]+)">この評価への反証を読む<\/a>/)?.[1]
+    expect(target).toBeTruthy()
+    expect(html).toContain(`id="${target}" tabindex="-1">反証</h3>`)
+    expect(headings.filter(title => title === '反証')).toHaveLength(1)
+  })
+
+  it('links the public EDINET filing PDF from a Japanese opportunity report', () => {
+    const url = 'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf'
+    const jp = { ...item, market: 'JP', currency: 'JPY', ticker: '5078', evidence: [{ label: '半期報告書', public_url: url }] }
+    const saved = parseOpportunityView({ ...frame, market: 'JP', items: [jp] }, 'jp')
+    const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+    expect(html).toContain('href="' + url + '"')
+    expect(html).toContain('半期報告書')
+  })
+
   it('shows the two current-value ratios independently of the forward return', () => {
     const assessed = {
       ...item, quote_price: '80', current_value_per_share: '100', value_discount: '0.20',
@@ -56,11 +75,22 @@ describe('published opportunities', () => {
     }))
     const html = render(assessed)
     expect(html).toContain('割安度（評価価値に対して）</dt><dd>20%</dd>')
-    expect(html).toContain('現在の評価価値までの差（比較価格に対して）</dt><dd>25%</dd>')
-    expect(html).toContain('期待収益率</dt><dd>未算出</dd>')
-    expect(render({ ...assessed, value_upside: null })).not.toContain('現在の評価価値までの差')
+    expect(html).toContain('評価時点の1株価値までの差（比較価格に対して）</dt><dd>25%</dd>')
+    expect(html).toContain('期待収益率（期間累計）</dt><dd>未算出</dd>')
+    expect(render({ ...assessed, value_upside: null })).not.toContain('評価時点の1株価値までの差')
     expect(() => render({ ...assessed, value_upside: 0.25 })).toThrow('Invalid opportunity view')
     expect(() => render({ ...assessed, value_upside: undefined })).toThrow('Invalid opportunity view')
+  })
+
+  it('identifies a two-year return including distributions as cumulative on list and report', () => {
+    const assessment = { ...item, horizon_end: '2028-12-09', expected_profit_per_share: '16', expected_return: '0.16',
+      scenarios: [{ label: '基本', terminal_value: '110', distributions: '6', profit_per_share: '16', return_fraction: '0.16', probability: '1' }],
+    }
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: [assessment], selected: null })))
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: assessment }))
+    expect(list).toContain('期待収益率（期間累計） 16%')
+    expect(detail).toContain('期待収益率（期間累計）</dt><dd>16%</dd>')
+    expect(detail).toContain('比較価格からの収益率（期間累計）</dt><dd>16%</dd>')
   })
 
   it('lets readers compare quote, dates, thesis and calculated values before opening a report', () => {
@@ -69,28 +99,97 @@ describe('published opportunities', () => {
     }, createElement(OpportunityList, { items: [entry], selected: null })))
     const html = render({ ...item, expected_return: '0', value_discount: '0.20' })
     expect(html).toContain('基準価格 100.00 USD（2026-12-08）')
-    expect(html).toContain('評価期間 2026-12-09〜2027-12-09')
+    expect(html).toContain('評価基準日 2026-12-09 · 評価期間末 2027-12-09')
     expect(html).toContain('割安度は未確定')
     expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
-    expect(html).toContain('現在価値に対する割安度 20%')
-    expect(html).toContain('期待収益率 0%')
+    expect(html).toContain('評価時点の価値に対する割安度 20%')
+    expect(html).toContain('期待収益率（期間累計） 0%')
     expect(html).not.toContain('提示シナリオの1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
     const unknown = render({ ...item, expected_return: null, value_discount: null })
-    expect(unknown).toContain('提示シナリオの1株損益 基本：10 USD')
+    expect(unknown).toContain('提示シナリオの1株損益・期間収益率 基本：10 USD（10%）')
     expect(unknown).toContain('再評価する条件：次の定期開示')
     expect(unknown).not.toContain('期待収益率')
-    expect(unknown).not.toContain('現在価値に対する割安度')
+    expect(unknown).not.toContain('評価時点の価値に対する割安度')
     const ordinary = item.scenarios[0]
     const unweighted = render({ ...item, expected_return: null, scenarios: [
       { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
       { ...ordinary, label: '減益継続', terminal_value: '87.50', profit_per_share: '-12.50', return_fraction: '-0.125' },
     ] })
-    expect(unweighted).toContain('提示シナリオの1株損益 減益継続：-12.50 USD ／ 需要回復：40 USD')
+    expect(unweighted).toContain('提示シナリオの1株損益・期間収益率 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40%）')
     expect(unweighted).not.toMatch(/期待収益率|勝率|利益となる確率/)
     const noCases = render({ ...item, scenarios: [] })
     expect(noCases).not.toMatch(/提示シナリオの1株損益|期待収益率/)
     expect(noCases).toContain('再評価する条件：次の定期開示')
+  })
+
+  it('shows different downside exposures even when two assessments have the same weighted return', () => {
+    const scenario = (label: string, profit: number) => ({
+      label, terminal_value: String(100 + profit), distributions: '0', probability: '0.5',
+      profit_per_share: String(profit), return_fraction: String(profit / 100),
+    })
+    const render = (up: number, down: number) => renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(OpportunityList, { selected: null, items: [{
+        ...item, expected_return: '0.10', scenarios: [scenario('回復', up), scenario('低迷', down)],
+      }] })))
+    const narrow = render(25, -5)
+    const wide = render(60, -40)
+    for (const html of [narrow, wide]) expect(html).toContain('期待収益率（期間累計） 10%')
+    expect(narrow).toContain('提示シナリオの1株損益・期間収益率 低迷：-5 USD（-5%） ／ 回復：25 USD（25%）')
+    expect(wide).toContain('提示シナリオの1株損益・期間収益率 低迷：-40 USD（-40%） ／ 回復：60 USD（60%）')
+    expect(render(10, 10)).not.toContain('提示シナリオの1株損益')
+  })
+
+  it('compares scenario losses across differently priced shares without confusing the yen or dollar amount with its rate', () => {
+    const assessment = (id: string, quote: number, loss: number) => ({
+      ...item, assessment_id: id, ticker: id, quote_price: String(quote),
+      scenarios: [{ label: '減益', terminal_value: String(quote - loss), distributions: '0',
+        profit_per_share: String(-loss), return_fraction: String(-loss / quote) }],
+    })
+    const { items } = parseOpportunityView({ ...frame, items: [assessment('A', 50, 10), assessment('B', 200, 20)] }, 'us')
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    expect(html).toContain('減益：-10 USD（-20%）')
+    expect(html).toContain('減益：-20 USD（-10%）')
+    expect(html).not.toMatch(/期待収益率|勝率/)
+  })
+
+  it.each([['jp', 'JPY'], ['us', 'USD']] as const)('keeps %s publication time separate from an unchanged assessment and quote', (market, currency) => {
+    const older = { ...item, market: market.toUpperCase(), currency, quote_date: '2026-12-04', as_of: '2026-12-07' }
+    const newer = { ...older, assessment_id: 'another', ticker: 'YYYY', quote_date: '2026-12-09', as_of: '2026-12-10' }
+    const view = parseOpportunityView({ ...frame, market: older.market, published_at: '2026-12-10T17:05:00Z', items: [older, newer] }, market)
+    const meta = renderToStaticMarkup(createElement(MarketPublicationTime, { publishedAt: view.published_at }))
+    expect(meta).toContain('この市場の一覧公開日時：<time dateTime="2026-12-10T17:05:00Z">2026-12-11 02:05 JST</time>')
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: view.items, selected: null })))
+    const olderCard = list.split('</li>')[0]
+    expect(olderCard).toContain('100.00 ' + currency + '（2026-12-04）')
+    expect(olderCard).toContain('評価基準日 2026-12-07')
+    expect(olderCard).not.toMatch(/2026-12-10|2026-12-11/)
+    const report = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
+    expect(report).toContain('評価基準日 <time dateTime="2026-12-07">2026-12-07</time>')
+    expect(report).toContain('評価時点の1株価値</dt>')
+    expect(report).not.toMatch(/2026-12-10|2026-12-11/)
+  })
+
+  it('preserves a partial assessment without turning an omitted perspective into neutral', () => {
+    const parse = (entry: unknown) => parseOpportunityView({ ...frame, items: [entry] }, 'us').items[0]
+    const rows = [
+      { model_id: 'company_growth', strength: 0, confidence: 'high', summary: '利益の伸びと希薄化が相殺する。' },
+      { model_id: 'market_context', strength: -2, confidence: 'low', summary: '金利上昇が評価を抑える。' },
+    ]
+    expect(parse(item).model_assessments).toBeUndefined()
+    expect(parse({ ...item, model_assessments: [] }).model_assessments).toEqual([])
+    expect(parse({ ...item, model_assessments: rows }).model_assessments).toEqual(rows)
+  })
+
+  it('rejects ambiguous model assessments rather than inventing a direction or confidence', () => {
+    const row = { model_id: 'company_financials', strength: 1, confidence: 'medium', summary: '現金創出力が支える。' }
+    for (const invalid of [
+      null, {}, [row, row], [{ ...row, model_id: 'other' }], [{ ...row, strength: '1' }],
+      [{ ...row, strength: 3 }], [{ ...row, confidence: '80%' }], [{ ...row, summary: '  ' }],
+    ]) {
+      expect(() => parseOpportunityView({ ...frame, items: [{ ...item, model_assessments: invalid }] }, 'us'))
+        .toThrow('Invalid opportunity view')
+    }
   })
 
   it('keeps empty, unpublished, unreadable, and unauthorized distinct', () => {
@@ -116,6 +215,10 @@ describe('published opportunities', () => {
     'https://localhost/private',
     'https://www.sec.gov/Archives/edgar/data/1234/report.htm?token=fake',
     'https://www.sec.gov/private/report',
+    'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf?page=2',
+    'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf#page=2',
+    'https://disclosure2dl.edinet-fsa.go.jp/other/pdf/S100Z7NE.pdf',
+    'https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/not-a-filing.pdf',
     'data:,not-a-link',
   ])('does not create a link for an unproved public address (%s)', source => {
     expect(publicOpportunityEvidence(source)).toBeUndefined()

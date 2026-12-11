@@ -78,15 +78,12 @@ request() {
 
 # Verify the same route inventory that the Worker and generated view tests use.
 contract="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../contracts" && pwd)/routes.json"
-route_lines="$(python3 - "${contract}" <<'PYTHON'
-import json
-import sys
-with open(sys.argv[1], encoding="utf-8") as source:
-    contract = json.load(source)
-for path in [*contract["computed"], *contract["routes"]]:
-    print(path, "200|404" if path in contract["independent"] else "200")
-PYTHON
-)"
+route_lines="$(node -e '
+const { computed, routes, independent } = require(process.argv[1]);
+for (const path of [...computed, ...Object.keys(routes)]) {
+  console.log(path, independent.includes(path) ? "200|404" : "200");
+}
+' "${contract}")"
 mapfile -t paths <<< "${route_lines}"
 
 for route in "${paths[@]}"; do

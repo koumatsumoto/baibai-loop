@@ -28,6 +28,9 @@ from baibai_engine.machine_analysis.observations.external_assessments.models imp
     MonexEPSReceipt,
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
+from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
+    CashBridgeSources,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_comparison_models import (
     FilingComparisons,
 )
@@ -57,6 +60,7 @@ class CompanyModelInputs:
     pdf_statements: Sequence[PdfStatement] = ()
     capital_actions: Sequence[CapitalAction] = ()
     provider_capital: dict[str, object] | None = None
+    cash_bridge_sources: CashBridgeSources | None = None
     market_context: dict[str, object] | None = None
 
 
@@ -139,6 +143,7 @@ def generate_models(
                 ttm_rules=ttm_rules,
                 growth_start=growth_start,
                 edinet=company.edinet,
+                cash_bridge_sources=company.cash_bridge_sources,
                 price_path=company.price_path,
                 comparisons=company.comparisons,
                 pdf_statements=company.pdf_statements,

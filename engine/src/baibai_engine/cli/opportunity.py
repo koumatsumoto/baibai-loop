@@ -4,9 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from baibai_engine.machine_analysis.generation.contracts import (
+        GeneratedModel,
+        GenerationMetadata,
+    )
 
 from pydantic import ValidationError
 
@@ -32,6 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
     evidence.add_argument(
         "--model", help="only this model on the exact subject (no shared context)"
     )
+    evidence.add_argument(
+        "--edinet-cash-flow",
+        action="store_true",
+        help="also resolve retained Japanese single-company cash-flow sources; optional R2 read",
+    )
     draft = commands.add_parser(
         "draft", help="validate and print an authored assessment with its cited price and evidence"
     )
@@ -49,12 +63,58 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cash_flow_evidence(
+    scope: GenerationMetadata, model: GeneratedModel | None
+) -> dict[str, object]:
+    from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
+    from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
+    from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
+        CashBridgeSources,
+        read_cash_bridge,
+    )
+    from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError
+
+    financial = model.payload.get("financial") if model else None
+    pair = financial.get("cash_bridge_sources") if isinstance(financial, dict) else None
+    saved = scope.inputs.get("edinet")
+    result = None
+    reason = "no_eligible_retained_source_pair"
+    if pair is not None and saved is not None and model is not None:
+        try:
+            reason = "incomparable_or_unproven_periods"
+            with closing(
+                Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
+            ) as store:
+                fixed = read_edinet_input(store, saved)
+                if fixed.selected_at <= scope.evaluation_time:
+                    result = read_cash_bridge(
+                        model.subject,
+                        CashBridgeSources.model_validate(pair),
+                        fixed.archives,
+                        cutoff=scope.evaluation_time,
+                    )
+        except (EDINETProviderError, LakePublishError, OSError, ValueError) as exc:
+            reason = "retained_source_read_failed"
+            print(
+                f"optional EDINET cash-flow evidence unavailable: {type(exc).__name__}",
+                file=sys.stderr,
+            )
+    return {
+        "supplemental_edinet_cash_flow": result,
+        **({"edinet_cash_flow_unavailable": reason} if result is None else {}),
+    }
+
+
 def _evidence(args: argparse.Namespace) -> dict[str, object]:
     from baibai_engine.machine_analysis.generation.query import (
         read_research_model_inputs,
         stream_generation_subjects,
     )
 
+    if args.edinet_cash_flow and (
+        args.market != "JP" or args.model not in (None, "company_financials")
+    ):
+        raise ValueError("--edinet-cash-flow applies only to Japanese company financials")
     if args.model is None:
         # L2 owns sector/market membership. A shared observation is a research
         # input, not evidence that the issuer is exposed or a valuation adjustment.
@@ -68,6 +128,21 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         return {
             "market": scope.market,
             "subject": args.subject,
+            **(
+                _cash_flow_evidence(
+                    scope,
+                    next(
+                        (
+                            m
+                            for m in scope.models
+                            if m.subject == args.subject and m.model_id == "company_financials"
+                        ),
+                        None,
+                    ),
+                )
+                if args.edinet_cash_flow
+                else {}
+            ),
             **scope.model_dump(
                 mode="json",
                 include={"generation_id", "as_of", "evaluation_time", "subject_plan", "models"},
@@ -94,6 +169,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             "as_of": metadata.as_of.isoformat(),
             "evaluation_time": metadata.evaluation_time.isoformat(),
             "observation": model.model_dump(mode="json"),
+            **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
         }
 
 

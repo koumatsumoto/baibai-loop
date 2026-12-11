@@ -103,7 +103,9 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 ### 米国株の日次入力
 
-[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)の起動は[手動入口の表](#daily)を参照。日本株の `asof` は渡さない。共通日次と同じく元runの時刻とAlpaca PaperのNY立会暦（休場・短縮立会を含む）を使い、待機中にNY日付をまたいでも別の立会には切り替えない。
+共通日次の定期枠は22:43 JST（ニューヨークは冬08:43、夏09:43）。米国の通常立会の引け前なので、日本株と同じ日付の米国終値はまだ取得しない。立会は元runの時刻とAlpaca PaperのNY立会暦で決まり、起動が遅れても別の立会には切り替えない。
+
+米国の終値を次の定期枠より早く反映するなら、対象立会の実際の引けから16分以降に、[米国入力workflow](../.github/workflows/cloud-us-market-inputs.yml)を入力なしで起動する。休場日には新しい終値はなく、短縮立会はその日の引けを使う。対象立会の日足が保存済みなら再取得せず、同じ取得が実行中なら重ねて起動しない。保存結果を確認してから、下記3の `saved-inputs` でRunsへの採用を確認する。日本株用の `asof` で米国立会は指定しない。
 
 個別調査で最新の米国定期提出だけが欠けた場合は、[米国株調査](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。取扱一覧とSECディレクトリで銘柄を同定し、その場で受領したSubmissionsの最新決算期だけを通常の取得・保存経路に載せる。取得対象の選択だけを替え、原本・キュー・保存先を分けない。過去の日次索引は再生しない。原本取得の成否は `sec_filings.research_latest` で分かる。`ready` は今回の取得完了、`already_saved` は同じ提出の完了記録あり。それ以外の指定結果は、価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・銘柄評価配信を示さない。入力なしの日次取得は従来どおり。
 
@@ -202,11 +204,30 @@ uv run baibai-engine investment-judgment selection-context \
   --market "$MARKET" --runs-path "$PINNED_RUNS"
 ```
 
-日本株の初回出力は問いと件数。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。米国株は `candidates` の `instrument_id` を使う。選んだら、同じRunsファイル・世代の観測を下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
+日本株の初回出力は問いと件数。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。
+
+米国株は問いによって配列が異なる。通常の候補（問いなし、`earning_power`、`operating_recovery`）は `candidates[].instrument_id`、全対象（`universe`）と材料不足（`input_gap`）は `subjects[].instrument_id` を読む。後者に `candidates` がないのは候補0件という意味ではない。点検で見つけた銘柄は個別に調査できるが、一覧にあるだけでは選抜実績に数えない。
+
+米国株の応答は1ページ最大24件で、割安順ではない。続きを調べるには、最初と同じコマンド・問い・Runsを使い、初回応答の `research_as_of`、`input_known_at`、`generation_id`、`screening_selection_id` を固定し、直前の `next_page` を渡す。
+
+```bash
+# 例：universe の続き。環境変数は上記の応答値。next_page が null なら最終ページ。
+uv run baibai-engine investment-judgment selection-context \
+  --request '割安候補を探す' --scope discover_new --market US --runs-path "$PINNED_RUNS" \
+  --discovery-question universe --research-asof "$AS_OF" --known-at "$KNOWN_AT" \
+  --generation-id "$GENERATION_ID" \
+  --screening-selection-id "$SELECTION_ID" --screening-page "$NEXT_PAGE"
+```
+
+選んだら、同じRunsファイル・世代の観測を下記の `opportunity evidence` で読む。銘柄を指定された場合は候補選抜を経由しない。
+
+執筆と査読は[日米共通のレポートの書き方](../docs/reference/stock-assessment.md#opportunity-report)に従う。口座情報を割安評価の条件にしない。
+
+`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT" --runs-path "$PINNED_RUNS"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。指定銘柄で `no saved issuer observation` が出る場合は、候補から外れたと判断しない。発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を別に確認し、下の下書き・査読に進む。存在しないモデル値や世代を埋めない。
+
+日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で候補・順位は変えない。
 
 **日本株の調査を途中で保存する場合**は、`baibai-engine investment-judgment company-research` を使う。`scaffold --ticker <銘柄コード> --asof <日付> --db <APP_DB> --out <新規ファイル>` で原稿を用意し、調べた範囲・事実・残る問いを記す。`save <原稿> --db <APP_DB>` で保存し、返った `reference.research_id` を `get --research-id <ID> --db <APP_DB>` に渡して読み直せる。ここでは査読も公開も行わない。日米の最終評価は下の `opportunity` で別に作成し、途中調査の保存を前提にしない。
-
-評価に口座情報は使わない。評価の下書きには、対象の株式クラス・現地通貨、基準価格とその日付、評価期間、原典、割安かどうかの理由・最も強い反証を書く。確率の根拠がなければ数値を補わない。指定銘柄の調査でも同じ経路を使う。`opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" --subject "$SUBJECT" --runs-path "$PINNED_RUNS"` は、同じ世代にある個社と関連する業界・市場の観測をまとめて読む（日本は銘柄コード、米国はRunsの証券ID）。個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。指定銘柄で `no saved issuer observation` が出る場合は、候補から外れたと判断しない。発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を別に確認し、下の下書き・査読に進む。存在しないモデル値や世代を埋めない。
 
 ```bash
 uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
@@ -228,6 +249,14 @@ uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MA
 SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
   GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="$SOURCE_SHA"
 ```
+
+公開後は、[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場だけを[配信検証CLI](../web/edge/scripts/verify-opportunity-release.mjs)で読み戻す。
+
+```bash
+node web/edge/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID"
+```
+
+`VIEW_GENERATION` は公開側で確認した表示内容のSHA-256、`ASSESSMENT_ID` は保存した査読済み評価のID。照合するWeb応答から期待値を採らず、非公開正本の `SOURCE_SHA` を配信版に流用しない。片市場の更新で他市場を再公開する必要はない。
 
 | 初回切替・復旧 | 完了条件 |
 | --- | --- |

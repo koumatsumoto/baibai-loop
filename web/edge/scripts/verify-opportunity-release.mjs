@@ -1,6 +1,7 @@
 /** Verify the two real published views against independently retained publisher receipts.
  * VIEW_PASSWORD comes only from the execution environment. Never print private response bodies.
  * node web/edge/scripts/verify-opportunity-release.mjs JP_GENERATION JP_ASSESSMENT US_GENERATION US_ASSESSMENT
+ * node web/edge/scripts/verify-opportunity-release.mjs JP GENERATION ASSESSMENT  (or US)
  */
 import { createHash } from 'node:crypto'
 
@@ -17,12 +18,15 @@ function canonical(value) {
 }
 
 export async function verifyRelease(args, password, request = fetch) {
-  if (!password || args.length !== 4 || !args.every(s => typeof s === 'string' && digest.test(s))) {
-    throw new Error('Supply VIEW_PASSWORD and the independently saved JP generation, JP assessment, US generation, US assessment hashes.')
+  const singleMarket = args.length === 3 && ['JP', 'US'].includes(args[0])
+  const markets = singleMarket ? [args[0]] : ['JP', 'US']
+  const hashes = singleMarket ? args.slice(1) : args
+  if (!password || hashes.length !== markets.length * 2 || !hashes.every(s => typeof s === 'string' && digest.test(s))) {
+    throw new Error('Supply VIEW_PASSWORD and independent receipts: JP or US followed by its generation and assessment hashes; or all four JP then US hashes.')
   }
   const receipts = []
-  for (const [index, market] of ['JP', 'US'].entries()) {
-    const [expectedGeneration, expectedAssessment] = args.slice(index * 2, index * 2 + 2)
+  for (const [index, market] of markets.entries()) {
+    const [expectedGeneration, expectedAssessment] = hashes.slice(index * 2, index * 2 + 2)
     const url = origin + '/api/opportunities/' + market.toLowerCase()
     async function read(headers) {
       try {

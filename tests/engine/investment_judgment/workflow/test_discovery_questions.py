@@ -95,6 +95,35 @@ def test_observed_zero_missing_price_and_non_neutral_coverage_remain_separate():
     ]
 
 
+def test_input_gap_distinguishes_missing_technical_inputs_from_an_observed_negative():
+    # A short history can leave the technical routes unresolved despite a current traded close.
+    financial = {"growth": ["profit_growth"], "financial": []}
+    rows = [
+        observation(
+            ticker,
+            technical_state=technical,
+            price=price,
+            price_ready=price is not None,
+            financial_state="research_candidate",
+            screening_lane="growth_research",
+            matched_paths=financial,
+        )
+        for ticker, technical, price in [
+            ("1001", "unavailable", 24),
+            ("1002", "not_matched", 24),
+            ("1003", "unavailable", None),
+        ]
+    ]
+    universe = [row["ticker"] for row in rows]
+
+    def members(question):
+        result = _explore(rows, universe, question=question, page=0)
+        return [entry["ticker"] for entry in result["rows"]]
+
+    assert members("input_gap") == ["1001", "1003"]
+    assert members("universe") == members("earning_power") == universe
+
+
 def test_existing_capital_and_new_investment_answer_different_questions():
     book = {
         "path_id": "capital_productivity",

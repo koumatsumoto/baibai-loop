@@ -32,6 +32,10 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}"
 args=(push-app --expect-bucket "$bucket")
 if [[ "$check_only" == true ]]; then args+=(--check); fi
+if [[ "$check_only" == false ]] && ! command -v gh >/dev/null 2>&1; then
+  printf 'GitHub CLI (gh) is required to request Web materialization; App was not uploaded.\n' >&2
+  exit 127
+fi
 "${repo_root}/jobs/scripts/r2_transfer.sh" "${args[@]}"
 if [[ "$check_only" == true ]]; then exit 0; fi
 printf 'application DB uploaded\n'

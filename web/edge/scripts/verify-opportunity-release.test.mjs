@@ -44,3 +44,19 @@ test('unpublished, unauthorized, unprotected and interrupted calls cannot pass',
     await assert.rejects(verifyRelease(args, pass, () => assert.fail('request not permitted')), /Supply VIEW_PASSWORD/)
   }
 })
+
+test('an independently published market is verified without requesting the other market', async () => {
+  for (const [i, market] of ['JP', 'US'].entries()) {
+    const calls = []
+    const onlyMarket = async (url, options) => {
+      calls.push(url)
+      assert.equal(url, 'https://baibai-loop.koumatsumoto.workers.dev/api/opportunities/' + market.toLowerCase())
+      return serve()(url, options)
+    }
+    assert.deepEqual(await verifyRelease([market, gens[i], ids[i]], fixturePassword, onlyMarket),
+      [{ market, count: 1, generation: gens[i], assessment_id: ids[i] }])
+    assert.equal(calls.length, 2) // anonymous probe and authenticated readback
+  }
+  await assert.rejects(verifyRelease(['US', gens[1], ids[0]], fixturePassword, serve()), /US: expected reviewed assessment/)
+  await assert.rejects(verifyRelease(['XX', gens[0], ids[0]], fixturePassword, () => assert.fail('unexpected call')), /Supply VIEW_PASSWORD/)
+})

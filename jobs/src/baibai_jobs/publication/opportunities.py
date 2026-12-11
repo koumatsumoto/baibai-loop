@@ -83,7 +83,11 @@ def _serving_version(before: SavedObject | None, market: Market) -> str:
     if before is None:
         return "absent"
     stored = json.loads(before.payload)
-    if not isinstance(stored, dict) or stored.get("market") != market:
+    if (
+        not isinstance(stored, dict)
+        or stored.get("schema_version") != 1
+        or stored.get("market") != market
+    ):
         raise LakePublishError("invalid opportunity serving object")
     generation, stamp = stored.pop("generation", None), stored.pop("published_at", None)
     if (

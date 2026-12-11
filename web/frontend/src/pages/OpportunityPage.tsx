@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 
 import {
@@ -11,13 +11,15 @@ import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
 import { SectionCard } from '../components/SectionCard'
 import { Button } from '../components/ui/button'
-import { formatFraction, formatLocalAmount } from '../lib/format'
+import { formatFraction, formatJstDateTime, formatLocalAmount } from '../lib/format'
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
   | { status: 'loaded', view: OpportunityView }
 
-const PUBLISHED_AT = new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tokyo' })
+export function MarketPublicationTime({ publishedAt }: { publishedAt: string }) {
+  return <p className="text-sm text-muted-foreground">この市場の一覧公開日時：<time dateTime={publishedAt}>{formatJstDateTime(publishedAt)} JST</time></p>
+}
 
 // Compare only the explicitly authored cases. These are not odds or bounds on all outcomes.
 function ScenarioOutcomes({ item }: { item: OpportunityItem }) {
@@ -29,8 +31,9 @@ function ScenarioOutcomes({ item }: { item: OpportunityItem }) {
     if (Number(sample.profit_per_share) < Number(low.profit_per_share)) low = sample
     if (Number(sample.profit_per_share) > Number(high.profit_per_share)) high = sample
   }
-  const describe = (scenario: typeof first) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, item.currency)}`
-  return <span className="break-words text-sm">提示シナリオの1株損益 {describe(low)}{high !== low && ` ／ ${describe(high)}`}</span>
+  if (low === high && item.expected_return != null) return null
+  const describe = (scenario: typeof first) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, item.currency)}（${formatFraction(scenario.return_fraction)}）`
+  return <span className="break-words text-sm">提示シナリオの1株損益・期間収益率 {describe(low)}{high !== low && ` ／ ${describe(high)}`}</span>
 }
 
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
@@ -41,21 +44,19 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           <li key={item.assessment_id}>
             <Link
               aria-current={item.assessment_id === selected ? 'page' : undefined}
+              id={`candidate-${item.assessment_id}`}
               className="route-choice grid gap-1 p-4 focus-visible:outline-2 focus-visible:outline-ring"
               to={{ search: new URLSearchParams({ assessment: item.assessment_id }).toString() }}
             >
               <span className="break-words font-medium">{item.ticker} · {item.share_class}</span>
               <span className="text-sm text-muted-foreground">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
               <span className="text-sm">基準価格 {formatLocalAmount(item.quote_price, item.currency)}（{item.quote_date}）</span>
-              <span className="text-sm text-muted-foreground">評価期間 {item.as_of}〜{item.horizon_end}</span>
+              <span className="text-sm text-muted-foreground">評価基準日 {item.as_of} · 評価期間末 {item.horizon_end}</span>
               <span className="line-clamp-2 break-words text-sm">{item.rationale}</span>
-              {item.value_discount != null && <span className="text-sm">現在価値に対する割安度 {formatFraction(item.value_discount)}</span>}
-              {item.expected_return != null ? <span className="text-sm">期待収益率 {formatFraction(item.expected_return)}</span> : (
-                <>
-                  <ScenarioOutcomes item={item} />
-                  <span className="line-clamp-2 break-words text-sm text-muted-foreground">再評価する条件：{item.revisit_when}</span>
-                </>
-              )}
+              {item.value_discount != null && <span className="text-sm">評価時点の価値に対する割安度 {formatFraction(item.value_discount)}</span>}
+              {item.expected_return != null && <span className="text-sm">期待収益率（期間累計） {formatFraction(item.expected_return)}</span>}
+              <ScenarioOutcomes item={item} />
+              {item.expected_return == null && <span className="line-clamp-2 break-words text-sm text-muted-foreground">再評価する条件：{item.revisit_when}</span>}
             </Link>
           </li>
         ))}
@@ -67,6 +68,8 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
 function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   const [params] = useSearchParams()
   const selected = params.get('assessment')
+  const previousSelection = useRef(selected)
+  const detailPanel = useRef<HTMLElement>(null)
   const [state, setState] = useState<ReadState>({ status: 'loading' })
   const [retry, setRetry] = useState(0)
   const current = OPPORTUNITY_MARKETS[market]
@@ -83,11 +86,25 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   }, [market, current.path, retry])
 
   const detail = selected === null ? undefined : view?.items.find(item => item.assessment_id === selected)
+  useEffect(() => {
+    const previous = previousSelection.current
+    previousSelection.current = selected
+    // On small screens the chosen report replaces the list. Keep keyboard focus with the reader.
+    if (previous === selected || window.matchMedia('(min-width: 48rem)').matches) return
+    if (selected !== null) {
+      // Do not centre the tall report (and skip its conclusion) when transferring focus.
+      detailPanel.current?.focus({ preventScroll: true })
+      detailPanel.current?.scrollIntoView({ block: 'start' })
+    } else if (previous !== null) {
+      document.getElementById(`candidate-${previous}`)?.focus()
+    }
+  }, [selected])
+
   return (
     <PageShell
       title={`割安評価 · ${current.label}`}
       lead="市場探索または銘柄指定で調査し、独立査読を経て公開した一株評価を表示します。売買を指示するものではありません。"
-      meta={view && <p className="text-sm text-muted-foreground">公開 <time dateTime={view.published_at}>{PUBLISHED_AT.format(new Date(view.published_at))} JST</time></p>}
+      meta={view && <MarketPublicationTime publishedAt={view.published_at} />}
       width="reading"
     >
       <nav aria-label="割安評価の市場" className="grid w-full max-w-64 grid-cols-2 gap-1">
@@ -117,8 +134,15 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
       {view?.status === 'empty' && <p role="status">公開された評価は0件です。発見候補がないという意味ではありません。</p>}
       {view?.status === 'ready' && (
         <div className="grid items-start gap-5 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]">
-          <OpportunityList items={view.items} selected={selected} />
-          {detail ? <OpportunityDetail item={detail} /> : (
+          <div className={detail ? 'hidden min-w-0 md:block' : 'min-w-0'}>
+            <OpportunityList items={view.items} selected={selected} />
+          </div>
+          {detail ? (
+            <section aria-label={`${detail.ticker}の評価詳細`} className="grid min-w-0 scroll-mt-16 gap-2" ref={detailPanel} tabIndex={-1}>
+              <Link className="route-choice w-fit px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>候補一覧に戻る</Link>
+              <OpportunityDetail item={detail} />
+            </section>
+          ) : (
             <p className="text-sm text-muted-foreground" role="status">
               {selected === null ? '候補を選ぶと評価の根拠と反証を表示します。' : '指定した評価は現在の公開内容にありません。'}
             </p>

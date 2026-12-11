@@ -59,6 +59,9 @@ from baibai_engine.machine_analysis.observations.external_assessments.reader imp
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import (
     read_capital_actions,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
+    select_cash_bridge_sources,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_comparison_reader import (
     read_comparison_population,
 )
@@ -515,6 +518,11 @@ def read_and_generate_models(
         )
         _phase_progress("edinet_comparisons", phase_started)
         edinet = EDINETReader(path).load_metric_records(as_of, filing_history=filing_history)
+        cash_bridge_sources = (
+            select_cash_bridge_sources(filing_history, edinet, edinet_input.archives, cutoff)
+            if edinet_input is not None
+            else {}
+        )
         # Keep the results, not the full filing graph, through model assembly.
         del filing_history
         phase_started = _phase_progress("pdf_financials")
@@ -566,6 +574,7 @@ def read_and_generate_models(
                     else None
                 ),
                 edinet=edinet.get(ticker),
+                cash_bridge_sources=cash_bridge_sources.get(ticker),
                 comparisons=comparisons.get(ticker, ()),
                 pdf_statements=pdf_statements.get(ticker, ()),
                 capital_actions=capital_actions.get(ticker, ()),

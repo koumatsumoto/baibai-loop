@@ -32,6 +32,9 @@ from baibai_engine.machine_analysis.observations.financials.capital_action_pdf i
     CAPITAL_ACTION_REVISION,
     CapitalAction,
 )
+from baibai_engine.machine_analysis.observations.financials.edinet_cash_bridge import (
+    CashBridgeSources,
+)
 from baibai_engine.machine_analysis.observations.financials.edinet_comparison_models import (
     FilingComparisons,
 )
@@ -68,6 +71,7 @@ def generate_financial_and_price_models(
     ttm_rules: TTMRules,
     growth_start: date | None = None,
     edinet: EdinetMetricRecord | None = None,
+    cash_bridge_sources: CashBridgeSources | None = None,
     price_path: dict[str, object] | None = None,
     comparisons: Sequence[FilingComparisons] = (),
     pdf_statements: Sequence[PdfStatement] = (),
@@ -140,6 +144,8 @@ def generate_financial_and_price_models(
     reported = reported_filing_comparisons(comparisons, ticker=ticker, as_of=as_of)
     if reported:
         financial["reported_comparisons"] = [item.model_dump(mode="json") for item in reported]
+    if cash_bridge_sources is not None:
+        financial["cash_bridge_sources"] = cash_bridge_sources.model_dump(mode="json")
     if pdf_supplement is not None:
         financial["pdf_supplement"] = pdf_supplement.model_dump(mode="json")
     if pdf_selection is not None:
@@ -160,7 +166,8 @@ def generate_financial_and_price_models(
             )
             + "-accounting-flags-v2-provider-capital-v1"
             "-cf-details-v2-book-source-v2-balance-context-v3-cfo-source-v1"
-            f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2",
+            f"-{CAPITAL_ACTION_REVISION}-issuer-capital-sources-v2"
+            + ("-edinet-cash-bridge-sources-v1" if cash_bridge_sources else ""),
             payload=normalize_json_object(
                 {
                     "as_of": as_of,
