@@ -25,7 +25,6 @@ from baibai_engine.investment_judgment.company_research.store import (
     ResearchReadError,
     ResearchStoreService,
     load_research,
-    require_research_ref,
 )
 from baibai_engine.investment_judgment.workflow.selection import (
     ResearchRequest,
@@ -98,13 +97,13 @@ def test_partial_search_failure_save_and_exact_read_has_no_valuation_or_review(t
     path = tmp_path / "app"
     saved = ResearchStoreService(path, clock=lambda: NOW).save(draft())
     with closing(connect_read_only(path)) as connection:
-        assert require_research_ref(connection, saved.reference) == saved
+        assert (
+            load_research(connection, "r1", expected_sha256=saved.reference.payload_sha256) == saved
+        )
         assert connection.execute("SELECT COUNT(*) FROM stock_assessment").fetchone()[0] == 0
         assert connection.execute("SELECT COUNT(*) FROM operation_session").fetchone()[0] == 0
-        with pytest.raises(ResearchReadError, match="reference differs"):
-            require_research_ref(
-                connection, saved.reference.model_copy(update={"payload_sha256": "a" * 64})
-            )
+        with pytest.raises(ResearchReadError, match="digest mismatch"):
+            load_research(connection, "r1", expected_sha256="a" * 64)
     assert saved.document.sources == ()
     assert saved.document.hypotheses == ()
     assert read(path).research.role == "unreviewed_research"

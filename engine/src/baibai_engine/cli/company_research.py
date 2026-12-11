@@ -89,10 +89,10 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 payload = saved
             case "get":
                 with closing(connect_read_only(args.db)) as connection:
-                    record = load_research(connection, args.research_id)
+                    record = load_research(
+                        connection, args.research_id, expected_sha256=args.sha256
+                    )
                     payload = record.model_dump(mode="json")
-                    if args.sha256 is not None and record.reference.payload_sha256 != args.sha256:
-                        raise ValueError("exact reference digest mismatch")
             case "latest":
                 ticker = normalize_ticker(args.ticker)
                 payload = read_company_contexts(
@@ -111,12 +111,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 prior = None
                 if args.from_research_id is not None:
                     with closing(connect_read_only(args.db)) as connection:
-                        prior = load_research(connection, args.from_research_id)
-                    if (
-                        args.from_sha256 is not None
-                        and prior.reference.payload_sha256 != args.from_sha256
-                    ):
-                        raise ValueError("exact prior digest mismatch")
+                        prior = load_research(
+                            connection, args.from_research_id, expected_sha256=args.from_sha256
+                        )
                     if prior.recorded_at > (args.known_at or instant):
                         raise ValueError("prior Research is after input cutoff")
                 else:
