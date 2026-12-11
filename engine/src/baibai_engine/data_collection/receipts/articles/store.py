@@ -143,22 +143,3 @@ def _read_original_body(conn: sqlite3.Connection, receipt: ArticleReceipt, ref: 
     if hashlib.sha256(body).hexdigest() != ref.sha256:
         raise ArticleStoreError("article body digest mismatch")
     return body
-
-
-def copy_receipt_closure(
-    source: sqlite3.Connection, target: sqlite3.Connection, receipt_id: str
-) -> None:
-    """Copy only the requested receipt and its concrete 200 (e.g. immutable stage).
-
-    Stage manifest validation is the Jobs caller's responsibility. No clock/ID is
-    changed, and replay never selects or rolls back a current article version.
-    """
-    receipt = read_receipt(source, receipt_id)
-    ref = receipt.body_ref
-    body = None
-    if receipt.status == "not_modified" and ref is not None:
-        original = read_receipt(source, ref.receipt_id)
-        retain_receipt(target, original, body=_read_original_body(source, original, ref))
-    elif receipt.status == "ok" and ref is not None:
-        body = _read_original_body(source, receipt, ref)
-    retain_receipt(target, receipt, body=body)

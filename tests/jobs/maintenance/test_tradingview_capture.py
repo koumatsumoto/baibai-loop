@@ -114,11 +114,15 @@ def test_failed_native_result_stays_l1_without_replacing_l2(tmp_path, kind):
         assert conn.execute("SELECT * FROM tradingview_forecast_snapshots").fetchall() == before
 
 
-def test_receive_requires_existing_store_and_keeps_capture_timestamp(tmp_path):
+def test_receive_requires_existing_store_and_keeps_capture_timestamp(tmp_path, capsys):
     captured = capture_file(tmp_path)
     missing = tmp_path / "missing.sqlite"
     with pytest.raises(sqlite3.OperationalError):
         retain_capture(missing, captured)
+    assert main(["receive", "--sqlite", str(missing), "--capture", str(captured)]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == "TradingView receipt import failed; category=storage\n"
     assert not missing.exists()
     path = weekend_store(tmp_path / "market.sqlite")
     receipt_id = retain_capture(path, captured)["receipt_id"]

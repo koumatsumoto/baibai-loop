@@ -435,16 +435,6 @@ def require_recorded_identity(value: object, assessment_id: str) -> str:
     return value
 
 
-def evaluation_to_payload(result: AssessmentEvaluation) -> dict[str, object]:
-    return {
-        "assessment_status": result.assessment_status,
-        "assessment_readiness": result.assessment_readiness,
-        "assessment_sha256": result.assessment_sha256,
-        "errors": list(result.errors),
-        "warnings": list(result.warnings),
-    }
-
-
 def assessment_valuation_context(
     document: StockAssessmentDocument, evaluation: AssessmentEvaluation
 ) -> dict[str, object] | None:

@@ -416,7 +416,6 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
 export function DashboardPage() {
   const [data, setData] = useState<DashboardView | null>(null)
   const [outcomes, setOutcomes] = useState<OutcomesView | null>(null)
-  const [outcomesError, setOutcomesError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -434,12 +433,12 @@ export function DashboardPage() {
     }, reason => setError(reason instanceof Error ? reason.message : '資産状況を読み込めませんでした'))
     read<unknown>('/api/outcomes',
       value => setOutcomes(readOutcomesView(value)),
-      reason => setOutcomesError(reason instanceof Error ? reason.message : '運用成績を読み込めませんでした'),
+      reason => setOutcomes({ error: reason instanceof Error ? reason.message : '運用成績を読み込めませんでした', outcomes: [] }),
     )
     return cancel
   }, [])
 
-  if (data === null && error === null && outcomes === null && outcomesError === null) {
+  if (data === null && error === null && outcomes === null) {
     return <LoadingPage label="資産状況を読み込んでいます" />
   }
   return (
@@ -474,12 +473,11 @@ export function DashboardPage() {
 
       {data !== null && data.ledger_error === null && data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
 
-      {outcomes === null && outcomesError === null && <p className="text-sm text-muted-foreground" role="status">運用成績を読み込んでいます</p>}
-      {outcomesError !== null
-        ? <Alert><CircleAlert /><AlertTitle>運用成績を読み込めません</AlertTitle><AlertDescription>{outcomesError}</AlertDescription></Alert>
-        : outcomes && (outcomes.error !== null
+      {outcomes === null
+        ? <p className="text-sm text-muted-foreground" role="status">運用成績を読み込んでいます</p>
+        : outcomes.error !== null
           ? <Alert><CircleAlert /><AlertTitle>運用成績を読み込めません</AlertTitle><AlertDescription>{outcomes.error}</AlertDescription></Alert>
-          : <OutcomeCard outcomes={outcomes.outcomes} />)}
+          : <OutcomeCard outcomes={outcomes.outcomes} />}
     </PageShell>
   )
 }

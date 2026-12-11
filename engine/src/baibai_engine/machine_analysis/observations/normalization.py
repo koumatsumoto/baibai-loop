@@ -20,10 +20,6 @@ class NormalizedRows:
     excluded_count: int = 0
 
     @property
-    def skipped_count(self) -> int:
-        return self.rejected_count + self.excluded_count
-
-    @property
     def status(self) -> str:
         return "partial" if self.rejected_count else "ok"
 
@@ -68,7 +64,7 @@ def to_str_or_none(value: Any) -> str | None:
 
 
 def date_iso(value: object) -> str | None:
-    """Canonicalize a native credit/report day, including a retained ISO midnight."""
+    """Canonicalize a native J-Quants calendar date, including a retained ISO midnight."""
     if not isinstance(value, str):
         return None
     text = value.removesuffix("T00:00:00")

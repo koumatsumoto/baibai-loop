@@ -19,9 +19,9 @@ from baibai_engine.data_collection.receipts.articles.contracts import (
 from baibai_engine.data_collection.receipts.articles.snapshot_contracts import ARTICLE_RECEIPTS
 from baibai_engine.data_collection.receipts.articles.store import (
     ArticleStoreError,
-    copy_receipt_closure,
     read_body,
     read_receipt,
+    read_receipt_body,
     retain_receipt,
 )
 from baibai_engine.machine_analysis.observations.articles.contracts import (
@@ -318,7 +318,7 @@ def publish(path, mirror, name, at):
     return FixedArticleReader(release, LakeObjectCache(mirror.parent / "cache", source))
 
 
-def test_200_equal_304_stage_closure_and_conflicting_receipt(tmp_path):
+def test_304_selects_exact_200_and_rejects_conflicting_receipts(tmp_path):
     body = payload()
     first = receipt("first", body)
     second = receipt("equal", body, at=AT + timedelta(hours=1))
@@ -332,6 +332,8 @@ def test_200_equal_304_stage_closure_and_conflicting_receipt(tmp_path):
         body_ref=first.body_ref,
     )
     with closing(schema.open_connection(tmp_path / "source.sqlite")) as source, source:
+        with pytest.raises(ArticleStoreError, match="not retained"):
+            retain_receipt(source, unchanged)
         retain_receipt(source, first, body=body)
         retain_receipt(source, first, body=body)
         retain_receipt(source, second, body=body)
@@ -342,18 +344,13 @@ def test_200_equal_304_stage_closure_and_conflicting_receipt(tmp_path):
         assert initial[0].article_version_id == later[0].article_version_id
         with pytest.raises(ArticleStoreError, match="different content"):
             retain_receipt(source, first.model_copy(update={"etag": "changed"}), body=body)
-        with closing(schema.open_connection(tmp_path / "stage.sqlite")) as stage, stage:
-            with pytest.raises(ArticleStoreError, match="not retained"):
-                retain_receipt(stage, unchanged)
-            copy_receipt_closure(source, stage, "304")
-            assert read_receipt(stage, "304") == unchanged
-            assert read_body(stage, first.body_ref) == body
-            assert stage.execute("SELECT count(*) FROM article_source_receipts").fetchone()[0] == 2
-            wrong = unchanged.model_copy(
-                update={"receipt_id": "wrong", "requested_url": URL + "?different=1"}
-            )
-            with pytest.raises(ArticleStoreError, match="representation"):
-                retain_receipt(stage, wrong)
+        saved = read_receipt(source, "304", receipt_sha256=unchanged.sha256)
+        assert read_receipt_body(source, saved) == (first, body)
+        wrong = unchanged.model_copy(
+            update={"receipt_id": "wrong", "requested_url": URL + "?different=1"}
+        )
+        with pytest.raises(ArticleStoreError, match="representation"):
+            retain_receipt(source, wrong)
 
 
 def test_failed_parse_empty_and_unknown_publication_are_not_interchangeable(tmp_path):
