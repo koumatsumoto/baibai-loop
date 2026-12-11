@@ -128,9 +128,10 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             parser.error(str(error))
         known_at = args.known_at or resolved_now
         validate_input_known_at(known_at, now=resolved_now)
+        runs_path = run_store_path(args.runs_path)
         if args.out is not None and any(
             paths_refer_to_same_file(args.out, source)
-            for source in (run_store_path(args.runs_path), database_path(args.db))
+            for source in (runs_path, database_path(args.db))
         ):
             raise ValueError("selection context export must not replace an input database")
         minimum = None
@@ -144,7 +145,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             generation_id=args.generation_id,
             screening_selection_id=args.screening_selection_id,
             known_at=known_at,
-            runs_path=args.runs_path,
+            runs_path=runs_path,
             db_path=args.db,
             comparison_tickers=tuple(args.compare_ticker),
             screening_page=args.screening_page,
