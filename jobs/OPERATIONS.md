@@ -430,7 +430,7 @@ PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activ
 
 原本の整合確認はL2の算式やL3の判断の検証ではない。経済原本を更新したときだけ公開する。
 
-**PMIの公表翌週。** `uv run python -m tools.pmi_manifest --dry-run` は公式の掲載状況を照会するが、リポジトリの登録表は書き換えない。確認だけならここで終える。更新する場合だけ `uv run python -m tools.pmi_manifest` を別に実行し、終了結果と差分を確認して対象月を取得し、公表値を照合してからcommitする。URL訂正/同URL差替えと抽出式変更を分け、式だけなら保存PDFを再読する。403で通知が省略されてもUNAVAILABLE/Actions失敗は残り、未公表と推定しない。
+**PMIの公表翌週。** `uv run python -m tools.pmi_manifest --dry-run` は公式の掲載状況を照会するが、リポジトリの登録表は書き換えない。過去の月に欠けがあっても、検証できた最新の確報はその月だけ登録できる。間の月は欠測のまま残し、最新月の値で補完しない。確認だけならここで終える。更新する場合だけ `uv run python -m tools.pmi_manifest` を別に実行し、終了結果と差分を確認して対象月を取得し、公表値を照合してからcommitする。URL訂正/同URL差替えと抽出式変更を分け、式だけなら保存PDFを再読する。403で通知が省略されてもUNAVAILABLE/Actions失敗は残り、未公表と推定しない。
 
 <a id="article-acquisition"></a>
 ### 記事

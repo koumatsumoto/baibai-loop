@@ -26,6 +26,7 @@ from baibai_engine.data_collection.providers.spglobal.pmi import (
 from baibai_engine.data_collection.transport.context import (
     FetchContext,
     IndicatorsProviderError,
+    SourceWithheldError,
 )
 
 _JP_MFG_URL = (
@@ -342,7 +343,7 @@ def test_resolve_stream_does_nothing_when_the_manifest_already_holds_that_month(
     )
 
     assert outcome.resolved
-    assert outcome.detail == "already current through 2026-06-01"
+    assert outcome.detail == "latest release 2026-06-01 already recorded"
     assert manifest.read_text(encoding="utf-8") == text
 
 
@@ -360,23 +361,57 @@ def test_resolve_stream_reports_a_stream_the_index_stopped_listing(tmp_path: Pat
     assert "lists no release" in outcome.detail
 
 
-def test_resolve_stream_refuses_to_append_across_a_missing_month(tmp_path: Path) -> None:
-    """A current release cannot supply originals for skipped historical months."""
-
-    manifest = _manifest_file(tmp_path, _MANIFEST.replace("2026-05-01", "2026-03-01"))
-
-    outcome = resolve_stream(
-        "jp_manufacturing",
-        parse_release_index(_INDEX_HTML),
-        context=None,
-        manifest_path=manifest,
-        write=True,
-        today=_TODAY,
+@pytest.mark.parametrize("write", [False, True])
+def test_latest_verified_release_does_not_fill_intervening_months(
+    tmp_path: Path, write: bool
+) -> None:
+    text = _MANIFEST.replace("2026-05-01", "2026-03-01")
+    manifest = _manifest_file(tmp_path, text)
+    pdf = _release_text_for(
+        "S&P Global Japan Manufacturing PMI",
+        "The S&P Global Japan Manufacturing PMI posted 54.8 in June, up from 54.5 in May.",
     )
+    with (
+        FetchContext(purpose="refresh") as context,
+        patch.object(tool, "release_text", return_value=pdf),
+    ):
+        outcome = resolve_stream(
+            "jp_manufacturing",
+            parse_release_index(_INDEX_HTML),
+            context=context,
+            manifest_path=manifest,
+            write=write,
+            today=_TODAY,
+        )
 
-    assert not outcome.resolved
-    assert "the months between have to be added by hand" in outcome.detail
-    assert "2026-06-01" not in manifest.read_text(encoding="utf-8")
+    assert outcome.resolved
+    assert "intervening months after 2026-03-01 remain missing" in outcome.detail
+    if write:
+        months = [entry.observed_at for entry in load_manifest(manifest)["jp_manufacturing"]]
+        assert months == [date(2026, 3, 1), date(2026, 6, 1)]
+    else:
+        assert manifest.read_text(encoding="utf-8") == text
+
+
+def test_manifest_pass_stops_after_official_pdf_refusal(tmp_path: Path, capsys) -> None:
+    text = _MANIFEST.replace("2026-05-01", "2026-03-01")
+    manifest = _manifest_file(tmp_path, text)
+    entries = parse_release_index(
+        _INDEX_HTML + _list_item("July 02 2026", "S&amp;P Global US Manufacturing PMI", _OLDER_URL)
+    )
+    with (
+        patch.object(tool, "datetime") as clock,
+        patch.object(tool, "release_index_entries", return_value=entries),
+        patch.object(
+            tool, "verified_value", side_effect=SourceWithheldError("refused", status_code=403)
+        ) as verify,
+    ):
+        clock.now.return_value.date.return_value = _TODAY
+        assert tool.main(["--manifest", str(manifest)]) == 1
+
+    verify.assert_called_once()
+    assert "stopping this pass" in capsys.readouterr().err
+    assert manifest.read_text(encoding="utf-8") == text
 
 
 def test_resolve_stream_refuses_a_month_that_cannot_have_been_reported_yet(
