@@ -27,6 +27,10 @@ export function publicOpportunityEvidence(value: string | null | undefined): str
     const url = new URL(value)
     const paths: Readonly<Record<string, readonly string[]>> = PUBLIC_EVIDENCE
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash) return undefined
+    if (url.hostname === 'www.pmi.spglobal.com') {
+      const canonical = `https://${url.hostname}${url.pathname}`
+      return value === canonical && /^\/Public\/Home\/PressRelease\/[a-f0-9]{32}$/.test(url.pathname) ? value : undefined
+    }
     if (url.hostname === 'disclosure2dl.edinet-fsa.go.jp') {
       return /^\/searchdocument\/pdf\/S[A-Z0-9]{7}\.pdf$/.test(url.pathname) ? url.href : undefined
     }

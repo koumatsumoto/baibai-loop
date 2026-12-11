@@ -340,6 +340,19 @@ def test_current_identity_is_market_specific_and_does_not_guess_provider_aliases
     ("url", "share"),
     [
         ("https://fred.stlouisfed.org/series/DGS10", True),
+        (
+            "https://www.pmi.spglobal.com/Public/Home/PressRelease/60d8366918004bd8bcdeb51eae94f575",
+            True,
+        ),
+        ("https://www.pmi.spglobal.com/Public/Home/PressRelease/latest", False),
+        (
+            "https://www.pmi.spglobal.com/Public/Home/Download/60d8366918004bd8bcdeb51eae94f575",
+            False,
+        ),
+        (
+            "https://www.spglobal.com/Public/Home/PressRelease/60d8366918004bd8bcdeb51eae94f575",
+            False,
+        ),
         ("https://www.jpx.co.jp/markets/equities/suspended/view.html", True),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/S100Z7NE.pdf", True),
         ("https://disclosure2dl.edinet-fsa.go.jp/searchdocument/pdf/latest.pdf", False),
