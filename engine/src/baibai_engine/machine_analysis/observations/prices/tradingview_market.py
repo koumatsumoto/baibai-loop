@@ -38,6 +38,7 @@ def read_market_observation(capture: MarketToolCapture) -> dict[str, Any]:
         return {**base, "status": "failed", "observations": []}
     if capture.tool_name in BATCH_TOOL_IDENTIFIERS:
         symbols = capture.request_parameters["symbols"]
+        columns = capture.request_parameters["columns"]
         data, missing = account_batch(payload, symbols)
         quotes = []
         for symbol in symbols:
@@ -47,10 +48,11 @@ def read_market_observation(capture: MarketToolCapture) -> dict[str, Any]:
             quote = data[symbol]
             if not isinstance(quote, dict):
                 raise ValueError("market quote fields must be a mapping")
-            if "close" in capture.request_parameters["columns"] and not _positive_finite(
-                quote.get("close")
-            ):
+            if "close" in columns and not _positive_finite(quote.get("close")):
                 quotes.append({"symbol": symbol, "status": "missing_or_invalid_close"})
+                continue
+            if all(quote.get(field) is None for field in columns):
+                quotes.append({"symbol": symbol, "status": "missing"})
                 continue
             mode = quote.get("update_mode")
             delay = None

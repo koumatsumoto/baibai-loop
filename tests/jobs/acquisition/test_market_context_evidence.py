@@ -125,20 +125,22 @@ def test_stage_download_exact_manifest_and_read_without_refetch(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("response", "expected_status"),
+    ("response", "expected_status", "pack_status"),
     [
-        ("empty_bars", "missing"),
-        ("all_quotes_missing", "missing"),
-        ("partial_quotes", "ok"),
-        ("null_close", "missing"),
-        ("one_null_close", "ok"),
-        ("change_only", "ok"),
-        ("bars", "ok"),
-        ("provider_error", "failed"),
+        ("empty_bars", "missing", "failed"),
+        ("all_quotes_missing", "missing", "failed"),
+        ("partial_quotes", "ok", "failed"),
+        ("null_close", "missing", "failed"),
+        ("one_null_close", "ok", "failed"),
+        ("change_only", "ok", "ok"),
+        ("change_null", "missing", "failed"),
+        ("change_absent", "missing", "failed"),
+        ("bars", "ok", "ok"),
+        ("provider_error", "failed", "failed"),
     ],
 )
 def test_retained_assessment_input_needs_an_observation(
-    tmp_path, monkeypatch, capsys, response, expected_status
+    tmp_path, monkeypatch, capsys, response, expected_status, pack_status
 ):
     value = capture(bars=response in ("empty_bars", "bars"), error=response == "provider_error")
     payload = value.result.structured_content
@@ -154,7 +156,7 @@ def test_retained_assessment_input_needs_an_observation(
             ],
             missing_count=2,
         )
-    elif response in ("null_close", "one_null_close", "change_only"):
+    elif response in ("null_close", "one_null_close") or response.startswith("change_"):
         value.request_parameters["symbols"] = ["CME:SYNTH"]
         payload.update(missing=[], missing_count=0)
         payload["data"]["CME:SYNTH"]["close"] = None
@@ -162,17 +164,17 @@ def test_retained_assessment_input_needs_an_observation(
             value.request_parameters["symbols"].append("TSE:SYNTH")
             payload["data"]["TSE:SYNTH"] = {"close": 12}
             payload["count"] = 2
-        elif response == "change_only":
+        elif response.startswith("change_"):
             value.request_parameters["columns"] = ["change"]
-            payload["data"]["CME:SYNTH"] = {"change": 0}
+            payload["data"]["CME:SYNTH"] = {
+                "change_only": {"change": 0},
+                "change_null": {"change": None},
+                "change_absent": {"update_mode": "streaming"},
+            }[response]
     path = tmp_path / "capture.json"
     path.write_text(value.model_dump_json(by_alias=True))
     directory = tmp_path / "retained"
     packet_report = evidence.prepare([path], directory)
-    if response in ("null_close", "one_null_close", "change_only"):
-        assert packet_report["sources"][0]["status"] == (
-            "ok" if response == "change_only" else "failed"
-        )
     store = MemoryR2Store()
     monkeypatch.setattr(evidence, "Boto3R2Store", lambda **_: store)
     assert (
@@ -201,6 +203,7 @@ def test_retained_assessment_input_needs_an_observation(
         "failed" if response == "provider_error" else "received"
     )
     assert AssessmentInput.model_validate(output["assessment_input"]).status == expected_status
+    assert packet_report["sources"][0]["status"] == pack_status
     if response in ("null_close", "one_null_close"):
         rows = {row["symbol"]: row for row in output["observation"]["observations"]}
         assert rows["CME:SYNTH"]["status"] == "missing_or_invalid_close"
