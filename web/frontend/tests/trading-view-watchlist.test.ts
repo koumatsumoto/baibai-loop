@@ -9,6 +9,8 @@ import { TooltipProvider } from '../src/components/ui/tooltip'
 import { tradingViewChartUrl, tradingViewWatchlistText } from '../src/lib/trading-view'
 import { HoldingsTable } from '../src/pages/DashboardPage'
 
+vi.mock('../src/components/TradingViewWatchlistExportButton', { spy: true })
+
 describe('TradingView watchlist TXT', () => {
   it('keeps the source order, deduplicates symbols, and preserves alphanumeric tickers', () => {
     expect(tradingViewWatchlistText(['7203', '130A', '7203', '8306'])).toBe('TSE:7203,TSE:130A,TSE:8306')
@@ -52,16 +54,19 @@ describe('TradingView watchlist TXT', () => {
     vi.restoreAllMocks()
   })
 
-  it('uses all displayed holdings including unvalued ones', () => {
+  it('exports all displayed holdings, including unvalued ones, on the displayed JST ledger day', () => {
     const holdings = ['7203', '130A'].map((ticker) => ({
       ticker, company_name: null, sector: '', quantity: 100, deployed_cost_yen: 1000,
       market_price_yen: null, market_price_as_of: null, market_value_yen: null,
       unrealized_pnl_yen: null, unrealized_pnl_pct: null,
-     
+
     }) satisfies HoldingView)
     const html = renderToStaticMarkup(createElement(TooltipProvider, null,
-      createElement(MemoryRouter, null, createElement(HoldingsTable, { holdings, warnings: [], ledgerAsOf: '2026-09-30', quantityUnresolved: false, unrealizedPnlYen: null, unrealizedPnlPct: null })),
+      createElement(MemoryRouter, null, createElement(HoldingsTable, { holdings, warnings: [], ledgerAsOf: '2026-09-30T15:15:00Z', quantityUnresolved: false, unrealizedPnlYen: null, unrealizedPnlPct: null })),
     ))
+    expect(vi.mocked(TradingViewWatchlistExportButton).mock.lastCall?.[0]).toMatchObject({
+      tickers: ['7203', '130A'], filename: 'holdings-2026-10-01-tradingview.txt',
+    })
     expect(html).toContain('保有銘柄をTradingView用TXTに出力')
     expect(html).toContain('7203')
     expect(html).toContain('130A')
