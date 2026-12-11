@@ -54,7 +54,7 @@ def read_company_contexts(
     with closing(connect_read_only(resolved)) as connection:
         if connection.execute("PRAGMA user_version").fetchone()[0] == 0:
             return {ticker: CompanyContext(research=NotFound()) for ticker in subjects}
-        # Read every requested company at the same snapshot.
+        # 調査の追記と重なっても銘柄ごとに参照時点がずれないようにする。
         connection.execute("BEGIN")
         return {
             ticker: company_context(connection, ticker, as_of=as_of, known_at=known_at)
@@ -89,7 +89,6 @@ def research_catalog(
                     "order": "ticker",
                     "limit": limit,
                 }
-            # Only partial research belongs in the catalog, not former assessment-only tickers.
             rows = connection.execute(
                 "SELECT DISTINCT ticker FROM company_research WHERE ticker > ? ORDER BY ticker",
                 (cursor,),
