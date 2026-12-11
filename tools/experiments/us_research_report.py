@@ -270,7 +270,7 @@ def calendar_proof_from_bytes(data: bytes) -> AlpacaCalendarReading:
 
 def _current_calendar(args: argparse.Namespace) -> AlpacaCalendarReading:
     if args.calendar_proof is None:
-        raise ValueError("new US research or decision requires the US trading calendar")
+        raise ValueError("US research requires the US trading calendar")
     return _calendar_proof(args.calendar_proof)
 
 
@@ -289,7 +289,6 @@ def _proof(draft: ReportDraft, args: argparse.Namespace) -> CloseProof | None:
             or draft.daily_close.basis != "retained_l1_daily_aggregate_unadjusted"
         ):
             raise ValueError("native daily close requires an L1 citation")
-        # Use one validated body for the operation, before opening any App write lock.
         return _read_native_day(draft.expected_session_et)
     if args.daily_close_proof is not None:
         capture, committed = _daily_close_proof(draft, args.daily_close_proof)
@@ -486,13 +485,14 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
             write_private_bytes_new(args.output, (filing_json + "\n").encode())
         elif args.command in {"draft-digest", "save"}:
             draft = ReportDraft.model_validate(_read(args.draft))
-            proof = _proof(draft, args)
+            # 暦の入力不備を、保存した日足の読取障害と取り違えないようにする。
             current = _current_calendar(args)
             checked_calendar = (
                 _calendar_proof(args.checked_calendar_proof)
                 if args.checked_calendar_proof is not None
                 else None
             )
+            proof = _proof(draft, args)
             checked_at = checked_time()
             draft = admit_new_us_report(
                 draft,

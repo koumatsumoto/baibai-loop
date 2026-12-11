@@ -374,6 +374,9 @@ def test_native_close_distinguishes_unavailable_storage_from_invalid_draft(
 
     store = ReadDenied()
     monkeypatch.setattr(us_research_report, "Boto3R2Store", lambda *, bucket: store)
+    assert author(args, now=_PUBLISHED + timedelta(days=1)) == 2
+    assert capsys.readouterr() == ("", "FAIL draft\n")
+    assert not store.get_keys
     assert main(args) == 2
     assert capsys.readouterr() == ("", "FAIL US native daily close storage\n")
     assert author(_read_retained_quote(raw), now=_PUBLISHED + timedelta(days=1)) == 2
