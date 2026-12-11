@@ -20,9 +20,6 @@ from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpac
 from baibai_engine.machine_analysis.models.market_context.us_industry import (
     USIndustryMarketObservation,
 )
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    decode_current_listing_market,
-)
 from baibai_engine.machine_analysis.screening.us_financial_projection import (
     USFinancialPublicationInput,
 )
@@ -39,7 +36,6 @@ from baibai_jobs.integration.us_daily_plan import (
     TECHNICAL_STARTER_SESSIONS,
     _verified_window,
 )
-from baibai_jobs.integration.us_sec_daily import ReadUSSecFinancial, USSecDailyTarget
 from baibai_jobs.integration.us_sec_prepared import read_prepared_us_pair
 from baibai_jobs.integration.us_split_starter import (
     USSplitStarterSource,
@@ -258,14 +254,11 @@ def read_current_us_technical(
     cutoff: datetime,
     previous_sha256: str | None = None,
     previous_financial_reference: str | None = None,
-    read_financial: ReadUSSecFinancial | None = None,
     use_prepared_financial: bool = False,
     open_archive: Callable[[], AbstractContextManager[ReadUSSplitArchive | None]] = nullcontext,
 ) -> ReadyUSSplit | None:
     if cutoff.utcoffset() is None:
         raise ValueError("US source read needs an explicit aware cutoff")
-    if use_prepared_financial and read_financial is not None:
-        raise ValueError("choose one SEC reader")
 
     def replay(
         wire: SplitWire, digest: str, financial: USFinancialPublicationInput | None
@@ -293,7 +286,7 @@ def read_current_us_technical(
             return replay_prepared()
         same_split = digest == previous_sha256
         # No repeat of a large calculation unless another fixed input can change the selection.
-        if same_split and read_financial is None and prepared is None:
+        if same_split and prepared is None:
             return None
         wire = decode_wire(data)
         if wire.cutoff > cutoff:
@@ -311,30 +304,6 @@ def read_current_us_technical(
                 wire.raw_closed_at,
             ) and sec.cutoff >= wire.cutoff:
                 financial = paired_finance
-        if read_financial is not None:
-            listing = decode_current_listing_market(wire.listing.encode(), "US")
-            if listing is not None:
-                target = USSecDailyTarget(listing, wire.raw_closed_at)
-                # Provider traffic does not run during the fixed-input replay.
-                try:
-                    candidate = read_financial(
-                        target,
-                        cutoff=cutoff,
-                        previous_reference=previous_financial_reference if same_split else None,
-                    )
-                    if candidate is not None:
-                        if (
-                            candidate.sec.price_session != wire.session
-                            or candidate.sec.price_close_at != wire.raw_closed_at
-                            or candidate.sec.cutoff != cutoff
-                        ):
-                            raise ValueError(
-                                "SEC replay differs from the US price close or evaluation cutoff"
-                            )
-                        if candidate.sec.directory_sha256 is not None:
-                            financial = candidate
-                except Exception as error:
-                    _LOG.warning("current US financial input unavailable: %s", type(error).__name__)
         if same_split and (
             financial is None or financial.reference == previous_financial_reference
         ):

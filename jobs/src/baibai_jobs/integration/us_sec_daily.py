@@ -18,9 +18,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     ALPACA_ASSETS_SOURCE,
     CurrentListingMarket,
 )
-from baibai_engine.machine_analysis.screening.us_financial_projection import (
-    USFinancialPublicationInput,
-)
 
 
 def latest_periodic_accession(rows: Iterable[SecPeriodicSubmissionMetadata]) -> str | None:
@@ -91,16 +88,3 @@ class CaptureUSSecIdentity(Protocol):
     def __call__(
         self, target: USSecIdentityTarget, *, deadline: datetime
     ) -> USSecIdentityStatus: ...
-
-
-class ReadUSSecFinancial(Protocol):
-    """Read only fixed originals eligible by cutoff; never acquire or replace them here.
-
-    The returned reference must identify the eligible receipt set, not an alias
-    for today's head. If the previously published reference already matches, the
-    reader can return None before opening issuer original bodies.
-    """
-
-    def __call__(
-        self, target: USSecDailyTarget, *, cutoff: datetime, previous_reference: str | None
-    ) -> USFinancialPublicationInput | None: ...

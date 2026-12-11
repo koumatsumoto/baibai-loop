@@ -27,10 +27,6 @@ from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import
     bind_us_sec_inputs,
     match_sec_directory,
 )
-from baibai_engine.machine_analysis.observations.stocks.listing_master_file import (
-    decode_current_listing_master,
-)
-from baibai_engine.machine_analysis.screening import selection_store
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     USQuarterEndEquity,
 )
@@ -42,7 +38,16 @@ from baibai_engine.machine_analysis.screening.us_financial_projection import (
 from baibai_engine.storage.objects.r2 import R2OperationStopped
 from baibai_jobs.integration import us_split_current
 from baibai_jobs.integration.listing_master_current import read_current_listing_master
-from baibai_jobs.integration.us_technical_publication import seed_us_publication
+from baibai_jobs.integration.us_sec_prepared import (
+    PreparedUSFinancialPin,
+    prepare_us_financial,
+    save_prepared_us_financial,
+)
+from baibai_jobs.integration.us_split_wire import decode_wire
+from baibai_jobs.integration.us_technical_publication import (
+    previous_financial_reference,
+    seed_us_publication,
+)
 
 
 def test_existing_daily_captures_current_identity_after_prior_raw_census_and_split(run):
@@ -176,72 +181,64 @@ def _with_finance_reference(finance: USFinancialPublicationInput, reference: str
     )
 
 
-def test_same_split_can_add_later_financial_receipts_and_then_remain_unchanged(
-    capture,
-    tmp_path,
-    monkeypatch,
-):
-    _, raw, source, *_ = capture
-    source_listing_session = decode_current_listing_master(source.listing_bytes)["US"].slice.session
+@pytest.fixture
+def prepared(capture):
+    _, raw, source, _, _ = capture
     store = _Store()
     assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
-    prior = us_split_current.read_current_us_technical(store, cutoff=source.cutoff_at)
+    split = store.values[us_split_current.SPLIT_CURRENT_KEY].body
+    pin = PreparedUSFinancialPin.from_split(
+        decode_wire(split), sha256=sha256(split).hexdigest(), body=split
+    )
+    evaluated = source.cutoff_at + timedelta(seconds=20)
+    clock = evaluated + timedelta(seconds=7)
+    finance = _saved_finance(pin.target, evaluated, available_at=evaluated - timedelta(seconds=4))
+    return store, pin, finance, clock
+
+
+def test_late_finance_reopens_the_same_split_once_for_research(prepared, tmp_path, monkeypatch):
+    store, pin, finance, stamp = prepared
+    key = us_split_current.SPLIT_CURRENT_KEY
+    pair = prepare_us_financial(pin, finance, prepared_at=stamp)
+    assert save_prepared_us_financial(store, pair, before_write=lambda: True) == "updated"
+
+    # The evidence was evaluated by this freeze, but its packet was not ready yet.
+    prior = us_split_current.read_current_us_technical(
+        store, cutoff=finance.sec.cutoff, use_prepared_financial=True
+    )
     assert prior is not None
-    cutoff = source.cutoff_at + timedelta(seconds=10)
-    captured_at = cutoff - timedelta(seconds=1)
-    published_at = cutoff + timedelta(seconds=1)
-
-    class PublicationClock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return published_at.astimezone(tz)
-
-    monkeypatch.setattr(selection_store, "datetime", PublicationClock)
-
-    def read_sec(target, *, cutoff, previous_reference):
-        assert target.listing.slice.session == source_listing_session
-        assert target.price_session == _FRI
-        assert target.price_close_at == raw.day.closed_at
-        if previous_reference is not None:
-            assert previous_reference == "fixture:fixed-receipt-set-True"
-            return None
-        return _saved_finance(target, cutoff, available_at=captured_at)
-
-    def seed(path, ready, previous=None):
-        return seed_us_publication(
-            path,
-            previous=previous,
-            ready=ready,
-            source_key=us_split_current.SPLIT_CURRENT_KEY,
-            cutoff=cutoff,
+    assert prior.financial is None
+    before = tmp_path / "before.sqlite"
+    assert (
+        seed_us_publication(
+            before, previous=None, ready=prior, source_key=key, cutoff=finance.sec.cutoff
         )
+        == "published"
+    )
 
-    prior_db = tmp_path / "prior.sqlite"
-    assert seed(prior_db, prior) == "published"
-    no_new = us_split_current.read_current_us_technical(
-        store, cutoff=source.cutoff_at, previous_sha256=prior.sha256, read_financial=read_sec
+    ready = us_split_current.read_current_us_technical(
+        store, cutoff=stamp, previous_sha256=prior.sha256, use_prepared_financial=True
     )
-    assert no_new is not None
-    assert not no_new.financial.sec.by_issuer[sec_fixture._CIK].periodic_accession
-    new = us_split_current.read_current_us_technical(
-        store,
-        cutoff=cutoff,
-        previous_sha256=prior.sha256,
-        read_financial=read_sec,
+    assert ready is not None
+    assert ready.technical == prior.technical
+    assert ready.financial == finance
+    after = tmp_path / "after.sqlite"
+    assert (
+        seed_us_publication(after, previous=before, ready=ready, source_key=key, cutoff=stamp)
+        == "published"
     )
-    assert new is not None
-    assert new.technical == prior.technical
-    assert new.financial.sec.cutoff == cutoff
-    updated = tmp_path / "updated.sqlite"
-    assert seed(updated, new, previous=prior_db) == "published"
-    saved = read_publication(path=updated, market="US")
-    assert saved.generation.evaluation_time == cutoff
-    assert saved.generation.inputs["split"].descriptor["cutoff_at"] == source.cutoff_at.isoformat()
-    assert saved.generation.inputs["financial"].descriptor["cutoff_at"] == cutoff.isoformat()
+    saved = read_publication(path=after, market="US")
+    assert saved is not None
+    assert saved.generation.evaluation_time == finance.sec.cutoff
+    assert saved.generation.inputs["split"].descriptor["cutoff_at"] == pin.split_cutoff.isoformat()
+    assert (
+        saved.generation.inputs["financial"].descriptor["cutoff_at"]
+        == finance.sec.cutoff.isoformat()
+    )
     result = read_us_discovery_context(
-        path=updated,
-        as_of=_FRI,
-        known_at=published_at,
+        path=after,
+        as_of=pin.target.price_session,
+        known_at=saved.published_at,
         generation_id=None,
         selection_id=None,
         page=0,
@@ -258,43 +255,10 @@ def test_same_split_can_add_later_financial_receipts_and_then_remain_unchanged(
     assert (
         us_split_current.read_current_us_technical(
             store,
-            cutoff=cutoff + timedelta(seconds=1),
-            previous_sha256=prior.sha256,
-            previous_financial_reference=new.financial.reference,
-            read_financial=read_sec,
+            cutoff=stamp + timedelta(seconds=1),
+            previous_sha256=ready.sha256,
+            previous_financial_reference=previous_financial_reference(after),
+            use_prepared_financial=True,
         )
         is None
     )
-
-
-@pytest.mark.parametrize("field", ["price_close_at", "cutoff"])
-def test_split_intake_cannot_change_observed_close_or_evaluation_clock(capture, field):
-    _, raw, source, *_ = capture
-    store = _Store()
-    assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
-
-    def wrong(target, *, cutoff, previous_reference):
-        candidate = _saved_finance(target, cutoff)
-        changed = getattr(candidate.sec, field) + timedelta(seconds=1)
-        return replace(candidate, sec=replace(candidate.sec, **{field: changed}))
-
-    checked = us_split_current.read_current_us_technical(
-        store, cutoff=source.cutoff_at, read_financial=wrong
-    )
-    assert checked is not None
-    assert checked.financial is None
-    assert checked.technical.candidate_targets()
-
-
-def test_optional_read_must_honor_the_existing_explicit_r2_stop(capture):
-    _, raw, source, *_ = capture
-    store = _Store()
-    assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
-
-    def stop(target, *, cutoff, previous_reference):
-        raise R2OperationStopped("explicit R2 stop")
-
-    with pytest.raises(R2OperationStopped):
-        us_split_current.read_current_us_technical(
-            store, cutoff=source.cutoff_at, read_financial=stop
-        )
