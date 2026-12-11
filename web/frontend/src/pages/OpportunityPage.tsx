@@ -32,8 +32,8 @@ function ScenarioOutcomes({ item }: { item: OpportunityItem }) {
     if (Number(sample.profit_per_share) > Number(high.profit_per_share)) high = sample
   }
   if (low === high && item.expected_return != null) return null
-  const describe = (scenario: typeof first) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, item.currency)}`
-  return <span className="break-words text-sm">提示シナリオの1株損益 {describe(low)}{high !== low && ` ／ ${describe(high)}`}</span>
+  const describe = (scenario: typeof first) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, item.currency)}（${formatFraction(scenario.return_fraction)}）`
+  return <span className="break-words text-sm">提示シナリオの1株損益・期間収益率 {describe(low)}{high !== low && ` ／ ${describe(high)}`}</span>
 }
 
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {

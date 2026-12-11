@@ -107,7 +107,7 @@ describe('published opportunities', () => {
     expect(html).not.toContain('提示シナリオの1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
     const unknown = render({ ...item, expected_return: null, value_discount: null })
-    expect(unknown).toContain('提示シナリオの1株損益 基本：10 USD')
+    expect(unknown).toContain('提示シナリオの1株損益・期間収益率 基本：10 USD（10%）')
     expect(unknown).toContain('再評価する条件：次の定期開示')
     expect(unknown).not.toContain('期待収益率')
     expect(unknown).not.toContain('評価時点の価値に対する割安度')
@@ -116,7 +116,7 @@ describe('published opportunities', () => {
       { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
       { ...ordinary, label: '減益継続', terminal_value: '87.50', profit_per_share: '-12.50', return_fraction: '-0.125' },
     ] })
-    expect(unweighted).toContain('提示シナリオの1株損益 減益継続：-12.50 USD ／ 需要回復：40 USD')
+    expect(unweighted).toContain('提示シナリオの1株損益・期間収益率 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40%）')
     expect(unweighted).not.toMatch(/期待収益率|勝率|利益となる確率/)
     const noCases = render({ ...item, scenarios: [] })
     expect(noCases).not.toMatch(/提示シナリオの1株損益|期待収益率/)
@@ -135,9 +135,22 @@ describe('published opportunities', () => {
     const narrow = render(25, -5)
     const wide = render(60, -40)
     for (const html of [narrow, wide]) expect(html).toContain('期待収益率（期間累計） 10%')
-    expect(narrow).toContain('提示シナリオの1株損益 低迷：-5 USD ／ 回復：25 USD')
-    expect(wide).toContain('提示シナリオの1株損益 低迷：-40 USD ／ 回復：60 USD')
+    expect(narrow).toContain('提示シナリオの1株損益・期間収益率 低迷：-5 USD（-5%） ／ 回復：25 USD（25%）')
+    expect(wide).toContain('提示シナリオの1株損益・期間収益率 低迷：-40 USD（-40%） ／ 回復：60 USD（60%）')
     expect(render(10, 10)).not.toContain('提示シナリオの1株損益')
+  })
+
+  it('compares scenario losses across differently priced shares without confusing the yen or dollar amount with its rate', () => {
+    const assessment = (id: string, quote: number, loss: number) => ({
+      ...item, assessment_id: id, ticker: id, quote_price: String(quote),
+      scenarios: [{ label: '減益', terminal_value: String(quote - loss), distributions: '0',
+        profit_per_share: String(-loss), return_fraction: String(-loss / quote) }],
+    })
+    const { items } = parseOpportunityView({ ...frame, items: [assessment('A', 50, 10), assessment('B', 200, 20)] }, 'us')
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    expect(html).toContain('減益：-10 USD（-20%）')
+    expect(html).toContain('減益：-20 USD（-10%）')
+    expect(html).not.toMatch(/期待収益率|勝率/)
   })
 
   it.each([['jp', 'JPY'], ['us', 'USD']] as const)('keeps %s publication time separate from an unchanged assessment and quote', (market, currency) => {
