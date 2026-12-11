@@ -8,7 +8,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError, ObjectStore
+from baibai_engine.storage.objects.r2 import (
+    LakeCASConflict,
+    LakePublishError,
+    ObjectMetadataReader,
+    ObjectStore,
+)
 
 
 def _json(value: Any) -> bytes:
@@ -35,6 +40,20 @@ def _read(store: ObjectStore, key: str) -> tuple[bytes, str] | None:
     ):
         raise LakePublishError("native L1 object changed or failed integrity")
     return payload, before.etag
+
+
+def _read_fixed_pack(store: ObjectStore, key: str) -> bytes | None:
+    # Content-addressed packs need a coherent GET, not a mutable head's ETag fence.
+    if isinstance(store, ObjectMetadataReader):
+        response = store.get_bytes_with_metadata(key)
+        if response is None:
+            return None
+        payload, remote = response
+        if len(payload) != remote.size or _digest(payload) != remote.metadata.get("sha256"):
+            raise LakePublishError("native L1 object failed integrity")
+        return payload
+    saved = _read(store, key)
+    return None if saved is None else saved[0]
 
 
 def _put(

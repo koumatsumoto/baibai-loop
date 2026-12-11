@@ -37,6 +37,7 @@ def saved_calendar(tmp_path):
     path.write_text(saved.model_dump_json())
     del store.values[HEAD_KEY]
     store.get_keys.clear()
+    store.head_keys.clear()
     return store, path, saved
 
 
@@ -67,6 +68,10 @@ def test_rebuild_cli_cold_saved_input_outputs_entire_selected_history(
         "coverage.parquet",
         "input.json",
     }
+    pack_keys = {key for key in before if "/packs/" in key}
+    assert pack_keys
+    assert sorted(k for k in store.get_keys if k in pack_keys) == sorted(pack_keys)
+    assert not pack_keys.intersection(store.head_keys)
     assert HEAD_KEY not in store.get_keys
     assert store.values == before
     assert integration.main(["--saved-input", str(path), "--output", str(output)]) == 1
