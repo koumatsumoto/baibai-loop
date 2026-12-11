@@ -13,7 +13,8 @@ description: 人間が確認した注文・約定・資金の事実をdraftで�
 
 | 報告 | 入口 |
 | --- | --- |
-| 買付注文・約定、売付の未約定注文 | `portfolio broker-fact-draft`（売付は`--side sell`） |
+| 買付注文・約定 | `portfolio broker-fact-draft` |
+| 売付の未約定注文 | `portfolio broker-fact-draft`（`--status open --side sell` と `--decision-reference` を指定。`--direct-fact` は買付専用） |
 | 売却・部分売却の約定 | `portfolio sell-execution-draft` |
 | 確認済み分割・併合 | `portfolio share-conversion-draft` |
 | 入出金・income・費用・確定税 | `portfolio event-draft` |
@@ -38,15 +39,18 @@ uv run baibai-engine portfolio broker-fact-draft --db "${APP_DB:?}" \
   --occurred-on "${ASOF:?}" --sector "${SECTOR:?}" --out "${DRAFT:?}"
 ```
 
-初回のmanual-fact参照を後続の記録や再試行に引き継ぐ。
+買付の続報や再送には初回の `manual-fact` 参照を引き継ぎ、同じ注文・予約に結び付ける。
 
-後続は同じ参照・reservation・orderへ結び、別のactive注文を推測しない。実売却の判断参照は任意。
+売予約の約定を記帳する例。注文の明細と台帳を照合し、対応する `reservation_id` を指定する。未約定分が残る予約は `portfolio ledger --db "${APP_DB:?}"` の `active_reservations` で確認できる。銘柄だけで注文を選ばず、部分約定や全約定後の再送にも元の予約IDを使う。
 
 ```bash
 uv run baibai-engine portfolio sell-execution-draft --db "${APP_DB:?}" \
+  --reservation-id "${RESERVATION_ID:?}" \
   --ticker "${TICKER:?}" --quantity "${QTY:?}" --price-yen "${PRICE:?}" \
   --occurred-on "${ASOF:?}" --execution-id "${BROKER_EXECUTION_ID:?}" --out "${DRAFT:?}"
 ```
+
+この例では予約の参照を引き継ぐので、`--decision-reference` は省略できる。予約とは別の売却なら `--reservation-id` を省く。既存の予約の残数は減らない。
 
 売却の`--execution-id`は初回記帳からbrokerの約定IDを使う。売予約の部分約定をすでに一方のコマンドで記帳した場合、もう一方から同じ明細を別約定として足さない。IDなしで記帳済みの同条件の売却を、後からIDや費用・税・参照の違いだけで別約定として追加しない。片方が日付のみなら日本時間の同日を照合し、明細で区別できない報告は保留する。
 
@@ -55,7 +59,7 @@ uv run baibai-engine portfolio sell-execution-draft --db "${APP_DB:?}" \
 
 買予約は未予約cash、売予約は保有数量を拘束し、partial fill後は残注文を保つ。見込代金/未約定数量でcash/lotを変えず、取消/失効は人間確認のreleaseで解放する。失効の正確な時刻は不要だが、記録済みの期限を迎える前に失効したとは報告できない。期限到来だけでも解放しない。
 
-注文未登録の直接約定も記帳でき、架空の発注時刻/注文を補わない。非拘束株の独立売却で他予約を減らさず、拘束株なら対応注文または取消事実を確認する。
+注文未登録の直接約定も記帳でき、架空の発注時刻/注文を補わない。拘束株なら対応注文または取消事実を確認する。
 
 売買/incomeはgross、費用/確認税は別event。売却cashは約定時に計上するがavailable cashは未予約現金で、受渡済み資金/broker発注可能額ではない。FIFO実現gross損益は開始から通算し、全売却/買直しでリセットしたりcashへ再加算したりしない。
 
