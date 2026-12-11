@@ -241,7 +241,7 @@ def test_current_get_rechecks_corrections_failure_and_l2_ignore_input_history(
     assert [row[6] for row in rows(canonical, "economic_source_runs")].count("failed") == 1
 
 
-def test_synthetic_input_transfer_and_retention_comparison(tmp_path, monkeypatch, capsys):
+def test_synthetic_input_transfer_and_retention_comparison(tmp_path, monkeypatch):
     results = {}
     for legacy in (True, False):
         directory = tmp_path / ("legacy" if legacy else "small")
@@ -261,10 +261,8 @@ def test_synthetic_input_transfer_and_retention_comparison(tmp_path, monkeypatch
             publish(remote, database, f"cycle{index}", monkeypatch, legacy=legacy)
             publication = {
                 "get_count": len(remote.get_keys),
-                "get_bytes": sum(len(remote.values[key].body) for key in remote.get_keys),
                 "put_count": len(remote.put_keys),
                 "put_bytes": sum(len(remote.values[key].body) for key in remote.put_keys),
-                "head_count": len(remote.head_keys),
             }
             remote.get_keys.clear()
             remote.head_keys.clear()
@@ -295,5 +293,3 @@ def test_synthetic_input_transfer_and_retention_comparison(tmp_path, monkeypatch
         assert after["load_get_bytes"] < before["load_get_bytes"] / 10
     assert new["cycles"][-1]["publish"]["put_count"] == 2
     assert new["cycles"][-1]["publish"]["put_bytes"] < 2000
-    with capsys.disabled():
-        print("Synthetic Matsui input transfer comparison: " + json.dumps(results, sort_keys=True))
