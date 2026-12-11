@@ -84,8 +84,13 @@ jobs:
           || (steps.acquire.outcome == 'success' && steps.acquire.outputs.native_l1 == 'true'
           && steps.stage.outcome == 'skipped')) }}
         env:
-          RESULT: ${{ steps.stage.outcome == 'success' && 'private handoff saved' || 'native L1 step completed' }}
-        run: echo "Market source $RESULT; common integration is separate"
+          RESULT: ${{ steps.stage.outcome == 'success' && 'handoff' || 'native' }}
+        run: |
+          if [[ "$RESULT" == handoff ]]; then
+            echo 'Market source private receipts saved; common integration is separate'
+          else
+            echo 'Market source native L1 step completed; common integration is separate'
+          fi
 
   notify:
     needs: acquire
