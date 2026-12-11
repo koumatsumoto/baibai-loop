@@ -9,7 +9,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     validate_input_known_at,
     validate_japanese_research_codes,
 )
-from baibai_engine.investment_judgment.workflow.selection_policy import research_capacity
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
 )
@@ -52,11 +51,6 @@ def test_execution_cutoff_is_aware_and_cannot_be_in_the_future():
         validate_input_known_at(NOW.replace(tzinfo=None), now=NOW)
     with pytest.raises(ValueError, match="after execution"):
         validate_input_known_at(NOW + timedelta(seconds=1), now=NOW)
-
-
-def test_reviewing_existing_holdings_does_not_truncate_them_to_the_new_research_budget():
-    assert research_capacity("discover_new", 4).max_deep_research_targets == 3
-    assert research_capacity("review_positions", 4).max_deep_research_targets == 4
 
 
 def test_requested_research_date_cannot_be_after_the_information_cutoff(tmp_path):

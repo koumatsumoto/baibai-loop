@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 from baibai_engine.investment_judgment.workflow.book_prices import BookPriceComparison
 from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
-from baibai_engine.investment_judgment.workflow.selection_policy import CURRENT_RESEARCH_CAPACITY
 
 if TYPE_CHECKING:
     from baibai_engine.machine_analysis.screening.discovery_contract import (
@@ -177,7 +176,6 @@ def discovery_context(
     return {
         **result,
         "status": "ready",
-        "capacity": CURRENT_RESEARCH_CAPACITY.model_dump(mode="json"),
         "discovery": _explore(
             data.rows,
             data.universe_tickers,
