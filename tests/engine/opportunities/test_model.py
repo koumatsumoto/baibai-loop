@@ -68,6 +68,21 @@ def test_current_discount_and_horizon_return_are_different_quantities():
     assert item["probability_of_gain"] is None
 
 
+def test_zero_common_residual_is_an_estimate_not_an_unknown_value_or_a_gain_probability():
+    a = draft(
+        quote_price="80",
+        current_value_per_share="0",
+        conclusion="not_supported",
+        rationale="The disclosed distribution waterfall leaves nothing for ordinary shareholders.",
+    )
+    item = cleared(a).public_view()
+    assert item["current_value_per_share"] == "0"
+    assert item["value_discount"] is None
+    assert item["value_upside"] == "-1"
+    assert item["expected_return"] is None
+    assert item["probability_of_gain"] is None
+
+
 def test_three_weighted_outcomes_do_not_confuse_bull_case_and_profit_probability():
     a = draft(
         market="US",
@@ -205,6 +220,7 @@ def test_no_model_is_unknown_not_a_zero_expectation():
     "estimate",
     [
         {"current_value_per_share": "110"},
+        {"current_value_per_share": "0"},
         {"scenarios": [case("recovery", "120")]},
         {
             "scenarios": [case("recovery", "120", "1")],
@@ -248,7 +264,7 @@ def test_incomplete_or_unsupported_weights_are_not_silently_normalized(changes):
         {"quote_price": "0"},
         {"quote_price": 100.0},
         {"quote_price": "NaN"},
-        {"current_value_per_share": "0"},
+        {"current_value_per_share": "-1"},
         {"quote_price": "1e+1000000000"},
         {"quote_price": "1e-1000000000"},
         {"quote_price": "1" * 500},
