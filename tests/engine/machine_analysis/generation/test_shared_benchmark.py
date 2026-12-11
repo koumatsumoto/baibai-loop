@@ -1,15 +1,17 @@
 """市場共通のbenchmarkは一度保存し、旧入力や個社の端点へ混ぜない。"""
 
+import json
 import sqlite3
 from contextlib import closing
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from tests.helpers.financial_native import fixed_empty_financial_input
+from tests.helpers.financial_native import fixed_empty_financial_input, seed_financial
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing_session
 from tests.helpers.model_generation import materialize_generation, publish_generation
+from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
@@ -28,6 +30,7 @@ from baibai_engine.machine_analysis.screening.policies.technical_discovery impor
     evaluate_technical_strategy,
 )
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
+from baibai_jobs.integration.financial_native import model_input
 
 ASOF = date(2026, 10, 23)
 AT = datetime(2026, 10, 24, tzinfo=UTC)
@@ -51,11 +54,14 @@ def source(tmp_path, benchmark_count):
     return path
 
 
-def generate(path, *, identity="shared", tickers=TICKERS, current_master=None):
+def generate(
+    path, *, identity="shared", tickers=TICKERS, current_master=None, financial_input=None
+):
     with sealed_sqlite_snapshot(sqlite_path=path, mirror_root=path.parent / "lake") as snapshot:
         stream = read_and_generate_models(
             generation_id=identity,
-            financial_input=fixed_empty_financial_input(path.parent / "financial-native", ASOF),
+            financial_input=financial_input
+            or fixed_empty_financial_input(path.parent / "financial-native", ASOF),
             current_master=current_master or pinned_jp_listing(as_of=ASOF, tickers=tickers),
             market_snapshot=snapshot,
             market_release=InputRelease(release_id="fixed", manifest_sha256="a" * 64),
@@ -140,7 +146,47 @@ def test_generation_excludes_unclassified_from_peers_but_not_market_breadth(tmp_
         as_of=ASOF,
         companies=[(t, t, "プライム", label, "011") for t, (label, _) in scope.items()],
     )
-    publication = generate(path, tickers=tuple(scope), current_master=pin)
+    reported = date(2026, 5, 15)
+    rows = [
+        {
+            "Code": ticker + "0",
+            "DiscDate": reported.isoformat(),
+            "DiscTime": "15:00:00",
+            "DiscNo": f"20260515{ticker}",
+            "DocType": "FYFinancialStatements_Consolidated_JP",
+            "CurPerType": "FY",
+            "CurPerSt": "2025-04-01",
+            "CurPerEn": "2026-03-31",
+            "CurFYSt": "2025-04-01",
+            "CurFYEn": "2026-03-31",
+            "Sales": 100,
+            "OP": 25,
+        }
+        for ticker in ("1001", "1003", "1005")
+    ]
+    store = MemoryR2Store()
+    owner = seed_financial(store, tmp_path / "financials", by_day={reported: rows}, received_at=AT)
+    fixed = owner.fixed()
+    financial = model_input(store, fixed, as_of=ASOF, evaluated_at=AT)
+    publication = generate(
+        path, tickers=tuple(scope), current_master=pin, financial_input=financial
+    )
+    assert owner.fixed() == fixed
+    assert [json.loads(d.document_payload) for d in financial.documents] == rows
+    for ticker, margin, reason in (
+        ("1001", None, "sector_unverified"),
+        ("1003", 0.25, None),
+        ("1005", None, "not_applicable_to_financial_sector"),
+    ):
+        period = publication.result("company_growth", ticker).payload["periods"][0]
+        metrics = next(
+            o["metrics"] for o in period["observations"] if o["measurement"] == "reported"
+        )
+        assert (metrics["sales"]["value"], metrics["operating_profit"]["value"]) == (100, 25)
+        assert (metrics["operating_margin"]["value"], metrics["operating_margin"]["reason"]) == (
+            margin,
+            reason,
+        )
     unknown = publication.result("market_context", "1001").payload
     assert unknown["master"]["sector_33"] == "その他"
     assert unknown["relative"]["sector"] is None

@@ -123,6 +123,20 @@ describe('published opportunities', () => {
     expect(noCases).toContain('再評価する条件：次の定期開示')
   })
 
+  it('names the published code order without implying a valuation rank or reordering share classes', () => {
+    const render = (items: OpportunityItem[]) => renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(OpportunityList, { items, selected: null })))
+    const rows = [
+      { ...item, assessment_id: 'loss', ticker: 'AAA', share_class: 'A', expected_return: '-0.4' },
+      { ...item, assessment_id: 'flat', ticker: 'AAA', share_class: 'B', expected_return: '0' },
+      { ...item, assessment_id: 'gain', ticker: 'BBB', expected_return: '0.3' },
+    ]
+    const html = render(rows)
+    expect(html).toMatch(/role="heading"[^>]*>評価済み候補 · 3件（銘柄コード順）</)
+    expect([...html.matchAll(/id="candidate-([^"]+)"/g)].map(match => match[1])).toEqual(['loss', 'flat', 'gain'])
+    expect(render(rows.slice(0, 1))).not.toContain('銘柄コード順')
+  })
+
   it('shows different downside exposures even when two assessments have the same weighted return', () => {
     const scenario = (label: string, profit: number) => ({
       label, terminal_value: String(100 + profit), distributions: '0', probability: '0.5',

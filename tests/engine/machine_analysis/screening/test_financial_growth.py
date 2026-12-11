@@ -252,6 +252,9 @@ def test_explicitly_inapplicable_margin_neither_vetoes_growth_nor_becomes_a_data
         ("銀行業", 110, 25, "research_candidate", "profit_growth", False),
         ("銀行業", 110, None, "input_unresolved", None, True),
         ("情報・通信業", 90, 25, "research_candidate", "operating_recovery", False),
+        ("その他製品", 90, 25, "research_candidate", "operating_recovery", False),
+        ("その他", 90, 25, "input_unresolved", None, True),
+        ("その他", 110, 25, "research_candidate", "profit_growth", False),
     ],
 )
 def test_generated_sector_margin_only_leads_to_a_gap_for_a_missing_viable_route(
@@ -294,7 +297,13 @@ def test_generated_sector_margin_only_leads_to_a_gap_for_a_missing_viable_route(
         and c.measurement == "quarter"
         and c.to_end == docs[-1].period_end
     )
-    if sector != "情報・通信業":
+    if sector == "その他":
+        quarter = next(o for o in growth.periods[-1].observations if o.measurement == "quarter")
+        assert quarter.metrics["sales"].value == sales
+        assert quarter.metrics["operating_profit"].value == profit
+        assert quarter.metrics["operating_margin"].reason == "sector_unverified"
+        assert margin.difference is None
+    elif sector not in {"情報・通信業", "その他製品"}:
         assert margin.difference is None
         assert margin.reason == "not_applicable_to_financial_sector"
     ta, market = technical_models()
@@ -311,8 +320,13 @@ def test_generated_sector_margin_only_leads_to_a_gap_for_a_missing_viable_route(
     assert row["financial_state"] == state
     assert row["matched_paths"]["growth"] == ([route] if route else [])
     assert ("input_gap" in _members(row)) == gap
-    assert "growth:quarter_operating_margin_increase" not in row["missing"]
-    if gap:
+    assert row["technical_state"] == "matched"
+    if sector == "その他":
+        assert row["sector"] is None
+        assert ("growth:quarter_operating_margin_increase" in row["missing"]) == gap
+    else:
+        assert "growth:quarter_operating_margin_increase" not in row["missing"]
+    if gap and profit is None:
         assert "growth:quarter_operating_profit_increase" in row["missing"]
 
 

@@ -63,6 +63,7 @@ from baibai_jobs.integration.us_technical_input import (
     USDiscoveryRow,
     USTechnicalInput,
 )
+from baibai_jobs.observability.discord import render_generation
 
 _DAY = date(2026, 10, 23)
 _PRIOR = _DAY - timedelta(weeks=1)
@@ -674,6 +675,11 @@ def test_first_run_without_issuer_evidence_still_publishes_market_context(tmp_pa
     assert notice["models_ready"] is True
     assert notice["company_count"] == 0
     assert notice["screening_summary"]["universe_basis"] == "market_context_only"
+    lines = render_generation(notice)
+    assert (
+        lines[0] == f"日本株のモデル生成: {notice['model_count']}件（市場環境のみ。個別株は未評価）"
+    )
+    assert not any("適格0/0" in line for line in lines)
     assert cli_case.calls == ["prepare", "stage", "publish"]
     runs = tmp_path / "market-only.sqlite"
     published = read_publication(path=runs)

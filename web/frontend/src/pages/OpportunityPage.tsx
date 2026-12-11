@@ -38,7 +38,7 @@ function ScenarioOutcomes({ item }: { item: OpportunityItem }) {
 
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
   return (
-    <SectionCard title={`評価済み候補 · ${items.length}件`}>
+    <SectionCard title={`評価済み候補 · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}>
       <ul className="divide-y">
         {items.map(item => (
           <li key={item.assessment_id}>
