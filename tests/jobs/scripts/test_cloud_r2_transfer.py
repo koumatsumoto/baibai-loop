@@ -296,7 +296,10 @@ def test_indicator_download_refuses_unproven_body(tmp_path, operation, failure):
     assert not list(root.glob(".r2-transfer.*"))
 
 
-def test_failed_indicator_version_check_preserves_local_copy_without_claiming_a_conflict(tmp_path):
+@pytest.mark.parametrize("operation", ["pull-indicators", "push-indicators"])
+def test_failed_indicator_version_check_preserves_local_copy_without_claiming_a_conflict(
+    tmp_path, operation
+):
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
     env = _environment(bin_dir, log)
@@ -306,21 +309,19 @@ def test_failed_indicator_version_check_preserves_local_copy_without_claiming_a_
     local = _indicator_fixture(local_path, "old")
 
     result = subprocess.run(
-        [root / "jobs/scripts/r2_transfer.sh", "pull-indicators"],
+        [root / "jobs/scripts/r2_transfer.sh", operation],
         env=env,
         capture_output=True,
         text=True,
     )
 
-    assert result.returncode == 1
+    assert result.returncode == (1 if operation == "pull-indicators" else 254)
     assert "generation could not be checked" in result.stderr
     assert "changed on R2" not in result.stderr
     assert "synthetic-private-value" not in result.stdout + result.stderr
     assert local_path.read_bytes() == local
-    assert [c.split()[:2] for c in _transfer_commands(log)] == [
-        ["s3api", "get-object"],
-        ["s3api", "head-object"],
-    ]
+    expected = ["get-object", "head-object"] if operation == "pull-indicators" else ["head-object"]
+    assert [c.split()[:2] for c in _transfer_commands(log)] == [["s3api", op] for op in expected]
 
 
 def test_indicator_pull_installs_the_get_response_still_current_at_install(tmp_path):
@@ -1191,7 +1192,7 @@ def test_explicit_fred_recovery_is_bound_to_the_fresh_download_and_conditional_p
 
 
 @pytest.mark.parametrize(
-    "failure", ["no", "dotenv", "inherited", "misassigned", "ledger", "stale", "raced-put"]
+    "failure", ["no", "dotenv", "inherited", "misassigned", "head", "ledger", "stale", "raced-put"]
 )
 def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
     tmp_path: Path, failure: str
@@ -1211,6 +1212,8 @@ def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
         env["R2_STORES_BUCKET"] = "baibai-serving"
     if failure == "misassigned":
         env["R2_STORES_BUCKET"] = "sensitive-test-value"
+    if failure == "head":
+        env["AWS_FAKE_FAIL_HEAD_KEY"] = "baibai.sqlite"
     if failure == "ledger":
         env["FAKE_LEDGER_REJECT"] = "1"
     if failure == "stale":
@@ -1223,7 +1226,7 @@ def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
         "--expect-bucket",
         "baibai-stores",
     ]
-    if failure == "no":
+    if failure in {"no", "head"}:
         args.append("--check")
     result = subprocess.run(
         args, cwd=tmp_path, env=env, check=False, capture_output=True, text=True
@@ -1240,6 +1243,11 @@ def test_guarded_app_push_checks_effective_bucket_and_sealed_body(
         assert "no upload or dispatch" in result.stdout
     else:
         assert result.returncode != 0
+    if failure == "head":
+        assert result.returncode == 254
+        assert "baibai.sqlite generation could not be checked" in result.stderr
+        assert [c.split()[:2] for c in calls] == [["s3api", "head-object"]]
+        assert "synthetic-private-value" not in result.stdout + result.stderr
     if failure in {"dotenv", "inherited", "misassigned"}:
         assert calls == []
         assert "expected bucket baibai-stores" in result.stderr

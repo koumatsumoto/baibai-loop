@@ -116,13 +116,17 @@ verify_publication_lease() {
 }
 
 remote_version() {
-  # ETag identifies the stored object, so a push during the pull changes it.
+  local status
   aws s3api head-object \
     --bucket "${stores_bucket}" \
     --key "$1" \
     --endpoint-url "${endpoint}" \
     --query ETag \
-    --output text
+    --output text 2>/dev/null || {
+      status=$?
+      printf '%s generation could not be checked (head-object exit %s; details withheld)\n' "$1" "$status" >&2
+      return "$status"
+    }
 }
 
 generation_path() {
@@ -209,10 +213,7 @@ download_snapshot() {
 
 verify_download_current() {
   local key="$1" version="$2" current
-  current="$(remote_version "${key}" 2>/dev/null)" || {
-    printf '%s generation could not be checked (details withheld); local copy unchanged.\n' "$key" >&2
-    return 1
-  }
+  current="$(remote_version "${key}")" || return 1
   if [[ "${current}" != "${version}" ]]; then
     printf 'refusing to replace local stores: %s changed on R2 during the pull. Pull again.\n' "${key}" >&2
     return 1
