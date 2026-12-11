@@ -35,6 +35,7 @@ from baibai_engine.data_collection.providers.jquants.native_objects import (
     _json,
     _put,
     _read,
+    _read_fixed_pack,
 )
 from baibai_engine.primitives.jquants_calendar import cash_equity_open
 from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore
@@ -255,11 +256,11 @@ def read_calendar_attempts(
     for identity in identities:
         packs.setdefault(receipts[identity]["pack"], set()).add(identity)
     for digest, wanted in packs.items():
-        saved = _read(store, PREFIX + "packs/" + digest + ".json.gz")
-        if saved is None or _digest(saved[0]) != digest:
+        payload = _read_fixed_pack(store, PREFIX + "packs/" + digest + ".json.gz")
+        if payload is None or _digest(payload) != digest:
             raise LakePublishError("fixed calendar pack is unavailable")
         found = set()
-        for raw in json.loads(gzip.decompress(saved[0])):
+        for raw in json.loads(gzip.decompress(payload)):
             identity = raw["request_id"]
             if identity not in wanted:
                 continue

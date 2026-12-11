@@ -332,7 +332,7 @@ def test_unrelated_calendar_month_does_not_retain_old_price_months_again(tmp_pat
     assert store.put_keys == []
 
 
-@pytest.mark.parametrize("problem", ["missing", "corrupt"])
+@pytest.mark.parametrize("problem", ["missing", "corrupt", "misplaced"])
 def test_cold_price_closure_requires_intact_calendar_original_pack(tmp_path, problem):
     store, price, calendar, market = source_fixture(tmp_path)
     _, saved = build(store, price, calendar, market)
@@ -343,6 +343,9 @@ def test_cold_price_closure_requires_intact_calendar_original_pack(tmp_path, pro
     market.unlink()
     if problem == "missing":
         del store.values[pack]
+    elif problem == "misplaced":
+        other = next(key for key in store.values if "daily-bars" in key and "/packs/" in key)
+        store.values[pack] = store.values[other]
     else:
         store.values[pack].body = b"corrupt"
     with pytest.raises(LakePublishError, match=r"calendar pack|failed integrity"):
