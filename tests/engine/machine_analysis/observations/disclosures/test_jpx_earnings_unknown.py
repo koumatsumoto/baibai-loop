@@ -38,3 +38,28 @@ def test_unknown_newer_schedule_blocks_older_known_date(schedule, subtests):
             assert [(entry.ticker, entry.announcement_date) for entry in snapshot.entries] == [
                 ("7203", date(2026, 10, 22))
             ]
+
+
+@pytest.mark.parametrize(
+    ("rolling", "expected"),
+    [
+        ("2026-10-14", date(2026, 10, 20)),
+        ("2026-10-15", date(2026, 10, 15)),
+        ("2026-10-16", date(2026, 10, 16)),
+    ],
+)
+def test_undecided_peer_does_not_promote_a_stale_daily_date(rolling, expected):
+    prefix = "https://www.jpx.co.jp/listing/event-schedules/financial-announcement/"
+    daily = parse_earnings_calendar_excel(
+        _workbook("", [[rolling, "130A"], ["未定", "7203"]]), prefix + "kessan.xlsx"
+    )
+    cohort = parse_earnings_calendar_excel(
+        _workbook("2026年10月15日現在", [["2026-10-20", "130A"], ["2026-10-23", "7203"]]),
+        prefix + "kessan09_1015.xlsx",
+    )
+    snapshot = build_earnings_calendar_snapshot(
+        (daily, cohort), asof_date=date(2026, 10, 15), source_urls=(daily.url, cohort.url)
+    )
+    assert [(entry.ticker, entry.announcement_date) for entry in snapshot.entries] == [
+        ("130A", expected)
+    ]
