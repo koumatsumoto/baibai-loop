@@ -78,7 +78,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 | 同じrun・attemptで確認する到達点 | 成功してもまだ保証しないこと |
 | --- | --- |
 | lease内で現行ポインタから同じMarket/Runsを一度取得し、SQLiteとLakeのorigin・EDINET指標契約を照合 | 完全hydrateや全データの受入ではない。不一致なら新規machineも経済L1も公開しない。 |
-| 経済L1の受領を公開・読戻し・sealし、次の経済取得inputを発行 | 他のmarket入力、L2、Web。後段が失敗しても経済L1を戻さない。 |
+| 経済L1の正本を読み戻して受領を確定（seal） | 全系列の取得、[次回の経済取得入力の発行](#経済単独公開と失敗再開)、他の市場入力、L2、Web。後段が失敗しても経済L1を戻さない。 |
 | 到着済みmarket受領を固定し、取得済みMarketをhydrate。固定原本の投影とEDINET抽出を適用 | 全providerの充足。個別の失敗/延期は残し、他sourceを進める。 |
 | [モデル生成](src/baibai_jobs/integration/models.py)で候補外も含むGenerationとSelectionを保存し、対応するLakeとMarket/Runsを一組で公開 | 取扱銘柄一覧は、取得できた場合だけ同じ版をモデル生成と表示に使う。一覧取得の終了値3は警告で続行し、その他の異常終了は止める。不明な価格・財務を旧Market表で補わない。ローカル保存だけでは公開にならない。正本はポインタ本文を読戻し、[公開の結果不明時は停止](#machine公開の結果不明)する。 |
 | 一組の公開後、同じreleaseを読戻して市場の受領をseal | 市場の受領確定は正本の選択と別。[seal失敗](#machine公開後の失敗再開)は表示や経済inputの再発行で埋めない。 |
@@ -90,7 +90,7 @@ EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-
 
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
-[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。対象日と結果は[Actions履歴から確認](src/baibai_jobs/observability/watchdog.py)する。`us-market`、入力鮮度、Machine・Web・銘柄評価の受入は別に確認する。監視は実行・cancel・再dispatchを行わない。監視ジョブの成功は、判定と必要な通知を終えたという意味。経済取得で `MISSING` が届いたときは、対象runの各sourceの取得結果を確認する。全体が失敗でも受領済みのsourceがあるため、全件欠測とは限らず、取得済みの群を再起動しない。
+[watchdog](../.github/workflows/cloud-batch-watchdog.yml)の定期起動枠は毎日21:00 JST（市場・経済の取得）と翌01:00 JST（共通統合の `daily`）。[Actions履歴](src/baibai_jobs/observability/watchdog.py)から判定・通知するだけで、再実行や取消は行わない。`us-market`、入力鮮度、Machine・Web・銘柄評価の受入は別に確認する。経済の監視対象は全件取得（`economic all all`）だけ。[必要な系列だけを取り直して](#economic-acquisition)成功しても `MISSING` は解消しない。通知を消すために全件を再取得しない。
 
 | 通知 | 確認すること |
 | --- | --- |
@@ -321,18 +321,20 @@ JPXのsealはapplyで固定したbundle原本と、決算予定の全体/規制�
 
 ### 経済単独公開と失敗再開
 
-fresh正本＋固定handoffの受入→条件付きPUT/全bytes読戻し→seal→経済の全group inputの順。byte不変時は同ETag/leaseを確認し、初回検証済みの正本copyを再利用する。seal/input直前にも同ETag/leaseを確認し、読戻し経済入力からモデルを作る。取得グループの計画body/形式が同じなら、正本ETagや統合日だけが変わっても既発行stageをそのまま読む。そのETag・日付は発行時の記録で、次回取得の日付は取得ジョブが指定する。対象groupの本文・形式が変わった場合や未発行・欠損の組は発行する。L2失敗でL1を再PUT/rollbackしない。
+[共通日次の経済統合](src/baibai_jobs/integration/economic_sources.py)で、**今回のモデルが読む正本**と**次回の取得に使う入力**を分けて確認する。正本は `indicators.sqlite`。変更時は条件付きPUT後に全文を読み戻し、不変なら同じETagで検証したコピーを使う。`l1_published` は正本の確認までで、受領確定（`l1_sealed`）や全系列の取得を意味しない。
 
-取得用の経済scoped inputは、現pointerのmanifestとそこから実際に参照するSQLiteだけを使う。新pointerに直前manifestの正確なID/hashを1件だけ記録し、その新しい固定stageの全文を読戻してから、共通leaseのまま旧物件を退役する。新旧が同じ物理bodyなら消さない。異なるときは旧bodyの不在確認を先に行い、旧manifestは最後に消す。切り離した物件だけの一時的な通信失敗や不在未確認は `inputs_retirement_pending` に記録し、確認済みの正本利用と他groupの更新は続ける。該当groupだけ、次の世代へ進む前に同じ債務を解消する。切り離した物件へのGET/HEAD/DELETEは各一回だけ送る。そこでの403/429や分類できない応答、lease/現pointer/現役読戻しの異常はそのまま停止する。新旧に関係ないraw/別groupを探索・退役しない。pointer切替前に中断した未公開stageは別で、自動探索は行わない。
+| 同じ実行での結果 | 再開する箇所 |
+| --- | --- |
+| 正本の公開・読み戻しが不明 | 後段を止め、実際の内容を照合する。未確認のまま受領を確定せず、空DBや旧版を使わない。 |
+| 正本更新後、受領確定前に停止 | 新しい作業先で現行正本に同じ未確定の受領を適用する。同じ取得元の後続分を先に確定しない。 |
+| 次回の経済取得入力が「発行未確認」 | `inputs_publication_deferred` の `unconfirmed_group` は書込み済みの可能性があり、`not_attempted` は未試行。再送せず、次の共通日次で全グループを照合し、未完・変更分だけを発行する。 |
+| 旧入力の整理が未完（`inputs_retirement_pending`） | `verified_successor` は新入力を確認済み。`advance_blocked`（切替を保留）はそのグループだけ前回分を維持する。他のグループは進めてよい。 |
 
-有効化前に、稼働・待機中の旧checkout（v2 leaseを使える旧dailyを含む）とlocal手動処理を排出し、以後旧版からの経済公開・元SHAのActions再実行を行わない。v2 lease自体は旧v2対応publisherを止めない。取得側も#2965以前の送受信中のcopyを排出する。実行主体のR2 DeleteObject権限を別途確認する。新readerは選択済み旧stageの明示不在と実際のpointer前進に限り一度だけ最新へ移れる。固定stageの読戻しは別の版にすり替えない。
+「発行未確認」「切替を保留」は受領確定後の通知で、今回のL2は確認済みの正本で進められる。[次回の取得入力](src/baibai_jobs/acquisition/source_inputs.py)は内容・形式が同じなら再利用する。記録されたETag・日付は発行時のもので、次の取得日は取得ジョブが決める。
 
-- 公開/readback失敗: 後段を止め、実bytesを照合する。未確認ではsealせず空DB/旧値へfallbackしない。
-- PUT後/seal前: fresh runnerで未sealの同じ不変stageを再適用する。同sourceの後続watermarkを先に進めない。
-- seal後/input途中: 次cycleのfresh copy・新attemptで全groupを照合し、未完・差分だけを発行する。旧local出力を上書きしない。
-- A→同値A→Bの一括公開後の中断: 本文省略の中間stageがneeds_explicit_recoveryになり得る。元stage/hash・中断runのreadback・現正本/次inputを照合し、元時計/markerを変更しない。最新B/inputから前進できるが、新取得成功を旧stage採用の証明にしない。
+[旧入力の整理](src/baibai_jobs/acquisition/economic_input_retirement.py)は日次に任せる。切替前に旧版の実行・待機・手動処理を終え、実行主体のR2 DeleteObject権限を確認する。同じleaseを使える旧版から再実行しない。固定した受領を別の版で補わず、共有中の原本や未公開のstageを手動で消さない。403・429、整合性やleaseの異常を一時的な保留とみなさない。
 
-FRED確認state自体の欠落は[通常recheck-source](#経済原本)へ。他sourceへ同じ確認方式を広げない。
+同値確認の後に値が変わり、一括公開が中断した場合は、本文を省いた中間の受領が `needs_explicit_recovery` になり得る。元のstage・ハッシュと中断時の読み戻し結果を現行正本・次の入力に照らし、元の時刻や確定記録は変更しない。新規取得の成功は旧受領の採用を証明しない。FREDの確認記録自体が欠けた場合は[再確認の手順](#経済原本)へ。
 
 ## application DB を反映する
 
@@ -385,19 +387,16 @@ schemaが合わない・台帳を読めない場合に初期化や変換はし�
 <a id="economic-acquisition"></a>
 ### 経済原本
 
-[workflow](../.github/workflows/cloud-economic-sources-current.yml)は休場日もgroup別に取得し、部分受領をprivate stageへ保存する。限定再実行は所属groupとsource IDを指定する。
+[経済取得](../.github/workflows/cloud-economic-sources-current.yml)は休場日もグループ別に実行する。全体が失敗でも一部の受領が保存されることがある。[共通日次](#経済単独公開と失敗再開)の経済原本の確認で `completed_with_source_gaps` が出たら、統合は済んでいる。`source_gaps` で取得失敗と履歴の不足を分ける。
 
-経済L1の正本は `indicators.sqlite` 一件。日次統合は読んだ正本のETagを条件に更新し、実際の読戻しを確認してからhandoffを確定する。正本更新後にhandoff確定や次回入力の発行が止まった場合、古いDBには戻さず次回の通常統合を現行の正本と残っているhandoffから続ける。手動の `push-indicators` も固定 `.bak` を作らない。`pull-indicators` は受信サイズとSQLiteを検証し、取得したETagが置換直前も現行なら作業コピーを更新する。`push-indicators` はマージ前に正本のETagを指定して取得し、応答のETagと受信サイズを確認する。
-
-取得summaryの`failed`はHTTP試行件数ではない。`blocked_by_source_id`は先行sourceが止めた未試行分であり、自身のHTTP statusを持たない。status・例外型だけで拒否原因を断定せず、旧summaryの欠落診断や受付時計を推測しない。
-
-取得グループを調べるだけなら `uv run baibai-jobs acquire-economic groups`。本番で単一系列を取得し直す例：
+**必要な取得元だけを再実行する。** [取得結果](src/baibai_jobs/integration/economic_handoff.py)の `group` を `ECONOMIC_GROUP`、`sources[].source_id` を `SOURCE_ID` に指定する。`provider` や通知の `economic-` 付き名称を転記しない（例：`boj-bank-lending-yoy` のグループは `boj_timeseries` ではなく `boj`）。`blocked_by_source_id` がある行は先行する失敗で未試行。拒否・制限中は再送しない。
 
 ```bash
-GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-economic-sources-current.yml --ref main -f group=fred_csv -f source_id=fred-payems
+GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-economic-sources-current.yml --ref main \
+  -f "group=${ECONOMIC_GROUP:?}" -f "source_id=${SOURCE_ID:?}"
 ```
 
-特定系列の全履歴を手元の作業用DBに取得する必要がある場合だけ、`uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}" --db "${LOCAL_INDICATORS_COPY:?}"` を使う。本番の限定取得には不要。
+グループ一覧は `uv run baibai-jobs acquire-economic groups`。手動取得は指定しなければ実行作成日の日本日付が基準。過去の日付を照会できる取得元に限り、必要なら `-f asof=YYYY-MM-DD` を加える。手元の作業用DBで全履歴が必要な場合だけ `uv run baibai-jobs acquire-economic refresh "${SOURCE_ID:?}" --all-history --end "${END_DATE:?}" --db "${LOCAL_INDICATORS_COPY:?}"` を使う。
 
 H.15はBoardの自動取得用パッケージを1回読み、必要な観測日だけ保存する。空・HTML・拒否を別経路で埋めない。現行パッケージの終了予定（2027-03-31）までに後継の出所・単位・観測日・受領時刻を確認する。
 
