@@ -1,43 +1,22 @@
-"""企業調査の依頼・対象選定・固定入力の契約。保存先や時計は読まない。"""
+"""企業調査の依頼・対象コード・情報締切の契約。"""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import date, datetime
-from hashlib import sha256
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated, Literal, Self
 
 from pydantic import (
-    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
-    JsonValue,
     StringConstraints,
     model_validator,
 )
 
-from baibai_engine.investment_judgment.company_research.context import (
-    AvailableResearch,
-    CompanyContext,
-)
-from baibai_engine.investment_judgment.workflow.selection_policy import (
-    CURRENT_RESEARCH_CAPACITY,
-    ResearchCapacity,
-    validate_capacity,
-)
-from baibai_engine.machine_analysis.generation.contracts import ModelInputSlice, research_subjects
-from baibai_engine.machine_analysis.screening.contracts import (
-    DiscoverySelection,
-    ScreeningSelection,
-    validate_selection_generation,
-)
-from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.stocks import normalize_ticker
-from baibai_engine.primitives.time import JST
 
 
 def _ticker(value: object) -> str:
@@ -72,11 +51,8 @@ def validate_input_known_at(known_at: datetime, *, now: datetime) -> None:
         raise ValueError("input_known_at is after execution time")
 
 
-class _Contract(BaseModel):
+class ResearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class ResearchRequest(_Contract):
     text: Text
     scope: ResearchScope
     requested_tickers: tuple[Ticker, ...] = ()
@@ -91,173 +67,3 @@ class ResearchRequest(_Contract):
         if self.scope == "specified_stocks" and not self.requested_tickers:
             raise ValueError("specified_stocks requires requested tickers")
         return self
-
-
-class SelectedTarget(_Contract):
-    ticker: Ticker
-    purpose: Literal["new", "holding"]
-    rationale: Text
-    research_question: Text
-    key_risk: Text
-
-
-@dataclass(frozen=True, slots=True)
-class PopulationGroup:
-    """分類だけ。全社を実際に調査したとも、欠測を落選とも扱わない。"""
-
-    scope: str
-    technical_state: str | None
-    financial_state: str | None
-    tickers: tuple[str, ...]
-    models_recorded: Annotated[bool | None, Field(exclude_if=lambda v: v is None)] = None
-
-
-@dataclass(frozen=True, slots=True)
-class CaseScreening(ScreeningSelection):
-    """resultの明細は有限行のみ。全体の明細はsource_sha256が指す発行物に属する。"""
-
-    result: DiscoverySelection
-    source_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] = field(kw_only=True)
-    population_groups: tuple[PopulationGroup, ...] = field(kw_only=True)
-
-
-class GeneratedResearchInputsV5(_Contract):
-    """生成済みモデルの対象別コピー。旧runや可変storeを再計算しない。"""
-
-    generation: ModelInputSlice
-    screening_selection_id: Text | None = None
-    screening_selection: CaseScreening | None = None
-    screening_published_at: AwareDatetime | None = None
-    saved_market_context_assessment: dict[str, JsonValue] | None = None
-    saved_company_context: dict[Ticker, CompanyContext]
-
-    @model_validator(mode="after")
-    def fixed_policy(self) -> Self:
-        if self.generation.market != "JP":
-            raise ValueError("Japanese research inputs require a JP generation and selection")
-        present = (
-            self.screening_selection_id is not None,
-            self.screening_selection is not None,
-            self.screening_published_at is not None,
-        )
-        if any(present) and not all(present):
-            raise ValueError("screening identity, result and publication time must be paired")
-        if self.screening_selection is not None:
-            validate_selection_generation(
-                self.screening_selection, generation_id=self.generation.generation_id, market="JP"
-            )
-        return self
-
-
-class GeneratedResearchSelectionV5(_Contract):
-    """母集団の識別と有限Caseの証拠。対照は深掘りや提案対象ではない。"""
-
-    kind: Literal["research_selection"] = "research_selection"
-    schema_version: Literal[5] = 5
-    request: ResearchRequest
-    research_as_of: date
-    input_known_at: AwareDatetime
-    selection_summary: Text
-    targets: tuple[SelectedTarget, ...]
-    capacity: ResearchCapacity
-    inputs: GeneratedResearchInputsV5
-    comparison_tickers: tuple[Ticker, ...] = Field(default=(), exclude_if=lambda value: not value)
-
-    @model_validator(mode="after")
-    def fixed_inputs(self) -> Self:
-        _validate_subjects(self.request, self.targets)
-        validate_capacity(len(self.targets), self.capacity)
-        generation = self.inputs.generation
-        if self.request.scope == "discover_new" and self.inputs.screening_selection_id is None:
-            raise ValueError("discovery requires an explicit saved screening selection")
-        if set(generation.subjects) != set(research_subjects(generation, self.evidence_subjects())):
-            raise ValueError(
-                "model input scope must exactly cover targets and their shared contexts"
-            )
-        if self.research_as_of > self.input_known_at.astimezone(JST).date():
-            raise ValueError("research_as_of is after the input cutoff's JST date")
-        if generation.as_of > self.research_as_of:
-            raise ValueError("generation as_of is after research_as_of")
-        if generation.evaluation_time > self.input_known_at:
-            raise ValueError("generation evaluation_time is after input_known_at")
-        if (
-            self.inputs.screening_published_at is not None
-            and self.inputs.screening_published_at > self.input_known_at
-        ):
-            raise ValueError("screening publication is after input_known_at")
-        return self
-
-    def evidence_subjects(self) -> tuple[str, ...]:
-        return (*(t.ticker for t in self.targets), *self.comparison_tickers)
-
-    @model_validator(mode="after")
-    def fixed_company_context(self) -> Self:
-        if set(self.inputs.saved_company_context) != {target.ticker for target in self.targets}:
-            raise ValueError("saved company context must exactly cover selected targets")
-        for ticker, context in self.inputs.saved_company_context.items():
-            if isinstance(context.research, AvailableResearch):
-                record = context.research.record
-                if (
-                    record.document.ticker != ticker
-                    or record.document.as_of > self.research_as_of
-                    or record.recorded_at > self.input_known_at
-                ):
-                    raise ValueError("saved Research differs from ticker or cutoff")
-        return self
-
-    @model_validator(mode="after")
-    def explicit_comparisons(self) -> Self:
-        _validate_comparisons(
-            self.comparison_tickers, self.targets, self.inputs.screening_selection_id, self.capacity
-        )
-        return self
-
-
-def _validate_comparisons(
-    comparisons: tuple[str, ...],
-    targets: tuple[SelectedTarget, ...],
-    selection_id: str | None,
-    capacity: ResearchCapacity,
-) -> None:
-    # A separate evidence budget: do not recreate the full market by naming every company.
-    if len(comparisons) > min(
-        capacity.max_deep_research_targets, CURRENT_RESEARCH_CAPACITY.max_deep_research_targets
-    ):
-        raise ValueError("explicit comparison evidence exceeds this Case's research capacity")
-    if (
-        (comparisons and selection_id is None)
-        or len(set(comparisons)) != len(comparisons)
-        or set(comparisons).intersection(t.ticker for t in targets)
-    ):
-        raise ValueError(
-            "explicit screening comparisons require a publication and distinct non-target tickers"
-        )
-
-
-def _validate_subjects(request: ResearchRequest, targets: tuple[SelectedTarget, ...]) -> None:
-    tickers = {target.ticker for target in targets}
-    if len(tickers) != len(targets):
-        raise ValueError("selected tickers must be unique")
-    expected = "holding" if request.scope == "review_positions" else "new"
-    if any(target.purpose != expected for target in targets):
-        raise ValueError("selected purpose differs from request scope")
-    if request.requested_tickers and not tickers <= set(request.requested_tickers):
-        raise ValueError("selected tickers are outside the requested set")
-
-
-def parse_selection(payload: Mapping[str, object]) -> GeneratedResearchSelectionV5:
-    if payload.get("schema_version") != 5:
-        raise ValueError("expected a saved research selection (schema_version=5)")
-    return GeneratedResearchSelectionV5.model_validate(payload)
-
-
-def selection_payload_and_sha256(
-    selection: GeneratedResearchSelectionV5,
-) -> tuple[dict[str, object], str]:
-    """Return the same normalized document whose bytes produce the selection identity."""
-    payload = selection.model_dump(mode="json")
-    return payload, sha256(encode_json(payload).encode()).hexdigest()
-
-
-def selection_sha256(selection: GeneratedResearchSelectionV5) -> str:
-    return selection_payload_and_sha256(selection)[1]

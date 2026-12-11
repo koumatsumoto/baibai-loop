@@ -5,29 +5,25 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from baibai_engine.investment_judgment.workflow.selection import SelectedTarget
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.time import JST
 from tests.helpers.model_generation import generation, indexed_fixture_selection, publish_generation
 
 
-def selected_target(ticker="1234", purpose="new"):
-    return SelectedTarget(
-        ticker=ticker,
-        purpose=purpose,
-        rationale="合成例：根拠を比較した",
-        research_question="正常利益を確認できるか",
-        key_risk="一時利益の誤認",
-    )
-
-
 def seed_research_index(
-    runs: Path, now: datetime, *, tickers: tuple[str, ...] = ()
+    runs: Path,
+    now: datetime,
+    *,
+    tickers: tuple[str, ...] = (),
+    models: tuple[GeneratedModel, ...] | None = None,
 ) -> tuple[str, str]:
     """探索照会の索引はモデルの保存先に置き、App DBを必要としない。"""
     fixed = generation().model_copy(
         update={"as_of": now.astimezone(JST).date(), "evaluation_time": now - timedelta(minutes=1)}
     )
+    if models is not None:
+        fixed = fixed.model_copy(update={"models": models})
     publish_generation(fixed, path=runs)
     identity, selection = indexed_fixture_selection(fixed, tickers)
     ScreeningSelectionStore(runs).publish(identity, selection)

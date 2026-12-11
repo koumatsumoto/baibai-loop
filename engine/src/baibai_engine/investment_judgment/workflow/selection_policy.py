@@ -1,4 +1,4 @@
-"""深掘り件数の実行policy。構造型と保存済みpolicyを分ける。"""
+"""調査の目的と対象数に応じて、深掘りする件数の上限を決める。"""
 
 from typing import Literal
 
@@ -23,8 +23,3 @@ def research_capacity(scope: str, target_count: int) -> ResearchCapacity:
     ):
         return ResearchCapacity(max_deep_research_targets=target_count)
     return CURRENT_RESEARCH_CAPACITY
-
-
-def validate_capacity(target_count: int, capacity: ResearchCapacity) -> None:
-    if not 0 <= target_count <= capacity.max_deep_research_targets:
-        raise ValueError("selected targets exceed the saved research capacity")

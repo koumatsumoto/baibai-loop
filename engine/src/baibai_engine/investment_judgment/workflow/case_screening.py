@@ -1,13 +1,9 @@
-"""一度発行された探索から、Caseが実際に使った行と当時の母集団を固定する。"""
+"""米国株の調査で、保存した選抜と同じ世代のモデルを照合する。"""
 
 import sqlite3
-from collections import defaultdict
-from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime
-from pathlib import Path
 
-from baibai_engine.investment_judgment.workflow.selection import CaseScreening, PopulationGroup
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, ModelInputSlice
 from baibai_engine.machine_analysis.screening.contracts import (
     USDiscoverySelection,
@@ -20,7 +16,6 @@ from baibai_engine.machine_analysis.screening.selection_query import (
     find_publication_header,
     read_case_publication_from_connection,
 )
-from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,59 +105,3 @@ def validate_saved_us_candidate_models(
     ):
         raise ValueError("US financial candidate differs from its saved SEC model")
     return model, financial
-
-
-def read_case_screening(
-    selection_id: str, *, subjects: tuple[str, ...], known_at: datetime, path: Path
-) -> tuple[datetime, CaseScreening] | None:
-    if not path.is_file():
-        return None
-    with closing(connect_read_only(path)) as connection:
-        connection.execute("BEGIN")
-        return read_case_screening_from_connection(
-            connection, selection_id, subjects=subjects, known_at=known_at
-        )
-
-
-def read_case_screening_from_connection(
-    connection: sqlite3.Connection,
-    selection_id: str,
-    *,
-    subjects: tuple[str, ...],
-    known_at: datetime,
-    expected_generation_id: str | None = None,
-) -> tuple[datetime, CaseScreening] | None:
-    published = read_case_publication_from_connection(
-        connection,
-        selection_id=selection_id,
-        known_at=known_at,
-        expected_generation_id=expected_generation_id,
-    )
-    if published is None:
-        return None
-    published_at, digest, source = published
-    used = set(subjects)
-    result = source.result
-    if isinstance(result, USDiscoverySelection):
-        raise ValueError("Japanese case does not accept a US selection")
-    states: dict[tuple[str, str | None, str | None, bool | None], list[str]] = defaultdict(list)
-    # A planned row can explicitly have no models; absence of its identity is not equivalent.
-    for entry in result.rows:
-        states[
-            entry["screening_lane"],
-            entry["technical_state"],
-            entry["financial_state"],
-            entry["models_recorded"],
-        ].append(entry["ticker"])
-    finite = replace(result, rows=tuple(row for row in result.rows if row["ticker"] in used))
-    return published_at, CaseScreening(
-        generation_id=source.generation_id,
-        universe_tickers=source.universe_tickers,
-        result=finite,
-        price_inputs=source.price_inputs,
-        source_sha256=digest,
-        population_groups=tuple(
-            PopulationGroup(scope, tech, fin, tuple(value), models)
-            for (scope, tech, fin, models), value in states.items()
-        ),
-    )

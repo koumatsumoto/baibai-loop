@@ -2,7 +2,7 @@
 
 import pytest
 from tests.engine.investment_judgment.company_research.brief_data import NOW
-from tests.helpers.generated_selection import seed_generated_selection
+from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
@@ -11,7 +11,7 @@ from baibai_engine.investment_judgment.company_research.query import (
     research_catalog,
 )
 from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
-from baibai_engine.investment_judgment.workflow.selection import parse_selection, selection_sha256
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
 )
@@ -103,14 +103,12 @@ def test_display_excerpt_does_not_rewrite_fixed_selection_or_original_question(t
     question = "確認" * 130 + "元の数値や未解決の条件は原本で読む"
     app, runs = tmp_path / "app", tmp_path / "runs"
     context = _save(app, [question, "利益", "資金", "権利"])
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
-    original = selected.model_dump_json()
-    digest = selection_sha256(selected)
+    generation_id, selection_id = seed_research_index(runs, NOW, tickers=("1234",), models=())
     before = app.read_bytes(), runs.read_bytes()
     result = load_generated_selection_context(
-        request=selected.request,
-        generation_id=selected.inputs.generation.generation_id,
-        screening_selection_id=selected.inputs.screening_selection_id,
+        request=ResearchRequest(text="保存した根拠を確認", scope="discover_new"),
+        generation_id=generation_id,
+        screening_selection_id=selection_id,
         research_as_of=NOW.date(),
         known_at=NOW,
         runs_path=runs,
@@ -122,7 +120,10 @@ def test_display_excerpt_does_not_rewrite_fixed_selection_or_original_question(t
     assert brief["unresolved_questions"] == [question[:239] + "…", "利益", "資金"]
     assert brief["unresolved_questions_omitted"] == 1
     assert "candidate_tickers" not in result
-    parsed = parse_selection(selected.model_dump(mode="json"))
-    assert parsed.model_dump_json() == original
-    assert selection_sha256(parsed) == digest
+    assert result["generation_id"] == generation_id
+    assert result["screening_selection_id"] == selection_id
+    assert (
+        read_company_contexts(app, tickers=("1234",), as_of=NOW.date(), known_at=NOW)["1234"]
+        == context
+    )
     assert (app.read_bytes(), runs.read_bytes()) == before
