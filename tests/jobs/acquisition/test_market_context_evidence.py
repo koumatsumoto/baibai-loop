@@ -130,6 +130,9 @@ def test_stage_download_exact_manifest_and_read_without_refetch(tmp_path, monkey
         ("empty_bars", "missing"),
         ("all_quotes_missing", "missing"),
         ("partial_quotes", "ok"),
+        ("null_close", "missing"),
+        ("one_null_close", "ok"),
+        ("change_only", "ok"),
         ("bars", "ok"),
         ("provider_error", "failed"),
     ],
@@ -151,10 +154,25 @@ def test_retained_assessment_input_needs_an_observation(
             ],
             missing_count=2,
         )
+    elif response in ("null_close", "one_null_close", "change_only"):
+        value.request_parameters["symbols"] = ["CME:SYNTH"]
+        payload.update(missing=[], missing_count=0)
+        payload["data"]["CME:SYNTH"]["close"] = None
+        if response == "one_null_close":
+            value.request_parameters["symbols"].append("TSE:SYNTH")
+            payload["data"]["TSE:SYNTH"] = {"close": 12}
+            payload["count"] = 2
+        elif response == "change_only":
+            value.request_parameters["columns"] = ["change"]
+            payload["data"]["CME:SYNTH"] = {"change": 0}
     path = tmp_path / "capture.json"
     path.write_text(value.model_dump_json(by_alias=True))
     directory = tmp_path / "retained"
-    evidence.prepare([path], directory)
+    packet_report = evidence.prepare([path], directory)
+    if response in ("null_close", "one_null_close", "change_only"):
+        assert packet_report["sources"][0]["status"] == (
+            "ok" if response == "change_only" else "failed"
+        )
     store = MemoryR2Store()
     monkeypatch.setattr(evidence, "Boto3R2Store", lambda **_: store)
     assert (
@@ -183,6 +201,59 @@ def test_retained_assessment_input_needs_an_observation(
         "failed" if response == "provider_error" else "received"
     )
     assert AssessmentInput.model_validate(output["assessment_input"]).status == expected_status
+    if response in ("null_close", "one_null_close"):
+        rows = {row["symbol"]: row for row in output["observation"]["observations"]}
+        assert rows["CME:SYNTH"]["status"] == "missing_or_invalid_close"
+        if response == "one_null_close":
+            assert rows["TSE:SYNTH"]["fields"]["close"] == 12
+
+
+@pytest.mark.parametrize("keep_earlier", [False, True])
+def test_exact_market_read_never_uses_a_future_bucket_as_the_latest_price(
+    tmp_path, monkeypatch, capsys, keep_earlier
+):
+    value = capture(bars=True)
+    bars = value.result.structured_content["bars"]
+    if not keep_earlier:
+        del bars[0]
+    bars[-1]["t"] = int((CLOCK + timedelta(minutes=5)).timestamp())
+    value.result.structured_content["count"] = len(bars)
+    path = tmp_path / "capture.json"
+    path.write_text(value.model_dump_json(by_alias=True))
+    directory = tmp_path / "retained"
+    report = evidence.prepare([path], directory)
+    store = MemoryR2Store()
+    monkeypatch.setattr(evidence, "Boto3R2Store", lambda **_: store)
+    assert (
+        evidence.main(
+            ["stage", "--directory", str(directory), "--stage-id", MARKET_GROUP + "-assessment"]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert (
+        evidence.main(
+            [
+                "read",
+                "--directory",
+                str(directory),
+                "--receipt-id",
+                value.receipt_id,
+                "--sha256",
+                value.digest(),
+            ]
+        )
+        == 0
+    )
+    output = json.loads(capsys.readouterr().out)
+    assert report["sources"][0]["status"] == "failed"
+    assert output["assessment_input"]["status"] == ("ok" if keep_earlier else "failed")
+    view = output["observation"]
+    assert view["unusable_bar_count"] == 1
+    assert view["latest_bar_status"] == "future_bar_timestamp"
+    assert view["bars"] == (bars[:1] if keep_earlier else [])
+    assert view["last_bar_at"] is None
+    assert view["last_bar_may_change"] is False
 
 
 @pytest.mark.parametrize(

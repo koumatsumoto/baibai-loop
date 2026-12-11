@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
-import { Pie, PieChart, ResponsiveContainer, Tooltip, type TooltipContentProps } from 'recharts'
 
 import { pageReads } from '../api/page-reads'
 import type {
@@ -23,7 +22,7 @@ import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { EMPTY, formatJstDateTime, formatPct, formatUnitPriceYen, formatYen } from '../lib/format'
+import { EMPTY, formatJstDateTime, formatPct, formatUnitPriceYen } from '../lib/format'
 import { cn } from '../lib/utils'
 
 function holdingQuantityNotice(unresolved: boolean): string | null {
@@ -37,31 +36,10 @@ const HINT = {
   outcomes: '記録済みの税・費用を反映した return を、同じ期間の配当込み TOPIX と比べた結果。未報告の税・費用は含まない。短期の数字で方針を変えるためではなく、見積りが実現と合っているかを年単位で確かめるために置いている。',
 } as const
 
-const allocationLabels: Record<string, string> = {
-  holdings: '保有株式',
-  available: '現金',
-  reserved: '予約',
-}
-
-export function AllocationTooltip({ active, payload }: Pick<TooltipContentProps, 'active' | 'payload'>) {
-  if (!active || !payload?.length) return null
-  const rows = payload.flatMap(({ type, name, value }) =>
-    type !== 'none' && name && typeof value === 'number' && Number.isFinite(value)
-      ? [{ name: String(name), value }]
-      : [],
-  )
-  if (rows.length === 0) return null
-  return (
-    <div className="grid min-w-32 items-start gap-1.5 rounded-lg border border-border/50 bg-background px-2.5 py-1.5 text-xs shadow-xl">
-      {rows.map(({ name, value }, index) => (
-        <div className="flex w-full min-w-40 items-center justify-between gap-4" key={index}>
-          <span className="text-muted-foreground">{allocationLabels[name] ?? name}</span>
-          <span className="font-mono font-medium tabular-nums">{formatYen(value)}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
+// Keep the totals and holding/return tables available if the optional chart chunk is unavailable.
+const AllocationChart = lazy(() => import('../components/AllocationChart').catch(() => ({
+  default: () => <p className="absolute inset-x-0 bottom-0 text-center text-xs text-muted-foreground">配分図を読み込めません。金額は内訳で確認できます。</p>,
+})))
 
 export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
   const {
@@ -74,9 +52,9 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
   } = data
   const allocation = total !== null && holdingsValue !== null && available !== null && reserved !== null
     ? [
-        { key: 'holdings', name: '保有株式', value: holdingsValue, fill: 'var(--chart-1)' },
-        { key: 'available', name: allocationLabels.available, value: available, fill: 'var(--chart-2)' },
-        { key: 'reserved', name: '予約', value: reserved, fill: 'var(--chart-3)' },
+        { key: 'holdings', value: holdingsValue, fill: 'var(--chart-1)' },
+        { key: 'available', value: available, fill: 'var(--chart-2)' },
+        { key: 'reserved', value: reserved, fill: 'var(--chart-3)' },
       ]
     : []
   const hasAllocation = allocation.some((item) => item.value > 0)
@@ -116,14 +94,9 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
           )}
           <div className="relative mx-auto min-h-[230px] w-full max-w-[360px] flex-1">
             {hasAllocation ? (
-              <div className="flex h-full w-full aspect-video justify-center text-xs [&_.recharts-layer]:outline-hidden [&_.recharts-sector]:outline-hidden [&_.recharts-surface]:outline-hidden">
-                <ResponsiveContainer initialDimension={{ width: 320, height: 200 }}>
-                  <PieChart accessibilityLayer>
-                    <Tooltip content={AllocationTooltip} />
-                    <Pie data={allocation} dataKey="value" innerRadius={80} isAnimationActive={false} nameKey="key" outerRadius={100} paddingAngle={2} stroke="var(--chart-edge)" strokeLinejoin="round" strokeWidth={1} />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
+              <Suspense fallback={null}>
+                <AllocationChart allocation={allocation} />
+              </Suspense>
             ) : (
               <div className="grid h-full place-items-center text-sm text-muted-foreground">配分データなし</div>
             )}
@@ -151,7 +124,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
           {[
             { label: '総資産', value: data.total_capital_yen, detail: holdingDetail, color: 'bg-foreground', tone: 'plain' as const, sign: false },
             { label: '保有株式', value: data.holdings_market_value_yen, detail: data.deployed_pct === null ? '評価額' : `総資産の ${formatPct(data.deployed_pct)}`, color: 'bg-chart-1 ring-1 ring-chart-edge ring-inset', tone: 'plain' as const, sign: false },
-            { label: allocationLabels.available, value: data.available_cash_yen, detail: data.cash_pct === null ? '受渡済み資金とは別' : `総資産の ${formatPct(data.cash_pct)}・受渡未照合`, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset', tone: 'plain' as const, sign: false },
+            { label: '現金', value: data.available_cash_yen, detail: data.cash_pct === null ? '受渡済み資金とは別' : `総資産の ${formatPct(data.cash_pct)}・受渡未照合`, color: 'bg-chart-2 ring-1 ring-chart-edge ring-inset', tone: 'plain' as const, sign: false },
             { label: '予約', value: data.reserved_cash_yen, detail: data.reserved_pct === null ? '確保済みの現金' : `総資産の ${formatPct(data.reserved_pct)}`, color: 'bg-chart-3 ring-1 ring-chart-edge ring-inset', tone: 'plain' as const, sign: false },
             { label: '評価損益', value: hasPnl ? unrealizedPnlYen : null, detail: unrealizedPnlPct === null ? '取得原価に対する損益' : `取得原価比 ${formatPct(unrealizedPnlPct, { sign: true })}`, color: null, tone: 'pnl' as const, sign: true },
             { label: '累積確定損益', value: data.realized_gross_pnl_yen, detail: '台帳開始以来の売却損益・税／手数料控除前', color: null, tone: 'pnl' as const, sign: true },

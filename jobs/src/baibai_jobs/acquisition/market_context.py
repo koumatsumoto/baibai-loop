@@ -61,7 +61,7 @@ def prepare(
                 return False
             if "observations" in observation:
                 return all(item["status"] == "received" for item in observation["observations"])
-            return bool(observation["bars"])
+            return bool(observation["bars"]) and not observation.get("unusable_bar_count")
         except (KeyError, TypeError, ValueError):
             return False
 
@@ -100,7 +100,9 @@ def read_exact(database: Path, receipt_id: str, digest: str) -> dict[str, object
         with database.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != origin["receipt_sha256"]:
                 raise ValueError("market local copy differs from retained handoff")
-    if observation["status"] == "failed":
+    if observation["status"] == "failed" or (
+        observation.get("unusable_bar_count") and not observation["bars"]
+    ):
         input_status = "failed"
     elif observation.get("bars") or any(
         item["status"] == "received" for item in observation.get("observations", ())
