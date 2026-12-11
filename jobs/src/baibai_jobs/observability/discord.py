@@ -375,7 +375,7 @@ def render_message(
         if jp_daily_bars_incomplete:
             details.append("公開受入: incomplete_coverage / jquants.daily_bars")
     if (integration_report or {}).get("economic_l1_published") is True:
-        details.append("経済L1: 公開・読戻し済み（後段L2の成否とは独立）")
+        details.append("経済L1: 正本を読戻し確認（新規受領の有無とは別）")
     source_failures = render_source_failures(integration_report or {})
     machine = notice.get("machine")
     retirement_failed = (
@@ -390,7 +390,15 @@ def render_message(
         details.append(f"次回の経済取得入力: 発行未確認 / {group} / {reason}")
         if outcome == OUTCOME_OK:
             outcome = OUTCOME_DEGRADED
-    if outcome == OUTCOME_OK and (source_failures or retirement_failed):
+    pending = (integration_report or {}).get("economic_inputs_retirement_pending")
+    blocked = (
+        sum(state == "advance_blocked" for state in pending.values())
+        if isinstance(pending, Mapping)
+        else 0
+    )
+    if blocked:
+        details.append(f"次回の経済取得入力: {blocked}グループの切替を保留（前回分を維持）")
+    if outcome == OUTCOME_OK and (source_failures or retirement_failed or blocked):
         outcome = OUTCOME_DEGRADED
     if retirement_failed:
         details.append("旧Machine転送ファイル: 削除未完了（現行は公開済み）")
@@ -452,6 +460,7 @@ def combined_integration_report(
         "handoffs": handoffs,
         "economic_l1_published": economic.get("l1_published"),
         "economic_inputs_publication_deferred": economic.get("inputs_publication_deferred"),
+        "economic_inputs_retirement_pending": economic.get("inputs_retirement_pending"),
     }
 
 

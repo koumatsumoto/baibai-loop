@@ -426,6 +426,12 @@ def test_read_retained_quote_requires_available_at_actual_cutoff(capsys, monkeyp
     assert capsys.readouterr() == ("", "FAIL US native daily close\n")
     assert store.get_keys == [key]
     assert not store.put_keys
+    # A completed response without this listing is not a known absence before the close.
+    day["missing"] = [day["bars"].pop()["asset_id"]]
+    store.store_object(key, canonical_json(day).encode())
+    raw["cutoff_at"] = "2026-11-27T17:30:00Z"  # Still trading; early close is 18:00Z.
+    assert author(_read_retained_quote(raw), now=_PUBLISHED) == 2
+    assert capsys.readouterr() == ("", "FAIL US native daily close\n")
 
 
 def test_targeted_retained_daily_report_cannot_claim_a_pinned_selection(screening):

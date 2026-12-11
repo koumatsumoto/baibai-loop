@@ -154,6 +154,46 @@ def test_fixed_head_survives_new_acquisition_and_missing_days_are_explicit(tmp_p
     assert first.identity.descriptor["summary"]["unavailable_days"] == 1
 
 
+def test_partial_financial_day_keeps_identified_companies_and_does_not_relabel_old_rows(tmp_path):
+    from baibai_jobs.integration.financial_native import rebuild_saved_input
+
+    store = MemoryR2Store()
+    owner = FinancialL1(store, tmp_path / "native")
+    owner.initialize()
+    b = {"Code": "13020", "DiscDate": str(DAY), "DiscNo": "2", "Sales": 90}
+    owner.commit([attempt("original", extra=(b,))])
+    old = owner.fixed()
+    before = model_input(store, old, as_of=DAY, evaluated_at=AT)
+    assert [(d.ticker, d.sales) for d in before.documents] == [("1301", 1), ("1302", 90)]
+
+    later = AT + timedelta(hours=1)
+    bad = {**b, "DiscNo": None, "Sales": 999}
+    corrected = attempt("current", at=later, value=3, extra=(bad,))
+    owner.commit([corrected])
+    fixed = owner.fixed()
+    current = model_input(store, fixed, as_of=DAY, evaluated_at=later)
+    assert [(d.ticker, d.disclosure_number, d.sales) for d in current.documents] == [
+        ("1301", "1", 3)
+    ]
+    summary = current.identity.descriptor["summary"]
+    assert (summary["partial_days"], summary["normal_empty_days"], summary["unavailable_days"]) == (
+        1,
+        0,
+        0,
+    )
+    assert summary["unresolved_ranges"] == [{"start": str(DAY), "end": str(DAY)}]
+    assert current.identity != before.identity
+    (retained,) = fixed.requests(store, days=(DAY,))
+    assert retained.request is not None
+    assert retained.request.pages == corrected.pages
+    assert retained.request.records()[-1] == bad
+    rebuilt = rebuild_saved_input(
+        store, current.identity, start=DAY, end=DAY, output=tmp_path / "cold"
+    )
+    assert (rebuilt["rows"], rebuilt["partial"], rebuilt["unavailable"]) == (1, 1, 0)
+    assert model_input(store, old, as_of=DAY, evaluated_at=AT).documents == before.documents
+
+
 def test_same_value_confirmation_after_evaluation_clock_is_not_used(tmp_path):
     store = MemoryR2Store()
     owner = FinancialL1(store, tmp_path / "native")

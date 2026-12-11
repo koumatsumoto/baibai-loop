@@ -536,6 +536,8 @@ def retained_sip_daily_close(
 ) -> _RetainedAlpacaSipDailyClose:
     """Project one exact saved listing's nonzero post-close observation available at cutoff."""
     day = proof.day
+    if cutoff < day.closed_at:
+        raise ValueError("retained SIP session had not closed by the research cutoff")
     for bar in (*day.bars, *day.zero_volume):
         if bar.instrument_id != instrument_id:
             continue

@@ -493,10 +493,39 @@ def test_next_economic_acquisition_input_defer_preserves_current_publication():
         step_outcomes={"machine-publication": "success", "portfolio-views": "success"},
     )
     assert "[DEGRADED]" in message
-    assert "経済L1: 公開・読戻し済み" in message
+    assert "経済L1: 正本を読戻し確認" in message
     assert "次回の経済取得入力: 発行未確認 / economic-fred_csv / http_503" in message
     assert "Machine・Lake公開 成功" in message
     assert "日本株のモデル生成: 2社 / 11件 / 探索母集団2社" in message
+
+
+@pytest.mark.parametrize(
+    ("state", "outcome", "label", "blocked"),
+    [
+        ("verified_successor", "ok", "[OK]", False),
+        ("advance_blocked", "ok", "[DEGRADED]", True),
+        ("advance_blocked", "failed", "[FAILED]", True),
+        ("advance_blocked", "cancelled", "[CANCELLED]", True),
+    ],
+)
+def test_economic_next_input_only_reports_a_blocked_advance(state, outcome, label, blocked):
+    report = discord.combined_integration_report(
+        {}, {"l1_published": True, "inputs_retirement_pending": {"economic-boj": state}}
+    )
+    message = render_message(
+        outcome=outcome,
+        asof="2026-12-11",
+        failed_steps=[],
+        notice={"models_ready": True},
+        url=RUN_URL,
+        integration_report=report,
+        step_outcomes={"machine-publication": "success"},
+    )
+    assert message.startswith(f"**{label}")
+    assert "経済L1: 正本を読戻し確認" in message
+    assert "Machine・Lake公開 成功" in message
+    assert ("1グループの切替を保留" in message) is blocked
+    assert "economic-boj" not in message
 
 
 def test_successful_integration_notice_keeps_deferred_input_and_real_source_day():
@@ -906,7 +935,7 @@ def test_l1_success_and_fixed_date_survive_a_later_l2_failure(tmp_path, monkeypa
     )
     message = _sent(transport)
     assert "対象日: 2026-11-05" in message
-    assert "経済L1: 公開・読戻し済み" in message
+    assert "経済L1: 正本を読戻し確認" in message
     assert "[FAILED]" in message
     assert "日本株のモデル生成: 3686社" not in message
 
