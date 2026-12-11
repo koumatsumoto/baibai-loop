@@ -553,6 +553,39 @@ def test_partial_same_request_scope_fetches_only_unverified_groups(run, partial_
     assert read_alpaca_sip_day(store, session=_FRI) == repaired
 
 
+@pytest.mark.parametrize(
+    ("http_status", "covered"),
+    [(401, False), (403, False), (429, False), (503, False), (403, True)],
+)
+def test_raw_sip_stop_preserves_cached_split_or_defers_new_requests(
+    run, partial_day, monkeypatch, http_status, covered
+):
+    stamp, _, _, previous = partial_day
+    if covered:
+        # Reuse the already-verified split without consulting the provider.
+        check = us_market_daily.split_acquisition_status
+        monkeypatch.setattr(
+            us_market_daily,
+            "split_acquisition_status",
+            lambda *a, **kw: replace(check(*a, **kw), status="covered"),
+        )
+
+    def refuse_raw(request, _symbols):
+        return _whole(request, {}, status=http_status, fields={"Retry-After": "120"})
+
+    def no_live_split(request, _store):
+        pytest.fail(f"raw SIP paused, but split requested {request.url.path}")
+
+    code, report, _, store = run(
+        stamp, received_at=None, bars_reply=refuse_raw, split_reply=no_live_split
+    )
+    assert code == 0
+    assert report["sip_prices"]["http_errors"] == [http_status]
+    assert report["sip_prices"]["requests_stopped"] is True
+    assert read_alpaca_sip_day(store, session=_FRI) == previous
+    assert report["split_technical"] == ("covered" if covered else "not_attempted:sip_paused")
+
+
 def test_partial_same_count_changed_identity_uses_independent_prices(run, partial_day):
     stamp, assets, store, saved = partial_day
     assets[27] = _asset(200, "S27")
@@ -667,7 +700,7 @@ def test_unverified_price_attempt_reports_known_scope_while_master_moves_forward
         "zero_volume": 0,
         "missing": 0,
         "unverified": expected,
-        **({"http_errors": [403]} if cause != "nonterminal_page" else {}),
+        **({"http_errors": [403], "requests_stopped": True} if cause != "nonterminal_page" else {}),
         **(
             {"provider_reason": "recent_sip_data_not_permitted"}
             if cause == "recent_sip_denied"

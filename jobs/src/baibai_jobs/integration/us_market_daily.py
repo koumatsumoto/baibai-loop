@@ -229,6 +229,8 @@ def _save_previous_prices(
         }
     else:
         result = {**_receipts("partial" if stored.day.unverified else "saved", stored.day), **basis}
+    if received.requests_stopped:
+        result["requests_stopped"] = True
     if http_failures:
         result["http_errors"] = sorted({failure.status_code for failure in http_failures})
         if reason := next(
@@ -305,6 +307,7 @@ def _refresh_split_starter(
     listing_bytes: bytes | None,
     raw: SavedAlpacaSIPDay | None,
     master_stopped: bool,
+    sip_stopped: bool,
     run_created_at: datetime,
     credentials: AlpacaCredentials,
     transport: BaseTransport,
@@ -343,6 +346,8 @@ def _refresh_split_starter(
     )
     if disposition.status != "acquire":
         return disposition.status
+    if sip_stopped:
+        return "not_attempted:sip_paused"
     if listing_bytes is None:
         return "current_targets_unavailable"
     source = acquire_us_split_starter(
@@ -676,6 +681,7 @@ def run_us_market_daily(
             listing_bytes=listing_bytes,
             raw=raw,
             master_stopped=master_stopped,
+            sip_stopped=prices.get("requests_stopped") is True,
             run_created_at=run_created_at,
             credentials=credentials,
             transport=transport,

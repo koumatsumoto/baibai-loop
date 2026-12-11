@@ -53,6 +53,7 @@ class USDailyPriceCollection:
     plan: USDailyPricePlan
     receipts: tuple[USPriceBatchReceipt, ...]
     session_close_at: datetime
+    requests_stopped: bool = False
 
     @property
     def fully_observed(self) -> bool:
@@ -251,4 +252,4 @@ def collect_planned_us_daily_prices(
                 429,
             }
         receipts.append(USPriceBatchReceipt(capture, coverage))
-    return USDailyPriceCollection(plan, tuple(receipts), closed_at)
+    return USDailyPriceCollection(plan, tuple(receipts), closed_at, requests_stopped=stop)
