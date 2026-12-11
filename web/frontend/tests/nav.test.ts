@@ -1,15 +1,25 @@
 import { createElement, isValidElement } from 'react'
 import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server'
-import { createMemoryRouter, matchRoutes, MemoryRouter, Navigate, RouterProvider } from 'react-router'
+import { createMemoryRouter, matchRoutes, MemoryRouter, Navigate, NavigationType, RouterProvider } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { OpportunityItem, OpportunityView } from '../src/api/types'
 
 import { AppShell } from '../src/components/AppShell'
-import { ACTIONS_URL } from '../src/lib/nav'
+import { ACTIONS_URL, shouldStartAtTop } from '../src/lib/nav'
 import { applicationRoutes } from '../src/routes'
 
 describe('shared primary navigation', () => {
+  it.each([
+    [NavigationType.Push, '/portfolio', true],
+    [NavigationType.Push, '/opportunities/us?assessment=123', false],
+    [NavigationType.Push, '/opportunities/jp?assessment=321#countercase', false],
+    [NavigationType.Pop, '/portfolio', false],
+    [NavigationType.Replace, '/opportunities/jp', false],
+  ] as const)('resets scroll only for a new page: %s %s', (action, target, reset) => {
+    expect(shouldStartAtTop('/opportunities/us', new URL(target, 'https://example.com'), action)).toBe(reset)
+  })
+
   it('opens a market evaluation at home, with no account or proposal as its default', () => {
     const element = matchRoutes(applicationRoutes, '/')?.at(-1)?.route.element
     expect(isValidElement(element) && element.type).toBe(Navigate)

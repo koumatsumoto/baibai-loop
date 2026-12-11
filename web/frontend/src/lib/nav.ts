@@ -1,8 +1,13 @@
-import { matchPath } from 'react-router'
+import { matchPath, type Location, type NavigationType } from 'react-router'
 
 // Run history and step logs stay on GitHub; the serving Worker does not fetch them.
 export const ACTIONS_URL =
   'https://github.com/koumatsumoto/baibai-loop/actions/workflows/cloud-daily-batch-current.yml'
+
+// History restoration, report selection and fragment links each own their scroll position.
+export function shouldStartAtTop(previousPath: string, next: Pick<Location, 'pathname' | 'hash'>, navigation: NavigationType) {
+  return navigation === 'PUSH' && previousPath !== next.pathname && !next.hash
+}
 
 interface NavTab {
   readonly to: string
