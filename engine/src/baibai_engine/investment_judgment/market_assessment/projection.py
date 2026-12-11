@@ -80,7 +80,7 @@ def assessment_projection(record: StoredAssessment | None, *, as_of: date) -> di
             if section.get("risk_environment")
             for value in section["risk_environment"].get("falsifiers", [])
         )
-        uncertainty = connection.get("estimate_caveats", []) + connection.get("sizing_cautions", [])
+        uncertainty = connection.get("estimate_caveats", [])
         implications = connection.get("research_priority_hints", []) + connection.get(
             "sector_tilts", []
         )

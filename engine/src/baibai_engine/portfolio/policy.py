@@ -31,9 +31,7 @@ class PolicyConfig(TypedDict):
     valuation: ValuationPolicy
 
 
-# 資本額は ledger event から再計算する。ここには状態を置かず、判断時に適用する
-# warning line と注文制約だけを置く。
-# 保存済み提案の policy hash を変えないため、型を付けても辞書の表現を保つ。
+# 資金配分は本人が決めるため、残高や集中度の警告は銘柄の選定・割安評価に使わない。
 PORTFOLIO_POLICY: PolicyConfig = {
     "cash_management": {
         "dry_powder_warning_pct": 20.0,

@@ -395,6 +395,7 @@ def test_historical_synthesis_keeps_the_claim_counter_evidence_and_interactions(
         StoredAssessment.from_payload(original), as_of=date(2026, 7, 19)
     )
     synthesis = projection["synthesis"]
+    assert projection["uncertainties"] == original["connection"]["estimate_caveats"]
     assert synthesis["interactions"] == original["synthesis"]["interactions"]
     assert {force["force_id"] for force in synthesis["dominant_forces"]} == {
         "rates-repricing",
