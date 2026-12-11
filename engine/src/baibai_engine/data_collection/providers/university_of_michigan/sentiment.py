@@ -84,8 +84,8 @@ def parse_umich_table(text: str, *, start: date, end: date) -> NativeRecords:
     records: dict[date, list[dict[str, object]]] = defaultdict(list)
     has_dated_row = False
     for row in reader:
-        if None in row:
-            raise IndicatorsProviderError("UMich table row has more fields than its header")
+        if None in row or None in row.values():
+            raise IndicatorsProviderError("UMich table row does not match its columns")
         observed_at = _observed_at(row)
         has_dated_row = True
         if start <= observed_at <= end:

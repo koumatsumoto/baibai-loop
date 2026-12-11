@@ -34,6 +34,7 @@ def test_blank_month_revises_value_but_header_only_history_keeps_confirmed_data(
     replies = iter(
         [
             "Month,YYYY,ICS_ALL,unused\nMay,2026,50,kept\nJune,2026,51,other\n",
+            "Month,YYYY,ICS_ALL,unused\nMay,2026\nJune,2026,51,other\n",
             "Month,YYYY,ICS_ALL,unused\nMay,2026,,kept\nJune,2026,51,other\n",
             "Month,YYYY,ICS_ALL,unused\n",
             "Month,YYYY,ICS_ALL,unused\nApril,2026,49,elsewhere\n",
@@ -46,6 +47,9 @@ def test_blank_month_revises_value_but_header_only_history_keeps_confirmed_data(
         (first, 50.0),
         (second, 51.0),
     ]
+    failed = window.refresh()
+    assert isinstance(failed, acquisition.SourceRefreshFailure)
+    assert window.values() == [(first, 50.0), (second, 51.0)]
     assert isinstance(window.refresh(), acquisition.SourceRefreshSuccess)
     assert window.values() == [(second, 51.0)]
     with closing(db.open_read_only_connection(path)) as connection:

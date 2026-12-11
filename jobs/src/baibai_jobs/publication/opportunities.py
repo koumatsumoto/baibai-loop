@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import sys
+from collections.abc import Iterable
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -53,11 +54,20 @@ def project_current(path: Path, market: Market, *, published_at: datetime) -> Ma
     return _project(read_current(path, market), market, published_at=published_at)
 
 
+def _require_reviewed_by(records: Iterable[ReviewedOpportunity], instant: datetime) -> None:
+    if instant.utcoffset() is None:
+        raise ValueError("publication time must be timezone-aware")
+    cutoff = instant.astimezone(UTC)
+    if any(row.review.reviewed_at.astimezone(UTC) > cutoff for row in records):
+        raise ValueError("publication precedes the completed review")
+
+
 def _project(
     records: tuple[ReviewedOpportunity, ...], market: Market, *, published_at: datetime
 ) -> MarketView:
-    if market not in ("JP", "US") or published_at.utcoffset() is None:
-        raise ValueError("a supported market and an aware publication time are required")
+    if market not in ("JP", "US"):
+        raise ValueError("a supported market is required")
+    _require_reviewed_by(records, published_at)
     items = [record.public_view() for record in records]
     status: Literal["ready", "empty"] = "ready" if items else "empty"
     generation = _version({"schema_version": 1, "market": market, "status": status, "items": items})
@@ -138,7 +148,7 @@ def _records(saved: SavedObject, market: Market) -> tuple[ReviewedOpportunity, .
     return records
 
 
-def stage_reviewed(path: Path, market: Market, *, private: ServingStore) -> str:
+def stage_reviewed(path: Path, market: Market, *, private: ServingStore, now: datetime) -> str:
     """Merge reviewed changes, never replace a market with a partial or empty local database."""
     incoming = read_current(path, market)
     if not incoming:
@@ -151,6 +161,7 @@ def stage_reviewed(path: Path, market: Market, *, private: ServingStore) -> str:
         previous = current.get(instrument)
         if previous is None or accept_revision(previous, row):
             current[instrument] = row
+    _require_reviewed_by(current.values(), now)
     records = [current[k].model_dump(mode="json") for k in sorted(current)]
     payload = encode_json({"schema_version": 1, "market": market, "records": records}).encode()
     if before is None or before.payload != payload:
@@ -200,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
             private = Boto3R2Store(bucket=os.environ.get("R2_STORES_BUCKET") or "baibai-stores")
             stack.callback(private.close)
             if args.stage_reviewed:
-                result = stage_reviewed(args.store, args.market, private=private)
+                result = stage_reviewed(args.store, args.market, private=private, now=now)
             else:
                 serving = Boto3R2Store(
                     bucket=os.environ.get("R2_SERVING_BUCKET") or "baibai-serving"

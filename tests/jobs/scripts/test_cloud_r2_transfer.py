@@ -296,6 +296,33 @@ def test_indicator_download_refuses_unproven_body(tmp_path, operation, failure):
     assert not list(root.glob(".r2-transfer.*"))
 
 
+def test_failed_indicator_version_check_preserves_local_copy_without_claiming_a_conflict(tmp_path):
+    root = _fake_repo(tmp_path)
+    bin_dir, log = _fake_aws(tmp_path)
+    env = _environment(bin_dir, log)
+    env["AWS_FAKE_FAIL_HEAD_KEY"] = "indicators.sqlite"
+    local_path = root / "stores/market_context/indicators.sqlite"
+    local_path.parent.mkdir(parents=True)
+    local = _indicator_fixture(local_path, "old")
+
+    result = subprocess.run(
+        [root / "jobs/scripts/r2_transfer.sh", "pull-indicators"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    assert "generation could not be checked" in result.stderr
+    assert "changed on R2" not in result.stderr
+    assert "synthetic-private-value" not in result.stdout + result.stderr
+    assert local_path.read_bytes() == local
+    assert [c.split()[:2] for c in _transfer_commands(log)] == [
+        ["s3api", "get-object"],
+        ["s3api", "head-object"],
+    ]
+
+
 def test_indicator_pull_installs_the_get_response_still_current_at_install(tmp_path):
     root = _fake_repo(tmp_path)
     bin_dir, log = _fake_aws(tmp_path)
