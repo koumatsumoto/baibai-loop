@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from baibai_engine.data_collection.providers.edinet.list_projection import (
-    document_list_rechecked_asof,
+    document_list_rechecker,
     project_document_list,
 )
 from baibai_engine.data_collection.providers.edinet.receipts import EdinetListReceipt
@@ -333,7 +333,9 @@ def test_recheck_requires_valid_daily_update_received_before_historical_list() -
         doc_date=date(2026, 10, 16),
         received_at=datetime(2026, 10, 15, 15, 0, tzinfo=UTC),
     )
-    assert document_list_rechecked_asof(projection, [proof]) == date(2026, 10, 16)
+    receipts = [proof]
+    rechecked_asof = document_list_rechecker(lambda _: receipts)
+    assert rechecked_asof(projection) == date(2026, 10, 16)
 
     before_midnight = _receipt(
         "before-midnight",
@@ -361,9 +363,12 @@ def test_recheck_requires_valid_daily_update_received_before_historical_list() -
     )
     wrong_day = _receipt("wrong-day", 1, _payload([]), doc_date=_DAY, received_at=proof.received_at)
     for invalid in (before_midnight, same_time, later, malformed, wrong_day):
-        assert document_list_rechecked_asof(projection, [invalid]) is None
-    assert document_list_rechecked_asof(projection, []) is None
-    assert document_list_rechecked_asof(projection, [malformed, proof]) == date(2026, 10, 16)
+        receipts = [invalid]
+        assert rechecked_asof(projection) is None
+    receipts = []
+    assert rechecked_asof(projection) is None
+    receipts = [malformed, proof]
+    assert rechecked_asof(projection) == date(2026, 10, 16)
 
 
 def test_recheck_does_not_qualify_current_day_target_or_failed_projection() -> None:
@@ -379,7 +384,8 @@ def test_recheck_does_not_qualify_current_day_target_or_failed_projection() -> N
         doc_date=date(2026, 10, 16),
         received_at=datetime(2026, 10, 15, 15, 0, tzinfo=UTC),
     )
-    assert document_list_rechecked_asof(projection, [proof]) is None
+    rechecked_asof = document_list_rechecker(lambda _: [proof])
+    assert rechecked_asof(projection) is None
     failed = project_document_list(
         [
             current_day,
@@ -393,4 +399,4 @@ def test_recheck_does_not_qualify_current_day_target_or_failed_projection() -> N
         ]
     )
     assert failed.error is not None
-    assert document_list_rechecked_asof(failed, [proof]) is None
+    assert rechecked_asof(failed) is None

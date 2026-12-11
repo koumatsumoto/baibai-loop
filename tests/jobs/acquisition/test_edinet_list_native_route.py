@@ -102,6 +102,7 @@ def test_proven_history_is_not_projected_twice_without_new_receipts(
 ):
     from collections import Counter
 
+    from baibai_engine.data_collection.providers.edinet import list_projection
     from baibai_jobs.acquisition import edinet_list_native
 
     older, newer = DAY - timedelta(days=2), DAY - timedelta(days=1)
@@ -114,6 +115,16 @@ def test_proven_history_is_not_projected_twice_without_new_receipts(
             receipt(newer, at=AT + timedelta(seconds=2)),
         ],
     )
+    monday_decodes = 0
+    decode = list_projection.decode_list_response
+
+    def track_proof(body, *, doc_date):
+        nonlocal monday_decodes
+        if doc_date == DAY:
+            monday_decodes += 1
+        return decode(body, doc_date=doc_date)
+
+    monkeypatch.setattr(list_projection, "decode_list_response", track_proof)
     counts = Counter()
     project = edinet_list_native.project_document_list
 
@@ -139,6 +150,12 @@ def test_proven_history_is_not_projected_twice_without_new_receipts(
     cycles = 2 if force_history else 1
     # An official empty list still proves this day; zero is not a missing count.
     assert counts == {DAY: 1, older: cycles, newer: cycles}
+    # Each pass projects two Monday receipts. The weekend shares one proof check.
+    assert monday_decodes == 3
+    monday_decodes = 0
+    report, _ = project_execution_lists(owner.freeze(), tmp_path / "market.sqlite")
+    assert report["failed_days"] == []
+    assert monday_decodes == 3
     assert len(tuple(owner.freeze().iter_receipts())) == (6 if force_history else 4)
 
 
