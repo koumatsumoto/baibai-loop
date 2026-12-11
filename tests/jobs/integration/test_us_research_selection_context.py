@@ -194,6 +194,12 @@ def test_us_no_runs_uses_new_york_session_day_not_tokyo(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "inputs_required"
     assert result["research_as_of"] == "2026-11-28"
+    for question in ("earning_power", "operating_recovery", "input_gap", "universe"):
+        assert _run(db, "--market", "US", "--discovery-question", question, cutoff=cutoff) == 3
+        missing = json.loads(capsys.readouterr().out)
+        assert missing["status"] == "inputs_required"
+        assert missing["discovery_question"] == question
+        assert "purpose" not in missing
     assert _run(db, "--market", "US", "--research-asof", "2026-11-29", cutoff=cutoff) == 3
     assert not db.exists()
 

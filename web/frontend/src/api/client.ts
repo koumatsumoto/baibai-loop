@@ -13,6 +13,9 @@ export class ApiError extends Error {
   }
 }
 
+// Only the Worker’s missing-object response means the current view is unpublished.
+export class UnpublishedViewError extends ApiError {}
+
 export async function fetchJson<T>(path: PageViewPath, { signal }: Pick<RequestInit, 'signal'> = {}): Promise<T> {
   if (!Object.hasOwn(routeContract.routes, path)) throw new TypeError('Unknown page view')
   const headers = new Headers({ Accept: 'application/json' })
@@ -37,6 +40,10 @@ export async function fetchJson<T>(path: PageViewPath, { signal }: Pick<RequestI
     if (response.status === 401 && password === getViewPassword()) {
       clearRejectedCredential()
       notifyAuthRequired(password !== null ? 'rejected' : 'required')
+    }
+    if (response.status === 404) {
+      const missingView = await response.json().then(body => body?.detail === 'view not found', () => false)
+      if (missingView) throw new UnpublishedViewError(response.status, response.statusText)
     }
     throw new ApiError(response.status, response.statusText)
   }

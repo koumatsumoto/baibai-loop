@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, fetchJson } from '../src/api/client'
+import { opportunityReadFailure } from '../src/api/opportunities'
 import { clearViewPassword, getViewPassword, setViewPassword, subscribeAuthRequired } from '../src/api/auth'
 
 function createLocalStorage(): Storage {
@@ -72,6 +73,17 @@ describe('fetchJson headers', () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }))
     await fetchJson('/api/dashboard')
     expect(requestHeaders().get('Authorization')).toBeNull()
+  })
+})
+
+describe('market publication read state', () => {
+  it.each([
+    [jsonResponse({ detail: 'view not found' }, 404), 'unpublished'],
+    [jsonResponse({ detail: 'unknown API endpoint' }, 404), 'error'],
+    [new Response('Not Found', { status: 404 }), 'error'],
+  ] as const)('distinguishes a missing publication from a broken route', async (response, expected) => {
+    fetchMock.mockResolvedValue(response)
+    expect(await fetchJson('/api/opportunities/jp').catch(opportunityReadFailure)).toBe(expected)
   })
 })
 

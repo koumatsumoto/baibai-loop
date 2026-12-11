@@ -93,49 +93,12 @@ class ResearchRequest(_Contract):
         return self
 
 
-class ResearchTarget(_Contract):
-    ticker: Ticker
-    purpose: Literal["new", "holding"]
-
-
 class SelectedTarget(_Contract):
     ticker: Ticker
     purpose: Literal["new", "holding"]
     rationale: Text
     research_question: Text
     key_risk: Text
-
-
-class GeneratedResearchSelectionDraft(_Contract):
-    schema_version: Literal[2]
-    request: ResearchRequest
-    research_as_of: date
-    input_known_at: AwareDatetime
-    generation_id: Text
-    screening_selection_id: Text | None = None
-    selection_summary: Text
-    targets: tuple[SelectedTarget, ...] = ()
-    comparison_tickers: tuple[Ticker, ...] = Field(default=(), exclude_if=lambda value: not value)
-
-    @model_validator(mode="after")
-    def validate_selection(self) -> Self:
-        validate_japanese_research_codes(
-            (
-                *self.request.requested_tickers,
-                *(target.ticker for target in self.targets),
-                *self.comparison_tickers,
-            )
-        )
-        _validate_comparisons(
-            self.comparison_tickers,
-            self.targets,
-            self.screening_selection_id,
-            CURRENT_RESEARCH_CAPACITY,
-        )
-        _validate_subjects(self.request, self.targets)
-        if self.research_as_of > self.input_known_at.astimezone(JST).date():
-            raise ValueError("research_as_of is after the input cutoff's JST date")
-        return self
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,28 +250,8 @@ def _validate_subjects(request: ResearchRequest, targets: tuple[SelectedTarget, 
 
 def parse_selection(payload: Mapping[str, object]) -> GeneratedResearchSelectionV5:
     if payload.get("schema_version") != 5:
-        raise ValueError(
-            "start a new Research Operation from the latest Runs "
-            "using investment-judgment prepare (Selection V5)"
-        )
+        raise ValueError("expected a saved research selection (schema_version=5)")
     return GeneratedResearchSelectionV5.model_validate(payload)
-
-
-def selection_from_artifacts(
-    artifacts: Sequence[Mapping[str, object]],
-) -> GeneratedResearchSelectionV5 | None:
-    rows = [item for item in artifacts if item.get("kind") == "research_selection"]
-    if not rows:
-        return None
-    if len(rows) != 1:
-        raise ValueError("one fixed research_selection is required")
-    return parse_selection(rows[0])
-
-
-def selection_targets(selection: GeneratedResearchSelectionV5) -> tuple[ResearchTarget, ...]:
-    return tuple(
-        ResearchTarget(ticker=item.ticker, purpose=item.purpose) for item in selection.targets
-    )
 
 
 def selection_payload_and_sha256(
@@ -321,7 +264,3 @@ def selection_payload_and_sha256(
 
 def selection_sha256(selection: GeneratedResearchSelectionV5) -> str:
     return selection_payload_and_sha256(selection)[1]
-
-
-def saved_market_assessment(selection: GeneratedResearchSelectionV5) -> JsonValue:
-    return selection.inputs.saved_market_context_assessment
