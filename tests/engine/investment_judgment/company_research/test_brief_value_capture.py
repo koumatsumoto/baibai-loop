@@ -37,7 +37,7 @@ def _source(identity, day="2026-10-14"):
     }
 
 
-def _save(path, note, sources):
+def _save(path, note, sources, *, note_field="value_capture_hypothesis"):
     submitted = ResearchDraft.model_validate(
         {
             "research_id": "value-capture-only",
@@ -46,7 +46,7 @@ def _save(path, note, sources):
                 "as_of": "2026-10-14",
                 "investigated_scope": "市場条件から企業cashへの未採択の伝達仮説のみ",
                 "sources": sources,
-                "value_capture_hypothesis": note,
+                note_field: note,
             },
         }
     )
@@ -55,14 +55,19 @@ def _save(path, note, sources):
     return submitted, record, context
 
 
-def test_value_capture_only_research_reaches_catalog_and_selection_without_adoption(tmp_path):
+@pytest.mark.parametrize("note_field", ["value_capture_hypothesis", "business_understanding"])
+def test_sourced_note_reaches_catalog_and_selection_without_adoption(tmp_path, note_field):
     app, runs = tmp_path / "app", tmp_path / "runs"
     sources = [_source("unrelated"), _source("industry", "2026-08-31"), _source("company")]
     note = {
-        "text": "外部の需要増→会社の数量/売価→追加費用・必要投資後の普通株cash。係数は未確認。",
+        "text": (
+            "年契約の管理サービスと一回限りの機器販売を分けて売上を開示する。"
+            if note_field == "business_understanding"
+            else "外部の需要増→会社の数量/売価→追加費用・必要投資後の普通株cash。係数は未確認。"
+        ),
         "source_ids": ["industry", "company"],
     }
-    submitted, record, context = _save(app, note, sources)
+    submitted, record, context = _save(app, note, sources, note_field=note_field)
     assert not record.document.hypotheses
     assert not record.document.unresolved_questions
     original = context.model_dump_json()
@@ -71,7 +76,7 @@ def test_value_capture_only_research_reaches_catalog_and_selection_without_adopt
     before = app.read_bytes(), runs.read_bytes()
 
     brief = research_catalog(app, as_of=NOW.date(), known_at=NOW)["items"][0]["research"]
-    assert brief["value_capture_hypothesis"] == {
+    assert brief[note_field] == {
         "text": note["text"],
         "text_truncated": False,
         "sources": [
