@@ -325,6 +325,7 @@ def resolve_run_results(
                 resolved.append(run)
                 continue
         targets: list[date] = []
+        unexecuted_receipt = False
         for job in jobs:
             if not isinstance(steps := job.get("steps"), list):
                 raise WatchdogInputError("attempt job must carry a steps array")
@@ -338,10 +339,19 @@ def resolve_run_results(
                         target = date.fromisoformat(value)
                         if target.isoformat() != value:
                             raise ValueError
-                        targets.append(target)
+                        if repeated_source_results and step.get("conclusion") in (
+                            "skipped",
+                            "cancelled",
+                        ):
+                            unexecuted_receipt = True
+                        else:
+                            targets.append(target)
                     except ValueError:
                         pass
         if repeated_source_results:
+            if unexecuted_receipt and not targets:
+                resolved.append(replace(run, target_date=None))
+                continue
             targets = sorted(set(targets))
         if len(targets) != 1:
             raise WatchdogInputError("successful daily attempt has no unique reported as-of")

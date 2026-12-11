@@ -1074,7 +1074,15 @@ def test_limited_economic_success_cannot_cover_the_all_source_schedule(tmp_path,
     ) in _delivered_message(transport).splitlines()
 
 
-def test_all_economic_source_results_must_report_one_common_day():
+@pytest.mark.parametrize(
+    ("first", "second_day", "second", "expected"),
+    [
+        ("success", "2026-08-03", "success", STATE_HEALTHY),
+        ("success", "2026-08-02", "skipped", STATE_HEALTHY),
+        ("skipped", "2026-08-03", "cancelled", STATE_MISSING),
+    ],
+)
+def test_only_executed_acquisition_receipts_answer_the_day(first, second_day, second, expected):
     runs = parse_runs(
         _listing(_run(created_at=ACQUISITION_CHECK - timedelta(hours=2), batch_asof=None))
     )
@@ -1084,8 +1092,12 @@ def test_all_economic_source_results_must_report_one_common_day():
             "jobs": [
                 {
                     "steps": [
-                        {"name": "Economic result for 2026-08-03", "status": "completed"},
-                        {"name": "Economic result for 2026-08-03", "status": "completed"},
+                        {
+                            "name": "Economic result for " + day,
+                            "status": "completed",
+                            "conclusion": conclusion,
+                        }
+                        for day, conclusion in [("2026-08-03", first), (second_day, second)]
                     ]
                 }
             ]
@@ -1104,7 +1116,7 @@ def test_all_economic_source_results_must_report_one_common_day():
         evaluate(
             resolved, window_end=ACQUISITION_CHECK, window_hours=20, target_date=date(2026, 8, 3)
         ).state
-        == STATE_HEALTHY
+        == expected
     )
 
 
