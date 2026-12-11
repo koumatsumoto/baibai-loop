@@ -199,6 +199,7 @@ class _JPCurrentL1:
     master: dict[str, object]
     listing: dict[str, object]
     provider_halted: bool
+    closed_schedule: bool = False
 
 
 def _acquire_market_l1(asof: date, directory: Path) -> bool:
@@ -265,27 +266,50 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
         return stage
 
     from baibai_engine.data_collection.providers.jquants.master_native import MasterL1
+    from baibai_engine.data_collection.providers.jquants.native_index import calendar_sessions
     from baibai_jobs.acquisition.jquants_master_native import acquire_master_native
-    from baibai_jobs.integration.jp_listing_refresh import refresh_current_jp_listings
+    from baibai_jobs.integration.jp_listing_refresh import (
+        refresh_current_jp_listings,
+        verified_jp_listing_session,
+    )
 
     def refresh_current() -> _JPCurrentL1:
         listing_result: dict[str, object] = {"status": "not_current_session"}
         # Replaying prices and disclosures does not require a historical roster.
-        if asof < datetime.now(JST).date():
+        now = datetime.now(UTC)
+        if asof < now.astimezone(JST).date():
             return _JPCurrentL1({"status": "not_current_session"}, listing_result, False)
         halted = False
         try:
-            with (
-                closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as master_store,
-                closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as master_client,
-            ):
+            with closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as master_store:
+                if (
+                    os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+                    and asof == now.astimezone(JST).date()
+                ):
+                    sessions, unknown = calendar_sessions(
+                        calendar_fixed.index(), start=asof, end=asof
+                    )
+                    if (
+                        sessions[asof] is False
+                        and not unknown
+                        and verified_jp_listing_session(master_store, asof, now, calendar_fixed)
+                        is False
+                    ):
+                        # A confirmed cash-market closure has no current universe to refresh.
+                        return _JPCurrentL1(
+                            {"status": "not_required_non_business_day"},
+                            {"status": "closed"},
+                            False,
+                            True,
+                        )
                 master_owner = MasterL1(master_store, directory / "master-native")
-                acquired_master = acquire_master_native(
-                    master_owner,
-                    start=asof,
-                    end=asof,
-                    client=master_client,
-                )
+                with closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as master_client:
+                    acquired_master = acquire_master_native(
+                        master_owner,
+                        start=asof,
+                        end=asof,
+                        client=master_client,
+                    )
                 master_result: dict[str, object] = dict(acquired_master.report)
                 halted = bool(master_result.get("halted", 0))
                 master_ok = not bool(
@@ -417,29 +441,15 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                 "warning: optional J-Quants margin balance coverage is incomplete", file=sys.stderr
             )
     write_json_atomic(directory / "margin-interest-native-result.json", interest_result)
-    from baibai_engine.data_collection.providers.jquants.native_index import calendar_sessions
-
-    sessions, unknown = calendar_sessions(calendar_fixed.index(), start=asof, end=asof)
-    skipped = (
-        os.environ.get("GITHUB_EVENT_NAME") == "schedule"
-        and sessions[asof] is False
-        and not unknown
-    )
-    if (
-        master_result.get("incomplete")
-        and not (master_result.get("failed") or master_result.get("held"))
-        and skipped
-    ):
-        # Raw empty stays unfulfilled, but a proven closed cycle does not
-        # require that date's nonempty universe.
-        master_result = {**master_result, "status": "not_required_non_business_day"}
     write_json_atomic(
         directory / "result.json",
         {
             "source": "jquants-market",
             "asof": asof.isoformat(),
             "native_l1": True,
-            "acquisition": {"status": "skipped_non_business_day" if skipped else "native_l1"},
+            "acquisition": {
+                "status": "skipped_non_business_day" if current.closed_schedule else "native_l1"
+            },
             "listing_master_current": listing_result,
             "independent_l1": {
                 "daily_bars": price.handoff,

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from tests.helpers.master_calendar_native import pinned_jp_listing
 from tests.helpers.r2_store import MemoryR2Store
 from tests.helpers.screening_sqlite import make_master_records
 
@@ -123,9 +125,11 @@ class _Client:
         ("wrong-day", "unavailable", 0),
         ("partial", "unavailable", 0),
         ("ambiguous-calendar", "unavailable", 0),
+        ("unproved-closure", "unavailable", 0),
         ("authorization", "unavailable", 0),
         ("quota", "provider_halted", 0),
         ("historical", "not_current_session", 0),
+        ("historical-closed-pack-missing", "not_current_session", 0),
         ("credit-incomplete", "updated", 0),
         ("credit-failed", "updated", 1),
         ("credit-held", "updated", 1),
@@ -141,13 +145,19 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     status,
     code,
 ):
-    session = _DAY - timedelta(days=1) if case == "historical" else _DAY
+    session = _DAY - timedelta(days=1) if case.startswith("historical") else _DAY
     store = _Store()
     CalendarL1(store, tmp_path / "init-calendar").initialize()
     MasterL1(store, tmp_path / "init-master").initialize()
     PriceL1(store, tmp_path / "init-price").initialize()
     store.store_object("lake/pointers/market/current.json", b"untouched")
-    client = _Client(session, "closed" if case == "manual-closed" else case)
+    prior = tmp_path / "prior-listing.json"
+    if case == "closed":
+        pinned_jp_listing(as_of=session - timedelta(days=1), output=prior)
+        store.store_object(LISTING_MASTER_CURRENT_KEY, prior.read_bytes())
+    client = _Client(
+        session, "closed" if case in {"manual-closed", "historical-closed-pack-missing"} else case
+    )
     monkeypatch.setenv(
         "GITHUB_EVENT_NAME", "workflow_dispatch" if case == "manual-closed" else "schedule"
     )
@@ -159,6 +169,29 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         monkeypatch.setattr(module, "datetime", _StartClock)
     monkeypatch.setattr(jquants_calendar_native, "calendar_window", lambda *_: (session, session))
     monkeypatch.setattr(objects, "open_lake", lambda **_: pytest.fail("attempted Lake restore"))
+    if case == "unproved-closure":
+        acquire = jquants_calendar_native.acquire_calendar_native
+
+        def misleading_closure(*args, **kwargs):
+            result, fixed = acquire(*args, **kwargs)
+            head = fixed.value()
+            head["days"][session.isoformat()]["division"] = "0"  # original says open
+            return result, replace(fixed, payload=json.dumps(head).encode())
+
+        monkeypatch.setattr(jquants_calendar_native, "acquire_calendar_native", misleading_closure)
+    if case == "historical-closed-pack-missing":
+        acquire = jquants_calendar_native.acquire_calendar_native
+
+        def lose_pack_after_receipt(*args, **kwargs):
+            result = acquire(*args, **kwargs)
+            pack = next(key for key in store.values if "/market-calendar/v1/packs/" in key)
+            del store.values[pack]
+            store.get_keys.clear()
+            return result
+
+        monkeypatch.setattr(
+            jquants_calendar_native, "acquire_calendar_native", lose_pack_after_receipt
+        )
     observed = []
     for module, name in (
         (jquants_margin_alerts_native, "acquire_margin_alerts_native"),
@@ -219,15 +252,26 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert report["listing_master_current"]["status"] == status
     native_master = report["independent_l1"]["master"]
     assert (native_master.get("status") == "not_required_non_business_day") == (case == "closed")
-    if status == "closed":
-        assert native_master["incomplete"] == 1  # raw empty is not a received trading roster
-    if case == "historical":
+    if case == "closed":
+        assert native_master == {"status": "not_required_non_business_day"}
+        assert report["acquisition"]["status"] == "skipped_non_business_day"
+        assert client.calls == ["market_calendar", "daily_bars"]
+        assert not any(key.startswith(PREFIX + "packs/") for key in store.put_keys)
+    elif case.startswith("historical"):
+        if case == "historical-closed-pack-missing":
+            assert report["acquisition"]["status"] == "native_l1"
+            assert not any("/market-calendar/v1/packs/" in key for key in store.get_keys)
         assert client.calls == ["market_calendar", "daily_bars"]
         assert native_master == {"status": "not_current_session"}
         assert not any(key.startswith(PREFIX + "packs/") for key in store.put_keys)
     else:
         assert client.calls == ["market_calendar", "daily_bars", "master"]
-    assert len(examined) == int(case not in {"quota", "historical"})
+        assert report["acquisition"]["status"] == "native_l1"
+        if case == "manual-closed":
+            assert native_master["incomplete"] == 1  # explicit raw empty is not a roster
+    assert len(examined) == int(
+        case not in {"closed", "quota"} and not case.startswith("historical")
+    )
     assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
     assert not store.delete_keys
     diagnostic = capsys.readouterr().err
@@ -244,7 +288,9 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert len(retained) == 1
     assert retained[0].request is not None
     assert retained[0].request.records() == (
-        [] if status == "closed" else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
+        []
+        if client.case == "closed"
+        else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
     )
     if case == "quota":
         assert report["independent_l1"]["master"]["halted"] == 1
@@ -271,5 +317,8 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         }
         assert client.calls == ["market_calendar", "daily_bars", "master", "daily_bars"]
         assert store.put_keys.count(LISTING_MASTER_CURRENT_KEY) == 1
+    elif case == "closed":
+        assert store.get_bytes(LISTING_MASTER_CURRENT_KEY) == prior.read_bytes()
+        assert LISTING_MASTER_CURRENT_KEY not in store.put_keys
     else:
         assert LISTING_MASTER_CURRENT_KEY not in store.values
