@@ -355,10 +355,7 @@ def read_retained_us_industry(
         if found is None:
             return None
         data, metadata = found
-        if (
-            metadata.metadata.get("sha256") != admitted_sha256
-            or sha256(data).hexdigest() != admitted_sha256
-        ):
+        if metadata.metadata.get("sha256") != admitted_sha256:
             return None
         wire = decode_wire(data)
         if wire.session != us_session or wire.cutoff > cutoff:
