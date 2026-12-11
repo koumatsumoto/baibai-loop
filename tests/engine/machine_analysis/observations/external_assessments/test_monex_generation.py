@@ -189,7 +189,8 @@ def test_historical_and_current_methods_remain_distinct_immutable_ledger_payload
     db, ledger = tmp_path / "market.sqlite", tmp_path / "runs.sqlite"
     r = receipt("7203")
     price = decode_attempt((r,))
-    save_observations(db, [price])
+    prior = receipt("7203", at=NOW - timedelta(days=1))
+    save_observations(db, [decode_attempt((prior,)), price])
     with closing(open_connection(db)) as conn, conn:
         insert_response(conn, r)
         eps = monex_generation.read_generation_monex_eps(
@@ -204,6 +205,13 @@ def test_historical_and_current_methods_remain_distinct_immutable_ledger_payload
     )["7203"]
     simple = analyze(legacy, evaluated_at=NOW)
     current = analyze(daily, evaluated_at=NOW, monex_fiscal_eps=eps)
+    assert current.monex_fiscal_eps == eps
+    comparisons = current.model_valuations[0].comparisons
+    assert len(comparisons) == 4
+    for metric in comparisons:
+        assert metric.latest_value == metric.previous_value == 1234
+        assert metric.state == "not_comparable"
+        assert metric.delta is None
     archived = {
         "inputs": {"latest": None, "previous": None},
         "availability": "not_observed",
