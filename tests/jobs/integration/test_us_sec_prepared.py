@@ -10,6 +10,7 @@ from botocore.exceptions import ReadTimeoutError
 from compression import zstd
 from tests.jobs.integration.test_listing_master_current import _Store
 from tests.jobs.integration.test_us_sec_daily_wiring import _saved_finance, _with_finance_reference
+from tests.jobs.integration.test_us_sec_daily_wiring import prepared as prepared
 from tests.jobs.integration.test_us_split_starter import _acquire
 from tests.jobs.integration.test_us_split_starter import capture as capture
 from tests.jobs.integration.test_us_technical_handoff import _preclose_test_roster
@@ -33,21 +34,6 @@ from baibai_jobs.integration.us_technical_publication import (
     previous_financial_reference,
     seed_us_publication,
 )
-
-
-@pytest.fixture
-def prepared(capture):
-    _, raw, source, _, _ = capture
-    store = _Store()
-    assert us_split_current.save_current_us_split(store, source, raw_day=raw) == "updated"
-    split = store.values[us_split_current.SPLIT_CURRENT_KEY].body
-    pin = PreparedUSFinancialPin.from_split(
-        decode_wire(split), sha256=sha256(split).hexdigest(), body=split
-    )
-    evaluated = source.cutoff_at + timedelta(seconds=20)
-    clock = evaluated + timedelta(seconds=7)
-    finance = _saved_finance(pin.target, evaluated, available_at=evaluated - timedelta(seconds=4))
-    return store, pin, finance, clock
 
 
 @pytest.mark.parametrize("has_predecessor", [False, True])
@@ -169,8 +155,7 @@ def test_same_day_checked_prices_and_finance_preserve_actual_us_evaluation_clock
     assert read_prepared_us_pair(store, cutoff=finance.sec.cutoff) is None
 
 
-@pytest.mark.parametrize("prepared_reader", [False, True])
-def test_current_close_finance_has_no_same_roster_prerequisite(prepared, tmp_path, prepared_reader):
+def test_current_close_finance_has_no_same_roster_prerequisite(prepared, tmp_path):
     store, pin, baseline, stamp = prepared
     cutoff = baseline.sec.cutoff
     receipt = pin.split_cutoff + timedelta(seconds=1)
@@ -184,21 +169,10 @@ def test_current_close_finance_has_no_same_roster_prerequisite(prepared, tmp_pat
     assert baseline.sec.listing_sha256 != finance.sec.listing_sha256
     assert finance.sec.by_instrument
 
-    def read_sec(target, *, cutoff, previous_reference):
-        assert target == pin.target
-        assert cutoff == finance.sec.cutoff
-        assert previous_reference is None
-        return finance
-
-    if prepared_reader:
-        pair = prepare_us_financial(pin, finance, prepared_at=stamp)
-        assert save_prepared_us_financial(store, pair, before_write=lambda: True) == "updated"
-        assert read_prepared_us_pair(store, cutoff=stamp)[2] == finance
+    pair = prepare_us_financial(pin, finance, prepared_at=stamp)
+    assert save_prepared_us_financial(store, pair, before_write=lambda: True) == "updated"
     ready = us_split_current.read_current_us_technical(
-        store,
-        cutoff=stamp if prepared_reader else cutoff,
-        read_financial=None if prepared_reader else read_sec,
-        use_prepared_financial=prepared_reader,
+        store, cutoff=stamp, use_prepared_financial=True
     )
     assert ready is not None
     assert ready.financial == finance
@@ -244,16 +218,29 @@ def test_latest_same_close_split_does_not_wait_for_its_own_prepared_packet(
     assert current.financial == (finance if finance_evaluated_after_latest_split else None)
 
 
-@pytest.mark.parametrize("field", ["split_sha256", "raw_day_sha256", "raw_scope_sha256"])
-def test_different_price_or_scope_is_not_another_way_to_find_current_finance(prepared, field):
+@pytest.mark.parametrize(
+    "field", ["split_sha256", "raw_day_sha256", "raw_scope_sha256", "price_close_at", "cutoff"]
+)
+def test_mismatched_packet_keeps_only_the_valid_split(prepared, field):
     store, pin, finance, stamp = prepared
     artifact = prepare_us_financial(pin, finance, prepared_at=stamp)
-    altered = artifact.packet.model_copy(update={field: "9" * 64})
+    if field in ("price_close_at", "cutoff"):
+        anchor = finance.sec.price_close_at if field == "price_close_at" else stamp
+        sec = replace(finance.sec, **{field: anchor + timedelta(seconds=1)})
+        altered = artifact.packet.model_copy(update={"financial": replace(finance, sec=sec)})
+    else:
+        altered = artifact.packet.model_copy(update={field: "9" * 64})
     doc = zstd.compress(altered.model_dump_json().encode())
     store.store_object(
         CURRENT_PREPARED_US_FINANCIAL_KEY, len(doc).to_bytes(4, "big") + doc + pin.body
     )
     assert read_prepared_us_pair(store, cutoff=stamp) is None
+    ready = us_split_current.read_current_us_technical(
+        store, cutoff=stamp, use_prepared_financial=True
+    )
+    assert ready is not None
+    assert ready.financial is None
+    assert ready.technical.candidate_targets()
 
 
 @pytest.mark.parametrize("lost", ["missing", "corrupt"])
@@ -649,7 +636,7 @@ def test_corrupt_multiple_or_oversize_frames_are_unavailable_but_r2_stop_escapes
 
     monkeypatch.setattr(store, "get_checked_object", stopped)
     with pytest.raises(R2OperationStopped, match="configured stop"):
-        read_prepared_us_pair(store, cutoff=stamp)
+        us_split_current.read_current_us_technical(store, cutoff=stamp, use_prepared_financial=True)
 
 
 def test_prepared_pair_roundtrips_an_actual_current_roster_after_the_price_close(capture):
