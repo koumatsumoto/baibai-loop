@@ -11,7 +11,7 @@ import sys
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from pydantic import JsonValue
 
@@ -58,7 +58,7 @@ from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.native_projection_cache import (
     SavedProjectionRevisionMismatch,
     require_current_saved_projection,
-    verified_cached_scopes,
+    reusable_projection_days,
 )
 
 
@@ -268,33 +268,6 @@ def _record_unresolved(
             )
 
 
-def _verified_cached_scopes(
-    store: ObjectStore,
-    previous: DatasetManifest | None,
-    *,
-    market: Path,
-    mirror_root: Path,
-) -> dict[str, Any]:
-    return verified_cached_scopes(
-        store,
-        previous,
-        market=market,
-        mirror_root=mirror_root,
-        dataset=JQUANTS_SHORT_SALE_REPORTS,
-        namespace="jquants-short-sale-reports",
-        input_format=SHORT_SALE_REPORTS_INPUT.input_format,
-        read_scopes=lambda descriptor: cast(
-            dict[str, Any],
-            read_full_day_input(
-                store,
-                descriptor,
-                days=None,
-                contract=SHORT_SALE_REPORTS_INPUT,
-            )["scopes"],
-        ),
-    )
-
-
 def model_input(
     store: ObjectStore,
     fixed: FixedShortSaleReportsL1,
@@ -317,13 +290,16 @@ def model_input(
     saved = fixed_input(store, fixed, start=first, end=last, evaluated_at=evaluated_at)
     days = _days(first, last)
     scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in days}
-    cached = _verified_cached_scopes(store, previous, market=market, mirror_root=mirror_root)
-    reusable = {
-        day
-        for day in days
-        if scopes[day.isoformat()].get("adopted")
-        and scopes[day.isoformat()].get("adopted") == cached.get(day.isoformat(), {}).get("adopted")
-    }
+    reusable = reusable_projection_days(
+        store,
+        previous,
+        market=market,
+        mirror_root=mirror_root,
+        dataset=JQUANTS_SHORT_SALE_REPORTS,
+        namespace="jquants-short-sale-reports",
+        contract=SHORT_SALE_REPORTS_INPUT,
+        scopes=scopes,
+    )
     with closing(open_connection(market)) as connection, connection:
         retained_ids = tuple(
             row[0]
@@ -348,7 +324,6 @@ def model_input(
             (first.isoformat(), last.isoformat()),
         )
         for day in sorted(reusable):
-            scope = scopes[day.isoformat()]
             iso = day.isoformat()
             # The existing short-report writer records each disclosure day
             # separately. Keep its original confirmation clock and zero count.
@@ -364,7 +339,7 @@ def model_input(
                 record_count=count,
                 status="ok",
                 error=None,
-                fetched_at_utc=scope["confirmed_at"],
+                fetched_at_utc=reusable[day],
             )
         _project_days(
             store,

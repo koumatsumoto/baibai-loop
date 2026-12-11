@@ -5,12 +5,17 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from pydantic import JsonValue
 
+from baibai_engine.machine_analysis.generation.full_day_inputs import (
+    FullDayInputContract,
+    read_full_day_input,
+)
 from baibai_engine.machine_analysis.observations.jquants_decode import (
     JQUANTS_NUMERIC_PROJECTION_REVISION,
 )
@@ -41,10 +46,7 @@ def require_current_projection_revision(summary: dict[str, JsonValue]) -> str:
 
 
 def require_current_saved_projection(summary: dict[str, JsonValue]) -> None:
-    # A raw fixed selection carries no projection claim. An explicit revision,
-    # unlike a disposable cache hint, is part of the saved input identity.
-    # All three derived credit/report writers stored projection coverage even
-    # before 1ea707991 added the revision. Raw selections do not have that field.
+    # 原本の選択と違い、集計済みの coverage は数値の解釈に依存する。
     has_projection = "projection_revision" in summary or "coverage_status" in summary
     if has_projection:
         require_current_projection_revision(summary)
@@ -109,3 +111,35 @@ def verified_cached_scopes(
         LakePublishError,
     ):
         return {}
+
+
+def reusable_projection_days(
+    store: ObjectStore,
+    previous: DatasetManifest | None,
+    *,
+    market: Path,
+    mirror_root: Path,
+    dataset: LakeDataset,
+    namespace: str,
+    contract: FullDayInputContract,
+    scopes: dict[str, Any],
+) -> dict[date, str]:
+    cached = verified_cached_scopes(
+        store,
+        previous,
+        market=market,
+        mirror_root=mirror_root,
+        dataset=dataset,
+        namespace=namespace,
+        input_format=contract.input_format,
+        read_scopes=lambda descriptor: cast(
+            dict[str, Any],
+            read_full_day_input(store, descriptor, days=None, contract=contract)["scopes"],
+        ),
+    )
+    # 同じ原本でも再確認時刻は変わるため、今回の L1 の時刻を使う。
+    return {
+        date.fromisoformat(day): scope["confirmed_at"]
+        for day, scope in scopes.items()
+        if scope.get("adopted") and scope["adopted"] == cached.get(day, {}).get("adopted")
+    }
