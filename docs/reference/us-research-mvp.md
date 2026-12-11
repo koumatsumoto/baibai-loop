@@ -10,9 +10,9 @@
 
 ## Alpaca SIPの日足終値で比較する
 
-通常の比較基準は引け後に受領した **Alpaca SIPの無調整日足終値（USD/株）**。米東部の実際の引け（短縮日を含む）、現在調査する銘柄の記号、日付、完全な受領を確認する。取得に使った一覧の版は終値の証拠にしない。出来高ゼロの足は採用しない。[取引所の公式終値](#nasdaqの公式終値を固定受領から読む)・最終約定・注文値・分割調整済み日足とは別。別日、別の株式クラス、IEXで補完しない。IEX診断の翌日受領条件は適用しない。
+通常の比較基準は引け後に受領した **Alpaca SIPの無調整日足終値（USD/株）**。まず[取引暦](#暦だけが足りない場合)から、評価の締切時点に最後に引けたNY立会を決める。短縮日も実際の引けに従い、対象の株式クラスと受領の完了を確認する。取得に使った一覧の版は終値の証拠にしない。出来高ゼロの足は採用しない。[取引所の公式終値](#nasdaqの公式終値を固定受領から読む)・最終約定・注文値・分割調整済み日足とは別。別日、別の株式クラス、IEXで補完しない。IEX診断の翌日受領条件は適用しない。
 
-**通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で、同じ株式・立会の私有原本を確認する。評価の `quote_price` と `quote_date` に対応させ、出典は `evidence` に記す。
+**通常の日次でL1に保存済みなら、日足を取り直さない。** `uv run --offline python -m tools.experiments.us_research_report retained-close --session "$SESSION" --instrument-id "$INSTRUMENT_ID" --venue "$VENUE" --ticker "$TICKER" --cutoff "$CUTOFF"` で同じ株式・市場・立会の原本を読む。このコマンドは指定日が最新かを判定しない。返った `price_usd` を評価の `quote_price`、`session_et` を `quote_date` に対応させ、出典を `evidence` に記す。
 出来高ゼロや原稿締切後に受領した足は比較に使わない。
 
 ## SECの原本と市場の材料を照合する
@@ -102,7 +102,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
   --directory "${PRIVATE_TECHNICAL:?未使用の私有ディレクトリを指定}"
 ```
 
-手動で固定した分割調整済みのSIP系列は直近完了NY立会まで最大253立会を対象にできる。読む側は通信しない。全ページの受領が確定しないと採用しない。受領済みの一部に最新足がない場合は `missing_current` としてモデル・探索を保留し、取得できた銘柄は計算する。全件に最新足がなければ `no_current_prices`。履歴が足りない個別指標は未算出。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
+手動で固定した分割調整済みのSIP系列は直近完了NY立会まで最大253立会を対象にできる。読む側は通信しない。全ページの受領が確定しないと採用しない。受領済みの一部に最新足がない場合は `missing_current` としてモデル・探索を保留し、取得できた銘柄は計算する。全銘柄で当日の足が欠けると、取得側が `no_current_prices` を返し、再読用のファイルは残さない。履歴が足りない個別指標は未算出。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
 
 1銘柄の試行では、現行一覧を変えずに取得・再読へ同じ `--technical-sample MIC=UUID` を渡し、`trial_complete` / `trial_admitted` を確認する。この結果は試行に限り、通常の日次入力には昇格させない。別の記号・分割基準の足はつながない。
 
