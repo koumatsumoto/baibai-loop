@@ -70,7 +70,10 @@ def select_cash_bridge_sources(
         ticker = parse_sec_code(doc["secCode"])
         if ticker in interims:
             annuals[ticker].append(doc)
-    quarantined = {event.ticker for event in history.quarantined}
+    events = defaultdict(list)
+    for event in history.quarantined:
+        if event.ticker is not None:
+            events[event.ticker].append(event)
     affected = {
         doc_id
         for event in history.quarantined
@@ -93,10 +96,13 @@ def select_cash_bridge_sources(
     selected = {}
     for ticker, row in interims.items():
         family = annuals[ticker]
-        if ticker in quarantined or len(family) != 1:
+        if len(family) != 1:
             continue
         doc = family[0]
         if doc["docTypeCode"] != "120" or not usable_document(doc):
+            continue
+        # 通期開始前に終わった別の会計期間の書類編集は、通期と比較中間期の数値に影響しない。
+        if any(not event.precedes_original(doc) for event in events.get(ticker, ())):
             continue
         annual = reference(doc["docID"], doc.get("submitDateTime"))
         interim = reference(row.source_doc_id, row.source_submit_datetime)
