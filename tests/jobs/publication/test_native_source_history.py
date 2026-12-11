@@ -117,6 +117,10 @@ def test_cutover_exports_remaining_sources_and_keeps_originals(mixed_release, so
         assert connection.execute("SELECT source FROM jquants_source_pages").fetchall() == [
             ("margin_alerts",)
         ]
+        assert connection.execute(
+            "SELECT ticker,short_shares,short_trading_units FROM jquants_short_sale_reports "
+            "ORDER BY disclosed_at"
+        ).fetchall() == [("7203", 600, 6), ("6758", None, None)]
 
 
 def test_native_only_capture_needs_no_optional_legacy_dataset(mixed_release):
