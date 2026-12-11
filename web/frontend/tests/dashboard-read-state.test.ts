@@ -433,6 +433,12 @@ describe('wire-level read failures stay local to each saved view', () => {
 
   it.each([
     ['ledger_exists', undefined], ['ledger_exists', 'false'],
+    ['generated_at', undefined], ['generated_at', null], ['generated_at', '0'],
+    ['ledger_as_of', undefined], ['valuation_as_of', undefined],
+    ['available_cash_yen', undefined], ['cash_pct', '0'], ['valuation_error', undefined],
+    ['holdings', [{ ...validDashboard.holdings[0], market_price_yen: '' }]],
+    ['reservations', [{ ...pendingBuy, remaining_quantity: undefined }]],
+    ['warnings', [{ code: 'sample', scope: 'ticker', key: '2331', actual_pct: null, warning_pct: 10, overridden: false }]],
     ['holdings', undefined], ['holdings', {}], ['holdings', [null]],
     ['warnings', undefined], ['warnings', null], ['warnings', [null]],
     ['reservations', undefined], ['reservations', ''], ['reservations', [null]],
@@ -445,9 +451,22 @@ describe('wire-level read failures stay local to each saved view', () => {
     expect(html).toContain('資産状況の表示データが不正です。')
     expect(html).not.toContain('資産台帳がありません。')
     expect(html).not.toContain('保有銘柄はありません。')
+    expect(html).not.toMatch(/NaN|￥|資産と損益/)
     expect(html).toContain('saved-fixture')
     expect(html).toContain('0.0%')
     expect(html).not.toContain('運用成績を読み込めません')
+  })
+
+  it('keeps explicit gaps distinct from a measured zero', async () => {
+    const html = await loadWireViews(JSON.stringify({ error: null, outcomes: [validRow] }), {
+      ...validDashboard, available_cash_yen: 0, cash_pct: null, reserved_cash_yen: 100_001,
+      reservations: [{ ...pendingBuy, price_guard_yen: '1000.01', reserved_yen: 100_001 }],
+    })
+    expect(html).toContain('￥0')
+    expect(html).toContain('￥1,000.01')
+    expect(html).toContain('未評価: 2331')
+    expect(html).toContain('saved-fixture')
+    expect(html).not.toMatch(/不正です|NaN/)
   })
 
   it('keeps an explicitly absent ledger distinct from an unreadable dashboard', async () => {
