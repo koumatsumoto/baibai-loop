@@ -67,7 +67,7 @@ series:
     plausible_max: 100
     reading_key: HG=F
     source_id: yahoo-hg-f
-    notes: COMEX銅先物フロント限月(日次バーclose、取引途中は暫定)。世界景気の先行ゲージ(Dr.Copper)。銅/金レシオでリスク選好・成長期待を読む
+    notes: COMEX銅先物（期近）の日足終値。取引中は暫定値。金との比較には金銅比価（金価格 ÷ 銅価格）を使う。
     aliases: [銅, copper, HG, Dr Copper, 銅価格]
   - series_id: ecb.policy_rate
     name: ECB預金ファシリティ金利

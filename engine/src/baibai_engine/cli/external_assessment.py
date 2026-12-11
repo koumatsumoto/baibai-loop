@@ -1,4 +1,4 @@
-"""External Assessmentの公開入口。読取・取得・明示的なoffline再構築を分ける。"""
+"""保存した観測から外部評価を算出する。原本の再解析は指定した取得分に限る。"""
 
 from __future__ import annotations
 
