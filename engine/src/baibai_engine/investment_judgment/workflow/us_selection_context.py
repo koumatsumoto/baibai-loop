@@ -132,14 +132,7 @@ def _read_page(
         matched = tuple(
             row
             for row in saved.result.rows
-            if row.technical_state == "unavailable"
-            or (
-                row.financial is not None
-                and (
-                    row.financial.growth.state == "input_unresolved"
-                    or row.financial.recovery_input_gap is not None
-                )
-            )
+            if row.technical_state == "unavailable" or row.financial_input_unresolved
         )
     elif question is None:
         matched = tuple(admitted)
@@ -235,8 +228,7 @@ def _read_page(
                     bool(r.financial and r.financial.admits_research) for r in saved.result.rows
                 ),
                 "financial_input_unresolved_count": sum(
-                    bool(r.financial and r.financial.growth.state == "input_unresolved")
-                    for r in saved.result.rows
+                    r.financial_input_unresolved for r in saved.result.rows
                 ),
             }
             if multi

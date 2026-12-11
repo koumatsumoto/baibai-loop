@@ -509,7 +509,11 @@ def test_input_review_distinguishes_unpriced_recovery_from_a_known_negative(
     assert not row["admits_research"]
     assert (row in _read(path, question="input_gap")["subjects"]) is (gap or not with_price)
     assert _read(path, question="operating_recovery")["candidates"] == []
-    assert _read(path)["candidates"] == []
+    normal = _read(path)
+    assert normal["candidates"] == []
+    # The other class always lacks its own common-stock evidence. Count this
+    # additional class only when its independent recovery path lacks a price denominator.
+    assert normal["financial_input_unresolved_count"] == 1 + int(gap)
 
 
 @pytest.mark.parametrize("later", [False, True], ids=["preclose", "postclose"])

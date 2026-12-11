@@ -1,7 +1,9 @@
 import { createElement, isValidElement } from 'react'
 import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, matchRoutes, MemoryRouter, Navigate, RouterProvider } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+import type { OpportunityItem, OpportunityView } from '../src/api/types'
 
 import { AppShell } from '../src/components/AppShell'
 import { ACTIONS_URL } from '../src/lib/nav'
@@ -66,5 +68,50 @@ describe('ACTIONS_URL', () => {
   it('points at the daily batch workflow over https', () => {
     expect(ACTIONS_URL.startsWith('https://github.com/')).toBe(true)
     expect(ACTIONS_URL).toContain('cloud-daily-batch-current.yml')
+  })
+})
+
+describe('deep links into the current market publication', () => {
+  async function renderPublication(path: string, view: OpportunityView) {
+    // SSR cannot run the page's fetch effect. Provide its completed state only;
+    // route matching, search parameters, document order, and links are the real page.
+    vi.resetModules()
+    vi.doMock('react', async original => {
+      const react = await original<typeof import('react')>()
+      return { ...react, useState: (initial: unknown) => react.useState(
+        typeof initial === 'object' && initial !== null && 'status' in initial && initial.status === 'loading'
+          ? { status: 'loaded', view }
+          : initial,
+      ) }
+    })
+    const routes = (await import('../src/routes')).applicationRoutes
+    const router = createMemoryRouter(routes, { initialEntries: [path] })
+    try {
+      const stream = await renderToReadableStream(createElement(RouterProvider, { router }))
+      await stream.allReady
+      return await new Response(stream).text()
+    } finally {
+      router.dispose()
+      vi.doUnmock('react')
+    }
+  }
+
+  it.each(['ready', 'empty'] as const)('explains a missing bookmarked assessment before the %s market list', async status => {
+    const entry = {
+      assessment_id: 'current', market: 'US', currency: 'USD', ticker: 'CURRENT', share_class: '普通株',
+      as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100', horizon_end: '2027-12-09',
+      conclusion: 'undetermined', rationale: '調査中', countercase: '需要減少', revisit_when: '次回決算',
+      evidence: [], scenarios: [], current_value_per_share: null, value_discount: null, value_upside: null,
+    } satisfies OpportunityItem
+    const view: OpportunityView = {
+      schema_version: 1, status, market: 'US', generation: 'a'.repeat(64), published_at: '2026-12-09T12:00:00Z',
+      items: status === 'ready' ? [entry] : [],
+    }
+    const html = await renderPublication('/opportunities/us?assessment=removed', view)
+    const missing = html.indexOf('指定した評価は現在の公開内容にありません。')
+    const current = html.indexOf(status === 'ready' ? '評価済み候補' : '公開された評価は0件です。')
+    expect(missing).toBeGreaterThanOrEqual(0)
+    expect(current).toBeGreaterThan(missing)
+    expect(html).not.toContain('候補を選ぶと評価の根拠と反証を表示します。')
   })
 })

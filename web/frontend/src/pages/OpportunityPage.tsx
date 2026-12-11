@@ -131,6 +131,9 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           }} type="button" variant="outline">再読み込み</Button>
         </div>
       )}
+      {view && selected !== null && detail === undefined && (
+        <p className="text-sm text-muted-foreground" role="status">指定した評価は現在の公開内容にありません。</p>
+      )}
       {view?.status === 'empty' && <p role="status">公開された評価は0件です。発見候補がないという意味ではありません。</p>}
       {view?.status === 'ready' && (
         <div className="grid items-start gap-5 md:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]">
@@ -142,10 +145,8 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
               <Link className="route-choice w-fit px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>候補一覧に戻る</Link>
               <OpportunityDetail item={detail} />
             </section>
-          ) : (
-            <p className="text-sm text-muted-foreground" role="status">
-              {selected === null ? '候補を選ぶと評価の根拠と反証を表示します。' : '指定した評価は現在の公開内容にありません。'}
-            </p>
+          ) : selected === null && (
+            <p className="text-sm text-muted-foreground" role="status">候補を選ぶと評価の根拠と反証を表示します。</p>
           )}
         </div>
       )}
