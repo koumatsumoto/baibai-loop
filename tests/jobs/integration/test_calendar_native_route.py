@@ -1,7 +1,7 @@
 """Native calendar commits without prior release/L2; quota halts later sources."""
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from tests.engine.data_collection.providers.jquants.test_calendar_native import AT, DAY, attempt
 from tests.helpers.r2_store import MemoryR2Store
@@ -112,6 +112,13 @@ def test_schedule_uses_the_same_calendar_snapshot_as_its_acquisition_result(tmp_
     store = setup(tmp_path, monkeypatch, client)
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     acquire = calendar.acquire_calendar_native
+
+    class SessionClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AT.replace(hour=9).astimezone(tz)
+
+    monkeypatch.setattr(handoff, "datetime", SessionClock)
 
     def correct_after_acquisition(owner, **kwargs):
         result = acquire(owner, **kwargs, clock=lambda: AT)

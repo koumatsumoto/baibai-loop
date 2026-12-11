@@ -273,40 +273,35 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
         verified_jp_listing_session,
     )
 
-    sessions, unknown = calendar_sessions(calendar_fixed.index(), start=asof, end=asof)
-    check_scheduled_closure = (
-        os.environ.get("GITHUB_EVENT_NAME") == "schedule"
-        and sessions[asof] is False
-        and not unknown
-    )
-
     def refresh_current() -> _JPCurrentL1:
         listing_result: dict[str, object] = {"status": "not_current_session"}
         # Replaying prices and disclosures does not require a historical roster.
         now = datetime.now(UTC)
-        historical = asof < now.astimezone(JST).date()
-        if historical and not check_scheduled_closure:
+        if asof < now.astimezone(JST).date():
             return _JPCurrentL1({"status": "not_current_session"}, listing_result, False)
         halted = False
         try:
             with closing(Boto3R2Store(bucket=bucket, verify_put_with_head=False)) as master_store:
-                closed = (
-                    check_scheduled_closure
-                    and verified_jp_listing_session(master_store, asof, now, calendar_fixed)
-                    is False
-                )
-                if historical:
-                    return _JPCurrentL1(
-                        {"status": "not_current_session"}, listing_result, False, closed
+                if (
+                    os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+                    and asof == now.astimezone(JST).date()
+                ):
+                    sessions, unknown = calendar_sessions(
+                        calendar_fixed.index(), start=asof, end=asof
                     )
-                if closed:
-                    # A confirmed cash-market closure has no current universe to refresh.
-                    return _JPCurrentL1(
-                        {"status": "not_required_non_business_day"},
-                        {"status": "closed"},
-                        False,
-                        True,
-                    )
+                    if (
+                        sessions[asof] is False
+                        and not unknown
+                        and verified_jp_listing_session(master_store, asof, now, calendar_fixed)
+                        is False
+                    ):
+                        # A confirmed cash-market closure has no current universe to refresh.
+                        return _JPCurrentL1(
+                            {"status": "not_required_non_business_day"},
+                            {"status": "closed"},
+                            False,
+                            True,
+                        )
                 master_owner = MasterL1(master_store, directory / "master-native")
                 with closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as master_client:
                     acquired_master = acquire_master_native(

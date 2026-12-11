@@ -129,6 +129,7 @@ class _Client:
         ("authorization", "unavailable", 0),
         ("quota", "provider_halted", 0),
         ("historical", "not_current_session", 0),
+        ("historical-closed-pack-missing", "not_current_session", 0),
         ("credit-incomplete", "updated", 0),
         ("credit-failed", "updated", 1),
         ("credit-held", "updated", 1),
@@ -144,7 +145,7 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     status,
     code,
 ):
-    session = _DAY - timedelta(days=1) if case == "historical" else _DAY
+    session = _DAY - timedelta(days=1) if case.startswith("historical") else _DAY
     store = _Store()
     CalendarL1(store, tmp_path / "init-calendar").initialize()
     MasterL1(store, tmp_path / "init-master").initialize()
@@ -154,7 +155,9 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     if case == "closed":
         pinned_jp_listing(as_of=session - timedelta(days=1), output=prior)
         store.store_object(LISTING_MASTER_CURRENT_KEY, prior.read_bytes())
-    client = _Client(session, "closed" if case == "manual-closed" else case)
+    client = _Client(
+        session, "closed" if case in {"manual-closed", "historical-closed-pack-missing"} else case
+    )
     monkeypatch.setenv(
         "GITHUB_EVENT_NAME", "workflow_dispatch" if case == "manual-closed" else "schedule"
     )
@@ -176,6 +179,19 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
             return result, replace(fixed, payload=json.dumps(head).encode())
 
         monkeypatch.setattr(jquants_calendar_native, "acquire_calendar_native", misleading_closure)
+    if case == "historical-closed-pack-missing":
+        acquire = jquants_calendar_native.acquire_calendar_native
+
+        def lose_pack_after_receipt(*args, **kwargs):
+            result = acquire(*args, **kwargs)
+            pack = next(key for key in store.values if "/market-calendar/v1/packs/" in key)
+            del store.values[pack]
+            store.get_keys.clear()
+            return result
+
+        monkeypatch.setattr(
+            jquants_calendar_native, "acquire_calendar_native", lose_pack_after_receipt
+        )
     observed = []
     for module, name in (
         (jquants_margin_alerts_native, "acquire_margin_alerts_native"),
@@ -241,7 +257,10 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert report["acquisition"]["status"] == "skipped_non_business_day"
         assert client.calls == ["market_calendar", "daily_bars"]
         assert not any(key.startswith(PREFIX + "packs/") for key in store.put_keys)
-    elif case == "historical":
+    elif case.startswith("historical"):
+        if case == "historical-closed-pack-missing":
+            assert report["acquisition"]["status"] == "native_l1"
+            assert not any("/market-calendar/v1/packs/" in key for key in store.get_keys)
         assert client.calls == ["market_calendar", "daily_bars"]
         assert native_master == {"status": "not_current_session"}
         assert not any(key.startswith(PREFIX + "packs/") for key in store.put_keys)
@@ -250,7 +269,9 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert report["acquisition"]["status"] == "native_l1"
         if case == "manual-closed":
             assert native_master["incomplete"] == 1  # explicit raw empty is not a roster
-    assert len(examined) == int(case not in {"closed", "quota", "historical"})
+    assert len(examined) == int(
+        case not in {"closed", "quota"} and not case.startswith("historical")
+    )
     assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
     assert not store.delete_keys
     diagnostic = capsys.readouterr().err
@@ -267,7 +288,9 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert len(retained) == 1
     assert retained[0].request is not None
     assert retained[0].request.records() == (
-        [] if status == "closed" else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
+        []
+        if client.case == "closed"
+        else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
     )
     if case == "quota":
         assert report["independent_l1"]["master"]["halted"] == 1
