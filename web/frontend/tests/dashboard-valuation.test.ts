@@ -123,6 +123,22 @@ describe('Dashboard valuation display', () => {
     expect(html).not.toMatch(/text-(?:profit|loss)\b/)
   })
 
+  it.each([
+    ['insufficient_portfolio_history', '比較期間の運用履歴が足りません。'],
+    ['missing_market_price', '期間中の評価に必要な株価がありません。'],
+    ['unrecognized_reason', '記録された理由の詳細は表示できません。'],
+  ])('explains an unresolved outcome without turning missing returns into zero (%s)', (reason, explanation) => {
+    const html = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [{
+      outcome_id: 'sample', horizon: '1y', period_start_date: '2025-09-24', period_end_date: '2026-09-24',
+      status: 'unresolved', reason, portfolio_twr_pct: null, benchmark_cumulative_return_pct: 0,
+    }] }))
+    expect(html).toContain('未確定')
+    expect(html).toContain(explanation)
+    expect(html).not.toContain(reason)
+    expect(html).toMatch(/資産の時間加重収益率（期間累計） <span[^>]*>—</)
+    expect(html).toMatch(/配当込み TOPIX（期間累計） <span[^>]*>0.0%</)
+  })
+
   it('shows pending buy and sell orders without treating sell proceeds as reserved cash', () => {
     const reservations: ReservationView[] = [
       { reservation_id: 'buy', side: 'buy', ticker: '1111', sector: '情報・通信業', remaining_quantity: 200, price_guard_yen: '1000', reserved_yen: 200000, expires_at: '2026-10-16T15:30:00+09:00', expiry_label: '今週中', route_label: '取引所（自動振分）' },

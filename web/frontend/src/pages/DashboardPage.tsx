@@ -306,6 +306,17 @@ const STATUS_LABEL = new Map([
   ['unresolved', '未確定'],
 ])
 
+const OUTCOME_REASON = new Map([
+  ['activation_pending', '運用成績の計測開始を待っています。'],
+  ['insufficient_portfolio_history', '比較期間の運用履歴が足りません。'],
+  ['benchmark_unavailable', '比較に必要な配当込みTOPIXの値がありません。'],
+  ['market_calendar_unavailable', '比較期間の取引日を確認できません。'],
+  ['basis_mismatch', '比較期間と取引日の基準が一致しません。'],
+  ['missing_market_price', '期間中の評価に必要な株価がありません。'],
+  ['corporate_action_unresolved', '株式分割などを反映した株数と株価を照合できません。'],
+  ['zero_or_negative_nav', '収益率の計算に必要な純資産額がゼロ以下です。'],
+])
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -366,7 +377,7 @@ export function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) 
                 <span>資産の時間加重収益率（期間累計） <PctBadge className="text-xs" value={item.portfolio_twr_pct} /></span>
                 <span>配当込み TOPIX（期間累計） <PctBadge className="text-xs" value={item.benchmark_cumulative_return_pct} /></span>
               </div>
-              {item.reason && <p className="text-xs text-muted-foreground">{item.reason}</p>}
+              {item.reason && <p className="text-xs text-muted-foreground">{OUTCOME_REASON.get(item.reason) ?? '記録された理由の詳細は表示できません。'}</p>}
             </div>
           ))}
         </div>
