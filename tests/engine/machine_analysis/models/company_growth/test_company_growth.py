@@ -7,6 +7,8 @@ from hashlib import sha256
 from unittest.mock import patch
 
 import pytest
+from tests.helpers.generated_selection import seed_generated_selection
+
 from baibai_engine.investment_judgment.workflow.company_growth_projection import (
     project_company_growth,
 )
@@ -29,7 +31,6 @@ from baibai_engine.machine_analysis.observations.financials.financial_documents 
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     prior_year_period_matches,
 )
-from tests.helpers.generated_selection import seed_generated_selection
 
 NOW = datetime.fromisoformat("2026-10-24T18:00:00+09:00")
 
