@@ -36,7 +36,7 @@ def _offline_only(monkeypatch: pytest.MonkeyPatch) -> None:
     def forbidden(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("offline replay must not configure or create a provider/session")
 
-    monkeypatch.setattr(app, "load_project_env", lambda: None)
+    monkeypatch.setattr(app, "load_project_env", forbidden)
     monkeypatch.setattr(
         app,
         "SourceMaintenanceConfig",
