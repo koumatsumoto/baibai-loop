@@ -2,8 +2,8 @@
 set -euo pipefail
 
 usage() {
-  printf 'Usage: jobs/scripts/publish.sh --bucket baibai-stores (--proposal-id ID | --app-only) [--check]\n'
-  printf 'Check the App target, pulled version, and optional proposal; without --check, upload and request Web materialization.\n'
+  printf 'Usage: jobs/scripts/publish.sh --bucket baibai-stores --app-only [--check]\n'
+  printf 'Check the App target, pulled version, and ledger snapshot; without --check, upload and request Web materialization.\n'
 }
 
 if [[ $# -eq 1 && ( "$1" == "-h" || "$1" == "--help" ) ]]; then
@@ -11,15 +11,12 @@ if [[ $# -eq 1 && ( "$1" == "-h" || "$1" == "--help" ) ]]; then
   exit 0
 fi
 invalid() { usage >&2; exit 2; }
-bucket="" proposal_id="" app_only=false check_only=false
+bucket="" app_only=false check_only=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bucket)
       [[ $# -ge 2 && -z "$bucket" && "$2" == "baibai-stores" ]] || invalid
       bucket="$2"; shift 2 ;;
-    --proposal-id)
-      [[ $# -ge 2 && -z "$proposal_id" && "$2" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || invalid
-      proposal_id="$2"; shift 2 ;;
     --app-only)
       [[ "$app_only" == false ]] || invalid
       app_only=true; shift ;;
@@ -29,15 +26,11 @@ while [[ $# -gt 0 ]]; do
     *) invalid ;;
   esac
 done
-[[ -n "$bucket" ]] || invalid
-if [[ "$app_only" == true ]]; then [[ -z "$proposal_id" ]] || invalid
-else [[ -n "$proposal_id" ]] || invalid
-fi
+[[ -n "$bucket" && "$app_only" == true ]] || invalid
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}"
 args=(push-app --expect-bucket "$bucket")
-if [[ -n "$proposal_id" ]]; then args+=(--proposal-id "$proposal_id"); fi
 if [[ "$check_only" == true ]]; then args+=(--check); fi
 if [[ "$check_only" == false ]] && ! command -v gh >/dev/null 2>&1; then
   printf 'GitHub CLI (gh) is required to request Web materialization; App was not uploaded.\n' >&2

@@ -27,7 +27,6 @@ from baibai_engine.investment_judgment.company_research.store import (
 )
 from baibai_engine.investment_judgment.contracts import _datetime
 from baibai_engine.investment_judgment.draft_files import parse_authored_yaml
-from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
 from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.read import connect_read_only
@@ -38,13 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     save = commands.add_parser("save", help="append a complete partial-research snapshot")
     save.add_argument("draft", type=Path)
-    get = commands.add_parser("get", help="read one exact Research or reviewed Assessment")
-    identity = get.add_mutually_exclusive_group(required=True)
-    identity.add_argument("--research-id")
-    identity.add_argument("--assessment-id")
-    get.add_argument("--sha256", help="require this exact payload/core digest")
+    get = commands.add_parser("get", help="read one exact partial-research record")
+    get.add_argument("--research-id", required=True)
+    get.add_argument("--sha256", help="require this exact research payload digest")
     latest = commands.add_parser(
-        "latest", help="read separate saved Research and Assessment context"
+        "latest", help="read the latest saved partial research at the requested cutoff"
     )
     latest.add_argument("--ticker", required=True)
     catalog = commands.add_parser(
@@ -92,20 +89,9 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
                 payload = saved
             case "get":
                 with closing(connect_read_only(args.db)) as connection:
-                    if args.research_id is not None:
-                        record = load_research(connection, args.research_id)
-                        digest = record.reference.payload_sha256
-                        payload = record.model_dump(mode="json")
-                    else:
-                        pair = load_reviewed_assessment(connection, args.assessment_id)
-                        digest = pair.core_sha256
-                        payload = {
-                            "assessment_id": pair.assessment_id,
-                            "core_sha256": digest,
-                            "document": pair.document.model_dump(mode="json"),
-                            "review": pair.review.model_dump(mode="json"),
-                        }
-                    if args.sha256 is not None and digest != args.sha256:
+                    record = load_research(connection, args.research_id)
+                    payload = record.model_dump(mode="json")
+                    if args.sha256 is not None and record.reference.payload_sha256 != args.sha256:
                         raise ValueError("exact reference digest mismatch")
             case "latest":
                 ticker = normalize_ticker(args.ticker)

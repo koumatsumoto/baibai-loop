@@ -1,18 +1,16 @@
 """調整後の分析用観測を残し、価値計算に選ぶ未調整価格とは分ける。全て合成。"""
 
 from contextlib import closing
-from copy import deepcopy
-from datetime import timedelta
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
-import yaml
 from tests.helpers.assessment_v1 import NOW, assessment_id, pair_payload, update_review_hash
-from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
 
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
-from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
+from baibai_engine.investment_judgment.company_research.store import (
+    ResearchStoreService,
+    load_research,
+)
 from baibai_engine.investment_judgment.independent_review.contracts import AssessmentReview
 from baibai_engine.investment_judgment.stock_assessment.calculation import (
     CalculationInput,
@@ -27,10 +25,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
 from baibai_engine.investment_judgment.stock_assessment.store import (
     AssessmentStoreService,
     load_reviewed_assessment,
-)
-from baibai_engine.investment_judgment.workflow.workspace import (
-    prepare_selected_workspace,
-    scaffold_assessment,
 )
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
@@ -142,12 +136,11 @@ def test_adjusted_close_not_available_before_session_close_is_still_rejected():
     )
 
 
-def test_normal_research_scaffold_and_reviewed_save_keep_context_basis_and_exact_retry(tmp_path):
+def test_saved_research_and_reviewed_assessment_keep_adjusted_basis_on_readback(tmp_path):
     raw, review = _pair(unresolved=True)
-    fact = deepcopy(raw["input_snapshot"]["facts"][0])
-    fact["price_basis"] = "last_close_adjusted"
-    db, runs, workspace = tmp_path / "app", tmp_path / "runs", tmp_path / "workspace"
-    research = ResearchStoreService(db, clock=lambda: NOW - timedelta(minutes=1)).save(
+    fact = {**raw["input_snapshot"]["facts"][0], "price_basis": "last_close_adjusted"}
+    db = tmp_path / "app"
+    research = ResearchStoreService(db, clock=lambda: NOW).save(
         ResearchDraft.model_validate(
             {
                 "research_id": "synthetic-adjusted-price-context",
@@ -162,34 +155,16 @@ def test_normal_research_scaffold_and_reviewed_save_keep_context_basis_and_exact
             }
         )
     )
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=db)
-    prepare_selected_workspace(
-        draft=generated_draft_for(selected),
-        db_path=db,
-        workspace=workspace,
-        runs_path=runs,
-        now=NOW,
-    )
-    result = scaffold_assessment(
-        workspace=workspace,
-        ticker="1234",
-        sqlite_path=tmp_path / "absent-market",
-        as_of=NOW.date(),
-        retrieved_at=NOW,
-        db_path=db,
-        from_research_id=research.reference.research_id,
-    )
-    scaffold = yaml.safe_load(Path(result["assessment_draft"]).read_text())
-    assert scaffold["valuation"]["market_price_fact_id"] is None
-    copied = scaffold["input_snapshot"]["facts"][0]
-    assert copied == {**fact, "fact_id": "research_close", "source_ids": ["research_price"]}
-    raw["input_snapshot"]["sources"].extend(scaffold["input_snapshot"]["sources"])
-    raw["input_snapshot"]["facts"] = [copied]
-    review["checked_source_ids"].append("research_price")
+    with closing(connect_read_only(db)) as connection:
+        saved = load_research(connection, research.reference.research_id)
+    (price,) = saved.document.facts
+    assert price.price_basis == "last_close_adjusted"
+    raw["input_snapshot"]["facts"] = [price.model_dump(mode="json")]
     update_review_hash(raw, review)
     writer = AssessmentStoreService(db, clock=lambda: NOW)
     pair = writer.publish_reviewed_assessment(assessment_id(), raw, review)
     assert pair.document.valuation.status == "unresolved"
+    assert pair.document.valuation.market_price_fact_id is None
     assert pair.document.input_snapshot.facts[0].price_basis == "last_close_adjusted"
     assert writer.publish_reviewed_assessment(assessment_id(), raw, review) == pair
     with closing(connect_read_only(db)) as connection:

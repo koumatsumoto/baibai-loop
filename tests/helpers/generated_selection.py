@@ -25,12 +25,20 @@ from baibai_engine.machine_analysis.screening.policies.economic_paths import (
 from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
 from tests.helpers.research_selection import selected_target
 
 
 def seed_generated_selection(
-    *, runs, now, tickers=(), scope="discover_new", models=(), screening_result=None, db=None
+    *,
+    runs,
+    now,
+    tickers=(),
+    scope="discover_new",
+    models=(),
+    screening_result=None,
+    db=None,
+    indexed=False,
 ):
     """初回setup専用。sourceを削除した再開前には呼ばない。"""
     as_of = now.astimezone(JST).date()
@@ -54,16 +62,18 @@ def seed_generated_selection(
     )
     publish_generation(generation, path=runs)
     identity = f"policy-{token}"
-    ScreeningSelectionStore(runs).publish(
-        identity,
-        ScreeningSelection(
+    if indexed:
+        assert screening_result is None
+        identity, selected = indexed_fixture_selection(generation, tickers)
+    else:
+        selected = ScreeningSelection(
             generation.generation_id,
             tickers,
             screening_result
             if screening_result is not None
             else EconomicPathSelection(EconomicPathPolicy(candidate_limit=20), 0, ()),
-        ),
-    )
+        )
+    ScreeningSelectionStore(runs).publish(identity, selected)
     with closing(sqlite3.connect(runs)) as connection, connection:
         connection.execute(
             "UPDATE screening_selection SET published_at=? WHERE selection_id=?",
@@ -73,9 +83,7 @@ def seed_generated_selection(
     contexts = (
         read_company_contexts(db, tickers=tickers, as_of=as_of, known_at=now)
         if db is not None
-        else {
-            ticker: CompanyContext(research=NotFound(), assessment=NotFound()) for ticker in tickers
-        }
+        else {ticker: CompanyContext(research=NotFound()) for ticker in tickers}
     )
     return GeneratedResearchSelectionV5(
         request=ResearchRequest(

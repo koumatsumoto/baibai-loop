@@ -10,7 +10,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 PUBLISH_SCRIPT = ROOT / "jobs" / "scripts" / "publish.sh"
 _APP = ("--bucket", "baibai-stores", "--app-only")
-_PROPOSAL = ("--bucket", "baibai-stores", "--proposal-id", "us-proposal-review-id")
 _DISPATCH = "gh:workflow run cloud-materialize.yml --repo koumatsumoto/baibai-loop --ref main"
 
 
@@ -75,7 +74,7 @@ def test_help_has_no_publish_side_effects(tmp_path: Path, help_flag: str) -> Non
         ("--bucket", "baibai-stores"),
         ("--bucket", "baibai-serving", "--app-only"),
         ("--bucket", "baibai-stores", "--proposal-id", "--check"),
-        (*_PROPOSAL, "--app-only"),
+        ("--bucket", "baibai-stores", "--proposal-id", "us-proposal-review-id"),
     ],
 )
 def test_invalid_arguments_are_rejected_before_publish(
@@ -179,30 +178,16 @@ def test_failed_dispatch_reports_committed_application_without_reupload(tmp_path
     assert call_log.read_text().splitlines().count("r2:push-app --expect-bucket baibai-stores") == 1
 
 
-def test_guarded_preview_forwards_exact_id_and_skips_dispatch(tmp_path: Path) -> None:
+def test_app_preview_checks_the_sealed_ledger_without_dispatch(tmp_path: Path) -> None:
     publish, call_log, env = _isolated_publish_script(tmp_path)
 
     result = subprocess.run(
-        (publish, *_PROPOSAL, "--check"), env=env, check=False, capture_output=True, text=True
+        (publish, *_APP, "--check"), env=env, check=False, capture_output=True, text=True
     )
 
     assert result.returncode == 0, result.stderr
     assert result.stdout == ""
     assert call_log.read_text().splitlines()[-1] == (
-        "r2:push-app --expect-bucket baibai-stores --proposal-id us-proposal-review-id --check"
+        "r2:push-app --expect-bucket baibai-stores --check"
     )
     assert not any(line.startswith("gh:") for line in call_log.read_text().splitlines())
-
-
-def test_guarded_publish_forwards_exact_id_before_dispatch(tmp_path: Path) -> None:
-    publish, call_log, env = _isolated_publish_script(tmp_path)
-
-    result = subprocess.run(
-        (publish, *_PROPOSAL), env=env, check=False, capture_output=True, text=True
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert call_log.read_text().splitlines()[-2:] == [
-        "r2:push-app --expect-bucket baibai-stores --proposal-id us-proposal-review-id",
-        _DISPATCH,
-    ]

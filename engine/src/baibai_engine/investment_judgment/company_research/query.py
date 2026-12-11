@@ -1,4 +1,4 @@
-"""時点を固定した再訪材料と、Research/Assessment企業の有限catalog。"""
+"""指定時点までに保存した部分調査を、銘柄別・一覧で読む。"""
 
 from __future__ import annotations
 
@@ -8,88 +8,21 @@ from datetime import date, datetime
 from pathlib import Path
 
 from baibai_engine.investment_judgment.company_research.context import (
-    AssessmentReviewContext,
-    AssessmentValuationContext,
-    AvailableAssessment,
     AvailableResearch,
     CompanyContext,
-    HistoricalPriceCase,
     NotFound,
     Unreadable,
     company_context_brief,
 )
 from baibai_engine.investment_judgment.company_research.store import (
     ResearchReadError,
-    latest_known_revision,
     latest_research_id,
     load_research,
 )
 from baibai_engine.investment_judgment.contracts import _datetime
-from baibai_engine.investment_judgment.stock_assessment.document import AssessmentRef
-from baibai_engine.investment_judgment.stock_assessment.store import (
-    load_reviewed_assessment,
-)
 from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.storage.sqlite.application.paths import database_path
 from baibai_engine.storage.sqlite.application.read import connect_read_only
-
-
-def _assessment_context(
-    connection: sqlite3.Connection, ticker: str, *, as_of: date, known_at: datetime
-) -> AvailableAssessment | NotFound | Unreadable:
-    # Select headers first: unreadable latest content must not expose an older stance.
-    identity = None
-    try:
-        latest = latest_known_revision(
-            connection.execute(
-                "SELECT assessment_id, as_of, published_at FROM stock_assessment "
-                "WHERE ticker=? ORDER BY as_of DESC",
-                (ticker,),
-            ),
-            as_of=as_of,
-            known_at=known_at,
-        )
-        if latest is None:
-            return NotFound()
-        published_at, identity = latest
-        pair = load_reviewed_assessment(connection, identity)
-        snapshot = pair.document.input_snapshot
-        return AvailableAssessment(
-            reference=AssessmentRef(
-                assessment_id=identity,
-                core_sha256=pair.core_sha256,
-                review_id=pair.review.review_id,
-            ),
-            ticker=snapshot.ticker,
-            as_of=snapshot.as_of,
-            published_at=published_at,
-            stance=pair.document.conclusion.stance,
-            sources=snapshot.sources,
-            facts=snapshot.facts,
-            findings=pair.document.findings,
-            strongest_countercase=pair.document.conclusion.strongest_countercase,
-            invalidation_conditions=pair.document.investment_case.invalidation_conditions,
-            valuation_context=AssessmentValuationContext(
-                status=pair.document.valuation.status,
-                unresolved_reason=pair.document.valuation.unresolved_reason,
-            ),
-            historical_price_case=None
-            if pair.document.price_value_case is None
-            else HistoricalPriceCase(
-                case=pair.document.price_value_case,
-                market_price_fact_id=pair.document.valuation.market_price_fact_id,
-            ),
-            independent_review=AssessmentReviewContext(
-                reviewed_at=pair.review.reviewed_at,
-                primary_source_check=pair.review.primary_source_check,
-                checked_source_ids=pair.review.checked_source_ids,
-                review_scope=pair.review.review_scope,
-                strongest_countercase=pair.review.strongest_countercase,
-                uncertainty_acceptance_reason=pair.review.uncertainty_acceptance_reason,
-            ),
-        )
-    except ValueError as error:
-        return Unreadable(record_id=identity, reason=str(error))
 
 
 def company_context(
@@ -107,10 +40,7 @@ def company_context(
         )
     except ResearchReadError as error:
         research = Unreadable(record_id=identity, reason=str(error))
-    return CompanyContext(
-        research=research,
-        assessment=_assessment_context(connection, ticker, as_of=as_of, known_at=known_at),
-    )
+    return CompanyContext(research=research)
 
 
 def read_company_contexts(
@@ -120,17 +50,11 @@ def read_company_contexts(
     subjects = sorted({normalize_ticker(ticker) for ticker in tickers})
     resolved = database_path(path)
     if not resolved.exists():
-        return {
-            ticker: CompanyContext(research=NotFound(), assessment=NotFound())
-            for ticker in subjects
-        }
+        return {ticker: CompanyContext(research=NotFound()) for ticker in subjects}
     with closing(connect_read_only(resolved)) as connection:
         if connection.execute("PRAGMA user_version").fetchone()[0] == 0:
-            return {
-                ticker: CompanyContext(research=NotFound(), assessment=NotFound())
-                for ticker in subjects
-            }
-        # One read snapshot for both owners, never a latest lookup during resume.
+            return {ticker: CompanyContext(research=NotFound()) for ticker in subjects}
+        # Read every requested company at the same snapshot.
         connection.execute("BEGIN")
         return {
             ticker: company_context(connection, ticker, as_of=as_of, known_at=known_at)
@@ -165,19 +89,15 @@ def research_catalog(
                     "order": "ticker",
                     "limit": limit,
                 }
-            # Page by ticker, not score. Future-only companies are not historical research.
+            # Only partial research belongs in the catalog, not former assessment-only tickers.
             rows = connection.execute(
-                "SELECT ticker FROM (SELECT ticker FROM company_research "
-                "UNION SELECT ticker FROM stock_assessment) "
-                "WHERE ticker > ? ORDER BY ticker",
+                "SELECT DISTINCT ticker FROM company_research WHERE ticker > ? ORDER BY ticker",
                 (cursor,),
             )
             for row in rows:
                 ticker = str(row[0])
                 context = company_context(connection, ticker, as_of=as_of, known_at=known_at)
-                if isinstance(context.research, NotFound) and isinstance(
-                    context.assessment, NotFound
-                ):
+                if isinstance(context.research, NotFound):
                     continue
                 if len(items) == limit:
                     next_cursor = str(items[-1]["ticker"])

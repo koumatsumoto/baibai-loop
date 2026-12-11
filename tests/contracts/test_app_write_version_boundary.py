@@ -10,7 +10,6 @@ from types import ModuleType
 
 import pytest
 from tests.helpers.assessment_v1 import assessment_id, pair_payload
-from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.outcome_publication import _publication
 
 from baibai_engine.investment_judgment.company_research import store as research
@@ -18,8 +17,6 @@ from baibai_engine.investment_judgment.company_research.document import Research
 from baibai_engine.investment_judgment.market_assessment import service as market
 from baibai_engine.investment_judgment.market_assessment.models import MarketContextAssessment
 from baibai_engine.investment_judgment.stock_assessment import store as stock
-from baibai_engine.investment_judgment.workflow.operation import service as operation
-from baibai_engine.investment_judgment.workflow.operation.models import OperationPayload
 from baibai_engine.portfolio.performance import store as portfolio
 from baibai_engine.storage.sqlite.application.schema import APPLICATION_SCHEMA_VERSION
 from baibai_engine.storage.sqlite.application.write import initialize_database
@@ -29,8 +26,8 @@ NOW = datetime.fromisoformat("2026-10-14T18:00:00+09:00")
 
 @pytest.mark.parametrize(
     "publisher",
-    [research, market, stock, operation, portfolio],
-    ids=["company-research", "market-assessment", "stock-assessment", "operation", "outcome"],
+    [research, market, stock, portfolio],
+    ids=["company-research", "market-assessment", "stock-assessment", "outcome"],
 )
 def test_app_publication_rejects_obsolete_replacement_after_initialization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, publisher: ModuleType
@@ -82,17 +79,6 @@ def test_app_publication_rejects_obsolete_replacement_after_initialization(
             assessment_payload, review = pair_payload()
             stock.AssessmentStoreService(database, clock=lambda: NOW).publish_reviewed_assessment(
                 assessment_id(), assessment_payload, review
-            )
-        elif publisher == operation:
-            runs = tmp_path / "runs.sqlite"
-            selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",))
-            operation.OperationService(database, runs_path=runs).start(
-                session_kind="capital-allocation",
-                as_of=NOW.date(),
-                started_at=NOW,
-                payload=OperationPayload(
-                    checkpoint="start", artifacts=(selected.model_dump(mode="json"),)
-                ),
             )
         else:
             portfolio.PortfolioOutcomeStore(database).publish(_publication())

@@ -1,104 +1,55 @@
-"""候補外の明示調査を固定し、保存財務Selectionの意味を差し替えない。"""
+"""候補にない指定銘柄でも、同じ世代の観測から調べられる。"""
 
 from datetime import UTC, datetime
 
-import yaml
-from tests.helpers.generated_selection import seed_generated_selection
-from tests.helpers.research_selection import selected_target
-from tests.helpers.retained_economic_selection import retained_economic_result
+from tests.helpers.model_generation import generation, indexed_fixture_selection, publish_generation
 
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
-from baibai_engine.investment_judgment.workflow.selection import (
-    GeneratedResearchSelectionDraft,
-    ResearchRequest,
-    selection_sha256,
-)
-from baibai_engine.investment_judgment.workflow.workspace.selected_prepare import (
-    prepare_selected_workspace,
-    resume_selected_workspace,
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
+from baibai_engine.investment_judgment.workflow.selection_query import (
+    load_generated_selection_context,
 )
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
-NOW = datetime(2026, 11, 14, 11, tzinfo=UTC)
 
-
-def test_nonfinancial_candidate_prepares_and_resumes_without_relabeling_saved_policy(tmp_path):
-    runs, app, workspace = tmp_path / "runs", tmp_path / "app", tmp_path / "research"
-    financial_selection = retained_economic_result(context={})
-    source = seed_generated_selection(
-        runs=runs,
-        now=NOW,
-        tickers=("1234", "9999"),
-        screening_result=financial_selection,
-        models=(
-            GeneratedModel(
-                model_id="technical_analysis",
-                subject="9999",
-                calculation_revision="synthetic-ta-v1",
-                payload={"price_momentum": None},
-            ),
-            GeneratedModel(
-                model_id="company_financials",
-                subject="9999",
-                calculation_revision="synthetic-financial-v1",
-                payload={
-                    "financial": {"ocf_ttm": None},
-                    "earnings_price": {"profit_ttm_yen": -7.0},
-                },
-            ),
-        ),
-    )
-    assert source.inputs.screening_selection.result.tickers == ("1234",)
-    target = selected_target("9999").model_copy(
+def test_named_company_read_keeps_negative_profit_distinct_from_unknown_cash(tmp_path):
+    runs, app = tmp_path / "runs", tmp_path / "app"
+    source = generation().model_copy(
         update={
-            "rationale": "合成診断の別入口から明示選定。保存財務候補の順位とは別。",
-            "research_question": "観測赤字と未観測CFを分けて回復仮説を反証する",
-            "key_risk": "欠測を安全と誤認しない",
+            "models": (
+                GeneratedModel(
+                    model_id="company_financials",
+                    subject="9999",
+                    calculation_revision="synthetic-financial-v1",
+                    payload={
+                        "financial": {"ocf_ttm": None},
+                        "earnings_price": {"profit_ttm_yen": -7.0},
+                    },
+                ),
+            ),
         }
     )
-    draft = GeneratedResearchSelectionDraft(
-        schema_version=2,
-        request=ResearchRequest(text="広い発見後の有限調査", scope="discover_new"),
-        research_as_of=source.research_as_of,
-        input_known_at=source.input_known_at,
-        generation_id=source.inputs.generation.generation_id,
-        screening_selection_id=source.inputs.screening_selection_id,
-        selection_summary="別入口の選定理由を明記し、財務Selectionは比較元のまま保持",
-        targets=(target,),
-    )
-    source_before = runs.read_bytes()
-    prepared = prepare_selected_workspace(
-        draft=draft,
-        db_path=app,
-        workspace=workspace,
+    publish_generation(source, path=runs)
+    index_id, published = indexed_fixture_selection(source, ("1234",))
+    ScreeningSelectionStore(runs).publish(index_id, published)
+    assert published.universe_tickers == ("1234",)
+    before = runs.read_bytes()
+    result = load_generated_selection_context(
+        request=ResearchRequest(
+            text="候補外の回復仮説", scope="specified_stocks", requested_tickers=("9999",)
+        ),
+        generation_id=source.generation_id,
+        screening_selection_id=None,
+        research_as_of=source.as_of,
+        known_at=datetime(2026, 10, 25, 9, tzinfo=UTC),
         runs_path=runs,
-        now=NOW,
+        db_path=app,
     )
-    saved = selection_binding(OperationService(app).get(prepared.operation_id).payload)
-    assert saved.targets == (target,)
-    assert (
-        saved.inputs.screening_selection.source_sha256
-        == source.inputs.screening_selection.source_sha256
-    )
-    assert saved.inputs.screening_selection.result.tickers == ()
-    assert saved.inputs.screening_selection.population_groups[0].tickers == ("1234",)
-    assert saved.inputs.screening_selection.result.policy.method == "best-economic-path-v4"
-    assert saved.inputs.generation.result("technical_analysis", "9999").payload == {
-        "price_momentum": None
-    }
-    financial = saved.inputs.generation.result("company_financials", "9999").payload
+    assert result["requested_tickers"] == ("9999",)
+    assert not result["candidate_tickers"]
+    assert result["screening_selection_id"] is None
+    financial = result["model_inputs"]["securities"]["9999"]["company_financials"]
     assert financial["financial"]["ocf_ttm"] is None
     assert financial["earnings_price"]["profit_ttm_yen"] == -7.0
-    assert runs.read_bytes() == source_before
-    projection, digest = project_research_inputs(saved), selection_sha256(saved)
-
-    # 再開はTA探索・財務政策の再実行や可変runsへの依存ではない。
-    runs.unlink()
-    resumed = resume_selected_workspace(
-        operation_id=prepared.operation_id, db_path=app, workspace=workspace, now=NOW
-    )
-    assert resumed.selection_sha256 == digest
-    assert yaml.safe_load((workspace / "domain-inputs.yaml").read_bytes()) == projection
-    assert selection_binding(OperationService(app).get(prepared.operation_id).payload) == saved
+    assert runs.read_bytes() == before
+    assert not app.exists()

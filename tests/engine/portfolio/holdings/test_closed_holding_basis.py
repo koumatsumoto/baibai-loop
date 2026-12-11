@@ -12,12 +12,10 @@ from tests.helpers.db_seed import seed_ledger
 from tests.helpers.screening_sqlite import seed_daily_bars
 
 from baibai_engine.cli import portfolio as portfolio_cli
-from baibai_engine.investment_judgment.trade_proposal.inputs import collect_proposal_inputs
 from baibai_engine.portfolio.holdings.valuation import current_portfolio
 from baibai_engine.portfolio.ledger.drafts import apply_draft, build_sell_execution_draft
 from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
-from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 NOW = datetime.fromisoformat("2026-10-07T18:00:00+09:00")
 SOLD = datetime.fromisoformat("2026-10-05T14:00:00+09:00")
@@ -67,21 +65,6 @@ def closed_case(tmp_path):
     return app, market, service.load()
 
 
-def _collect(app, market):
-    with closing(connect_read_only(app)) as connection:
-        connection.execute("BEGIN")
-        return collect_proposal_inputs(
-            connection,
-            tickers=(),
-            proposal_id="",
-            now=NOW,
-            current_listing=None,
-            sqlite_path=market,
-            budget_min_yen=200000,
-            budget_max_yen=300000,
-        )
-
-
 @pytest.mark.parametrize(
     ("day", "factor", "kind", "unresolved"),
     [
@@ -106,17 +89,12 @@ def test_closed_position_checks_received_actions_not_missing_prices_or_calendar(
         connection.execute("UPDATE jquants_daily_bars SET ex_right_type=?", (kind,))
     before = app.read_bytes(), market.read_bytes(), ledger.model_dump_json()
     if unresolved:
-        for read in (
-            lambda: current_portfolio(ledger, sqlite_path=market, now=NOW),
-            lambda: _collect(app, market),
-        ):
-            with pytest.raises(ValueError, match=r"1234.*株数変更"):
-                read()
+        with pytest.raises(ValueError, match=r"1234.*株数変更"):
+            current_portfolio(ledger, sqlite_path=market, now=NOW)
     else:
         portfolio = current_portfolio(ledger, sqlite_path=market, now=NOW)
-        inputs = _collect(app, market)
-        assert portfolio.total_capital_yen == inputs.total_capital_yen == 955000
-        assert portfolio.holdings == inputs.positions == ()
+        assert portfolio.total_capital_yen == 955000
+        assert portfolio.holdings == ()
         assert portfolio.realized_gross_pnl_yen == -45000
     assert (app.read_bytes(), market.read_bytes(), ledger.model_dump_json()) == before
 
@@ -125,7 +103,6 @@ def test_normal_full_sale_needs_no_market_store(closed_case):
     app, market, ledger = closed_case
     before = app.read_bytes()
     assert current_portfolio(ledger, sqlite_path=market, now=NOW).total_capital_yen == 955000
-    assert _collect(app, market).total_capital_yen == 955000
     assert app.read_bytes() == before
     assert not market.exists()
 
@@ -271,7 +248,7 @@ def _rebought_split_holdings_case(tmp_path, count, missing):
 
 @pytest.mark.parametrize("count", [1, 8])
 @pytest.mark.parametrize("missing", [False, True])
-def test_proposal_and_valuation_prepare_holding_episodes_once(tmp_path, mocker, count, missing):
+def test_valuation_prepares_holding_episodes_once(tmp_path, mocker, count, missing):
     from baibai_engine.portfolio.holdings import valuation
     from baibai_engine.portfolio.ledger import events
 
@@ -282,24 +259,16 @@ def test_proposal_and_valuation_prepare_holding_episodes_once(tmp_path, mocker, 
     ordered_replay = mocker.spy(events, "ordered_replay_events")
     snapshot = current_portfolio(ledger, sqlite_path=market, now=NOW)
     assert (episodes.call_count, conversions.call_count, ordered_replay.call_count) == (1, 1, 2)
-    episodes.reset_mock()
-    conversions.reset_mock()
-    ordered_replay.reset_mock()
-
-    inputs = _collect(app, market)
     cash = 2951000 - (count - 1) * 10000
     total = None if missing else cash + 56000 + (count - 1) * 12000
-    assert snapshot.available_cash_yen == inputs.available_cash_yen == cash
-    assert snapshot.total_capital_yen == inputs.total_capital_yen == total
+    assert snapshot.available_cash_yen == cash
+    assert snapshot.total_capital_yen == total
     assert snapshot.realized_gross_pnl_yen == 6000
-    assert snapshot.holdings[0].quantity == inputs.positions[0].quantity == 200
-    assert snapshot.holdings[0].deployed_cost_yen == inputs.positions[0].cost_yen == 55000
-    assert "reentry-origin" in inputs.positions[0].original_reason_unavailable_reason
-    assert [row.ticker for row in inputs.positions if not row.quantity_basis_confirmed] == (
-        [missing_ticker] if missing else []
-    )
+    assert snapshot.holdings[0].quantity == 200
+    assert snapshot.holdings[0].deployed_cost_yen == 55000
     assert [row.ticker for row in snapshot.holdings if row.market_value_yen is None] == (
         [missing_ticker] if missing else []
     )
     assert (app.read_bytes(), market.read_bytes()) == before
-    assert (episodes.call_count, conversions.call_count, ordered_replay.call_count) == (1, 1, 2)
+    opened = valuation.prepare_holding_history(ledger, now=NOW).open_by_ticker["1234"]
+    assert opened.first_buy.decision_reference == "reentry-origin"

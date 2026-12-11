@@ -15,7 +15,7 @@ from tests.helpers.us_research_admission import (
 from tests.tools.test_us_research_report_daily_close import DAY, _input
 from tools.experiments.us_research_report import main
 
-from baibai_engine.investment_judgment.us_proposal import (
+from baibai_engine.investment_judgment.us_research import (
     ReportDraft,
     ReviewedReport,
     draft_digest,
@@ -45,7 +45,7 @@ def _inputs(tmp_path, ticker="BRK.B"):
     return draft, path, calendar, ["--daily-close-proof", capture]
 
 
-@pytest.mark.parametrize("command", ["draft-digest", "save", "proposal-digest", "proposal-save"])
+@pytest.mark.parametrize("command", ["draft-digest", "save"])
 def test_authoring_requires_calendar_without_a_roster(command, capsys):
     with pytest.raises(SystemExit) as result:
         main([command, "--help"])

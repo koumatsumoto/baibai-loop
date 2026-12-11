@@ -4,22 +4,17 @@ import json
 from pathlib import Path
 
 import pytest
-from tests.helpers.assessment_v1 import NOW, assessment_id, pair_payload
+from tests.helpers.assessment_v1 import NOW
 
 from baibai_engine.cli import (
     _record_output,
     company_research,
     investment_judgment,
-    judgment_retrospective,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import AssessmentStoreService
 
 
-@pytest.mark.parametrize("command", ["company", "retrospective", "proposal"])
 @pytest.mark.parametrize("collision", ["existing", "dangling_symlink", "concurrent"])
-def test_authoring_export_never_replaces_an_existing_path(
-    tmp_path, monkeypatch, capsys, command, collision
-):
+def test_authoring_export_never_replaces_an_existing_path(tmp_path, monkeypatch, capsys, collision):
     output = tmp_path / "draft.json"
     missing_target = tmp_path / "missing-target"
     called = []
@@ -34,35 +29,8 @@ def test_authoring_export_never_replaces_an_existing_path(
         output.write_text("another author's draft", encoding="utf-8")
     elif collision == "dangling_symlink":
         output.symlink_to(missing_target)
-    if command == "company":
-        monkeypatch.setattr(company_research, "scaffold_research", scaffold)
-        args = ["company-research", "scaffold", "--ticker", "1234", "--asof", "2026-10-14"]
-    elif command == "retrospective":
-        monkeypatch.setattr(judgment_retrospective, "scaffold_retrospective", scaffold)
-        args = [
-            "judgment-retrospective",
-            "scaffold",
-            "--assessment-id",
-            assessment_id(),
-            "--asof",
-            "2026-10-14",
-        ]
-    else:
-        monkeypatch.setattr(
-            "baibai_engine.investment_judgment.trade_proposal.inputs.build_proposal_context",
-            lambda **_kwargs: object(),
-        )
-        monkeypatch.setattr(
-            "baibai_engine.investment_judgment.trade_proposal.scaffold.scaffold_proposal",
-            lambda _context: scaffold(),
-        )
-        args = [
-            "trade-proposal-context",
-            "--operation-id",
-            "synthetic-operation",
-            "--proposal-id",
-            "synthetic-proposal",
-        ]
+    monkeypatch.setattr(company_research, "scaffold_research", scaffold)
+    args = ["company-research", "scaffold", "--ticker", "1234", "--asof", "2026-10-14"]
     assert (
         investment_judgment.main(
             [*args, "--db", str(tmp_path / "app"), "--out", str(output)], now=NOW
@@ -81,42 +49,18 @@ def test_authoring_export_never_replaces_an_existing_path(
         assert output.read_text(encoding="utf-8") == "another author's draft"
 
 
-@pytest.mark.parametrize("command", ["company-research", "judgment-retrospective"])
-def test_failed_export_preserves_successful_authoritative_save(
-    tmp_path, monkeypatch, capsys, command
-):
+def test_failed_export_preserves_successful_authoritative_save(tmp_path, monkeypatch, capsys):
     app, source, output = tmp_path / "app", tmp_path / "input.json", tmp_path / "export.json"
-    if command == "company-research":
-        authored = {
-            "research_id": "synthetic-research",
-            "document": {
-                "ticker": "1234",
-                "as_of": "2026-10-14",
-                "investigated_scope": "追加の原典を確認中",
-                "unresolved_questions": ["継続利益を確認する"],
-            },
-        }
-        get_args = ["get", "--research-id", authored["research_id"]]
-    else:
-        document, review = pair_payload()
-        pair = AssessmentStoreService(app, clock=lambda: NOW).publish_reviewed_assessment(
-            assessment_id(), document, review
-        )
-        authored = {
-            "retrospective_id": "synthetic-retrospective",
-            "document": {
-                "ticker": "1234",
-                "as_of": "2026-10-14",
-                "milestone": "確認の途中経過",
-                "origin": {
-                    "assessment_id": pair.assessment_id,
-                    "core_sha256": pair.core_sha256,
-                    "review_id": pair.review.review_id,
-                },
-                "lesson": {"next_time": "追加原典を読む", "rationale": "根拠をまだ確認できない"},
-            },
-        }
-        get_args = ["get", "--retrospective-id", authored["retrospective_id"]]
+    authored = {
+        "research_id": "synthetic-research",
+        "document": {
+            "ticker": "1234",
+            "as_of": "2026-10-14",
+            "investigated_scope": "追加の原典を確認中",
+            "unresolved_questions": ["継続利益を確認する"],
+        },
+    }
+    get_args = ["get", "--research-id", authored["research_id"]]
     source.write_text(json.dumps(authored), encoding="utf-8")
     before = source.read_bytes()
 
@@ -126,7 +70,8 @@ def test_failed_export_preserves_successful_authoritative_save(
     monkeypatch.setattr(_record_output, "write_text_new", failed_export)
     assert (
         investment_judgment.main(
-            [command, "save", str(source), "--db", str(app), "--out", str(output)], now=NOW
+            ["company-research", "save", str(source), "--db", str(app), "--out", str(output)],
+            now=NOW,
         )
         == 3
     )
@@ -140,7 +85,7 @@ def test_failed_export_preserves_successful_authoritative_save(
     assert (
         investment_judgment.main(
             [
-                command,
+                "company-research",
                 *get_args,
                 "--sha256",
                 acknowledgment["reference"]["payload_sha256"],
@@ -151,13 +96,17 @@ def test_failed_export_preserves_successful_authoritative_save(
         )
         == 0
     )
-    saved = json.loads(capsys.readouterr().out)
-    record = saved["record"] if command == "judgment-retrospective" else saved
+    record = json.loads(capsys.readouterr().out)
     assert acknowledgment == {
         "status": "saved_output_failed",
         "reference": record["reference"],
         "recorded_at": record["recorded_at"],
     }
-    assert investment_judgment.main([command, "save", str(source), "--db", str(app)], now=NOW) == 0
+    assert (
+        investment_judgment.main(
+            ["company-research", "save", str(source), "--db", str(app)], now=NOW
+        )
+        == 0
+    )
     retried = json.loads(capsys.readouterr().out)
     assert retried == record

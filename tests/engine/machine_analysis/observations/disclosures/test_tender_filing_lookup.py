@@ -6,7 +6,7 @@ from datetime import UTC, timedelta
 from uuid import uuid4
 
 import pytest
-from tests.helpers.proposal import PREPARED
+from tests.helpers.jp_portfolio_inputs import PREPARED
 
 from baibai_engine.machine_analysis.observations.disclosures.tender_filing_lookup import (
     read_tender_filing_references,

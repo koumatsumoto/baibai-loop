@@ -52,10 +52,10 @@ def test_missing_generation_and_empty_published_candidates_are_distinct(tmp_path
     path = tmp_path / "runs"
     assert context(path)["missing_inputs"] == [{"code": "no_model_publication"}]
     assert not path.exists()
-    selected = seed_generated_selection(runs=path, now=NOW, tickers=("1234",))
+    selected = seed_generated_selection(indexed=True, runs=path, now=NOW, tickers=("1234",))
     result = context(path, selected=selected, comparisons=("1234",))
     assert result["status"] == "ready"
-    assert result["candidate_tickers"] == []
+    assert "candidate_tickers" not in result
     assert result["model_inputs"]["securities"]["1234"]["not_generated"]
     assert not (tmp_path / "absent-app").exists()
 
@@ -77,6 +77,7 @@ def test_comparisons_do_not_change_request_policy_or_saved_observations(tmp_path
         ),
     )
     selected = seed_generated_selection(
+        indexed=True,
         runs=path,
         now=NOW,
         tickers=("1234", "5678"),
@@ -87,10 +88,10 @@ def test_comparisons_do_not_change_request_policy_or_saved_observations(tmp_path
     result = context(path, selected=selected, comparisons=("5678", "9999", "5678"))
     assert result["request"] == baseline["request"]
     assert result["request"]["requested_tickers"] == []
-    assert result["screening"]["source_sha256"] == baseline["screening"]["source_sha256"]
-    assert result["screening"]["policy"] == baseline["screening"]["policy"]
-    assert result["candidate_tickers"] == []
-    assert result["capacity"] == baseline["capacity"]
+    assert result["screening_selection_id"] == baseline["screening_selection_id"]
+    assert result["generation_id"] == baseline["generation_id"]
+    assert "candidate_tickers" not in result
+    assert result["discovery"]["outside_universe"] == ["9999"]
     observed = result["model_inputs"]["securities"]["5678"]["company_financials"]
     assert observed == models[1].payload
     assert result["model_inputs"]["securities"]["9999"]["not_generated"]
@@ -186,7 +187,7 @@ def test_selection_context_keeps_ledger_metadata_and_events_in_one_snapshot(tmp_
 
     monkeypatch.setattr(selection_query, "connect_read_only", connect)
     runs = tmp_path / "runs"
-    selected = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",))
+    selected = seed_generated_selection(indexed=True, runs=runs, now=NOW, tickers=("1234",))
     result = context(runs, selected=selected, scope="review_positions")
     assert result["status"] == "ready"
     assert result["holding_scope"] == "current_ledger_replayed_to_fact_cutoff"

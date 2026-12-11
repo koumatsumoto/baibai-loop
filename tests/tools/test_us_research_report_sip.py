@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
-from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -19,8 +17,7 @@ from baibai_engine.data_collection.providers.alpaca_auctions import (
     SipAuctionReceipt,
     read_nasdaq_official_close,
 )
-from baibai_engine.investment_judgment.us_proposal import ReportDraft, sip_official_close_fields
-from baibai_engine.storage.sqlite.application.write import initialize_database
+from baibai_engine.investment_judgment.us_research import ReportDraft, sip_official_close_fields
 
 DAY = date(2025, 6, 2)
 CLOSE = datetime(2025, 6, 2, 20, tzinfo=UTC)
@@ -85,7 +82,7 @@ def inputs(tmp_path):
     return draft, metadata_path, original_path
 
 
-def test_relayed_report_and_proposal_bind_receipt_before_new_writes(inputs, tmp_path, capsys):
+def test_relayed_close_requires_a_receipt_for_authoring_not_readback(inputs, tmp_path, capsys):
     draft, metadata_path, original_path = inputs
     authored = _json(tmp_path / "draft.json", draft)
     proof = ["--sip-proof", str(metadata_path), str(original_path)]
@@ -116,55 +113,11 @@ def test_relayed_report_and_proposal_bind_receipt_before_new_writes(inputs, tmp_
     assert "現金との差 USD +16.9900" in rendered
     assert json.loads(saved.read_bytes())["draft"]["official_close"] == draft["official_close"]
 
-    decision = _json(
-        tmp_path / "decision.json",
-        {
-            "proposal_id": "us-proposal-synthetic-sip",
-            "author_identity": "synthetic decision author",
-            "prepared_at": "2025-06-03T03:00:00Z",
-            "action": "no_action",
-            "reason": "合成価格が現金を上回る条件を検討。",
-            "revisit_when": "合成の前提が変わったとき。",
-        },
-    )
-    digest = ["proposal-digest", str(saved), decision]
-    assert main(digest) == 2
-    capsys.readouterr()
-    assert main([*digest, *proof]) == 0
-    binding = json.loads(capsys.readouterr().out)
-    second_review = _json(
-        tmp_path / "decision-review.json",
-        {
-            **binding,
-            "reviewer_identity": "synthetic independent decision reviewer",
-            "reviewed_at": "2025-06-03T04:00:00Z",
-            "conclusion": "pass",
-            "notes": "合成計算の再確認。",
-        },
-    )
-    app = tmp_path / "isolated.sqlite"
-    initialize_database(app)
-    before = app.read_bytes()
-    publish = ["proposal-save", str(saved), decision, second_review, "--db", str(app)]
-    assert main(publish) == 2
-    assert app.read_bytes() == before
-    assert capsys.readouterr().err == "FAIL US proposal save\n"
-    assert main([*publish, *proof]) == 0
-    assert json.loads(capsys.readouterr().out) == binding
     # Historical reads must not rely on the privileged original capture files.
     metadata_path.unlink()
     original_path.unlink()
-    before = app.read_bytes()
-    assert main(["proposal-show", "--db", str(app), "--proposal-id", binding["proposal_id"]]) == 0
-    shown = json.loads(capsys.readouterr().out)
-    assert shown["analysis"] == json.loads(saved.read_bytes())
-    assert shown["review"]["draft_sha256"] == binding["draft_sha256"]
     assert main(["render", str(saved)]) == 0
     assert capsys.readouterr().out == rendered
-    with closing(sqlite3.connect(app)) as connection:
-        assert connection.execute("SELECT count(*) FROM ledger_event").fetchone() == (0,)
-        assert connection.execute("SELECT count(*) FROM investment_proposal").fetchone() == (0,)
-    assert app.read_bytes() == before
 
 
 @pytest.mark.parametrize(

@@ -4,7 +4,6 @@ import pytest
 from tests.helpers.us_research_admission import run_with_synthetic_current as main
 from tests.tools.test_us_research_report import (
     _draft,
-    _opinion_basis,
     _prepare,
     _write,
 )
@@ -47,26 +46,5 @@ def test_price_incomplete_new_venue_is_private_research_only(tmp_path, capsys, v
         )
         == 0
     )
-    decision = {
-        "proposal_id": "us-proposal-synthetic-missing-price",
-        "author_identity": "synthetic decision owner",
-        "prepared_at": "2026-11-28T17:00:00Z",
-        "action": "defer",
-        "reason": "確定立会の価格を確認できない。",
-        "revisit_when": "無調整SIPの受領原本を確認した時点。",
-    }
-    for action, kind in (("hold", "thesis_intact"), ("sell", "thesis_invalidated")):
-        basis = _opinion_basis(saved, kind)
-        basis["position"]["confirmed_at"] = "2026-11-28T16:15:00Z"
-        active = _write(
-            tmp_path / "not-defer.json", {**decision, "action": action, "action_basis": basis}
-        )
-        assert main(["proposal-digest", saved, active]) == 2
-        assert capsys.readouterr().err == "FAIL US proposal draft\n"
-
-    decision_file = _write(tmp_path / "decision.json", decision)
-    assert main(["proposal-digest", saved, decision_file]) == 2
-    captured = capsys.readouterr()
-    assert (captured.out, captured.err) == ("", "FAIL US proposal price unverified\n")
     assert main(["render", saved]) == 0
     assert "上場取引所の無調整終値: 未確認。" in capsys.readouterr().out

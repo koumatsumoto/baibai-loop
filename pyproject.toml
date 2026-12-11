@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "baibai-loop"
 version = "0.1.0"
-description = "AI-assisted equity research and trade proposals for human investment decisions in Japanese and US markets."
+description = "AI-assisted equity discovery and reviewed per-share valuation in Japanese and US markets."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = [
@@ -260,7 +260,11 @@ forbidden_modules = ["baibai_engine.portfolio"]
 name = "opportunity assessments do not depend on trade proposals or personal accounts"
 type = "forbidden"
 source_modules = ["baibai_engine.opportunities"]
-forbidden_modules = ["baibai_engine.investment_judgment", "baibai_engine.portfolio"]
+forbidden_modules = [
+  "baibai_engine.investment_judgment",
+  "baibai_engine.portfolio",
+  "baibai_engine.storage.sqlite.application",
+]
 
 [[tool.importlinter.contracts]]
 name = "investment judgment is the top-level domain engine (lower layers do not import it)"
@@ -282,7 +286,6 @@ type = "forbidden"
 # Judgment consumes saved model generations and candidate results, not acquisition.
 source_modules = ["baibai_engine.investment_judgment"]
 forbidden_modules = [
-
   "baibai_engine.machine_analysis.screening",
 ]
 
@@ -293,17 +296,11 @@ ignore_imports = [
   # The normal opportunity handoff reads the sealed index; its presentation consumes only its shape.
   "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.discovery_index",
   "baibai_engine.investment_judgment.workflow.discovery -> baibai_engine.machine_analysis.screening.discovery_contract",
-  "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.policies.economic_paths",
-  "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.policies.technical_financial",
-  "baibai_engine.investment_judgment.trade_proposal.discovery_context -> baibai_engine.machine_analysis.screening.policies.technical_financial",
-  "baibai_engine.investment_judgment.workflow.inputs -> baibai_engine.machine_analysis.screening.policies.technical_financial",
-  "baibai_engine.investment_judgment.workflow.selection_query -> baibai_engine.machine_analysis.screening.contracts",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.selection_query",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.contracts",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.discovery_contract",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.policies.economic_paths",
   "baibai_engine.investment_judgment.workflow.case_screening -> baibai_engine.machine_analysis.screening.policies.technical_financial",
-  "baibai_engine.investment_judgment.trade_proposal.discovery_context -> baibai_engine.machine_analysis.screening.discovery_contract",
 ]
 
 [[tool.importlinter.contracts]]
@@ -332,7 +329,6 @@ forbidden_modules = [
   "baibai_engine.cli.app",
   "baibai_engine.data_collection.transport",
   "baibai_engine.cli.portfolio",
-  "baibai_engine.cli.stock_assessment",
   "baibai_engine.cli.investment_judgment",
 ]
 
@@ -343,8 +339,6 @@ source_modules = [
   "baibai_engine.investment_judgment.stock_assessment.scenario", "baibai_engine.investment_judgment.stock_assessment.valuation",
   "baibai_engine.investment_judgment.stock_assessment.cash_share_cb", "baibai_engine.investment_judgment.stock_assessment.document",
   "baibai_engine.investment_judgment.independent_review.contracts",
-  "baibai_engine.investment_judgment.trade_proposal.contracts", "baibai_engine.investment_judgment.trade_proposal.entry_policy",
-  "baibai_engine.investment_judgment.trade_proposal.holding_policy",
 ]
 forbidden_modules = [
   "baibai_engine.storage",
@@ -352,46 +346,14 @@ forbidden_modules = [
   "baibai_engine.machine_analysis.observations.prices.price_reader",
   "baibai_engine.machine_analysis.observations.financials.edinet_metrics",
   "baibai_engine.machine_analysis.observations.financials.edinet_facts",
-  "baibai_engine.investment_judgment.workflow.workspace",
   "baibai_engine.investment_judgment.stock_assessment.store",
-  "baibai_engine.investment_judgment.trade_proposal.service",
   "baibai_engine.investment_judgment.draft_files",
 ]
-# The common-stock grid is a pure domain helper.
-ignore_imports = [
-  "baibai_engine.investment_judgment.trade_proposal.contracts -> baibai_engine.portfolio.holdings.price_grid",
-]
-
 [[tool.importlinter.contracts]]
-name = "saved proposal reads do not depend on current terms or authoring"
-type = "forbidden"
-source_modules = ["baibai_engine.investment_judgment.trade_proposal.query"]
-forbidden_modules = [
-  "baibai_engine.investment_judgment.trade_proposal.preview",
-  "baibai_engine.investment_judgment.trade_proposal.inputs",
-  "baibai_engine.investment_judgment.trade_proposal.conditions",
-  "baibai_engine.investment_judgment.trade_proposal.service",
-  "baibai_engine.investment_judgment.trade_proposal.records",
-  "baibai_engine.investment_judgment.workflow.operation",
-  "baibai_engine.investment_judgment.workflow.workspace",
-]
-
-[[tool.importlinter.contracts]]
-name = "Reviewed Assessment storage does not depend on proposal composition"
+name = "reviewed assessment storage does not depend on workflow orchestration"
 type = "forbidden"
 source_modules = ["baibai_engine.investment_judgment.stock_assessment.store"]
-forbidden_modules = ["baibai_engine.investment_judgment.trade_proposal.service", "baibai_engine.investment_judgment.trade_proposal.inputs", "baibai_engine.investment_judgment.workflow.workspace", "baibai_engine.investment_judgment.workflow.operation"]
-
-[[tool.importlinter.contracts]]
-name = "retrospective persistence and evidence do not depend on query composition"
-type = "layers"
-# 保存と再訪は根拠照合を共有し、互いの入口へ戻らない。
-layers = [
-  "baibai_engine.investment_judgment.judgment_retrospective.query",
-  "baibai_engine.investment_judgment.judgment_retrospective.store",
-  "baibai_engine.investment_judgment.judgment_retrospective.context",
-  "baibai_engine.investment_judgment.judgment_retrospective.document",
-]
+forbidden_modules = ["baibai_engine.investment_judgment.workflow"]
 
 [[tool.importlinter.contracts]]
 name = "external assessment observation contracts stay independent of services"
@@ -548,11 +510,10 @@ forbidden_modules = [
   "baibai_engine.storage"]
 
 [[tool.importlinter.contracts]]
-name = "research selection is pure and does not depend on Operation progress"
+name = "research selection is pure and independent of App storage"
 type = "forbidden"
 source_modules = ["baibai_engine.investment_judgment.workflow.selection", "baibai_engine.investment_judgment.workflow.selection_policy"]
 forbidden_modules = [
-  "baibai_engine.investment_judgment.workflow.operation", "baibai_engine.investment_judgment.workflow.workspace",
   "baibai_engine.investment_judgment.workflow.selection_query", "baibai_engine.storage.sqlite.application.read",
   "baibai_engine.storage.sqlite.application.write",
 ]
@@ -563,13 +524,12 @@ name = "research selection query stays read-only"
 type = "forbidden"
 source_modules = ["baibai_engine.investment_judgment.workflow.selection_query"]
 forbidden_modules = [
-  "baibai_engine.storage.sqlite.application.write", "baibai_engine.investment_judgment.workflow.workspace",
-  "baibai_engine.investment_judgment.workflow.operation",
+  "baibai_engine.storage.sqlite.application.write",
 ]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "market judgment reads do not publish or compose investment proposals"
+name = "market judgment reads do not write or orchestrate workflows"
 type = "forbidden"
 source_modules = [
   "baibai_engine.investment_judgment.market_assessment.models",
@@ -580,9 +540,7 @@ forbidden_modules = [
   "baibai_engine.storage.sqlite.application.write",
   "baibai_engine.investment_judgment.market_assessment.service",
   "baibai_engine.cli.market_assessment",
-  "baibai_engine.investment_judgment.workflow.workspace",
-  "baibai_engine.investment_judgment.trade_proposal.service",
-  ]
+]
 
 [[tool.importlinter.contracts]]
 name = "source transports and receipts do not depend on observations or execution"
@@ -633,15 +591,6 @@ type = "forbidden"
 source_modules = ["baibai_web"]
 forbidden_modules = ["baibai_engine.machine_analysis.screening", "baibai_engine.investment_judgment", "baibai_jobs", "tools"]
 allow_indirect_imports = true
-ignore_imports = [
-  # Saved readers, their pure input types and return arithmetic; no current preview or writers.
-  "baibai_web.readmodel.proposal_models -> baibai_engine.investment_judgment.trade_proposal.record_contracts",
-  "baibai_web.sources.proposal -> baibai_engine.investment_judgment.trade_proposal.query",
-  "baibai_web.sources.us_proposal -> baibai_engine.investment_judgment.us_proposal",
-  "baibai_web.readmodel.builders.proposal -> baibai_engine.investment_judgment.trade_proposal.contracts",
-  "baibai_web.readmodel.builders.proposal -> baibai_engine.investment_judgment.stock_assessment.store",
-  "baibai_web.readmodel.builders.proposal -> baibai_engine.investment_judgment.stock_assessment.scenario",
-]
 
 [[tool.importlinter.contracts]]
 name = "models cannot choose candidates or orchestrate their generation"

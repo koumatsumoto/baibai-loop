@@ -1,15 +1,14 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
-from tests.engine.investment_judgment.workflow.test_generated_research_inputs import AS_OF, NOW
-from tests.helpers.generated_selection import seed_generated_selection
 from tests.helpers.retained_model_generation import seed_generation
 
 from baibai_engine.investment_judgment.cash_flow_use import cash_flow_limit
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.selection import parse_selection, selection_sha256
 from baibai_engine.machine_analysis.generation.query import read_model_inputs
+
+AS_OF = date(2026, 10, 23)
+NOW = datetime(2026, 10, 25, 12, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -40,7 +39,7 @@ def test_classification_is_instrument_and_evaluation_day_bound(sector, reason):
         assert unknown.sector is None
 
 
-def test_current_v5_preserves_raw_and_keeps_zero_separate(tmp_path):
+def test_financial_model_preserves_reported_zero_and_distinguishes_missing_ratios(tmp_path):
     path = tmp_path / "runs"
     seed_generation(path, now=NOW, as_of=AS_OF)
     saved = read_model_inputs("fixed-synthetic", subjects=("1234", "market"), path=path)
@@ -62,38 +61,21 @@ def test_current_v5_preserves_raw_and_keeps_zero_separate(tmp_path):
     assert "fcf_yield" not in full
     assert "CET1" in full["reported_cash_flow_basis"]["interpretation"]
     assert full["edinet_reported_flows"] == payload["financial"]["edinet_reported_flows"]
-    proposal = project_generated_inputs(saved, proposal_view=True)["securities"]["1234"]
-    assert "company_financials" not in proposal
-    assert proposal["reported_cash_flow_basis"]["reason"] == "bank_funding_flows"
     assert saved.model_dump_json() == original
     market["master"]["sector_33"] = "化学"
     assert (
         project_generated_inputs(saved)["securities"]["1234"]["company_financials"]["financial"]
         == payload["financial"]
     )
-    market["master"]["sector_33"] = "銀行業"
-    current = seed_generated_selection(
-        runs=tmp_path / "current-runs", now=NOW, tickers=("1234",), models=saved.models
-    )
-    serialized = current.model_dump(mode="json")
-    parsed = parse_selection(serialized)
-    raw_hash = selection_sha256(parsed)
-    cf = project_research_inputs(parsed)["securities"]["1234"]["company_financials"]["financial"]
-    assert cf == full
-    assert cf["edinet_reported_flows"]["amounts"]["free_cash_flow"] == 0
-    assert cf["reported_cash_flow_basis"]["reported_cfo_to_market_cap"] is None
-    assert cf["reported_cash_flow_basis"]["reported_market_cap_to_cfo"] is None
-    assert "reported_pcfr_period_quality" not in cf["reported_cash_flow_basis"]
-    assert "ocf_yield" not in cf
-    assert parsed.inputs.generation.result("company_financials", "1234").payload == payload
-    assert selection_sha256(parsed) == raw_hash == selection_sha256(current)
-    assert parsed.model_dump(mode="json") == serialized
+    assert full["edinet_reported_flows"]["amounts"]["free_cash_flow"] == 0
+    assert full["reported_cash_flow_basis"]["reported_cfo_to_market_cap"] is None
+    assert full["reported_cash_flow_basis"]["reported_market_cap_to_cfo"] is None
+    assert "reported_pcfr_period_quality" not in full["reported_cash_flow_basis"]
+    assert "ocf_yield" not in full
 
+    market["master"]["sector_33"] = "銀行業"
     market["ticker"] = "5678"
-    mismatched = seed_generated_selection(
-        runs=tmp_path / "mismatched-runs", now=NOW, tickers=("1234",), models=saved.models
-    )
-    context = project_research_inputs(mismatched)["securities"]["1234"]["company_financials"]
+    context = project_generated_inputs(saved)["securities"]["1234"]["company_financials"]
     assert context["financial"]["reported_cash_flow_basis"]["reason"] == "business_model_unverified"
 
 
@@ -118,19 +100,11 @@ def test_author_inputs_use_current_sector_for_both_directions_of_the_operating_c
     }
     market = saved.result("market_context", "1234").payload
     market["master"] = {"snapshot_date": "2026-10-24", "sector_33": sector}
-    current = seed_generated_selection(
-        runs=tmp_path / "current-runs", now=NOW, tickers=("1234",), models=saved.models
-    )
-    before = current.model_dump_json()
-    projected = project_research_inputs(current)["securities"]["1234"]["company_financials"][
+    before = saved.model_dump_json()
+    projected = project_generated_inputs(saved)["securities"]["1234"]["company_financials"][
         "financial"
     ]
-    # Generation as of Oct 23, sector received Oct 24, author evaluates Oct 25.
-    assert (
-        project_generated_inputs(saved)["securities"]["1234"]["company_financials"]["financial"]
-        == projected
-    )
-    assert current.model_dump_json() == before
+    assert saved.model_dump_json() == before
     if reason is None:
         assert projected == payload["financial"]
         return

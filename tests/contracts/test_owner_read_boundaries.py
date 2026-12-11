@@ -10,15 +10,16 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from tests.helpers.assessment_v1 import assessment_id, pair_payload
 from tests.helpers.model_generation import empty_selection, generation, publish_generation
-from tests.helpers.proposal import PUBLISHED, backend_case, read_saved_proposal, reviewed_proposal
 
 from baibai_engine.data_collection.receipts.native_sources.store import (
     initialize_database as initialize_indicator_database,
 )
-from baibai_engine.investment_judgment.stock_assessment.store import load_reviewed_assessment
-from baibai_engine.investment_judgment.trade_proposal.preview import preview_current_terms
-from baibai_engine.investment_judgment.trade_proposal.service import TradeProposalService
+from baibai_engine.investment_judgment.stock_assessment.store import (
+    AssessmentStoreService,
+    load_reviewed_assessment,
+)
 from baibai_engine.machine_analysis.generation.runners.market_reading import reading_snapshot
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
@@ -120,60 +121,46 @@ def test_application_reader_rejects_an_obsolete_store_before_querying(tmp_path: 
         pass
 
 
-@pytest.mark.parametrize("kind", ["assessment", "proposal"])
+@pytest.fixture
+def saved_assessment(tmp_path: Path):
+    app = tmp_path / "app.sqlite"
+    pair = AssessmentStoreService(
+        app, clock=lambda: datetime.fromisoformat("2026-10-14T16:06:00+09:00")
+    ).publish_reviewed_assessment(assessment_id(), *pair_payload())
+    return app, pair
+
+
 @pytest.mark.parametrize("version", [0, 99, True, 1.0, "1"])
-def test_research_readers_reject_noncurrent_or_nonstrict_payload_versions(
-    tmp_path: Path, kind: str, version: object
-) -> None:
-    case = backend_case(tmp_path)
-    proposal = reviewed_proposal(case)
-    proposal = TradeProposalService(
-        case.app,
-        listing_reader=case.listing_reader,
-        sqlite_path=case.market,
-        clock=lambda: PUBLISHED,
-    ).publish(proposal)
-    table = "stock_assessment" if kind == "assessment" else "investment_proposal"
-    raw = case.pair.document.model_dump(mode="json") if kind == "assessment" else proposal.payload()
+def test_assessment_reader_rejects_noncurrent_or_nonstrict_payload_versions(
+    saved_assessment, version
+):
+    app, pair = saved_assessment
+    raw = pair.document.model_dump(mode="json")
     raw["schema_version"] = version
-    with closing(sqlite3.connect(case.app)) as connection, connection:
-        connection.execute(f"DROP TRIGGER {table}_immutable")
-        connection.execute(f"UPDATE {table} SET payload=?", (json.dumps(raw),))
-    original = case.app.read_bytes()
-    if kind == "assessment":
-        with (
-            closing(connect_application_read_only(case.app)) as connection,
-            pytest.raises(ValueError, match="schema_version"),
-        ):
-            load_reviewed_assessment(connection, case.pair.assessment_id)
-    else:
-        for reader in (
-            lambda: read_saved_proposal(db_path=case.app, proposal_id=proposal.proposal_id),
-            lambda: preview_current_terms(
-                db_path=case.app,
-                proposal_id=proposal.proposal_id,
-                listing_reader=case.listing_reader,
-                sqlite_path=case.market,
-                now=PUBLISHED,
-            ),
-        ):
-            with pytest.raises(ValueError, match="schema_version"):
-                reader()
-    assert case.app.read_bytes() == original
+    with closing(sqlite3.connect(app)) as connection, connection:
+        connection.execute("DROP TRIGGER stock_assessment_immutable")
+        connection.execute("UPDATE stock_assessment SET payload=?", (json.dumps(raw),))
+    original = app.read_bytes()
+    with (
+        closing(connect_application_read_only(app)) as connection,
+        pytest.raises(ValueError, match="schema_version"),
+    ):
+        load_reviewed_assessment(connection, pair.assessment_id)
+    assert app.read_bytes() == original
 
 
 @pytest.mark.parametrize(
     "mutation", ["corrupt-payload", "core-hash", "review-hash", "missing-review"]
 )
 def test_assessment_publications_never_degrade_a_corrupt_saved_pair(
-    tmp_path: Path, mutation: str
+    saved_assessment, mutation: str
 ) -> None:
-    case = backend_case(tmp_path)
-    with closing(sqlite3.connect(case.app)) as connection, connection:
+    app, pair = saved_assessment
+    with closing(sqlite3.connect(app)) as connection, connection:
         if mutation == "missing-review":
             connection.execute("DELETE FROM stock_assessment_review")
         elif mutation == "review-hash":
-            raw = case.pair.review.model_dump(mode="json")
+            raw = pair.review.model_dump(mode="json")
             raw["reviewed_assessment_sha256"] = "0" * 64
             connection.execute("DROP TRIGGER stock_assessment_review_immutable")
             connection.execute("UPDATE stock_assessment_review SET payload=?", (json.dumps(raw),))
@@ -183,13 +170,13 @@ def test_assessment_publications_never_degrade_a_corrupt_saved_pair(
                 connection.execute("UPDATE stock_assessment SET payload='{}'")
             else:
                 connection.execute("UPDATE stock_assessment SET core_sha256=?", ("0" * 64,))
-    original = case.app.read_bytes()
+    original = app.read_bytes()
     with (
-        closing(connect_application_read_only(case.app)) as connection,
+        closing(connect_application_read_only(app)) as connection,
         pytest.raises(ValueError, match="要再評価"),
     ):
-        load_reviewed_assessment(connection, case.pair.assessment_id)
-    assert case.app.read_bytes() == original
+        load_reviewed_assessment(connection, pair.assessment_id)
+    assert app.read_bytes() == original
 
 
 @pytest.mark.parametrize("storage", ["document", "native"])

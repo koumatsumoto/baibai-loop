@@ -1,10 +1,12 @@
 """Research sees an earlier valuation price as an earlier quote, not a current multiple."""
 
 import json
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
-import yaml
+import pytest
 from tests.engine.machine_analysis.generation.test_company_models import (
     ASOF,
     CALENDAR,
@@ -12,8 +14,7 @@ from tests.engine.machine_analysis.generation.test_company_models import (
     RULES,
     document,
 )
-from tests.helpers.generated_selection import generated_draft_for, seed_generated_selection
-from tests.helpers.model_generation import publish_generation
+from tests.helpers.model_generation import indexed_fixture_selection, publish_generation
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -26,6 +27,7 @@ from baibai_engine.machine_analysis.generation.financial_models import (
     generate_financial_and_price_models,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
 
 NOW = datetime(2026, 8, 31, 10, tzinfo=UTC)
 
@@ -57,8 +59,9 @@ def financial_model(
     return financial
 
 
+@pytest.mark.parametrize("use_index", [False, True], ids=["generation", "screening-index"])
 def test_jp_selection_context_warns_only_for_two_different_observed_and_expected_days(
-    tmp_path, capsys
+    tmp_path, capsys, use_index
 ):
     earlier = ASOF - timedelta(days=3)
     cases = {
@@ -85,6 +88,15 @@ def test_jp_selection_context_warns_only_for_two_different_observed_and_expected
     )
     path = tmp_path / "runs.sqlite"
     publish_generation(generation, path=path)
+    if use_index:
+        selection_id, index = indexed_fixture_selection(generation, tuple(cases))
+        ScreeningSelectionStore(path).publish(selection_id, index)
+        # Make this fixed index visible at the research clock.
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(
+                "UPDATE screening_selection SET published_at=? WHERE selection_id=?",
+                (generation.evaluation_time.isoformat(), selection_id),
+            )
     before = path.read_bytes()
 
     args = [
@@ -106,6 +118,8 @@ def test_jp_selection_context_warns_only_for_two_different_observed_and_expected
         "--db",
         str(tmp_path / "app.sqlite"),
     ]
+    if use_index:
+        args += ["--screening-selection-id", selection_id]
     for ticker in tuple(cases)[1:]:
         args += ["--compare-ticker", ticker]
     assert main(args, now=NOW) == 0
@@ -129,63 +143,4 @@ def test_jp_selection_context_warns_only_for_two_different_observed_and_expected
         == "unavailable_annual_profit"
     )
     assert path.read_bytes() == before
-
-
-def test_selection_quote_warning_does_not_change_fixed_workspace_inputs(tmp_path, capsys):
-    old_close = ASOF - timedelta(days=3)
-    runs = tmp_path / "runs"
-    app = tmp_path / "app"
-    workspace = tmp_path / "workspace"
-    fixed = seed_generated_selection(
-        runs=runs,
-        now=NOW,
-        tickers=("1001",),
-        scope="specified_stocks",
-        models=(financial_model("1001", old_close, ASOF),),
-    )
-    draft = tmp_path / "draft.json"
-    draft.write_text(generated_draft_for(fixed).model_dump_json(), encoding="utf-8")
-    paths = ["--db", str(app), "--workspace", str(workspace)]
-    assert (
-        main(["prepare", "--selection-file", str(draft), "--runs-path", str(runs), *paths], now=NOW)
-        == 0
-    )
-    prepared = json.loads(capsys.readouterr().out)
-    domain = workspace / "domain-inputs.yaml"
-    before = domain.read_bytes()
-    saved = yaml.safe_load(before)["securities"]["1001"]
-    assert "valuation_price_warning" not in saved
-    assert saved["company_financials"]["financial"]["per_forward"] == 5.0
-
-    assert (
-        main(
-            [
-                "selection-context",
-                "--scope",
-                "specified_stocks",
-                "--request",
-                "企業比較",
-                "--ticker",
-                "1001",
-                "--generation-id",
-                fixed.inputs.generation.generation_id,
-                "--screening-selection-id",
-                fixed.inputs.screening_selection_id,
-                "--runs-path",
-                str(runs),
-                "--db",
-                str(app),
-            ],
-            now=NOW,
-        )
-        == 0
-    )
-    selected = json.loads(capsys.readouterr().out)["model_inputs"]["securities"]["1001"]
-    assert selected["valuation_price_warning"]["observed_price_date"] == old_close.isoformat()
-    assert main(["status", *paths], now=NOW) == 0
-    capsys.readouterr()
-    assert main(["prepare", "--operation-id", prepared["operation_id"], *paths], now=NOW) == 0
-    resumed = json.loads(capsys.readouterr().out)
-    assert resumed["status"] == "resumed"
-    assert resumed["selection_sha256"] == prepared["selection_sha256"]
-    assert domain.read_bytes() == before
+    assert not (tmp_path / "app.sqlite").exists()

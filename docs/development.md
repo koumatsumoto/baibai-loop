@@ -57,7 +57,7 @@ uv run lint-imports
 | --- | --- |
 | 受領の読戻しとseal | [JPX原本・投影のseal](../tests/jobs/publication/test_jpx_verification.py) |
 | 探索の問いとページ送り | [入力不足・分類・固定した個社比較](../tests/engine/investment_judgment/workflow/test_discovery_questions.py) |
-| 提案の指値・価格・数量 | [観測価格・指値・未確定の根拠](../tests/engine/investment_judgment/trade_proposal/test_conditional_buy_terms.py) |
+| 日米の評価を記録・表示する境界 | [同じ本文の独立査読・保存と市場別読戻し](../tests/integration/test_opportunity_system.py) |
 
 採用条件の反例は[入力の境界](architecture.md#external-input-contract)に従う。容量不足なら `df -h . "${TMPDIR:-/tmp}"` を確認し、空の実行専用一時領域を `TMPDIR` に指定して対象テストをやり直す。既存データのある場所を `--basetemp` にしない。
 

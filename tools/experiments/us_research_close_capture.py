@@ -29,7 +29,7 @@ from baibai_engine.data_collection.transport.http import (
     AcquisitionDeadlineExceeded,
     check_acquisition_deadline,
 )
-from baibai_engine.investment_judgment.us_proposal import (
+from baibai_engine.investment_judgment.us_research import (
     SIPDailyCloseZeroVolume,
     sip_daily_close_fields,
 )

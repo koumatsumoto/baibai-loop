@@ -1,12 +1,14 @@
 """合成Research依頼・固定入力。実保有やprovider rawを含めない。"""
 
-from uuid import uuid4
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta
+from pathlib import Path
 
-from baibai_engine.investment_judgment.workflow.operation.models import (
-    OperationPayload,
-    OperationSession,
-)
 from baibai_engine.investment_judgment.workflow.selection import SelectedTarget
+from baibai_engine.machine_analysis.screening.selection_store import ScreeningSelectionStore
+from baibai_engine.primitives.time import JST
+from tests.helpers.model_generation import generation, indexed_fixture_selection, publish_generation
 
 
 def selected_target(ticker="1234", purpose="new"):
@@ -19,17 +21,19 @@ def selected_target(ticker="1234", purpose="new"):
     )
 
 
-def historical_operation(value):
-    """保存されたOperationのfixture。入力収集や新規startは行わない。"""
-    holding = value.request.scope == "review_positions"
-    return OperationSession(
-        operation_id=f"research-op-{uuid4().hex}",
-        session_kind="position-review" if holding else "capital-allocation",
-        status="active",
-        as_of=value.research_as_of,
-        ticker=value.targets[0].ticker if holding and len(value.targets) == 1 else None,
-        started_at=value.input_known_at,
-        payload=OperationPayload(
-            checkpoint="historical saved selection", artifacts=(value.model_dump(mode="json"),)
-        ),
+def seed_research_index(
+    runs: Path, now: datetime, *, tickers: tuple[str, ...] = ()
+) -> tuple[str, str]:
+    """リサーチ照会用の現行索引を保存する。App DB・旧提案・Operationを使わない。"""
+    fixed = generation().model_copy(
+        update={"as_of": now.astimezone(JST).date(), "evaluation_time": now - timedelta(minutes=1)}
     )
+    publish_generation(fixed, path=runs)
+    identity, selection = indexed_fixture_selection(fixed, tickers)
+    ScreeningSelectionStore(runs).publish(identity, selection)
+    with closing(sqlite3.connect(runs)) as conn, conn:
+        conn.execute(
+            "UPDATE screening_selection SET published_at=? WHERE selection_id=?",
+            (now.isoformat(), identity),
+        )
+    return fixed.generation_id, identity

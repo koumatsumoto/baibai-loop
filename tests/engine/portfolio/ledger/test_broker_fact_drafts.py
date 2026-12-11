@@ -683,20 +683,11 @@ def test_active_and_known_terminal_retries_do_not_resolve_buy_binding(
     assert db.read_bytes() == before
 
 
-def test_retained_buy_reference_does_not_write_or_replay_current_eligibility(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_retained_buy_reference_reads_ticker_without_writing(tmp_path: Path) -> None:
     _services(tmp_path)
     db = tmp_path / "app.sqlite"
     before = db.read_bytes()
 
-    def reject_current_check(*_args, **_kwargs):
-        pytest.fail("historical identity entered current Proposal publication check")
-
-    monkeypatch.setattr(
-        "baibai_engine.investment_judgment.trade_proposal.service._check_proposal",
-        reject_current_check,
-    )
     assert resolve_buy_reference(RETAINED_BUY_REFERENCE, db_path=db) == "2331"
     assert db.read_bytes() == before
     missing = tmp_path / "missing.sqlite"

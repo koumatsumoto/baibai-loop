@@ -1,4 +1,4 @@
-"""企業成長の計算と、保存した結果からのResearchの再開。"""
+"""企業成長の計算と、保存したモデル結果を使うL3の表示。"""
 
 import socket
 from copy import deepcopy
@@ -7,22 +7,16 @@ from hashlib import sha256
 from unittest.mock import patch
 
 import pytest
-import yaml
-from tests.helpers.db_seed import seed_historical_operation
 from tests.helpers.generated_selection import seed_generated_selection
-from tests.helpers.research_selection import historical_operation
 
 from baibai_engine.investment_judgment.workflow.company_growth_projection import (
     project_company_growth,
 )
-from baibai_engine.investment_judgment.workflow.inputs import project_research_inputs
-from baibai_engine.investment_judgment.workflow.operation.progress import selection_binding
-from baibai_engine.investment_judgment.workflow.operation.service import OperationService
+from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.selection import (
     parse_selection,
     selection_sha256,
 )
-from baibai_engine.investment_judgment.workflow.workspace import resume_selected_workspace
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
 from baibai_engine.machine_analysis.models.company_growth import calculations
 from baibai_engine.machine_analysis.models.company_growth.calculations import (
@@ -441,7 +435,8 @@ def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_pat
         payload={"earnings_price": {"earnings_yield": None}, "financial": None},
     )
     baseline = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), models=(financial,))
-    monkeypatch.setattr(socket, "socket", lambda *_a, **_kw: pytest.fail("network used"))
+    for method in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, method, lambda *_a, **_kw: pytest.fail("network used"))
     growth = company_growth(
         records, ticker="1234", as_of=NOW.date(), start=date(2024, 4, 1), end=date(2024, 6, 30)
     )
@@ -457,7 +452,9 @@ def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_pat
         "baibai_engine.machine_analysis.generation.financial_models.generate_company_growth",
         lambda *_a, **_kw: pytest.fail("growth recomputed"),
     )
-    projected = project_research_inputs(saved)["securities"]["1234"]["company_growth"]
+    projected = project_generated_inputs(saved.inputs.generation)["securities"]["1234"][
+        "company_growth"
+    ]
     assert projected["input_release"] == expected["input_release"]
     assert (
         projected["comparison_basis"]
@@ -469,45 +466,15 @@ def test_fixed_growth_reaches_l3_without_changing_valuation_or_screening(tmp_pat
     assert saved.inputs.generation.result("company_growth", "1234").payload == expected
     assert selection_sha256(saved) == selection_sha256(selected)
     assert selection_sha256(saved) != selection_sha256(baseline)
-    unrelated = project_research_inputs(baseline)["securities"]["1234"]
+    unrelated = project_generated_inputs(baseline.inputs.generation)["securities"]["1234"]
     assert (
-        project_research_inputs(saved)["securities"]["1234"]["company_financials"]
+        project_generated_inputs(saved.inputs.generation)["securities"]["1234"][
+            "company_financials"
+        ]
         == (unrelated["company_financials"])
     )
     assert "company_growth" not in unrelated
     assert "company_growth" in unrelated["not_generated"]
-
-
-def test_v5_workspace_resume_reuses_saved_growth_without_runs_or_current_method(
-    tmp_path, monkeypatch
-):
-    records = [document(2023, 1, 100), document(2024, 1, 200)]
-    runs = tmp_path / "runs.sqlite"
-    growth = company_growth(
-        records, ticker="1234", as_of=NOW.date(), start=date(2024, 4, 1), end=date(2024, 6, 30)
-    )
-    selected = _selection_with_growth(runs, growth)
-    db, workspace = tmp_path / "application.sqlite", tmp_path / "workspace"
-    operation = historical_operation(selected)
-    seed_historical_operation(db, operation)
-    arguments = dict(db_path=db, workspace=workspace, now=NOW)
-    runs.unlink()
-    prepared = resume_selected_workspace(operation_id=operation.operation_id, **arguments)
-    saved = selection_binding(OperationService(db).get(prepared.operation_id).payload)
-    expected = project_research_inputs(saved)
-    output = workspace / "domain-inputs.yaml"
-    output.write_text("damaged projection", encoding="utf-8")
-    monkeypatch.setattr(
-        "baibai_engine.machine_analysis.generation.financial_models.generate_company_growth",
-        lambda *_a, **_kw: pytest.fail("current method used"),
-    )
-    resumed = resume_selected_workspace(operation_id=prepared.operation_id, force=True, **arguments)
-    assert resumed.status == "resumed"
-    assert yaml.safe_load(output.read_text(encoding="utf-8")) == expected
-    assert (
-        expected["securities"]["1234"]["company_growth"]["input_release"]["release_id"]
-        == "synthetic-release-1"
-    )
 
 
 def test_same_current_state_keeps_distinct_paths_for_l3():
@@ -545,16 +512,16 @@ def test_current_selection_without_growth_keeps_its_serialized_inputs(tmp_path):
     assert restored.model_dump(mode="json") == raw
     assert selection_sha256(restored) == expected
     assert restored.inputs.generation.result("company_growth", "1234") is None
-    assert "company_growth" not in project_research_inputs(restored)["securities"]["1234"]
+    assert (
+        "company_growth"
+        not in project_generated_inputs(restored.inputs.generation)["securities"]["1234"]
+    )
 
 
 @pytest.mark.parametrize("start", [None, date(2021, 6, 30)])
 def test_growth_display_window_leaves_fixed_inputs_and_requested_range_unchanged(
-    tmp_path, monkeypatch, capsys, start
+    tmp_path, monkeypatch, start
 ):
-    from baibai_engine.cli.investment_judgment import main
-    from baibai_engine.investment_judgment.workflow.workspace import compute_status
-
     records = [
         document(year, quarter, quarter * 100, quarter * 20, quarter * 10)
         for year in range(2020, 2025)
@@ -564,24 +531,22 @@ def test_growth_display_window_leaves_fixed_inputs_and_requested_range_unchanged
     growth = company_growth(
         records, ticker="1234", as_of=NOW.date(), start=start, end=date(2025, 3, 31)
     )
-    selected = _selection_with_growth(runs, growth)
-    operation = historical_operation(selected)
-    arguments = dict(
-        db_path=tmp_path / "application.sqlite", workspace=tmp_path / "workspace", now=NOW
-    )
-    seed_historical_operation(arguments["db_path"], operation)
-    runs.unlink()
-    prepared = resume_selected_workspace(operation_id=operation.operation_id, **arguments)
-    service = OperationService(arguments["db_path"])
-    saved = selection_binding(service.get(prepared.operation_id).payload)
+    saved = _selection_with_growth(runs, growth)
     original = saved.model_dump(mode="json")
     digest = selection_sha256(saved)
     growth = saved.inputs.generation.result("company_growth", "1234").payload
     assert len(growth["periods"]) == (20 if start is None else 16)
-    output = arguments["workspace"] / "domain-inputs.yaml"
+    # Project only the saved slice; the source database is no longer available.
+    runs.unlink()
+    monkeypatch.setattr(
+        "baibai_engine.machine_analysis.generation.financial_models.generate_company_growth",
+        lambda **_kw: pytest.fail("inputs recollected"),
+    )
 
-    def displayed():
-        return yaml.safe_load(output.read_text())["securities"]["1234"]["company_growth"]
+    def displayed(periods=12):
+        return project_generated_inputs(saved.inputs.generation, company_growth_periods=periods)[
+            "securities"
+        ]["1234"]["company_growth"]
 
     compact = displayed()
     assert compact["saved_scope"]["requested_start"] == (start.isoformat() if start else None)
@@ -600,43 +565,12 @@ def test_growth_display_window_leaves_fixed_inputs_and_requested_range_unchanged
     assert "periods" not in compact
     assert compact["full_result_ref"] == "/inputs/generation/models/0/payload"
 
-    monkeypatch.setattr(
-        "baibai_engine.machine_analysis.generation.financial_models.generate_company_growth",
-        lambda **_kw: pytest.fail("inputs recollected"),
-    )
-    authored = arguments["workspace"] / "assessment-draft.yaml"
-    authored.write_text("authored draft retained")
-    resumed = resume_selected_workspace(
-        operation_id=operation.operation_id, **arguments, company_growth_periods=16, force=True
-    )
-    assert resumed.selection_sha256 == digest
-    assert displayed()["display_scope"]["period_count"] == 16
-    assert (
-        main(
-            [
-                "prepare",
-                "--operation-id",
-                prepared.operation_id,
-                "--db",
-                str(arguments["db_path"]),
-                "--workspace",
-                str(arguments["workspace"]),
-                "--company-growth-periods",
-                "all",
-                "--force",
-            ],
-            now=NOW,
-        )
-        == 0
-    )
-    capsys.readouterr()
-    assert displayed()["display_scope"]["period_count"] == len(growth["periods"])
-    assert displayed()["display_scope"]["latest_period_limit"] is None
-    assert compute_status(arguments["workspace"], db_path=arguments["db_path"], now=NOW)
-    assert authored.read_text() == "authored draft retained"
-    restored = selection_binding(service.get(prepared.operation_id).payload)
-    assert restored.model_dump(mode="json") == original
-    assert selection_sha256(restored) == digest
+    assert displayed(16)["display_scope"]["period_count"] == 16
+    full = displayed(None)
+    assert full["display_scope"]["period_count"] == len(growth["periods"])
+    assert full["display_scope"]["latest_period_limit"] is None
+    assert saved.model_dump(mode="json") == original
+    assert selection_sha256(saved) == digest
 
 
 def test_metric_availability_cannot_change_the_shared_ttm_measurement_interval():

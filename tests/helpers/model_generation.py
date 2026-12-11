@@ -36,6 +36,14 @@ def publish_generation(generation: ModelGeneration, *, path: Path | None = None)
     return ModelGenerationStore(path).publish_stream(stream).created
 
 
+def indexed_fixture_selection(generation, tickers):
+    """現行の候補を投資順位とみなさず、実際の政策で固定の索引を作る。"""
+    metadata = GenerationMetadata.model_validate(generation.model_dump(exclude={"models"}))
+    return discovery_publication_id(generation.generation_id), evaluate_discovery_rows(
+        metadata, tickers=tickers, rows={}
+    )
+
+
 def empty_selection(generation_id, *, tickers=("1234",), candidate_limit=20):
     return ScreeningSelection(
         generation_id,
