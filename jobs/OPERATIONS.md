@@ -241,14 +241,15 @@ uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB"
 
 `OPPORTUNITY_DB` は査読済み評価を渡すための**専用の作業ファイル**で、台帳でも本番の正本でもない。Market の日足・会社の財務原本と Runs の観測は現役の入力としてそのまま使い、今回の評価日の価格・株式クラス・権利を確かめて新規に評価・査読する。
 
-**保存して公開する**。一市場ずつ、次の順で実行する。例の `MARKET=JP` を `US` に変えても手順は同じ。
+**保存して公開する**。一市場ずつ、次の順で実行する。例の `MARKET=JP` を `US` に変えても手順は同じ。保存と配信を続ける場合は、`gh` が使え、`GH_ACTIONS_TOKEN` が設定されているときだけ保存を始める。これは権限の確認ではない。配信せず正本に保存するだけなら `--stage-reviewed` を単独で実行する。
 
 ```bash
 MARKET=JP
 # 公開を指定しない予行はローカルにある評価だけ。既に本番保存済みの他銘柄を含む全件一覧ではない。
-uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET"
+uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" &&
 # 査読済み評価を既存の非公開正本に加える。他銘柄は保持する。成功時の正本SHAを次へ渡す。
-SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
+command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]] &&
+  SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed) &&
   GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="$SOURCE_SHA"
 ```
 
