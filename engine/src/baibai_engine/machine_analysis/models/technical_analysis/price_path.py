@@ -33,6 +33,7 @@ def observe_price_path(
     *,
     calendar: PriceCalendar,
     day_states: Mapping[date, PriceDayState],
+    include_yen_turnover: bool = True,
 ) -> PricePath:
     """Use observed prices inside fixed calendar windows, never an old current price.
 
@@ -111,7 +112,10 @@ def observe_price_path(
         )
         if differences in (20, 60):
             item["path_statistics"] = close_path_statistics(
-                statistics_bars, window=window, recovery_only=differences == 20
+                statistics_bars,
+                window=window,
+                recovery_only=differences == 20,
+                include_yen_turnover=include_yen_turnover,
             )
         observations[ref] = item
         if value is not None:

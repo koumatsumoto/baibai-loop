@@ -11,7 +11,11 @@ from baibai_engine.machine_analysis.observations.prices.price_models import Pric
 
 
 def close_path_statistics(
-    bars: Mapping[date, PriceBar], *, window: tuple[date, ...] | None, recovery_only: bool = False
+    bars: Mapping[date, PriceBar],
+    *,
+    window: tuple[date, ...] | None,
+    recovery_only: bool = False,
+    include_yen_turnover: bool = True,
 ) -> dict[str, object]:
     """The caller supplies observed valid closes on one adjustment basis."""
     status = "insufficient_calendar" if window is None else "incomplete_price_window"
@@ -61,7 +65,7 @@ def close_path_statistics(
         "efficiency_unavailable_reason": None if length else "constant_price",
         "largest_absolute_log_change_share": max(map(abs, changes)) / length if length else None,
         "max_close_drawdown": drawdown,
-        "turnover_comparison": _turnover_comparison(up, down),
+        "turnover_comparison": _turnover_comparison(up, down) if include_yen_turnover else None,
     }
 
 
