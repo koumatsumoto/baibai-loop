@@ -32,11 +32,11 @@ from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store
 
 
-def calendar_window(fixed: FixedCalendarL1, asof: date) -> tuple[date, date]:
-    first = asof - timedelta(days=CALENDAR_LOOKBACK_DAYS)
-    return min(
-        [first, *(date.fromisoformat(day) for day in fixed.value()["days"])]
-    ), asof + timedelta(days=CALENDAR_FORWARD_DAYS)
+def calendar_window(asof: date) -> tuple[date, date]:
+    return (
+        asof - timedelta(days=CALENDAR_LOOKBACK_DAYS),
+        asof + timedelta(days=CALENDAR_FORWARD_DAYS),
+    )
 
 
 def calendar_ranges(days: Iterable[date]) -> tuple[tuple[date, date], ...]:
@@ -60,7 +60,7 @@ def acquire_calendar_native(
 ) -> tuple[dict[str, int], FixedCalendarL1]:
     """A daily as-of uses the owner's normal window; explicit acquisition uses its exact range."""
     fixed = owner.fixed()
-    start, end = calendar_window(fixed, window) if isinstance(window, date) else window
+    start, end = calendar_window(window) if isinstance(window, date) else window
     if start > end:
         raise ValueError("calendar acquisition range is reversed")
     if any(owner.directory.glob("attempt-*.json")):
