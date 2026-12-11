@@ -69,6 +69,11 @@ _COMMON = re.compile(
     r"(?:common (?:stock|shares?)|ordinary shares?)\b"
 )
 _CLASSES_IN_TITLE = re.compile(r"\bclass\s+([a-z0-9]+(?:-[a-z0-9]+)?)\b", re.IGNORECASE)
+_WARRANT_CLASS = re.compile(
+    r"(?:redeemable )?warrants?(?:,|$| to purchase\b)"
+    r"|units?, each consisting of\b.*\b(?:ordinary shares?|common (?:shares?|stock))\b"
+    r".*\bwarrants?\b"
+)
 _NON_COMMON = re.compile(
     r"\b(?:adrs?|adss?|deposit(?:ary|ory) (?:shares?|receipts?)|"
     r"preferred (?:shares?|stock)|preference shares?)\b"
@@ -215,7 +220,7 @@ def _common_stock(title: str) -> bool | None:
     if match := _COMMON.match(label):
         suffix = label[match.end() :].lstrip(" ,;:–—-\u2011")
         return True if _PAR_VALUE.fullmatch(suffix) else None
-    return False if _NON_COMMON.search(label) else None
+    return False if _WARRANT_CLASS.match(label) or _NON_COMMON.search(label) else None
 
 
 def _read_filing_cover(

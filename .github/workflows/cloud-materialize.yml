@@ -120,13 +120,14 @@ jobs:
       - name: Upload serving objects
         if: ${{ !cancelled() && steps.current-revision.outcome == 'success' }}
         env:
+          GH_TOKEN: ${{ github.token }}
           PUBLICATION_LEASE_HANDLE: ${{ runner.temp }}/publication-lease-handle.json
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           umask 077
-          jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" > "$RUNNER_TEMP/materialize-upload-private.log" 2>&1
+          jobs/scripts/r2_transfer.sh upload-portfolio-views "$RUNNER_TEMP/serving" --require-current-main > "$RUNNER_TEMP/materialize-upload-private.log" 2>&1
 
       - name: Release publication lease
         id: lease-release

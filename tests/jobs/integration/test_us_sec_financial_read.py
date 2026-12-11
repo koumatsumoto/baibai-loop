@@ -303,7 +303,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     )
 
 
-@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v22"])
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v23"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -321,7 +321,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v23"
+    assert result.reference == bundle + ":recipe:native-fiscal-v24"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -871,7 +871,7 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
     assert not projected.discovery.admits_research
     if balance_only:
         corrected_at = cutoff + timedelta(minutes=1)
-        _observe_annual_amendment(store, operands.equity.period_end, received_at=corrected_at)
+        _observe_amendment(store, operands.equity.period_end, received_at=corrected_at)
         corrected = read_fixed_us_sec_financial(
             store, target, cutoff=corrected_at, previous_reference=result.reference
         )
@@ -930,7 +930,7 @@ def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sa
     )
 
 
-def _observe_annual_amendment(store, report_end, *, received_at):
+def _observe_amendment(store, report_end, *, received_at, form="10-K/A"):
     """Only the changed native Submissions receipt exists; neither new index nor cover was read."""
     saved = read_sec_intake_current(store)
     checkpoint = saved.checkpoint
@@ -941,7 +941,7 @@ def _observe_annual_amendment(store, report_end, *, received_at):
     accession = f"{sec._CIK}-26-009999"
     fields = payload["filings"]["recent"]
     fields["accessionNumber"].append(accession)
-    fields["form"].append("10-K/A")
+    fields["form"].append(form)
     fields["reportDate"].append(report_end.isoformat())
     fields["acceptanceDateTime"].append((received_at - timedelta(seconds=30)).isoformat())
     fields["primaryDocument"].append("amendment.htm")
@@ -954,8 +954,88 @@ def _observe_annual_amendment(store, report_end, *, received_at):
     )
     assert accession not in refs.filings
     advanced = refs.model_copy(update={"submissions": _save_sec_original(store, captured)})
-    updated = checkpoint.model_copy(update={"issuers": {sec._CIK: advanced}})
+    updated = checkpoint.model_copy(update={"issuers": {**checkpoint.issuers, sec._CIK: advanced}})
     write_sec_intake_current(store, updated, previous=saved)
+
+
+@pytest.mark.parametrize("current", [True, False], ids=["current-quarter", "older-quarter"])
+def test_unindexed_quarter_amendment_does_not_reissue_disputed_current_facts(
+    target, originals, current
+):
+    store, period, _, cutoff = originals
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert before is not None
+    assert before.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
+    observed_at = cutoff + timedelta(minutes=1)
+    amended = period.report_end if current else date(2026, 6, 30)
+    _observe_amendment(store, amended, received_at=observed_at, form="10-Q/A")
+    after = read_fixed_us_sec_financial(
+        store, target, cutoff=observed_at, previous_reference=before.reference
+    )
+    assert after is not None
+    assert after.reference != before.reference
+    issuer = after.sec.by_issuer[sec._CIK]
+    if current:
+        assert not after.operands_by_instrument
+        assert issuer.periodic == "periodic_source_missing"
+        assert issuer.periodic_accession is None
+    else:
+        assert issuer.periodic_accession == period.filing.accession
+        assert after.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
+
+
+@pytest.mark.parametrize(
+    ("fault", "state"),
+    [("index_io", "periodic_source_missing"), ("bad_period", "invalid_periodic_evidence")],
+)
+def test_known_amendment_failed_reopen_replaces_old_quarter_without_using_invalid_evidence(
+    target, originals, monkeypatch, fault, state
+):
+    store, period, _, cutoff = originals
+    before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert before is not None
+    assert before.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
+    observed = cutoff + timedelta(minutes=1)
+    _observe_amendment(store, period.report_end, received_at=observed, form="10-Q/A")
+    saved = read_sec_intake_current(store)
+    cik = period.filing.issuer_cik
+    issuer = saved.checkpoint.issuers[cik]
+    original = issuer.filings[period.filing.accession].index
+    accession = f"{cik}-26-009999"
+    body = reader._body(store, original).replace(
+        period.filing.accession.encode(), accession.encode()
+    )
+    if fault == "bad_period":
+        body = body.replace(str(period.report_end).encode(), b"2026-06-30")
+    ref = original.model_copy(
+        update={
+            "url": sec_filing_index_url(cik, accession),
+            "received_at": observed,
+            "body_sha256": sha256(body).hexdigest(),
+            "size": len(body),
+        }
+    )
+    write_sec_original(store, ref, body)
+    filings = {**issuer.filings, accession: SecFilingReceipts(index=ref)}
+    issuers = {**saved.checkpoint.issuers, cik: issuer.model_copy(update={"filings": filings})}
+    write_sec_intake_current(
+        store, saved.checkpoint.model_copy(update={"issuers": issuers}), previous=saved
+    )
+    read = store.get_verified_object
+
+    def open_original(key, **kwargs):
+        if fault == "index_io" and key.endswith(ref.body_sha256):
+            raise OSError("temporary original read failure")
+        return read(key, **kwargs)
+
+    monkeypatch.setattr(store, "get_verified_object", open_original)
+    after = read_fixed_us_sec_financial(
+        store, target, cutoff=observed, previous_reference=before.reference
+    )
+    assert after is not None
+    assert after.sec.by_issuer[cik].periodic == state
+    assert not after.operands_by_instrument
+    assert (reader.incomplete_sec_replay_base(after.reference) is not None) == (fault == "index_io")
 
 
 @pytest.mark.parametrize(
@@ -972,7 +1052,7 @@ def test_native_annual_amendment_blocks_only_the_ttm_input_for_its_exact_fy(
     assert old.annual.amount_usd == 140
 
     observed_at = cutoff + timedelta(minutes=1)
-    _observe_annual_amendment(store, amended_end, received_at=observed_at)
+    _observe_amendment(store, amended_end, received_at=observed_at)
     after = read_fixed_us_sec_financial(
         store, target, cutoff=observed_at, previous_reference=before.reference
     )
@@ -1016,7 +1096,7 @@ def test_standalone_original_annual_is_replaced_by_a_typed_unavailable_year(targ
     assert isinstance(before.sec.by_issuer[sec._CIK].periodic, tuple)
 
     observed_at = cutoff + timedelta(minutes=1)
-    _observe_annual_amendment(store, date(2025, 12, 31), received_at=observed_at)
+    _observe_amendment(store, date(2025, 12, 31), received_at=observed_at)
     after = read_fixed_us_sec_financial(
         store, target, cutoff=observed_at, previous_reference=before.reference
     )

@@ -131,7 +131,7 @@ def _observe(
         ("Common Stock, par value 1-2/0 cents per share", None),
         ("Common Stock Plan Interests", None),
         ("Common Shares Purchase Warrants", None),
-        ("Warrants to purchase Common Stock", None),
+        ("Warrants to purchase Common Stock", False),
         ("Series B Preferred Stock", False),
         ("Series B Preferred Stock, par value 1-2/3 cents per share", False),
         ("Redeemable Preference Shares", False),
@@ -190,6 +190,44 @@ def test_ndaq_dual_listing_uses_exact_exchange_context_not_nasdaq_brand():
     assert _observe(receipt, symbol="NDAQ", venue="TXSE") == "no_matching_context"
     texas_only = _capture(_row(title, "NDAQ", "Nasdaq Texas, LLC"))
     assert _observe(texas_only, symbol="NDAQ", venue="XNAS") == "no_matching_context"
+
+
+def test_wen_acquisition_cover_separates_ordinary_warrant_and_composite_unit():
+    # WEN 2026 Q3 Form 10-Q, accession 0001213900-26-120012. Never infer from W/U suffixes.
+    titles = {
+        "WENN": ("Class A Ordinary Shares, par value $0.0001 per share", True),
+        "WENNW": (
+            "Redeemable Warrants, each whole Warrant exercisable for one Class A Ordinary Share",
+            False,
+        ),
+        "WENNU": (
+            "Units, each consisting of one Class A Ordinary Share and one-half of one Redeemable Warrant",
+            False,
+        ),
+    }
+    receipt = _capture(
+        "".join(
+            _row(title, symbol, "The Nasdaq Stock Market LLC", symbol)
+            for symbol, (title, _) in titles.items()
+        ),
+        contexts="".join(_context(symbol) for symbol in titles),
+    )
+    for symbol, (title, expected) in titles.items():
+        security = _observe(receipt, symbol=symbol, venue="XNAS")
+        assert isinstance(security, SecCoverSecurity)
+        assert (security.symbol, security.security_title, security.common_stock) == (
+            symbol,
+            title,
+            expected,
+        )
+    assert _observe(receipt, symbol="WENNW", venue="XNYS") == "no_matching_context"
+    assert _observe(receipt, symbol="WENNWT", venue="XNAS") == "no_matching_context"
+    assert _observe(receipt, symbol="WENNW", venue="XNAS", association_cik="0000999999") == (
+        "no_matching_context"
+    )
+    assert _observe(receipt, symbol="WENNW", venue="XNAS", reported_symbol="wenNW") == (
+        "no_matching_context"
+    )
 
 
 def test_no_par_common_stock_does_not_classify_notes_on_same_filing_cover():

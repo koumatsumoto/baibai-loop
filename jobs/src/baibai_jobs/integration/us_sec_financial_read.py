@@ -11,11 +11,13 @@ from hashlib import sha256
 from heapq import heappop_max, heappush_max
 from threading import Lock
 from time import monotonic_ns
+from typing import Literal
 
 from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarQuery,
     SecEdgarReceipt,
+    SecPeriodicSubmissionMetadata,
     read_sec_financial_filings,
 )
 from baibai_engine.data_collection.providers.sec_edgar_native import (
@@ -88,7 +90,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v23"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v24"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -237,10 +239,13 @@ def _read_native_periods(
     submissions: SecEdgarReceipt,
     *,
     cutoff: datetime,
-) -> tuple[SecFiscalSelection, str, frozenset[date]] | None:
+) -> (
+    tuple[SecFiscalSelection, str, frozenset[date]]
+    | Literal["periodic_source_missing", "invalid_periodic_evidence"]
+    | None
+):
     if refs.companyfacts is None:
         return None
-    cik = submissions.request.cik
     filings = read_sec_financial_filings(submissions, cutoff=cutoff)
     # Submissions selects what to open. The public index still independently verifies
     # each selected end; a failed current filing or baseline must never fall back.
@@ -254,7 +259,19 @@ def _read_native_periods(
         return None
     selected = [latest]
     current = native[latest]
+    pending: Literal["periodic_source_missing"] | None = None
     if current.form != "10-K":
+        # Submissions can advance one capture before the new index/CompanyFacts.
+        # An old accession cannot establish the current facts for the same quarter.
+        if any(
+            row.form == "10-Q/A"
+            and row.report_end == current.report_end
+            and row.accepted_at > current.accepted_at
+            for row in filings.periodic.values()
+        ):
+            return "periodic_source_missing"
+        if current.form == "10-Q/A":
+            pending = "periodic_source_missing"
         prior = latest_periodic_accession(
             row
             for row in native.values()
@@ -263,11 +280,46 @@ def _read_native_periods(
             and row.accepted_at < current.accepted_at
         )
         if prior is None:
-            return None
+            return pending
         selected.append(prior)
+    try:
+        result = _read_selected_periods(
+            read_json,
+            body,
+            refs,
+            submissions,
+            [native[accession] for accession in selected],
+            cutoff,
+        )
+    except ValueError:
+        if pending:
+            return "invalid_periodic_evidence"  # Never substitute the superseded accession.
+        raise
+    except (OSError, LakePublishError):
+        if pending:
+            return pending  # A failed original reopen keeps its existing incomplete-replay marker.
+        raise
+    return (
+        (result, current.primary_document, filings.amended_annual_ends)
+        if result is not None
+        else pending
+    )
+
+
+def _read_selected_periods(
+    read_json: Callable[[SecRawReceipt, SecEdgarQuery], SecEdgarReceipt],
+    body: Callable[[SecRawReceipt], bytes],
+    refs: SecIssuerReceipts,
+    submissions: SecEdgarReceipt,
+    selected: list[SecPeriodicSubmissionMetadata],
+    cutoff: datetime,
+) -> SecFiscalSelection | None:
+    assert refs.companyfacts is not None
+    cik = submissions.request.cik
     evidence: list[SecPeriodicFiling] = []
-    for accession in selected:
-        source, original = native[accession], refs.filings[accession].index
+    for source in selected:
+        accession = source.accession
+        original = refs.filings[accession].index
         assert source.form != "10-K/A"
         assert original is not None
         filing = SecFilingWitness(
@@ -288,12 +340,7 @@ def _read_native_periods(
     capture = SecCompanyFactsCapture(
         facts.receipt_id, facts.received_at, facts.body_sha256, facts.body
     )
-    result = select_sec_fiscal_periods(capture, evidence, expected_cik=cik, cutoff=cutoff)
-    return (
-        (result, current.primary_document, filings.amended_annual_ends)
-        if result is not None
-        else None
-    )
+    return select_sec_fiscal_periods(capture, evidence, expected_cik=cik, cutoff=cutoff)
 
 
 def read_fixed_us_sec_financial(
@@ -500,6 +547,10 @@ def _read_fixed(
             return None, {}
         if native is None:
             return None, {}
+        if isinstance(native, str):
+            return replace(
+                initial, periodic=native
+            ), {}  # Supersede the old quarter for this issuer.
         selected, primary, amended_years = native
         period, year = selected.periodic, selected.preceding_year
         if isinstance(period, SecFiscalYearInput) and period.report_end in amended_years:

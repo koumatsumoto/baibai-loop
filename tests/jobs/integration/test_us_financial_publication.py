@@ -11,6 +11,7 @@ from sqlite3 import connect
 from uuid import UUID
 
 import pytest
+from tests.engine.machine_analysis.observations.financials import test_sec_filing_cover as cover
 from tests.engine.machine_analysis.observations.financials import test_us_sec_inputs as sec_fixture
 from tests.jobs.integration.test_us_technical_input import _DAYS
 
@@ -286,21 +287,36 @@ def test_mismatched_financial_cutoff_does_not_block_current_prices(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("observed_stock", "within_cutoff", "expected_stock", "admitted"),
+    ("title", "within_cutoff", "expected_stock", "admitted"),
     [
-        (False, True, False, False),
-        (False, False, None, True),
-        (None, True, None, True),
-        (True, True, True, True),
+        ("Preferred Stock", True, False, False),
+        (
+            "Redeemable Warrants, each whole warrant exercisable for one ordinary share",
+            True,
+            False,
+            False,
+        ),
+        (
+            "Units, each consisting of one ordinary share and one redeemable warrant",
+            True,
+            False,
+            False,
+        ),
+        ("Preferred Stock", False, None, True),
+        ("Unspecified security", True, None, True),
+        ("Common Stock", True, True, True),
     ],
 )
 def test_ordinary_discovery_excludes_only_verified_non_common_while_keeping_technical_evidence(
-    tmp_path, observed_stock, within_cutoff, expected_stock, admitted
+    tmp_path, title, within_cutoff, expected_stock, admitted
 ):
     ready = _financial_input(future=not within_cutoff)
     first = ready.technical.rows[0]
     instrument = first.target.instrument_id
     mic, symbol = first.target.listing_key
+    observed_stock = cover._observe(
+        cover._capture(cover._row(title, symbol, "Nasdaq")), symbol=symbol, venue=mic
+    ).common_stock
     measured = GeneratedModel(
         model_id="technical_analysis",
         subject=instrument,
