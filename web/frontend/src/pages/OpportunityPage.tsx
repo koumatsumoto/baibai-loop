@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigationType, useParams } from 'react-router'
 
 import {
   OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
@@ -79,8 +79,9 @@ function reportName(market: string, item: OpportunityItem, items: OpportunityIte
 }
 
 function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
-  const [params] = useSearchParams()
-  const selected = params.get('assessment')
+  const location = useLocation()
+  const navigation = useNavigationType()
+  const selected = new URLSearchParams(location.search).get('assessment')
   const previousSelection = useRef(selected)
   const detailPanel = useRef<HTMLElement>(null)
   const [state, setState] = useState<ReadState>({ status: 'loading' })
@@ -102,7 +103,8 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   useEffect(() => {
     const previous = previousSelection.current
     previousSelection.current = selected
-    if (previous === selected) return
+    // Reselecting a candidate can leave the URL unchanged even when its report is off screen.
+    if (previous === selected && (location.hash || navigation === 'POP')) return
     if (selected !== null) {
       const panel = detailPanel.current
       if (!panel) return
@@ -114,7 +116,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
     } else if (previous !== null) {
       document.getElementById(`candidate-${previous}`)?.focus()
     }
-  }, [selected])
+  }, [location, navigation, selected])
 
   return (
     <PageShell
