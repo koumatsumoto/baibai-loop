@@ -36,7 +36,8 @@ def test_partial_authoring_and_revisit_cli(tmp_path, capsys):
     scaffold = json.loads(capsys.readouterr().out)
     assert scaffold["document"]["investigated_scope"] == ""
     assert not path.exists()
-    scaffold["document"]["investigated_scope"] = "IRページで契約更新条件を調べたが未掲載"
+    scope = "調査" * 196 + "普通株に分配可能とは言えない。"
+    scaffold["document"]["investigated_scope"] = scope
     scaffold["document"]["unresolved_questions"] = ["次回決算で契約更新条件を確認する"]
     draft.write_text(json.dumps(scaffold), encoding="utf-8")
     assert main([*prefix, "save", str(draft), "--db", str(path)], now=NOW) == 0
@@ -110,6 +111,8 @@ def test_partial_authoring_and_revisit_cli(tmp_path, capsys):
     )
     catalog = json.loads(capsys.readouterr().out)
     assert catalog["items"][0]["ticker"] == "1234"
+    assert catalog["items"][0]["research"]["investigated_scope"] == scope[:399] + "…"
+    assert context["research"]["record"]["document"]["investigated_scope"] == scope
     assert catalog["known_at"] == NOW.isoformat()
     assert (
         main(
