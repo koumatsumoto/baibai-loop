@@ -44,6 +44,20 @@ class QuarantinedDocumentEvent:
     ticker: str | None = None
     edited_period_end: str | None = None
 
+    def precedes_original(self, document: Mapping[str, Any]) -> bool:
+        """A late edit to an explicitly earlier period cannot change a distinct original."""
+        if (
+            self.edited_period_end is None
+            or self.target_doc_id is None
+            or self.target_doc_id == document.get("docID")
+            or self.document_type not in {"120", "160"}
+            or document.get("docTypeCode") not in {"120", "160"}
+            or document.get("parentDocID")
+        ):
+            return False
+        period = explicit_document_period(document)
+        return period is not None and self.edited_period_end < period[0].isoformat()
+
 
 def canonicalize_document_events(
     documents: Sequence[Mapping[str, Any]],

@@ -165,6 +165,38 @@ def test_missing_list_days_do_not_block_known_metric_originals_or_complete_l2(
         client.fetch_archive.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case", ["disjoint", "overlap", "unreported", "corrected", "edited_correction", "withdrawn"]
+)
+def test_old_metadata_edit_only_spares_an_independent_later_annual(tmp_path, case):
+    edit = filing(
+        "S100OLD",
+        docInfoEditStatus="1",
+        periodStart="2024-04-01",
+        periodEnd="2025-03-31",
+        submitDateTime="2025-06-10 12:00",
+        opeDateTime=f"{DAY} 12:00",
+    )
+    documents = [filing("S100ONE"), edit]
+    if case == "overlap":
+        edit["periodEnd"] = "2025-04-01"
+    elif case == "unreported":
+        edit["periodEnd"] = None
+    elif case == "edited_correction":
+        edit.update(docTypeCode="130", parentDocID=documents[0]["docID"])
+    elif case == "withdrawn":
+        documents[0]["withdrawalStatus"] = "2"
+    elif case == "corrected":
+        documents.append(filing("S100FIX", docTypeCode="130", parentDocID="S100ONE"))
+    owner, client, _, lists = setup(tmp_path, documents)
+    acquire_archives(owner, client, lists, group="edinet-facts", asof=DAY, initialize_facts=True)
+    if case == "disjoint":
+        client.fetch_archive.assert_called_once_with("S100ONE", 1)
+        assert owner.freeze().scope.doc_ids == frozenset({"S100ONE"})
+    else:
+        client.fetch_archive.assert_not_called()
+
+
 def test_scope_precedes_get_partial_429_and_resume_preserve_success(tmp_path):
     owner, client, _, lists = setup(tmp_path, [filing("S100ONE"), filing("S100TWO", "67580")])
     responses = iter([EdinetResponse(AT, source_zip()), EdinetRateLimitError("limited")])

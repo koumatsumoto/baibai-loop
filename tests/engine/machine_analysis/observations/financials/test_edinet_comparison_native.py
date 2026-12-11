@@ -83,6 +83,46 @@ def test_unreceived_families_are_not_empty_successful_vintages(monkeypatch, rout
     assert population(monkeypatch, [metadata(), correction()], [], route) == {}
 
 
+@pytest.mark.parametrize(
+    "case", ["disjoint", "overlap", "unreported", "corrected", "edited_correction", "withdrawn"]
+)
+def test_old_metadata_edit_only_spares_an_independent_later_comparison(monkeypatch, route, case):
+    current = metadata()
+    edit = {
+        **current,
+        "docID": "S100OLD",
+        "docInfoEditStatus": "1",
+        "periodStart": "2024-05-01",
+        "periodEnd": "2025-04-30",
+        "docDescription": None,
+        "submitDateTime": "2025-07-24 15:31",
+        "opeDateTime": "2026-08-13 12:00",
+    }
+    body = archive()
+    documents = [current, edit]
+    if case == "overlap":
+        edit["periodEnd"] = "2025-05-01"
+    elif case == "unreported":
+        edit["periodEnd"] = None
+    elif case == "edited_correction":
+        edit.update(docTypeCode="130", parentDocID=documents[0]["docID"])
+    elif case == "withdrawn":
+        documents[0]["withdrawalStatus"] = "2"
+    elif case == "corrected":
+        documents.append(correction())
+    values = population(monkeypatch, documents, [("S100YRSR", body)], route)["436A"]
+    assert values[0].source_sha256 == hashlib.sha256(body).hexdigest()
+    if case == "disjoint":
+        assert values[0].reason is None
+        assert values[0].pairs
+    elif case == "withdrawn":
+        assert values[0].reason == "comparison_document_unavailable"
+        assert not values[0].pairs
+    else:
+        assert all(value.reason == "comparison_document_events_unresolved" for value in values)
+        assert not any(value.pairs for value in values)
+
+
 def test_received_correction_keeps_missing_ancestors_and_related_descendants(monkeypatch, route):
     sibling = correction("S100NEXT", parent="S100FIX")
     sibling.update(submitDateTime="2026-07-26 15:31", secCode=None)
