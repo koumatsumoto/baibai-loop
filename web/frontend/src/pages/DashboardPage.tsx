@@ -30,10 +30,10 @@ function holdingQuantityNotice(unresolved: boolean): string | null {
 }
 
 const HINT = {
-  allocation: '台帳で未予約の現金と、これまでの判断が実際に効いているかを 1 か所で確かめる。売却代金は約定時に計上し、受渡済み資金や証券会社の発注可能額とは照合していない。配分は判断材料であり、比率を目安へ近づけること自体は目的ではない。',
+  allocation: '「現金」は台帳の現金から未約定の買付分を除いた額です。売却代金は約定時に加えるため、受渡済みの金額や証券会社の買付余力とは異なる場合があります。',
   holdings: '保有中の各銘柄の取得原価・保存終値・評価損益。未評価とゼロを区別して示す。各銘柄と合計はそれぞれ円に丸めるため、表示額を足すと合計と異なる場合がある。損益率には丸め前の評価額を使う。',
   reservations: '報告済みの未約定注文。買付だけ資金を予約し、売付の見込代金は現金に加えません。約定・取消・失効は次の明示報告で更新します。',
-  outcomes: '記録済みの税・費用を反映した return を、同じ期間の配当込み TOPIX と比べた結果。未報告の税・費用は含まない。短期の数字で方針を変えるためではなく、見積りが実現と合っているかを年単位で確かめるために置いている。',
+  outcomes: '時間加重収益率は、入出金をその日の初めに反映し、日々の収益率を複利でつないだものです。表示は比較期間の累計で、年率ではありません。',
 } as const
 
 // Keep the totals and holding/return tables available if the optional chart chunk is unavailable.
@@ -254,7 +254,7 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
         <TableHeader className="bg-muted/60">
           <TableRow className="hover:bg-transparent">
             <TableHead className="pl-5 sm:pl-6">銘柄</TableHead>
-            <TableHead>sector</TableHead>
+            <TableHead>業種</TableHead>
             <TableHead className="text-right">{recordedOnly ? '記録株数' : '数量'}</TableHead>
             <TableHead className="text-right">取得 / 保存終値</TableHead>
             <TableHead className="text-right">評価額 / 損益</TableHead>
@@ -470,7 +470,7 @@ export function DashboardPage() {
       {data !== null && data.ledger_error === null && <PortfolioAllocationCard data={data} />}
 
       {data !== null && data.ledger_error === null && (!data.ledger_exists ? (
-        <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">portfolio ledger がありません。</CardContent></Card>
+        <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">資産台帳がありません。</CardContent></Card>
       ) : data.holdings.length > 0 ? (
         <HoldingsTable holdings={data.holdings} unrealizedPnlYen={data.unrealized_pnl_yen} unrealizedPnlPct={data.unrealized_pnl_pct} ledgerAsOf={data.ledger_as_of} quantityUnresolved={data.holding_quantity_unresolved} warnings={data.warnings} />
       ) : (

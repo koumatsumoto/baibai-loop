@@ -114,6 +114,7 @@ it.each(['obsolete market SQLite schema', 'file is not a database'])(
     expect(html).toContain('8929')
     expect(html).toContain('100 株')
     expect(html).toContain('￥990')
+    expect(html).toContain('>業種</th>')
     expect(html).toContain('未評価: 2331')
     expect(html).toContain('1 銘柄を保有')
     expect(html).not.toContain('保有株数は未照合')
@@ -442,7 +443,7 @@ describe('wire-level read failures stay local to each saved view', () => {
     })
     expect(html).toContain('資産・保有・未約定注文を読み込めません')
     expect(html).toContain('資産状況の表示データが不正です。')
-    expect(html).not.toContain('portfolio ledger がありません。')
+    expect(html).not.toContain('資産台帳がありません。')
     expect(html).not.toContain('保有銘柄はありません。')
     expect(html).toContain('saved-fixture')
     expect(html).toContain('0.0%')
@@ -453,7 +454,7 @@ describe('wire-level read failures stay local to each saved view', () => {
     const html = await loadWireViews(JSON.stringify({ error: null, outcomes: [validRow] }), {
       ...dashboard(), ledger_exists: false,
     })
-    expect(html).toContain('portfolio ledger がありません。')
+    expect(html).toContain('資産台帳がありません。')
     expect(html).not.toContain('資産・保有・未約定注文を読み込めません')
     expect(html).toContain('saved-fixture')
   })
