@@ -21,7 +21,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     ResearchRequest,
     validate_japanese_research_codes,
 )
-from baibai_engine.investment_judgment.workflow.selection_policy import research_capacity
 from baibai_engine.machine_analysis.generation.contracts import GenerationMarket, ModelInputSlice
 from baibai_engine.portfolio.ledger.events import replay_events_through
 from baibai_engine.portfolio.ledger.read import load_ledger_document
@@ -184,9 +183,6 @@ def load_generated_selection_context(
             indexed.update(_judgments(app, comparisons, as_of, known_at))
             indexed["requested_tickers"] = requested
             if request.scope == "review_positions":
-                indexed["capacity"] = research_capacity(request.scope, len(held or ())).model_dump(
-                    mode="json"
-                )
                 indexed.update(_holding_context(request, held))
             return indexed
         if generation_id is None:
@@ -213,7 +209,6 @@ def load_generated_selection_context(
             "input_known_at": known_at.isoformat(),
             "generation_id": generation_id,
             "screening_selection_id": screening_selection_id,
-            "capacity": research_capacity(request.scope, len(held or ())).model_dump(mode="json"),
             "screening": None,
             "candidate_tickers": [],
             "candidate_order_semantics": "explicit_subjects_not_screening_candidates",

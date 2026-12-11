@@ -276,10 +276,12 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     assert list(specified["model_inputs"]["securities"]) == ["4567"]
     assert "held_tickers" not in specified
     generation_only = [*base, "--generation-id", gen.generation_id]
-    named = cli([*generation_only, "--scope", "specified_stocks", "--ticker", "4567"])
+    tickers = ("1234", "2345", "3456", "4567")
+    requested = [arg for ticker in tickers for arg in ("--ticker", ticker)]
+    named = cli([*generation_only, "--scope", "specified_stocks", *requested])
     assert named["screening_selection_id"] is None
     assert named["candidate_tickers"] == []
-    assert list(named["model_inputs"]["securities"]) == ["4567"]
+    assert set(named["model_inputs"]["securities"]) == set(tickers)
     direct_review = cli([*generation_only, "--scope", "review_positions"])
     assert direct_review["screening_selection_id"] is None
     assert direct_review["holding_scope"] == "no_ledger_record"
@@ -288,11 +290,13 @@ def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monke
     assert holdings["held_tickers"] is None
     monkeypatch.setattr(
         "baibai_engine.investment_judgment.workflow.selection_query._ledger_positions",
-        lambda *_args: ("2345",),
+        lambda *_args: tickers,
     )
     held = cli([*fixed, "--scope", "review_positions"])
-    assert held["held_tickers"] == ["2345"]
-    assert list(held["model_inputs"]["securities"]) == ["2345"]
+    assert held["held_tickers"] == list(tickers)
+    assert set(held["model_inputs"]["securities"]) == set(tickers)
+    for view in (named, first, listed, evidence, specified, direct_review, holdings, held):
+        assert "capacity" not in view
     # 旧世代で元本文を勝手に開かず、索引なしを候補0件としない。
     legacy = cli([*base, "--screening-selection-id", "technical-policy"], expected=3)
     assert legacy["missing_inputs"] == [{"code": "current_discovery_index_required"}]
