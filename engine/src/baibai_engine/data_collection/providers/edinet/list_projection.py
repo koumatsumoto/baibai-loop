@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import cache
 from itertools import groupby
 from math import isfinite
 from typing import TYPE_CHECKING, Any
@@ -108,30 +109,40 @@ def project_document_list(receipts: Sequence[EdinetListReceipt]) -> DocumentList
     )
 
 
-def document_list_rechecked_asof(
-    projection: DocumentListProjection, current_day_receipts: Sequence[EdinetListReceipt]
-) -> date | None:
-    """Prove a later day's official list was received before the selected historical list."""
-    selected = projection.selected_receipt
-    if projection.error is not None or selected is None:
-        return None
-    recheck_day = selected.received_at.astimezone(_JST).date()
-    if projection.doc_date >= recheck_day:
-        return None
-    for receipt in current_day_receipts:
-        if (
-            receipt.doc_date != recheck_day
-            or receipt.received_at.utcoffset() != timedelta(0)
-            or receipt.received_at.astimezone(_JST).date() != recheck_day
-            or receipt.received_at >= selected.received_at
-        ):
-            continue
+def document_list_rechecker(
+    receipts_for: Callable[[date], Sequence[EdinetListReceipt] | None],
+) -> Callable[[DocumentListProjection], date | None]:
+    """Resolve prior official updates from this pass's receipts only."""
+
+    # Many historical days can share one proof. Only its decoding is independent
+    # of the selected historical receipt's clock.
+    @cache
+    def valid(receipt: EdinetListReceipt) -> bool:
         try:
             decode_list_response(receipt.body, doc_date=receipt.doc_date)
         except (ValueError, UnicodeError):
-            continue
-        return recheck_day
-    return None
+            return False
+        return True
+
+    def rechecked_asof(projection: DocumentListProjection) -> date | None:
+        selected = projection.selected_receipt
+        if projection.error is not None or selected is None:
+            return None
+        recheck_day = selected.received_at.astimezone(_JST).date()
+        if projection.doc_date >= recheck_day:
+            return None
+        for receipt in receipts_for(recheck_day) or ():
+            if (
+                receipt.doc_date == recheck_day
+                and receipt.received_at.utcoffset() == timedelta(0)
+                and receipt.received_at.astimezone(_JST).date() == recheck_day
+                and receipt.received_at < selected.received_at
+                and valid(receipt)
+            ):
+                return recheck_day
+        return None
+
+    return rechecked_asof
 
 
 def _reject_nonfinite_constant(value: str) -> None:

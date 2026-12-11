@@ -9,7 +9,6 @@ from contextlib import closing
 from datetime import UTC, date, timedelta
 from pathlib import Path
 from typing import TextIO
-from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.edinet.document_rows import (
     document_rows,
@@ -17,7 +16,7 @@ from baibai_engine.data_collection.providers.edinet.document_rows import (
 )
 from baibai_engine.data_collection.providers.edinet.list_projection import (
     DocumentListProjection,
-    document_list_rechecked_asof,
+    document_list_rechecker,
     project_document_list,
 )
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
@@ -32,8 +31,6 @@ from baibai_engine.storage.sqlite.source_cache.schema import (
     connect_current,
     validate_current_schema,
 )
-
-_JST = ZoneInfo("Asia/Tokyo")
 
 
 def pending_edinet_document_dates(
@@ -72,14 +69,12 @@ def rebuild_edinet_document_day(sqlite_path: Path, on_date: date) -> DocumentLis
         if not receipts:
             raise EDINETProviderError(f"EDINET list receipts are missing: {on_date.isoformat()}")
         projection = project_document_list(receipts)
-        selected = projection.selected_receipt
-        rechecked_asof = None
-        if projection.error is None and selected is not None:
-            capture_day = selected.received_at.astimezone(_JST).date()
-            if on_date < capture_day:
-                proof = read_list_responses(conn, doc_date=capture_day)
-                rechecked_asof = document_list_rechecked_asof(projection, proof)
-        store_edinet_document_projection(conn, projection, rechecked_asof=rechecked_asof)
+        rechecked_asof = document_list_rechecker(
+            lambda day: read_list_responses(conn, doc_date=day)
+        )
+        store_edinet_document_projection(
+            conn, projection, rechecked_asof=rechecked_asof(projection)
+        )
     return projection
 
 

@@ -7,7 +7,6 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.edinet.list_native import (
     EdinetListL1,
@@ -15,7 +14,7 @@ from baibai_engine.data_collection.providers.edinet.list_native import (
 )
 from baibai_engine.data_collection.providers.edinet.list_projection import (
     FixedEdinetListEvidence,
-    document_list_rechecked_asof,
+    document_list_rechecker,
     project_document_list,
 )
 from baibai_engine.data_collection.providers.edinet.receipts import EdinetListReceipt
@@ -24,8 +23,6 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_list_rebuild
 )
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
-
-_JST = ZoneInfo("Asia/Tokyo")
 
 
 def materialize_lists(fixed: FixedEdinetLists, database: Path) -> dict[str, object]:
@@ -81,6 +78,7 @@ def _project_lists(
                 "INSERT OR IGNORE INTO edinet_list_responses VALUES (?, ?, ?, ?)", rows.values()
             )
         failed = []
+        rechecked_asof = document_list_rechecker(receipts.get)
         for day in sorted(receipts):
             projection = project_document_list(receipts[day])
             if projection.error is not None:
@@ -93,16 +91,10 @@ def _project_lists(
                         latest_received_at=projection.selected_receipt.received_at,
                         error=None,
                     )
-            selected = projection.selected_receipt
-            proof = (
-                receipts.get(selected.received_at.astimezone(_JST).date(), [])
-                if selected is not None
-                else []
-            )
             store_edinet_document_projection(
                 conn,
                 projection,
-                rechecked_asof=document_list_rechecked_asof(projection, proof),
+                rechecked_asof=rechecked_asof(projection),
             )
     return {
         "exit_code": int(bool(failed)),

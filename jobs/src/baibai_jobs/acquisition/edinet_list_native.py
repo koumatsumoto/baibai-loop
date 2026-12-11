@@ -12,7 +12,7 @@ from baibai_engine.data_collection.providers.edinet.list_native import (
     NativeListReceipt,
 )
 from baibai_engine.data_collection.providers.edinet.list_projection import (
-    document_list_rechecked_asof,
+    document_list_rechecker,
     project_document_list,
 )
 from baibai_engine.data_collection.providers.edinet.models import (
@@ -79,17 +79,12 @@ def acquire_lists(
         today_rows = obtain(today, force=True)
         active = end
         rows += today_rows if end == today else obtain(end, force=True)
+        rechecked_asof = document_list_rechecker(received.get)
         for day in sorted(received):
             if day < start or day >= end or day in fetched or not received[day]:
                 continue
             projection = project_document_list(received[day])
-            selected = projection.selected_receipt
-            proof = (
-                received.get(selected.received_at.astimezone(_JST).date(), [])
-                if selected is not None
-                else []
-            )
-            if document_list_rechecked_asof(projection, proof) is None:
+            if rechecked_asof(projection) is None:
                 active = day
                 rows += obtain(day, force=True)
             elif day >= start and not force_history:

@@ -12,7 +12,7 @@ from tests.helpers.edinet_documents import store_edinet_documents
 from tests.helpers.edinet_receipts import seed_list_response
 
 from baibai_engine.data_collection.providers.edinet.list_projection import (
-    document_list_rechecked_asof,
+    document_list_rechecker,
     project_document_list,
 )
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
@@ -233,9 +233,10 @@ def test_writer_sets_recheck_fields_from_proof_result(tmp_path: Path) -> None:
         seed_list_response(conn, doc_date=_DAY, received_at=selected_at, body=_A)
         seed_list_response(conn, doc_date=date(2026, 10, 16), received_at=proof_at, body=_EMPTY)
         projection = project_document_list(read_list_responses(conn, doc_date=_DAY))
-        proof = document_list_rechecked_asof(
-            projection, read_list_responses(conn, doc_date=date(2026, 10, 16))
+        rechecked_asof = document_list_rechecker(
+            lambda day: read_list_responses(conn, doc_date=day)
         )
+        proof = rechecked_asof(projection)
         assert proof == date(2026, 10, 16)
         store_edinet_document_projection(conn, projection, rechecked_asof=proof)
     metadata = _snapshot(path)[1]
