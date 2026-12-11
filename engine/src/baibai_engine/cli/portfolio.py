@@ -529,7 +529,7 @@ def _run_outcome(
                 )
                 bars = read_ticker_bars(connection, period.close_marks_by_session())
         if period is None:
-            payload = _outcome_unresolved_payload(benchmark, "benchmark_unavailable")
+            payload = _outcome_unresolved_payload(benchmark, "market_calendar_unavailable")
         elif bars is None:
             payload = _outcome_unresolved_payload(benchmark, "missing_market_price")
         else:

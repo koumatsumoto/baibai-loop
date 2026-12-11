@@ -53,7 +53,9 @@ def test_cash_outcome_requires_the_calendar_rows_not_just_completed_coverage(
         assert PortfolioOutcomeStore(application).list() == (payload,)
     else:
         assert payload["status"] == "unresolved"
-        assert payload["reason"] == "benchmark_unavailable"
+        assert payload["reason"] == "market_calendar_unavailable"
+        # The official benchmark is available; retry the calendar, not its return.
+        assert payload["benchmark_observation"]["cumulative_return_pct"] == 8.0
         assert payload.get("portfolio_twr_pct") is None
         assert "outcome_id" not in payload
         assert PortfolioOutcomeStore(application).list() == ()
@@ -69,7 +71,7 @@ def test_cash_outcome_requires_the_calendar_rows_not_just_completed_coverage(
         ("unmaterialized-open", "missing_market_price"),
         ("missing-end-close", "missing_market_price"),
         ("closed-end", "basis_mismatch"),
-        ("unknown-holiday", "benchmark_unavailable"),
+        ("unknown-holiday", "market_calendar_unavailable"),
         ("unexpected-holiday-action", "corporate_action_unresolved"),
     ],
 )
