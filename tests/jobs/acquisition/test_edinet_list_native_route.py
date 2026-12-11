@@ -85,6 +85,9 @@ def test_source_only_plan_prioritizes_requested_days_and_real_today(tmp_path):
     assert report["documents"] == 1
     assert not (tmp_path / "market.sqlite").exists()
     originals = tuple(owner.freeze().iter_receipts())
+    assert {path.read_bytes() for path in owner.directory.glob("*.object")} == {
+        r.body_gzip for r in originals
+    }
     assert sum(r.doc_date == old for r in originals) == 1
     assert any(r.doc_date == target and b"S100VALUE" in r.decoded().body for r in originals)
     # The same L1 contains the real current-before-history proof. No L2 success needed.

@@ -121,6 +121,7 @@ def test_failed_and_uncertain_put_reconcile_exact_bytes(tmp_path, target, acknow
     writer, store = owner(tmp_path, Faulty())
     if acknowledged:
         fixed = writer.publish([receipt()])
+        assert store.get_keys == store.put_keys
     else:
         with pytest.raises(R2Error):
             writer.publish([receipt()])

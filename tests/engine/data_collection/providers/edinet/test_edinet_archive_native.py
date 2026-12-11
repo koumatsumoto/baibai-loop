@@ -312,7 +312,10 @@ def test_failed_or_uncertain_put_keeps_original_and_resumes(tmp_path, target, co
     original = archive()
     store.failure = target, committed
     if committed:
+        store.get_keys.clear()
+        store.put_keys.clear()
         fixed = writer.publish([original])
+        assert store.get_keys == [HEAD_KEY, *store.put_keys]
     else:
         with pytest.raises(LakePublishError):
             writer.publish([original])

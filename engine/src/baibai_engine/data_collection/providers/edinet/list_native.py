@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Self, cast
 
 from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
@@ -239,10 +240,7 @@ class EdinetListL1:
             return self._fixed({"format": _FORMAT, "receipts": []})
         return self._fixed(saved[0])
 
-    def _put(self, key: str, body: bytes, *, etag: str | None) -> None:
-        self.directory.mkdir(parents=True, exist_ok=True)
-        path = self.directory / ("head.object" if key == HEAD_KEY else _digest(body) + ".object")
-        write_bytes_atomic(path, body)
+    def _put(self, key: str, path: Path, body: bytes, *, etag: str | None) -> None:
         try:
             self.store.put_file(
                 key,
@@ -262,6 +260,7 @@ class EdinetListL1:
             saved = _read(self.store, key, cache=self._body_cache if key != HEAD_KEY else None)
             if saved is None or saved[0] != body:
                 raise
+            return
         saved = _read(self.store, key, cache=self._body_cache if key != HEAD_KEY else None)
         if saved is None or saved[0] != body:
             raise LakePublishError("EDINET list write outcome is unconfirmed: " + key)
@@ -342,10 +341,11 @@ class EdinetListL1:
                 raise ValueError("EDINET receipt identity conflicts: " + receipt.receipt_id)
             entries[receipt.receipt_id] = entry
         for receipt in receipts:
-            key = _body_key(_digest(receipt.body_gzip))
+            digest = _digest(receipt.body_gzip)
+            key = _body_key(digest)
             current = _read(self.store, key, cache=self._body_cache)
             if current is None:
-                self._put(key, receipt.body_gzip, etag=None)
+                self._put(key, self.directory / (digest + ".object"), receipt.body_gzip, etag=None)
             elif current[0] != receipt.body_gzip:
                 raise LakePublishError("EDINET immutable body hash mismatch")
         candidate = self._fixed(
@@ -359,7 +359,10 @@ class EdinetListL1:
         )
         body = canonical_json(candidate.value())
         if saved is None or body != saved[0]:
-            self._put(HEAD_KEY, body, etag=saved[1] if saved else None)
+            with TemporaryDirectory(dir=self.directory) as work:
+                path = Path(work) / "head.json"
+                path.write_bytes(body)
+                self._put(HEAD_KEY, path, body, etag=saved[1] if saved else None)
         self._allow_bootstrap = False
         pending_path.unlink()
         return candidate
