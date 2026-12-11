@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from mcp.types import CallToolResult
-from tests.helpers.tradingview import DAY, PROVIDER_COLUMNS, payload, store
+from tests.helpers.tradingview import DAY, PROVIDER_COLUMNS, payload, seed_snapshot, store, stored
 
 from baibai_engine.data_collection.providers.tradingview.contract import (
     BATCH_TOOL,
@@ -93,10 +93,12 @@ def test_receive_cli_keeps_the_explicit_native_result_without_projecting(tmp_pat
 @pytest.mark.parametrize("kind", ["tool_error", "malformed_business_payload"])
 def test_failed_native_result_stays_l1_without_replacing_l2(tmp_path, kind):
     path = weekend_store(tmp_path / "market.sqlite")
+    seed_snapshot(path, ["TSE:1000"])
+    before = stored(path)
+    assert len(before) == 1
     success = capture_file(tmp_path, identity="good-call")
     assert retain_capture(path, success)["l2_updated"] is False
-    with closing(open_connection(path)) as conn:
-        before = conn.execute("SELECT * FROM tradingview_forecast_snapshots").fetchall()
+    assert stored(path) == before
     result = (
         CallToolResult(isError=True, content=[{"type": "text", "text": "HTTP 429"}])
         if kind == "tool_error"
@@ -110,8 +112,8 @@ def test_failed_native_result_stays_l1_without_replacing_l2(tmp_path, kind):
         {"provider_http_429": 1} if kind == "tool_error" else {"malformed_envelope": 1}
     )
     with closing(open_connection(path)) as conn:
-        assert conn.execute("SELECT count(*) FROM tradingview_source_receipts").fetchone() == (2,)
-        assert conn.execute("SELECT * FROM tradingview_forecast_snapshots").fetchall() == before
+        assert conn.execute("SELECT count(*) FROM tradingview_source_receipts").fetchone() == (3,)
+    assert stored(path) == before
 
 
 def test_receive_requires_existing_store_and_keeps_capture_timestamp(tmp_path, capsys):
