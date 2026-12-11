@@ -230,15 +230,27 @@ def test_one_lot_has_only_none_and_full_and_best_alternative_can_be_cash():
     assert Decimal(downside["wait_paths"][0]["cash_after_deadline_yen"]) == 10000
 
 
+def test_snapshot_projection_does_not_use_a_later_trading_day(tmp_path, capsys):
+    raw = inputs_payload()
+    raw["input_snapshot"]["facts"][0].update(
+        as_of="2026-09-08", observed_at="2026-09-08T15:30:00+09:00"
+    )
+    path = tmp_path / "tomorrow.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    assert workspace_cli.main(["calculate", str(path)]) == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert "reference price follows the valuation date" in output.err
+
+
 @pytest.mark.parametrize(
     ("date_label", "observed", "message"),
     [
-        ("2027-10-30", None, "follows the valuation date"),
         ("2026-09-04", "2026-09-08T09:01:00+09:00", "contradicts"),
         ("2026-09-07", "2026-09-07T16:01:00+09:00", "contradicts"),
     ],
 )
-def test_waiting_rejects_lookahead_only_for_the_opt_in(date_label, observed, message):
+def test_waiting_requires_consistent_observation_receipts_only_for_the_opt_in(date_label, observed, message):
     raw = _waiting_input()
     raw["input_snapshot"]["facts"][0].update(as_of=date_label, observed_at=observed)
     with pytest.raises(ValueError, match=message):

@@ -184,6 +184,8 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
         or isinstance(price_fact.value, bool | str)
     ):
         raise ValueError("price requires a numeric unadjusted market_price in JPY_per_share")
+    if price_fact.as_of > snapshot.as_of:
+        raise ValueError("reference price follows the valuation date")
     price = finite_decimal(price_fact.value)
     assert valuation.horizon_months is not None
     assert valuation.required_annual_return_pct is not None
@@ -230,10 +232,7 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
                 or price_fact.postdates_cited_retrievals(sources)
             ):
                 raise ValueError("waiting reference observation contradicts its date or retrieval")
-            if (
-                price_fact.as_of <= snapshot.as_of
-                and price_fact.date_only_close_postdates_cited_retrievals(sources)
-            ):
+            if price_fact.date_only_close_postdates_cited_retrievals(sources):
                 raise ValueError(
                     "waiting reference close date postdates all cited source retrievals"
                 )
