@@ -68,7 +68,7 @@ def _save_native(path, day, records):
 @pytest.mark.parametrize("reader", ["raw", "cached", "inventory"])
 @pytest.mark.parametrize("metadata", [False, True])
 @pytest.mark.parametrize("explicit_null", [False, True])
-def test_native_event_omission_and_null_have_the_same_meaning_after_storage(
+def test_native_edit_keeps_omitted_fields_and_clears_explicit_nulls(
     tmp_path, reader, metadata, explicit_null
 ):
     origin = _origin()
