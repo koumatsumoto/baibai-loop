@@ -754,7 +754,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow web.yml --branch main --
 
 自動配備の復旧や現行mainの再配備には `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run web.yml --ref main` を使う。自動・手動の本番配備は同じキューで直列実行する。
 
-対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・銘柄評価emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。旧object/secretは削除しない。
+対象のrun IDを選び、[同じrunとattemptの結果](#check-action-run)を読む。WebのJobs APIでは `--jq` に `.jobs[].steps[] | select(.name == "Deploy Worker and UI assets") | {status, conclusion}` を指定し、対象ステップの完了・成功を確認する。待機中にmainのWeb入力が変わると配備はskipされるため、run成功だけで配備済みとしない。認証APIは対話terminalで`bash web/edge/scripts/verify-deployment.sh`を実行し、閲覧パスワードはpromptへ入力する。`WORKER_BASE_URL`で確認先を変える場合はHTTPS originだけを指定し、userinfo・path（末尾slashを含む）・query・fragment・空白を含めない。画面のDashboard・銘柄評価emptyまたは保存ID/基準日/発行時刻付き本文の表示受入は別に確認する。転送の照合は表示内容の正常性までは示さない。受入では台帳（`ledger_error`）、時価（`valuation_error`）、運用成績（`error`）を分けて確認し、読取失敗を0件として数えない。正常な表示はそのまま使う。旧object/secretは削除しない。
 
 <a id="web-authentication"></a>
 VIEW_PASSWORDをBearerとして使う。閲覧画面は空白なしの半角英数字・記号（印字可能ASCII）だけを受け付け、入力の前後空白を除くため、secretもこの範囲で用意する。実Workerのsecret更新は別途認可された操作として行い、秘密を本文・shell引数・logへ残さず、R2 credentialと混ぜない。
