@@ -14,6 +14,9 @@ from tests.jobs.integration.test_us_split_starter import _acquire
 from tests.jobs.integration.test_us_split_starter import capture as capture
 from tests.jobs.integration.test_us_technical_handoff import _preclose_test_roster
 
+from baibai_engine.investment_judgment.workflow.us_selection_context import (
+    read_us_discovery_context,
+)
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.screening.selection_query import read_publication
 from baibai_engine.storage.objects.r2 import R2Error, R2OperationStopped
@@ -532,6 +535,22 @@ def test_latest_split_publishes_only_the_newly_proved_finance(prepared, tmp_path
     assert generation.inputs["split"].descriptor["split_sha256"] == advanced.split_sha256
     if not same_bundle:
         assert observed.payload["issuer_observations"]["periodic"] == "annual_amendment_unresolved"
+
+    inspection = read_us_discovery_context(
+        path=after,
+        as_of=None,
+        known_at=publication.published_at,
+        generation_id=None,
+        selection_id=None,
+        page=0,
+        question="input_gap",
+    )
+    missing = ["common_stock_unverified"]
+    if not same_bundle:
+        missing.append("annual_amendment_unresolved")
+    row = next(r for r in inspection["subjects"] if r["instrument_id"] == observed.subject)
+    assert row["financial"]["growth"]["missing"] == missing
+    assert inspection["financial_coverage"]["reasons_with_model"] == dict.fromkeys(missing, 1)
 
 
 def test_same_bundle_new_recipe_keeps_original_until_a_later_evaluation(prepared, tmp_path):
