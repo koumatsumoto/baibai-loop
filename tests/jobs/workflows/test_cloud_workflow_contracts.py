@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from tests.helpers.r2_transfer import _environment, _fake_aws, _fake_repo
 
 from baibai_jobs.publication.lease import DAILY_LEASE_TTL, LEASE_TTL
 
@@ -218,6 +219,7 @@ def test_materialize_keeps_verified_application_independent_of_market_failure():
     )
     assert "R2_SECRET_ACCESS_KEY" not in materialize["env"]
     current_revision = by_id["current-revision"]
+    assert upload["env"]["GH_TOKEN"] == current_revision["env"]["GH_TOKEN"] == "${{ github.token }}"
     assert steps.index(materialize) < steps.index(current_revision) < steps.index(upload)
     assert current_revision["if"] == "${{ !cancelled() && steps.materialize.outcome == 'success' }}"
     assert upload["if"] == "${{ !cancelled() && steps.current-revision.outcome == 'success' }}"
@@ -249,6 +251,49 @@ gh() {{
     assert result.returncode == (0 if main_is_current and not api_exit else 1)
     if not main_is_current:
         assert "regenerate views from the current main" in result.stderr
+
+
+@pytest.mark.parametrize("advanced", [False, True])
+def test_materialize_rechecks_main_at_transfer_start(tmp_path, advanced):
+    steps = _steps(_workflow("cloud-materialize.yml"), "materialize")
+    precheck = next(s for s in steps if s.get("id") == "current-revision")
+    upload = next(s for s in steps if s.get("name") == "Upload serving objects")
+    root = _fake_repo(tmp_path)
+    binaries, calls = _fake_aws(tmp_path)
+    sha = "a" * 40
+    env = {
+        **_environment(binaries, calls),
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REPOSITORY": "owner/repo",
+        "GITHUB_SHA": sha,
+        "RUNNER_TEMP": str(tmp_path),
+    }
+    for binary, variable in (("git", "GITHUB_SHA"), ("gh", "VISIBLE_MAIN")):
+        stub = binaries / binary
+        stub.write_text(f'#!/bin/sh\necho "${variable}"\n')
+        stub.chmod(0o755)
+    views = tmp_path / "serving/views"
+    views.mkdir(parents=True)
+    for name in ("portfolio-dashboard", "outcomes"):
+        (views / f"{name}.json").write_text('{"synthetic": true}')
+
+    def run(step, main):
+        return subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", step["run"]],
+            cwd=root,
+            env={**env, "VISIBLE_MAIN": main},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert run(precheck, sha).returncode == 0
+    result = run(upload, "b" * 40 if advanced else sha)
+    commands = calls.read_text().splitlines() if calls.exists() else []
+    assert result.stdout == result.stderr == ""
+    assert (tmp_path / "materialize-upload-private.log").stat().st_mode & 0o777 == 0o600
+    assert sum(command.startswith("s3 cp ") for command in commands) == (0 if advanced else 2)
+    assert result.returncode == (1 if advanced else 0)
 
 
 @pytest.mark.parametrize("pin_exit", [0, 1, 3, 41])
@@ -379,7 +424,10 @@ def test_manual_display_uses_only_current_and_preserves_transfer_outcome(tmp_pat
     transfer.chmod(0o755)
     for id_, expected in (
         ("market", ["pull-portfolio-market"]),
-        ("Upload serving objects", ["upload-portfolio-views", str(tmp_path / "serving")]),
+        (
+            "Upload serving objects",
+            ["upload-portfolio-views", str(tmp_path / "serving"), "--require-current-main"],
+        ),
     ):
         result = subprocess.run(
             ["bash", "-euo", "pipefail", "-c", by_id[id_]["run"]],

@@ -18,7 +18,7 @@ L2で個社と同じ世代の市場・業界の観測を読み、L3で一次資�
 
 ### 会社に未関連の共有材料を調べる
 
-同じ世代の市場・業界観測を仮説の入口として使い、特定企業の対象製品・地域・損益への波及は一次資料で別に確かめる。単に同じ業種であるだけでは適用しない。[共有観測の読み方](../../../docs/reference/model-observations.md#judgment-use)を参照する。
+`MARKET` に対象市場（JPまたはUS）を指定し、`baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` で同じ世代の共有観測を一覧する。本文を読むには、一覧にあるIDを `--subject` で指定する。市場・業界観測は仮説の入口とし、特定企業の対象製品・地域・損益への波及は一次資料で別に確かめる。単に同じ業種であるだけでは適用しない。[共有観測の読み方](../../../docs/reference/model-observations.md#judgment-use)を参照する。
 
 ### 記事の原文へ戻る
 

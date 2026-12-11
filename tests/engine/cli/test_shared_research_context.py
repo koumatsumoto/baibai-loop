@@ -18,7 +18,7 @@ INDUSTRY = "industry:unlinked-survey"
 GLOBAL = "market:global"
 
 
-def seed(path, *, legacy=False):
+def seed(path, *, legacy=False, market="JP"):
     original = generation()
     plan = {
         "1234": GenerationSubject(
@@ -61,7 +61,8 @@ def seed(path, *, legacy=False):
         payload={"observations": [{"schedule_status": "date_reached_implementation_unconfirmed"}]},
     )
     fixed = ModelGeneration(
-        **original.model_dump(exclude={"models", "schema_version"}),
+        **original.model_dump(exclude={"models", "schema_version", "market"}),
+        market=market,
         schema_version=1 if legacy else 2,
         subject_plan=None if legacy else plan,
         models=(*original.models, industry, social),
@@ -111,14 +112,17 @@ def test_catalog_reads_only_fixed_header_and_pages_unlinked_shared_subjects(tmp_
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize("market", ["JP", "US"])
 def test_exact_shared_read_keeps_raw_payload_and_does_not_load_companies_or_other_subjects(
-    tmp_path, capsys
+    tmp_path, capsys, market
 ):
     path = tmp_path / "runs.sqlite"
-    fixed = seed(path)
+    fixed = seed(path, market=market)
     corrupt(path, "generation_id!='synthetic-generation' OR subject!='industry:unlinked-survey'")
     before = path.read_bytes()
-    assert main(args(path, "--subject", INDUSTRY)) == 0
+    assert main(args(path, "--market", market)) == 0
+    assert INDUSTRY in [row["subject"] for row in json.loads(capsys.readouterr().out)["subjects"]]
+    assert main(args(path, "--market", market, "--subject", INDUSTRY)) == 0
     value = json.loads(capsys.readouterr().out)
     assert value["subject"] == INDUSTRY
     assert value["models"] == [fixed.result("industry_trends", INDUSTRY).model_dump(mode="json")]
@@ -129,6 +133,9 @@ def test_exact_shared_read_keeps_raw_payload_and_does_not_load_companies_or_othe
     }
     assert "related_tickers" not in value
     assert "candidate_tickers" not in value
+    other = "JP" if market == "US" else "US"
+    assert main(args(path, "--market", other, "--subject", INDUSTRY)) == 3
+    assert capsys.readouterr().out == ""
     assert path.read_bytes() == before
 
 

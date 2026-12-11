@@ -422,7 +422,8 @@ PMIはS&P公式PDFの日本/米国製造業headline・サービスBusiness Activ
 
 | 確認するもの | コマンド |
 | --- | --- |
-| 登録済みの経済系列 | `uv run baibai-jobs acquire-economic list` |
+| L1の取得元（`source_id`） | `uv run baibai-jobs acquire-economic list` |
+| L2の経済系列（`series_id`、派生系列を含む） | `uv run baibai-engine market-context indicators list` |
 | 指定日までの市場環境 | `uv run baibai-engine market-context reading --asof "${ASOF:?}" ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
 | 保存済み経済原本の整合 | `uv run baibai-jobs validate-market-context-stores ${LOCAL_INDICATORS_COPY:+"--db=$LOCAL_INDICATORS_COPY"}` |
 

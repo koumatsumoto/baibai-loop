@@ -14,6 +14,7 @@ from baibai_engine.storage.paths import RUNS_DB_PATH
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-engine investment-judgment shared-context")
+    parser.add_argument("--market", choices=("JP", "US"), default="JP")
     parser.add_argument("--generation-id", required=True)
     parser.add_argument("--runs-path", type=Path, default=RUNS_DB_PATH)
     parser.add_argument("--subject", help="read one exact shared subject from the saved plan")
@@ -26,6 +27,7 @@ def _read(args: argparse.Namespace) -> dict[str, object]:
     with stream_generation_subjects(
         args.generation_id,
         subjects=() if args.subject is None else (args.subject,),
+        market=args.market,
         path=args.runs_path,
     ) as saved:
         if saved is None:
