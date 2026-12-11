@@ -6,8 +6,8 @@ export const OPPORTUNITY_MARKETS = {
   us: { market: 'US', currency: 'USD', label: '米国株', path: '/api/opportunities/us' },
 } as const
 
-// Only public official document paths become outlinks. All other evidence still
-// appears as a label, without echoing private paths, query tokens or storage URLs.
+// Jobs selects public document links. The browser limits their destination independently;
+// an unlinked source still keeps its label.
 const PUBLIC_EVIDENCE = {
   'www.sec.gov': ['/Archives/edgar/data/'],
   'www.jpx.co.jp': ['/'],
@@ -45,7 +45,7 @@ export const OPPORTUNITY_CONCLUSIONS = {
   supported: '割安の根拠あり',
   not_supported: '割安の根拠なし',
   undetermined: '割安度は未確定',
-} as const
+} as const satisfies Record<OpportunityItem['conclusion'], string>
 
 // The report always displays the full roster, independently of which models the author assessed.
 export const OPPORTUNITY_MODEL_LABELS = {
@@ -115,7 +115,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
     || !decimal(quote) || Number(quote) <= 0) return false
   return ['assessment_id', 'ticker', 'share_class', 'rationale', 'countercase', 'revisit_when']
     .every(key => text(value[key]))
-    && (value.conclusion === 'supported' || value.conclusion === 'not_supported' || value.conclusion === 'undetermined')
+    && typeof value.conclusion === 'string' && Object.hasOwn(OPPORTUNITY_CONCLUSIONS, value.conclusion)
     && (value.model_assessments === undefined || validModelAssessments(value.model_assessments))
     && Array.isArray(value.evidence) && value.evidence.every(source => record(source)
       && text(source.label) && optional(source.public_url, text))
