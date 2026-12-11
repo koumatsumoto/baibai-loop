@@ -100,6 +100,7 @@ def _run_plan(
             "SCHEDULE": schedule,
             "RUN_CREATED_AT": clock.get("created_at", ""),
             "GITHUB_OUTPUT": str(tmp_path / "plan-output"),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "step-summary"),
         }
     )
     result = subprocess.run(

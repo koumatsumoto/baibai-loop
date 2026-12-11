@@ -98,6 +98,6 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           PYTHONPATH: jobs/src
           SOURCE_GROUP: external-assessment-plan
-          ACQUIRE_RESULT: failure
+          ACQUIRE_RESULT: ${{ needs.plan.result }}
           STAGE_RESULT: skipped
         run: python3 -m baibai_jobs.observability.source_discord

@@ -171,6 +171,27 @@ def test_cbsh_cover_matches_nasdaq_listing_only():
     assert _observe(receipt, symbol="CBSH", venue="XNYS") == "no_matching_context"
 
 
+def test_ndaq_dual_listing_uses_exact_exchange_context_not_nasdaq_brand():
+    # SEC 0001120193-26-000020: c-2 has the tagged exchange; c-3 prints Nasdaq
+    # Texas, LLC as ordinary text. A shared ticker is not shared venue evidence.
+    title = "Common Stock, $0.01 par value per share"
+    texas = (
+        _fact("Security12bTitle", title, "c-3")
+        + _fact("TradingSymbol", "NDAQ", "c-3")
+        + "<span>Nasdaq Texas, LLC</span>"
+    )
+    receipt = _capture(
+        _row(title, "NDAQ", "The Nasdaq Stock Market", "c-2") + texas,
+        contexts=_context("c-2") + _context("c-3"),
+    )
+    stock = _observe(receipt, symbol="NDAQ", venue="XNAS")
+    assert isinstance(stock, SecCoverSecurity)
+    assert (stock.context_ref, stock.common_stock) == ("c-2", True)
+    assert _observe(receipt, symbol="NDAQ", venue="TXSE") == "no_matching_context"
+    texas_only = _capture(_row(title, "NDAQ", "Nasdaq Texas, LLC"))
+    assert _observe(texas_only, symbol="NDAQ", venue="XNAS") == "no_matching_context"
+
+
 def test_no_par_common_stock_does_not_classify_notes_on_same_filing_cover():
     # Separate security contexts from Lumen's 2026-09-30 Form 10-Q.
     titles = {

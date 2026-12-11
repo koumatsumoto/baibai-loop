@@ -83,17 +83,18 @@ describe('Dashboard valuation display', () => {
     expect(allocation).not.toContain('購入余力')
     expect(outcomes).toContain('記録済みの税・費用を反映')
     expect(outcomes).toContain('未報告分は含みません')
+    expect(outcomes).toContain('公開済みの運用成績はまだありません。')
   })
 
-  it('shows exact signed comparison returns without monetary P&L colors', () => {
+  it('labels multi-year time-weighted and benchmark returns as cumulative, not annualized', () => {
     const html = renderToStaticMarkup(createElement(OutcomeCard, { outcomes: [{
-      outcome_id: 'synthetic-outcome', horizon: '1y',
-      period_start_date: '2025-09-24', period_end_date: '2026-09-24',
+      outcome_id: 'synthetic-outcome', horizon: '3y',
+      period_start_date: '2023-09-24', period_end_date: '2026-09-24',
       status: 'resolved', reason: null,
-      portfolio_twr_pct: 0.4, benchmark_cumulative_return_pct: -2.5,
+      portfolio_twr_pct: 33.1, benchmark_cumulative_return_pct: -2.5,
     }] }))
-    expect(html).toMatch(/ポート TWR <span[^>]*>\+0\.4%/)
-    expect(html).toMatch(/ベンチマーク <span[^>]*>-2\.5%/)
+    expect(html).toMatch(/資産の時間加重収益率（期間累計） <span[^>]*>\+33\.1%/)
+    expect(html).toMatch(/配当込み TOPIX（期間累計） <span[^>]*>-2\.5%/)
     expect(html).not.toMatch(/text-(?:profit|loss)\b/)
   })
 

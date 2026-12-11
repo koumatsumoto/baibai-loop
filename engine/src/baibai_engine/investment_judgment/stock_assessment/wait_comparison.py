@@ -68,8 +68,6 @@ def waiting_paths(
     base: Projection,
     downside: Projection,
 ) -> dict[str, object]:
-    if reference_price_as_of > as_of:
-        raise ValueError("waiting reference price follows the valuation date")
     end_date = add_months_clamped(as_of, horizon_months)
     fixed = terms.fixed_terminal_date
     if fixed is not None:
