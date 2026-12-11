@@ -136,6 +136,7 @@ def test_jp_real_yield_does_not_replace_unavailable_month_end_with_earlier_rate(
 ):
     definitions = load_definitions().by_id()
     mof = definitions["jp.10y"]
+    current_url = urljoin(mof.source_url, "../jgbcm.csv")
     cpi_series = definitions["jp.cpi.core_yoy"]
     revision = datetime(2026, 6, 2, 1, tzinfo=UTC)
     end = date(2026, 5, 29)
@@ -153,7 +154,7 @@ def test_jp_real_yield_does_not_replace_unavailable_month_end_with_earlier_rate(
                     key: value if key == "10年" else ""
                     for key in ("2年", "5年", "10年", "20年", "30年")
                 },
-                "source_url": urljoin(mof.source_url, "../jgbcm.csv"),
+                "source_url": current_url,
             }
             historical_same_day = [
                 {"row": {**month_record["row"], "10年": "1.25"}, "source_url": mof.source_url}
@@ -190,3 +191,8 @@ def test_jp_real_yield_does_not_replace_unavailable_month_end_with_earlier_rate(
     proxy = readings["jp.real_10y_proxy"]
     assert proxy["observed_at"] == proxy_day
     assert proxy["latest_value"] == pytest.approx(proxy_value)
+    source = current_url if proxy_day == "2026-05-01" else mof.source_url
+    assert any(
+        note.startswith("input[jp.10y]:") and note.endswith(f"source_url={source}")
+        for note in proxy["notes"]
+    )
