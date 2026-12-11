@@ -37,7 +37,7 @@ KEYS = (
 )
 
 
-def body(annual, *, deis=None, prior=("50", "-7", "-3")):
+def body(annual, *, deis=None, prior=("50", "-7", "-3"), prior_intangible_unit="JPY"):
     ids = {
         "SecurityCode": "12340",
         "EDINETCode": "E1234",
@@ -64,7 +64,13 @@ def body(annual, *, deis=None, prior=("50", "-7", "-3")):
     for ctx, values in periods.items():
         ctx += "_NonConsolidatedMember"
         rows.extend(
-            ("jpigp_cor:" + tag, ctx, "JPY", value) for tag, value in zip(KEYS, values, strict=True)
+            (
+                "jpigp_cor:" + tag,
+                ctx,
+                prior_intangible_unit if ctx.startswith("Prior1") and tag == KEYS[2] else "JPY",
+                value,
+            )
+            for tag, value in zip(KEYS, values, strict=True)
         )
         rows.append(("jppfs_cor:NetCashProvidedByUsedInOperatingActivities", ctx, "JPY", "9999"))
     return csv_archive(
@@ -224,6 +230,9 @@ def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
         ({"deis": {"WhetherConsolidatedFinancialStatementsArePrepared": "true"}}, False),
         ({"deis": {"EDINETCode": "OTHER"}}, False),
         ({"prior": ("50", "-7", "－")}, True),
+        ({"prior": ("50", "-7", "")}, True),
+        ({"prior": ("50", "-7", "-"), "prior_intangible_unit": "USD"}, True),
+        ({"prior": ("50", "-7", "-"), "prior_intangible_unit": "-"}, True),
         ({"prior": ("50", "-7", "-80")}, True),
     ],
 )
@@ -239,3 +248,14 @@ def test_unproven_period_entity_scope_or_component_never_becomes_fcf(
         assert result["ppe_acquisitions"] == 20
     else:
         assert result is None
+
+
+@pytest.mark.parametrize("reported_zero", ["0", "-"])
+def test_cash_bridge_keeps_reported_zero_separate_from_missing(
+    tmp_path, monkeypatch, reported_zero
+):
+    _, _, archives, select = saved(tmp_path, monkeypatch, prior=("50", "-7", reported_zero))
+    result = read_cash_bridge("1234", select()["1234"], archives, cutoff=AT)
+    assert result["periods"]["comparative_interim"]["amounts"]["intangible_acquisitions"] == 0
+    assert result["intangible_acquisitions"] == 8
+    assert result["arithmetic_fcf"] == 112

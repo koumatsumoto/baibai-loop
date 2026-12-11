@@ -13,6 +13,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.observation
     ObservationRecord,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
+    UnavailableObservationError,
     reading_observation,
 )
 from baibai_engine.primitives.json import unique_json_object
@@ -68,7 +69,9 @@ def parse_tsr_bankruptcies_json(
         value = float(value_match.group("value").replace(",", ""))
         prior_value = values.get(observed_at)
         if prior_value is not None and prior_value != value:
-            raise ValueError(f"tsr_bankruptcies: conflicting values for {observed_at}")
+            raise UnavailableObservationError(
+                f"tsr_bankruptcies: conflicting values for {observed_at}"
+            )
         values[observed_at] = value
 
     # Keep every usable published month. Missing/old history is represented by

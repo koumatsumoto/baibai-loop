@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
+from tests.helpers.indicator_store import observations, store_h15_observations
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
 import baibai_engine.data_collection.providers.spglobal.pmi as spglobal_pmi
@@ -19,6 +20,10 @@ from baibai_engine.data_collection.receipts.native_sources.documents import (
     store_document,
 )
 from baibai_engine.data_collection.transport.context import FetchContext
+from baibai_engine.machine_analysis.generation.runners.market_reading import (
+    READING_RULES_PATH,
+    read_store_snapshot,
+)
 from baibai_engine.machine_analysis.observations.economic_indicators.definitions import (
     load_definitions,
 )
@@ -66,6 +71,29 @@ def test_tsr_l2_is_reproducible_from_original_json(tmp_path):
         assert [item.value for item in first] == [999, 1001]
         assert all(item.vintage_at == WHEN for item in first)
         assert next(read_documents(conn, series.source_id)).payload == body
+
+
+@pytest.mark.parametrize(("repeat", "expected"), [(1001, 1001), (1002, None)])
+def test_tsr_month_conflict_is_local_to_its_market_reading(tmp_path, repeat, expected):
+    body = json.dumps(
+        [
+            {"period_division": "月次", "title": f"2026年{month}月 全国企業倒産 {value}件"}
+            for month, value in [(5, 999), (6, 1001), (6, repeat)]
+        ]
+    ).encode()
+    with closing(db.initialize_database(tmp_path / "data.sqlite")) as conn, conn:
+        store_document(conn, tsr_document(body))
+        store_h15_observations(conn, observations("us.10y", [(WHEN.date(), 4.0)], unit="percent"))
+        conn.commit()
+        snapshot = read_store_snapshot(conn, asof=WHEN.date(), rules_path=READING_RULES_PATH)
+
+    readings = {row.series_id: row for row in snapshot.series}
+    jp = readings["jp.bankruptcies"]
+    assert jp.latest_value == expected
+    assert jp.observed_at == (None if expected is None else MONTH)
+    assert jp.flags == (("source_unreadable",) if expected is None else ())
+    assert readings["us.10y"].latest_value == 4.0
+    assert readings["us.10y"].observed_at == WHEN.date()
 
 
 def test_document_projection_failure_preserves_source_and_success(tmp_path, monkeypatch):

@@ -595,6 +595,11 @@ def _element_matches(element: str, tags: tuple[str, ...]) -> bool:
     return _metric_element(element) in tags
 
 
+def csv_amount_text(raw: str | None) -> str:
+    """EDINET CSV 金額の値欄だけで、半角ハイフンは明示ゼロ。単位・表示には適用しない。"""
+    value = (raw or "").strip()
+    return "0" if value == "-" else value
+
+
 def _csv_value(raw: str | None) -> float | None:
-    # EDINET CSV defines only the ASCII hyphen as explicit zero.
-    return 0.0 if raw is not None and raw.strip() == "-" else to_float(raw)
+    return to_float(csv_amount_text(raw))
