@@ -94,6 +94,9 @@ def evaluate_us_financial_discovery(
     if common_stock is False:
         return USFinancialDiscovery(GrowthDiscovery("not_selected", (), ()))
     if common_stock is None:
+        # A withdrawn filing may also remove the only cover identifying the share class.
+        if issuer is not None and symbol in issuer.symbols and isinstance(issuer.periodic, str):
+            return _unresolved("common_stock_unverified", issuer.periodic)
         return _unresolved("common_stock_unverified")
     if issuer is None:
         return _unresolved("issuer_unverified")
@@ -215,8 +218,8 @@ def evaluate_us_financial_discovery(
     )
 
 
-def _unresolved(reason: str) -> USFinancialDiscovery:
-    return USFinancialDiscovery(GrowthDiscovery("input_unresolved", (), (reason,)))
+def _unresolved(*reasons: str) -> USFinancialDiscovery:
+    return USFinancialDiscovery(GrowthDiscovery("input_unresolved", (), reasons))
 
 
 def _quarter_operand(
