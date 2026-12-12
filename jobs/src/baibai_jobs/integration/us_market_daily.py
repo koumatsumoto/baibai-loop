@@ -511,7 +511,6 @@ def _prepare_sec_financial(
     deadline: datetime,
     clock: Callable[[], datetime],
     elapsed_ms: dict[str, int],
-    parallel_replay: bool = False,
 ) -> str:
     def within_budget() -> bool:
         return clock() < deadline
@@ -524,8 +523,8 @@ def _prepare_sec_financial(
     cutoff = clock()
     if cutoff >= deadline:
         return "budget_exhausted"
-    # This job owns the optional SEC R2 traffic. Do not refetch prices, reach a
-    # provider, or move the fixed evidence clock while reading the originals.
+    # Fresh runs and resumes replay the same pinned originals. Only verified R2
+    # reads may overlap; EDGAR acquisition and the evidence cutoff stay fixed.
     with _time_sec_phase(elapsed_ms, "original_replay"):
         data = read_fixed_us_sec_financial(
             source.store_within(deadline),
@@ -533,7 +532,7 @@ def _prepare_sec_financial(
             cutoff=cutoff,
             previous_reference=None,
             within_budget=within_budget,
-            parallel_window=deadline - cutoff if parallel_replay else None,
+            parallel_window=deadline - cutoff,
         )
     prepared_at = clock()
     if prepared_at >= deadline:
@@ -774,7 +773,6 @@ def run_us_market_daily(
                         deadline=financial_deadline,
                         clock=clock,
                         elapsed_ms=elapsed_ms,
-                        parallel_replay=verified_manual_resume,
                     )
                 except AcquisitionDeadlineExceeded:
                     report["sec_prepared"] = "budget_exhausted"
