@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from baibai_engine.data_collection.providers.edinet import list_projection
 from baibai_engine.data_collection.providers.edinet.list_projection import (
     document_list_rechecker,
     project_document_list,
@@ -156,8 +157,9 @@ def test_valid_empty_list_resets_observed_history() -> None:
     projection = project_document_list(
         [
             _receipt("first", 1, _payload([_origin()])),
-            _receipt("empty", 2, _payload([])),
-            _receipt("last", 3, _payload([_unavailable()])),
+            _receipt("expired", 2, _payload([_unavailable()])),
+            _receipt("empty", 3, _payload([])),
+            _receipt("last", 4, _payload([_unavailable()])),
         ]
     )
     assert projection.error is None
@@ -174,6 +176,24 @@ def test_numeric_zero_legal_status_can_carry_expired_origin_metadata() -> None:
     assert projection.error is None
     assert projection.documents[0]["legalStatus"] == 0
     assert projection.documents[0]["docDescription"] == _NATIVE["docDescription"]
+
+
+def test_identical_recheck_recovers_after_malformed_receipt_without_decoding_twice() -> None:
+    first = _receipt("first", 1, _payload([_origin()]))
+    expired = _receipt("expired", 2, _payload([_unavailable()]))
+    bad = _receipt("bad", 3, b"{")
+    rechecked = _receipt("rechecked", 4, _payload([_unavailable()]))
+    with patch.object(
+        list_projection, "decode_list_response", wraps=list_projection.decode_list_response
+    ) as decode:
+        projection = project_document_list([rechecked, first, expired, bad])
+
+    assert projection.selected_receipt == rechecked
+    assert projection.latest_received_at == rechecked.received_at
+    assert projection.error is None
+    assert projection.native_payload == _payload([_unavailable()])
+    assert projection.documents == ({**_unavailable(), **_NATIVE, "doc_date": _DAY.isoformat()},)
+    assert decode.call_count == 3
 
 
 def test_malformed_latest_retains_selected_older_payload_with_error() -> None:

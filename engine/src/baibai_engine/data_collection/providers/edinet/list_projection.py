@@ -67,37 +67,39 @@ def project_document_list(receipts: Sequence[EdinetListReceipt]) -> DocumentList
     documents: tuple[dict[str, Any], ...] = ()
     observed: dict[tuple[int, str], dict[str, Any]] = {}
     error: str | None = None
-    for _stamp, same_time in groupby(ordered, key=lambda receipt: receipt.received_at):
+    day = doc_date.isoformat()
+    for stamp, same_time in groupby(ordered, key=lambda receipt: receipt.received_at):
         group = list(same_time)
-        if len({receipt.body for receipt in group}) != 1:
+        if len(group) > 1 and any(item.body != group[0].body for item in group[1:]):
             error = "EDINET receipt order is ambiguous at the same received time"
             break
         # Identical bytes have identical source meaning. This only chooses a stable
         # provenance reference; UUID order is never treated as acquisition chronology.
         receipt = min(group, key=lambda receipt: receipt.receipt_id)
+        # Repeating the last valid body changes its provenance, not the projected rows.
+        if selected is not None and receipt.body == selected.body:
+            selected = receipt
+            error = None
+            continue
         try:
             candidate_payload, candidate_documents, keys = decode_list_response(
                 receipt.body, doc_date=receipt.doc_date
             )
-            next_observed: dict[tuple[int, str], dict[str, Any]] = {}
-            enriched: list[dict[str, Any]] = []
-            for key, record in zip(keys, candidate_documents, strict=True):
-                projected = dict(record)
+            for key, projected in zip(keys, candidate_documents, strict=True):
                 previous = observed.get(key)
-                if previous is not None and _is_unavailable_origin(record):
+                if previous is not None and _is_unavailable_origin(projected):
                     for field in _RETAINED_NATIVE_FIELDS:
                         if projected.get(field) in (None, "") and field in previous:
                             projected[field] = previous[field]
-                projected["doc_date"] = doc_date.isoformat()
-                next_observed[key] = projected
-                enriched.append(projected)
+                projected["doc_date"] = day
         except (ValueError, UnicodeError) as exc:
             error = f"EDINET list projection failed: {type(exc).__name__}: {exc}"
             continue
         selected = receipt
         payload = candidate_payload
-        documents = tuple(enriched)
-        observed = next_observed
+        documents = tuple(candidate_documents)
+        if stamp != ordered[-1].received_at:
+            observed = dict(zip(keys, documents, strict=True))
         error = None
     return DocumentListProjection(
         doc_date=doc_date,
