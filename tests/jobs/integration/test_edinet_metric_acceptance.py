@@ -5,6 +5,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
@@ -225,7 +226,7 @@ def test_compared_sample_identity_original_and_result_are_all_required(compared,
     ],
 )
 def test_saved_baseline_is_revalidated_instead_of_trusting_report(compared, change):
-    with sqlite3.connect(compared[1]) as connection:
+    with closing(sqlite3.connect(compared[1])) as connection, connection:
         connection.execute(change)
     with pytest.raises((ValueError, RuntimeError)):
         verify(compared)

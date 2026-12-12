@@ -2,6 +2,7 @@
 
 import io
 import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 
@@ -45,7 +46,7 @@ def document(doc_id=DOC_ID, ticker="72030"):
 
 
 def archives(path):
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         return connection.execute(
             "SELECT doc_id, source_type, stored_on, zip_content FROM edinet_source_archives ORDER BY doc_id, source_type"
         ).fetchall()
@@ -73,7 +74,7 @@ def baseline(path, *, corrupt=False):
         ],
     )
     if corrupt:
-        with sqlite3.connect(path) as connection:
+        with closing(sqlite3.connect(path)) as connection, connection:
             connection.execute("UPDATE edinet_metrics SET failure_reasons='invalid-json'")
 
 
@@ -132,7 +133,7 @@ def test_actual_refresh_retains_zip_before_l2_and_reuses_exact_type(
         assert archives(path) == expected
         if metric_state == "corrupt":
             assert "baseline is corrupt" in capsys.readouterr().err
-            with sqlite3.connect(path) as connection:
+            with closing(sqlite3.connect(path)) as connection:
                 assert connection.execute(
                     "SELECT failure_reasons FROM edinet_metrics"
                 ).fetchall() == [("invalid-json",)]

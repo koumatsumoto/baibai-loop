@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from datetime import date
 
 import pytest
@@ -33,7 +34,7 @@ def test_financial_partial_range_does_not_claim_coverage(database):
         requested_start=target,
         requested_end=target,
     )
-    with sqlite3.connect(database) as conn:
+    with closing(sqlite3.connect(database)) as conn:
         assert not range_covered(conn, "jquants_fin_summaries", target, target)
         assert conn.execute("SELECT record_count, status FROM source_coverage").fetchall() == [
             (0, "partial")
@@ -49,7 +50,7 @@ def test_financial_coverage_keeps_empty_days_outside_partial_window(database):
         requested_start=bad_day,
         requested_end=bad_day,
     )
-    with sqlite3.connect(database) as conn:
+    with closing(sqlite3.connect(database)) as conn:
         assert range_covered(conn, "jquants_fin_summaries", start, day("2026-05-14"))
         assert not range_covered(conn, "jquants_fin_summaries", bad_day, bad_day)
         assert range_covered(conn, "jquants_fin_summaries", day("2026-05-16"), end)
@@ -59,5 +60,5 @@ def test_partial_daily_bar_response_does_not_satisfy_coverage(database):
     target = day("2026-10-07")
     project_price_records(database, [{"Code": "", "Date": target.isoformat(), "C": 100.0}])
     assert read_daily_bars(database, target, target) is None
-    with sqlite3.connect(database) as conn:
+    with closing(sqlite3.connect(database)) as conn:
         assert not range_covered(conn, "jquants_daily_bars", target, target)

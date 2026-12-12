@@ -65,7 +65,7 @@ def complete_window(path):
 
 
 def l2_rows(path):
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         return (
             connection.execute("SELECT * FROM edinet_metrics").fetchall(),
             connection.execute(
@@ -125,7 +125,7 @@ def test_metric_state_never_controls_archive_candidates_or_changes_during_planni
     monkeypatch.setattr(subject, "connect_read_only", without_metric_reads)
     assert subject.metric_archive_candidates(path, asof=ASOF) == (["S100CURRENT"], 0)
     assert l2_rows(path) == before
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         assert connection.execute(
             "SELECT doc_id,source_type,stored_on,zip_content FROM edinet_source_archives"
         ).fetchall() == ([("S100CURRENT", 5, str(START), body)] if retained else [])
