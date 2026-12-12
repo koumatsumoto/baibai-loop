@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
+import { useOutletContext } from 'react-router'
 
 import { ApiError, UnpublishedViewError } from '../api/client'
 import { pageReads } from '../api/page-reads'
+import { dashboardDates, dashboardDateFailure, type SetDisplayedDates } from '../api/system-dates'
 import type {
   DashboardView,
   HoldingView,
@@ -470,22 +472,32 @@ function readFailure(reason: unknown): string {
 }
 
 export function DashboardPage() {
+  const setDisplayed = useOutletContext<SetDisplayedDates>()
   const [data, setData] = useState<DashboardView | null>(null)
   const [outcomes, setOutcomes] = useState<OutcomesView | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const { read, cancel } = pageReads()
+    setDisplayed({ source: 'dashboard', dates: {} })
     read<DashboardView>('/api/dashboard', value => {
-      if (readableDashboard(value)) setData(value)
-      else setError('資産状況の表示データが不正です。')
-    }, reason => setError(readFailure(reason)))
+      if (!readableDashboard(value)) {
+        setDisplayed({ source: 'dashboard', dates: dashboardDateFailure() })
+        setError('資産状況の表示データが不正です。')
+        return
+      }
+      setDisplayed({ source: 'dashboard', dates: dashboardDates(value) })
+      setData(value)
+    }, reason => {
+      setDisplayed({ source: 'dashboard', dates: dashboardDateFailure(reason) })
+      setError(readFailure(reason))
+    })
     read<unknown>('/api/outcomes',
       value => setOutcomes(readOutcomesView(value)),
       reason => setOutcomes({ error: readFailure(reason), outcomes: [] }),
     )
-    return cancel
-  }, [])
+    return () => { cancel(); setDisplayed() }
+  }, [setDisplayed])
 
   if (data === null && error === null && outcomes === null) {
     return <LoadingPage label="資産状況を読み込んでいます" />

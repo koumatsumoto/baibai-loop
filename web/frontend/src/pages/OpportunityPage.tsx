@@ -1,11 +1,12 @@
 import { CircleCheck, CircleQuestionMark, CircleX } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigationType, useParams } from 'react-router'
+import { Link, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
   OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
 } from '../api/opportunities'
 import { pageReads } from '../api/page-reads'
+import { failedDate, marketDates, type SetDisplayedDates } from '../api/system-dates'
 import type { OpportunityItem, OpportunityScenario, OpportunityView } from '../api/types'
 import { OpportunityDetail } from '../components/OpportunityDetail'
 import { PageShell } from '../components/PageShell'
@@ -145,6 +146,7 @@ function shareClassName(item: OpportunityItem, items: OpportunityItem[]) {
 }
 
 function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
+  const setDisplayed = useOutletContext<SetDisplayedDates>()
   const location = useLocation()
   const navigation = useNavigationType()
   const selected = new URLSearchParams(location.search).get('assessment')
@@ -157,13 +159,17 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
 
   useEffect(() => {
     const { read, cancel } = pageReads()
+    setDisplayed({ source: current.market, dates: {} })
     read<unknown>(current.path, body => {
-      setState({ status: 'loaded', view: parseOpportunityView(body, market) })
+      const view = parseOpportunityView(body, market)
+      setDisplayed({ source: current.market, dates: marketDates(current.market, view) })
+      setState({ status: 'loaded', view })
     }, reason => {
+      setDisplayed({ source: current.market, dates: { [current.market]: failedDate(reason) } })
       setState({ status: opportunityReadFailure(reason) })
     })
-    return cancel
-  }, [market, current.path, retry])
+    return () => { cancel(); setDisplayed() }
+  }, [market, current, retry, setDisplayed])
 
   const detail = selected === null ? undefined : view?.items.find(item => item.assessment_id === selected)
   const shareClass = detail && view ? shareClassName(detail, view.items) : undefined

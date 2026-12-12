@@ -9,9 +9,13 @@ import { TooltipProvider } from '../src/components/ui/tooltip'
 import { DashboardPage } from '../src/pages/DashboardPage'
 
 const hooks = vi.hoisted(() => ({
+  setDisplayed: vi.fn(),
   values: new Map<number, unknown>(),
   setters: [] as ReturnType<typeof vi.fn>[],
   effects: [] as (() => void)[],
+}))
+vi.mock('react-router', async original => ({
+  ...await original<typeof import('react-router')>(), useOutletContext: () => hooks.setDisplayed,
 }))
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
@@ -199,6 +203,9 @@ it.each([
     vi.mocked(fetchJson).mockResolvedValueOnce(payload).mockResolvedValueOnce(outcomes)
     const html = await renderAfterReads()
     expect(html).toContain('資産状況の表示データが不正です。')
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
+      source: 'dashboard', dates: { generated: 'error', ledger: 'error', valuation: 'error' },
+    })
     expect(html).toContain('資産・保有・未約定注文を読み込めません')
     expect(html).toContain('運用成績はまだありません')
     expect(html).not.toContain('保有銘柄はありません')
@@ -254,6 +261,9 @@ it('keeps portfolio information visible when the independent outcomes request fa
   expect(html).not.toContain('運用成績を読み込んでいます')
   expect(html).toContain('運用成績を読み込めません')
   expect(html).not.toContain('Dashboard read error')
+  expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
+    source: 'dashboard', dates: { generated: { dateTime: dashboard().generated_at }, ledger: 'missing', valuation: 'missing', mixedPrices: false },
+  })
 })
 
 it('keeps the initial loading state while both requests are pending', () => {
@@ -456,6 +466,9 @@ describe('wire-level read failures stay local to each saved view', () => {
       : new Response('<html>gateway</html>')))
     const html = await renderAfterReads()
     expect(html).toContain('まだ公開されていません。')
+    expect(hooks.setDisplayed).toHaveBeenLastCalledWith({
+      source: 'dashboard', dates: { generated: 'unpublished', ledger: 'unpublished', valuation: 'unpublished' },
+    })
     expect(html).toContain('運用成績を読み込めません')
     expect(html).toContain('再読み込みしてください。')
     expect(html).not.toMatch(/資産台帳がありません|運用成績はまだありません|HTTP 404|gateway|Unexpected token/)
