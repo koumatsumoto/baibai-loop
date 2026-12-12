@@ -669,6 +669,17 @@ def test_latest_screening_may_precede_the_independently_verified_valuation_close
     assert author(["render", str(analysis)]) == 0
     assert f"選抜の価格日（ET）: {_DAY}" in capsys.readouterr().out
 
+    # The same listing is selected again. Only publication, not model generation,
+    # ends eligibility to sign the lagged basis against the current close.
+    published = cutoff + timedelta(minutes=1)
+    screening(with_sec=True, day=monday, published=published)
+    pending = tmp_path / "pending.json"
+    save = ["save", str(file), review, "--output", str(pending), *flags]
+    assert author(save, now=published) == 2
+    assert capsys.readouterr().err == "FAIL draft\n"
+    assert not pending.exists()
+    assert author(save, now=published - timedelta(microseconds=1)) == 0
+
 
 def test_research_review_crosses_ny_midnight_without_changing_the_known_close(
     tmp_path, capsys, screening

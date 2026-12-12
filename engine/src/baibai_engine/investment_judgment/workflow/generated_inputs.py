@@ -17,7 +17,7 @@ from baibai_engine.investment_judgment.cash_flow_use import (
 )
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
-    GenerationMarket,
+    GenerationMetadata,
     ModelInputSlice,
 )
 from baibai_engine.primitives.json import canonical_json
@@ -107,13 +107,30 @@ def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     return warnings
 
 
-def evidence_notes(market: GenerationMarket, model: GeneratedModel | None) -> dict[str, object]:
-    """観測原文の比率名は変えず、判断に使う報告年度を併記する。"""
-    if market != "JP" or model is None or model.model_id != "company_financials":
+def evidence_notes(scope: GenerationMetadata, model: GeneratedModel | None) -> dict[str, object]:
+    """原数値・比率名は変えず、比較に必要な報告年度と業種上の制約を添える。"""
+    if scope.market != "JP" or model is None or model.model_id != "company_financials":
         return {}
     warnings = valuation_warnings(model.payload)
     values = model.payload.get("financial")
-    if isinstance(values, dict) and (basis := annual_flow_basis(values)) is not None:
+    if not isinstance(values, dict):
+        return warnings
+    cash_ratios = [k for k in ("fcf_yield", "ocf_yield", "pcfr") if values.get(k) is not None]
+    if cash_ratios:
+        # --model 単独では個社の業種を取得しない。市場共通の観測で代用しない。
+        issuer = (
+            scope.result("market_context", model.subject)
+            if isinstance(scope, ModelInputSlice)
+            else None
+        )
+        limit = cash_flow_limit(
+            issuer.payload if issuer is not None else None,
+            ticker=model.subject,
+            known_on=scope.evaluation_time.astimezone(JST).date(),
+        )
+        if limit is not None:
+            warnings["cash_flow_warning"] = {**limit.explanation(), "affected_ratios": cash_ratios}
+    if (basis := annual_flow_basis(values)) is not None:
         ratios = [k for k in ("fcf_yield", "ev_ebitda") if values.get(k) is not None]
         if ratios:
             warnings["reported_annual_basis"] = {
