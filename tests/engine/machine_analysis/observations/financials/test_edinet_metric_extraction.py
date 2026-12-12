@@ -21,9 +21,6 @@ from baibai_engine.data_collection.providers.edinet.models import EDINETProvider
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics import (
     service as edinet_extraction,
 )
-from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revision import (
-    EDINET_METRIC_REVISION,
-)
 from baibai_engine.machine_analysis.observations.financials.edinet_metrics.service import (
     extract_edinet_metrics_command,
 )
@@ -782,46 +779,3 @@ class EdinetMetricExtractionTests(unittest.TestCase):
             self.assertEqual(provider.read_calls, [])
             self.assertIn("baseline is corrupt", stderr.getvalue())
             self.assertIsNone(read_edinet_metrics(sqlite_path, date(2026, 4, 25)))
-
-    def test_extract_edinet_metrics_revision_mismatch_rebuilds(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            sqlite_path = Path(tmpdir) / "market.sqlite"
-            document = _edinet_document(ticker="96820", doc_id="S100BASE")
-            first = FakeEDINETMetricReader(
-                documents=[document],
-                zip_by_doc_id={"S100BASE": _edinet_csv_zip()},
-            )
-            extract_edinet_metrics_command(
-                asof_date=date(2026, 4, 24),
-                lookback_days=0,
-                reader=first,
-                sqlite_path=sqlite_path,
-                stdout=io.StringIO(),
-            )
-            with contextlib.closing(sqlite3.connect(sqlite_path)) as connection, connection:
-                connection.execute(
-                    "UPDATE edinet_metrics SET extractor_revision = ?",
-                    ("0" * 64,),
-                )
-            second = FakeEDINETMetricReader(
-                documents=[document],
-                zip_by_doc_id={"S100BASE": _edinet_csv_zip()},
-            )
-            output = io.StringIO()
-            self.assertEqual(
-                extract_edinet_metrics_command(
-                    asof_date=date(2026, 4, 25),
-                    lookback_days=0,
-                    reader=second,
-                    sqlite_path=sqlite_path,
-                    stdout=output,
-                ),
-                0,
-            )
-            self.assertEqual(second.read_calls, ["S100BASE"])
-            self.assertIn("full_rebuild_reason=incompatible_revision", output.getvalue())
-            with contextlib.closing(sqlite3.connect(sqlite_path)) as connection, connection:
-                revision = connection.execute(
-                    "SELECT extractor_revision FROM edinet_metrics WHERE asof_date = '2026-04-25'"
-                ).fetchone()[0]
-            self.assertEqual(revision, EDINET_METRIC_REVISION)

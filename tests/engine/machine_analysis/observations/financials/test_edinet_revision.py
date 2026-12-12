@@ -13,11 +13,12 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revis
 
 
 @pytest.mark.parametrize(
-    ("change", "expected_exit", "downloads"),
+    ("change", "expected_exit", "expected_reads"),
     [
         ("current_revision", 0, 0),
         ("old_scope_revision", 0, 1),
         ("legacy", 0, 1),
+        ("zero_hash", 0, 1),
         ("other_revision", 0, 1),
         ("null_revision", 0, 1),
         ("failed_coverage", 0, 1),
@@ -26,7 +27,9 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.revis
         ("invalid_ticker", 1, 0),
     ],
 )
-def test_existing_baseline_reuse_and_failure_contract(tmp_path, change, expected_exit, downloads):
+def test_existing_baseline_reuse_and_failure_contract(
+    tmp_path, change, expected_exit, expected_reads
+):
     from tests.helpers.edinet_metrics import (
         FakeEDINETMetricReader,
         _edinet_document,
@@ -57,10 +60,14 @@ def test_existing_baseline_reuse_and_failure_contract(tmp_path, change, expected
         assert connection.execute("SELECT extractor_revision FROM edinet_metrics").fetchone() == (
             EDINET_METRIC_REVISION,
         )
-        if change == "legacy":
+        if change in {"legacy", "zero_hash"}:
             connection.execute(
                 "UPDATE edinet_metrics SET extractor_revision=?",
-                ("9b82e8d0d13ac87aaf325561de0d93fb54466178254f49856beff1b433e07187",),
+                (
+                    "9b82e8d0d13ac87aaf325561de0d93fb54466178254f49856beff1b433e07187"
+                    if change == "legacy"
+                    else "0" * 64,
+                ),
             )
         elif change == "old_scope_revision":
             connection.execute(
@@ -88,8 +95,9 @@ def test_existing_baseline_reuse_and_failure_contract(tmp_path, change, expected
             connection.execute("UPDATE edinet_metrics SET ticker='invalid'")
         retained = connection.execute("SELECT * FROM edinet_metrics ORDER BY ticker").fetchall()
     # A missing ZIP for the current revision makes accidental re-extraction fail.
+    output = StringIO()
     retry = FakeEDINETMetricReader(
-        documents=[document], zip_by_doc_id={"S100BASELINE": csv_zip()} if downloads else {}
+        documents=[document], zip_by_doc_id={"S100BASELINE": csv_zip()} if expected_reads else {}
     )
     assert (
         extract_edinet_metrics_command(
@@ -97,11 +105,11 @@ def test_existing_baseline_reuse_and_failure_contract(tmp_path, change, expected
             lookback_days=0,
             reader=retry,
             sqlite_path=db,
-            stdout=StringIO(),
+            stdout=output,
         )
         == expected_exit
     )
-    assert len(retry.read_calls) == downloads
+    assert retry.read_calls == ["S100BASELINE"] * expected_reads
     with closing(sqlite3.connect(db)) as connection, connection:
         latest = connection.execute(
             "SELECT * FROM edinet_metrics WHERE asof_date='2026-04-25'"
@@ -113,11 +121,8 @@ def test_existing_baseline_reuse_and_failure_contract(tmp_path, change, expected
                 connection.execute("SELECT * FROM edinet_metrics ORDER BY ticker").fetchall()
                 == retained
             )
-    elif change == "current_revision":
-        # All extracted columns, including provenance and quality, are reused unchanged.
+    else:
+        # 同じ原本なら再抽出でも再利用でも、基準日以外の全列が一致する。
         assert [row[1:] for row in latest] == [row[1:] for row in original]
-    elif change == "old_scope_revision":
-        with closing(sqlite3.connect(db)) as connection:
-            assert connection.execute(
-                "SELECT extractor_revision FROM edinet_metrics WHERE asof_date='2026-04-25'"
-            ).fetchone() == (EDINET_METRIC_REVISION,)
+        if expected_reads and change != "failed_coverage":
+            assert "full_rebuild_reason=incompatible_revision" in output.getvalue()
