@@ -297,8 +297,17 @@ def test_manual_all_waits_for_list_only_at_the_archive_boundary(tmp_path, attemp
         assert job["with"]["asof"] == "${{ needs.plan.outputs.asof }}"
 
 
-@pytest.mark.parametrize("source", ["edinet-list", "edinet-metrics", "edinet-facts"])
-def test_manual_single_edinet_source_remains_independent(tmp_path, source):
+def test_dispatch_offers_all_acquisition_sources_and_the_read_only_probe(tmp_path):
+    selector = _workflow()["on"]["workflow_dispatch"]["inputs"]["source"]
+    result, output = _run_plan(tmp_path, created_at="2026-10-29T12:00:00Z")
+    assert result.returncode == 0, result.stderr
+    assert selector["type"] == "choice"
+    assert selector["default"] == "all"
+    assert selector["options"] == ["all", *_planned_sources(output), "jquants-price-probe"]
+
+
+@pytest.mark.parametrize("source", [*INPUT_SOURCES, "edinet-metrics", "edinet-facts"])
+def test_manual_single_source_remains_independent(tmp_path, source):
     result, output = _run_plan(
         tmp_path, created_at="2026-10-29T12:00:00Z", asof="2026-10-28", source=source
     )
@@ -306,6 +315,13 @@ def test_manual_single_edinet_source_remains_independent(tmp_path, source):
     assert output["asof"] == "2026-10-28"
     assert output["edinet_all"] == "false"
     assert json.loads(output["sources"]) == [{"source": source}]
+
+
+def test_manual_plan_rejects_an_unsupported_source_before_emitting_outputs(tmp_path):
+    result, output = _run_plan(tmp_path, created_at="2026-10-29T12:00:00Z", source="tradingview")
+    assert result.returncode != 0
+    assert "unknown source acquisition group" in result.stderr
+    assert not output
 
 
 @pytest.mark.parametrize("asof", ["", "2026-10-26"])
