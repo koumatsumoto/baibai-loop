@@ -10,6 +10,9 @@ from tests.engine.machine_analysis.observations.financials.test_pdf_jp_restateme
 )
 
 from baibai_engine.investment_judgment.workflow import generated_inputs
+from baibai_engine.investment_judgment.workflow.company_growth_projection import (
+    project_company_growth,
+)
 from baibai_engine.machine_analysis.generation.contracts import ModelInputSlice
 from baibai_engine.machine_analysis.models.company_growth.generation import generate_company_growth
 from baibai_engine.machine_analysis.models.company_growth.models import InputRelease
@@ -91,7 +94,7 @@ def test_growth_displays_only_valuation_notes_actually_saved(recorded):
     payload = growth_payload("unavailable")
     assert {"per", "peer"}.isdisjoint(payload)
     payload.update(recorded)
-    displayed = generated_inputs.project_company_growth(payload, ticker=payload["ticker"])
+    displayed = project_company_growth(payload, ticker=payload["ticker"])
     assert {key: displayed[key] for key in ("per", "peer") if key in displayed} == recorded
 
 

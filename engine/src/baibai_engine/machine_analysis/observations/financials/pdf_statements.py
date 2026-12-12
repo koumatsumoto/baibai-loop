@@ -13,8 +13,6 @@ from typing import Literal
 from urllib.parse import urlparse
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     is_annual_period,
@@ -580,6 +578,10 @@ def extract_pdf(
     )
     if len(content) > 16 * 1024 * 1024 or not content.startswith(b"%PDF-"):
         return base.model_copy(update={"reason": "pdf_format_or_size_unsupported"})
+    # 保存済みの数値や候補を読む経路では PDF を解析しない。
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
     try:
         reader = PdfReader(io.BytesIO(content))
         if len(reader.pages) > 80:

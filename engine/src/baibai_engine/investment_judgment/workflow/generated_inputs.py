@@ -15,15 +15,11 @@ from baibai_engine.investment_judgment.cash_flow_use import (
     cash_flow_limit,
     label_reported_cash,
 )
-from baibai_engine.investment_judgment.workflow.company_growth_projection import (
-    project_company_growth,
-)
 from baibai_engine.machine_analysis.generation.contracts import (
     GeneratedModel,
     GenerationMarket,
     ModelInputSlice,
 )
-from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
 
@@ -201,6 +197,12 @@ def project_generated_inputs(
     full_growth_tickers: Set[str] = frozenset(),
 ) -> dict[str, JsonValue]:
     """モデル固有の意味を維持し、未生成と生成内の欠測を区別して提示する。"""
+    # 保存した原文に注記を添えるだけのときは、成長モデルの投影は不要。
+    from baibai_engine.investment_judgment.workflow.company_growth_projection import (
+        project_company_growth,
+    )
+    from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
+
     securities: dict[str, object] = {}
     shared_subjects: dict[str, object] = {}
     plan = saved.subject_plan

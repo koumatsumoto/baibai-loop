@@ -8,10 +8,6 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, cast
 
-from baibai_engine.investment_judgment.company_research.context import company_context_brief
-from baibai_engine.investment_judgment.company_research.query import read_company_contexts
-from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
-from baibai_engine.investment_judgment.market_assessment.query import latest_assessment
 from baibai_engine.investment_judgment.workflow.book_prices import read_book_prices
 from baibai_engine.investment_judgment.workflow.discovery import (
     PriceCoordinateMinimum,
@@ -22,8 +18,6 @@ from baibai_engine.investment_judgment.workflow.selection import (
     validate_japanese_research_codes,
 )
 from baibai_engine.machine_analysis.generation.contracts import GenerationMarket, ModelInputSlice
-from baibai_engine.portfolio.ledger.events import replay_events_through
-from baibai_engine.portfolio.ledger.read import load_ledger_document
 from baibai_engine.primitives.stocks import normalize_ticker, sector_33_peer_key
 from baibai_engine.primitives.time import JST
 from baibai_engine.storage.sqlite.application.paths import database_path
@@ -251,6 +245,11 @@ def _holding_context(request: ResearchRequest, held: tuple[str, ...] | None) -> 
 def _judgments(
     app: Path, tickers: tuple[str, ...], as_of: date, known_at: datetime
 ) -> dict[str, Any]:
+    from baibai_engine.investment_judgment.company_research.context import company_context_brief
+    from baibai_engine.investment_judgment.company_research.query import read_company_contexts
+    from baibai_engine.investment_judgment.market_assessment.projection import assessment_projection
+    from baibai_engine.investment_judgment.market_assessment.query import latest_assessment
+
     market = latest_assessment(app, as_of=as_of, known_at=known_at)
     return {
         "saved_company_context": {
@@ -266,6 +265,9 @@ def _judgments(
 
 
 def _ledger_positions(app_path: Path, known_at: datetime) -> tuple[str, ...] | None:
+    from baibai_engine.portfolio.ledger.events import replay_events_through
+    from baibai_engine.portfolio.ledger.read import load_ledger_document
+
     if not app_path.exists():
         return None
     with closing(connect_read_only(app_path)) as connection:
