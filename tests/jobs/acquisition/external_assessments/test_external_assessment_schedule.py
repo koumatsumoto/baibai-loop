@@ -174,18 +174,6 @@ def test_expired_exact_scheduled_plan_never_recollects_current_provider_pages(mo
     assert sources.main([*argv, "--observation-date", "2026-10-14"]) == 1
 
 
-def test_saved_plan_history_status_never_refreezes_its_universe(monkeypatch, capsys):
-    p = replace(plan(), run_id="external-assessment-daily-monex-2026-10-11")
-    store = FakeObjectStore()
-    staging.save_new_plan(store, p)
-    store.events.clear()
-    monkeypatch.setattr(daily, "Boto3R2Store", lambda **kwargs: store)
-    monkeypatch.setattr(daily, "initialize", lambda *args, **kwargs: pytest.fail("refreeze"))
-    assert daily.main(["status", "--run-id", p.run_id]) == 0
-    assert json.loads(capsys.readouterr().out) == {"plan_exists": True}
-    assert all(key == staging.prefix(p.run_id) + "/plan.json" for _, key in store.events)
-
-
 def test_delayed_source_prepare_retains_cycle_without_touching_store_or_provider(
     tmp_path, monkeypatch
 ):

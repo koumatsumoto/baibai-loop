@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 from tests.helpers.external_assessment_stages import FakeObjectStore, plan, seed_stage
@@ -23,15 +24,29 @@ def test_history_cli_exposes_read_commands_without_opening_a_store(monkeypatch, 
     assert error.value.code == 2
 
 
-def test_saved_history_status_is_read_only(monkeypatch, capsys):
-    p = plan(sources=("monex", "rakuten"))
+@pytest.mark.parametrize("with_stage", [False, True])
+def test_history_status_reads_only_the_requested_plan(monkeypatch, capsys, with_stage):
+    p = (
+        plan(sources=("monex", "rakuten"))
+        if with_stage
+        else replace(plan(), run_id="external-assessment-daily-monex-2026-10-11")
+    )
     store = FakeObjectStore()
-    staging.save_new_plan(store, p)
-    seed_stage(store, p, new_result(p, 0))
-    before = dict(store.objects)
-    store.puts.clear()
     monkeypatch.setattr(daily, "Boto3R2Store", lambda **kwargs: store)
-    assert daily.main(["status", "--run-id", p.run_id]) == 0
-    assert json.loads(capsys.readouterr().out) == {"plan_exists": True}
-    assert store.objects == before
-    assert store.puts == []
+    monkeypatch.setattr(daily, "initialize", lambda *args, **kwargs: pytest.fail("refreeze"))
+
+    def status():
+        before = dict(store.objects)
+        store.puts.clear()
+        store.events.clear()
+        assert daily.main(["status", "--run-id", p.run_id]) == 0
+        assert {key for _, key in store.events} == {staging.prefix(p.run_id) + "/plan.json"}
+        assert store.objects == before
+        assert store.puts == []
+        return json.loads(capsys.readouterr().out)
+
+    assert status() == {"plan_exists": False}
+    staging.save_new_plan(store, p)
+    if with_stage:
+        seed_stage(store, p, new_result(p, 0))
+    assert status() == {"plan_exists": True}
