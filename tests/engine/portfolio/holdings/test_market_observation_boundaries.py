@@ -1,4 +1,4 @@
-"""注文・保有評価が使う市場終値と株式数basisの読取境界を検証する。
+"""保有評価が使う市場終値と株式数basisの読取境界を検証する。
 
 市場storeのschema、営業日、安定したSQLite snapshotを直接検証する。
 """
@@ -16,7 +16,6 @@ from tests.helpers.screening_sqlite import add_source_coverage, seed_daily_bars
 from baibai_engine.portfolio.holdings.market_observations import (
     UnadjustedCloseObservation,
     market_basis_is_confirmed,
-    next_order_session,
     read_unadjusted_close,
     read_unadjusted_closes,
 )
@@ -270,61 +269,7 @@ def test_quantity_basis_keeps_the_callers_connection(tmp_path, count):
         assert conn.execute("SELECT 1").fetchone() == (1,)
 
 
-@pytest.mark.parametrize(
-    ("instant", "session"),
-    [
-        ("2026-09-07T08:00:00+09:00", "2026-09-07"),
-        ("2026-09-07T12:00:00+09:00", "2026-09-07"),
-        ("2026-09-07T15:29:59+09:00", "2026-09-07"),
-        ("2026-09-07T15:30:00+09:00", "2026-09-08"),
-        ("2026-09-07T09:00:00+00:00", "2026-09-08"),
-        ("2026-09-05T10:00:00+09:00", "2026-09-07"),
-        ("2026-09-06T18:00:00+09:00", "2026-09-07"),
-    ],
-)
-def test_order_session_uses_calendar_and_unexpired_market_close(tmp_path, instant, session):
-    path = tmp_path / "market.sqlite"
-    with closing(open_connection(path)) as connection, connection:
-        connection.executemany(
-            "INSERT INTO jquants_market_calendar(day, holiday_division) VALUES (?,?)",
-            [
-                ("2026-09-05", 0),
-                ("2026-09-06", 0),
-                ("2026-09-07", 1),
-                ("2026-09-08", 1),
-            ],
-        )
-    assert next_order_session(
-        sqlite_path=path, now=datetime.fromisoformat(instant)
-    ) == date.fromisoformat(session)
-    # An uncovered holiday must not be skipped to a later known trading day.
-    with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("DELETE FROM jquants_market_calendar WHERE day='2026-09-06'")
-    assert (
-        next_order_session(
-            sqlite_path=path, now=datetime.fromisoformat("2026-09-05T10:00:00+09:00")
-        )
-        is None
-    )
-
-
-def test_order_session_uses_the_cash_calendar_across_jst_midnight(tmp_path):
-    path = tmp_path / "market.sqlite"
-    with closing(open_connection(path)) as connection, connection:
-        connection.executemany(
-            "INSERT INTO jquants_market_calendar(day, holiday_division) VALUES (?, ?)",
-            [
-                ("2026-09-07", "3"),  # Derivatives only, not a cash-equity session.
-                ("2026-09-08", "2"),  # The calendar can confirm a partial cash session date.
-                ("2026-09-09", "1"),
-            ],
-        )
-    # The UTC date is still Sunday; the next-session lower bound is Monday in Japan.
-    now = datetime.fromisoformat("2026-09-06T15:00:00Z")
-    assert next_order_session(sqlite_path=path, now=now) == date(2026, 9, 8)
-
-
-@pytest.mark.parametrize("operation", ["close", "quantity", "session"])
+@pytest.mark.parametrize("operation", ["close", "quantity"])
 @pytest.mark.parametrize("state", ["absent", "corrupt", "obsolete", "missing_table"])
 def test_market_read_failure_is_not_normal_missing_data(tmp_path, operation, state):
     path = tmp_path / "market.sqlite"
@@ -342,15 +287,13 @@ def test_market_read_failure_is_not_normal_missing_data(tmp_path, operation, sta
             return read_unadjusted_close(
                 sqlite_path=path, ticker="2331", at=datetime(2026, 7, 13, 9, tzinfo=JST)
             )
-        if operation == "quantity":
-            return market_basis_is_confirmed(
-                basis="shares",
-                sqlite_path=path,
-                ticker="2331",
-                from_date=date(2026, 7, 9),
-                through_date=date(2026, 7, 10),
-            )
-        return next_order_session(sqlite_path=path, now=datetime(2026, 7, 13, 9, tzinfo=JST))
+        return market_basis_is_confirmed(
+            basis="shares",
+            sqlite_path=path,
+            ticker="2331",
+            from_date=date(2026, 7, 9),
+            through_date=date(2026, 7, 10),
+        )
 
     if state == "absent":
         assert read() is (False if operation == "quantity" else None)
