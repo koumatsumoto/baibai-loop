@@ -13,7 +13,10 @@ from baibai_engine.data_collection.providers.tradingview.contract import (
     BATCH_TOOL,
     OFFICIAL_CONNECTOR_BATCH_TOOL,
 )
-from baibai_engine.data_collection.providers.tradingview.receipts import read_tool_results
+from baibai_engine.data_collection.providers.tradingview.receipts import (
+    TradingViewReceiptError,
+    read_tool_results,
+)
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.acquisition.tradingview.cli import main
 from baibai_jobs.integration.tradingview_receipts import diagnose_receipts
@@ -143,3 +146,26 @@ def test_other_tool_result_is_not_relabelled_as_a_batch(tmp_path):
         assert conn.execute("SELECT count(*) FROM tradingview_forecast_snapshots").fetchone() == (
             0,
         )
+
+
+def test_receive_does_not_print_invalid_capture_or_its_path(tmp_path, capsys):
+    capture = tmp_path / "private.json"
+    capture.write_text('{"url":"https://private.example","access_token":"private"}')
+    source = tmp_path / "source.sqlite"
+    with pytest.raises(TradingViewReceiptError):
+        retain_capture(source, capture)
+    assert main(["receive", "--sqlite", str(source), "--capture", str(capture)]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == "TradingView receipt import failed; category=storage\n"
+
+
+def test_receive_hides_unexpected_errors(monkeypatch, capsys):
+    def fail(*_):
+        raise RuntimeError("private")
+
+    monkeypatch.setattr("baibai_jobs.acquisition.tradingview.cli.retain_capture", fail)
+    assert main(["receive", "--sqlite", "private.sqlite", "--capture", "private.json"]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == "TradingView receipt import failed; category=internal\n"
