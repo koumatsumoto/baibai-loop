@@ -165,6 +165,7 @@ describe('Dashboard valuation display', () => {
     }
     const reservations = [
       { ...base, reservation_id: 'passed', ticker: '1111', expires_at: '2026-10-16T06:29:59Z' },
+      { ...base, reservation_id: 'at-cutoff', ticker: '6666', expires_at: '2026-10-16T06:30:00Z' },
       { ...base, reservation_id: 'future', ticker: '2222', expires_at: '2026-10-16T06:31:00Z' },
       { ...base, reservation_id: 'label-only', ticker: '3333' },
       { ...base, reservation_id: 'time-only', ticker: '4444', expiry_label: null, expires_at: '2026-10-15T16:30:00Z' },
@@ -176,6 +177,7 @@ describe('Dashboard valuation display', () => {
     const rows = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
     const row = (ticker: string) => rows.find(value => value.includes('>' + ticker + '<'))
     expect(row('1111')).toContain('期限経過・結果未確認')
+    expect(row('6666')).toContain('期限経過・結果未確認')
     expect(row('2222')).not.toContain('期限経過・結果未確認')
     expect(row('3333')).not.toContain('期限経過・結果未確認')
     expect(row('4444')).toContain('<time dateTime="2026-10-15T16:30:00Z">2026-10-16 01:30 JST</time>')
