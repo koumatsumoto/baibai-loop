@@ -174,29 +174,30 @@ describe('published opportunities', () => {
       initialEntries: ['/opportunities/us'],
     }, createElement(OpportunityList, { items: [entry], selected: null })))
     const html = render({ ...item, expected_return: '0', value_discount: '0.20' })
-    expect(html).toContain('基準価格 100.00 USD（2026-12-08）')
-    expect(html).toContain('評価基準日 2026-12-09 · 評価期間末 2027-12-09')
+    expect(html).toContain('基準価格 100.00 USD（<time dateTime="2026-12-08">2026-12-08</time>）')
+    expect(html).toContain('評価基準日 <time dateTime="2026-12-09">2026-12-09</time>')
+    expect(html).toContain('期間末 <time dateTime="2027-12-09">2027-12-09</time>')
     expect(html).toContain('割安の判断は未確定')
     expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
-    expect(html).toContain('評価時点の価値に対する割安度 20%')
+    expect(html).toContain('割安度（価値比） 20%')
     expect(html).toContain('期待収益率（期間累計） 0%')
-    expect(html).not.toContain('提示シナリオの1株損益')
+    expect(html).not.toContain('シナリオ別の1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
     const unknown = render({ ...item, expected_return: null, value_discount: null })
-    expect(unknown).toContain('提示シナリオの1株損益・期間収益率 基本：10 USD（10%）')
-    expect(unknown).toContain('再評価する条件：次の定期開示')
+    expect(unknown).toContain('シナリオ別の1株損益（期間累計） 基本：10 USD（10%）')
+    expect(unknown).toContain('見直す条件：次の定期開示')
     expect(unknown).not.toContain('期待収益率')
-    expect(unknown).not.toContain('評価時点の価値に対する割安度')
+    expect(unknown).not.toContain('割安度（価値比）')
     const ordinary = item.scenarios[0]
     const unweighted = render({ ...item, expected_return: null, scenarios: [
       { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
       { ...ordinary, label: '減益継続', terminal_value: '87.50', profit_per_share: '-12.50', return_fraction: '-0.125' },
     ] })
-    expect(unweighted).toContain('提示シナリオの1株損益・期間収益率 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40%）')
+    expect(unweighted).toContain('シナリオ別の1株損益（期間累計） 減益継続：-12.50 USD（-12.5%） ／ 需要回復：40 USD（40%）')
     expect(unweighted).not.toMatch(/期待収益率|勝率|利益となる確率/)
     const noCases = render({ ...item, scenarios: [] })
-    expect(noCases).not.toMatch(/提示シナリオの1株損益|期待収益率/)
-    expect(noCases).toContain('再評価する条件：次の定期開示')
+    expect(noCases).not.toMatch(/シナリオ別の1株損益|期待収益率/)
+    expect(noCases).toContain('見直す条件：次の定期開示')
   })
 
   it('names the published code order without implying a valuation rank or reordering share classes', () => {
@@ -225,9 +226,9 @@ describe('published opportunities', () => {
     const narrow = render(25, -5)
     const wide = render(60, -40)
     for (const html of [narrow, wide]) expect(html).toContain('期待収益率（期間累計） 10%')
-    expect(narrow).toContain('提示シナリオの1株損益・期間収益率 低迷：-5 USD（-5%） ／ 回復：25 USD（25%）')
-    expect(wide).toContain('提示シナリオの1株損益・期間収益率 低迷：-40 USD（-40%） ／ 回復：60 USD（60%）')
-    expect(render(10, 10)).not.toContain('提示シナリオの1株損益')
+    expect(narrow).toContain('シナリオ別の1株損益（期間累計） 低迷：-5 USD（-5%） ／ 回復：25 USD（25%）')
+    expect(wide).toContain('シナリオ別の1株損益（期間累計） 低迷：-40 USD（-40%） ／ 回復：60 USD（60%）')
+    expect(render(10, 10)).not.toContain('シナリオ別の1株損益')
   })
 
   it('compares scenario losses across differently priced shares without confusing the yen or dollar amount with its rate', () => {
@@ -248,14 +249,15 @@ describe('published opportunities', () => {
     const newer = { ...older, assessment_id: 'another', ticker: 'YYYY', quote_date: '2026-12-09', as_of: '2026-12-10' }
     const view = parseOpportunityView({ ...frame, market: older.market, published_at: '2026-12-10T17:05:00Z', items: [older, newer] }, market)
     const meta = renderToStaticMarkup(createElement(MarketPublicationTime, { publishedAt: view.published_at }))
-    expect(meta).toContain('この市場の一覧公開日時：<time dateTime="2026-12-10T17:05:00Z">2026-12-11 02:05 JST</time>')
+    expect(meta).toContain('一覧公開：<time dateTime="2026-12-10T17:05:00Z">2026-12-11 02:05 JST</time>')
     const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: view.items, selected: null })))
     const olderCard = list.split('</li>')[0]
-    expect(olderCard).toContain('100.00 ' + currency + '（2026-12-04）')
-    expect(olderCard).toContain('評価基準日 2026-12-07')
+    expect(olderCard).toContain('100.00 ' + currency + '（<time dateTime="2026-12-04">2026-12-04</time>）')
+    expect(olderCard).toContain('評価基準日 <time dateTime="2026-12-07">2026-12-07</time>')
     expect(olderCard).not.toMatch(/2026-12-10|2026-12-11/)
     const report = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
     expect(report).toContain('評価基準日 <time dateTime="2026-12-07">2026-12-07</time>')
+    expect(report).toContain('基準価格（1株）</dt>')
     expect(report).toContain('推定1株価値</dt>')
     expect(report).not.toMatch(/2026-12-10|2026-12-11/)
   })
