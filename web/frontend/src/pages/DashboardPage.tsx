@@ -235,11 +235,8 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
           <TableRow className="hover:bg-transparent">
             <TableHead className="w-px pl-3 sm:pl-5">銘柄</TableHead>
             <TableHead className="text-right">{recordedOnly ? '記録株数' : '数量'}</TableHead>
-            <TableHead className="text-right">
-              1株あたり
-              {marketPriceAsOf && <span className="block text-xs">終値 <time dateTime={marketPriceAsOf}>{marketPriceAsOf.slice(0, 10)}</time></span>}
-            </TableHead>
             <TableHead className="text-right">評価額 / 損益</TableHead>
+            <TableHead className="text-right">価格</TableHead>
             <TableHead className="w-12 pr-5 text-right sm:pr-6"><span className="sr-only">チャート</span></TableHead>
           </TableRow>
         </TableHeader>
@@ -253,13 +250,6 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                 </TableCell>
                 <TableCell className="text-right font-mono tabular-nums">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
                 <TableCell className="text-right">
-                  <span className="flex items-baseline justify-end gap-2 font-mono text-sm tabular-nums text-muted-foreground"><span className="text-[10px] font-medium">平均取得</span>{averageCostYen === null ? EMPTY : formatUnitPriceYen(averageCostYen)}</span>
-                  <span className="mt-1 flex items-baseline justify-end gap-2 font-mono text-sm font-medium tabular-nums"><span className="text-[10px] font-medium text-muted-foreground">終値</span>{holding.market_price_yen === null ? '未評価' : formatUnitPriceYen(Number(holding.market_price_yen))}</span>
-                  {marketPriceAsOf === null && holding.market_price_as_of !== null && (
-                    <span className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">株価基準 <time dateTime={holding.market_price_as_of}>{holding.market_price_as_of.slice(0, 10)}</time></span>
-                  )}
-                </TableCell>
-                <TableCell className="text-right">
                   {holding.market_value_yen === null
                     ? <span className="text-sm font-medium text-muted-foreground">未評価</span>
                     : <YenAmount className="text-sm font-medium" value={holding.market_value_yen} />}
@@ -267,6 +257,13 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                     <YenAmount sign tone="pnl" value={holding.unrealized_pnl_yen} />
                     <PctBadge className="text-xs" tone="pnl" value={holding.unrealized_pnl_pct} />
                   </span>
+                </TableCell>
+                <TableCell className="text-right">
+                  <span className="flex items-baseline justify-end gap-2 font-mono text-sm tabular-nums text-muted-foreground"><span className="text-[10px] font-medium">平均取得</span>{averageCostYen === null ? EMPTY : formatUnitPriceYen(averageCostYen)}</span>
+                  <span className="mt-1 flex items-baseline justify-end gap-2 font-mono text-sm font-medium tabular-nums"><span className="text-[10px] font-medium text-muted-foreground">終値</span>{holding.market_price_yen === null ? '未評価' : formatUnitPriceYen(Number(holding.market_price_yen))}</span>
+                  {marketPriceAsOf === null && holding.market_price_as_of !== null && (
+                    <span className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">株価基準 <time dateTime={holding.market_price_as_of}>{holding.market_price_as_of.slice(0, 10)}</time></span>
+                  )}
                 </TableCell>
                 <TableCell className="pr-5 text-right sm:pr-6"><TradingViewButton ticker={holding.ticker} /></TableCell>
               </TableRow>
