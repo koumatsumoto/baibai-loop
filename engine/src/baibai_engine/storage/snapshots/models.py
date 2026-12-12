@@ -130,6 +130,16 @@ class NativeL1SourceRef(_SourceRefBase):
     namespace: str
     key: str
 
+    @classmethod
+    def from_selection(cls, namespace: str, *, prefix: str, digest: str) -> NativeL1SourceRef:
+        return cls(
+            kind="native_l1",
+            source_id=f"native-l1-{digest[:24]}",
+            sha256=digest,
+            namespace=namespace,
+            key=f"{prefix}selections/{digest}.json",
+        )
+
     @model_validator(mode="after")
     def validate_identity(self) -> NativeL1SourceRef:
         validate_identifier(self.namespace, label="native namespace")

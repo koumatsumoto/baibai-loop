@@ -56,12 +56,8 @@ class MonthlyTradingActivity:
         return export_dataset_snapshot(
             dataset=self.dataset,
             source_snapshot=source_snapshot,
-            native_source=NativeL1SourceRef(
-                kind="native_l1",
-                source_id=f"native-l1-{digest[:24]}",
-                sha256=digest,
-                namespace=self.namespace,
-                key=self.input_prefix + "selections/" + digest + ".json",
+            native_source=NativeL1SourceRef.from_selection(
+                self.namespace, prefix=self.input_prefix, digest=digest
             ),
             native_coverage_status=cast(CoverageStatus, coverage),
             object_date_grain="month",
