@@ -182,6 +182,9 @@ class FixedEdinetLists:
     def identity(self) -> str:
         return _digest(self._payload)
 
+    def body(self) -> bytes:
+        return self._payload
+
     def value(self) -> dict[str, Any]:
         return cast(dict[str, Any], json.loads(self._payload))
 
@@ -357,7 +360,7 @@ class EdinetListL1:
                 ),
             },
         )
-        body = canonical_json(candidate.value())
+        body = candidate.body()
         if saved is None or body != saved[0]:
             with TemporaryDirectory(dir=self.directory) as work:
                 path = Path(work) / "head.json"

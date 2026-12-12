@@ -56,6 +56,7 @@ def test_preserves_legacy_gzip_timestamp_and_fixed_head(tmp_path):
     value = fixed.value()
     restored = FixedEdinetLists(store, canonical_json(value))
     value["receipts"].clear()
+    assert fixed.body() == store.get_bytes(HEAD_KEY) == canonical_json(restored.value())
     assert restored.identity == fixed.identity
     writer.publish([receipt(2)])
     del store.values[HEAD_KEY]
