@@ -306,7 +306,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     )
 
 
-@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v24"])
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v25"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -324,7 +324,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v25"
+    assert result.reference == bundle + ":recipe:native-fiscal-v26"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -933,7 +933,7 @@ def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sa
     )
 
 
-def _observe_amendment(store, report_end, *, received_at, form="10-K/A"):
+def _observe_amendment(store, report_end, *, received_at, form="10-K/A", document="amendment.htm"):
     """Only the changed native Submissions receipt exists; neither new index nor cover was read."""
     saved = read_sec_intake_current(store)
     checkpoint = saved.checkpoint
@@ -947,7 +947,7 @@ def _observe_amendment(store, report_end, *, received_at, form="10-K/A"):
     fields["form"].append(form)
     fields["reportDate"].append(report_end.isoformat())
     fields["acceptanceDateTime"].append((received_at - timedelta(seconds=30)).isoformat())
-    fields["primaryDocument"].append("amendment.htm")
+    fields["primaryDocument"].append(document)
     captured = capture_sec_edgar(
         query,
         transport=sec._transport(payload),
@@ -961,9 +961,10 @@ def _observe_amendment(store, report_end, *, received_at, form="10-K/A"):
     write_sec_intake_current(store, updated, previous=saved)
 
 
+@pytest.mark.parametrize("document", ["amendment.htm", ""], ids=["named", "unnamed"])
 @pytest.mark.parametrize("current", [True, False], ids=["current-quarter", "older-quarter"])
 def test_unindexed_quarter_amendment_does_not_reissue_disputed_current_facts(
-    target, originals, current
+    target, originals, current, document
 ):
     store, period, _, cutoff = originals
     before = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
@@ -971,7 +972,7 @@ def test_unindexed_quarter_amendment_does_not_reissue_disputed_current_facts(
     assert before.operands_by_instrument["us:alpaca:class-c"].equity.amount_usd == 80
     observed_at = cutoff + timedelta(minutes=1)
     amended = period.report_end if current else date(2026, 6, 30)
-    _observe_amendment(store, amended, received_at=observed_at, form="10-Q/A")
+    _observe_amendment(store, amended, received_at=observed_at, form="10-Q/A", document=document)
     after = read_fixed_us_sec_financial(
         store, target, cutoff=observed_at, previous_reference=before.reference
     )
