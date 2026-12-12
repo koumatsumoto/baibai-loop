@@ -442,45 +442,28 @@ def test_cli_existing_output_is_rejected_before_any_http(
     assert output.exists() or output.is_symlink()
 
 
-def test_partial_stage_survives_all_failed_second_collection(monkeypatch, tmp_path, capsys):
-    original = _original()
-    observed = monex.parse_html(
-        monex_html(),
-        ticker="7203",
-        source_url=monex.public_url("7203"),
-        fetched_at_utc=datetime(2024, 1, 1, tzinfo=UTC),
-    )
-    partial = collection.CollectionResult(
-        (observed,),
-        (
-            collection.CollectionOutcome(
-                "monex", "7203", "observed", http_status=200, attempt_id=original.attempt_id
-            ),
-            collection.CollectionOutcome(
-                "rakuten", "7203", "parse_failure", "missing_rating_section", 200
-            ),
-        ),
-        3,
-    )
-    calls = []
-
-    def collect_once(*args, on_received_html, **kwargs):
-        calls.append(True)
-        if len(calls) == 1:
-            on_received_html(original)
-            return partial
-        return collection.CollectionResult(
-            (), (collection.CollectionOutcome("monex", "7203", "http_failure", http_status=500),), 1
-        )
-
-    monkeypatch.setattr(collection, "collect", collect_once)
+def test_partial_capture_keeps_both_originals_but_selects_only_the_observation(
+    monkeypatch, tmp_path, capsys
+):
+    fake_clock(monkeypatch)
+    client = Session([(200, monex_html()), (200, "<html>missing table</html>")])
+    monkeypatch.setattr(requests.Session, "get", client.get)
     output = tmp_path / "stage.json"
-    assert cli.main(["collect", "--output", str(output)]) == 1
+    args = ["collect", "--output", str(output), "--tickers", "7203"]
+
+    assert cli.main(args) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["outcome_counts"] == {"observed": 1, "parse_failure": 1}
+    capture = load_capture(output)
+    observed, failed = capture.responses
+    assert (observed.source, failed.source) == ("monex", "kabumap")
+    assert (observed.body, failed.body) == (monex_html().encode(), b"<html>missing table</html>")
+    assert capture.selected_attempt_ids == (observed.attempt_id,)
+
     captured_bytes = output.read_bytes()
-    assert cli.main(["collect", "--output", str(output)]) == 1
-    assert len(calls) == 1
+    assert cli.main(args) == 1
+    assert len(client.calls) == 2
     assert output.read_bytes() == captured_bytes
-    assert load_capture(output) == EquityWebCapture((original,), (original.attempt_id,))
     assert json.loads(capsys.readouterr().err)["category"] == "staging_destination_exists"
 
 
