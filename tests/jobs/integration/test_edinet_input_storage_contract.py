@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -140,6 +141,12 @@ def test_identical_save_is_idempotent_and_only_changed_side_gets_new_metadata(tm
     clear_trace(store)
     assert save(store, lists, archives) == first
     assert store.put_keys == []
+    assert not store.head_keys
+    assert len(set(store.get_keys)) == len(store.get_keys) == 3
+    clear_trace(store)
+    assert_same_pair(read_edinet_input(store, first), first, lists, archives)
+    assert not store.head_keys
+    assert len(set(store.get_keys)) == len(store.get_keys) == 3
     changed = owner.publish(
         [NativeArchive.from_response("S100LATER", 1, EdinetResponse(SELECTED, b"later"))]
     )
@@ -152,6 +159,18 @@ def test_identical_save_is_idempotent_and_only_changed_side_gets_new_metadata(tm
     assert_same_pair(read_edinet_input(store, first), first, lists, archives)
     assert_same_pair(read_edinet_input(store, later), later, lists, changed)
     assert_metadata_only(store)
+
+
+def test_byte_only_store_can_retain_and_read_the_same_pair(tmp_path):
+    store, _, _, lists, archives = source_fixture(tmp_path)
+    basic = SimpleNamespace(head=store.head, get_bytes=store.get_bytes, put_file=store.put_file)
+    saved = save(basic, lists, archives)
+    clear_trace(store)
+    assert save(basic, lists, archives) == saved
+    assert_same_pair(read_edinet_input(basic, saved), saved, lists, archives)
+    assert store.head_keys == store.get_keys
+    assert len(store.get_keys) == 6
+    assert not store.put_keys
 
 
 def test_saved_pair_survives_mutable_head_changes_and_removal(tmp_path):
