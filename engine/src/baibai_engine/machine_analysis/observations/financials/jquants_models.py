@@ -30,10 +30,8 @@ class JQuantsFinancialSummary:
     ticker: str
     disclosed_at: date
     forecast_eps: float | None = None
-    # 期中累計 EPS。TTM ではない (上の docstring)。
     cumulative_eps: float | None = None
     bps: float | None = None
-    # 自己株式を含む発行済株式総数。市場が値付けする株数ではない (上の docstring)。
     shares_outstanding: float | None = None
     sales: float | None = None
     cfo: float | None = None
@@ -43,8 +41,7 @@ class JQuantsFinancialSummary:
     operating_profit: float | None = None
     ordinary_profit: float | None = None
     profit: float | None = None
-    # 会社予想の当期純利益・経常利益。forecast_eps と同一予想期 (当期予想 or 翌期予想)
-    # から採ったペアで、両方揃うときだけ純利益>経常の一時益 flag を機械判定できる。
+    # 当期と翌期を混ぜないよう、予想純利益・経常利益は予想EPSと同じ期間でそろえる。
     forecast_profit: float | None = None
     forecast_ordinary_profit: float | None = None
     fiscal_period: str | None = None

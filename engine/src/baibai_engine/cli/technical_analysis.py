@@ -30,22 +30,29 @@ def _section(value: str) -> tuple[str, str]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="baibai-engine technical-analysis")
+    parser = argparse.ArgumentParser(
+        prog="baibai-engine technical-analysis", description="Japanese stocks only."
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     show = commands.add_parser(
         "show", help="calculate SMA20/50/75/200, BB20, RSI14 and 12-1 momentum without acquisition"
     )
-    show.add_argument("--ticker", required=True)
+    show.add_argument("--ticker", required=True, help="four-character JP code")
     show.add_argument("--asof", type=date.fromisoformat, required=True)
     show.add_argument("--db", type=Path, default=MARKET_DB_PATH)
     saved = commands.add_parser(
-        "saved", help="read selected saved TA/Market sections as JSONL, without recalculation"
+        "saved",
+        help="read saved JP TA/Market sections as JSONL, without recalculation",
+        epilog=(
+            "For a US stock: baibai-engine opportunity evidence --market US "
+            "--generation-id ID --subject US_INSTRUMENT_ID --model technical_analysis"
+        ),
     )
     saved.add_argument("--generation-id", required=True)
     subjects = saved.add_mutually_exclusive_group(required=True)
-    subjects.add_argument("--ticker", action="append", help="repeat for explicit stocks")
+    subjects.add_argument("--ticker", action="append", help="repeat for four-character JP codes")
     subjects.add_argument(
-        "--all-stocks", action="store_true", help="use the generation's stock plan"
+        "--all-stocks", action="store_true", help="use the JP generation's stock plan"
     )
     saved.add_argument(
         "--section", required=True, action="append", type=_section, metavar="MODEL.SECTION"
