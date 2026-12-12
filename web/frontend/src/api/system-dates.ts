@@ -1,3 +1,4 @@
+import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import { UnpublishedViewError } from './client'
 import { OPPORTUNITY_MARKETS } from './opportunities'
 import { pageReads } from './page-reads'
@@ -21,13 +22,8 @@ export interface DisplayedDates {
 export type SetDisplayedDates = (displayed?: DisplayedDates) => void
 
 function date(value: unknown, dayOnly = false): SystemDate {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value)) return 'error'
-  const day = value.slice(0, 10)
-  if (!Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) return 'error'
-  if (dayOnly ? value !== day : !/^T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value.slice(10)) || !Number.isFinite(Date.parse(value))) {
-    return 'error'
-  }
-  return { dateTime: value }
+  const valid = dayOnly ? isCalendarDay : isZonedTimestamp
+  return valid(value) ? { dateTime: value } : 'error'
 }
 
 export function failedDate(reason: unknown) {
@@ -35,11 +31,12 @@ export function failedDate(reason: unknown) {
 }
 
 export function dashboardDates(view: DashboardView): SystemDates {
+  const ledgerFailed = view.ledger_error != null
   const valuation = view.valuation_as_of
   return {
     generated: date(view.generated_at),
-    ledger: view.ledger_error ? 'error' : view.ledger_as_of === null ? 'missing' : date(view.ledger_as_of),
-    valuation: view.ledger_error || view.valuation_error ? 'error' : valuation === null ? 'missing' : date(valuation, true),
+    ledger: ledgerFailed ? 'error' : view.ledger_as_of === null ? 'missing' : date(view.ledger_as_of),
+    valuation: ledgerFailed || view.valuation_error != null ? 'error' : valuation === null ? 'missing' : date(valuation, true),
     mixedPrices: !!valuation && Array.isArray(view.holdings)
       && view.holdings.some(row => row?.market_price_as_of && row.market_price_as_of !== valuation),
   }
