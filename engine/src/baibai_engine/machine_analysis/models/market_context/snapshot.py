@@ -80,6 +80,15 @@ def _point(
     }
 
 
+def _above_ma20(prices: Sequence[float]) -> bool | None:
+    window = prices[-BREADTH_MA_WINDOW_BARS:]
+    if len(window) < BREADTH_MA_WINDOW_BARS or any(
+        not isfinite(price) or price <= 0 for price in window
+    ):
+        return None
+    return window[-1] > sum(window) / len(window)
+
+
 def _breadth(
     series_by_ticker: Mapping[str, _Series],
     *,
@@ -95,15 +104,9 @@ def _breadth(
     for ticker, series in series_by_ticker.items():
         if ticker not in tickers or series.last_date_on(upto) != observation_date:
             continue
-        prices = series.prefix(upto)
-        if len(prices) < BREADTH_MA_WINDOW_BARS:
-            continue
-        window = prices[-BREADTH_MA_WINDOW_BARS:]
-        if any(not isfinite(price) or price <= 0 for price in window):
-            continue
-        sample += 1
-        if prices[-1] > sum(window) / len(window):
-            above += 1
+        if (is_above := _above_ma20(series.prefix(upto))) is not None:
+            sample += 1
+            above += is_above
     if sample < min_sample:
         return None, sample
     return above / sample, sample
@@ -153,12 +156,9 @@ def _sector_table(
             longer = trailing_return(prices, _SECTOR_LONG_RETURN_WINDOW_BARS)
             if longer is not None:
                 returns_60d.append(longer)
-            if len(prices) >= BREADTH_MA_WINDOW_BARS:
-                window = prices[-BREADTH_MA_WINDOW_BARS:]
-                if all(isfinite(price) and price > 0 for price in window):
-                    breadth_sample += 1
-                    if prices[-1] > sum(window) / len(window):
-                        above += 1
+            if (is_above := _above_ma20(prices)) is not None:
+                breadth_sample += 1
+                above += is_above
         if not returns_20d and not returns_60d and not breadth_sample:
             continue
         table.append(
