@@ -76,6 +76,15 @@ def read_native_series(
             if series.provider == "yahoo":
                 flags, notes = _yahoo_bar_context(records, snapshot.fetched_at)
                 observation = replace(observation, quality_flags=flags, notes=notes)
+            elif series.provider == "multpl" and any(
+                isinstance(mark, Mapping) and mark.get("title") == "Estimate"
+                for row in records
+                if isinstance(marks := row.get("value_annotations"), list)
+                for mark in marks
+            ):
+                observation = replace(
+                    observation, notes=("Multplの原表に推定値の注記があります。",)
+                )
             observations.append(observation)
     if mof_month_end:
         return tuple(
