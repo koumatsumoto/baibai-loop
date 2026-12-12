@@ -204,19 +204,20 @@ def test_import_parent_and_attempt_reads_share_the_immediate_write_transaction(
         source="rakuten", attempt_id=page.attempt_id, role="iframe", parent=page.receipt_id
     )
     statements = []
-    connection = sqlite3.connect(path)
-    connection.set_trace_callback(lambda sql: statements.append((sql, connection.in_transaction)))
     connect = sqlite3.connect
-    # Schema validation may build its own in-memory reference on a cold worker.
-    # Do not alias that scratch database to the observed write transaction.
-    monkeypatch.setattr(
-        sqlite3,
-        "connect",
-        lambda database, *args, **kwargs: (
-            connect(database, *args, **kwargs) if database == ":memory:" else connection
-        ),
-    )
-    assert import_responses(path, (iframe, page)) == 2
+    store_uri = path.resolve().as_uri() + "?mode=rw"
+
+    def traced_connect(database, *args, **kwargs):
+        connection = connect(database, *args, **kwargs)
+        if database == store_uri:
+            connection.set_trace_callback(
+                lambda sql: statements.append((sql, connection.in_transaction))
+            )
+        return connection
+
+    with monkeypatch.context() as guard:
+        guard.setattr(sqlite3, "connect", traced_connect)
+        assert import_responses(path, (iframe, page)) == 2
     reads = [
         active
         for sql, active in statements

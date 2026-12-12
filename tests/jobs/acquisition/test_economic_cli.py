@@ -18,15 +18,16 @@ def test_collection_list_and_help_do_not_load_env_or_create_a_store(tmp_path, mo
     def unexpected(*args, **kwargs):
         raise AssertionError("read-only Collection command opened a store or loaded env")
 
-    monkeypatch.setattr(sqlite3, "connect", unexpected)
     monkeypatch.setattr(economic_cli, "load_project_env", unexpected)
     monkeypatch.chdir(tmp_path)
     before = set(tmp_path.rglob("*"))
-    assert cli.main(["acquire-economic", "list", "--format", "json"]) == 0
-    listed = json.loads(capsys.readouterr().out)
-    assert "fed-h15" in {item["source_id"] for item in listed}
-    with pytest.raises(SystemExit) as help_exit:
-        cli.main(["acquire-economic", "--help"])
+    with monkeypatch.context() as guard:
+        guard.setattr(sqlite3, "connect", unexpected)
+        assert cli.main(["acquire-economic", "list", "--format", "json"]) == 0
+        listed = json.loads(capsys.readouterr().out)
+        assert "fed-h15" in {item["source_id"] for item in listed}
+        with pytest.raises(SystemExit) as help_exit:
+            cli.main(["acquire-economic", "--help"])
     assert help_exit.value.code == 0
     assert "refresh" in capsys.readouterr().out
     assert set(tmp_path.rglob("*")) == before
