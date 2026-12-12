@@ -150,12 +150,12 @@ def test_proven_history_is_not_projected_twice_without_new_receipts(
     cycles = 2 if force_history else 1
     # An official empty list still proves this day; zero is not a missing count.
     assert counts == {DAY: 1, older: cycles, newer: cycles}
-    # Each pass projects two Monday receipts. The weekend shares one proof check.
-    assert monday_decodes == 3
+    # Identical Monday receipts share one decode. The weekend shares one proof check.
+    assert monday_decodes == 2
     monday_decodes = 0
     report, _ = project_execution_lists(owner.freeze(), tmp_path / "market.sqlite")
     assert report["failed_days"] == []
-    assert monday_decodes == 3
+    assert monday_decodes == 2
     assert len(tuple(owner.freeze().iter_receipts())) == (6 if force_history else 4)
 
 
