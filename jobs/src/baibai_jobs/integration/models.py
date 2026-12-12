@@ -372,20 +372,26 @@ def integrate_models(
             cutoff=evaluation_time,
         )
         us_industry = None
-        reuse_prior_prices = us_status == "retained"
-        if us_input is not None and us_status == "published":
-            if us_input.sha256 != prior_digest:
-                if us_input.us_industry is not None and _industry_applies_to_jp(
-                    prepared.source_snapshot.path,
-                    us_session=us_input.us_industry.latest_session,
-                    as_of=as_of,
-                ):
-                    us_industry = us_input.us_industry
-            elif previous_runs is not None and us_input.financial is not None:
-                # A new SEC evaluation can republish US without refreshing its prices.
-                reuse_prior_prices = True
+        # A finance-only publication already replayed its split. Reading current again
+        # could lose that observation if acquisition advanced during the US write.
+        if (
+            us_status == "published"
+            and us_input is not None
+            and (us_input.sha256 != prior_digest or us_input.financial is not None)
+            and us_input.us_industry is not None
+            and _industry_applies_to_jp(
+                prepared.source_snapshot.path,
+                us_session=us_input.us_industry.latest_session,
+                as_of=as_of,
+            )
+        ):
+            us_industry = us_input.us_industry
         del us_input  # Release the full US model panel before JP model work.
-        if reuse_prior_prices and prior_digest is not None and read_retained_industry is not None:
+        if (
+            us_status == "retained"
+            and prior_digest is not None
+            and read_retained_industry is not None
+        ):
             head = read_publication_headers(next_runs, selection_ids={"US": None})["US"]
             if head is not None and _industry_applies_to_jp(
                 prepared.source_snapshot.path, us_session=head.model_as_of, as_of=as_of
