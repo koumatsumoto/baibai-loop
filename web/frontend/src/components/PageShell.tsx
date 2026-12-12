@@ -20,10 +20,10 @@ interface PageShellProps {
 
 export function PageShell({ title, lead, meta, width = 'wide', children }: PageShellProps) {
   return (
-    <main className={cn('mx-auto grid gap-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8', WIDTH_CLASS[width])}>
+    <main className={cn('mx-auto grid gap-4 px-4 py-4 sm:gap-6 sm:px-6 sm:py-6 lg:px-8 lg:py-8', WIDTH_CLASS[width])}>
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          <h1 className="text-xl leading-snug font-semibold sm:text-2xl">{title}</h1>
           {lead !== undefined && <p className="mt-1 text-sm text-muted-foreground">{lead}</p>}
         </div>
         {meta}
