@@ -274,3 +274,30 @@ def test_actual_pdf_bytes_recompute_pmi_without_a_network_request(tmp_path, monk
     assert first.observations[0].value == 50.4
     assert first.observations[0].vintage_at == WHEN
     assert first.observations[0].source_url == url
+
+    correction = replace(
+        document,
+        fetched_at=WHEN.replace(hour=1),
+        payload=body.replace(b"50.4 in June", b"51.2 in July"),
+    )
+    with closing(db.initialize_database(path)) as conn, conn:
+        store_document(conn, correction)
+        store_h15_observations(conn, observations("us.10y", [(WHEN.date(), 4.0)], unit="percent"))
+        conn.commit()
+        snapshot = read_store_snapshot(conn, asof=WHEN.date(), rules_path=READING_RULES_PATH)
+        assert list(read_documents(conn, series.source_id)) == [correction]
+    readings = {row.series_id: row for row in snapshot.series}
+    assert readings[series.series_id].latest_value is None
+    assert readings[series.series_id].flags == ("source_unreadable",)
+    assert readings["us.10y"].latest_value == 4.0
+
+    july = date(2026, 7, 1)
+    later = replace(
+        correction,
+        request_key=july.isoformat(),
+        metadata={"observed_at": july.isoformat(), "release_observed_at": july.isoformat()},
+    )
+    with closing(db.initialize_database(path)) as conn, conn:
+        store_document(conn, later)
+        values = read_document_series(conn, series, start=MONTH, end=july)
+        assert [(row.observed_at, row.value) for row in values] == [(july, 51.2)]

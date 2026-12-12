@@ -28,6 +28,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.pmi_extract
     extract_pmi_value,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
+    UnavailableObservationError,
     reading_observation,
 )
 
@@ -58,7 +59,7 @@ def read_pmi_document(series: SeriesDefinition, document: SourceDocument) -> Obs
     except PmiExtractionError as error:
         raise ValueError(f"{series.series_id} {observed_at}: {error}") from error
     if value is None:
-        raise ValueError(
+        raise UnavailableObservationError(
             f"{series.series_id} {observed_at}: no headline value found in {document.source_url}"
         )
     return replace(
@@ -110,7 +111,6 @@ def read_pmi_documents(
 
     # A secondary article cannot supersede or invalidate a retained official release
     # for the same month. Official receipts do not assert a publication timestamp.
-    values = {month: read_pmi_document(series, document) for month, document in official.items()}
     selected: dict[date, tuple[tuple[bool, datetime, datetime], SourceDocument, PmiArticle]] = {}
     for month_hint, document in secondary:
         if month_hint in official:
@@ -126,6 +126,17 @@ def read_pmi_documents(
         order = (article.phase == "final", article.published_at, document.fetched_at)
         if month not in selected or order > selected[month][0]:
             selected[month] = (order, document, article)
+
+    # An unreadable older headline is a gap. The latest one must not expose
+    # a previous month or a secondary article as the official result.
+    latest = max((*official, *selected), default=None)
+    values: dict[date, ObservationRecord] = {}
+    for month, document in official.items():
+        try:
+            values[month] = read_pmi_document(series, document)
+        except UnavailableObservationError:
+            if month == latest:
+                raise
 
     for month, (_, document, article) in selected.items():
         # Select the current main-article level before its explicit target month.

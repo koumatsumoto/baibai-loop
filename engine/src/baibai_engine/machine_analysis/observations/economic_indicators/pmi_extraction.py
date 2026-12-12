@@ -99,6 +99,7 @@ _MONTH_NAMES = (
     "November",
     "December",
 )
+_ANY_MONTH = "(?:" + "|".join(_MONTH_NAMES) + ")"
 
 # A value governed by a comparison is the threshold the reading is measured against
 # ("above the 50.0 no-change mark", "below 50.0"), never the reading itself.
@@ -165,14 +166,16 @@ def _readers(*, expected: date, reported: date | None) -> Iterator[Callable[[str
     """
 
     month = _month_pattern(expected)
-    yield lambda window: _month_anchored(window, month=month)
+    yield lambda window: {
+        _to_float(match["value"]) for match in _month_anchors(window, month=month)
+    }
     if expected == reported:
         yield _introduced_reading
     elif reported is not None and expected == _previous_month(reported):
         yield lambda window: _restated_previous(window, reported=_month_pattern(reported))
 
 
-def _month_anchored(window: str, *, month: str) -> set[float]:
+def _month_anchors(window: str, *, month: str) -> Iterator[re.Match[str]]:
     """Values the release ties to ``month`` inside ``window``.
 
     The month sits after its value ("posted 47.9 in December", "to 48.3 November"),
@@ -201,7 +204,8 @@ def _month_anchored(window: str, *, month: str) -> set[float]:
             rf"(?P<value>{_VALUE})\s+no[-\s]change\s+mark\s+(?:in|for|during)\s+{month}\b"
         ),
     )
-    return _matched_values(patterns, window)
+    for pattern in patterns:
+        yield from re.finditer(pattern, window, re.IGNORECASE)
 
 
 def _introduced_reading(window: str) -> set[float]:
@@ -220,7 +224,7 @@ def _introduced_reading(window: str) -> set[float]:
         rf"\b(?:{_MOVEMENT_VERBS})\b{_MOVEMENT_REACH}\bto\s+{_RECORD_LEVEL}(?P<value>{_VALUE})\b",
         rf"\bat\s+{_RECORD_LEVEL}(?P<value>{_VALUE})\b",
     )
-    return _matched_values(patterns, window)
+    return _undated_values(patterns, window)
 
 
 def _restated_previous(window: str, *, reported: str) -> set[float]:
@@ -233,7 +237,7 @@ def _restated_previous(window: str, *, reported: str) -> set[float]:
 
     if re.search(rf"\b{reported}\b", window, re.IGNORECASE) is None:
         return set()
-    return _matched_values((rf"\bfrom\s+(?P<value>{_VALUE})\b",), window)
+    return _undated_values((rf"\bfrom\s+(?P<value>{_VALUE})\b",), window)
 
 
 def _statement_windows(text: str) -> tuple[str, ...]:
@@ -275,11 +279,15 @@ def _readable_text(normalized_text: str) -> str:
     return text
 
 
-def _matched_values(patterns: tuple[str, ...], window: str) -> set[float]:
+def _undated_values(patterns: tuple[str, ...], window: str) -> set[float]:
+    # A different month's explicit reading cannot fill a gap. Compare positions,
+    # not levels: a release may report the same value as the previous month.
+    dated = {match.start("value") for match in _month_anchors(window, month=_ANY_MONTH)}
     return {
         _to_float(match.group("value"))
         for pattern in patterns
         for match in re.finditer(pattern, window, re.IGNORECASE)
+        if match.start("value") not in dated
     }
 
 
