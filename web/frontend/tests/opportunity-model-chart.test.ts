@@ -91,7 +91,7 @@ describe('model chart in a published opportunity', () => {
   it('does not show an empty chart or invent neutral scores without assessments', () => {
     for (const html of [renderReport(), renderReport([])]) {
       expect(html.match(/7モデルの評価は未収録です。/g)).toHaveLength(1)
-      expect(html).not.toMatch(/<figure|<svg|中立|信頼度：|未評価/)
+      expect(html).not.toMatch(/<figure|<svg[^>]*viewBox="0 0 100 12"|中立|信頼度：|未評価/)
     }
   })
 })

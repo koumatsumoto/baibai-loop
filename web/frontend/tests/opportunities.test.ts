@@ -7,6 +7,7 @@ import { ApiError } from '../src/api/client'
 import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence } from '../src/api/opportunities'
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
+import { SectorIcon } from '../src/components/SectorIcon'
 import { OpportunityList } from '../src/pages/OpportunityPage'
 
 const item = {
@@ -92,12 +93,38 @@ describe('published opportunities', () => {
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
   })
 
-  it('accepts reviewed issuer names only as nonblank text when present', () => {
-    const read = (company_name: unknown) =>
-      parseOpportunityView({ ...frame, items: [{ ...item, company_name }] }, 'us').items[0]
-    expect(read('Example, Inc.').company_name).toBe('Example, Inc.')
+  it.each(['company_name', 'sector'] as const)('accepts reviewed %s only as nonblank text when present', field => {
+    const read = (value: unknown) =>
+      parseOpportunityView({ ...frame, items: [{ ...item, [field]: value }] }, 'us').items[0]
+    expect(read('Example')[field]).toBe('Example')
     expect(() => read('   ')).toThrow('Invalid opportunity view')
     expect(() => read(['Example'])).toThrow('Invalid opportunity view')
+  })
+
+  it.each([
+    ['JP', 'JPY', '電気機器', '電気機器'],
+    ['US', 'USD', '3674 Semiconductors & Related Devices', '電気機器'],
+    ['US', 'USD', '2080 Beverages', '食料品'],
+    ['US', 'USD', '2082 Malt Beverages', '食料品'],
+    ['US', 'USD', '5331 Retail-Variety Stores', '小売業'],
+    ['US', 'USD', '7372 Services-Prepackaged Software', '情報・通信業'],
+    ['US', 'USD', 'Other', '未分類'],
+    ['JP', 'JPY', undefined, '未分類'],
+  ] as const)('keeps the %s sector control (%s, %s) separate from report navigation', (market, currency, sector, glyph) => {
+    const entry = { ...item, market, currency, company_name: '架空企業', sector }
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(OpportunityList, { items: [entry], selected: null })))
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: entry }))
+    const reference = renderToStaticMarkup(createElement(SectorIcon, { ticker: item.ticker, sector: glyph }))
+    const label = (sector ?? '未分類').replace('&', '&amp;')
+    for (const html of [list, detail]) {
+      expect(html).toContain(`aria-label="XXXX の業種：${label}"`)
+      expect(html).toContain('aria-haspopup="dialog"')
+      expect(html).toContain(reference.match(/<svg.*?<\/svg>/)![0])
+      expect(html.indexOf('</button>')).toBeLessThan(html.indexOf('架空企業'))
+    }
+    expect(list.indexOf('</button>')).toBeLessThan(list.indexOf('<a '))
+    expect(detail.indexOf('</button>')).toBeLessThan(detail.indexOf('role="heading"'))
   })
 
   it.each([

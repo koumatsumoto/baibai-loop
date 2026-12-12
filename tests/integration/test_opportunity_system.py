@@ -44,6 +44,7 @@ def _save(
             "market": market,
             "ticker": ticker,
             "company_name": "架空精機" if market == "JP" else "Example, Inc.",
+            "sector": "精密機器" if market == "JP" else "7372 Services-Prepackaged Software",
             **({"primary_mic": "XNAS"} if market == "US" else {}),
             "share_class": "common",
             "currency": "JPY" if market == "JP" else "USD",
@@ -169,9 +170,11 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     us_view = OpportunityView.model_validate_json(us_before)
     assert us_view.market == "US"
     assert checked_preview.items[0].company_name == "架空精機"
+    assert checked_preview.items[0].sector == "精密機器"
     assert json.loads(serving.values[jp_key].body)["items"][0]["company_name"] == "架空精機"
     assert us_view.items[0].company_name == "Example, Inc."
     assert us_view.items[0].primary_mic == "XNAS"
+    assert us_view.items[0].sector == "7372 Services-Prepackaged Software"
     assert us_view.model_dump(mode="json")["items"] == json.loads(us_before)["items"]
     assert us_view.items[0].model_assessments[0].model_dump() == {
         "model_id": "company_growth",

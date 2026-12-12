@@ -21,7 +21,7 @@ from baibai_web.readmodel.opportunities import OpportunityView
 
 SCHEMA_PATH = Path("web/contracts/read-model.schema.json")
 TYPES_PATH = Path("web/frontend/src/api/types.ts")
-CONTRACT_SCHEMA_VERSION = 20
+CONTRACT_SCHEMA_VERSION = 21
 
 # Artifacts written by the App materializer, keyed by their public serving paths.
 ROOT_VIEWS: Mapping[str, type[BaseModel]] = {

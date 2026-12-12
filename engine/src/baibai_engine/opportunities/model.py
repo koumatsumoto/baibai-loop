@@ -168,6 +168,7 @@ class OpportunityAssessment(_Record):
     market: Literal["JP", "US"]
     ticker: Annotated[Text, Field(pattern=r"^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$")]
     company_name: Text | None = Field(default=None, exclude_if=lambda name: name is None)
+    sector: Text | None = Field(default=None, exclude_if=lambda sector: sector is None)
     share_class: Text
     primary_mic: PrimaryUSVenue | None = Field(default=None, exclude_if=lambda mic: mic is None)
     currency: Literal["JPY", "USD"]
@@ -223,6 +224,7 @@ class OpportunityAssessment(_Record):
         if not self.evidence and (
             self.conclusion != "undetermined"
             or self.company_name is not None
+            or self.sector is not None
             or self.primary_mic is not None
             or self.current_value_per_share is not None
             or self.scenarios
@@ -281,6 +283,7 @@ class ReviewedOpportunity(_Record):
                 "market",
                 "ticker",
                 "company_name",
+                "sector",
                 "share_class",
                 "primary_mic",
                 "currency",
