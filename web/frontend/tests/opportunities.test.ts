@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../src/api/client'
 import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence } from '../src/api/opportunities'
@@ -43,6 +43,7 @@ describe('published opportunities', () => {
     expect(html).toContain('href="https://www.sec.gov/Archives/edgar/data/1234/report.htm"')
     expect(html).toContain('rel="noreferrer noopener"')
     expect(html).toContain('保存資料')
+    expect(html).not.toContain('tradingview.com')
     expect(html).not.toMatch(/bucket\.r2|買付株数|現金残高|投入金額|発注指値/)
   })
 
@@ -75,6 +76,17 @@ describe('published opportunities', () => {
     expect(html).toContain('href="#countercase"')
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
+  })
+
+  it('links the Japanese report to its TradingView symbol page on Android', () => {
+    vi.stubGlobal('navigator', { userAgent: 'Android' })
+    try {
+      const jp = { ...item, market: 'JP', currency: 'JPY', ticker: '130A' } as const
+      const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: jp }))
+      expect(html).toContain('href="https://www.tradingview.com/symbols/TSE-130A/" rel="noopener noreferrer" target="_blank">TradingViewの銘柄ページ</a>')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('links the public EDINET filing PDF from a Japanese opportunity report', () => {

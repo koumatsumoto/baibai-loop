@@ -1,6 +1,7 @@
 import { OPPORTUNITY_CONCLUSIONS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatFraction, formatLocalAmount } from '../lib/format'
+import { tradingViewStockLink } from '../lib/trading-view'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
 import { SectionCard } from './SectionCard'
@@ -40,8 +41,14 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
 
 export function OpportunityDetail({ item }: { item: OpportunityItem }) {
   const { currency } = item
+  const link = tradingViewStockLink(item.market, item.ticker)
+  const chartLink = link && (
+    <a className="text-sm underline" href={link.href} rel="noopener noreferrer" target="_blank">
+      TradingViewの{link.destination}
+    </a>
+  )
   return (
-    <SectionCard title={`${item.ticker} · ${item.share_class}`} padded>
+    <SectionCard title={`${item.ticker} · ${item.share_class}`} meta={chartLink} padded>
       <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
         <section className="grid gap-3">
           <div className="border-l-2 border-primary-action pl-3">
