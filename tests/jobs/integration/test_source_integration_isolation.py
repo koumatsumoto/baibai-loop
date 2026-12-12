@@ -40,9 +40,17 @@ def apply(store, work, *, market, economic, asof):
     return result
 
 
-@pytest.mark.parametrize("projection_failed", [False, True])
-def test_incomplete_market_projection_preserves_explicit_recovery_and_watermark(
-    tmp_path, monkeypatch, projection_failed
+@pytest.mark.parametrize(
+    ("source", "projection_failed", "late"),
+    [
+        ("jpx-regulations", False, True),
+        ("jpx-regulations", True, False),
+        ("jpx-financial-pdfs", False, False),
+        ("jpx-capital-actions", False, False),
+    ],
+)
+def test_market_projection_preserves_recovery_and_only_blocks_late_replacements(
+    tmp_path, monkeypatch, source, projection_failed, late
 ):
     store = MemoryR2Store()
     saved_edinet = empty_edinet_input(store, tmp_path)
@@ -61,7 +69,7 @@ def test_incomplete_market_projection_preserves_explicit_recovery_and_watermark(
     with closing(open_connection(packet / "receipts.sqlite")):
         pass
     report = {
-        "source": "jpx-regulations",
+        "source": source,
         "asof": "2026-10-24",
         "started_at": FIRST_AT.isoformat(),
     }
@@ -102,7 +110,7 @@ def test_incomplete_market_projection_preserves_explicit_recovery_and_watermark(
     report["started_at"] = (FIRST_AT - timedelta(hours=1)).isoformat()
     (packet / "result.json").write_text(json.dumps(report))
     save_handoff(store, "jpx-earlier", packet, market=True)
-    assert available_handoffs(store)[0]["late_before_integrated"] is (not projection_failed)
+    assert available_handoffs(store)[0]["late_before_integrated"] is late
 
 
 def _mixed_handoffs(tmp_path, monkeypatch, *, corrupt_market=False, market_report=None):
