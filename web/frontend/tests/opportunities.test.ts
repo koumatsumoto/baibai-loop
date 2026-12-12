@@ -61,6 +61,20 @@ describe('published opportunities', () => {
       expect(detail).toContain(label)
     })
 
+    it('distinguishes no residual shareholder value from an unknown value in the list', () => {
+      const base = { ...item, market, currency, value_discount: null, scenarios: [] }
+      const { items } = parseOpportunityView({ ...frame, market, items: [
+        { ...base, assessment_id: 'zero', ticker: 'AAA', current_value_per_share: '0', value_upside: '-1' },
+        { ...base, assessment_id: 'unknown', ticker: 'BBB', current_value_per_share: null, value_upside: null },
+      ] }, route)
+      const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+      const [zero, unknown] = html.split('<li>').slice(1)
+      expect(zero.replace(/<[^>]*>/g, '')).toContain('推定1株価値0 ' + currency)
+      expect(zero).not.toMatch(/未算出|割安度|0%/)
+      expect(unknown).toContain('未算出')
+      expect(unknown).not.toContain('推定1株価値')
+    })
+
     it('does not project a trade instruction as a valuation', () => {
       expect(() => parseOpportunityView({
         ...frame, market, items: [{ ...item, market, currency, conclusion: 'buy' }],
@@ -233,7 +247,8 @@ describe('published opportunities', () => {
 
   it('distinguishes conclusions by shape and accessible text, independently of the discount or probability', () => {
     const items = (['supported', 'not_supported', 'undetermined'] as const).map((conclusion, index) => ({
-      ...item, assessment_id: conclusion, conclusion, scenarios: [], value_discount: index === 0 ? '0' : null,
+      ...item, assessment_id: conclusion, conclusion, scenarios: [], current_value_per_share: index === 0 ? '100' : null,
+      value_discount: index === 0 ? '0' : null,
     }))
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
     const rows = html.split('<li>').slice(1)
@@ -276,7 +291,7 @@ describe('published opportunities', () => {
     expect(html).toContain('期待収益率（期間累計） 0%')
     expect(html).not.toContain('シナリオ別の1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
-    const unknown = render({ ...item, expected_return: null, value_discount: null })
+    const unknown = render({ ...item, expected_return: null, current_value_per_share: null, value_discount: null })
     expect(unknown).toContain('シナリオ別の1株損益（期間累計） 基本：10 USD（10%）')
     expect(unknown).not.toContain('次の定期開示')
     expect(unknown).not.toContain('期待収益率')
