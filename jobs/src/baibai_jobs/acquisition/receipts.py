@@ -222,9 +222,9 @@ def available_handoffs(
         watermark = watermarks.get(name)
         # An integrated intermediate receipt can still be missing from a stale input.
         # Only a never-integrated receipt is a newly out-of-order arrival.
-        # 個別受領IDで引用するMCP原本は、後着でも他の観測を置換しない。
+        # MCPの個別観測とJPXの個別開示は追加専用で、後着でも他の原本を置き換えない。
         entry["late_before_integrated"] = bool(
-            name != "economic-" + MARKET_GROUP
+            name not in {"economic-" + MARKET_GROUP, "jpx-financial-pdfs", "jpx-capital-actions"}
             and entry["integration"] is None
             and watermark
             and started < watermark
