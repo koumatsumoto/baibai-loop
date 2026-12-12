@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
+from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -175,6 +176,15 @@ class _IssuerPrices:
     context: dict[str, object]
 
 
+def _activity_prices(bars: Sequence[PriceBar], calendar: PriceCalendar) -> dict[date, float]:
+    # 終値の欠けた銘柄でも、末尾61本ではなく市場共通の起点から切り出す。
+    window = calendar.windows[60]
+    if window is None:
+        return {}
+    start = bisect_left(bars, window[0], key=lambda bar: bar.traded_at)
+    return {bar.traded_at: bar.price for bar in bars[start:]}
+
+
 def _read_market_price_inputs(
     path: Path, *, as_of: date, subjects: Sequence[str], master: MasterSnapshot | None
 ) -> _MarketPriceInputs:
@@ -265,7 +275,7 @@ def _read_market_price_inputs(
         if day_states.get(prepared.benchmark_ticker, {}).get(bar.traded_at) == "priced"
     }
     activity_benchmarks = {
-        ticker: {bar.traded_at: bar.price for bar in benchmarks.get(ticker, [])}
+        ticker: _activity_prices(benchmarks.get(ticker, []), path_calendar)
         for ticker in ETF_PRICE_BENCHMARKS
     }
     return _MarketPriceInputs(
@@ -316,7 +326,7 @@ def _issuer_prices(
                 relative = context["relative"] = {}
             if isinstance(relative, dict):
                 relative["market_conditioned_60d"] = shared.market_conditions.observe(
-                    prices={bar.traded_at: bar.price for bar in bars},
+                    prices=_activity_prices(bars, shared.calendar),
                     turnover=turnover,
                 )
             price = context.get("price")
@@ -533,9 +543,7 @@ def read_and_generate_models(
         _phase_progress("pdf_financials", phase_started)
         # Observe the price error only after all preceding disclosures succeeded.
         price_inputs = read_prices() if price_read is None else price_read.result()
-    monex_window = MonexGenerationWindow(
-        as_of=as_of, received_through=min(evaluation_time, market_snapshot.sealed_at)
-    )
+    monex_window = MonexGenerationWindow(as_of=as_of, received_through=cutoff)
     histories = read_observation_population(
         path,
         tickers=subjects,
