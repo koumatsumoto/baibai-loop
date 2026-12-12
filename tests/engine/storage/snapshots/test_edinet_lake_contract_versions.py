@@ -35,7 +35,7 @@ NOW = datetime(2026, 11, 16, tzinfo=UTC)
 def old_release(tmp_path, monkeypatch):
     narrow_release_policy(monkeypatch, datasets=(CURRENT.name,))
     source = tmp_path / "v2.sqlite"
-    with sqlite3.connect(source) as c:
+    with closing(sqlite3.connect(source)) as c, c:
         columns = ",".join(
             f"{column.name} {column.sqlite_type}" + ("" if column.nullable else " NOT NULL")
             for column in LEGACY.columns
@@ -114,7 +114,7 @@ def test_v2_hydrates_nulls_and_new_publication_is_v3(old_release, tmp_path):
             store=out,
             dataset_names=(CURRENT.name,),
         )
-    with sqlite3.connect(out) as c:
+    with closing(sqlite3.connect(out)) as c:
         assert c.execute(
             "SELECT asof_date,fcf_ttm,financing_lease_repayments_cash_effect,financing_noncontrolling_dividends_cash_effect FROM edinet_metrics ORDER BY asof_date"
         ).fetchall() == [("2026-10-01", 70, None, None), ("2026-11-16", 80, None, None)]

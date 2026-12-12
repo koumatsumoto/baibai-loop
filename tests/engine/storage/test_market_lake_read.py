@@ -2734,14 +2734,14 @@ def test_edinet_acquisition_scope_survives_dehydrate_and_hydrate(session, lake, 
     requested = FactsScope(
         date(2025, 1, 1), frozenset({"S100FAILED", "S100KEPT"}), frozenset({"a" * 64})
     )
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         merge_scope(connection, requested)
     release = resolve_current_release(
         _cache(lake).source, catalog=LAKE_DATASETS, policy=release_policy_for_profile("production")
     )
     dehydrate_market_store(path, release=release, catalog=LAKE_DATASETS)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         assert read_scope(connection) == requested
     _hydrate(session, lake, path)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         assert read_scope(connection) == requested
