@@ -21,7 +21,7 @@ export function SectionCard({ title, hint, description, meta, padded = false, ch
         <div className="min-w-0">
           {/* Keep the hint outside the heading's accessible name. */}
           <div className="flex items-center gap-1.5">
-            <CardTitle aria-level={2} role="heading">{title}</CardTitle>
+            <CardTitle aria-level={2} className="wrap-anywhere" role="heading">{title}</CardTitle>
             {hint !== undefined && <InfoHint label={title}>{hint}</InfoHint>}
           </div>
           {description !== undefined && <CardDescription className="mt-1">{description}</CardDescription>}

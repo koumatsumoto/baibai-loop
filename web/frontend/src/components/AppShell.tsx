@@ -2,7 +2,6 @@ import { Link, useLocation } from 'react-router'
 import { ExternalLink, FileText, LayoutDashboard, Settings } from 'lucide-react'
 
 import { BrandMark } from './BrandMark'
-import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import {
   DropdownMenu,
@@ -17,7 +16,7 @@ function DevMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button aria-label="開発メニュー" size="icon-sm" variant="ghost">
+        <Button aria-label="開発メニュー" className="ml-auto" size="icon-sm" variant="ghost">
           <Settings aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
@@ -50,7 +49,7 @@ export function AppShell() {
             return (
               <Link
                 aria-current={active ? 'page' : undefined}
-                className="route-choice flex min-h-10 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4 sm:text-sm"
+                className="route-choice flex min-h-10 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap px-1 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:px-4"
                 key={item.to}
                 to={activeHref ?? item.to}
               >
@@ -60,10 +59,7 @@ export function AppShell() {
             )
           })}
         </nav>
-        <div className="ml-auto flex shrink-0 items-center gap-3">
-          <Badge className="hidden font-mono text-[10px] tracking-wider sm:inline-flex" variant="secondary">READ ONLY</Badge>
-          <DevMenu />
-        </div>
+        <DevMenu />
       </div>
     </header>
   )
