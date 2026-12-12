@@ -692,10 +692,13 @@ def test_sector_can_keep_independent_metrics_without_one_short_return(tmp_path):
         sqlite_path=path,
         asof_date=_ASOF,
         history_weeks=1,
+        min_breadth_sample=2,
         read_current_master=_current_reader(
             _current_section({f"{ticker}0": sector for ticker, sector, _ in inputs})
         ),
     )
+    assert shared["points"][0]["breadth_sample_size"] == 2
+    assert shared["points"][0]["breadth_pct_above_ma20"] == 0.5
     observed = {row["sector_33"]: row for row in shared["sectors"]}
     assert list(observed) == ["小売業", "機械", "海運業"]
     assert observed["小売業"]["median_return_20d"] == 80.0 / 100.0 - 1
