@@ -38,14 +38,20 @@ OUTCOME_LABELS = {
 # optional view failure cannot hide a later publication-lease release failure.
 STEP_ORDER = (
     "smoke",
+    "validate-input",
     "setup",
+    "setup-uv",
     "sync",
+    "clock",
+    "source-plan",
     "lease-acquire",
     "pull",
     "economic-l1",
+    "market-plan",
     "hydrate",
     "source-integration",
     "edinet-metrics-acceptance",
+    "listing-master",
     "machine-publication",
     "source-seal",
     "economic-check",
@@ -530,7 +536,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = _urllib_transp
     if not failed_steps:
         if args.batch_exit_code == "":
             # The batch was never reached and no tracked step failed: an untracked
-            # one (such as checkout or setup-uv) did.
+            # one (such as checkout) did.
             failed_steps = ["pre-batch"]
         elif args.batch_exit_code != "0":
             failed_steps = [sanitize_one_line(notice.get("failed_stage") or "batch")]

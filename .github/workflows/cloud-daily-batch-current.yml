@@ -307,17 +307,23 @@ jobs:
             --economic-report-path "$RUNNER_TEMP/economic-integration/applied.json" \
             --batch-exit-code "${{ steps.batch.outputs.exit_code }}" \
             --smoke-outcome "${{ steps.smoke.outcome }}" \
+            --validate-input-outcome "${{ steps.validate-input.outcome }}" \
             --setup-outcome "${{ steps.setup.outcome }}" \
+            --setup-uv-outcome "${{ steps.setup-uv.outcome }}" \
             --sync-outcome "${{ steps.sync.outcome }}" \
+            --clock-outcome "${{ steps.clock.outcome }}" \
+            --source-plan-outcome "${{ steps.source-plan.outcome }}" \
             --lease-acquire-outcome "${{ steps.lease-acquire.outcome }}" \
-            --economic-l1-outcome "${{ steps.economic-l1.outcome }}" \
-            --economic-check-outcome "${{ steps.economic-check.outcome }}" \
             --pull-outcome "${{ steps.pull.outcome }}" \
+            --economic-l1-outcome "${{ steps.economic-l1.outcome }}" \
+            --market-plan-outcome "${{ steps.market-plan.outcome }}" \
             --hydrate-outcome "${{ steps.hydrate.outcome }}" \
-            --edinet-metrics-acceptance-outcome "${{ steps.edinet-metrics-acceptance.outcome }}" \
-            --machine-publication-outcome "${{ steps.batch.outcome }}" \
             --source-integration-outcome "${{ steps.source-integration.outcome }}" \
+            --edinet-metrics-acceptance-outcome "${{ steps.edinet-metrics-acceptance.outcome }}" \
+            --listing-master-outcome "${{ steps.listing-master.outcome }}" \
+            --machine-publication-outcome "${{ steps.batch.outcome }}" \
             --source-seal-outcome "${{ steps.source-seal.outcome }}" \
+            --economic-check-outcome "${{ steps.economic-check.outcome }}" \
             --source-check-outcome "${{ steps.source-check.outcome }}" \
             --portfolio-views-outcome "${{ steps.portfolio-views.outcome }}" \
             --lease-release-outcome "${{ steps.lease-release.outcome }}" \

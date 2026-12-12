@@ -165,8 +165,6 @@ def test_notifications_and_credentials_remain_scoped(steps, by_id):
     assert notify["if"] == "${{ always() }}"
     assert notify["continue-on-error"] == "true"
     assert "--publish-serving-outcome" not in notify["run"]
-    assert '--machine-publication-outcome "${{ steps.batch.outcome }}"' in notify["run"]
-    assert '--hydrate-outcome "${{ steps.hydrate.outcome }}"' in notify["run"]
     for obsolete in ("--publish-lake-outcome", "--upload-stores-outcome"):
         assert obsolete not in notify["run"]
     assert "${{ inputs." not in notify["run"]
@@ -181,13 +179,17 @@ def test_notifications_and_credentials_remain_scoped(steps, by_id):
     )
 
 
-def test_explicit_edinet_acceptance_outcome_reaches_the_existing_notifier(by_id):
+def test_named_daily_steps_reach_the_notifier_in_execution_order(by_id):
     from baibai_jobs.observability.discord import STEP_ORDER
 
-    step = "edinet-metrics-acceptance"
-    assert step in STEP_ORDER
-    assert step in by_id
-    assert f'--{step}-outcome "${{{{ steps.{step}.outcome }}}}"' in by_id["notify"]["run"]
+    tracked = {
+        step: "machine-publication" if step == "batch" else step
+        for step in by_id
+        if step not in {"cancellation", "notify"}
+    }
+    assert tuple(tracked.values()) == STEP_ORDER
+    for step, label in tracked.items():
+        assert f'--{label}-outcome "${{{{ steps.{step}.outcome }}}}"' in by_id["notify"]["run"]
 
 
 @pytest.mark.parametrize("exit_code", [0, 1, 2, 127])

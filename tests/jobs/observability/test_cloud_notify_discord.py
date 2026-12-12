@@ -408,16 +408,19 @@ def test_main_names_the_batch_stage_when_the_batch_itself_failed(
     assert "要確認工程: model-integration" in _sent(transport)
 
 
+@pytest.mark.parametrize(
+    "step", discord.STEP_ORDER[: discord.STEP_ORDER.index("machine-publication")]
+)
 def test_main_names_the_workflow_step_that_failed_before_the_batch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    _exit_code, transport = _run_main(
-        tmp_path, monkeypatch, "--setup-outcome", "success", "--sync-outcome", "failure"
-    )
-
-    assert _sent(transport).startswith("**[FAILED]")
-    assert "対象日: 未確定" in _sent(transport)
-    assert "要確認工程: sync" in _sent(transport)
+    _, transport = _run_main(tmp_path, monkeypatch, f"--{step}-outcome", "failure")
+    message = _sent(transport)
+    assert message.startswith("**[FAILED]")
+    assert "対象日: 未確定" in message
+    assert f"- 要確認工程: {step}" in message.splitlines()
+    assert "Machine・Lake公開 未実行" in message
+    assert "モデル生成" not in message
 
 
 def test_main_blames_pre_batch_when_no_tracked_step_failed_and_the_batch_never_ran(
@@ -636,16 +639,6 @@ def test_main_reports_all_post_publication_failures_without_losing_core_success(
     assert "工程結果: Machine・Lake公開 成功" in message
     assert f"保有・運用画面更新 {discord.step_label(view_outcome)}" in message
     assert "日本株のモデル生成: 3686社 / 18431件 / 探索母集団3686社" in message
-
-
-def test_main_names_the_failed_explicit_gate_before_model_generation(tmp_path, monkeypatch):
-    step = "edinet-metrics-acceptance"
-    _, transport = _run_main(tmp_path, monkeypatch, f"--{step}-outcome", "failure")
-    message = _sent(transport)
-    assert message.startswith("**[FAILED]")
-    assert f"- 要確認工程: {step}" in message.splitlines()
-    assert "Machine・Lake公開 未実行" in message
-    assert "モデル生成" not in message
 
 
 @pytest.mark.parametrize(
