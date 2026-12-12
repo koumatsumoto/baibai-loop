@@ -21,7 +21,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     )
     sector_model = GeneratedModel(
         subject=sector,
-        model_id="industry_trend",
+        model_id="industry_trends",
         calculation_revision="v1",
         payload={"growth": None},
     )
@@ -34,7 +34,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
             related_subject_basis={sector: "reported industry grouping"},
         ),
         peer: GenerationSubject(scope="stock", model_ids=(peer_model.model_id,)),
-        sector: GenerationSubject(scope="sector", model_ids=("industry_trend",)),
+        sector: GenerationSubject(scope="sector", model_ids=("industry_trends",)),
         "market": GenerationSubject(scope="market", model_ids=("market_context",)),
     }
     fixed = seed.model_copy(
@@ -73,7 +73,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     assert {(row["subject"], row["model_id"]) for row in packet["models"]} == {
         (subject, "technical_analysis"),
         (subject, "company_financials"),
-        (sector, "industry_trend"),
+        (sector, "industry_trends"),
         ("market", "market_context"),
     }
     assert packet["subject_plan"][subject]["related_subject_basis"] == {
@@ -92,3 +92,14 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     ).model_dump(mode="json")
     assert main([*args, "missing-issuer"]) == 1
     assert "no saved issuer observation" in capsys.readouterr().err
+
+    for shared, model_id in (("market", "market_context"), (sector, "industry_trends")):
+        for options in ([], ["--model", model_id]):
+            assert main([*args, shared, *options]) == 1
+            output = capsys.readouterr()
+            assert output.out == ""
+            assert "shared context instead of a stock" in output.err
+        assert main(["investment-judgment", "shared-context", *args[2:], shared]) == 0
+        assert json.loads(capsys.readouterr().out)["models"] == [
+            fixed.result(model_id, shared).model_dump(mode="json")
+        ]

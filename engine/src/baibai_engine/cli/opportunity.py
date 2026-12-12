@@ -160,6 +160,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         if saved is None:
             raise ValueError("generation not found for the requested market")
         metadata, rows = saved
+        metadata.require_stock_target(args.subject)
         row = next(rows, None)
         if row is None:
             raise ValueError("no saved observation for this subject and model")
