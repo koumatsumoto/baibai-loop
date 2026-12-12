@@ -135,8 +135,12 @@ def test_confirmation_anchor_is_verified_before_acceptance(tmp_path):
     record(raw, "B", 2)
     with closing(initialize_database(raw)) as conn, conn:
         conn.execute("UPDATE economic_source_record_confirmations SET content_sha256='bad'")
+    before = canonical.read_bytes()
     with pytest.raises(EconomicReceiptConflict, match="lost its period anchor"):
         accept_rechecks(raw, canonical, tmp_path / "accepted")
+    with pytest.raises(MergeError, match="lost its period anchor"):
+        merge_stores(raw, canonical)
+    assert canonical.read_bytes() == before
 
 
 def test_scoped_acquisition_context_does_not_duplicate_fred_content(tmp_path):
@@ -316,7 +320,7 @@ def test_publication_keeps_write_lock_and_rolls_back_fact_and_state_changes(tmp_
     record(local, "A", 3)
     before = local.read_bytes()
     accept = publication.accept_rechecks
-    save = publication.save_confirmation
+    merge = publication.merge_confirmations
 
     def accept_with_competing_writer(*args):
         with (
@@ -326,14 +330,14 @@ def test_publication_keeps_write_lock_and_rolls_back_fact_and_state_changes(tmp_
             writer.execute("BEGIN IMMEDIATE")
         return accept(*args)
 
-    def fail_final_state(connection, row):
+    def fail_final_state(connection, *args, **kwargs):
+        merge(connection, *args, **kwargs)
         path = connection.execute("PRAGMA database_list").fetchone()[2]
         if path == str(local):
             raise ValueError("injected final confirmation failure")
-        return save(connection, row)
 
     monkeypatch.setattr(publication, "accept_rechecks", accept_with_competing_writer)
-    monkeypatch.setattr(publication, "save_confirmation", fail_final_state)
+    monkeypatch.setattr(publication, "merge_confirmations", fail_final_state)
     with pytest.raises(MergeError, match="injected final confirmation failure"):
         reconcile_stores(canonical, local)
     assert local.read_bytes() == before

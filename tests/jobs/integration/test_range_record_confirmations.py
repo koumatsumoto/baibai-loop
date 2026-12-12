@@ -181,6 +181,12 @@ def test_range_confirmation_validation_checks_its_own_exact_anchor(tmp_path, dam
             )
         with pytest.raises(ValueError, match="scoped confirmation lost its period anchor"):
             validate_collection_confirmations(connection)
+    target = tmp_path / "target"
+    receive(target, "B", 1, day=DAY - timedelta(days=1))
+    before = target.read_bytes()
+    with pytest.raises(MergeError, match="scoped confirmation lost its period anchor"):
+        merge_stores(canonical, target)
+    assert target.read_bytes() == before
 
 
 def test_http_acquisition_preserves_same_value_clock_and_partial_range_failure(
