@@ -1,4 +1,4 @@
-import { Pie, PieChart, ResponsiveContainer, Tooltip, type TooltipContentProps } from 'recharts'
+import { Pie, PieChart, Tooltip, type TooltipContentProps } from 'recharts'
 
 import { formatYen } from '../lib/format'
 
@@ -30,13 +30,16 @@ export function AllocationTooltip({ active, payload }: Pick<TooltipContentProps,
 
 export default function AllocationChart({ allocation }: { allocation: { key: string; value: number; fill: string }[] }) {
   return (
-    <div className="flex h-full w-full aspect-video justify-center text-xs [&_.recharts-layer]:outline-hidden [&_.recharts-sector]:outline-hidden [&_.recharts-surface]:outline-hidden">
-      <ResponsiveContainer initialDimension={{ width: 320, height: 200 }}>
-        <PieChart accessibilityLayer>
-          <Tooltip content={AllocationTooltip} />
-          <Pie data={allocation} dataKey="value" innerRadius={80} isAnimationActive={false} nameKey="key" outerRadius={100} paddingAngle={2} stroke="var(--chart-edge)" strokeLinejoin="round" strokeWidth={1} />
-        </PieChart>
-      </ResponsiveContainer>
+    <div className="absolute inset-0 grid place-items-center text-xs">
+      <PieChart accessibilityLayer aria-label="資産配分" width={220} height={220}>
+        <Tooltip content={AllocationTooltip} />
+        <Pie
+          data={allocation} dataKey="value" nameKey="key" rootTabIndex={-1}
+          startAngle={90} endAngle={-270} innerRadius={80} outerRadius={100}
+          stroke="var(--chart-edge)" strokeLinejoin="round" strokeWidth={1}
+          isAnimationActive={false}
+        />
+      </PieChart>
     </div>
   )
 }
