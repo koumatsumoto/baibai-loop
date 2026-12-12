@@ -83,6 +83,14 @@ it('does not infer an invalid clock, swap markets, or hide good dates when a led
   expect(render()).not.toMatch(/private|記録なし|未公開|1970/)
 })
 
+it.each(['ledger_error', 'valuation_error'])('treats a %s without a message as an error, not an absent record', async field => {
+  const broken = { ...dashboard, [field]: '', valuation_as_of: null }
+  const { dates, update } = start(Response.json(broken), Response.json(jp), Response.json(us))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  expect(dates.ledger).toEqual(field === 'ledger_error' ? 'error' : { dateTime: dashboard.ledger_as_of })
+  expect(dates.valuation).toBe('error')
+})
+
 it('keeps the published markets available when the dashboard read fails', async () => {
   const { dates, update } = start(new Response(null, { status: 503 }), Response.json(jp), Response.json(us))
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
