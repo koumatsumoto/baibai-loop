@@ -22,22 +22,16 @@ def _validate_optional_date(value: str, *, label: str) -> None:
         raise WorkflowInputError(f"{label} must use YYYY-MM-DD")
 
 
-def validate_daily_input(
-    *,
-    asof: str,
-    edinet_metrics_acceptance: str = "",
-) -> None:
-    """Validate the manual daily-batch date and the bound EDINET acceptance date."""
-    _validate_optional_date(asof, label="asof")
-    if edinet_metrics_acceptance:
-        from baibai_jobs.integration.edinet_metric_acceptance import decode_acceptance
+def daily_acceptance_date(raw: str) -> str:
+    """Use the already validated comparison date; normal dispatch has no date."""
+    if not raw:
+        return ""
+    from baibai_jobs.integration.edinet_metric_acceptance import decode_acceptance
 
-        try:
-            acceptance = decode_acceptance(edinet_metrics_acceptance)
-        except (ValueError, TypeError) as exc:
-            raise WorkflowInputError("EDINET metric acceptance input is invalid") from exc
-        if acceptance["as_of"] != asof:
-            raise WorkflowInputError("EDINET acceptance requires the matching explicit date")
+    try:
+        return decode_acceptance(raw)["as_of"]
+    except (ValueError, TypeError) as exc:
+        raise WorkflowInputError("EDINET metric acceptance input is invalid") from exc
 
 
 def validate_watchdog_input(*, check_date: str) -> None:
@@ -50,7 +44,6 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     daily = subparsers.add_parser("daily")
-    daily.add_argument("--asof", default="")
     daily.add_argument("--edinet-metrics-acceptance", default="")
 
     watchdog = subparsers.add_parser("watchdog")
@@ -62,10 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.command == "daily":
-            validate_daily_input(
-                asof=args.asof,
-                edinet_metrics_acceptance=args.edinet_metrics_acceptance,
-            )
+            print(daily_acceptance_date(args.edinet_metrics_acceptance))
         else:
             validate_watchdog_input(check_date=args.check_date)
     except WorkflowInputError as exc:

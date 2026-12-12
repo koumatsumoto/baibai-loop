@@ -99,7 +99,6 @@ def test_ordinary_daily_applies_current_sources_without_edinet_migration_review(
     workflow, steps, by_id
 ):
     assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
-        "asof",
         "scope",
         "edinet_metrics_acceptance",
     }
@@ -314,10 +313,9 @@ def test_listing_pin_status_remains_part_of_github_success_gate(by_id):
         )
 
 
-def test_main_dispatch_only_offers_date_scope_and_edinet_cutover(workflow, by_id):
+def test_main_dispatch_only_offers_scope_and_edinet_cutover(workflow, by_id):
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     assert set(inputs) == {
-        "asof",
         "edinet_metrics_acceptance",
         "scope",
     }
@@ -333,12 +331,12 @@ def test_invalid_date_never_emits_workflow_outputs(tmp_path, steps, by_id):
     validate = by_id["validate-input"]
     assert all("secrets." not in str(step) for step in steps[: steps.index(validate) + 1])
     output = tmp_path / "outputs"
-    value = "2026-11-24\nasof=2099-01-01"
+    value = '{"as_of":"2026-11-24\\nasof=2099-01-01"}'
     result = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", validate["run"]],
         env={
             **os.environ,
-            "MANUAL_ASOF": value,
+            "EDINET_METRICS_ACCEPTANCE": value,
             "GITHUB_EVENT_NAME": "workflow_dispatch",
             "PYTHONPATH": str(ROOT / "jobs/src"),
             "GITHUB_OUTPUT": str(output),
@@ -363,9 +361,9 @@ def test_integration_date_uses_original_run_and_manual_clock(by_id, tmp_path):
     assert integration_target_date(morning, scheduled=True) == date(2026, 10, 23)
 
     # An explicit JP date does not consult run metadata or the machine clock.
-    assert by_id["clock"]["if"] == "${{ inputs.asof == '' }}"
+    assert by_id["clock"]["if"] == "${{ steps.validate-input.outputs.asof == '' }}"
     plan = by_id["source-plan"]
-    assert plan["env"]["MANUAL_ASOF"] == "${{ inputs.asof }}"
+    assert plan["env"]["MANUAL_ASOF"] == "${{ steps.validate-input.outputs.asof }}"
     output = tmp_path / "outputs"
     subprocess.run(
         ["bash", "-euo", "pipefail", "-c", plan["run"]],

@@ -2,48 +2,26 @@ from __future__ import annotations
 
 import pytest
 
-from baibai_jobs.integration.workflow_inputs import (
-    WorkflowInputError,
-    main,
-    validate_daily_input,
-)
+from baibai_jobs.integration.workflow_inputs import daily_acceptance_date, main
 
 
-@pytest.mark.parametrize("asof", ["", "2026-08-01"])
-def test_daily_accepts_schedule_and_exact_manual_date(asof: str) -> None:
-    validate_daily_input(asof=asof)
+def test_normal_daily_dispatch_does_not_override_the_run_clock(capsys):
+    assert daily_acceptance_date("") == ""
+    assert main(["daily"]) == 0
+    assert capsys.readouterr().out == "\n"
 
 
-@pytest.mark.parametrize(
-    "asof",
-    [
-        "20260801",
-        "2026-8-1",
-        "2026-02-30",
-        "$(printf injected)",
-        "`printf injected`",
-        "2026-08-01\nprintf injected",
-    ],
-)
-def test_daily_rejects_non_exact_or_shell_shaped_input(asof: str) -> None:
-    with pytest.raises(WorkflowInputError):
-        validate_daily_input(asof=asof)
+def test_cli_rejects_invalid_acceptance_without_echoing_input(capsys):
+    malformed = '{"as_of":"2026-08-01\\ninjected"}'
+    assert main(["daily", "--edinet-metrics-acceptance", malformed]) == 2
+    result = capsys.readouterr()
+    assert result.out == ""
+    assert "EDINET metric acceptance input is invalid" in result.err
+    assert malformed not in result.err
 
 
-def test_cli_reports_contract_without_echoing_malicious_value(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    malicious = "2026-08-01\nprintf injected"
-
-    code = main(["daily", "--asof", malicious])
-
-    captured = capsys.readouterr()
-    assert code == 2
-    assert "asof must use YYYY-MM-DD" in captured.err
-    assert malicious not in captured.err
-
-
-def test_daily_rejects_removed_retention_argument():
+@pytest.mark.parametrize("removed", ["--asof", "--preserve-existing-generations"])
+def test_daily_rejects_removed_arguments(removed: str):
     with pytest.raises(SystemExit) as error:
-        main(["daily", "--preserve-existing-generations", "false"])
+        main(["daily", removed, "2026-08-01"])
     assert error.value.code == 2

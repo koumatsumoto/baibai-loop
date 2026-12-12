@@ -1,6 +1,6 @@
 name: cloud-daily-batch
 # The watchdog reads the actual as-of from the terminal result.
-run-name: ${{ format('daily {0}', inputs.asof || '') }}
+run-name: daily
 
 on:
   schedule:
@@ -9,10 +9,6 @@ on:
     - cron: "43 13 * * *"
   workflow_dispatch:
     inputs:
-      asof:
-        description: "日本株のモデル基準日（YYYY-MM-DD）。通常は空欄。寄り前・取引中も前日指定は不要"
-        required: false
-        type: string
       scope:
         description: "daily: 通常の日米日次。saved-inputs: 米国取得を起動せず保存済み入力を統合。候補と観測を更新します。銘柄評価の作成・公開は別の操作です。"
         required: true
@@ -22,7 +18,7 @@ on:
           - daily
           - saved-inputs
       edinet_metrics_acceptance:
-        description: "【EDINET抽出の切替時のみ】事前比較済みの受入条件JSON。通常は空欄"
+        description: "【EDINET抽出の切替時のみ】基準日を含む事前比較済みの受入条件JSON。通常は空欄"
         required: false
         type: string
 
@@ -71,11 +67,11 @@ jobs:
       - name: Validate dispatch input
         id: validate-input
         env:
-          MANUAL_ASOF: ${{ inputs.asof }}
           EDINET_METRICS_ACCEPTANCE: ${{ inputs.edinet_metrics_acceptance }}
           PYTHONPATH: jobs/src
         run: |
-          python3 -m baibai_jobs.integration.workflow_inputs daily --asof "$MANUAL_ASOF" --edinet-metrics-acceptance "${EDINET_METRICS_ACCEPTANCE:-}"
+          asof=$(python3 -m baibai_jobs.integration.workflow_inputs daily --edinet-metrics-acceptance "${EDINET_METRICS_ACCEPTANCE:-}")
+          echo "asof=$asof" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: setup
@@ -93,7 +89,7 @@ jobs:
 
       - name: Pin the original integration run clock when no date was supplied
         id: clock
-        if: ${{ inputs.asof == '' }}
+        if: ${{ steps.validate-input.outputs.asof == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash jobs/scripts/original-run-clock.sh
@@ -101,7 +97,7 @@ jobs:
       - name: Fix the integration date
         id: source-plan
         env:
-          MANUAL_ASOF: ${{ inputs.asof }}
+          MANUAL_ASOF: ${{ steps.validate-input.outputs.asof }}
           RUN_CREATED_AT: ${{ steps.clock.outputs.created_at }}
         run: |
           asof="$MANUAL_ASOF"

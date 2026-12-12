@@ -43,7 +43,7 @@ from baibai_jobs.integration.edinet_metric_acceptance import (
     metric_result_sha256,
     verify_acceptance,
 )
-from baibai_jobs.integration.workflow_inputs import WorkflowInputError, validate_daily_input
+from baibai_jobs.integration.workflow_inputs import WorkflowInputError, daily_acceptance_date
 
 DAY = date(2026, 4, 1)
 AT = datetime(2026, 4, 1, 12, tzinfo=UTC)
@@ -257,13 +257,12 @@ def test_invalid_or_unbounded_conditions_are_rejected(raw):
         decode_acceptance(raw)
 
 
-def test_dispatch_validation_requires_matching_explicit_date(compared):
+def test_dispatch_uses_the_validated_acceptance_date(compared):
     raw = json.dumps(compared[2])
-    validate_daily_input(asof=DAY.isoformat(), edinet_metrics_acceptance=raw)
-    for asof in ("", (DAY - timedelta(days=1)).isoformat()):
-        with pytest.raises(WorkflowInputError):
-            validate_daily_input(asof=asof, edinet_metrics_acceptance=raw)
-    validate_daily_input(asof="")
+    assert daily_acceptance_date(raw) == DAY.isoformat()
+    assert daily_acceptance_date("") == ""
+    with pytest.raises(WorkflowInputError):
+        daily_acceptance_date('{"as_of":"20260401"}')
 
 
 def test_new_selection_clock_is_not_a_different_original_pair(compared):
@@ -297,8 +296,6 @@ def test_acceptance_validates_with_only_the_system_standard_library(compared):
             ),
             str(source),
             "daily",
-            "--asof",
-            DAY.isoformat(),
             "--edinet-metrics-acceptance",
             json.dumps(compared[2]),
         ],
@@ -306,3 +303,4 @@ def test_acceptance_validates_with_only_the_system_standard_library(compared):
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.decode() == f"{DAY.isoformat()}\n"
