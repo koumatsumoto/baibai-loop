@@ -218,7 +218,9 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
-米国株は問いによって配列が異なる。通常の候補（問いなし、`earning_power`、`operating_recovery`）は `candidates[].instrument_id`、全対象（`universe`）と材料不足（`input_gap`）は `subjects[].instrument_id` を読む。後者に `candidates` がないのは候補0件という意味ではない。点検で見つけた銘柄は個別に調査できるが、一覧にあるだけでは選抜実績に数えない。
+米国株は `candidates[].instrument_id` から候補を選ぶ。問いを省くと全候補が対象になる。[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)なら `earning_power`・`operating_recovery` で絞れる。テクニカルのみの選抜に財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
+
+米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。
 
 米国株の応答は1ページ最大24件で、割安順ではない。続きを調べるには、最初と同じコマンド・問い・Runsを使い、初回応答の `research_as_of`、`input_known_at`、`generation_id`、`screening_selection_id` を固定し、直前の `next_page` を渡す。
 
@@ -238,9 +240,11 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
   --subject "$SUBJECT" --runs-path "$PINNED_RUNS"
 ```
 
-個社の特定モデルだけが必要な場合に限って `--model` を付ける。その指定では共有の市場観測は返らない。観測は選抜済みの証明でも、売買可能な価格の証明でもない。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
+`--model` を指定すると個社のそのモデルだけを読み、共有の市場観測は返さない。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
 
-日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で候補・順位は変えない。
+観測は選抜済みの証明でも、売買可能な価格の証明でもない。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
+
+日本株の単体IFRS企業で、中間期のキャッシュ創出を調べるときだけ、上の単銘柄読取に `--edinet-cash-flow` を付ける。モデルは指定しないか、`--model company_financials` を使う。固定した世代に直前通期・当年中間の現物CSVがそろっていれば、同じR2の2原本だけから算術TTM（通期＋当年中間−比較中間）と各期の出典を返す。これは報告FCFや維持投資額ではない。連結・訂正・証拠不足は手で原典を調べる。通常読取は通信せず、補助額の欠測で候補・順位は変えない。
 
 <a id="company-research"></a>
 
@@ -552,7 +556,9 @@ uv run python -m baibai_jobs.integration.tradingview_receipts \
 <a id="jquants-native-operations"></a>
 ## J-Quants native L1
 
-取得はnative L1へ保存し、L2生成/公開と分ける。入口は`jquants-<source>-native`のinitialize/plan/acquire/resume/commit-work。初期化は原本のない新しい空namespaceだけで一度行い、head消失/移行失敗を空initializeで迂回しない。新plan/acquireは新directory、結果不明はresume、保存attemptは同directoryのcommit-workを使う。各source optionはhelpを参照する。
+`jquants-<source>-native` は原本をL1に保存する。L2の生成・公開は別工程。原本のない新しい空の保存先に限り、一度だけ `initialize` する。既存のheadの消失や移行失敗を初期化で回避しない。
+
+`plan` と `acquire` には新しい作業先を `--directory` で指定する。ただし、[銘柄一覧の `acquire --asof`](#master-native-l1)は作業先を自動で用意する。中断時の `resume` は保存先のheadを確認するだけで、取得は再開しない。受領記録（attempt）が手元にあれば、元の作業先で `commit-work` を実行する。
 
 | source | 明示取得範囲 |
 | --- | --- |
@@ -639,7 +645,9 @@ uv run baibai-jobs jquants-master-native acquire --asof "${FIRST_SESSION:?}" --a
 
 <a id="margin-alerts-native-l1"></a>
 <a id="short-sale-reports-native-l1"></a>
-**日々公表銘柄/空売り報告。** 取得窓と保持範囲の不足はplanで確認する。固定selection/sealを公開lineageまで渡し、正常空の全履歴0行と観測行を要求する公開policyを分ける。架空行で公開条件を通さない。
+**日々公表銘柄・空売り報告。** `--asof` は取得の終了日。[取得計画](../engine/src/baibai_engine/data_collection/providers/jquants/full_day_native.py)は直近の再照会に加え、保持範囲内の古い欠落・失敗・保留日も含む。特定の一日だけなら `--start` と `--asof` に同じ日を指定し、`plan` で対象日を確認する。
+
+`commit-work` の `unresolved` に失敗・保留が残っていないかを確かめる。公開まで同じ入力の識別情報（selection/seal）を引き継ぐ。正常な空応答も受領済みだが、全期間で0行なら[公開条件](src/baibai_jobs/publication/policy.py)を満たさない。架空の行を補わない。
 
 <a id="margin-interest-native-l1"></a>
 **週次/全銘柄日次信用残。** 日次取得はL1に残すが、通常のモデルや選抜は残高を使わないためMachineへの投影・公開はしない。個別の需給調査では必要な期間だけ下記のコマンドで読み出す。信用規制・空売り報告は別系列。取得・公表確認に必要なnative暦を先に保持する。planの暦不足を確認し、unknown_calendar_days/unknown_incomplete_requestsを休場にしない。週次は2026-09-18残高まで、日次は2026-09-25からを扱い、9月19〜24日の系列を作らない。

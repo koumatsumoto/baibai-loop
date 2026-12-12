@@ -188,6 +188,8 @@ def test_us_missing_or_mismatched_is_not_ready(mixed, capsys):
         ("--market", "US", "--screening-selection-id", _US, "--screening-page", "1"),
         ("--market", "US", "--compare-ticker", "1234"),
         ("--market", "US", "--discovery-question", "reported_assets"),
+        ("--market", "US", "--discovery-question", "earning_power"),
+        ("--market", "US", "--discovery-question", "operating_recovery"),
         ("--market", "US", "--scope", "review_positions"),
     ):
         assert _run(db, *flags) == 3, flags
