@@ -3,7 +3,7 @@
 import json
 from datetime import datetime, timedelta
 
-from tests.engine.data_collection.providers.jquants.test_calendar_native import AT, DAY, attempt
+from tests.helpers.calendar_native import AT, DAY, attempt
 from tests.helpers.r2_store import MemoryR2Store
 
 import baibai_engine.data_collection.providers.jquants.http as http
@@ -144,5 +144,14 @@ def test_final_calendar_quota_halts_price_master_and_remaining_market_gets(tmp_p
     setup(tmp_path, monkeypatch, client)
     assert not handoff._acquire_market_l1(DAY, tmp_path / "acquire")
     report = json.loads((tmp_path / "acquire/result.json").read_text())
-    assert all(value.get("halted") for value in report["independent_l1"].values())
+    sources = report["independent_l1"]
+    assert set(sources) == {
+        "market_calendar",
+        "daily_bars",
+        "master",
+        "margin_alerts",
+        "short_sale_reports",
+        "margin_interest",
+    }
+    assert all(value.get("halted") for value in sources.values())
     assert len(client.calls) == 1
