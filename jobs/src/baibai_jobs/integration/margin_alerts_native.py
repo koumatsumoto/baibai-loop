@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sqlite3
@@ -27,7 +26,6 @@ from baibai_engine.data_collection.providers.jquants.margin_alerts_native import
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.full_day_inputs import (
     read_full_day_input,
-    retain_full_day_input,
 )
 from baibai_engine.machine_analysis.generation.trading_activity_inputs import MARGIN_ALERTS_INPUT
 from baibai_engine.machine_analysis.observations.jquants_decode import (
@@ -41,7 +39,6 @@ from baibai_engine.machine_analysis.observations.trading_activity.jquants_contra
 from baibai_engine.machine_analysis.observations.trading_activity.snapshot_contracts import (
     JQUANTS_MARGIN_ALERTS,
 )
-from baibai_engine.primitives.json import canonical_json
 from baibai_engine.storage.json import write_json_atomic
 from baibai_engine.storage.objects.r2 import Boto3R2Store, ObjectStore
 from baibai_engine.storage.snapshots.models import DatasetManifest
@@ -53,15 +50,19 @@ from baibai_engine.storage.sqlite.source_cache.coverage import (
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
 from baibai_jobs.integration.native_projection_cache import (
     SavedProjectionRevisionMismatch,
-    require_current_saved_projection,
     reusable_projection_days,
 )
+from baibai_jobs.integration.trading_activity_selection import (
+    TradingActivitySelection,
+    calendar_days,
+    new_projection,
+    projection_status,
+)
 
-
-def _days(start: date, end: date) -> tuple[date, ...]:
-    if start > end:
-        raise ValueError("invalid margin alerts publication interval")
-    return tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
+_SELECTION = TradingActivitySelection(
+    MARGIN_ALERTS_INPUT, "jquants-margin-alerts", "publication_days"
+)
+saved_interval = _SELECTION.saved_interval
 
 
 def fixed_input(
@@ -73,66 +74,14 @@ def fixed_input(
     evaluated_at: datetime,
 ) -> InputSnapshot:
     """Fix requested publication days and current native state, not a projected population."""
-    head = fixed.value()
-    scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in _days(start, end)}
-    require_visible_full_day_scopes(scopes.values(), evaluated_at)
-    summary: dict[str, Any] = {
-        "selection_start": start.isoformat(),
-        "selection_end": end.isoformat(),
-        "evaluated_at": evaluated_at.isoformat(),
-        "publication_days": len(scopes),
-        "adopted_requests": sum(bool(scope.get("adopted")) for scope in scopes.values()),
-        "unavailable_days": sum(not scope.get("adopted") for scope in scopes.values()),
-        "failed_days": sum(bool(scope.get("failure")) for scope in scopes.values()),
-        "held_days": sum(bool(scope.get("held")) for scope in scopes.values()),
-    }
-    summary["raw_coverage_status"] = (
-        "partial"
-        if summary["unavailable_days"] or summary["failed_days"] or summary["held_days"]
-        else "complete"
-    )
-    descriptor = retain_full_day_input(
+    descriptor, _ = _SELECTION.retain(
         store,
-        {
-            "head_sha256": fixed.content_id,
-            "as_of": end.isoformat(),
-            "scopes": scopes,
-            "receipts": head["receipts"],
-            "summary": summary,
-        },
-        contract=MARGIN_ALERTS_INPUT,
+        head=fixed.value(),
+        head_sha256=fixed.content_id,
+        days=calendar_days(start, end),
+        evaluated_at=evaluated_at,
     )
-    digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
-    return InputSnapshot(
-        kind="native_l1",
-        reference="jquants-margin-alerts-" + digest,
-        sha256=digest,
-        descriptor=descriptor,
-    )
-
-
-def _descriptor(saved: InputSnapshot) -> dict[str, JsonValue]:
-    saved = InputSnapshot.model_validate_json(saved.model_dump_json())
-    if (
-        saved.kind != "native_l1"
-        or saved.descriptor is None
-        or saved.descriptor.get("format") != MARGIN_ALERTS_INPUT.input_format
-    ):
-        raise ValueError("a digest-verified native margin alerts input is required")
-    return saved.descriptor
-
-
-def saved_interval(saved: InputSnapshot) -> tuple[date, date]:
-    summary = _descriptor(saved)["summary"]
-    if not isinstance(summary, dict):
-        raise ValueError("margin alerts input requires its selection summary")
-    first, last = summary.get("selection_start"), summary.get("selection_end")
-    if not isinstance(first, str) or not isinstance(last, str):
-        raise ValueError("margin alerts input requires its selected publication interval")
-    start, end = date.fromisoformat(first), date.fromisoformat(last)
-    if start > end:
-        raise ValueError("invalid saved margin alerts interval")
-    return start, end
+    return _SELECTION.snapshot(descriptor)
 
 
 def materialize_saved_input(
@@ -149,62 +98,31 @@ def materialize_saved_input(
     including older application dates corrected in a later publication. A valid
     unfiltered response describes the designated subset, not all listed stocks.
     """
-    first, last = saved_interval(saved)
-    start, end = start or first, end or last
-    if not first <= start <= end <= last:
-        raise ValueError("requested interval is outside the saved margin alerts selection")
-    days = _days(start, end)
-    descriptor = _descriptor(saved)
-    summary = descriptor["summary"]
-    if not isinstance(summary, dict):
-        raise ValueError("margin alerts input requires its evaluation clock")
-    require_current_saved_projection(summary)
-    clock = summary.get("evaluated_at")
-    if not isinstance(clock, str):
-        raise ValueError("margin alerts input requires its evaluation clock")
-    evaluated_at = datetime.fromisoformat(clock)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("xb"):
-        pass  # Never modify an existing cache or a production SQLite path.
-    try:
-        with closing(open_connection(output)) as connection:
-            connection.execute("BEGIN")
-            scopes = _project_days(store, saved, connection, days=days)
-            _record_unresolved(connection, scopes, evaluated_at)
-            unresolved = uncovered_days(connection, MARGIN_ALERT_SOURCE, days)
-            result = {
-                "rows": connection.execute("SELECT COUNT(*) FROM jquants_margin_alerts").fetchone()[
-                    0
-                ],
-                "publication_days": len(days),
-                "unavailable_days": sum(not scope.get("adopted") for scope in scopes.values()),
-                "partial_days": sum(
-                    bool(scopes[day.isoformat()].get("adopted")) for day in unresolved
-                ),
-                "coverage_status": "partial" if unresolved else "complete",
-                "input_sha256": saved.sha256,
-            }
-            connection.commit()
-    except BaseException:
-        output.unlink(missing_ok=True)
-        raise
-    return result
+    descriptor, days, evaluated_at = _SELECTION.replay(saved, start=start, end=end)
+    with new_projection(output) as connection:
+        scopes = _project_days(store, descriptor, connection, days=days, evaluated_at=evaluated_at)
+        _record_unresolved(connection, scopes, evaluated_at)
+        unresolved = uncovered_days(connection, MARGIN_ALERT_SOURCE, days)
+        return {
+            "rows": connection.execute("SELECT COUNT(*) FROM jquants_margin_alerts").fetchone()[0],
+            _SELECTION.day_key: len(days),
+            "unavailable_days": sum(not scope.get("adopted") for scope in scopes.values()),
+            **projection_status(scopes, unresolved),
+            "input_sha256": saved.sha256,
+        }
 
 
 def _project_days(
     store: ObjectStore,
-    saved: InputSnapshot,
+    descriptor: dict[str, JsonValue],
     connection: sqlite3.Connection,
     *,
+    evaluated_at: datetime,
     days: tuple[date, ...],
 ) -> dict[str, Any]:
     """Replace only requested publication days; the caller owns the transaction."""
     if not days:
         return {}
-    descriptor = _descriptor(saved)
-    summary = descriptor["summary"]
-    assert isinstance(summary, dict)
-    evaluated_at = datetime.fromisoformat(str(summary["evaluated_at"]))
     selected = read_full_day_input(store, descriptor, days=days, contract=MARGIN_ALERTS_INPUT)
     scopes: dict[str, Any] = selected["scopes"]
     require_visible_full_day_scopes(scopes.values(), evaluated_at)
@@ -283,16 +201,21 @@ def model_input(
     retained = [date.fromisoformat(day) for day in head["scopes"]]
     first = min(retained, default=as_of - timedelta(days=7))
     last = max([as_of, *retained])
-    saved = fixed_input(store, fixed, start=first, end=last, evaluated_at=evaluated_at)
-    days = _days(first, last)
-    scopes = {day.isoformat(): head["scopes"].get(day.isoformat(), {}) for day in days}
+    days = calendar_days(first, last)
+    descriptor, scopes = _SELECTION.retain(
+        store,
+        head=head,
+        head_sha256=fixed.content_id,
+        days=days,
+        evaluated_at=evaluated_at,
+    )
     reusable = reusable_projection_days(
         store,
         previous,
         market=market,
         mirror_root=mirror_root,
         dataset=JQUANTS_MARGIN_ALERTS,
-        namespace="jquants-margin-alerts",
+        namespace=_SELECTION.namespace,
         contract=MARGIN_ALERTS_INPUT,
         scopes=scopes,
     )
@@ -339,28 +262,21 @@ def model_input(
             )
         _project_days(
             store,
-            saved,
+            descriptor,
             connection,
+            evaluated_at=evaluated_at,
             days=tuple(day for day in days if day not in reusable),
         )
         _record_unresolved(connection, scopes, evaluated_at)
         unresolved = uncovered_days(connection, MARGIN_ALERT_SOURCE, days)
-        descriptor = dict(_descriptor(saved))
         summary = descriptor["summary"]
         assert isinstance(summary, dict)
         descriptor["summary"] = {
             **summary,
             "projection_revision": JQUANTS_NUMERIC_PROJECTION_REVISION,
-            "coverage_status": "partial" if unresolved else "complete",
-            "partial_days": sum(bool(scopes[day.isoformat()].get("adopted")) for day in unresolved),
+            **projection_status(scopes, unresolved),
         }
-    digest = hashlib.sha256(canonical_json(descriptor).encode()).hexdigest()
-    return InputSnapshot(
-        kind="native_l1",
-        reference="jquants-margin-alerts-" + digest,
-        sha256=digest,
-        descriptor=descriptor,
-    )
+    return _SELECTION.snapshot(descriptor)
 
 
 def build_parser() -> argparse.ArgumentParser:

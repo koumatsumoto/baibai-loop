@@ -97,6 +97,9 @@ def test_fixed_projection_reuses_selection_and_finalizes_coverage_once(
         return connection
 
     monkeypatch.setattr(integration, "open_connection", traced_open)
+    monkeypatch.setattr(
+        "baibai_jobs.integration.trading_activity_selection.open_connection", traced_open
+    )
     saved = integration.model_input(
         store,
         fixed,
@@ -198,3 +201,27 @@ def test_projection_failure_rolls_back_existing_rows_and_coverage(tmp_path, sour
     with pytest.raises(LakePublishError, match="pack is unavailable"):
         integration.materialize_saved_input(store, saved, output=cold)
     assert not cold.exists()
+
+
+def test_fixed_replay_respects_digest_and_existing_file(tmp_path, source):
+    _, _, integration, helpers, owner_type = source
+    store = MemoryR2Store()
+    owner = owner_type(store, tmp_path / "native")
+    owner.initialize()
+    owner.commit([helpers.attempt("first")])
+    saved = integration.fixed_input(store, owner.fixed(), start=DAY, end=DAY, evaluated_at=AT)
+    existing = tmp_path / "existing.sqlite"
+    existing.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        integration.materialize_saved_input(store, saved, output=existing)
+    assert existing.read_bytes() == b"existing"
+
+    cold = tmp_path / "cold.sqlite"
+    saved.descriptor["summary"]["evaluated_at"] = (AT + timedelta(hours=1)).isoformat()
+    store.get_keys.clear()
+    store.head_keys.clear()
+    store.put_keys.clear()
+    with pytest.raises(ValueError, match="digest-matching fixed descriptor"):
+        integration.materialize_saved_input(store, saved, output=cold)
+    assert not cold.exists()
+    assert store.get_keys == store.head_keys == store.put_keys == []
