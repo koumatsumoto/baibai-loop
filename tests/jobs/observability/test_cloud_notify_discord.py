@@ -609,15 +609,16 @@ def test_successful_integration_notice_keeps_deferred_input_and_real_source_day(
 
 
 @pytest.mark.parametrize(
-    ("view_outcome", "lease_outcome", "label", "failed_steps"),
+    ("view_outcome", "lease_outcome", "seal", "label", "failed_steps"),
     [
-        ("failure", "success", "DEGRADED", "portfolio-views"),
-        ("success", "failure", "FAILED", "lease-release"),
-        ("failure", "failure", "FAILED", "portfolio-views / lease-release"),
+        ("failure", "success", "success", "DEGRADED", "portfolio-views"),
+        ("failure", "success", "skipped", "DEGRADED", "portfolio-views"),
+        ("success", "failure", "success", "FAILED", "lease-release"),
+        ("failure", "failure", "success", "FAILED", "portfolio-views / lease-release"),
     ],
 )
 def test_main_reports_all_post_publication_failures_without_losing_core_success(
-    tmp_path, monkeypatch, view_outcome, lease_outcome, label, failed_steps
+    tmp_path, monkeypatch, view_outcome, lease_outcome, seal, label, failed_steps
 ):
     notice = _notice(tmp_path / "notice.json")
     _, transport = _run_main(
@@ -627,6 +628,8 @@ def test_main_reports_all_post_publication_failures_without_losing_core_success(
         "0",
         "--machine-publication-outcome",
         "success",
+        "--source-seal-outcome",
+        seal,
         "--portfolio-views-outcome",
         view_outcome,
         "--lease-release-outcome",
@@ -639,6 +642,55 @@ def test_main_reports_all_post_publication_failures_without_losing_core_success(
     assert "工程結果: Machine・Lake公開 成功" in message
     assert f"保有・運用画面更新 {discord.step_label(view_outcome)}" in message
     assert "日本株のモデル生成: 3686社 / 18431件 / 探索母集団3686社" in message
+    assert ("cloud-materialize.yml" in message) == (label == "DEGRADED" and seal == "success")
+
+
+@pytest.mark.parametrize("source_check", ["success", "failure"])
+def test_view_recovery_does_not_dismiss_an_independent_source_failure(
+    tmp_path, monkeypatch, source_check
+):
+    report = tmp_path / "applied.json"
+    report.write_text(
+        json.dumps(
+            {
+                "handoffs": [
+                    {
+                        "entry": {"source": "jpx-earnings"},
+                        "result": {"acquisition_failures": [{"http_status": 503}]},
+                    }
+                ]
+            }
+        )
+    )
+    _, transport = _run_main(
+        tmp_path,
+        monkeypatch,
+        "--batch-exit-code",
+        "0",
+        "--machine-publication-outcome",
+        "success",
+        "--source-seal-outcome",
+        "success",
+        "--source-check-outcome",
+        source_check,
+        "--integration-report-path",
+        str(report),
+        "--portfolio-views-outcome",
+        "failure",
+        "--lease-release-outcome",
+        "success",
+        notice=_notice(tmp_path / "notice.json"),
+    )
+    message = _sent(transport)
+    assert "要確認: jpx-earnings / 取得失敗1件" in message
+    if source_check == "failure":
+        assert "[FAILED]" in message
+        assert "source-check / portfolio-views" in message
+        assert "cloud-materialize.yml" not in message
+    else:
+        assert "[DEGRADED]" in message
+        assert "保有・運用画面だけを復旧" in message
+        assert "この表示更新に日次の再実行" in message
 
 
 @pytest.mark.parametrize(
