@@ -771,9 +771,22 @@ class RepeatedObservationTest(unittest.TestCase):
         )
         return store, record, "LongVol", "jquants_all_issues_daily_margin", "long_vol", 5100
 
-    def test_required_margin_booleans_are_rejected_and_literal_zero_is_usable(self):
+    def test_weekly_and_daily_keep_both_sides_and_each_margin_volume(self):
+        for kind in ("weekly", "daily"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                db = Path(tmp) / "market.sqlite"
+                store, record, _, table, _, _ = self._case(kind, db)
+                self.assertEqual(store([record]), 1)
+                with closing(sqlite3.connect(db)) as connection:
+                    row = connection.execute(
+                        "SELECT long_vol, short_vol, long_std_vol, long_neg_vol, "
+                        f"short_std_vol, short_neg_vol, issue_type FROM {table}"
+                    ).fetchone()
+                self.assertEqual(row, (5000, 1000, 3000, 2000, 800, 200, "2"))
+
+    def test_invalid_required_margin_balances_are_rejected_and_zero_is_usable(self):
         for kind in ("daily", "alerts"):
-            for value in (False, True):
+            for value in (False, True, -1, float("inf")):
                 with self.subTest(kind=kind, value=value), tempfile.TemporaryDirectory() as tmp:
                     db = Path(tmp) / "market.sqlite"
                     store, record, field, table, column, _ = self._case(kind, db)

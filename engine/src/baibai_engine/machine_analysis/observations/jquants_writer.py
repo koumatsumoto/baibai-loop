@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Mapping
 from datetime import date, timedelta
-from math import isfinite
 from typing import Any
 
 from baibai_engine.machine_analysis.observations.normalization import (
@@ -42,15 +41,7 @@ def store_jquants_weekly_margin(
     week_end: date,
     fetched_at_utc: str | None = None,
 ) -> int:
-    """Persist one weekly balance date, including the fact that it was empty.
-
-    Not every week has a balance date; the exchange skips some, and asking for one
-    of those returns nothing. Recording the coverage row preserves what the fetch
-    observed. The bootstrap planner uses its timestamp and the publication calendar
-    to retry an empty response observed too early; an empty observed after
-    publication is final and is not fetched on every run. The row set for a date is
-    replaced whole, which is how a re-fetch corrects a prematurely stored week.
-    """
+    """Replace even an empty week; L1 plan_margin_interest_days owns publication retries."""
     require_weekly_series_balance_date(week_end)
     normalized = _weekly_margin_rows_with_quality(records, week_end)
     rows = normalized.rows
@@ -302,6 +293,18 @@ def _text_or_empty(value: Any) -> str:
     return (to_str_or_none(value) or "").strip()
 
 
+def _margin_volumes(record: Mapping[str, Any]) -> tuple[float | None, ...]:
+    # Both series use the same share columns, but only daily requires all six.
+    return (
+        to_float(record.get("LongVol")),
+        to_float(record.get("ShrtVol")),
+        to_float(record.get("LongStdVol")),
+        to_float(record.get("LongNegVol")),
+        to_float(record.get("ShrtStdVol")),
+        to_float(record.get("ShrtNegVol")),
+    )
+
+
 def _weekly_margin_rows_with_quality(
     records: Iterable[Mapping[str, Any]], week_end: date
 ) -> NormalizedRows:
@@ -323,12 +326,7 @@ def _weekly_margin_rows_with_quality(
             (
                 week_end.isoformat(),
                 ticker,
-                to_float(record.get("LongVol")),
-                to_float(record.get("ShrtVol")),
-                to_float(record.get("LongStdVol")),
-                to_float(record.get("LongNegVol")),
-                to_float(record.get("ShrtStdVol")),
-                to_float(record.get("ShrtNegVol")),
+                *_margin_volumes(record),
                 to_str_or_none(record.get("IssType")),
             )
         )
@@ -395,7 +393,7 @@ def _margin_alert_rows_with_quality(
             not first <= publication_date <= last
             or applied_date is None
             or publication_reason is None
-            or any(value is None or not isfinite(value) or value < 0.0 for value in core_balances)
+            or any(value is None or value < 0.0 for value in core_balances)
         ):
             rejected_count += 1
             continue
@@ -448,18 +446,9 @@ def _all_issues_daily_margin_rows_with_quality(
         if payload_date != balance_date.isoformat():
             rejected_count += 1
             continue
-        balances = (
-            to_float(record.get("LongVol")),
-            to_float(record.get("ShrtVol")),
-            to_float(record.get("LongStdVol")),
-            to_float(record.get("LongNegVol")),
-            to_float(record.get("ShrtStdVol")),
-            to_float(record.get("ShrtNegVol")),
-        )
+        balances = _margin_volumes(record)
         issue_type = to_str_or_none(record.get("IssType"))
-        if issue_type is None or any(
-            value is None or not isfinite(value) or value < 0.0 for value in balances
-        ):
+        if issue_type is None or any(value is None or value < 0.0 for value in balances):
             rejected_count += 1
             continue
         rows.append(
