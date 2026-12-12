@@ -65,6 +65,7 @@ from baibai_engine.storage.sqlite.source_cache.equity_web_import import (
     import_responses as equity_web_import_responses,
 )
 from baibai_engine.storage.sqlite.source_cache.lake_origin import read_lake_store_origin
+from baibai_engine.storage.sqlite.source_cache.schema import validate_current_schema
 from baibai_jobs.acquisition.external_assessments.cohorts import RunPlan
 from baibai_jobs.acquisition.external_assessments.identity import (
     PARTIAL_TERMINAL_FORMAT,
@@ -190,6 +191,7 @@ def _import_confirmed_originals(
                 uri = sqlite_path.resolve().as_uri() + "?mode=ro"
                 # Corrupt hydrated originals are canonical storage failures, not missing raw.
                 with closing(sqlite3.connect(uri, uri=True)) as conn:
+                    validate_current_schema(conn)
                     responses = equity_web_read_responses(conn, tuple(expected))
             digests = {item.receipt_id: equity_web_response_digest(item) for item in responses}
             if expected is not None and digests != expected:
@@ -212,7 +214,9 @@ def _import_confirmed_originals(
                 else:
                     previous[2].append(response.receipt_id)
                 selected_digests[response.receipt_id] = digests[response.receipt_id]
-            source_inserted += equity_web_import_responses(sqlite_path, responses)
+            # Acknowledged originals were read and matched in this very store.
+            if expected is None:
+                source_inserted += equity_web_import_responses(sqlite_path, responses)
             retained[0].update(
                 (item.received_at_utc.year, item.received_at_utc.month) for item in responses
             )

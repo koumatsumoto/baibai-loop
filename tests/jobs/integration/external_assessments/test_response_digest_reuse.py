@@ -69,20 +69,15 @@ def originals(tmp_path):
 
 @pytest.mark.parametrize("acknowledged", [False, True])
 def test_import_shares_each_bundle_digest_without_changing_receipts(
-    originals, monkeypatch, acknowledged
+    originals, mocker, acknowledged
 ):
     store, plan, stages, bundles, observations, expected, database = originals
     if acknowledged:
         for responses in bundles:
             import_responses(database, responses)
         store.values.clear()  # 既公開の原本はhydrate済みDBから読む。
-    calls = []
-
-    def counted(response):
-        calls.append(response.receipt_id)
-        return response_digest(response)
-
-    monkeypatch.setattr(integration, "equity_web_response_digest", counted)
+    digest_calls = mocker.spy(integration, "equity_web_response_digest")
+    imports = mocker.spy(integration, "equity_web_import_responses")
     retained, bundle_receipts = (set(), {}), {}
     actual = integration._import_confirmed_originals(
         store,
@@ -100,7 +95,10 @@ def test_import_shares_each_bundle_digest_without_changing_receipts(
     assert actual == (0 if acknowledged else len(digests), digests, observations)
     assert retained == (months, digests)
     assert bundle_receipts == expected
-    assert sorted(calls) == sorted(digests)
+    assert sorted(call.args[0].receipt_id for call in digest_calls.call_args_list) == sorted(
+        digests
+    )
+    assert imports.call_count == (0 if acknowledged else len(bundles))
 
 
 def test_selected_attempts_reuse_one_reader_only_until_the_next_cohort_write(
