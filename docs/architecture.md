@@ -21,7 +21,7 @@
 市場環境・世界の動向（GI）と個社の見通しは、[七つの観点](reference/stock-assessment.md#analysis-domain-integration)から**一つの銘柄の期待値**に結び付ける。多くの銘柄が共有する反復可能な市場観測はL2、金利や業界需要がこの会社の利益・倍率・シナリオの確からしさにどう伝わるかはL3が扱う。個社を先にL2で見つけて市場条件をL3で照合しても、市場変化から影響を受ける企業を探してもよい。GIを先に完了する工程や、七つの得点を足す規則は置かない。
 
 - **日本株**：企業財務、企業成長、テクニカル、外部評価、市場環境が日次の生成対象。個社と市場全体の観測は分ける。[数値外部評価](../jobs/OPERATIONS.md#external-assessment-acquisition)と[業種の相対動向](reference/model-observations.md#米国の半導体と広域市場の相対動向)は用途が異なる。TradingViewの個社観測や、産業・社会の変化が特定の企業に及ぼす影響は必要に応じてL3で調べる。実装済みの日次五モデルと、L3が個社を説明する七観点は同じものではない。
-- **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。適格な入力を世代・選抜として固定し、同じ立会・証券集合に対応するSEC入力があれば企業財務と財務・成長の調査候補も載せる。[調査入口](../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)は同じRunsを読む。取得と公開は独立するため、[新規採用・維持・未発行](../jobs/OPERATIONS.md#米国株の日次入力)を分ける。
+- **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。同じ立会に対応するSEC入力を[価格取得の対象銘柄ごとに照合](../jobs/src/baibai_jobs/integration/us_technical_publication.py)し、成長・営業回復からも候補を探す。一覧全体の一致は求めない。テクニカルだけでも発行できるため、[世代の更新](../jobs/OPERATIONS.md#米国株の日次入力)と[財務を調べた範囲](reference/screening-runtime.md#入力不足と品質)を分けて読む。
 - **判断の進め方**：[日米の候補から調べる](../jobs/OPERATIONS.md#reviewed-opportunities)か、指定銘柄を直接調べる。銘柄指定では選抜実績を要求しない。市場全体の判断を別に保存することも前提ではない。いずれも[同じ本文を独立査読した銘柄評価](../engine/src/baibai_engine/opportunities/model.py)を公開する。
 
 ### 現在の判断に必要なものだけを残す
