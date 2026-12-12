@@ -54,8 +54,11 @@ class ScreeningPublicationHeader:
         }
 
 
+type _StoredHeader = tuple[str, str, str, str, str]
+
+
 def parse_publication_header(
-    row: tuple[str, str, str, str, str],
+    row: _StoredHeader,
 ) -> ScreeningPublicationHeader:
     """Read the saved publication date and aware clocks without interpreting its body."""
     selection, published, generation, day, evaluated = row
@@ -107,7 +110,8 @@ def read_selection(
 ) -> ScreeningSelection | None:
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
-        row = _publication_data(connection, selection_id=selection_id, market=market)
+        header = find_publication_header(connection, selection_id=selection_id, market=market)
+        row = _publication_data(connection, header, market=market)
     return _decode_publication(row).selection if row is not None else None
 
 
@@ -155,13 +159,14 @@ def read_publication(
         return None
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
-        row = _publication_data(
+        header = find_publication_header(
             connection,
             selection_id=selection_id,
             as_of=as_of,
             known_at=known_at,
             market=market,
         )
+        row = _publication_data(connection, header, market=market)
     return _decode_publication(row) if row is not None else None
 
 
@@ -190,13 +195,25 @@ def read_case_publication_from_connection(
     market: GenerationMarket = "JP",
     expected_generation_id: str | None = None,
 ) -> tuple[datetime, str, ScreeningSelection] | None:
-    row = _publication_data(
+    header = find_publication_header(
         connection,
         selection_id=selection_id,
         known_at=known_at,
         market=market,
         expected_generation_id=expected_generation_id,
     )
+    saved = read_case_for_header(connection, header, market=market)
+    if saved is None:
+        return None
+    publication, digest = saved
+    return publication.published_at, digest, publication.selection
+
+
+def read_case_for_header(
+    connection: sqlite3.Connection, header: _StoredHeader | None, *, market: GenerationMarket
+) -> tuple[ScreeningPublication, str] | None:
+    """同じ読取transactionで絞り込んだ選抜と、検証済みの生成世代を対で返す。"""
+    row = _publication_data(connection, header, market=market)
     if row is None:
         return None
     identity, actual_time, generation, compressed = row
@@ -204,26 +221,13 @@ def read_case_publication_from_connection(
     digest = sha256(wire).hexdigest()
     parsed = parse_selection_json(wire)
     del wire
-    return actual_time, digest, _checked_selection(parsed, identity, generation)
+    selection = _checked_selection(parsed, identity, generation)
+    return ScreeningPublication(identity, actual_time, generation, selection), digest
 
 
 def _publication_data(
-    connection: sqlite3.Connection,
-    *,
-    selection_id: str | None = None,
-    as_of: date | None = None,
-    known_at: datetime | None = None,
-    market: GenerationMarket = "JP",
-    expected_generation_id: str | None = None,
+    connection: sqlite3.Connection, header: _StoredHeader | None, *, market: GenerationMarket
 ) -> tuple[str, datetime, GenerationMetadata, bytes] | None:
-    header = find_publication_header(
-        connection,
-        selection_id=selection_id,
-        as_of=as_of,
-        known_at=known_at,
-        market=market,
-        expected_generation_id=expected_generation_id,
-    )
     if header is None:
         return None
     identity, published, generation, _, _ = header
@@ -253,7 +257,7 @@ def find_publication_header(
     known_at: datetime | None = None,
     market: GenerationMarket = "JP",
     expected_generation_id: str | None = None,
-) -> tuple[str, str, str, str, str] | None:
+) -> _StoredHeader | None:
     """一覧と明示詳細で同じ時計・同じ発行物を選ぶ。本文は読まない。"""
     if known_at is not None and known_at.utcoffset() is None:
         raise ValueError("publication cutoff requires a UTC offset")

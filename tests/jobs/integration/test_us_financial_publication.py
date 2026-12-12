@@ -20,7 +20,7 @@ from baibai_engine.investment_judgment.workflow.us_selection_context import (
     read_us_discovery_context,
     require_saved_us_candidate,
 )
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel
+from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationMetadata
 from baibai_engine.machine_analysis.generation.query import read_generation
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecReportedDuration,
@@ -614,7 +614,7 @@ def test_published_input_gap_compares_release_clock_against_the_actual_short_clo
     ],
 )
 def test_cli_and_report_admission_use_same_saved_candidate_evidence(
-    tmp_path, capsys, reason, rebound, error
+    tmp_path, capsys, mocker, reason, rebound, error
 ):
     ready = _financial_input()
     target = ready.technical.rows[0].target
@@ -658,6 +658,8 @@ def test_cli_and_report_admission_use_same_saved_candidate_evidence(
                 )
 
     evidence_cutoff = datetime.now(UTC)
+    # 同じ読取中に、1社の根拠のために全銘柄の対象計画を再展開しない。
+    plan = mocker.spy(GenerationMetadata, "model_validate_json")
     capsys.readouterr()
     status = main(
         [
@@ -677,6 +679,7 @@ def test_cli_and_report_admission_use_same_saved_candidate_evidence(
         ],
         now=evidence_cutoff,
     )
+    assert plan.call_count == 1
     if error is None:
         assert status == 0
         assert loads(capsys.readouterr().out)["candidates"] == [expected]
@@ -698,6 +701,7 @@ def test_cli_and_report_admission_use_same_saved_candidate_evidence(
 
     if error is None:
         admit()
+        assert plan.call_count == 2
         if reason == "financial_only":
             with pytest.raises(ValueError, match="issuer differs"):
                 admit("0000000001")
