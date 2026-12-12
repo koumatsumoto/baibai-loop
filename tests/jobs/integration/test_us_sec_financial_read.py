@@ -306,7 +306,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     )
 
 
-@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v25"])
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v26"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -324,7 +324,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v26"
+    assert result.reference == bundle + ":recipe:native-fiscal-v27"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -882,23 +882,9 @@ def test_original_annual_cover_classifies_the_exact_stock_without_inventing_quar
         assert not corrected.operands_by_instrument
 
 
-def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sales_and_equity(
-    target, originals
-):
-    store, period, _, cutoff = originals
+def _replace_companyfacts(store, cik, facts, cutoff):
     saved = read_sec_intake_current(store)
-    assert saved is not None
-    cik, accession = period.filing.issuer_cik, period.filing.accession
     ref = saved.checkpoint.issuers[cik]
-    facts = json.loads(period.capture.body)
-    gaap = facts["facts"]["us-gaap"]
-    operating = gaap["OperatingIncomeLoss"]["units"]["USD"]
-    gaap["Revenues"]["units"]["USD"] = [
-        {**column, "val": 10 * column["val"]} for column in operating if column["accn"] == accession
-    ]
-    gaap["OperatingIncomeLoss"]["units"]["USD"] = [
-        column for column in operating if column["accn"] != accession
-    ]
     observed = capture_sec_edgar(
         SecEdgarQuery("companyfacts", cik),
         transport=sec._transport(facts),
@@ -910,6 +896,23 @@ def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sa
     write_sec_intake_current(
         store, saved.checkpoint.model_copy(update={"issuers": {cik: updated}}), previous=saved
     )
+
+
+def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sales_and_equity(
+    target, originals
+):
+    store, period, _, cutoff = originals
+    cik, accession = period.filing.issuer_cik, period.filing.accession
+    facts = json.loads(period.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    operating = gaap["OperatingIncomeLoss"]["units"]["USD"]
+    gaap["Revenues"]["units"]["USD"] = [
+        {**column, "val": 10 * column["val"]} for column in operating if column["accn"] == accession
+    ]
+    gaap["OperatingIncomeLoss"]["units"]["USD"] = [
+        column for column in operating if column["accn"] != accession
+    ]
+    _replace_companyfacts(store, cik, facts, cutoff)
     result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert result is not None
     by_name = {row.metric: row for row in result.sec.by_issuer[cik].periodic}
@@ -931,6 +934,52 @@ def test_native_replay_with_unreported_quarterly_operating_income_still_keeps_sa
     assert (
         projection.model.payload["issuer_observations"]["periodic"][0]["current"]["amount"] == "300"
     )
+
+
+@pytest.mark.parametrize("case", ["reconciled", "prior_mismatch", "missing_ytd"])
+def test_sec_quarterly_recovery_does_not_require_cumulative_operating_income(
+    target, originals, case
+):
+    store, period, _, cutoff = originals
+    cik = period.filing.issuer_cik
+    facts = json.loads(period.capture.body)
+    gaap = facts["facts"]["us-gaap"]
+    del gaap["Revenues"]
+    operating = gaap["OperatingIncomeLoss"]["units"]["USD"]
+    inclusive = "RevenueFromContractWithCustomerIncludingAssessedTax"
+    for tag, amounts in {
+        inclusive: (120, 100, 340, 320),
+        "CostOfGoodsAndServicesSold": (70, 65),
+        "GrossProfit": (50, 34 if case == "prior_mismatch" else 35),
+    }.items():
+        gaap[tag] = {"units": {"USD": [{**operating[i], "val": v} for i, v in enumerate(amounts)]}}
+    del operating[2:4]  # No YTD income: fiscal dates are witnessed by revenue, not a TTM guess.
+    if case == "missing_ytd":
+        gaap[inclusive]["units"]["USD"].pop()
+    _replace_companyfacts(store, cik, facts, cutoff)
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    if case == "missing_ytd":
+        assert result is None
+        return
+    assert result is not None
+    instrument = "us:alpaca:class-c"
+    assert result.operands_by_instrument[instrument].annual is None
+    projection = project_us_listing_financials(
+        instrument,
+        ("XNAS", "GOOG"),
+        price_session=target.price_session,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    )
+    sales = next(row for row in result.sec.by_issuer[cik].periodic if row.metric == "revenue")
+    if case == "prior_mismatch":
+        assert sales.current == sales.prior == "unmapped_concept_or_unit"
+        assert not projection.discovery.admits_research
+    else:
+        assert sales.current.concept == sales.prior.concept == f"us-gaap:{inclusive}"
+        assert (sales.current.amount, sales.prior.amount) == (120, 100)
+        assert projection.discovery.growth.matched_paths == ("operating_recovery",)
 
 
 def _observe_amendment(store, report_end, *, received_at, form="10-K/A", document="amendment.htm"):
