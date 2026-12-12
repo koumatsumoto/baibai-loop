@@ -21,7 +21,6 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsPage,
     JQuantsRequest,
     complete_request,
-    page_envelope,
 )
 from baibai_engine.data_collection.providers.jquants.full_day_native import FullDayObjectStore
 from baibai_engine.data_collection.providers.jquants.native_index import (
@@ -140,16 +139,7 @@ def _content(
         date.fromisoformat(request.params["from"]),
         date.fromisoformat(request.params["to"]),
     )
-    rows: list[dict[str, Any]] = []
-    extras = []
-    for page in request.pages:
-        payload = page_envelope(page)
-        rows.extend(payload["data"])
-        extra = {
-            key: value for key, value in payload.items() if key not in {"data", "pagination_key"}
-        }
-        if extra:
-            extras.append(extra)
+    rows, extras = request.content_parts()
     grouped: dict[date, list[dict[str, Any]]] = {}
     divisions: dict[date, str] = {}
     valid_range = True

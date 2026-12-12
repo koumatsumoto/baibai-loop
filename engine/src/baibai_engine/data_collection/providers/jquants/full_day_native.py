@@ -29,7 +29,6 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
     RetainedRequest,
     complete_request,
     complete_request_with_records,
-    page_envelope,
 )
 from baibai_engine.data_collection.providers.jquants.native_objects import (
     _digest,
@@ -93,16 +92,7 @@ def full_day_content_facts(request: JQuantsRequest, contract: FullDayContract) -
     envelope fields do not change content; non-pagination envelope fields remain.
     Exact page bytes, queries and timestamps are retained for changed requests.
     """
-    rows: list[dict[str, Any]] = []
-    extras = []
-    for page in request.pages:
-        payload = page_envelope(page)
-        rows.extend(payload["data"])
-        extra = {
-            key: value for key, value in payload.items() if key not in {"data", "pagination_key"}
-        }
-        if extra:
-            extras.append(extra)
+    rows, extras = request.content_parts()
     day = _day(request, contract)
     if (key := contract.response_day_key) is not None and any(
         _declares_other_day(row.get(key), day) for row in rows
