@@ -5,7 +5,9 @@ import pytest
 from baibai_engine.machine_analysis.models.company_financials.metrics.capital import (
     _normalize_summaries_with_status,
 )
-from baibai_engine.machine_analysis.models.company_financials.metrics.periods import _carry_forward
+from baibai_engine.machine_analysis.models.company_financials.metrics.periods import (
+    _latest_non_null_row,
+)
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
 )
@@ -273,7 +275,7 @@ def test_ambiguous_intermediate_basis_does_not_guess_a_per_share_value():
     assert normalized.shares_outstanding == 100 / 0.51
     assert normalized.total_assets == 900
     assert normalized.unresolved_actual_fields == ("bps",)
-    assert _carry_forward(result.summaries, "bps", normalized) == (None, None)
+    assert _latest_non_null_row(result.summaries, "bps") is None
     assert result.basis_adjustments[0]["bps_conversion_factor"] is None
 
 

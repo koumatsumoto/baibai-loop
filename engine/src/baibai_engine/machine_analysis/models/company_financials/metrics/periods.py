@@ -48,15 +48,15 @@ def _latest_consistent_actual(
         return None
     period = max(map(accounting_period_identity, candidates))
     period_rows = [row for row in candidates if accounting_period_identity(row) == period]
-    basis_rows = reporting_basis_rows(period_rows)
-    latest = latest_disclosure_candidates(
-        basis_rows
-        if basis_rows and (not fields or not set(fields) <= _ISSUER_CAPITAL_FIELDS)
-        else period_rows
-    )
-    if (not fields or not set(fields) <= _ISSUER_CAPITAL_FIELDS) and len(
-        {(statement_basis(row), accounting_standard(row)) for row in latest}
-    ) != 1:
+    # 発行済株式数・自己株式数は発行体単位。その他の実績は連結・単体を混ぜない。
+    issuer_capital_only = bool(fields) and set(fields) <= _ISSUER_CAPITAL_FIELDS
+    if not issuer_capital_only:
+        period_rows = reporting_basis_rows(period_rows) or period_rows
+    latest = latest_disclosure_candidates(period_rows)
+    if (
+        not issuer_capital_only
+        and len({(statement_basis(row), accounting_standard(row)) for row in latest}) != 1
+    ):
         return None
     for field in fields:
         if any(field in row.unresolved_actual_fields for row in latest):
@@ -103,30 +103,22 @@ def _latest_actual_row(
     *,
     field_names: Sequence[str] = (),
 ) -> JQuantsFinancialSummary | None:
-    required = tuple(field_names) or ACTUAL_FIELDS
+    if not field_names:
+        return _latest_consistent_actual(_actual_rows(summaries), ())
     candidates = [
         summary
         for summary in summaries
-        if (
-            all(
-                getattr(summary, field_name) is not None
-                or field_name in summary.unresolved_actual_fields
-                for field_name in required
-            )
-            if field_names
-            else bool(summary.unresolved_actual_fields)
-            or any(getattr(summary, field_name) is not None for field_name in required)
+        if all(
+            getattr(summary, field) is not None or field in summary.unresolved_actual_fields
+            for field in field_names
         )
     ]
-    selected = _latest_consistent_actual(candidates, required if field_names else ())
-    if selected is not None and field_names and not set(field_names) <= _ISSUER_CAPITAL_FIELDS:
+    selected = _latest_consistent_actual(candidates, field_names)
+    if selected is not None and not set(field_names) <= _ISSUER_CAPITAL_FIELDS:
         # Partial corrections may omit this field while changing its basis.
         # Check the source period, not a newer quarter that legitimately carries it.
-        period_rows = [
-            row
-            for row in summaries
-            if accounting_period_identity(row) == accounting_period_identity(selected)
-        ]
+        period = accounting_period_identity(selected)
+        period_rows = [row for row in summaries if accounting_period_identity(row) == period]
         if not latest_reporting_basis_matches(period_rows, selected):
             return None
     return selected
@@ -189,21 +181,6 @@ _PER_SHARE_FIELDS = frozenset(
         "dividend_year_end",
     }
 )
-
-
-def _carry_forward(
-    summaries: Sequence[JQuantsFinancialSummary],
-    field_name: str,
-    latest: JQuantsFinancialSummary | None,
-) -> tuple[float | None, int | None]:
-    """直近の非null行から値を取り、実績の基準行が確定した場合だけ開示日の差を添える。"""
-    source = _latest_actual_row(summaries, field_names=(field_name,))
-    if source is None:
-        return None, None
-    value = getattr(source, field_name)
-    assert value is not None
-    lag = max(0, (latest.disclosed_at - source.disclosed_at).days) if latest is not None else None
-    return float(value), lag
 
 
 def _latest_summary(summaries: Sequence[JQuantsFinancialSummary]) -> JQuantsFinancialSummary | None:

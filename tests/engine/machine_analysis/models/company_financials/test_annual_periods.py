@@ -685,6 +685,12 @@ def test_late_older_period_correction_does_not_change_current_balance_carry():
     assert current_missing.total_assets == 1000.0
     assert current_missing.equity_ratio == 0.5
     assert current_missing.cash_eq == 60.0
+    assert current_missing.cash_eq_source is not None
+    assert current_missing.cash_eq_source["disclosure_number"] == annual.disclosure_number
+    assert current_missing.cash_eq_source["period_type"] == "FY"
+    assert current_missing.cash_eq_source["period_start"] == annual.period_start.isoformat()
+    assert current_missing.cash_eq_source["disclosed_at"] == annual.disclosed_at.isoformat()
+    assert current_missing.cash_eq_source["period_end"] == annual.period_end.isoformat()
     assert current_missing.bs_carry_forward_fields == "cash_eq,equity_to_asset_ratio,total_assets"
     assert (
         current_missing.bs_carry_forward_lag_days

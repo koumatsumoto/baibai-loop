@@ -25,7 +25,6 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.models imp
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.periods import (
     _accounting_observation_key,
-    _carry_forward,
     _latest_actual_row,
     _latest_complete_row,
     _latest_non_null_row,
@@ -124,24 +123,28 @@ def build_financial_snapshot(
     cfo_row = _latest_actual_row(summaries, field_names=("cfo",))
     # 予想通知や遅れて届いた旧期の訂正は、当期BSの繰越基準を進めない。
     latest_actual = _latest_actual_row(reporting_basis_rows(summaries))
-    cash_eq, cash_eq_lag = _carry_forward(summaries, "cash_eq", latest_actual)
-    total_assets, total_assets_lag = _carry_forward(summaries, "total_assets", latest_actual)
-    equity_to_asset_ratio, eq_ratio_lag = _carry_forward(
-        summaries, "equity_to_asset_ratio", latest_actual
-    )
-    bps, bps_lag = _carry_forward(summaries, "bps", latest_actual)
+    # 欠測項目ごとに繰越元が異なる。値・経過日数・出典は必ず同じ行から取る。
+    cash_eq_row = _latest_non_null_row(summaries, "cash_eq")
+    assets_row = _latest_non_null_row(summaries, "total_assets")
+    ratio_row = _latest_non_null_row(summaries, "equity_to_asset_ratio")
+    bps_row = _latest_non_null_row(summaries, "bps")
+    cash_eq = cash_eq_row.cash_eq if cash_eq_row else None
+    total_assets = assets_row.total_assets if assets_row else None
+    bps = bps_row.bps if bps_row else None
     carried_lags = {
-        "bps": bps_lag,
-        "cash_eq": cash_eq_lag,
-        "total_assets": total_assets_lag,
-        "equity_to_asset_ratio": eq_ratio_lag,
+        name: max(0, (latest_actual.disclosed_at - row.disclosed_at).days)
+        for name, row in (
+            ("bps", bps_row),
+            ("cash_eq", cash_eq_row),
+            ("total_assets", assets_row),
+            ("equity_to_asset_ratio", ratio_row),
+        )
+        if latest_actual is not None and row is not None
     }
     bs_carry_forward_fields = ",".join(
-        sorted(name for name, lag in carried_lags.items() if lag is not None and lag > 0)
+        sorted(name for name, lag in carried_lags.items() if lag > 0)
     )
-    bs_carry_forward_lag_days = max(
-        (lag for lag in carried_lags.values() if lag is not None), default=None
-    )
+    bs_carry_forward_lag_days = max(carried_lags.values(), default=None)
     reported_dividend = _reported_dividend(summaries, adjustment_events, asof_date)
     dividend_forecast = latest_forecast_source(summaries, dividend=True)
     per_forward = (
@@ -220,7 +223,6 @@ def build_financial_snapshot(
         same_state_equity_yen = (
             common_equity_row.total_assets * common_equity_row.equity_to_asset_ratio
         )
-    bps_row = _latest_non_null_row(summaries, "bps")
     bps_period_shares = _book_period_shares(historical_capital, bps_row)
     # 同一状態の円経路へ直しても、その組がより新しい BPS より古ければstaleな資本を
     # 復活させる。2経路のうち新しい観測を先に選び、同日または円経路が新しい場合だけ
@@ -327,7 +329,7 @@ def build_financial_snapshot(
         cfo=cfo_row.cfo if cfo_row else None,
         cfo_source=_reported_source(cfo_row, "cfo"),
         cash_eq=cash_eq,
-        cash_eq_source=_reported_source(_latest_non_null_row(summaries, "cash_eq"), "cash_eq"),
+        cash_eq_source=_reported_source(cash_eq_row, "cash_eq"),
         total_assets=total_assets,
         same_state_equity_yen=same_state_equity_yen,
         book_equity=book_equity,
@@ -339,7 +341,7 @@ def build_financial_snapshot(
         # 開示された自己資本比率をそのまま使う。`equity` は非支配株主持分を含む純資産なので
         # `equity / total_assets` は自己資本比率にならない。比率が観測できないときは None へ
         # 落とし、純資産比率で代用しない。非支配株主持分が大きい銘柄ほど過大評価になる。
-        equity_ratio=equity_to_asset_ratio,
+        equity_ratio=ratio_row.equity_to_asset_ratio if ratio_row else None,
         ocf_yield=_safe_ratio(ocf_ttm, latest_market_cap),
         net_cash=net_cash,
         net_cash_to_market_cap=_safe_ratio(net_cash, latest_market_cap),
