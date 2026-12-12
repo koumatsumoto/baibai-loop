@@ -24,6 +24,9 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FullDayL1,
 )
 from baibai_engine.data_collection.providers.jquants.http import JQuantsHTTP
+from baibai_engine.data_collection.providers.jquants.market_rules import (
+    MARKET_REVISION_OVERLAP_DAYS,
+)
 from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
 from baibai_engine.storage.json import write_json_atomic
 
@@ -45,7 +48,7 @@ def log_target_receipt(
 def acquire_full_day_native(
     owner: FullDayL1[Any, Any],
     *,
-    start: date,
+    start: date | None,
     end: date,
     revision_overlap_days: int,
     client: JQuantsHTTP,
@@ -124,7 +127,7 @@ def acquire_full_day_native(
 
 
 def build_parser(
-    description: str, *, prog: str, directory_required: bool = True
+    description: str, *, prog: str, directory_required: bool = True, publication_day: bool = False
 ) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=prog, description=description)
     parser.add_argument(
@@ -132,8 +135,16 @@ def build_parser(
     )
     parser.add_argument("--directory", type=Path, required=directory_required)
     parser.add_argument("--start", type=date.fromisoformat)
-    parser.add_argument("--end", type=date.fromisoformat)
-    parser.add_argument("--revision-overlap-days", type=int, default=7)
+    parser.set_defaults(publication_day=publication_day)
+    if publication_day:
+        # Both publication series cover calendar days, including holidays.
+        parser.add_argument("--asof", dest="end", metavar="ASOF", type=date.fromisoformat)
+        parser.set_defaults(revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS)
+    else:
+        parser.add_argument("--end", type=date.fromisoformat)
+        parser.add_argument(
+            "--revision-overlap-days", type=int, default=MARKET_REVISION_OVERLAP_DAYS
+        )
     return parser
 
 
@@ -148,6 +159,12 @@ def native_main(
 ) -> int:
     args = parser.parse_args(argv)
     try:
+        if args.command in {"plan", "acquire"}:
+            if args.publication_day:
+                if args.end is None:
+                    raise ValueError("--asof is required")
+            elif args.start is None or args.end is None:
+                raise ValueError("--start and --end are required")
         # Native writers read back bytes and ETag themselves after every PUT.
         with closing(
             store_factory(
@@ -182,8 +199,6 @@ def native_main(
                 print(json.dumps({**result, "unresolved": unresolved}, sort_keys=True))
                 return int(bool(unresolved))
             else:
-                if args.start is None or args.end is None:
-                    raise ValueError("--start and --end are required")
                 if args.command == "plan":
                     days = owner.fixed().plan(
                         start=args.start,

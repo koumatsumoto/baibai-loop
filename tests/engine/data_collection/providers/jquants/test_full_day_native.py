@@ -15,45 +15,50 @@ from baibai_engine.data_collection.providers.jquants.margin_alerts_native import
 )
 from baibai_engine.data_collection.providers.jquants.margin_alerts_native import (
     MarginAlertsL1,
-    plan_margin_alert_days,
 )
 from baibai_engine.data_collection.providers.jquants.margin_interest_native import (
     PREFIX as INTEREST_PREFIX,
 )
 from baibai_engine.data_collection.providers.jquants.margin_interest_native import MarginInterestL1
+from baibai_engine.data_collection.providers.jquants.market_rules import (
+    MARKET_REVISION_OVERLAP_DAYS,
+)
 from baibai_engine.data_collection.providers.jquants.short_sale_reports_native import (
     PREFIX as REPORTS_PREFIX,
 )
 from baibai_engine.data_collection.providers.jquants.short_sale_reports_native import (
     ShortSaleReportsL1,
-    plan_short_sale_days,
 )
 
 _publication_days = pytest.mark.parametrize(
-    ("owner_type", "sample", "plan_days"),
+    ("owner_type", "sample"),
     [
-        pytest.param(MarginAlertsL1, alerts, plan_margin_alert_days, id="margin_alerts"),
-        pytest.param(ShortSaleReportsL1, reports, plan_short_sale_days, id="short_sale_reports"),
+        pytest.param(MarginAlertsL1, alerts, id="margin_alerts"),
+        pytest.param(ShortSaleReportsL1, reports, id="short_sale_reports"),
     ],
 )
 
 
 @_publication_days
 def test_first_plan_is_eight_inclusive_calendar_days_without_calendar_or_l2(
-    tmp_path, owner_type, sample, plan_days
+    tmp_path, owner_type, sample
 ):
     owner = owner_type(MemoryR2Store(), tmp_path)
     owner.initialize()
-    assert plan_days(owner.fixed(), asof=sample.DAY) == tuple(
-        sample.DAY - timedelta(days=i) for i in range(7, -1, -1)
-    )
+    assert owner.fixed().plan(
+        start=None, end=sample.DAY, revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS
+    ) == tuple(sample.DAY - timedelta(days=i) for i in range(7, -1, -1))
     with pytest.raises(ValueError, match="interval"):
-        plan_days(owner.fixed(), asof=sample.DAY, start=sample.DAY + timedelta(days=1))
+        owner.fixed().plan(
+            start=sample.DAY + timedelta(days=1),
+            end=sample.DAY,
+            revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS,
+        )
 
 
 @_publication_days
 def test_empty_history_anchor_gaps_failure_and_same_clock_remain_in_plan(
-    tmp_path, owner_type, sample, plan_days
+    tmp_path, owner_type, sample
 ):
     owner = owner_type(MemoryR2Store(), tmp_path)
     owner.initialize()
@@ -72,7 +77,9 @@ def test_empty_history_anchor_gaps_failure_and_same_clock_remain_in_plan(
     )
     owner.commit([sample.attempt("ambiguous-a", day=first + timedelta(days=3))])
     owner.commit([sample.attempt("ambiguous-b", day=first + timedelta(days=3), rows=[])])
-    planned = plan_days(owner.fixed(), asof=sample.DAY)
+    planned = owner.fixed().plan(
+        start=None, end=sample.DAY, revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS
+    )
     assert first not in planned
     assert first + timedelta(days=1) in planned
     assert first + timedelta(days=2) in planned

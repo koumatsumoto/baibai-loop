@@ -16,9 +16,6 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     read_full_day_requests,
     verify_migrated_full_day_receipts,
 )
-from baibai_engine.data_collection.providers.jquants.market_rules import (
-    MARKET_REVISION_OVERLAP_DAYS,
-)
 from baibai_engine.storage.objects.r2 import ObjectStore
 
 PREFIX = "l1/jquants/short-sale-reports/v1/"
@@ -44,20 +41,6 @@ class FixedShortSaleReportsL1(FixedFullDayL1):
 
 class ShortSaleReportsL1(FullDayL1[ShortSaleReportsAttempt, FixedShortSaleReportsL1]):
     fixed_type = FixedShortSaleReportsL1
-
-
-def plan_short_sale_days(
-    fixed: FixedShortSaleReportsL1, *, asof: date, start: date | None = None
-) -> tuple[date, ...]:
-    """Refresh seven preceding calendar days and recover gaps since retained history.
-
-    An initial run starts at asof minus seven days. Retained normal-empty days
-    establish coverage, while failure/held days remain retryable. DiscDate is the
-    requested disclosure day, not CalcDate or a margin publication date. Neither
-    a market calendar nor L2 row quality enters this plan. An explicit start
-    permits finite backfill.
-    """
-    return fixed.plan(start=start, end=asof, revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS)
 
 
 def read_short_sale_requests(

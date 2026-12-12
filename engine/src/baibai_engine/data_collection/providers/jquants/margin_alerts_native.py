@@ -16,9 +16,6 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     read_full_day_requests,
     verify_migrated_full_day_receipts,
 )
-from baibai_engine.data_collection.providers.jquants.market_rules import (
-    MARKET_REVISION_OVERLAP_DAYS,
-)
 from baibai_engine.storage.objects.r2 import ObjectStore
 
 PREFIX = "l1/jquants/margin-alerts/v1/"
@@ -38,19 +35,6 @@ class FixedMarginAlertsL1(FixedFullDayL1):
 
 class MarginAlertsL1(FullDayL1[MarginAlertsAttempt, FixedMarginAlertsL1]):
     fixed_type = FixedMarginAlertsL1
-
-
-def plan_margin_alert_days(
-    fixed: FixedMarginAlertsL1, *, asof: date, start: date | None = None
-) -> tuple[date, ...]:
-    """Refresh seven preceding calendar days and recover gaps since retained history.
-
-    An initial run starts at asof minus seven days. Retained normal-empty days
-    establish coverage, while failure/held days remain retryable. No all-issues
-    population, balance-date lag, market calendar or observation quality enters
-    this source's publication-date plan. An explicit start permits finite backfill.
-    """
-    return fixed.plan(start=start, end=asof, revision_overlap_days=MARKET_REVISION_OVERLAP_DAYS)
 
 
 def read_margin_alert_requests(
