@@ -58,7 +58,6 @@ def test_saved_input_cli_rebuilds_same_rows_and_shortages_without_latest_head(
 ):
     monkeypatch.setenv("BAIBAI_LAKE_QUERY_PROFILE", query_profile)
     store = MemoryR2Store()
-    store.close = lambda: None
     owner = FinancialL1(store, tmp_path / "native")
     owner.initialize()
     first = attempt(

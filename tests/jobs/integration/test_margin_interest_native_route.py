@@ -27,7 +27,6 @@ def test_native_market_commits_all_sources_without_legacy_lake(tmp_path, monkeyp
     from baibai_jobs.integration import source_handoff as route
 
     store = MemoryR2Store()
-    store.close = lambda: None
     asof = date(2026, 9, 28)
     first = asof - timedelta(days=230)
     fixed_calendar = calendar(store, tmp_path / "calendar", first, asof)

@@ -111,11 +111,7 @@ def test_fulfilled_master_handoff_uses_the_current_receipt_if_head_changes(tmp_p
 def test_commit_work_does_not_turn_saved_empty_into_fulfilled_master(tmp_path, monkeypatch, capsys):
     import baibai_jobs.acquisition.jquants_master_native as command
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     owner = MasterL1(store, tmp_path)
     owner.initialize()
     acquire_master_native(owner, start=DAY, end=DAY, client=Client([]), clock=lambda: AT)
@@ -134,11 +130,7 @@ def test_commit_work_reads_selected_shared_pack_once(tmp_path, monkeypatch, caps
         MasterAttempt,
     )
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     owner = MasterL1(store, tmp_path)
     owner.initialize()
     days = [DAY + timedelta(days=offset) for offset in range(5)]
@@ -232,7 +224,6 @@ def test_native_explicit_dates_do_not_refetch_fulfilled_cohort_dates(tmp_path, m
     acquire_master_native(
         owner, start=DAY, end=DAY, client=Client([{"Code": "13010"}]), clock=lambda: AT
     )
-    store.close = lambda: None
     monkeypatch.setattr(jquants_master_native, "Boto3R2Store", lambda **_: store)
     monkeypatch.chdir(tmp_path)
 

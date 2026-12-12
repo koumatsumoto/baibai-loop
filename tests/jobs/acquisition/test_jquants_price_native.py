@@ -312,11 +312,7 @@ def test_price_commits_before_an_independent_source_failure(
         jquants_master_native,
     )
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     PriceL1(store, tmp_path / "init").initialize()
     native_market_dependencies(store, tmp_path, monkeypatch)
     monkeypatch.setattr(handoff, "FINANCIAL_HISTORY_DAYS", 0)
@@ -586,11 +582,7 @@ def test_price_cli_acquisition_replay_and_fixed_head_rebuild(tmp_path, monkeypat
     from baibai_jobs.acquisition import jquants_price_native as acquisition
     from baibai_jobs.integration import price_native as integration
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     monkeypatch.setattr(acquisition, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(integration, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(acquisition, "JQuantsHTTP", lambda _: Client())
@@ -646,11 +638,7 @@ def test_native_storage_or_writer_failure_stops_before_other_sources(
     import baibai_jobs.integration.source_handoff as handoff
     from baibai_engine.storage.objects.r2 import LakeCASConflict, R2Error
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     native_market_dependencies(store, tmp_path, monkeypatch)
     monkeypatch.setattr(handoff, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(http, "JQuantsHTTP", lambda _: Client())

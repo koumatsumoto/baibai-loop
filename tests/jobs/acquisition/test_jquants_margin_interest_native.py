@@ -495,11 +495,7 @@ def test_commit_work_never_calls_empty_balance_success_and_uses_saved_calendar(
 ):
     from baibai_jobs.acquisition import jquants_margin_interest_native as module
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     owner = MarginInterestL1(store, tmp_path / "work")
     owner.initialize()
     cal = calendar(store, tmp_path / "cal", day, day)
@@ -620,11 +616,7 @@ def test_cli_bounded_research_and_saved_input_without_current_heads(
     from baibai_jobs.acquisition import jquants_margin_interest_native as acquisition
     from baibai_jobs.integration import margin_interest_native as integration
 
-    class Store(MemoryR2Store):
-        def close(self):
-            pass
-
-    store = Store()
+    store = MemoryR2Store()
     calendar(store, tmp_path / "calendar", DAY, DAY)
     monkeypatch.setattr(acquisition, "Boto3R2Store", lambda **_: store)
     monkeypatch.setattr(integration, "Boto3R2Store", lambda **_: store)

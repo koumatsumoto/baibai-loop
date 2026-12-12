@@ -22,7 +22,6 @@ from baibai_engine.data_collection.providers.jquants.contracts import (
 
 def setup(tmp_path, monkeypatch, client):
     store = MemoryR2Store()
-    store.close = lambda: None
     CalendarL1(store, tmp_path / "initialize").initialize()
     from baibai_jobs.acquisition import (
         jquants_margin_alerts_native,
