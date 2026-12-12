@@ -27,7 +27,6 @@ def test_stage_uses_packet_source_and_only_reserves_old_scheduled_ids(
     tmp_path, monkeypatch, stage, packet_source, allowed
 ):
     store = MemoryR2Store()
-    monkeypatch.setattr(store, "close", lambda: None, raising=False)
     monkeypatch.setattr(source_handoff, "Boto3R2Store", lambda **_: store)
     output = tmp_path / "github-output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))

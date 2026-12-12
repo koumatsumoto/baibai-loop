@@ -33,7 +33,6 @@ def _lake_pointer():
 
 def _store_and_lease(tmp_path, monkeypatch, *, lease_now=None):
     remote = MemoryR2Store()
-    monkeypatch.setattr(remote, "close", lambda: None, raising=False)
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: remote)
     seed_machine_current(remote, _lake_pointer())
     # Real JPX dataset readback is covered separately; these cases isolate pair/lease writes.

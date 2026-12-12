@@ -56,7 +56,6 @@ def test_daily_plan_does_not_list_or_read_retained_article_stages(tmp_path, monk
         return iter_objects(prefix)
 
     monkeypatch.setattr(store, "iter_objects", trace)
-    monkeypatch.setattr(store, "close", lambda: None, raising=False)
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: store)
     store.get_keys.clear()
     store.head_keys.clear()

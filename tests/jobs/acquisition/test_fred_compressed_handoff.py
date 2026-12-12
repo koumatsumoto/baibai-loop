@@ -484,7 +484,6 @@ def test_current_cli_stages_only_zstd_and_daily_leaves_old_raw_untouched(
     assert not store.head_keys
 
     monkeypatch.setattr(handoff, "Boto3R2Store", lambda **kwargs: store)
-    monkeypatch.setattr(store, "close", lambda: None, raising=False)
     outputs = tmp_path / "github-output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
     command = ["stage-fred", "--stage-id", STAGE, "--directory", str(directory)]

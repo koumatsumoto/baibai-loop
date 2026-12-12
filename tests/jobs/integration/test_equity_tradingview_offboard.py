@@ -48,7 +48,6 @@ def test_daily_plan_skips_old_equity_tv_inbox_without_consuming_it(tmp_path, mon
     remote.head_keys.clear()
     remote.get_keys.clear()
     remote.put_keys.clear()
-    monkeypatch.setattr(remote, "close", lambda: None, raising=False)
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: remote)
     monkeypatch.setattr(sources, "available_ready", lambda _: ([], []))
     monkeypatch.setattr(
@@ -108,7 +107,6 @@ def test_saved_old_tv_report_cannot_write_or_seal_current_data(tmp_path, monkeyp
     _stage(remote, "tradingview-current", "tradingview")
     original = dict(remote.values)
     remote.put_keys.clear()
-    monkeypatch.setattr(remote, "close", lambda: None, raising=False)
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: remote)
     work = tmp_path / "integration"
     work.mkdir()
