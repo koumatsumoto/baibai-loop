@@ -44,6 +44,7 @@ def test_service_writes_and_reads_real_temporary_stores_without_losing_prior_row
 
     wire.reply = full_response
     results = refresh_sources(source_ids, db_path=database, start=START, end=END)
+    assert [r.source_id for r in results] == source_ids
     assert all(isinstance(r, SourceRefreshSuccess) for r in results)
     conn = open_read_only_connection(database)
     try:
@@ -67,6 +68,7 @@ def test_service_writes_and_reads_real_temporary_stores_without_losing_prior_row
         conn.close()
     wire.reply = lambda sid, url: (403, {}, {})
     failures = refresh_sources(source_ids, db_path=database, start=START, end=END)
+    assert [r.source_id for r in failures] == source_ids
     assert all(isinstance(r, SourceRefreshFailure) for r in failures)
     conn = open_read_only_connection(database)
     try:

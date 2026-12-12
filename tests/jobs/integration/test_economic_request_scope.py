@@ -45,5 +45,6 @@ def test_economic_request_scope_closes_before_generation_or_on_failure(
         assert events.index("economic-scope-exit") < events.index("generate")
         assert events.index("economic-scope-exit") < events.index("publish")
     assert events.count("economic-scope-enter") == events.count("economic-scope-exit") == 1
-    assert events.index("economic-scope-enter") < events.index("retain")
-    assert events.index("economic-scope-enter") < events.index("economic-scope-exit")
+    rebuild = events.index("rebuild-failed" if failure else "rebuild")
+    assert events.index("economic-scope-enter") < events.index("retain") < rebuild
+    assert rebuild < events.index("economic-scope-exit")
