@@ -1,4 +1,4 @@
-"""既存native-document storeへMCP応答を保持する。schema追加や日次TV充足変更は不要。"""
+"""市場データのMCP応答を取得時刻・要求内容とともに原本ストアへ保存する。"""
 
 from __future__ import annotations
 
