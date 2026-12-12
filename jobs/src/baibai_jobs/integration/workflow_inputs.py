@@ -29,7 +29,7 @@ def daily_acceptance_date(raw: str) -> str:
     from baibai_jobs.integration.edinet_metric_acceptance import decode_acceptance
 
     try:
-        return decode_acceptance(raw)["as_of"]
+        return str(decode_acceptance(raw)["as_of"])
     except (ValueError, TypeError) as exc:
         raise WorkflowInputError("EDINET metric acceptance input is invalid") from exc
 
