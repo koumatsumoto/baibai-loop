@@ -69,7 +69,6 @@ def test_repository_path_gate_rejects_runtime_literal_outside_owner(tmp_path: Pa
         "README.md",
         "AGENTS.md",
         "SECURITY.md",
-        "stores/README.md",
         "tests/fixtures/edinet/README.md",
     ],
 )
@@ -97,6 +96,8 @@ def test_markdown_link_gate_does_not_walk_ignored_trees(tmp_path, monkeypatch, i
     ignored_tree = tmp_path / ignored / "nested"
     ignored_tree.mkdir(parents=True)
     (ignored_tree / "README.md").write_text("[excluded](missing.md)\n")
+    if ignored == "stores":
+        (ignored_tree.parent / "README.md").write_text("[local](missing.md)\n")
     owned = tmp_path / "web/frontend/src/guide.md"
     owned.parent.mkdir(parents=True)
     owned.write_text("[owned](missing.md)\n")
