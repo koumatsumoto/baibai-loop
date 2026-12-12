@@ -28,6 +28,7 @@ from baibai_engine.storage.snapshots.models import (
     ReleaseManifest,
     canonical_lake_model_bytes,
     load_lake_model_json,
+    validate_dataset_contract,
     validate_release_policy,
 )
 from baibai_engine.storage.snapshots.objects import LocalMirrorSource
@@ -61,14 +62,17 @@ def _dataset_payload(
     coverage_start: str = "2026-08-01",
     population_count: int | None = 100,
     rows: int = 456,
+    layer: LakeLayer | None = None,
+    version: int | None = None,
 ) -> dict[str, object]:
     contract = LAKE_DATASETS[dataset]
-    version = contract.contract_version
+    layer = contract.layer if layer is None else layer
+    version = contract.contract_version if version is None else version
     partition_values = {"year": 2026}
     if contract.partition_grain == "month":
         partition_values["month"] = 8
     key = canonical_object_key(
-        layer=contract.layer,
+        layer=layer,
         dataset=dataset,
         contract_version=version,
         partition_values=partition_values,
@@ -78,7 +82,7 @@ def _dataset_payload(
     return {
         "manifest_version": 2,
         "dataset": dataset,
-        "layer": contract.layer,
+        "layer": layer,
         "contract_version": version,
         "build_id": "20260812T123456Z-58d3057a-build",
         "sources": [],
@@ -172,29 +176,7 @@ def test_edinet_document_lists_manifest_round_trips_as_required_l2() -> None:
 def test_dataset_manifest_rejects_wrong_contract_layer_with_valid_object_key(
     dataset: str, wrong_layer: LakeLayer
 ) -> None:
-    payload = _dataset_payload(dataset=dataset)
-    payload["layer"] = wrong_layer
-    partitions = payload["partitions"]
-    assert isinstance(partitions, list)
-    partition = partitions[0]
-    assert isinstance(partition, dict)
-    objects = partition["objects"]
-    assert isinstance(objects, list)
-    lake_object = objects[0]
-    assert isinstance(lake_object, dict)
-    assert isinstance(partition["values"], dict)
-    assert isinstance(lake_object["sha256"], str)
-    lake_object["key"] = canonical_object_key(
-        layer=wrong_layer,
-        dataset=dataset,
-        contract_version=LAKE_DATASETS[dataset].contract_version,
-        partition_values=partition["values"],
-        partition_by=LAKE_DATASETS[dataset].partition_by,
-        content_sha256=lake_object["sha256"],
-    )
-
-    from baibai_engine.storage.snapshots.models import validate_dataset_contract
-
+    payload = _dataset_payload(dataset=dataset, layer=wrong_layer)
     with pytest.raises(ValueError, match="dataset layer does not match its current contract"):
         validate_dataset_contract(
             DatasetManifest.model_validate_json(json.dumps(payload)), LAKE_DATASETS[dataset]
@@ -1142,26 +1124,8 @@ def test_mixed_jquants_release_rejects_previous_contract(
         catalog=LAKE_DATASETS,
         policy=release_policy_for_profile("production"),
     )
-    old_payload = _dataset_payload(dataset=legacy_dataset)
-    old_payload["contract_version"] = old_version
-    partitions = old_payload["partitions"]
-    assert isinstance(partitions, list)
-    partition = partitions[0]
-    assert isinstance(partition, dict)
-    objects = partition["objects"]
-    assert isinstance(objects, list)
-    lake_object = objects[0]
-    assert isinstance(lake_object, dict)
-    assert isinstance(partition["values"], dict)
-    assert isinstance(lake_object["sha256"], str)
-    lake_object["key"] = canonical_object_key(
-        layer="l2_processed",
-        dataset=legacy_dataset,
-        contract_version=old_version,
-        partition_values=partition["values"],
-        partition_by=LAKE_DATASETS[legacy_dataset].partition_by,
-        content_sha256=lake_object["sha256"],
-    )
+    assert LAKE_DATASETS[legacy_dataset].layer == "l2_processed"
+    old_payload = _dataset_payload(dataset=legacy_dataset, version=old_version)
     mixed = {**manifests, legacy_dataset: _load_dataset(old_payload)}
     with pytest.raises(ValueError, match="this reader accepts only"):
         validate_release_policy(

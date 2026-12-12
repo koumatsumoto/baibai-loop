@@ -1,5 +1,3 @@
-"""Only content-addressed JSON uses the single bounded GET contract."""
-
 import hashlib
 
 import pytest
