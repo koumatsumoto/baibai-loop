@@ -306,7 +306,7 @@ def test_latest_period_needs_its_own_matching_public_index(target, originals):
     )
 
 
-@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v26"])
+@pytest.mark.parametrize("previous_recipe", ["", ":recipe:native-fiscal-v27"])
 def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_change(
     target, originals, monkeypatch, previous_recipe
 ):
@@ -324,7 +324,7 @@ def test_native_selection_reopens_reported_annual_and_quarter_periods_on_recipe_
     assert result is not None
     bundle = previous.reference.partition(":recipe:")[0]
     assert previous.reference == bundle + previous_recipe
-    assert result.reference == bundle + ":recipe:native-fiscal-v27"
+    assert result.reference == bundle + ":recipe:native-fiscal-v28"
     later = read_fixed_us_sec_financial(
         store, target, cutoff=cutoff + timedelta(seconds=1), previous_reference=previous.reference
     )
@@ -409,9 +409,12 @@ def test_first_financial_replay_reuses_only_the_exact_submissions_receipt(
         )
     assert len(fetched) == 2
     fetched.clear()
+    industry = Mock(wraps=reader.observe_sec_issuer_industry)
+    monkeypatch.setattr(reader, "observe_sec_issuer_industry", industry)
     monkeypatch.setattr(reader, "_MAX_REUSED_SUBMISSIONS_BYTES", preclose.size)
     first = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
     assert len(fetched) == (1 if financial_source == "same" else 2)
+    assert industry.call_count == 1  # Even a second receipt can have identical bytes.
     assert first == baseline
     if financial_source == "rewritten_offset":
         assert first is None
@@ -540,6 +543,72 @@ def test_profit_margin_uses_the_issuer_industry_or_reconciled_filing_basis(
     )
     assert ("operating_recovery" in projection.discovery.growth.matched_paths) is (expected is True)
     assert "profit_growth" in projection.discovery.growth.matched_paths
+
+
+@pytest.mark.parametrize(
+    ("roster_sic", "period_sic", "later", "expected"),
+    [
+        (None, "7370", "period", True),
+        ("6021", "7370", "period", True),
+        ("7370", "6021", "period", False),
+        ("7370", "4700", "period", None),
+        ("7370", "6021", "roster", True),
+        ("7370", "6021", "tie", None),
+        ("7370", "7370", "tie", True),
+        (None, None, "period", None),
+    ],
+)
+def test_quarter_recovery_uses_the_latest_observed_sic_without_rebinding_the_listing(
+    target, originals, roster_sic, period_sic, later, expected
+):
+    store, period, _, cutoff = originals
+    cik = period.filing.issuer_cik
+    facts = json.loads(period.capture.body)
+    # TTM is exactly zero: an improving margin is the only possible discovery route.
+    facts["facts"]["us-gaap"]["OperatingIncomeLoss"]["units"]["USD"][3]["val"] = 210
+    _replace_companyfacts(store, cik, facts, period.capture.received_at)
+    saved = read_sec_intake_current(store)
+    proof = saved.checkpoint.identity
+    issuer = saved.checkpoint.issuers[cik]
+
+    def with_sic(ref, sic, at):
+        raw = read_saved_sec_json(store, ref, SecEdgarQuery("submissions", cik))
+        body = json.dumps({**json.loads(raw.body), "sic": sic}).encode()
+        return _save_sec_original(store, replace(raw, body=body, received_at=at))
+
+    roster_at = target.price_close_at if later == "period" else cutoff
+    period_at = issuer.submissions.received_at if later == "roster" else cutoff
+    roster = with_sic(proof.submissions[cik], roster_sic, roster_at)
+    updated = with_sic(issuer.submissions, period_sic, period_at)
+    checkpoint = saved.checkpoint.model_copy(
+        update={
+            "identity": proof.model_copy(update={"submissions": {cik: roster}}),
+            "issuers": {cik: issuer.model_copy(update={"submissions": updated})},
+        }
+    )
+    write_sec_intake_current(store, checkpoint, previous=saved)
+    if later == "period":
+        before = read_fixed_us_sec_financial(
+            store, target, cutoff=cutoff - timedelta(microseconds=1), previous_reference=None
+        )
+        assert before is None
+    result = read_fixed_us_sec_financial(store, target, cutoff=cutoff, previous_reference=None)
+    assert result is not None
+    instrument = "us:alpaca:class-c"
+    assert result.sec.by_instrument[instrument].reported_ticker.body_sha256 == roster.body_sha256
+    outcome = result.operands_by_instrument[instrument]
+    assert outcome.annual.amount_usd == 0
+    assert outcome.operating_margin_applicable is expected
+    assert outcome.available_at == cutoff
+    projection = project_us_listing_financials(
+        instrument,
+        ("XNAS", "GOOG"),
+        price_session=target.price_session,
+        cutoff=cutoff,
+        sec=result.sec,
+        operands_by_instrument=result.operands_by_instrument,
+    )
+    assert projection.discovery.admits_research is (expected is True)
 
 
 def test_empty_current_price_scope_does_not_read_issuer_originals(target, originals, monkeypatch):
