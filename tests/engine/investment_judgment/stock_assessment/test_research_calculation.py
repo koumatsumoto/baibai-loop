@@ -632,6 +632,15 @@ def test_existing_ratio_units(numerator_unit, denominator_unit, unit, value):
     assert result["derived"]["metrics"][0]["value"] == value
 
 
+def test_ratio_uses_the_same_identifiers_as_its_facts():
+    payload = inputs_payload(numerator=300, denominator=3, denominator_unit="shares")
+    metric = payload["derived"]["metrics"][0]
+    metric["input_fact_ids"] = [" numerator ", "denominator"]
+    result = calculate(CalculationInput.model_validate(payload))["derived"]["metrics"][0]
+    assert result["input_fact_ids"] == ["numerator", "denominator"]
+    assert result["value"] == 100
+
+
 @pytest.mark.parametrize("value", [True, "3", float("nan"), float("inf"), 10**31])
 def test_invalid_ratio_fact_values(value):
     with pytest.raises(ValueError, match=r"numeric|validation error"):
@@ -646,6 +655,7 @@ def test_invalid_ratio_fact_values(value):
         "unit",
         "duplicate_fact",
         "duplicate_metric",
+        "duplicate_normalized_metric",
         "value",
         "formula",
         "ratio_overflow",
@@ -664,6 +674,8 @@ def test_invalid_ratio_definition_does_not_emit_partial_output(tmp_path, capsys,
         payload["input_snapshot"]["facts"].append(deepcopy(payload["input_snapshot"]["facts"][0]))
     elif fault == "duplicate_metric":
         payload["derived"]["metrics"].append(deepcopy(metric))
+    elif fault == "duplicate_normalized_metric":
+        payload["derived"]["metrics"].append({**metric, "metric_id": " ratio "})
     elif fault == "ratio_overflow":
         payload["input_snapshot"]["facts"][-1]["value"] = 1e-310
     else:

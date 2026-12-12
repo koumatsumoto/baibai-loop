@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
 from decimal import Decimal, localcontext
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from baibai_engine.investment_judgment.company_research.contracts import (
     InputSnapshot,
 )
 from baibai_engine.investment_judgment.contracts import (
-    _date,
+    _CONFIG,
     _tuple,
 )
-from baibai_engine.investment_judgment.stock_assessment.document import (
-    DerivedMetric,
+from baibai_engine.investment_judgment.stock_assessment.ratio import (
+    RatioDefinition,
     ratio_value_from_facts,
 )
 from baibai_engine.investment_judgment.stock_assessment.scenario import (
@@ -34,31 +33,10 @@ from baibai_engine.investment_judgment.stock_assessment.wait_comparison import (
 from baibai_engine.primitives.numbers import decimal_to_number, finite_decimal
 from baibai_engine.primitives.time import JST
 
-_CONFIG = ConfigDict(frozen=True, strict=True, extra="forbid", allow_inf_nan=False)
 
-
-class RatioInput(BaseModel):
-    """The existing ratio-v1 definition without a handwritten result."""
-
-    model_config = _CONFIG
-    metric_id: Annotated[str, Field(min_length=1)]
-    unit: Annotated[str, Field(min_length=1)]
-    as_of: date
+class RatioInput(RatioDefinition):
     formula: Literal["ratio"] = "ratio"
     formula_version: Literal["ratio-v1"] = "ratio-v1"
-    input_fact_ids: tuple[Annotated[str, Field(min_length=1)], Annotated[str, Field(min_length=1)]]
-    assumption: Annotated[str, Field(min_length=1)]
-    source_ids: tuple[Annotated[str, Field(min_length=1)], ...]
-
-    @field_validator("as_of", mode="before")
-    @classmethod
-    def _as_of(cls, value: object) -> date:
-        return _date(value)
-
-    @field_validator("input_fact_ids", "source_ids", mode="before")
-    @classmethod
-    def _sequences(cls, value: object) -> object:
-        return _tuple(value)
 
 
 class RatioInputs(BaseModel):
@@ -161,10 +139,7 @@ def calculate(inputs: CalculationInput) -> dict[str, object]:
         if errors:
             raise ValueError("; ".join(errors))
         assert value is not None
-        result = DerivedMetric.model_validate(
-            {**metric.model_dump(mode="json"), "value": float(value)}
-        )
-        results.append(result.model_dump(mode="json"))
+        results.append({**metric.model_dump(mode="json"), "value": float(value)})
     valuation = inputs.valuation
     if inputs.price_comparison is not None and (
         valuation is None or valuation.status != "resolved"
