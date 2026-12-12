@@ -1,15 +1,12 @@
-"""Shared TradingView collection errors and safe diagnostics, independent of CLI."""
+"""Classify TradingView failures without exposing private receipt data."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime, timedelta
-from email.utils import parsedate_to_datetime
 
 import httpx2
 from mcp.client.auth.exceptions import OAuthFlowError
-from mcp.shared.exceptions import MCPError
 
 from baibai_engine.data_collection.providers.tradingview.auth import (
     AuthenticationError,
@@ -64,49 +61,3 @@ def failure_category(exc: BaseException) -> str:
     if isinstance(exc, (observations_owner.FetchError, json.JSONDecodeError)):
         return "provider_response"
     return "internal"
-
-
-def _diagnostic_error(exc: BaseException, category: str) -> BaseException:
-    if isinstance(exc, BaseExceptionGroup):
-        for child in exc.exceptions:
-            if failure_category(child) == category:
-                return _diagnostic_error(child, category)
-    return exc
-
-
-def _retry_not_before(response: httpx2.Response) -> str | None:
-    value = response.headers.get("Retry-After")
-    if value is None:
-        return None
-    try:
-        value = value.strip()
-        if value.isascii() and value.isdigit():
-            deadline = datetime.now(UTC) + timedelta(seconds=int(value))
-        else:
-            deadline = parsedate_to_datetime(value)
-            if deadline.tzinfo is None:
-                return None
-        return deadline.astimezone(UTC).isoformat()
-    except (ValueError, TypeError, OverflowError):
-        return None
-
-
-def failure_line(exc: BaseException) -> str:
-    category = failure_category(exc)
-    line = f"TradingView acquisition failed; category={category}"
-    detail = _diagnostic_error(exc, category)
-    if isinstance(detail, observations_owner.ProviderHTTPError):
-        line += f"; provider_http_status={detail.status_code}"
-    if isinstance(detail, httpx2.HTTPStatusError):
-        line += f"; mcp_http_status={detail.response.status_code}"
-        retry_at = _retry_not_before(detail.response)
-        if retry_at is not None:
-            line += f"; retry_not_before_utc={retry_at}"
-    if isinstance(detail, observations_owner.ProviderPayloadError):
-        line += f"; validation_reason={detail.reason}"
-    if category == "internal":
-        # Identify the selected SDK leaf without its message, data or traceback.
-        line += f"; exception_type={type(detail).__name__}"
-        if isinstance(detail, MCPError):
-            line += f"; mcp_error_code={detail.code}"
-    return line
