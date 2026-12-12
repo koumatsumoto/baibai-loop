@@ -153,8 +153,7 @@ def test_documents_are_decoded_from_retained_bytes_without_response_json(tmp_pat
     assert reply.close_count == 1
 
 
-@pytest.mark.parametrize("body", [b"{not valid JSON test-key", b"\xff\xfe\xff"])
-def test_invalid_json_or_encoding_is_retained_with_failed_coverage(tmp_path, body):
+def _assert_failed_projection(tmp_path, body: bytes) -> str:
     path = tmp_path / "market.sqlite"
     with closing(open_connection(path)) as conn:
         seed_list_response(
@@ -162,7 +161,6 @@ def test_invalid_json_or_encoding_is_retained_with_failed_coverage(tmp_path, bod
         )
     projection = rebuild_edinet_document_day(path, _DAY)
     assert projection.error is not None
-    assert "test-key" not in projection.error
     ids = _stored_ids(path)
     assert len(ids) == 1
     with closing(sqlite3.connect(path)) as conn:
@@ -174,42 +172,32 @@ def test_invalid_json_or_encoding_is_retained_with_failed_coverage(tmp_path, bod
         assert conn.execute(
             "SELECT status FROM source_coverage WHERE source = 'edinet_documents'"
         ).fetchone() == ("failed",)
+    return projection.error
+
+
+@pytest.mark.parametrize("body", [b"{not valid JSON test-key", b"\xff\xfe\xff"])
+def test_invalid_json_or_encoding_is_retained_with_failed_coverage(tmp_path, body):
+    error = _assert_failed_projection(tmp_path, body)
+    assert "test-key" not in error
 
 
 @pytest.mark.parametrize(
-    "failure",
-    ["count_mismatch", "invalid_row", "missing_doc_id", "invalid_seq"],
+    ("results", "reason"),
+    [
+        pytest.param([], "resultset count does not match", id="count_mismatch"),
+        pytest.param([42], "results must be a list of document objects", id="invalid_row"),
+        pytest.param([{"seqNumber": 1}], "invalid EDINET docID", id="missing_doc_id"),
+        pytest.param(
+            [{"docID": "S100TEST", "seqNumber": "invalid"}],
+            "EDINET seqNumber must be a positive integer",
+            id="invalid_seq",
+        ),
+    ],
 )
-def test_invalid_projection_still_retains_received_body(tmp_path, failure):
-    results = {
-        "count_mismatch": [],
-        "invalid_row": [42],
-        "missing_doc_id": [{"seqNumber": 1}],
-        "invalid_seq": [{"docID": "S100TEST", "seqNumber": "invalid"}],
-    }[failure]
+def test_invalid_projection_still_retains_received_body(tmp_path, results, reason):
     body = _wire({"metadata": {"resultset": {"count": 1}}, "results": results})
-    path = tmp_path / "market.sqlite"
-    with closing(open_connection(path)) as conn:
-        seed_list_response(
-            conn, doc_date=_DAY, received_at=datetime(2026, 10, 15, 3, tzinfo=UTC), body=body
-        )
-    projection = rebuild_edinet_document_day(path, _DAY)
-    assert projection.error is not None
-    if failure == "missing_doc_id":
-        assert "invalid EDINET docID" in projection.error
-    elif failure == "invalid_seq":
-        assert "EDINET seqNumber must be a positive integer" in projection.error
-    ids = _stored_ids(path)
-    assert len(ids) == 1
-    with closing(sqlite3.connect(path)) as conn:
-        saved = _receipt(conn, ids[0])
-        assert saved is not None
-        assert saved.body == body
-        assert conn.execute("SELECT COUNT(*) FROM edinet_document_lists").fetchone() == (1,)
-        assert conn.execute("SELECT COUNT(*) FROM edinet_documents").fetchone() == (0,)
-        assert conn.execute(
-            "SELECT status FROM source_coverage WHERE source = 'edinet_documents'"
-        ).fetchone() == ("failed",)
+    error = _assert_failed_projection(tmp_path, body)
+    assert reason in error
 
 
 def test_bad_unicode_receipt_preserves_previous_projection_and_marks_failure(tmp_path):
