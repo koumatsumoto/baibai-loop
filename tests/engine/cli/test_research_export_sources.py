@@ -152,5 +152,8 @@ def test_context_export_keeps_normal_replacement_and_stdout(tmp_path, capsys):
     for _ in range(2):
         assert main([*argv, "--compare-ticker", "1234", "--out", str(output)], now=NOW) == 0
         assert output.read_text() == capsys.readouterr().out
-        assert json.loads(output.read_text())["status"] == "ready"
+        context = json.loads(output.read_text())
+        assert context["status"] == "ready"
+        assert context["requested_tickers"] == []
+        assert set(context["model_inputs"]["securities"]) == {"1234"}
         assert (runs.read_bytes(), app.read_bytes()) == before
