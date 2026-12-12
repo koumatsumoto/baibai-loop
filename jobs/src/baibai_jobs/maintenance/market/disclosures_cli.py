@@ -23,7 +23,6 @@ def refresh_tse_capital_policy_command(
     sqlite_path: Path,
     stdout: TextIO | None = None,
 ) -> int:
-    """Re-read the TSE capital-policy disclosure workbook."""
     out = stdout if stdout is not None else sys.stdout
     try:
         with closing(JPXRefresh(sqlite_path=sqlite_path)) as refresh:

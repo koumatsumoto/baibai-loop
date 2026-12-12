@@ -126,7 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     capital_policy_parser = subparsers.add_parser(
         "refresh-tse-capital-policy",
-        help="re-read the TSE capital-policy disclosure workbook",
+        help="fetch and save the TSE capital-policy workbook, then rebuild its observations",
     )
     capital_policy_parser.add_argument(
         "--sqlite-path",
