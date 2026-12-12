@@ -38,7 +38,6 @@ from baibai_engine.data_collection.providers.alpaca_calendar import (
     AlpacaCalendarReading,
 )
 from baibai_engine.data_collection.providers.alpaca_sip_native import SavedAlpacaSIPDay
-from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.investment_judgment.independent_review.lifecycle import review_is_in_order
 from baibai_engine.investment_judgment.us_research_admission import require_us_price_session
 from baibai_engine.machine_analysis.observations.prices.alpaca_normalization import (
@@ -46,6 +45,7 @@ from baibai_engine.machine_analysis.observations.prices.alpaca_normalization imp
 )
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.numbers import finite_decimal
+from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 _ET = ZoneInfo("America/New_York")
 # These are the only supported direct listing-exchange citations. Other MICs

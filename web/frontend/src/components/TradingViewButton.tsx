@@ -9,7 +9,7 @@ interface TradingViewButtonProps {
 }
 
 export function TradingViewButton({ ticker }: TradingViewButtonProps) {
-  const link = tradingViewStockLink('JP', ticker)
+  const link = tradingViewStockLink({ market: 'JP', ticker })
   if (!link) return null
   return (
     <Tooltip>

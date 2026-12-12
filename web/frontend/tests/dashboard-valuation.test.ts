@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { DashboardView, HoldingView, ReservationView } from '../src/api/types'
 import { AllocationTooltip } from '../src/components/AllocationChart'
+import { HoldingIdentity } from '../src/components/HoldingIdentity'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { HoldingsTable, OutcomeCard, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
 
@@ -188,9 +189,9 @@ describe('Dashboard valuation display', () => {
     }
   })
 
-  it('shows complete assets, unrealized P&L, allocation, and the market basis date', () => {
+  it('shows complete assets, unrealized P&L and allocation without system timestamps', () => {
     const html = render(dashboard())
-    expect(html).toContain('株価基準 2026-09-24')
+    expect(html).not.toContain('株価基準')
     expect(html).toContain('￥210,000')
     expect(html).toContain('￥110,000')
     expect(html).toContain('+￥10,000')
@@ -200,18 +201,20 @@ describe('Dashboard valuation display', () => {
     expect(html).not.toContain('未評価')
   })
 
-  it.each([false, true])('labels the oldest saved close when every holding is valued on different dates (reverse: %s)', reverse => {
+  it.each([false, true])('keeps each close date on its own holding when dates differ (reverse: %s)', reverse => {
     const rows = [holding('1234'), { ...holding('8255'), market_price_as_of: '2026-09-25' }]
-    const html = render(dashboard({ generated_at: '2026-09-25T20:00:00+09:00', holdings: reverse ? rows.reverse() : rows }))
-    expect(html).toContain('株価基準（銘柄別・最古） 2026-09-24')
-    expect(html).not.toContain('株価基準 2026-09-24')
-    expect(html).not.toContain('未評価')
-  })
-
-  it('shows one common basis when every position uses the same close date', () => {
-    const html = render(dashboard({ holdings: [holding('1234'), holding('8255')] }))
-    expect(html).toContain('株価基準 2026-09-24')
-    expect(html).not.toContain('最古')
+    const html = renderToStaticMarkup(createElement(TooltipProvider, null,
+      createElement(MemoryRouter, null, createElement(HoldingsTable, {
+        holdings: reverse ? rows.reverse() : rows, warnings: [], quantityUnresolved: false,
+        unrealizedPnlYen: 20_000, unrealizedPnlPct: 10,
+      })),
+    ))
+    expect(html).not.toContain('終値 <time')
+    const rendered = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) ?? []
+    for (const { ticker, market_price_as_of: date } of rows) {
+      const row = rendered.find(value => value.includes(`>${ticker}<`))
+      expect(row).toContain(`株価基準 <time dateTime="${date}">${date}</time>`)
+    }
   })
 
   it('keeps the server total rather than summing individually rounded positions', () => {
@@ -267,6 +270,50 @@ describe('Dashboard valuation display', () => {
     expect(aggregate?.[1]).toBe(label)
     const rows = table.match(/<tbody[^>]*>(.*)<\/tbody>/)?.[1]
     expect(rows).toContain(`>${label}</span>`)
+  })
+
+  it('places tappable sector icons before each ticker without a separate sector column', () => {
+    const holdings = [
+      { ...holding('130A'), sector: '情報･通信業', company_name: '情報通信の合成企業' },
+      { ...holding('8255'), sector: '小売業' },
+      { ...holding('9999'), sector: '独自分類' },
+    ]
+    const html = renderToStaticMarkup(createElement(TooltipProvider, null,
+      createElement(HoldingsTable, {
+        holdings, warnings: [], quantityUnresolved: false, unrealizedPnlYen: null, unrealizedPnlPct: null,
+      }),
+    ))
+    expect(html).not.toContain('>業種</th>')
+    const cells = [...html.matchAll(/<tr[^>]*><td[^>]*>(.*?)<\/td>/g)].map(match => match[1])
+    expect(cells).toHaveLength(holdings.length)
+    for (const [index, row] of holdings.entries()) {
+      const cell = cells[index]
+      expect(cell).toContain(`aria-label="${row.ticker} の業種：${row.sector}"`)
+      expect(cell).toContain('aria-haspopup="dialog"')
+      expect(cell).toMatch(/<button[^>]*><svg[^>]*aria-hidden="true"/)
+      expect(cell).toContain(`>${row.ticker}</span>`)
+      expect(cell.indexOf('</button>')).toBeLessThan(cell.indexOf(`>${row.ticker}</span>`))
+    }
+    expect(cells[0]).toContain('情報通信の合成企業')
+    expect(new Set(cells.map(cell => cell.match(/<svg.*?<\/svg>/)?.[0])).size).toBe(3)
+  })
+
+  it('uses a distinct symbol for each TSE sector and a neutral fallback for custom labels', () => {
+    const sectors = [
+      '水産・農林業 鉱業 建設業 食料品 繊維製品 パルプ・紙 化学 医薬品 石油・石炭製品 ゴム製品 ガラス・土石製品',
+      '鉄鋼 非鉄金属 金属製品 機械 電気機器 輸送用機器 精密機器 その他製品 電気・ガス業 陸運業 海運業 空運業',
+      '倉庫・運輸関連業 情報・通信業 卸売業 小売業 銀行業 証券、商品先物取引業 保険業 その他金融業 不動産業 サービス業',
+    ].join(' ').split(' ')
+    function glyph(sector: string) {
+      const html = renderToStaticMarkup(createElement(HoldingIdentity, { holding: { ...holding('130A'), sector } }))
+      expect(html).toContain(`aria-label="130A の業種：${sector}"`)
+      return html.match(/<svg.*?<\/svg>/)?.[0]
+    }
+    const symbols = new Set([...sectors, '独自分類'].map(glyph))
+    expect(symbols).not.toContain(undefined)
+    expect(symbols.size).toBe(34)
+    expect(glyph('情報･通信業')).toBe(glyph('情報・通信業'))
+    expect(glyph('証券・商品先物取引業')).toBe(glyph('証券、商品先物取引業'))
   })
 
   it('names one unvalued holding without a cash-only chart or partial total', () => {

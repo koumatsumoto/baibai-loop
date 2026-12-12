@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from typing import Literal
+
+type PrimaryUSVenue = Literal["XNAS", "XNYS", "XASE", "ARCX", "BATS", "TXSE"]
+
 
 class SecurityCodeError(ValueError):
     """A source security code cannot establish an ASCII ticker and issue suffix."""

@@ -1,4 +1,4 @@
-import type { OpportunityItem, OpportunityView } from './types'
+import type { OpportunityItem, OpportunityView, PrimaryUSVenue } from './types'
 import { ApiError, UnpublishedViewError } from './client'
 
 export const OPPORTUNITY_MARKETS = {
@@ -108,13 +108,19 @@ function day(value: unknown): value is string {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
 }
 
+// A valid venue may still lack a TradingView mapping.
+const PRIMARY_US_VENUES = {
+  XNAS: true, XNYS: true, XASE: true, ARCX: true, BATS: true, TXSE: true,
+} satisfies Record<PrimaryUSVenue, true>
+
 function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket]): boolean {
   if (!record(value) || value.market !== spec.market || value.currency !== spec.currency) return false
-  const { as_of: asOf, quote_date: quoteDate, horizon_end: horizon, quote_price: quote } = value
+  const { as_of: asOf, quote_date: quoteDate, horizon_end: horizon, quote_price: quote, primary_mic: venue } = value
   if (!day(asOf) || !day(quoteDate) || !day(horizon) || quoteDate > asOf || asOf >= horizon
     || !decimal(quote) || Number(quote) <= 0) return false
   return ['assessment_id', 'ticker', 'share_class', 'rationale', 'countercase', 'revisit_when']
     .every(key => text(value[key]))
+    && (venue == null || (spec.market === 'US' && typeof venue === 'string' && Object.hasOwn(PRIMARY_US_VENUES, venue)))
     && typeof value.conclusion === 'string' && Object.hasOwn(OPPORTUNITY_CONCLUSIONS, value.conclusion)
     && (value.model_assessments === undefined || validModelAssessments(value.model_assessments))
     && Array.isArray(value.evidence) && value.evidence.every(source => record(source)
@@ -123,7 +129,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
       && text(scenario.label) && decimal(scenario.terminal_value) && decimal(scenario.distributions)
       && decimal(scenario.profit_per_share) && decimal(scenario.return_fraction)
       && optional(scenario.probability, probability))
-    && ['gi_effect', 'probability_basis'].every(key => optional(value[key], text))
+    && ['company_name', 'gi_effect', 'probability_basis'].every(key => optional(value[key], text))
     && optional(value.probability_kind, kind => kind === 'subjective' || kind === 'observed')
     && (value.value_upside === null || decimal(value.value_upside))
     && ['expected_profit_per_share', 'expected_return', 'current_value_per_share', 'value_discount']

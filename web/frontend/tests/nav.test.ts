@@ -60,6 +60,8 @@ describe('shared primary navigation', () => {
     expect(links.map((link) => link[1].match(/href="([^"]*)"/)?.[1])).toEqual(['/portfolio', opportunityHref])
     expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['資産状況', '割安評価'])
     expect(nav).toContain('grid-cols-2')
+    expect(html).toContain('aria-label="設定"')
+    expect(html).not.toMatch(/システム情報|一覧公開|資産・保有・注文の集計/)
     for (const [, attributes, contents] of links) {
       expect(attributes).toContain('min-h-10')
       expect(attributes).toContain('justify-center')

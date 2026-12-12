@@ -7,10 +7,10 @@ from collections.abc import Iterable
 from baibai_engine.data_collection.providers.nasdaq_symbols import (
     NASDAQ_DIRECTORY_VENUES,
     DirectoryFile,
-    PrimaryUSVenue,
     USSymbolDirectory,
 )
 from baibai_engine.machine_analysis.observations.stocks.listing_master import ObservedListing
+from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 _VENUES: dict[DirectoryFile, frozenset[PrimaryUSVenue]] = {
     "nasdaqlisted.txt": frozenset({"XNAS"}),

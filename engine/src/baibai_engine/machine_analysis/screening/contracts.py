@@ -14,7 +14,6 @@ from pydantic import (
 )
 
 from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
-from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.machine_analysis.generation.contracts import GenerationMarket
 from baibai_engine.machine_analysis.screening.discovery_contract import (
     DiscoverySelection as DiscoverySelection,
@@ -26,6 +25,7 @@ from baibai_engine.machine_analysis.screening.policies.us_financial_discovery im
     USFinancialDiscovery,
     USOperatingRecovery,
 )
+from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 US_TECHNICAL_METHOD: Final = "us-technical-discovery-v1"
 

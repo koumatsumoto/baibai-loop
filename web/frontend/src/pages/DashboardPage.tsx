@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 
+import { ApiError, UnpublishedViewError } from '../api/client'
 import { pageReads } from '../api/page-reads'
 import type {
   DashboardView,
@@ -10,13 +11,13 @@ import type {
   ReservationView,
   WarningView,
 } from '../api/types'
+import { HoldingIdentity } from '../components/HoldingIdentity'
 import { InfoHint } from '../components/InfoHint'
 import { LoadingPage } from '../components/LoadingIndicator'
 import { PageShell } from '../components/PageShell'
 import { PctBadge } from '../components/PctBadge'
 import { SectionCard } from '../components/SectionCard'
 import { TradingViewButton } from '../components/TradingViewButton'
-import { TradingViewWatchlistExportButton } from '../components/TradingViewWatchlistExportButton'
 import { YenAmount } from '../components/YenAmount'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
@@ -60,9 +61,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
   const hasAllocation = allocation.some((item) => item.value > 0)
   const unvaluedHoldings = data.holdings.filter((holding) => holding.market_value_yen === null)
   const hasPnl = data.holdings.length > 0
-  const holdingDetail = data.ledger_exists
-    ? holdingQuantityNotice(data.holding_quantity_unresolved) ?? `${data.holdings.length} 銘柄を保有`
-    : '台帳なし'
+  const holdingDetail = holdingQuantityNotice(data.holding_quantity_unresolved) ?? `${data.holdings.length} 銘柄を保有`
 
   return (
     <Card className="overflow-hidden py-0 shadow-sm">
@@ -72,12 +71,6 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
             <CardTitle aria-level={2} className="text-base" role="heading">資産と損益</CardTitle>
             <InfoHint label="資産と損益">{HINT.allocation}</InfoHint>
           </CardHeader>
-          {data.valuation_as_of !== null && (
-            <p className="text-xs text-muted-foreground">
-              {data.holdings.some(holding => holding.market_price_as_of !== data.valuation_as_of)
-                ? '株価基準（銘柄別・最古）' : '株価基準'} {data.valuation_as_of.slice(0, 10)}
-            </p>
-          )}
           {data.valuation_error !== null && (
             <Alert className="mt-2">
               <CircleAlert />
@@ -209,10 +202,9 @@ function PortfolioWarnings({ warnings }: { warnings: WarningView[] }) {
   )
 }
 
-export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityUnresolved: recordedOnly, unrealizedPnlYen, unrealizedPnlPct }: {
+export function HoldingsTable({ holdings, warnings, quantityUnresolved: recordedOnly, unrealizedPnlYen, unrealizedPnlPct }: {
   holdings: HoldingView[]
   warnings: WarningView[]
-  ledgerAsOf?: string | null
   quantityUnresolved: boolean
   unrealizedPnlYen: number | null
   unrealizedPnlPct: number | null
@@ -227,20 +219,13 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
       description={recordedOnly ? '保有銘柄・株数は未照合です。' : undefined}
       hint={recordedOnly ? undefined : HINT.holdings}
       meta={(
-        <div className="flex flex-wrap items-center justify-end gap-3">
-          <div className="flex flex-wrap items-baseline justify-end gap-x-2 text-xs">
-            <Badge variant="secondary">{recordedOnly ? `表示 ${holdings.length} 行` : `${holdings.length} 銘柄`}</Badge>
-            <span className="text-muted-foreground">{recordedOnly ? '記録行の評価損益' : '評価損益 合計'}</span>
-            {unrealizedPnlYen === null && holdings.some((holding) => holding.market_value_yen === null)
-              ? <span className="font-semibold text-muted-foreground">未評価</span>
-              : <YenAmount className="font-semibold" sign tone="pnl" value={unrealizedPnlYen} />}
-            <PctBadge className="text-xs" tone="pnl" value={unrealizedPnlPct} />
-          </div>
-          <TradingViewWatchlistExportButton
-            filename={`${recordedOnly ? 'recorded-holdings' : 'holdings'}${ledgerAsOf ? `-${formatJstDateTime(ledgerAsOf).slice(0, 10)}` : ''}-tradingview.txt`}
-            label={recordedOnly ? 'TradingView用TXT（表示分のみ）' : 'TradingView用TXT出力'}
-            tickers={holdings.map((holding) => holding.ticker)}
-          />
+        <div className="flex flex-wrap items-baseline justify-end gap-x-2 text-xs">
+          <Badge variant="secondary">{recordedOnly ? `表示 ${holdings.length} 行` : `${holdings.length} 銘柄`}</Badge>
+          <span className="text-muted-foreground">{recordedOnly ? '記録行の評価損益' : '評価損益 合計'}</span>
+          {unrealizedPnlYen === null && holdings.some((holding) => holding.market_value_yen === null)
+            ? <span className="font-semibold text-muted-foreground">未評価</span>
+            : <YenAmount className="font-semibold" sign tone="pnl" value={unrealizedPnlYen} />}
+          <PctBadge className="text-xs" tone="pnl" value={unrealizedPnlPct} />
         </div>
       )}
       title={recordedOnly ? '台帳上の保有記録' : '保有銘柄'}
@@ -248,8 +233,7 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
       <Table>
         <TableHeader className="bg-muted/60">
           <TableRow className="hover:bg-transparent">
-            <TableHead className="pl-5 sm:pl-6">銘柄</TableHead>
-            <TableHead>業種</TableHead>
+            <TableHead className="w-px pl-3 sm:pl-5">銘柄</TableHead>
             <TableHead className="text-right">{recordedOnly ? '記録株数' : '数量'}</TableHead>
             <TableHead className="text-right">
               1株あたり
@@ -264,11 +248,9 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
             const averageCostYen = holding.quantity === 0 ? null : holding.deployed_cost_yen / holding.quantity
             return (
               <TableRow key={holding.ticker}>
-                <TableCell className="pl-5 sm:pl-6">
-                  <span className="font-mono font-semibold text-foreground">{holding.ticker}</span>
-                  <span className="mt-1 block max-w-44 truncate text-xs text-muted-foreground">{holding.company_name ?? '—'}</span>
+                <TableCell className="pl-3 sm:pl-5">
+                  <HoldingIdentity holding={holding} />
                 </TableCell>
-                <TableCell className="text-muted-foreground">{holding.sector}</TableCell>
                 <TableCell className="text-right font-mono tabular-nums">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
                 <TableCell className="text-right">
                   <span className="flex items-baseline justify-end gap-2 font-mono text-sm tabular-nums text-muted-foreground"><span className="text-[10px] font-medium">平均取得</span>{averageCostYen === null ? EMPTY : formatUnitPriceYen(averageCostYen)}</span>
@@ -382,7 +364,7 @@ function readOutcomesView(value: unknown): OutcomesView {
   if (!record(value)
     || (value.error !== null && typeof value.error !== 'string')
     || !Array.isArray(value.outcomes) || !value.outcomes.every(outcomeRow)) {
-    throw new Error('保存済み運用成績の表示データが不正です。')
+    return { error: '保存済み運用成績の表示データが不正です。', outcomes: [] }
   }
   return { error: value.error, outcomes: value.outcomes }
 }
@@ -459,6 +441,37 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
   </SectionCard>
 }
 
+function PortfolioSection({ data }: { data: DashboardView }) {
+  if (data.ledger_error !== null) {
+    return <Alert><CircleAlert /><AlertTitle>台帳を読み込めません。資産・保有・未約定注文を確認できません。</AlertTitle><AlertDescription>{data.ledger_error}</AlertDescription></Alert>
+  }
+  if (!data.ledger_exists) {
+    return <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">資産台帳がありません。</CardContent></Card>
+  }
+  return (
+    <>
+      <PortfolioAllocationCard data={data} />
+      {data.holdings.length > 0 ? (
+        <HoldingsTable holdings={data.holdings} unrealizedPnlYen={data.unrealized_pnl_yen} unrealizedPnlPct={data.unrealized_pnl_pct} quantityUnresolved={data.holding_quantity_unresolved} warnings={data.warnings} />
+      ) : (
+        <Card className="gap-0 overflow-hidden border-dashed py-0 shadow-none">
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">
+            {holdingQuantityNotice(data.holding_quantity_unresolved) ?? '保有銘柄はありません。'}
+          </CardContent>
+          <PortfolioWarnings warnings={data.warnings} />
+        </Card>
+      )}
+      {data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
+    </>
+  )
+}
+
+function readFailure(reason: unknown): string {
+  if (reason instanceof UnpublishedViewError) return 'まだ公開されていません。'
+  if (reason instanceof ApiError) return `HTTP ${reason.status}`
+  return '再読み込みしてください。'
+}
+
 export function DashboardPage() {
   const [data, setData] = useState<DashboardView | null>(null)
   const [outcomes, setOutcomes] = useState<OutcomesView | null>(null)
@@ -467,12 +480,12 @@ export function DashboardPage() {
   useEffect(() => {
     const { read, cancel } = pageReads()
     read<DashboardView>('/api/dashboard', value => {
-      if (!readableDashboard(value)) throw new Error('資産状況の表示データが不正です。')
-      setData(value)
-    }, reason => setError(reason instanceof Error ? reason.message : '資産状況を読み込めませんでした'))
+      if (readableDashboard(value)) setData(value)
+      else setError('資産状況の表示データが不正です。')
+    }, reason => setError(readFailure(reason)))
     read<unknown>('/api/outcomes',
       value => setOutcomes(readOutcomesView(value)),
-      reason => setOutcomes({ error: reason instanceof Error ? reason.message : '運用成績を読み込めませんでした', outcomes: [] }),
+      reason => setOutcomes({ error: readFailure(reason), outcomes: [] }),
     )
     return cancel
   }, [])
@@ -481,36 +494,12 @@ export function DashboardPage() {
     return <LoadingPage label="資産状況を読み込んでいます" />
   }
   return (
-    <PageShell meta={data && (
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>資産・保有・注文の集計 <time dateTime={data.generated_at}>{formatJstDateTime(data.generated_at)} JST</time></span>
-        {data.ledger_as_of !== null && <span>台帳最終記録 <time dateTime={data.ledger_as_of}>{formatJstDateTime(data.ledger_as_of)} JST</time></span>}
-      </div>
-    )} title="資産状況">
+    <PageShell title="資産状況">
       {data === null && error === null && <p className="text-sm text-muted-foreground" role="status">資産状況を読み込んでいます</p>}
       {error !== null && (
         <Alert><CircleAlert /><AlertTitle>資産・保有・未約定注文を読み込めません</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
       )}
-      {data !== null && data.ledger_error !== null && (
-        <Alert><CircleAlert /><AlertTitle>台帳を読み込めません。資産・保有・未約定注文を確認できません。</AlertTitle><AlertDescription>{data.ledger_error}</AlertDescription></Alert>
-      )}
-
-      {data !== null && data.ledger_error === null && <PortfolioAllocationCard data={data} />}
-
-      {data !== null && data.ledger_error === null && (!data.ledger_exists ? (
-        <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">資産台帳がありません。</CardContent></Card>
-      ) : data.holdings.length > 0 ? (
-        <HoldingsTable holdings={data.holdings} unrealizedPnlYen={data.unrealized_pnl_yen} unrealizedPnlPct={data.unrealized_pnl_pct} ledgerAsOf={data.ledger_as_of} quantityUnresolved={data.holding_quantity_unresolved} warnings={data.warnings} />
-      ) : (
-        <Card className="gap-0 overflow-hidden border-dashed py-0 shadow-none">
-          <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            {holdingQuantityNotice(data.holding_quantity_unresolved) ?? '保有銘柄はありません。'}
-          </CardContent>
-          <PortfolioWarnings warnings={data.warnings} />
-        </Card>
-      ))}
-
-      {data !== null && data.ledger_error === null && data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
+      {data && <PortfolioSection data={data} />}
 
       {outcomes === null
         ? <p className="text-sm text-muted-foreground" role="status">運用成績を読み込んでいます</p>

@@ -9,7 +9,6 @@ from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAsset, AlpacaAssetsReceipt
-from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingMasterRow,
     ListingSlice,
@@ -20,6 +19,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     AlpacaNativeInventory,
     CurrentListingMarket,
 )
+from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 _NY = ZoneInfo("America/New_York")
 _SUPPORTED_EXCHANGES: dict[str, PrimaryUSVenue] = {

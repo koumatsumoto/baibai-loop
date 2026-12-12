@@ -39,7 +39,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
   )
 }
 
-export function AssessmentPeriod({ item }: { item: OpportunityItem }) {
+function AssessmentPeriod({ item }: { item: OpportunityItem }) {
   return (
     <span className="flex flex-wrap gap-x-3 text-muted-foreground">
       <span>評価基準日 <time dateTime={item.as_of}>{item.as_of}</time></span>
@@ -50,14 +50,15 @@ export function AssessmentPeriod({ item }: { item: OpportunityItem }) {
 
 export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
   const { currency } = item
-  const link = tradingViewStockLink(item.market, item.ticker)
+  const code = `${item.ticker} · ${shareClass}`
+  const link = tradingViewStockLink(item)
   const chartLink = link && (
     <a className="text-sm underline" href={link.href} rel="noopener noreferrer" target="_blank">
       TradingViewの{link.destination}
     </a>
   )
   return (
-    <SectionCard title={`${item.ticker} · ${shareClass}`} meta={chartLink} padded>
+    <SectionCard title={item.company_name ? `${item.company_name} · ${code}` : code} meta={chartLink} padded>
       <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
         <section className="grid gap-3">
           <div className="border-l-2 border-primary-action pl-3">

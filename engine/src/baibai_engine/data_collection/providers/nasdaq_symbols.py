@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Literal
 
-type PrimaryUSVenue = Literal["XNAS", "XNYS", "XASE", "ARCX", "BATS", "TXSE"]
+from baibai_engine.primitives.stocks import PrimaryUSVenue
+
 type DirectoryFile = Literal["nasdaqlisted.txt", "otherlisted.txt"]
 
 # Nasdaq Trader's otherlisted listing codes, not the execution venue of a quote.
