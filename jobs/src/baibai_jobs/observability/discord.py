@@ -418,7 +418,13 @@ def render_message(
     if isinstance(economic_deferred, Mapping) and economic_deferred:
         group = sanitize_one_line(economic_deferred.get("unconfirmed_group", ""))
         reason = sanitize_one_line(economic_deferred.get("reason", ""))
-        details.append(f"次回の経済取得入力: 発行未確認 / {group} / {reason}")
+        remaining = economic_deferred.get("not_attempted")
+        suffix = (
+            f" / 後続{len(remaining)}グループ未試行"
+            if isinstance(remaining, list) and remaining
+            else ""
+        )
+        details.append(f"次回の経済取得入力: 発行未確認 / {group} / {reason}{suffix}")
         if outcome == OUTCOME_OK:
             outcome = OUTCOME_DEGRADED
     pending = (integration_report or {}).get("economic_inputs_retirement_pending")
