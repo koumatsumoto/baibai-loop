@@ -6,13 +6,20 @@ const JST = 'Asia/Tokyo'
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
 
-function isDateOnly(value: string): boolean {
-  return DATE_ONLY.test(value)
+export function isCalendarDay(value: unknown): value is string {
+  if (typeof value !== 'string' || !DATE_ONLY.test(value)) return false
+  const time = Date.parse(value)
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
 }
 
-// Date-only values use midnight solely for formatting; offset-less times use JST.
+export function isZonedTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && isCalendarDay(value.slice(0, 10))
+    && /^T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value.slice(10)) && Number.isFinite(Date.parse(value))
+}
+
+// 比較に必要な場合だけ暦日を日本時間の午前0時とする。
 export function toInstant(value: string): Date {
-  if (isDateOnly(value)) return new Date(`${value}T00:00:00+09:00`)
+  if (DATE_ONLY.test(value)) return new Date(`${value}T00:00:00+09:00`)
   const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value)
   return new Date(hasZone ? value : `${value}+09:00`)
 }
@@ -27,24 +34,12 @@ const jstClock = new Intl.DateTimeFormat('en-US', {
   minute: '2-digit',
 })
 
-// Parts are assembled manually to keep the output locale-stable and testable.
-export function jstDateTimeParts(instant: Date) {
-  const parts = jstClock.formatToParts(instant)
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
-  return {
-    year: get('year'),
-    month: get('month'),
-    day: get('day'),
-    hour: get('hour'),
-    minute: get('minute'),
-  }
-}
-
-/** JST timestamp as `YYYY-MM-DD HH:mm`, preserving date-only input as `YYYY-MM-DD`. */
+/** 日付は市場の暦日をそのまま示し、時刻だけを日本時間に直す。 */
 export function formatJstDateTime(value: string): string {
-  const parts = jstDateTimeParts(toInstant(value))
-  const day = `${parts.year}-${parts.month}-${parts.day}`
-  return isDateOnly(value) ? day : `${day} ${parts.hour}:${parts.minute}`
+  if (DATE_ONLY.test(value)) return value
+  const parts = jstClock.formatToParts(toInstant(value))
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`
 }
 
 const yenFormatter = new Intl.NumberFormat('ja-JP', {

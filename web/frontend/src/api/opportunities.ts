@@ -1,3 +1,4 @@
+import { isCalendarDay, isZonedTimestamp } from '../lib/format'
 import type { OpportunityItem, OpportunityView, PrimaryUSVenue } from './types'
 import { ApiError, UnpublishedViewError } from './client'
 
@@ -102,12 +103,6 @@ function validModelAssessments(value: unknown): boolean {
   return true
 }
 
-function day(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
-  const time = Date.parse(value)
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value
-}
-
 // A valid venue may still lack a TradingView mapping.
 const PRIMARY_US_VENUES = {
   XNAS: true, XNYS: true, XASE: true, ARCX: true, BATS: true, TXSE: true,
@@ -116,7 +111,7 @@ const PRIMARY_US_VENUES = {
 function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket]): boolean {
   if (!record(value) || value.market !== spec.market || value.currency !== spec.currency) return false
   const { as_of: asOf, quote_date: quoteDate, horizon_end: horizon, quote_price: quote, primary_mic: venue } = value
-  if (!day(asOf) || !day(quoteDate) || !day(horizon) || quoteDate > asOf || asOf >= horizon
+  if (!isCalendarDay(asOf) || !isCalendarDay(quoteDate) || !isCalendarDay(horizon) || quoteDate > asOf || asOf >= horizon
     || !decimal(quote) || Number(quote) <= 0) return false
   return ['assessment_id', 'ticker', 'share_class', 'rationale', 'countercase', 'revisit_when']
     .every(key => text(value[key]))
@@ -141,8 +136,7 @@ export function parseOpportunityView(value: unknown, market: OpportunityMarket):
   const spec = OPPORTUNITY_MARKETS[market]
   if (!record(value) || value.schema_version !== 1 || value.market !== spec.market
     || typeof value.generation !== 'string' || !/^[a-f0-9]{64}$/.test(value.generation)
-    || typeof value.published_at !== 'string' || !/(?:Z|[+-]\d{2}:\d{2})$/.test(value.published_at)
-    || !Number.isFinite(Date.parse(value.published_at)) || !Array.isArray(value.items)
+    || !isZonedTimestamp(value.published_at) || !Array.isArray(value.items)
     || value.status !== (value.items.length ? 'ready' : 'empty')
     || !value.items.every(entry => item(entry, spec))) {
     throw new TypeError('Invalid opportunity view')
