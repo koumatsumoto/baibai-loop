@@ -71,7 +71,6 @@ def test_comparable_decreases_keep_signed_delta_and_both_input_references():
     )
     result = analyze(history, evaluated_at=later)
     assert result.model_valuations[0].inputs == history.model_valuations[0]
-    assert result.analyst_ratings == ()
     assert result.model_valuations[0].comparisons[0].state == "decreased"
     assert result.model_valuations[0].comparisons[0].comparable
     assert result.model_valuations[0].comparisons[0].delta == -100

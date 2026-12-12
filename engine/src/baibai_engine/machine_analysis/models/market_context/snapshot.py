@@ -39,7 +39,8 @@ class _Series:
         return self if index == 0 else _Series(self.dates[index:], self.prices[index:])
 
     def prefix(self, upto: date) -> Sequence[float]:
-        return self.prices[: bisect_right(self.dates, upto)]
+        stop = bisect_right(self.dates, upto)
+        return self.prices if stop == len(self.dates) else self.prices[:stop]
 
     def last_date_on(self, upto: date) -> date | None:
         index = bisect_right(self.dates, upto)

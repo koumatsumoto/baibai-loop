@@ -38,9 +38,7 @@ def test_new_generation_drops_retired_values_without_altering_inputs_or_survivor
     )
     before = history.model_dump_json()
     fresh = generate_external_assessment(history, evaluated_at=cutoff)
-    assert "tradingview" not in fresh.model_dump(mode="json")
-    assert fresh.analyst_ratings == ()
-    assert fresh.minkabu.latest is fresh.minkabu.previous is None
+    assert {"tradingview", "analyst_ratings", "minkabu"}.isdisjoint(fresh.model_dump(mode="json"))
     assert fresh.model_valuations[0].inputs == history.model_valuations[0]
     assert fresh.quants_scores[0].inputs == history.quants_scores[0]
     assert {
@@ -80,7 +78,7 @@ def test_current_reads_only_use_active_sources_and_leave_all_observations_intact
     monkeypatch.setattr(reader, "_latest_rows", record)
     current = external_assessment(path, ticker="1234", cutoff=RECEIVED, evaluated_at=RECEIVED)
     assert current.model_valuations[0].inputs.latest == valuation()
-    assert current.analyst_ratings == ()
+    assert {"analyst_ratings", "minkabu"}.isdisjoint(current.model_dump(mode="json"))
     assert set(calls).isdisjoint({ANALYST_RATING_TABLE, ANALYST_FORECAST_TABLE})
     population = reader.read_observation_population(path, tickers=("1234",), cutoff=RECEIVED)
     assert population["1234"].model_valuations[0].latest == valuation()
