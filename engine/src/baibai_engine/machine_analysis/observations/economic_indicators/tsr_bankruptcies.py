@@ -47,11 +47,8 @@ def parse_tsr_bankruptcies_json(
         if not isinstance(entry, dict) or entry.get("period_division") != "月次":
             continue
         title = entry.get("title")
-        if not isinstance(title, str):
-            raise ValueError("tsr_bankruptcies: monthly entry has no title")
-        observed_match = _MONTH_RE.search(title)
-        if observed_match is None:
-            raise ValueError(f"tsr_bankruptcies: cannot parse monthly entry: {title!r}")
+        if not isinstance(title, str) or (observed_match := _MONTH_RE.search(title)) is None:
+            raise UnavailableObservationError("tsr_bankruptcies: cannot parse monthly title")
         observed_at = date(
             int(observed_match.group("year")),
             int(observed_match.group("month")),
@@ -65,7 +62,9 @@ def parse_tsr_bankruptcies_json(
             if isinstance(free_word, list):
                 value_match = _TABLE_VALUE_RE.search(" ".join(str(item) for item in free_word))
         if value_match is None:
-            raise ValueError(f"tsr_bankruptcies: cannot parse monthly entry: {title!r}")
+            raise UnavailableObservationError(
+                f"tsr_bankruptcies: cannot parse monthly count for {observed_at}"
+            )
         value = float(value_match.group("value").replace(",", ""))
         prior_value = values.get(observed_at)
         if prior_value is not None and prior_value != value:

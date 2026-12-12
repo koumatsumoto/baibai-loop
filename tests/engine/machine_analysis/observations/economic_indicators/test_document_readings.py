@@ -73,12 +73,21 @@ def test_tsr_l2_is_reproducible_from_original_json(tmp_path):
         assert next(read_documents(conn, series.source_id)).payload == body
 
 
-@pytest.mark.parametrize(("repeat", "expected"), [(1001, 1001), (1002, None)])
-def test_tsr_month_conflict_is_local_to_its_market_reading(tmp_path, repeat, expected):
+@pytest.mark.parametrize(
+    ("latest", "expected"),
+    [
+        (("2026年6月 全国企業倒産 1001件", "2026年6月 全国企業倒産 1001件"), 1001),
+        (("2026年6月 全国企業倒産 1001件", "2026年6月 全国企業倒産 1002件"), None),
+        (("2026年6月 全国企業倒産状況",), None),
+        (("月次の全国企業倒産状況",), None),
+        ((None,), None),
+    ],
+)
+def test_tsr_unreadable_month_is_local_to_its_market_reading(tmp_path, latest, expected):
     body = json.dumps(
         [
-            {"period_division": "月次", "title": f"2026年{month}月 全国企業倒産 {value}件"}
-            for month, value in [(5, 999), (6, 1001), (6, repeat)]
+            {"period_division": "月次", "title": title}
+            for title in ("2026年5月 全国企業倒産 999件", *latest)
         ]
     ).encode()
     with closing(db.initialize_database(tmp_path / "data.sqlite")) as conn, conn:
