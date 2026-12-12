@@ -129,10 +129,15 @@ def test_native_scope_skips_old_and_future_bodies_and_reduces_projection(tmp_pat
     raw_rows = fixed.read_snapshot_rows
     retained = []
 
-    def selected_rows(*args, **kwargs):
-        for row in raw_rows(*args, **kwargs):
+    statements = []
+
+    def selected_rows(connection, *args, **kwargs):
+        if kwargs["source_id"] == source_id:
+            connection.set_trace_callback(statements.append)
+        for row in raw_rows(connection, *args, **kwargs):
             retained.append(row[:3])
             yield row
+        connection.set_trace_callback(None)
 
     original_row = fixed._row
     exact = []
@@ -146,6 +151,7 @@ def test_native_scope_skips_old_and_future_bodies_and_reduces_projection(tmp_pat
     saved = fixed.retain_economic_input(store, source, as_of=DAY, evaluation_time=AT)
     assert saved.descriptor["format"] == "economic-input-v2"
     assert [item[1] for item in retained] == ["2026-01-01"]
+    assert len(statements) == 1  # The adopted receipt and its check time share one query.
     assert not exact  # Already-selected raw rows are not fetched a second time.
     root = selection(store, saved)
     assert root["format"] == "economic-selection-v2"

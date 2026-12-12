@@ -112,7 +112,7 @@ def read_snapshots(
     Acquisition time orders revisions; it does not establish historical publication
     availability. Decode one day at a time rather than retaining a full history's JSON.
     """
-    for _, observed_at, fetched_at, _, payload in read_snapshot_rows(
+    for _, observed_at, fetched_at, _, payload, _ in read_snapshot_rows(
         connection, start, end, source_id=source_id
     ):
         yield SourceSnapshot(
@@ -122,16 +122,18 @@ def read_snapshots(
 
 def read_snapshot_rows(
     connection: sqlite3.Connection, start: date, end: date, *, source_id: str
-) -> Iterator[tuple[str, str, str, int, bytes]]:
-    """The same adopted records, preserving stored PK spelling and native columns."""
+) -> Iterator[tuple[str, str, str, int, bytes, str | None]]:
+    """Adopted records with their separate confirmation clock, if checked."""
     rows = connection.execute(
         """
-        SELECT c.source_id, c.observed_at, c.fetched_at, c.record_count, c.payload
+        SELECT c.source_id, c.observed_at, c.fetched_at, c.record_count, c.payload,
+               checked.checked_at
         FROM economic_source_records c
+        LEFT JOIN economic_source_record_confirmations checked
+          ON checked.source_id=c.source_id AND checked.observed_at=c.observed_at
         WHERE c.source_id = ? AND c.observed_at BETWEEN ? AND ?
           AND c.fetched_at = COALESCE(
-              (SELECT adopted_fetched_at FROM economic_source_record_confirmations checked
-               WHERE checked.source_id=c.source_id AND checked.observed_at=c.observed_at),
+              checked.adopted_fetched_at,
               (SELECT MAX(newest.fetched_at) FROM economic_source_records newest
                WHERE newest.source_id=c.source_id AND newest.observed_at=c.observed_at)
           )
