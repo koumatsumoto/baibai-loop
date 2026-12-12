@@ -357,16 +357,17 @@ class CalendarL1:
         return self.fixed()
 
     def fixed(self) -> FixedCalendarL1:
+        return self._load_head()[0]
+
+    def _load_head(self) -> tuple[FixedCalendarL1, dict[str, Any]]:
         saved = _read(self.store, HEAD_KEY)
         if saved is None:
             raise LakePublishError("calendar L1 requires explicit initialization or cutover")
         fixed = FixedCalendarL1(*saved)
-        fixed.value()
-        return fixed
+        return fixed, fixed.value()
 
     def commit(self, attempts: Sequence[CalendarAttempt]) -> dict[str, list[str]]:
-        fixed = self.fixed()
-        value = fixed.value()
+        fixed, value = self._load_head()
         report: dict[str, list[str]] = {
             key: [] for key in ("changed", "equal", "failed", "held", "retried")
         }
@@ -454,7 +455,8 @@ class CalendarL1:
                         "content_id": content,
                         "received_at": stamp.isoformat(),
                     }
-        if value == fixed.value():
+        # 同じ内容でも新しい受領IDは記録する。同一受領の再送だけなら書き込み不要。
+        if len(report["retried"]) == len(attempts):
             return report
         # Calendar responses are small. Keep each actual range intact and bound packs.
         batches: list[list[dict[str, Any]]] = []
