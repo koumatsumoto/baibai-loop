@@ -144,7 +144,7 @@ def import_handoff(
                 complete=not failures,
             )
         selected = []
-        incomplete = []
+        incomplete: set[str] = set()
         for scope in scopes:
             candidates = conn.execute(
                 "SELECT bundle_id FROM jpx_source_bundles WHERE collection_name = ? "
@@ -154,22 +154,21 @@ def import_handoff(
             ).fetchone()
             if candidates:
                 selected.append(candidates[0])
+        # Rebuild already verifies and decompresses every selected bundle.
         for bundle_id in bundle_ids:
+            if bundle_id in selected:
+                continue
             try:
                 read_complete_bundle(conn, bundle_id)
             except JPXBundleError:
-                incomplete.append(bundle_id)
+                incomplete.add(bundle_id)
     replayed, failed = [], []
     for bundle_id in selected:
         try:
             rebuild_jpx_snapshot(target, bundle_id)
-        except (
-            JPXProviderError,
-            DelistingSourceError,
-            CapitalPolicyError,
-            JPXBundleError,
-            ValueError,
-        ):
+        except (JPXProviderError, DelistingSourceError, CapitalPolicyError, ValueError) as error:
+            if isinstance(error, JPXBundleError):
+                incomplete.add(bundle_id)
             failed.append(bundle_id)
         else:
             replayed.append(bundle_id)
@@ -178,7 +177,7 @@ def import_handoff(
             "raw_rows_added": added,
             "retained_bundles": list(bundle_ids),
             "replayed_bundles": replayed,
-            "incomplete_bundles": incomplete,
+            "incomplete_bundles": [key for key in bundle_ids if key in incomplete],
             "projection_failures": failed,
         },
         complete=not (incomplete or failed),

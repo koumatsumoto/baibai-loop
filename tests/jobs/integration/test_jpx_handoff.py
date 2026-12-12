@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from tests.helpers.jpx_earnings import DAY, STAMP, earnings, regulations
 
+from baibai_engine.data_collection.providers.jpx import receipts
 from baibai_engine.data_collection.providers.jpx.models import JPXResponse
 from baibai_engine.data_collection.providers.jpx.receipts import (
     complete_bundle,
@@ -65,7 +66,7 @@ def test_late_global_earnings_bundle_preserves_latest_complete_workbook(tmp_path
     )
 
 
-def test_regulations_replay_only_the_selected_asof_day(tmp_path):
+def test_regulations_replay_only_the_selected_asof_day(tmp_path, mocker):
     source, target, stage = (
         tmp_path / name for name in ("source.sqlite", "target.sqlite", "stage.sqlite")
     )
@@ -76,7 +77,9 @@ def test_regulations_replay_only_the_selected_asof_day(tmp_path):
     with closing(open_connection(target)) as conn:
         before = conn.execute("SELECT * FROM jpx_regulation_flags ORDER BY 1, 2, 3").fetchall()
     selected = export_handoff(source, stage, since=STAMP, collection="regulations")
+    read = mocker.spy(receipts, "read_bundle")
     import_handoff(stage, target, selected, collection="regulations")
+    assert [call.args[1] for call in read.call_args_list] == list(selected)
     with closing(open_connection(target)) as conn:
         assert (
             conn.execute(
