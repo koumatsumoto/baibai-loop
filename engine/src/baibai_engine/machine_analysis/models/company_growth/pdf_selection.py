@@ -8,6 +8,7 @@ from typing import Literal
 
 from baibai_engine.machine_analysis.models.company_growth.calculations import (
     _AMOUNT_FIELDS,
+    _change_amounts,
     _margin,
     _missing_change_reason,
     native_comparison_priors,
@@ -303,14 +304,7 @@ def apply_pdf_changes(
             return tuple(changes)
         return tuple(
             change.model_copy(
-                update={
-                    "from_value": None,
-                    "difference": None,
-                    "rate": None,
-                    "margin_points": None,
-                    "sign_change": None,
-                    "reason": selected.reason,
-                }
+                update=_change_amounts(change.metric, None, change.to_value, reason=selected.reason)
             )
             if change.target_cohort == target.cohort
             and (change.to_start, change.to_end) == (selected.period_start, selected.period_end)
@@ -348,38 +342,18 @@ def apply_pdf_changes(
         ):
             result.append(change)
             continue
-        prior, value = prior_metrics[change.metric].value, current_metrics[change.metric].value
-        difference = value - prior if value is not None and prior is not None else None
+        prior, value = prior_metrics[change.metric], current_metrics[change.metric]
+        reason = (
+            _missing_change_reason(value, prior)
+            if prior.value is None or value.value is None
+            else None
+        )
         result.append(
             change.model_copy(
                 update={
                     "from_start": current.comparative_start,
                     "from_end": current.comparative_end,
-                    "from_value": prior,
-                    "to_value": value,
-                    "difference": difference,
-                    "rate": difference / prior
-                    if difference is not None
-                    and prior is not None
-                    and prior > 0
-                    and change.metric != "operating_margin"
-                    else None,
-                    "margin_points": difference * 100
-                    if difference is not None and change.metric == "operating_margin"
-                    else None,
-                    "sign_change": (
-                        f"{'positive' if prior > 0 else 'negative' if prior < 0 else 'zero'}"
-                        f"_to_{'positive' if value > 0 else 'negative' if value < 0 else 'zero'}"
-                    )
-                    if prior is not None and value is not None
-                    else None,
-                    "reason": _missing_change_reason(
-                        current_metrics[change.metric], prior_metrics[change.metric]
-                    )
-                    if difference is None
-                    else "nonpositive_base"
-                    if prior is not None and prior <= 0
-                    else None,
+                    **_change_amounts(change.metric, prior.value, value.value, reason=reason),
                     "precision": "derived_from_truncated_display_amounts",
                     "source_sha256": current.source_sha256,
                     "native_prior_cohorts": (),
@@ -442,14 +416,12 @@ def _unverified_annual_comparative(
     )
     return tuple(
         change.model_copy(
-            update={
-                "from_value": None,
-                "difference": None,
-                "rate": None,
-                "margin_points": None,
-                "sign_change": None,
-                "reason": "restated_comparative_unverified_after_revision",
-            }
+            update=_change_amounts(
+                change.metric,
+                None,
+                change.to_value,
+                reason="restated_comparative_unverified_after_revision",
+            )
         )
         if index in affected
         else change

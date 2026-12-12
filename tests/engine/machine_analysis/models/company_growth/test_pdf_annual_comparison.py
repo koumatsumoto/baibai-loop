@@ -268,3 +268,26 @@ def test_pdf_only_availability_respects_requested_accounting_period(start, statu
     assert view["reported"]["rows"] == growth["changes"] == []
     assert growth["pdf_supplement"] == base[1].payload["pdf_supplement"]
     assert generated[0] == base[0]
+
+
+@pytest.mark.parametrize(
+    ("printed", "prior", "change"),
+    [("△8,900", -8_900_000_000, "negative_to_positive"), ("0", 0, "zero_to_positive")],
+)
+def test_operating_recovery_keeps_difference_and_margin_points_without_growth_rate(
+    printed, prior, change
+):
+    docs, _ = annual_inputs()
+    docs[0] = replace(docs[0], operating_profit=prior)
+    pdf = extract_pages(base(True), [text.replace("8,900", printed) for text in pages(True)])
+    for pdfs, expected in (([], docs[1].operating_profit), ([pdf], 9_837_000_000)):
+        annual = comparisons(models(documents=docs, pdfs=pdfs)[1], "annual_ttm")
+        profit, margin = annual["operating_profit"], annual["operating_margin"]
+        assert profit["difference"] == expected - prior
+        assert margin["margin_points"] == pytest.approx(
+            (margin["to_value"] - margin["from_value"]) * 100
+        )
+        for item in (profit, margin):
+            assert item["rate"] is None
+            assert item["sign_change"] == change
+            assert item["reason"] == "nonpositive_base"
