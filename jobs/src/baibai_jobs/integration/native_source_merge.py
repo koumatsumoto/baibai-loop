@@ -9,13 +9,12 @@ import tempfile
 from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
-from time import perf_counter
 
 from baibai_engine.data_collection.acquisition.refresh import SourceRefreshSuccess, refresh_sources
 from baibai_engine.data_collection.catalog import load_sources
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     confirm_source_response,
-    save_collection_confirmation,
+    merge_collection_confirmations,
     save_confirmation,
     validate_collection_confirmations,
 )
@@ -86,6 +85,18 @@ def verify_stores(source: Path, target: Path) -> None:
             conn.execute("DETACH DATABASE source")
 
 
+def _merge_confirmations(
+    connection: sqlite3.Connection, validation_seconds: list[float] | None = None
+) -> None:
+    for row in connection.execute("SELECT * FROM source.economic_source_record_confirmations"):
+        save_confirmation(connection, tuple(row))
+    with closing(connection.cursor()) as cursor:
+        cursor.execute("SELECT * FROM source.economic_source_collection_confirmations")
+        merge_collection_confirmations(
+            connection, map(tuple, cursor), validation_seconds=validation_seconds
+        )
+
+
 def merge_stores(
     source: Path, target: Path, *, validation_seconds: list[float] | None = None
 ) -> MergeReport:
@@ -104,28 +115,10 @@ def merge_stores(
                 connection.execute("BEGIN IMMEDIATE")
                 try:
                     tables = merge_fact_tables(connection, ECONOMIC_RECEIPT_KEYS)
-                    for row in connection.execute(
-                        "SELECT * FROM source.economic_source_record_confirmations"
-                    ):
-                        try:
-                            save_confirmation(connection, tuple(row))
-                        except ValueError as error:
-                            raise MergeError(str(error)) from error
-                    for row in connection.execute(
-                        "SELECT * FROM source.economic_source_collection_confirmations"
-                    ):
-                        try:
-                            save_collection_confirmation(connection, tuple(row))
-                        except ValueError as error:
-                            raise MergeError(str(error)) from error
-                    started = perf_counter() if validation_seconds is not None else 0.0
                     try:
-                        validate_collection_confirmations(connection)
+                        _merge_confirmations(connection, validation_seconds)
                     except ValueError as error:
                         raise MergeError(str(error)) from error
-                    finally:
-                        if validation_seconds is not None:
-                            validation_seconds.append(perf_counter() - started)
                     connection.commit()
                     return MergeReport(tables=tables)
                 except BaseException:
@@ -232,15 +225,7 @@ def reconcile_stores(
                 tables = merge_fact_tables(connection, ECONOMIC_RECEIPT_KEYS)
                 connection.execute("DELETE FROM economic_source_record_confirmations")
                 connection.execute("DELETE FROM economic_source_collection_confirmations")
-                for row in connection.execute(
-                    "SELECT * FROM source.economic_source_record_confirmations"
-                ):
-                    save_confirmation(connection, tuple(row))
-                for row in connection.execute(
-                    "SELECT * FROM source.economic_source_collection_confirmations"
-                ):
-                    save_collection_confirmation(connection, tuple(row))
-                validate_collection_confirmations(connection)
+                _merge_confirmations(connection)
                 connection.commit()
                 return MergeReport(tables=tables)
             except BaseException:

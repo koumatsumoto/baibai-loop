@@ -55,6 +55,35 @@ def current(path):
         }
 
 
+def test_merge_checks_incoming_and_retained_period_sets_once_before_commit(tmp_path, mocker):
+    from baibai_engine.data_collection.receipts.native_sources import confirmations
+
+    canonical, local = tmp_path / "canonical", tmp_path / "local"
+    receive(canonical, {DAY: "C"}, 1, source_id="fred-other")
+    receive(local, {DAY: "A", NEW: "B"}, 2)
+    digest = mocker.spy(confirmations, "collection_digest")
+
+    publication.merge_stores(local, canonical)
+
+    assert sorted(call.args[1] for call in digest.call_args_list) == ["fred-other", SOURCE]
+
+
+def test_bad_incoming_period_set_rolls_back_merge(tmp_path):
+    canonical, local = tmp_path / "canonical", tmp_path / "local"
+    receive(canonical, {DAY: "A"}, 1)
+    receive(local, {DAY: "A", NEW: "B"}, 2)
+    with closing(initialize_database(local)) as connection, connection:
+        connection.execute(
+            "UPDATE economic_source_collection_confirmations SET content_sha256=?", ("0" * 64,)
+        )
+    before = canonical.read_bytes()
+
+    with pytest.raises(MergeError, match="differs from its period set"):
+        publication.merge_stores(local, canonical)
+
+    assert canonical.read_bytes() == before
+
+
 @pytest.mark.parametrize("order", [(2, 3), (3, 2)])
 def test_full_response_removes_unknown_period_and_blocks_older_resurrection(tmp_path, order):
     canonical = tmp_path / "canonical"
@@ -104,10 +133,13 @@ def test_same_clock_with_a_different_complete_period_set_is_a_conflict(tmp_path)
     canonical, raw = tmp_path / "canonical", tmp_path / "raw"
     receive(canonical, {DAY: "A"}, 3)
     receive(raw, {DAY: "A", NEW: "B"}, 3)
-    before = canonical.read_bytes()
+    receive(raw, {DAY: "C"}, 3, source_id="fred-z")
+    before = canonical.read_bytes(), raw.read_bytes()
     with pytest.raises(EconomicReceiptConflict, match="same received time"):
         accept_rechecks(raw, canonical, tmp_path / "accepted")
-    assert canonical.read_bytes() == before
+    with pytest.raises(MergeError, match="same received time"):
+        publication.merge_stores(raw, canonical)
+    assert (canonical.read_bytes(), raw.read_bytes()) == before
 
 
 def test_no_change_export_is_self_contained_and_has_no_duplicate_body(tmp_path):
