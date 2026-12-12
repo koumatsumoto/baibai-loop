@@ -31,7 +31,10 @@ Runsで世代・選抜を読むときは市場を固定する（省略時JP）�
 
 ## 入力不足と品質
 
-[米国株](us-research-mvp.md)では `universe` で全対象、`input_gap` で判定材料が不足する銘柄を調べる。テクニカルだけの選抜では、財務を調べなかったことを個社の欠測に数えない。
+[米国株の選抜](../../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)では、`universe` で全対象、`input_gap` で判定材料が足りない銘柄を調べる。どちらも、まず `financial_screening_included` を確認する。
+
+- `false`：テクニカルのみ。財務は未調査であり、候補0件とも個社の欠測ともみなさない。
+- `true`：財務も調べたが、全社で判断できたとは限らない。[財務の集計](us-research-mvp.md#secの原本と市場の材料を照合する)（`financial_coverage`）は、`input_gap` で絞っても選抜全体を対象とする。
 
 日本株では入力不足と仮説の有無を分け、未取得・モデル未生成・非該当・条件不成立を区別する。
 
