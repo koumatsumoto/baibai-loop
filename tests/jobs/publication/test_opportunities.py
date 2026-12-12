@@ -20,7 +20,9 @@ NOW = datetime(2026, 12, 10, tzinfo=UTC)
 JP_KEY = "opportunities/jp.json"
 
 
-def _save_finding(db, *, market="JP", ticker="DEMO", when=NOW, reason="Illustrative only."):
+def _save_finding(
+    db, *, market="JP", ticker="DEMO", when=NOW, reason="Illustrative only.", **valuation
+):
     draft = OpportunityAssessment.model_validate(
         dict(
             market=market,
@@ -37,6 +39,7 @@ def _save_finding(db, *, market="JP", ticker="DEMO", when=NOW, reason="Illustrat
             countercase="The cost base may rise.",
             revisit_when="Next filing.",
             evidence=[{"label": "Synthetic filing"}],
+            **valuation,
         )
     )
     reviewed = ReviewedOpportunity.model_validate(
@@ -146,6 +149,51 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
     assert private.values["opportunities/current/us.json"].body == us_before
     assert us != second
     assert serving.put_keys == [JP_KEY, JP_KEY]
+
+
+def test_withdrawn_weights_and_neutral_mark_do_not_leak_into_a_revised_report(tmp_path):
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    db = tmp_path / "evaluations.sqlite"
+    scenarios = [
+        {"label": "recovery", "terminal_value": "105", "distributions": "0"},
+        {"label": "slump", "terminal_value": "70", "distributions": "0"},
+    ]
+    neutral = {
+        "model_id": "market_context",
+        "strength": 0,
+        "confidence": "high",
+        "summary": "No material effect on the current price assumptions.",
+    }
+
+    def publish(when):
+        digest = stage_reviewed(db, "JP", private=private, now=when)
+        publish_staged("JP", digest, private=private, serving=serving, now=when)
+        [item] = json.loads(serving.values[JP_KEY].body)["items"]
+        return item
+
+    _save_finding(
+        db,
+        scenarios=[scenarios[0] | {"probability": "0.8"}, scenarios[1] | {"probability": "0.2"}],
+        probability_kind="subjective",
+        probability_basis="Comparable demand cycles.",
+        model_assessments=[neutral],
+    )
+    previous = publish(NOW)
+    assert previous["model_assessments"] == [neutral]
+    assert previous["probability_of_gain"] == "0.8"
+    assert previous["expected_profit_per_share"] == "-2"
+
+    later = NOW + timedelta(hours=1)
+    _save_finding(
+        db, when=later, reason="No comparable cycles after the policy change.", scenarios=scenarios
+    )
+    current = publish(later)
+    assert "model_assessments" not in current
+    assert current["probability_kind"] is current["probability_basis"] is None
+    assert current["probability_of_gain"] is current["expected_return"] is None
+    assert current["expected_profit_per_share"] is None
+    assert [s["profit_per_share"] for s in current["scenarios"]] == ["5", "-30"]
+    assert all(s["probability"] is None for s in current["scenarios"])
 
 
 def test_older_publisher_leaves_another_serving_schema_untouched(tmp_path):
