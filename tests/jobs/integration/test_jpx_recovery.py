@@ -293,6 +293,23 @@ def test_selected_jpx_export_is_ready_and_replays_its_original(tmp_path, monkeyp
         ]
 
 
+def test_market_download_uses_declared_source_not_the_stage_label(tmp_path, monkeypatch):
+    packet, _ = _export_earnings(tmp_path, monkeypatch, since=STAMP)
+    store = MemoryR2Store()
+    monkeypatch.setattr(source_handoff, "Boto3R2Store", lambda **_: store)
+    stage = "jpx-regulations-manual"
+    save_handoff(store, stage, packet, market=True)
+    store.get_keys.clear()
+    target = tmp_path / "download"
+    args = ["download", "--stage-id", stage, "--directory", str(target), "--source"]
+
+    assert source_handoff.main([*args, "jpx-regulations"]) == 1
+    assert not target.exists()
+    assert not any(key.endswith(".sqlite") for key in store.get_keys)
+    assert source_handoff.main([*args, "jpx-earnings"]) == 0
+    assert (target / "receipts.sqlite").read_bytes() == (packet / "receipts.sqlite").read_bytes()
+
+
 def test_empty_jpx_export_is_not_ready_to_stage(tmp_path, monkeypatch):
     packet, github_output = _export_earnings(tmp_path, monkeypatch)
     store = MemoryR2Store()

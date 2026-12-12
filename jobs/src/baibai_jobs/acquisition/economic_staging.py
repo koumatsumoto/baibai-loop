@@ -380,6 +380,7 @@ def load_handoff(
     directory: Path,
     *,
     market: bool = False,
+    expected_market_source: str | None = None,
     namespace: str | None = None,
     input_group: str | None = None,
     expected_manifest_sha256: str | None = None,
@@ -423,6 +424,11 @@ def load_handoff(
         or not isinstance(manifest.get("result"), dict)
     ):
         raise ValueError("invalid source handoff manifest")
+    if (
+        expected_market_source is not None
+        and manifest["result"].get("source") != expected_market_source
+    ):
+        raise ValueError("market handoff source differs from the requested source")
     if input_generations is not None and (
         manifest["result"].get("group") != input_group
         or manifest["result"].get("canonical_generations") != input_generations
