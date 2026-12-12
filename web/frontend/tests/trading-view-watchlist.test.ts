@@ -6,16 +6,33 @@ import { describe, expect, it, vi } from 'vitest'
 import type { HoldingView } from '../src/api/types'
 import { TradingViewWatchlistExportButton } from '../src/components/TradingViewWatchlistExportButton'
 import { TooltipProvider } from '../src/components/ui/tooltip'
-import { tradingViewChartUrl, tradingViewWatchlistText } from '../src/lib/trading-view'
+import { tradingViewStockLink, tradingViewWatchlistText } from '../src/lib/trading-view'
 import { HoldingsTable } from '../src/pages/DashboardPage'
 
 vi.mock('../src/components/TradingViewWatchlistExportButton', { spy: true })
+
+describe('TradingView stock links', () => {
+  it.each(['7203', '130A'])('keeps the exchange and %s in the Android path and desktop chart query', ticker => {
+    expect(tradingViewStockLink('JP', ticker, 'Mozilla/5.0 (Linux; Android 10; K)')).toEqual({
+      href: `https://www.tradingview.com/symbols/TSE-${ticker}/`, destination: '銘柄ページ',
+    })
+    expect(tradingViewStockLink('JP', ticker, 'Windows NT 10.0')?.href)
+      .toBe(`https://www.tradingview.com/chart/?symbol=TSE%3A${ticker}`)
+  })
+
+  it('never guesses a US venue or trims a different issue into a TSE ticker', () => {
+    for (const agent of ['Android', 'Windows']) {
+      expect(tradingViewStockLink('US', 'AMAT', agent)).toBeUndefined()
+      expect(tradingViewStockLink('US', 'BRK.B', agent)).toBeUndefined()
+      expect(tradingViewStockLink('JP', '130A1', agent)).toBeUndefined()
+    }
+  })
+})
 
 describe('TradingView watchlist TXT', () => {
   it('keeps the source order, deduplicates symbols, and preserves alphanumeric tickers', () => {
     expect(tradingViewWatchlistText(['7203', '130A', '7203', '8306'])).toBe('TSE:7203,TSE:130A,TSE:8306')
     expect(tradingViewWatchlistText([])).toBe('')
-    expect(tradingViewChartUrl('130A')).toContain('TSE%3A130A')
   })
 
   it('downloads UTF-8 TXT and releases the object URL', async () => {
@@ -61,9 +78,10 @@ describe('TradingView watchlist TXT', () => {
       unrealized_pnl_yen: null, unrealized_pnl_pct: null,
 
     }) satisfies HoldingView)
-    const html = renderToStaticMarkup(createElement(TooltipProvider, null,
+    const render = () => renderToStaticMarkup(createElement(TooltipProvider, null,
       createElement(MemoryRouter, null, createElement(HoldingsTable, { holdings, warnings: [], ledgerAsOf: '2026-09-30T15:15:00Z', quantityUnresolved: false, unrealizedPnlYen: null, unrealizedPnlPct: null })),
     ))
+    const html = render()
     expect(vi.mocked(TradingViewWatchlistExportButton).mock.lastCall?.[0]).toMatchObject({
       tickers: ['7203', '130A'], filename: 'holdings-2026-10-01-tradingview.txt',
     })
@@ -76,6 +94,15 @@ describe('TradingView watchlist TXT', () => {
     expect(chartLink).toContain('rel="noopener noreferrer"')
     expect(chartLink).toContain('target="_blank"')
     expect(html).not.toContain('>TradingView</a>')
+
+    vi.stubGlobal('navigator', { userAgent: 'Android' })
+    try {
+      const android = render()
+      expect(android).toContain('href="https://www.tradingview.com/symbols/TSE-130A/"')
+      expect(android).toContain('aria-label="130A の TradingView 銘柄ページを開く"')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
 })
