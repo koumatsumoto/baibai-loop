@@ -39,7 +39,16 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
   )
 }
 
-export function OpportunityDetail({ item }: { item: OpportunityItem }) {
+export function AssessmentPeriod({ item }: { item: OpportunityItem }) {
+  return (
+    <span className="flex flex-wrap gap-x-3 text-muted-foreground">
+      <span>評価基準日 <time dateTime={item.as_of}>{item.as_of}</time></span>
+      <span>期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
+    </span>
+  )
+}
+
+export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
   const { currency } = item
   const link = tradingViewStockLink(item.market, item.ticker)
   const chartLink = link && (
@@ -48,16 +57,16 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
     </a>
   )
   return (
-    <SectionCard title={`${item.ticker} · ${item.share_class}`} meta={chartLink} padded>
+    <SectionCard title={`${item.ticker} · ${shareClass}`} meta={chartLink} padded>
       <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
         <section className="grid gap-3">
           <div className="border-l-2 border-primary-action pl-3">
             <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
-            <p className="mt-1 text-sm text-muted-foreground">評価基準日 <time dateTime={item.as_of}>{item.as_of}</time> · 評価期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></p>
+            <AssessmentPeriod item={item} />
           </div>
           <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 text-sm tabular-nums [&_dd]:font-semibold">
             <div>
-              <dt>比較価格（1株）</dt>
+              <dt>基準価格（1株）</dt>
               <dd>{formatLocalAmount(item.quote_price, currency)} <time className="block text-xs font-normal" dateTime={item.quote_date}>{item.quote_date}</time></dd>
             </div>
             <div><dt>推定1株価値</dt><dd>{item.current_value_per_share == null ? '未算出' : formatLocalAmount(item.current_value_per_share, currency)}</dd></div>
@@ -73,20 +82,20 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
             )}
           </dl>
         </section>
-        <div className="grid gap-3 whitespace-pre-line text-sm leading-relaxed">
+        <div className="grid gap-3 whitespace-pre-line">
           <section>
             <div className="flex items-baseline justify-between">
               <h3 className="font-semibold">評価の根拠</h3>
               <a className="underline" href="#countercase">反証へ</a>
             </div>
-            <p>{item.rationale}</p>
+            <p className="report-prose">{item.rationale}</p>
           </section>
-          <section><h3 className="scroll-mt-16 font-semibold" id="countercase" ref={openLinkedCountercase} tabIndex={-1}>最大の反証</h3><p>{item.countercase}</p></section>
-          <section><h3 className="font-semibold">見直す条件</h3><p>{item.revisit_when}</p></section>
+          <section><h3 className="scroll-mt-16 font-semibold" id="countercase" ref={openLinkedCountercase} tabIndex={-1}>最大の反証</h3><p className="report-prose">{item.countercase}</p></section>
+          <section><h3 className="font-semibold">見直す条件</h3><p className="report-prose">{item.revisit_when}</p></section>
         </div>
         {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
         <OpportunityModelChart assessments={item.model_assessments} />
-        {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="whitespace-pre-line text-sm">{item.gi_effect}</p></section>}
+        {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="report-prose whitespace-pre-line">{item.gi_effect}</p></section>}
         {item.scenarios.length > 0 && (
           <details className="text-sm">
             <summary className="cursor-pointer font-medium">シナリオの内訳（1株）</summary>
@@ -97,7 +106,7 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
                   {s.probability != null && ` · 確率 ${formatFraction(s.probability)}`}</p>
               </div>
             ))}
-            {item.probability_basis && <p className="mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
+            {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
           </details>
         )}
         {item.evidence.length > 0 && (
