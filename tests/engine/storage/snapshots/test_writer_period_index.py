@@ -1,6 +1,7 @@
 """Calendar extraction keeps LIKE's row contract while using existing date indexes."""
 
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 
 import pytest
@@ -16,7 +17,7 @@ from baibai_engine.storage.snapshots import writer
 @pytest.mark.parametrize("date_first", [False, True])
 def test_period_rows_preserve_prefix_and_order(period, date_first):
     dataset = replace(JQUANTS_DAILY_BARS, partition_grain="year" if len(period) == 1 else "month")
-    with sqlite3.connect(":memory:") as connection:
+    with closing(sqlite3.connect(":memory:")) as connection:
         connection.executescript(JQUANTS_DAILY_BARS_DDL)
         for i, day in enumerate(
             [
@@ -59,7 +60,7 @@ def test_period_rows_preserve_prefix_and_order(period, date_first):
 @pytest.mark.parametrize("indexed", [False, True])
 def test_period_inventory_deduplicates_dates_without_changing_periods(grain, indexed):
     dataset = replace(JQUANTS_DAILY_BARS, partition_grain=grain)
-    with sqlite3.connect(":memory:") as connection:
+    with closing(sqlite3.connect(":memory:")) as connection:
         connection.executescript(JQUANTS_DAILY_BARS_DDL)
         if not indexed:
             connection.execute("DROP INDEX idx_jquants_daily_bars_traded_at")
