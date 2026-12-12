@@ -94,6 +94,8 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
       <ul className="divide-y">
         {rows.map(({ item, range }) => {
           const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
+          // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
+          const valueOnly = item.value_discount == null ? item.current_value_per_share : null
           const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
           return (
             <li key={item.assessment_id}>
@@ -111,9 +113,11 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
                     <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
                   </span>
                   <span className="text-right">
-                    割安度<span className="sr-only">（価値比）</span>
+                    {valueOnly != null ? '推定1株価値' : <>割安度<span className="sr-only">（価値比）</span></>}
                     <span className="block text-base font-semibold text-foreground">
-                      {item.value_discount == null ? <><span aria-hidden="true">—</span><span className="sr-only">未算出</span></> : formatFraction(item.value_discount)}
+                      {valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
+                        : item.value_discount != null ? formatFraction(item.value_discount)
+                        : <><span aria-hidden="true">—</span><span className="sr-only">未算出</span></>}
                     </span>
                   </span>
                 </span>
