@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from collections import Counter
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -64,7 +65,7 @@ def test_generation_requires_fixed_financial_input_instead_of_the_sqlite_project
     )
     # A valid historical row must not turn an omitted input into a successful generation.
     payload = json.dumps({"Code": "13010", "DiscDate": DAY.isoformat(), "DiscNo": "1", "Sales": 99})
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_fin_summaries VALUES (?, ?, ?, ?)",
             ("1301", DAY.isoformat(), "1", payload),
@@ -106,7 +107,7 @@ def test_native_financial_inputs_generate_all_models_without_old_financial_proje
         short_sale_reports=(),
     )
     # Fail if generation tries to decode the stale projection instead of fixed L1.
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_market_calendar VALUES (?, '1')", (DAY.isoformat(),)
         )
@@ -264,7 +265,7 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
         daily_bars=(("1301", DAY.isoformat(), 100.0, 1.0),),
         short_sale_reports=(),
     )
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_fin_summaries VALUES (?, ?, ?, ?)",
             ("1301", DAY.isoformat(), "old", "{}"),
@@ -359,7 +360,7 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
     assert selection.generation.inputs["financial"] == saved.inputs["financial"]
     assert FinancialL1(store, tmp_path / "cold").fixed().payload == before.payload
     assert next(before.requests(store, days=(DAY,))).request.pages == raw.pages
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM jquants_fin_summaries").fetchone()[0] == 0
         assert (
             connection.execute(
@@ -389,7 +390,7 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
             store=upload,
             dataset_names=release.dataset_names(),
         )
-    with sqlite3.connect(upload) as connection:
+    with closing(sqlite3.connect(upload)) as connection:
         assert connection.execute("SELECT close FROM jquants_daily_bars").fetchone()[0] == 100
 
 
