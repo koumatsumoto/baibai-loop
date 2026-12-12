@@ -1,5 +1,6 @@
 """Interpret retained SDK envelopes without a client, OAuth, or network."""
 
+import json
 import sys
 
 import pytest
@@ -20,7 +21,13 @@ SCANNER_ERROR = (
 
 
 def decoded(result: CallToolResult) -> dict:
-    return decode_tool_result(result.model_dump_json(by_alias=True))
+    saved = json.dumps(result.model_dump(mode="python", by_alias=True), allow_nan=False)
+    return decode_tool_result(saved)
+
+
+def test_empty_tool_error_is_not_converted_to_missing():
+    with pytest.raises(FetchError, match="tool failed"):
+        decoded(CallToolResult(isError=True, content=[]))
 
 
 @pytest.mark.parametrize(
@@ -49,10 +56,16 @@ def test_saved_tool_error_preserves_unambiguous_status_not_payload(text, status)
 
 
 @pytest.mark.parametrize("structured", [True, False])
-@pytest.mark.parametrize("error", [SCANNER_ERROR, SCANNER_ERROR + ": ", "HTTP 429 private-token"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        SCANNER_ERROR,
+        SCANNER_ERROR + ": ",
+        "HTTP 429 private-token",
+        "HTTP 429 private-token https://secret",
+    ],
+)
 def test_unsuccessful_saved_envelope_has_the_same_error_meaning(structured, error):
-    import json
-
     payload = {"success": False, "error": error, "token": "private-token"}
     result = CallToolResult(
         isError=False,
@@ -62,7 +75,9 @@ def test_unsuccessful_saved_envelope_has_the_same_error_meaning(structured, erro
     with pytest.raises(ProviderHTTPError) as caught:
         decoded(result)
     assert caught.value.status_code == 429
+    assert error not in str(caught.value)
     assert "private" not in str(caught.value)
+    assert "https://" not in str(caught.value)
 
 
 @pytest.mark.parametrize(
@@ -90,8 +105,14 @@ def test_unrecognized_saved_envelope_stays_invalid_without_text_fallback(payload
     assert caught.value.reason == "malformed_envelope"
 
 
-def test_successful_saved_envelope_does_not_extract_status_from_an_unrelated_field():
-    payload = {"success": True, "data": {}, "error": SCANNER_ERROR}
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"success": True, "data": {}, "error": SCANNER_ERROR},
+        {"success": True, "count": 1, "data": {"TSE:7203": {"close": None}}},
+    ],
+)
+def test_successful_saved_envelope_keeps_its_payload(payload):
     assert decoded(CallToolResult(isError=False, structuredContent=payload, content=[])) == payload
 
 
