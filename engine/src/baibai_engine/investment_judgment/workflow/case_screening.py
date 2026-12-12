@@ -8,7 +8,11 @@ from datetime import date, datetime
 from pathlib import Path
 
 from baibai_engine.investment_judgment.workflow.selection import CaseScreening, PopulationGroup
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, ModelInputSlice
+from baibai_engine.machine_analysis.generation.contracts import (
+    GeneratedModel,
+    GenerationMetadata,
+    ModelInputSlice,
+)
 from baibai_engine.machine_analysis.screening.contracts import (
     USDiscoverySelection,
     USSelectionRow,
@@ -18,6 +22,7 @@ from baibai_engine.machine_analysis.screening.selection_query import (
 )
 from baibai_engine.machine_analysis.screening.selection_query import (
     find_publication_header,
+    read_case_for_header,
     read_case_publication_from_connection,
 )
 from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
@@ -26,7 +31,7 @@ from baibai_engine.storage.sqlite.machine_analysis import connect_read_only
 @dataclass(frozen=True, slots=True)
 class SavedUSDiscoverySelection:
     selection_id: str
-    generation_id: str
+    metadata: GenerationMetadata
     price_session: str
     evaluated_at: str
     published_at: datetime
@@ -53,21 +58,22 @@ def read_us_discovery_selection_from_connection(
     )
     if header is None:
         return None
-    identity, _, generation, price_session, evaluated_at = header
-    saved = read_case_publication_from_connection(
-        connection,
-        selection_id=identity,
-        known_at=known_at,
-        expected_generation_id=generation,
-        market="US",
-    )
+    saved = read_case_for_header(connection, header, market="US")
     if saved is None:
         raise ValueError("US discovery publication unavailable")
-    published, digest, selection = saved
-    if not isinstance(selection.result, USDiscoverySelection):
+    publication, digest = saved
+    result = publication.selection.result
+    if not isinstance(result, USDiscoverySelection):
         raise ValueError("saved selection is not a US discovery publication")
+    _, _, _, price_session, evaluated_at = header
     return SavedUSDiscoverySelection(
-        identity, generation, price_session, evaluated_at, published, digest, selection.result
+        publication.selection_id,
+        publication.generation,
+        price_session,
+        evaluated_at,
+        publication.published_at,
+        digest,
+        result,
     )
 
 

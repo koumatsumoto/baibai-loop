@@ -16,9 +16,7 @@ from baibai_engine.investment_judgment.workflow.case_screening import (
     read_us_discovery_selection_from_connection,
     validate_saved_us_candidate_models,
 )
-from baibai_engine.machine_analysis.generation.query import (
-    read_research_model_inputs_from_connection,
-)
+from baibai_engine.machine_analysis.generation.query import read_research_slice
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     SecIssuerUsdObservation,
     SecRevenueAmbiguity,
@@ -41,7 +39,7 @@ def _financial_coverage(connection: Connection, saved: SavedUSDiscoverySelection
         subject
         for (subject,) in connection.execute(
             "SELECT subject FROM generated_model WHERE generation_id=? AND model_id=?",
-            (saved.generation_id, "company_financials"),
+            (saved.metadata.generation_id, "company_financials"),
         )
     }
     states: Counter[str] = Counter()
@@ -157,7 +155,7 @@ def _read_page(
         raise ValueError("US discovery page exceeds the saved selection")
     rows = matched[start : start + _PAGE_SIZE]
     fixed_page = {
-        "generation_id": saved.generation_id,
+        "generation_id": saved.metadata.generation_id,
         "screening_selection_id": saved.selection_id,
         "selection_sha256": saved.sha256,
         "published_at": saved.published_at.isoformat(),
@@ -184,11 +182,8 @@ def _read_page(
             ],
         }
     evidence = (
-        read_research_model_inputs_from_connection(
-            connection,
-            saved.generation_id,
-            targets=tuple(r.instrument_id for r in rows),
-            market="US",
+        read_research_slice(
+            connection, saved.metadata, targets=tuple(r.instrument_id for r in rows)
         )
         if rows
         else None
@@ -323,9 +318,7 @@ def require_saved_us_candidate(
         if len(matches) != 1 or not matches[0].admits_research:
             raise ValueError("report does not describe the selected US screening candidate")
         row = matches[0]
-        models = read_research_model_inputs_from_connection(
-            connection, generation_id, targets=(row.instrument_id,), market="US"
-        )
+        models = read_research_slice(connection, saved.metadata, targets=(row.instrument_id,))
         _, financial = validate_saved_us_candidate_models(models, row)
         if financial is not None:
             if financial.payload.get("issuer_cik") != issuer_cik:

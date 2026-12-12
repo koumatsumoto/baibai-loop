@@ -70,12 +70,24 @@ def read_research_model_inputs_from_connection(
     market: GenerationMarket = "JP",
 ) -> ModelInputSlice | None:
     """Caller owns the read transaction when binding the slice to other Runs facts."""
-    return _read_from_connection(
+    metadata = _read_metadata(connection, generation_id, market)
+    if metadata is None:
+        return None
+    return read_research_slice(connection, metadata, targets=targets)
+
+
+def read_research_slice(
+    connection: sqlite3.Connection,
+    metadata: GenerationMetadata,
+    *,
+    targets: Sequence[str],
+) -> ModelInputSlice:
+    """同じRunsの読取transactionで確定した世代から、対象株と共有文脈だけを読む。"""
+    return _read_collection(
         connection,
-        generation_id,
+        metadata,
         collection=ModelInputSlice,
-        market=market,
-        research_targets=targets,
+        subjects=research_subjects(metadata, targets),
     )
 
 
@@ -107,8 +119,8 @@ def stream_generation_subjects_from_connection(
     market: GenerationMarket = "JP",
 ) -> Iterator[tuple[GenerationMetadata, Iterator[tuple[str, tuple[GeneratedModel, ...]]]] | None]:
     """呼出元の読取transactionで他のRuns根拠と揃え、with内で対象列を消費する。"""
-    metadata = _read_metadata(connection, generation_id)
-    if metadata is None or metadata.market != market:
+    metadata = _read_metadata(connection, generation_id, market)
+    if metadata is None:
         yield None
         return
     with closing(
@@ -170,7 +182,9 @@ def _subject_models(
         yield subject, tuple(models)
 
 
-def _read_metadata(connection: sqlite3.Connection, generation_id: str) -> GenerationMetadata | None:
+def _read_metadata(
+    connection: sqlite3.Connection, generation_id: str, market: GenerationMarket
+) -> GenerationMetadata | None:
     header = connection.execute(
         "SELECT header FROM model_generation WHERE generation_id=?", (generation_id,)
     ).fetchone()
@@ -179,7 +193,7 @@ def _read_metadata(connection: sqlite3.Connection, generation_id: str) -> Genera
     metadata = GenerationMetadata.model_validate_json(header[0])
     if metadata.generation_id != generation_id:
         raise ValueError("model generation differs from its saved header")
-    return metadata
+    return metadata if metadata.market == market else None
 
 
 def _decode_model(
@@ -203,31 +217,25 @@ def _read[Collection: (ModelGeneration, ModelInputSlice)](
 ) -> Collection | None:
     with closing(connect_read_only(path)) as connection:
         connection.execute("BEGIN")
-        return _read_from_connection(
-            connection, generation_id, collection=collection, subjects=subjects, market=market
-        )
+        metadata = _read_metadata(connection, generation_id, market)
+        if metadata is None:
+            return None
+        return _read_collection(connection, metadata, collection=collection, subjects=subjects)
 
 
-def _read_from_connection[Collection: (ModelGeneration, ModelInputSlice)](
+def _read_collection[Collection: (ModelGeneration, ModelInputSlice)](
     connection: sqlite3.Connection,
-    generation_id: str,
+    metadata: GenerationMetadata,
     *,
     collection: type[Collection],
-    market: GenerationMarket,
-    subjects: Sequence[str] | None = None,
-    research_targets: Sequence[str] | None = None,
-) -> Collection | None:
-    metadata = _read_metadata(connection, generation_id)
-    if metadata is None or metadata.market != market:
-        return None
-    if research_targets is not None:
-        subjects = research_subjects(metadata, research_targets)
+    subjects: Sequence[str] | None,
+) -> Collection:
     scope = None if subjects is None else canonical_json(tuple(subjects))
     rows = connection.execute(
         "SELECT model_id,subject,calculation_revision,payload_gzip FROM generated_model "
         "WHERE generation_id=? AND (? IS NULL OR subject IN "
         "(SELECT value FROM json_each(?))) ORDER BY model_id,subject",
-        (generation_id, scope, scope),
+        (metadata.generation_id, scope, scope),
     )
     models = tuple(_decode_model(*row) for row in rows)
     # Keep decoded models and nested metadata typed: dumping a temporary
