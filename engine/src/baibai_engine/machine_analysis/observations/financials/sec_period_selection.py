@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import (
     _REVENUE_CONCEPTS,
+    _TAX_INCLUSIVE_REVENUE,
     SecCompanyFactsCapture,
     SecFilingWitness,
     SecPublicFilingObservation,
@@ -220,6 +221,10 @@ def _quarter_columns_for_filing(
         return primary
 
     alternatives = _revenue_spans(source)
+    if not any(evidence.dates for evidence in alternatives):
+        # Dates can establish the quarter even if the tax-inclusive amounts fail
+        # independent reconciliation. Never augment a partial sales concept.
+        alternatives = (_concept_spans(source, _TAX_INCLUSIVE_REVENUE.removeprefix("us-gaap:")),)
     dates = operating.dates.union(*(evidence.dates for evidence in alternatives))
     candidate = _quarter_columns(dates, report_end, preceding_year)
     if candidate is None:

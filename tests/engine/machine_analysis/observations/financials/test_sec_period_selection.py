@@ -525,6 +525,18 @@ def test_first_quarter_can_use_the_same_reported_dates_for_quarter_and_ytd():
     assert result.periodic.prior_fiscal_start == result.periodic.prior_quarter.start
 
 
+@pytest.mark.parametrize(
+    "partial", ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax"]
+)
+def test_tax_inclusive_dates_do_not_complete_a_partial_primary_sales_series(partial):
+    quarter, annual, rows = _packet()
+    revenue = {
+        partial: {"units": {"USD": rows[2:4]}},
+        "RevenueFromContractWithCustomerIncludingAssessedTax": {"units": {"USD": rows[2:]}},
+    }
+    assert _select((annual, quarter), rows[:4], other_facts=revenue) is None
+
+
 def test_complete_quarterly_operating_dates_do_not_move_when_sales_uses_a_different_column():
     quarter, annual, rows = _packet()
     revenue = [{**rows[2], "start": "2026-07-02"}, *rows[3:]]
