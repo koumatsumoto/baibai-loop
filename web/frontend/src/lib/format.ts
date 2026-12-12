@@ -87,8 +87,18 @@ interface PctOptions {
   readonly sign?: boolean
 }
 
+const signedRate = (maximumFractionDigits: number) => new Intl.NumberFormat('ja-JP', {
+  minimumFractionDigits: 1, maximumFractionDigits, signDisplay: 'exceptZero', useGrouping: false,
+})
+const returnPct = signedRate(1)
+const smallReturnPct = signedRate(4)
+
 /** Format a value already in percent, e.g. 12.3 as `12.3%`. */
 export function formatPct(value: number, { digits = 1, sign = false }: PctOptions = {}): string {
+  // 1円の値動きが ±0.0% に見えないよう、0.1% 未満だけ桁を増やす。
+  if (sign && digits === 1) {
+    return `${(Math.abs(value) < 0.1 ? smallReturnPct : returnPct).format(value)}%`
+  }
   const prefix = sign && value > 0 ? '+' : ''
   return `${prefix}${value.toFixed(digits)}%`
 }

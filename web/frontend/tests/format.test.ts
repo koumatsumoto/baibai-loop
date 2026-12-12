@@ -51,6 +51,13 @@ describe('formatPct', () => {
     expect(formatPct(0, { sign: true })).toBe('0.0%')
   })
 
+  it('keeps equal opening and ending values flat after compounding', () => {
+    for (const high of [109, 114]) {
+      const pct = ((high / 100) * (100 / high) - 1) * 100
+      expect(formatPct(pct, { sign: true })).toBe('0.0%')
+    }
+  })
+
   it('honours a custom digit count', () => {
     expect(formatPct(1.239, { digits: 2 })).toBe('1.24%')
   })
