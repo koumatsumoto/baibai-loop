@@ -5,7 +5,7 @@ import hashlib
 
 import pytest
 
-from baibai_engine.storage.snapshots.sources import sha256_file, upload_checksums
+from baibai_engine.storage.snapshots.sources import sha256_file, stream_checksums, upload_checksums
 
 
 @pytest.mark.parametrize(
@@ -23,3 +23,10 @@ def test_snapshot_file_digest_covers_empty_and_multiple_chunks(tmp_path, payload
         len(payload),
     )
     assert path.read_bytes() == payload
+
+
+def test_stream_checksums_rejects_short_seal_write(tmp_path):
+    path = tmp_path / "source"
+    path.write_bytes(b"content")
+    with path.open("rb") as source, pytest.raises(OSError, match="incomplete snapshot copy"):
+        stream_checksums(source, copy_to=lambda chunk: len(chunk) - 1)

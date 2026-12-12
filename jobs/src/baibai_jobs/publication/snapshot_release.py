@@ -42,7 +42,7 @@ from baibai_engine.storage.snapshots.models import (
     validate_release_policy as validate_lake_release_policy,
 )
 from baibai_engine.storage.snapshots.release import LakeReleasePointer
-from baibai_engine.storage.snapshots.sources import sha256_file
+from baibai_engine.storage.snapshots.sources import sha256_file, stream_checksums
 from baibai_jobs.publication.datasets import LAKE_DATASETS
 from baibai_jobs.publication.policy import release_policy_for_profile
 
@@ -373,7 +373,9 @@ def publish_release(
                 pointer_key,
                 Path(temporary.name),
                 sha256=hashlib.sha256(pointer_payload).hexdigest(),
-                content_md5=_content_md5(Path(temporary.name)),
+                content_md5=base64.b64encode(
+                    hashlib.md5(pointer_payload, usedforsecurity=False).digest()
+                ).decode(),
                 content_type="application/json",
                 if_match=pointer_precondition.etag,
                 if_none_match=pointer_precondition.etag is None,
@@ -658,20 +660,13 @@ def _mirror_path(mirror_root: Path, key: str) -> Path:
 @contextmanager
 def _sealed_upload(path: Path) -> Iterator[tuple[Path, str, str, int]]:
     """Capture one stable local byte sequence for hash, upload, and verification."""
-    digest = hashlib.sha256()
-    transport_digest = hashlib.md5(usedforsecurity=False)
-    size = 0
     temporary_path: Path | None = None
     try:
         with path.open("rb") as source:
             before = os.fstat(source.fileno())
             with tempfile.NamedTemporaryFile(prefix="baibai-lake-upload-", delete=False) as target:
                 temporary_path = Path(target.name)
-                while chunk := source.read(8 * 1024 * 1024):
-                    target.write(chunk)
-                    digest.update(chunk)
-                    transport_digest.update(chunk)
-                    size += len(chunk)
+                digest, content_md5, size = stream_checksums(source, copy_to=target.write)
                 target.flush()
                 os.fsync(target.fileno())
             after = os.fstat(source.fileno())
@@ -683,22 +678,7 @@ def _sealed_upload(path: Path) -> Iterator[tuple[Path, str, str, int]]:
         ) or size != after.st_size:
             raise LakePublishError(f"local upload source changed while sealing: {path}")
         assert temporary_path is not None
-        yield (
-            temporary_path,
-            digest.hexdigest(),
-            base64.b64encode(transport_digest.digest()).decode(),
-            size,
-        )
+        yield temporary_path, digest, content_md5, size
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
-
-
-def _content_md5(path: Path) -> str:
-    """Return base64 Content-MD5 for R2 transport validation, not logical identity."""
-    # transport checksum only.
-    digest = hashlib.md5(usedforsecurity=False)
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(8 * 1024 * 1024), b""):
-            digest.update(chunk)
-    return base64.b64encode(digest.digest()).decode()
