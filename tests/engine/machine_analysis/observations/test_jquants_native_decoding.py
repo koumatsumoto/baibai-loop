@@ -22,6 +22,15 @@ from baibai_engine.machine_analysis.observations.prices.jquants_normalization im
 )
 
 
+def _fixed_summary(record):
+    [(ticker, disclosed_at, number, payload)] = normalize_financial_summaries([record]).rows
+    actual = read_canonical_financial_summary(
+        payload, ticker=ticker, disclosed_at=disclosed_at, disclosure_number=number
+    )
+    assert actual.document_payload is payload
+    return actual
+
+
 def test_fixed_financial_summary_retains_one_full_provider_payload():
     record = {
         "将来の項目": {"unknown": [None, 0, "文字列"]},
@@ -32,12 +41,82 @@ def test_fixed_financial_summary_retains_one_full_provider_payload():
     }
     expected = normalize_financial_summary(record)
     assert expected is not None
-    [(ticker, disclosed_at, number, payload)] = normalize_financial_summaries([record]).rows
-    actual = read_canonical_financial_summary(
-        payload, ticker=ticker, disclosed_at=disclosed_at, disclosure_number=number
+    assert _fixed_summary(record) == expected
+
+
+@pytest.mark.parametrize(
+    ("decode", "disclosed_at"),
+    [
+        pytest.param(normalize_financial_summary, "2026-05-13T00:00:00", id="native"),
+        pytest.param(_fixed_summary, "2026-05-13", id="fixed"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        pytest.param(
+            {
+                "FEPS": float("nan"),
+                "FNP": float("inf"),
+                "FOdP": float("nan"),
+                "FDivAnn": float("-inf"),
+                "Sales": float("inf"),
+                "CFO": float("-inf"),
+                "TA": float("nan"),
+                "ShOutFY": float("inf"),
+                "TrShFY": float("-inf"),
+                "EqAR": float("nan"),
+            },
+            (None, None, None, None),
+            id="non-finite",
+        ),
+        pytest.param(
+            {"FEPS": pd.NA, "FNP": pd.NA, "FOdP": pd.NA, "FDivAnn": pd.NA},
+            (None, None, None, None),
+            id="pandas-na",
+        ),
+        pytest.param(
+            {"FEPS": 0, "FNP": "1000000000", "FOdP": "900000000", "FDivAnn": 0},
+            (0.0, 1_000_000_000.0, 900_000_000.0, 0.0),
+            id="reported-zero",
+        ),
+    ],
+)
+def test_current_forecast_does_not_borrow_next_year(decode, disclosed_at, fields, expected):
+    document = decode(
+        {
+            "DiscNo": "synthetic-97150-2026-05-13",
+            "Code": "97150",
+            "DiscDate": disclosed_at,
+            "CurFYSt": "2026-04-01",
+            "CurFYEn": "2027-03-31",
+            "NxtFYSt": "2027-04-01",
+            "NxtFYEn": "2028-03-31",
+            "NxFEPS": "120.0",
+            "NxFNp": "2000000000",
+            "NxFOdP": "1800000000",
+            "NxFDivAnn": "12.0",
+            **fields,
+        }
     )
-    assert actual == expected
-    assert actual.document_payload is payload
+    assert document is not None
+    assert document.forecast_eps is None
+
+    (summary,) = project_financial_documents([document], date(2026, 5, 13))
+    assert summary.forecast_period_start == date(2026, 4, 1)
+    assert summary.forecast_period_end == date(2027, 3, 31)
+    assert (
+        summary.forecast_eps,
+        summary.forecast_profit,
+        summary.forecast_ordinary_profit,
+        summary.dps_forecast_annual,
+    ) == expected
+    assert summary.sales is None
+    assert summary.cfo is None
+    assert summary.total_assets is None
+    assert summary.shares_outstanding is None
+    assert summary.treasury_shares is None
+    assert summary.equity_to_asset_ratio is None
 
 
 @pytest.mark.parametrize(
@@ -212,105 +291,6 @@ class JQuantsNativeDecodingTests(unittest.TestCase):
         fy = project_financial_documents([fy], date.fromisoformat("2026-05-13"))[0]
         self.assertEqual(fy.forecast_eps, 360.26)
         self.assertEqual(fy.cumulative_eps, 349.18)
-
-    def test_non_finite_current_forecasts_do_not_cross_into_next_period(self) -> None:
-        summary = normalize_financial_summary(
-            {
-                "DiscNo": "synthetic-97150-2026-05-13",
-                "CurFYSt": "2026-04-01",
-                "CurFYEn": "2027-03-31",
-                "NxtFYSt": "2027-04-01",
-                "NxtFYEn": "2028-03-31",
-                "Code": "97150",
-                "DiscDate": "2026-05-13T00:00:00",
-                "FEPS": float("nan"),
-                "NxFEPS": "120.0",
-                "FNP": float("inf"),
-                "NxFNp": "2000000000",
-                "FOdP": float("nan"),
-                "NxFOdP": "1800000000",
-                "FDivAnn": float("-inf"),
-                "NxFDivAnn": "12.0",
-                "Sales": float("inf"),
-                "CFO": float("-inf"),
-                "TA": float("nan"),
-                "ShOutFY": float("inf"),
-                "TrShFY": float("-inf"),
-                "EqAR": float("nan"),
-            }
-        )
-
-        assert summary is not None
-        self.assertIsNone(summary.forecast_eps)
-        summary = project_financial_documents([summary], date.fromisoformat("2026-05-13"))[0]
-        self.assertIsNone(summary.forecast_eps)
-        self.assertIsNone(summary.forecast_profit)
-        self.assertIsNone(summary.forecast_ordinary_profit)
-        self.assertIsNone(summary.dps_forecast_annual)
-        self.assertIsNone(summary.sales)
-        self.assertIsNone(summary.cfo)
-        self.assertIsNone(summary.total_assets)
-        self.assertIsNone(summary.shares_outstanding)
-        self.assertIsNone(summary.treasury_shares)
-        self.assertIsNone(summary.equity_to_asset_ratio)
-
-    def test_pandas_missing_current_forecasts_do_not_cross_periods(self) -> None:
-        summary = normalize_financial_summary(
-            {
-                "DiscNo": "synthetic-97150-2026-05-13",
-                "CurFYSt": "2026-04-01",
-                "CurFYEn": "2027-03-31",
-                "NxtFYSt": "2027-04-01",
-                "NxtFYEn": "2028-03-31",
-                "Code": "97150",
-                "DiscDate": "2026-05-13T00:00:00",
-                "FEPS": pd.NA,
-                "NxFEPS": "120.0",
-                "FNP": pd.NA,
-                "NxFNp": "2000000000",
-                "FOdP": pd.NA,
-                "NxFOdP": "1800000000",
-                "FDivAnn": pd.NA,
-                "NxFDivAnn": "12.0",
-            }
-        )
-
-        assert summary is not None
-        self.assertIsNone(summary.forecast_eps)
-        summary = project_financial_documents([summary], date.fromisoformat("2026-05-13"))[0]
-        self.assertIsNone(summary.forecast_eps)
-        self.assertIsNone(summary.forecast_profit)
-        self.assertIsNone(summary.forecast_ordinary_profit)
-        self.assertIsNone(summary.dps_forecast_annual)
-
-    def test_projection_keeps_zero_current_forecasts(self) -> None:
-        summary = normalize_financial_summary(
-            {
-                "DiscNo": "synthetic-97150-2026-05-13",
-                "CurFYSt": "2026-04-01",
-                "CurFYEn": "2027-03-31",
-                "NxtFYSt": "2027-04-01",
-                "NxtFYEn": "2028-03-31",
-                "Code": "97150",
-                "DiscDate": "2026-05-13T00:00:00",
-                "FEPS": 0,
-                "NxFEPS": "120.0",
-                "FNP": "1000000000",
-                "NxFNp": "2000000000",
-                "FOdP": "900000000",
-                "NxFOdP": "1800000000",
-                "FDivAnn": 0,
-                "NxFDivAnn": "12.0",
-            }
-        )
-
-        assert summary is not None
-        self.assertIsNone(summary.forecast_eps)
-        summary = project_financial_documents([summary], date.fromisoformat("2026-05-13"))[0]
-        self.assertEqual(summary.forecast_eps, 0.0)
-        self.assertEqual(summary.forecast_profit, 1_000_000_000.0)
-        self.assertEqual(summary.forecast_ordinary_profit, 900_000_000.0)
-        self.assertEqual(summary.dps_forecast_annual, 0.0)
 
     def test_normalize_financial_summary_keeps_average_shares_separate(self) -> None:
         summary = normalize_financial_summary(
