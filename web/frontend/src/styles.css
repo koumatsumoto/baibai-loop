@@ -124,24 +124,35 @@
   }
 }
 
+/* Only continuous prose needs a reading measure; tables and charts use the full card. */
+@utility report-prose {
+  max-inline-size: 40em;
+  line-height: 1.75;
+  line-break: strict;
+  overflow-wrap: anywhere;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    }
+  }
   body {
     @apply min-w-[320px] bg-background text-foreground antialiased;
-    font-feature-settings: "palt" 1;
-    }
+  }
+  time {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
   ::selection {
     @apply bg-primary-soft text-text-primary;
-    }
+  }
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;
-    }
+  }
   html {
     @apply font-sans;
-    }
+  }
   #root {
     @apply min-h-screen;
-    }
+  }
 }
