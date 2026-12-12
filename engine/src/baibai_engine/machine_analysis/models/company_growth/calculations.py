@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, timedelta
+from typing import TypedDict
 
 from baibai_engine.machine_analysis.models.company_growth.models import (
     FINANCIAL_SECTOR_INAPPLICABLE,
@@ -502,6 +503,47 @@ def _missing_change_reason(current: Value, *priors: Value | None) -> str:
     return "operand_unavailable"
 
 
+class _ChangeAmounts(TypedDict):
+    from_value: float | None
+    to_value: float | None
+    difference: float | None
+    rate: float | None
+    margin_points: float | None
+    sign_change: str | None
+    reason: str | None
+
+
+def _change_amounts(
+    metric: Metric, before: float | None, after: float | None, *, reason: str | None
+) -> _ChangeAmounts:
+    result = _ChangeAmounts(
+        from_value=before,
+        to_value=after,
+        difference=None,
+        rate=None,
+        margin_points=None,
+        sign_change=None,
+        reason=reason,
+    )
+    if reason is not None or before is None or after is None:
+        return result
+
+    # 前期が赤字やゼロでも、回復の検出には差額と利益率の変化幅が必要。
+    difference = after - before
+    result["difference"] = difference
+    result["sign_change"] = (
+        f"{'positive' if before > 0 else 'negative' if before < 0 else 'zero'}"
+        f"_to_{'positive' if after > 0 else 'negative' if after < 0 else 'zero'}"
+    )
+    if metric == "operating_margin":
+        result["margin_points"] = difference * 100
+    elif before > 0:
+        result["rate"] = difference / before
+    if before <= 0:
+        result["reason"] = "nonpositive_base"
+    return result
+
+
 def build_changes(states: Sequence[PeriodState]) -> tuple[Change, ...]:
     observations = [(state, item) for state in states for item in state.observations]
     by_end: dict[tuple[Measurement, int], list[_CohortObservation]] = {}
@@ -556,11 +598,6 @@ def build_changes(states: Sequence[PeriodState]) -> tuple[Change, ...]:
                 )
             elif before is None or after is None:
                 reason = _missing_change_reason(value, *(p.metrics.get(metric) for p in priors))
-            difference = (
-                after - before
-                if reason is None and before is not None and after is not None
-                else None
-            )
             changes.append(
                 Change(
                     target_cohort=state.cohort,
@@ -571,28 +608,7 @@ def build_changes(states: Sequence[PeriodState]) -> tuple[Change, ...]:
                     from_end=prior_end,
                     to_start=current.period_start,
                     to_end=current.period_end,
-                    from_value=before,
-                    to_value=after,
-                    difference=difference,
-                    rate=(
-                        difference / before
-                        if difference is not None
-                        and before is not None
-                        and before > 0
-                        and metric != "operating_margin"
-                        else None
-                    ),
-                    margin_points=difference * 100
-                    if metric == "operating_margin" and difference is not None
-                    else None,
-                    sign_change=(
-                        f"{'positive' if before > 0 else 'negative' if before < 0 else 'zero'}"
-                        f"_to_{'positive' if after > 0 else 'negative' if after < 0 else 'zero'}"
-                        if difference is not None and before is not None and after is not None
-                        else None
-                    ),
-                    reason=reason
-                    or ("nonpositive_base" if before is not None and before <= 0 else None),
+                    **_change_amounts(metric, before, after, reason=reason),
                 )
             )
     return tuple(changes)
