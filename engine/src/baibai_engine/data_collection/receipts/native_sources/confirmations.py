@@ -94,6 +94,12 @@ def confirm_snapshot(
 
 def save_confirmation(connection: sqlite3.Connection, row: tuple[str, ...]) -> None:
     """Merge one latest confirmation without rolling its clock or anchor backward."""
+    _merge_confirmation(connection, row, verify_saved_digest=True)
+
+
+def _merge_confirmation(
+    connection: sqlite3.Connection, row: tuple[str, ...], *, verify_saved_digest: bool
+) -> None:
     previous = connection.execute(
         "SELECT * FROM economic_source_record_confirmations WHERE source_id=? AND observed_at=?",
         row[:2],
@@ -107,13 +113,14 @@ def save_confirmation(connection: sqlite3.Connection, row: tuple[str, ...]) -> N
             raise ValueError("conflicting native confirmation at the same received time")
         if row[3] < previous[3]:
             raise ValueError("native confirmation requires fresh-canonical handoff acceptance")
-    payload = connection.execute(
-        "SELECT payload FROM economic_source_records "
-        "WHERE source_id=? AND observed_at=? AND fetched_at=?",
-        (*row[:2], row[3]),
-    ).fetchone()
-    if row[2] < row[3] or payload is None or hashlib.sha256(payload[0]).hexdigest() != row[4]:
-        raise ValueError("native confirmation does not match its adopted source receipt")
+    if verify_saved_digest:
+        payload = connection.execute(
+            "SELECT payload FROM economic_source_records "
+            "WHERE source_id=? AND observed_at=? AND fetched_at=?",
+            (*row[:2], row[3]),
+        ).fetchone()
+        if row[2] < row[3] or payload is None or hashlib.sha256(payload[0]).hexdigest() != row[4]:
+            raise ValueError("native confirmation does not match its adopted source receipt")
     connection.execute(
         "INSERT INTO economic_source_record_confirmations VALUES (?,?,?,?,?) "
         "ON CONFLICT(source_id,observed_at) DO UPDATE SET checked_at=excluded.checked_at, "
@@ -160,17 +167,20 @@ def save_collection_confirmation(connection: sqlite3.Connection, row: tuple[str,
     _merge_collection_confirmation(connection, row, verify_saved_digest=True)
 
 
-def merge_collection_confirmations(
+def merge_confirmations(
     connection: sqlite3.Connection,
-    rows: Iterable[tuple[str, ...]],
+    records: Iterable[tuple[str, ...]],
+    collections: Iterable[tuple[str, ...]],
     *,
     validation_seconds: list[float] | None = None,
 ) -> None:
     """Merge and validate the full store inside the caller's transaction."""
     if not connection.in_transaction:
         raise ValueError("merging complete source confirmations requires a transaction")
-    # The final check covers both incoming and retained period sets.
-    for row in rows:
+    # The final joins verify every retained and incoming anchor, including scoped days.
+    for row in records:
+        _merge_confirmation(connection, row, verify_saved_digest=False)
+    for row in collections:
         _merge_collection_confirmation(connection, row, verify_saved_digest=False)
     started = perf_counter() if validation_seconds is not None else 0.0
     try:

@@ -14,8 +14,7 @@ from baibai_engine.data_collection.acquisition.refresh import SourceRefreshSucce
 from baibai_engine.data_collection.catalog import load_sources
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
     confirm_source_response,
-    merge_collection_confirmations,
-    save_confirmation,
+    merge_confirmations,
     validate_collection_confirmations,
 )
 from baibai_engine.data_collection.receipts.native_sources.handoff import (
@@ -88,12 +87,14 @@ def verify_stores(source: Path, target: Path) -> None:
 def _merge_confirmations(
     connection: sqlite3.Connection, validation_seconds: list[float] | None = None
 ) -> None:
-    for row in connection.execute("SELECT * FROM source.economic_source_record_confirmations"):
-        save_confirmation(connection, tuple(row))
-    with closing(connection.cursor()) as cursor:
-        cursor.execute("SELECT * FROM source.economic_source_collection_confirmations")
-        merge_collection_confirmations(
-            connection, map(tuple, cursor), validation_seconds=validation_seconds
+    with closing(connection.cursor()) as records, closing(connection.cursor()) as collections:
+        records.execute("SELECT * FROM source.economic_source_record_confirmations")
+        collections.execute("SELECT * FROM source.economic_source_collection_confirmations")
+        merge_confirmations(
+            connection,
+            map(tuple, records),
+            map(tuple, collections),
+            validation_seconds=validation_seconds,
         )
 
 
