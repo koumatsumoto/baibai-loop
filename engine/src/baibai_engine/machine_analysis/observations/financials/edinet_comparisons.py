@@ -8,6 +8,7 @@ import zipfile
 from collections.abc import Iterator
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING
 
 from pydantic import JsonValue, ValidationError
 
@@ -35,6 +36,11 @@ from baibai_engine.machine_analysis.observations.financials.edinet_facts.xbrl im
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     prior_year_dates_match,
 )
+
+if TYPE_CHECKING:
+    from xml.etree.ElementTree import Element  # nosec B405 -- type only
+
+_PL_NAMESPACE = "{http://disclosure.edinet-fsa.go.jp/taxonomy/jpigp/"
 
 _ROLES = {
     ("annual", False): ("rol_StatementOfProfitOrLossIFRS",),
@@ -231,22 +237,33 @@ def _context(instance: Instance, name: str, consolidated: bool) -> Context:
     return context
 
 
+def _comparison_facts(
+    instance: Instance, context_ids: frozenset[str], concepts: set[str]
+) -> dict[str, list[tuple[int, str, Element]]]:
+    """Filter the two presentation contexts once, preserving source child indices."""
+    by_context: dict[str, list[tuple[int, str, Element]]] = {
+        context_id: [] for context_id in context_ids
+    }
+    for index, element in enumerate(instance.root):
+        context_id = element.get("contextRef", "")
+        if context_id not in by_context or not element.tag.startswith(_PL_NAMESPACE):
+            continue
+        name = local_name(element.tag)
+        if "jpigp_cor_" + name in concepts:
+            by_context[context_id].append((index, name, element))
+    return by_context
+
+
 def _amount(
     instance: Instance,
     context: Context,
     names: tuple[str, ...],
     presentation: tuple[str, str, set[str]],
+    candidates: list[tuple[int, str, Element]],
 ) -> NativeAmount | None:
-    entry, role, concepts = presentation
+    entry, role, _ = presentation
     # Keep duplicate occurrences' locators; never choose between contradictory facts.
-    matched = [
-        (index, element)
-        for index, element in enumerate(instance.root)
-        if element.tag.startswith("{http://disclosure.edinet-fsa.go.jp/taxonomy/jpigp/")
-        and local_name(element.tag) in names
-        and "jpigp_cor_" + local_name(element.tag) in concepts
-        and element.get("contextRef") == context.context_id
-    ]
+    matched = [(index, element) for index, name, element in candidates if name in names]
     if not matched:
         return None
     values: dict[tuple[str, Decimal | None, str | None, str], str | None] = {}
@@ -344,11 +361,17 @@ def extract_comparisons(
             }
         )
 
+        facts = _comparison_facts(
+            instance, frozenset((current.context_id, prior.context_id)), presentation[2]
+        )
+
         def observe(
             context: Context, names: tuple[str, ...]
         ) -> tuple[NativeAmount | None, str | None]:
             try:
-                return _amount(instance, context, names, presentation), None
+                return _amount(
+                    instance, context, names, presentation, facts[context.context_id]
+                ), None
             except SourceFormatError as exc:
                 return None, str(exc)
 
