@@ -9,7 +9,7 @@ from tests.engine.investment_judgment.company_research.brief_data import (
     make_source,
     read_comparison_context,
 )
-from tests.helpers.generated_selection import seed_generated_selection
+from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
@@ -21,7 +21,6 @@ from baibai_engine.investment_judgment.company_research.store import (
     ResearchStoreService,
     load_research,
 )
-from baibai_engine.investment_judgment.workflow.selection import selection_sha256
 from baibai_engine.storage.sqlite.application.read import connect_read_only
 
 
@@ -63,8 +62,7 @@ def test_sourced_note_reaches_catalog_and_selection_without_adoption(tmp_path, n
     assert not record.document.hypotheses
     assert not record.document.unresolved_questions
     original = context.model_dump_json()
-    selection = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
-    selection_digest = selection_sha256(selection)
+    selection = seed_research_index(runs, NOW, tickers=("1234",), models=())
     before = app.read_bytes(), runs.read_bytes()
 
     brief = research_catalog(app, as_of=NOW.date(), known_at=NOW)["items"][0]["research"]
@@ -106,7 +104,7 @@ def test_sourced_note_reaches_catalog_and_selection_without_adoption(tmp_path, n
         assert load_research(connection, record.reference.research_id) == record
         assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 0
     assert context.model_dump_json() == original
-    assert selection_sha256(selection) == selection_digest
+    assert read_comparison_context(selection, app=app, runs=runs) == selected
     assert (app.read_bytes(), runs.read_bytes()) == before
 
 

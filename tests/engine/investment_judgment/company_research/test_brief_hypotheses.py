@@ -8,7 +8,7 @@ from tests.engine.investment_judgment.company_research.brief_data import (
     read_comparison_context,
     save_evidence_context,
 )
-from tests.helpers.generated_selection import seed_generated_selection
+from tests.helpers.research_selection import seed_research_index
 
 from baibai_engine.investment_judgment.company_research.context import company_context_brief
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
@@ -99,7 +99,7 @@ def test_same_selection_context_exposes_omission_without_changing_candidates_or_
         [make_source("same-source")],
         _hypotheses(["supported"] * 3 + ["refuted"]),
     )
-    selection = seed_generated_selection(runs=runs, now=NOW, tickers=("1234",), db=app)
+    selection = seed_research_index(runs, NOW, tickers=("1234",), models=())
     before = app.read_bytes(), runs.read_bytes()
     selected = read_comparison_context(selection, app=app, runs=runs)
     brief = selected["saved_company_context"]["1234"]["research"]

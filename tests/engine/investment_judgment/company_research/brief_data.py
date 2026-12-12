@@ -5,6 +5,7 @@ from datetime import datetime
 from baibai_engine.investment_judgment.company_research.document import ResearchDraft
 from baibai_engine.investment_judgment.company_research.query import read_company_contexts
 from baibai_engine.investment_judgment.company_research.store import ResearchStoreService
+from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
 from baibai_engine.investment_judgment.workflow.selection_query import (
     load_generated_selection_context,
 )
@@ -57,13 +58,17 @@ def save_evidence_context(path, sources, hypotheses):
 
 
 def read_comparison_context(selection, *, app, runs):
-    return load_generated_selection_context(
-        request=selection.request,
-        generation_id=selection.inputs.generation.generation_id,
-        screening_selection_id=selection.inputs.screening_selection_id,
+    generation_id, selection_id = selection
+    context = load_generated_selection_context(
+        request=ResearchRequest(text="個社の調査を比較", scope="discover_new"),
+        generation_id=generation_id,
+        screening_selection_id=selection_id,
         research_as_of=NOW.date(),
         known_at=NOW,
         runs_path=runs,
         db_path=app,
         comparison_tickers=("1234",),
     )
+    assert context["generation_id"] == generation_id
+    assert context["screening_selection_id"] == selection_id
+    return context
