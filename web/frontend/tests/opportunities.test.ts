@@ -95,14 +95,25 @@ describe('published opportunities', () => {
   })
 
   it('keeps the assessment but omits links for unmapped venues and ambiguous ticker aliases', () => {
-    for (const entry of [{ ticker: 'XXXX', primary_mic: 'XASE' }, { ticker: 'BRK-B', primary_mic: 'XNYS' }]) {
+    for (const entry of [
+      ...['XASE', 'ARCX', 'BATS', 'TXSE'].map(primary_mic => ({ ticker: 'XXXX', primary_mic })),
+      { ticker: 'BRK-B', primary_mic: 'XNYS' },
+    ]) {
       const saved = parseOpportunityView({ ...frame, items: [{ ...item, ...entry }] }, 'us')
       expect(renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))).not.toContain('tradingview.com')
     }
   })
 
-  it('rejects a non-text listing before building exchange links', () => {
-    expect(() => parseOpportunityView({ ...frame, items: [{ ...item, primary_mic: ['XNAS'] }] }, 'us'))
+  it.each([['XNAS'], 'XXXX', 'XNAS ', 'constructor'].map(primary_mic => ({ primary_mic })))(
+    'rejects a venue outside the published contract: $primary_mic', ({ primary_mic }) => {
+      expect(() => parseOpportunityView({ ...frame, items: [{ ...item, primary_mic }] }, 'us'))
+        .toThrow('Invalid opportunity view')
+    },
+  )
+
+  it('rejects a US venue on a Japanese listing', () => {
+    const jp = { ...item, market: 'JP', currency: 'JPY', ticker: '8035', primary_mic: 'XNAS' }
+    expect(() => parseOpportunityView({ ...frame, market: 'JP', items: [jp] }, 'jp'))
       .toThrow('Invalid opportunity view')
   })
 
