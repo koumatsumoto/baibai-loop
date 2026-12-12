@@ -97,6 +97,8 @@ def model_input(
     ):
         raise ValueError("financial input contains receipts later than the evaluation clock")
     results = rebuild_financial_days(requests, days=days)
+    # Release raw pages before building model documents from the normalized rows.
+    del requests
     unresolved = [
         day
         for day, item in results.items()
