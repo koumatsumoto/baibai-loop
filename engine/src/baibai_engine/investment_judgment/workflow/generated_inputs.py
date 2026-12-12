@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Set
 from copy import deepcopy
+from datetime import date
+from math import isfinite
 from typing import cast
 
 from pydantic import JsonValue
@@ -16,7 +18,11 @@ from baibai_engine.investment_judgment.cash_flow_use import (
 from baibai_engine.investment_judgment.workflow.company_growth_projection import (
     project_company_growth,
 )
-from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, ModelInputSlice
+from baibai_engine.machine_analysis.generation.contracts import (
+    GeneratedModel,
+    GenerationMarket,
+    ModelInputSlice,
+)
 from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.time import JST
@@ -28,6 +34,69 @@ _LEGACY_COMPANY_MODELS = (
     "external_assessment",
     "market_context",
 )
+
+
+def _valuation_price_warning(model: dict[str, JsonValue]) -> dict[str, str] | None:
+    if not isinstance(price := model.get("earnings_price"), dict):
+        return None
+    observed, expected = price.get("price_date"), model.get("expected_price_date")
+    if not isinstance(observed, str) or not isinstance(expected, str):
+        return None
+    try:
+        observed_day, expected_day = date.fromisoformat(observed), date.fromisoformat(expected)
+    except ValueError:
+        return None
+    if observed_day == expected_day:
+        return None
+    return {
+        "observed_price_date": observed_day.isoformat(),
+        "expected_price_date": expected_day.isoformat(),
+        "interpretation": "The recorded price is from the observed session, not the expected one; "
+        "do not compare any price-based valuation metrics as same-session ratios.",
+    }
+
+
+def _valuation_scope_warning(model: dict[str, JsonValue]) -> dict[str, object] | None:
+    financial = model.get("financial")
+    if not isinstance(financial, dict):
+        return None
+    balances, book = financial.get("edinet_reported_balances"), financial.get("book_equity")
+    if not isinstance(balances, dict) or not isinstance(book, dict):
+        return None
+    edinet, jquants = balances.get("consolidation_basis"), book.get("statement_basis")
+    if edinet == "non_consolidated":
+        edinet = "nonconsolidated"
+    scopes = ("consolidated", "nonconsolidated")
+    if edinet not in scopes or jquants not in scopes or edinet == jquants:
+        return None
+    ratios = [
+        name
+        for name in ("ev_ebitda", "net_cash_to_market_cap")
+        if type(value := financial.get(name)) is int or (type(value) is float and isfinite(value))
+    ]
+    if not ratios:
+        return None
+    return {
+        "edinet_balance_scope": edinet,
+        "jquants_book_scope": jquants,
+        "affected_ratios": ratios,
+        "interpretation": (
+            "EDINETの現金・負債と短信の簿価で連結範囲が異なります。"
+            "記録された倍率を同じ範囲の資産・債務評価として比較しないでください。"
+        ),
+    }
+
+
+def valuation_warnings(market: GenerationMarket, model: GeneratedModel | None) -> dict[str, object]:
+    """比較上の注意は調査用の表示に添え、保存した財務モデル自体は変えない。"""
+    if market != "JP" or model is None or model.model_id != "company_financials":
+        return {}
+    warnings: dict[str, object] = {}
+    if (price := _valuation_price_warning(model.payload)) is not None:
+        warnings["valuation_price_warning"] = price
+    if (scope := _valuation_scope_warning(model.payload)) is not None:
+        warnings["valuation_scope_warning"] = scope
+    return warnings
 
 
 def _project_market_context(

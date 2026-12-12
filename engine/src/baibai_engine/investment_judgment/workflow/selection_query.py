@@ -298,57 +298,6 @@ def _withhold_unclassified_sector_peer(payload: dict[str, Any]) -> bool:
     return True
 
 
-def _valuation_price_warning(model: dict[str, Any]) -> dict[str, str] | None:
-    if not isinstance(price := model.get("earnings_price"), dict):
-        return None
-    observed, expected = price.get("price_date"), model.get("expected_price_date")
-    if not isinstance(observed, str) or not isinstance(expected, str):
-        return None
-    try:
-        observed_day, expected_day = date.fromisoformat(observed), date.fromisoformat(expected)
-    except ValueError:
-        return None
-    if observed_day == expected_day:
-        return None
-    return {
-        "observed_price_date": observed_day.isoformat(),
-        "expected_price_date": expected_day.isoformat(),
-        "interpretation": "The recorded price is from the observed session, not the expected one; "
-        "do not compare any price-based valuation metrics as same-session ratios.",
-    }
-
-
-def _valuation_scope_warning(model: dict[str, Any]) -> dict[str, object] | None:
-    financial = model.get("financial")
-    if not isinstance(financial, dict):
-        return None
-    balances, book = financial.get("edinet_reported_balances"), financial.get("book_equity")
-    if not isinstance(balances, dict) or not isinstance(book, dict):
-        return None
-    edinet, jquants = balances.get("consolidation_basis"), book.get("statement_basis")
-    if edinet == "non_consolidated":
-        edinet = "nonconsolidated"
-    scopes = ("consolidated", "nonconsolidated")
-    if edinet not in scopes or jquants not in scopes or edinet == jquants:
-        return None
-    ratios = [
-        name
-        for name in ("ev_ebitda", "net_cash_to_market_cap")
-        if type(value := financial.get(name)) is int or (type(value) is float and isfinite(value))
-    ]
-    if not ratios:
-        return None
-    return {
-        "edinet_balance_scope": edinet,
-        "jquants_book_scope": jquants,
-        "affected_ratios": ratios,
-        "interpretation": (
-            "EDINETの現金・負債と短信の簿価で連結範囲が異なります。"
-            "記録された倍率を同じ範囲の資産・債務評価として比較しないでください。"
-        ),
-    }
-
-
 def _label_selected_annual_ratios(payload: dict[str, Any]) -> None:
     financial = payload.get("financial")
     if not isinstance(financial, dict):
@@ -380,7 +329,10 @@ def _label_selected_annual_ratios(payload: dict[str, Any]) -> None:
 
 
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
-    from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
+    from baibai_engine.investment_judgment.workflow.generated_inputs import (
+        project_generated_inputs,
+        valuation_warnings,
+    )
 
     model_inputs = cast(
         dict[str, Any],
@@ -419,14 +371,8 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             and model.subject in detail_targets
             and (security := model_inputs["securities"].get(model.subject)) is not None
         ):
-            # 比較上の注意は調査用の表示に添え、保存した財務モデル自体は変えない。
             _label_selected_annual_ratios(payload)
-            warning = _valuation_price_warning(model.payload)
-            if warning is not None:
-                security["valuation_price_warning"] = warning
-            scope_warning = _valuation_scope_warning(model.payload)
-            if scope_warning is not None:
-                security["valuation_scope_warning"] = scope_warning
+            security.update(valuation_warnings(models.market, model))
         projected = payload.pop("full_result_ref", None) is not None
         if model.model_id == "market_context" and model.subject in detail_targets:
             projected |= _withhold_unclassified_sector_peer(payload)
