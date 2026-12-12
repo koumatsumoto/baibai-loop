@@ -154,7 +154,7 @@ def test_native_refresh_missing_head_does_not_fall_back_to_legacy_list_writer(
 @pytest.mark.parametrize("lookback", [1, 540])
 @pytest.mark.parametrize("missing_kind", ["unreceived", "failed"])
 def test_native_refresh_missing_list_keeps_known_csv_without_completing_l2(
-    tmp_path, monkeypatch, lookback, missing_kind
+    tmp_path, monkeypatch, lookback, missing_kind, capsys
 ):
     _store, owner = native_input(tmp_path, monkeypatch, 0, include_bad_old=False)
     if missing_kind == "failed":
@@ -185,6 +185,13 @@ def test_native_refresh_missing_list_keeps_known_csv_without_completing_l2(
         )
         == 1
     )
+    error = capsys.readouterr().err
+    if missing_kind == "failed":
+        assert f"latest stored EDINET document list failed: {DAY - timedelta(days=1)}" in error
+    else:
+        first = DAY - timedelta(days=lookback)
+        assert f"stored EDINET document list is unavailable: {first}" in error
+    assert "EDINET document list check failed" in error
     assert calls == [("S100NATIVE", 5)]
     original = acquisition.retained_archives().metadata("S100NATIVE", 5)
     assert original.received_at_utc == AT
