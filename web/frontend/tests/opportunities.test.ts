@@ -78,6 +78,34 @@ describe('published opportunities', () => {
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
   })
 
+  it.each([
+    ['AMAT', 'common', 'XNAS', 'NASDAQ'],
+    ['BRK.B', 'B', 'XNYS', 'NYSE'],
+  ])('links the reviewed US listing without changing %s', (ticker, share_class, primary_mic, exchange) => {
+    const saved = parseOpportunityView({ ...frame, items: [{ ...item, ticker, share_class, primary_mic }] }, 'us')
+    const render = () => renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
+    try {
+      vi.stubGlobal('navigator', { userAgent: 'Windows' })
+      expect(render()).toContain(`href="https://www.tradingview.com/chart/?symbol=${exchange}%3A${ticker}"`)
+      vi.stubGlobal('navigator', { userAgent: 'Android' })
+      expect(render()).toContain(`href="https://www.tradingview.com/symbols/${exchange}-${ticker}/"`)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the assessment but omits links for unmapped venues and ambiguous ticker aliases', () => {
+    for (const entry of [{ ticker: 'XXXX', primary_mic: 'XASE' }, { ticker: 'BRK-B', primary_mic: 'XNYS' }]) {
+      const saved = parseOpportunityView({ ...frame, items: [{ ...item, ...entry }] }, 'us')
+      expect(renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))).not.toContain('tradingview.com')
+    }
+  })
+
+  it('rejects a non-text listing before building exchange links', () => {
+    expect(() => parseOpportunityView({ ...frame, items: [{ ...item, primary_mic: ['XNAS'] }] }, 'us'))
+      .toThrow('Invalid opportunity view')
+  })
+
   it('links the Japanese report to its TradingView symbol page on Android', () => {
     vi.stubGlobal('navigator', { userAgent: 'Android' })
     try {

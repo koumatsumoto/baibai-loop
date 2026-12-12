@@ -13,19 +13,19 @@ vi.mock('../src/components/TradingViewWatchlistExportButton', { spy: true })
 
 describe('TradingView stock links', () => {
   it.each(['7203', '130A', '1A00', '9A7A'])('keeps the exchange and %s in the Android path and desktop chart query', ticker => {
-    expect(tradingViewStockLink('JP', ticker, 'Mozilla/5.0 (Linux; Android 10; K)')).toEqual({
+    expect(tradingViewStockLink({ market: 'JP', ticker }, 'Mozilla/5.0 (Linux; Android 10; K)')).toEqual({
       href: `https://www.tradingview.com/symbols/TSE-${ticker}/`, destination: '銘柄ページ',
     })
-    expect(tradingViewStockLink('JP', ticker, 'Windows NT 10.0')?.href)
+    expect(tradingViewStockLink({ market: 'JP', ticker }, 'Windows NT 10.0')?.href)
       .toBe(`https://www.tradingview.com/chart/?symbol=TSE%3A${ticker}`)
   })
 
   it('never guesses a US venue or trims a different issue into a TSE ticker', () => {
     for (const agent of ['Android', 'Windows']) {
-      expect(tradingViewStockLink('JP', 'AMAT', agent)).toBeUndefined()
-      expect(tradingViewStockLink('US', 'AMAT', agent)).toBeUndefined()
-      expect(tradingViewStockLink('US', 'BRK.B', agent)).toBeUndefined()
-      expect(tradingViewStockLink('JP', '130A1', agent)).toBeUndefined()
+      expect(tradingViewStockLink({ market: 'JP', ticker: 'AMAT' }, agent)).toBeUndefined()
+      expect(tradingViewStockLink({ market: 'US', ticker: 'AMAT' }, agent)).toBeUndefined()
+      expect(tradingViewStockLink({ market: 'US', ticker: 'BRK.B' }, agent)).toBeUndefined()
+      expect(tradingViewStockLink({ market: 'JP', ticker: '130A1' }, agent)).toBeUndefined()
     }
   })
 })

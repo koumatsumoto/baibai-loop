@@ -50,7 +50,7 @@ export function AssessmentPeriod({ item }: { item: OpportunityItem }) {
 
 export function OpportunityDetail({ item, shareClass = item.share_class }: { item: OpportunityItem; shareClass?: string }) {
   const { currency } = item
-  const link = tradingViewStockLink(item.market, item.ticker)
+  const link = tradingViewStockLink(item)
   const chartLink = link && (
     <a className="text-sm underline" href={link.href} rel="noopener noreferrer" target="_blank">
       TradingViewの{link.destination}

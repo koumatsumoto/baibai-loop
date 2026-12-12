@@ -115,6 +115,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
     || !decimal(quote) || Number(quote) <= 0) return false
   return ['assessment_id', 'ticker', 'share_class', 'rationale', 'countercase', 'revisit_when']
     .every(key => text(value[key]))
+    && (value.primary_mic == null || (spec.market === 'US' && text(value.primary_mic)))
     && typeof value.conclusion === 'string' && Object.hasOwn(OPPORTUNITY_CONCLUSIONS, value.conclusion)
     && (value.model_assessments === undefined || validModelAssessments(value.model_assessments))
     && Array.isArray(value.evidence) && value.evidence.every(source => record(source)

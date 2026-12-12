@@ -390,6 +390,18 @@
           "title": "Share Class",
           "type": "string"
         },
+        "primary_mic": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Mic"
+        },
         "currency": {
           "enum": [
             "JPY",

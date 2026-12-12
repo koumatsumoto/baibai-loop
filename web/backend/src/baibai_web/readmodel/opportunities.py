@@ -34,6 +34,7 @@ class OpportunityItem(BaseModel):
     market: Literal["JP", "US"]
     ticker: str
     share_class: str
+    primary_mic: str | None = Field(default=None, exclude_if=lambda mic: mic is None)
     currency: Literal["JPY", "USD"]
     as_of: date
     quote_date: date

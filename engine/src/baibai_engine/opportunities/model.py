@@ -20,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.perspectives import PerspectiveModel
 
@@ -167,6 +168,7 @@ class OpportunityAssessment(_Record):
     market: Literal["JP", "US"]
     ticker: Annotated[Text, Field(pattern=r"^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$")]
     share_class: Text
+    primary_mic: PrimaryUSVenue | None = Field(default=None, exclude_if=lambda mic: mic is None)
     currency: Literal["JPY", "USD"]
     as_of: date
     quote_date: date
@@ -211,18 +213,21 @@ class OpportunityAssessment(_Record):
     def coherent_inputs(self) -> Self:
         if self.currency != {"JP": "JPY", "US": "USD"}[self.market]:
             raise ValueError("quote and outcomes must use the market's native currency")
+        if self.primary_mic is not None and self.market != "US":
+            raise ValueError("primary_mic identifies a US listing")
         if not self.quote_date <= self.as_of < self.horizon_end:
             raise ValueError("dates must satisfy quote_date <= as_of < horizon_end")
         if len({row.model_id for row in self.model_assessments}) != len(self.model_assessments):
             raise ValueError("model_assessments must contain at most one assessment per model")
         if not self.evidence and (
             self.conclusion != "undetermined"
+            or self.primary_mic is not None
             or self.current_value_per_share is not None
             or self.scenarios
             or self.model_assessments
         ):
             raise ValueError(
-                "an economic conclusion or numeric valuation requires attributed evidence"
+                "a listing, economic conclusion or numeric valuation requires attributed evidence"
             )
         weights = [s.probability for s in self.scenarios if s.probability is not None]
         if weights:
@@ -274,6 +279,7 @@ class ReviewedOpportunity(_Record):
                 "market",
                 "ticker",
                 "share_class",
+                "primary_mic",
                 "currency",
                 "as_of",
                 "quote_date",

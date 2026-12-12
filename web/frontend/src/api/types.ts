@@ -58,6 +58,7 @@ export interface OpportunityItem {
   market: 'JP' | 'US'
   ticker: string
   share_class: string
+  primary_mic?: string | null
   currency: 'JPY' | 'USD'
   as_of: string
   quote_date: string

@@ -43,6 +43,7 @@ def _save(
         {
             "market": market,
             "ticker": ticker,
+            **({"primary_mic": "XNAS"} if market == "US" else {}),
             "share_class": "common",
             "currency": "JPY" if market == "JP" else "USD",
             "as_of": day,
@@ -166,6 +167,8 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     us_before = serving.values[us_key].body
     us_view = OpportunityView.model_validate_json(us_before)
     assert us_view.market == "US"
+    assert us_view.items[0].primary_mic == "XNAS"
+    assert us_view.model_dump(mode="json")["items"] == json.loads(us_before)["items"]
     assert us_view.items[0].model_assessments[0].model_dump() == {
         "model_id": "company_growth",
         "strength": 1,
