@@ -197,6 +197,7 @@ def test_later_failure_preserves_successful_and_malformed_originals(tmp_path, fa
     assert client.calls == [DAY, prior]
     originals = tuple(owner.freeze().iter_receipts())
     assert len(originals) == (2 if isinstance(failure, bytes) else 1)
+    assert report["received_count"] == len(originals)
     if isinstance(failure, bytes):
         assert originals[-1].decoded().body == failure
     assert not (tmp_path / "l1/pending.json").exists()

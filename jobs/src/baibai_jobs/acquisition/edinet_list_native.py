@@ -48,24 +48,22 @@ def acquire_lists(
     fixed = owner.freeze()
     received: dict[date, list[EdinetListReceipt]] = defaultdict(list)
     for item in fixed.iter_receipts():
-        received[item.doc_date].append(item.decoded())
-    additions: list[NativeListReceipt] = []
+        # A list after end may prove a historical request in this window.
+        if item.doc_date >= start:
+            received[item.doc_date].append(item.decoded())
     fetched: set[date] = set()
     rechecked_rows: dict[date, int] = {}
     failed: list[dict[str, str]] = []
     rows = 0
 
-    def obtain(day: date, *, force: bool) -> int:
-        if not force and (count := rechecked_rows.get(day)) is not None:
-            return count
+    def obtain(day: date) -> int:
         response = client.fetch_list(day)
         retained = NativeListReceipt.from_response(day, response)
         # Each day is an independently completed source request. Confirm its
         # original before decoding or making another HTTP request.
         owner.publish([retained])
-        additions.append(retained)
-        received[day].append(retained.decoded())
         fetched.add(day)
+        received[day].append(retained.decoded())
         projection = project_document_list(received[day])
         if projection.error is not None:
             # The provider body remains a receipt, including malformed JSON.
@@ -76,18 +74,18 @@ def acquire_lists(
     try:
         # The real current-day response precedes historical rechecks, including
         # an explicit past asof. A saved L2 clock cannot substitute for this GET.
-        today_rows = obtain(today, force=True)
+        today_rows = obtain(today)
         active = end
-        rows += today_rows if end == today else obtain(end, force=True)
+        rows += today_rows if end == today else obtain(end)
         rechecked_asof = document_list_rechecker(received.get)
         for day in sorted(received):
-            if day < start or day >= end or day in fetched or not received[day]:
-                continue
+            if day >= end:
+                break
             projection = project_document_list(received[day])
             if rechecked_asof(projection) is None:
                 active = day
-                rows += obtain(day, force=True)
-            elif day >= start and not force_history:
+                rows += obtain(day)
+            elif not force_history:
                 # The count is from the same receipts already proved here.
                 # Report it only when the requested-day pass reaches this date.
                 rechecked_rows[day] = len(projection.documents)
@@ -95,7 +93,7 @@ def acquire_lists(
         while cursor <= end:
             if cursor not in fetched:
                 active = cursor
-                rows += obtain(cursor, force=force_history)
+                rows += rechecked_rows[cursor] if cursor in rechecked_rows else obtain(cursor)
             cursor += timedelta(days=1)
     except (EdinetAcquisitionError, AcquisitionDeadlineExceeded, ValueError, OSError) as error:
         failed.append({"day": active.isoformat(), "reason": type(error).__name__})
@@ -105,7 +103,7 @@ def acquire_lists(
         "start": start.isoformat(),
         "asof": end.isoformat(),
         "status": "failed" if failed else "received",
-        "received_count": len(additions),
+        "received_count": len(fetched),
         "documents": rows,
         "failed": failed,
         "l1_identity": published.identity,
