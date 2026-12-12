@@ -21,7 +21,7 @@ import { PctBadge } from '../components/PctBadge'
 import { SectionCard } from '../components/SectionCard'
 import { TradingViewButton } from '../components/TradingViewButton'
 import { YenAmount } from '../components/YenAmount'
-import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
+import { Alert } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
@@ -74,13 +74,13 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
             <InfoHint label="資産と損益">{HINT.allocation}</InfoHint>
           </CardHeader>
           {data.valuation_error !== null && (
-            <Alert className="mt-2">
-              <CircleAlert />
-              <AlertTitle>{data.holding_quantity_unresolved === true
+            <Alert
+              className="mt-2"
+              title={data.holding_quantity_unresolved
                 ? '全売却後の保有株数を確認できません。'
-                : '市場評価を読み込めません。'}</AlertTitle>
-              <AlertDescription>{data.valuation_error}</AlertDescription>
-            </Alert>
+                : '市場評価を読み込めません。'}
+              description={data.valuation_error}
+            />
           )}
           {unvaluedHoldings.length > 0 && (
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground" role="status">
@@ -433,7 +433,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
 
 const PortfolioSection = memo(function PortfolioSection({ data }: { data: DashboardView }) {
   if (data.ledger_error !== null) {
-    return <Alert><CircleAlert /><AlertTitle>台帳を読み込めません。資産・保有・未約定注文を確認できません。</AlertTitle><AlertDescription>{data.ledger_error}</AlertDescription></Alert>
+    return <Alert title="台帳を読み込めません。資産・保有・未約定注文を確認できません。" description={data.ledger_error} />
   }
   if (!data.ledger_exists) {
     return <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">資産台帳がありません。</CardContent></Card>
@@ -497,14 +497,14 @@ export function DashboardPage() {
     <PageShell title="資産状況">
       {data === null && error === null && <p className="text-sm text-muted-foreground" role="status">資産状況を読み込んでいます</p>}
       {error !== null && (
-        <Alert><CircleAlert /><AlertTitle>資産・保有・未約定注文を読み込めません</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
+        <Alert title="資産・保有・未約定注文を読み込めません" description={error} />
       )}
       {data && <PortfolioSection data={data} />}
 
       {outcomes === null
         ? <p className="text-sm text-muted-foreground" role="status">運用成績を読み込んでいます</p>
         : outcomes.error !== null
-          ? <Alert><CircleAlert /><AlertTitle>運用成績を読み込めません</AlertTitle><AlertDescription>{outcomes.error}</AlertDescription></Alert>
+          ? <Alert title="運用成績を読み込めません" description={outcomes.error} />
           : <OutcomeCard outcomes={outcomes.outcomes} />}
     </PageShell>
   )
