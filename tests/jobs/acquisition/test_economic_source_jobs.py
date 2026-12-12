@@ -92,12 +92,12 @@ def test_failed_source_keeps_prior_data_and_does_not_hide_sibling_success(tmp_pa
             == "retained original"
         )
     with closing(initialize_database(directory / "receipts.sqlite")) as conn:
-        assert (
-            conn.execute(
-                "SELECT COUNT(*) FROM economic_source_records WHERE source_id='boj-cai'"
-            ).fetchone()[0]
-            == 0
+        counts = conn.execute(
+            "SELECT source_id, SUM(record_count) FROM economic_source_records GROUP BY source_id"
         )
+        assert dict(counts) == {
+            row["source_id"]: 1 for row in report["sources"] if row["status"] == "ok"
+        }
         assert (
             conn.execute(
                 "SELECT status FROM economic_source_runs WHERE source_id='boj-cai'"
@@ -178,6 +178,7 @@ def test_pmi_notice_retains_failure_and_only_identifies_actual_http_403(
     directory = tmp_path / "stage"
     assert acquire("spglobal_pmi", "", DAY, directory, database) == 1
     report = json.loads((directory / "result.json").read_text())
+    assert {row["source_id"] for row in report["sources"]} == {s.source_id for s in sources}
     assert all(row["status"] == "failed" for row in report["sources"])
     assert f"expected_unavailable={'true' if failure == 403 else 'false'}" in output.read_text()
     if failure in {403, 429, "empty", "message_only"}:
