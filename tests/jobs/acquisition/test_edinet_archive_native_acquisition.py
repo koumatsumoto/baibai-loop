@@ -495,7 +495,7 @@ def test_fixed_native_xbrl_reader_supports_fresh_fact_extraction(tmp_path):
             )
             == 0
         )
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection:
             rows = connection.execute(
                 "SELECT * FROM edinet_segment_facts ORDER BY 1,2,3,4"
             ).fetchall()

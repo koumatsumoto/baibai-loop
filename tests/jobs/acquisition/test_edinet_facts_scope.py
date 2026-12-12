@@ -114,7 +114,7 @@ def test_saved_scope_and_originals_do_not_depend_on_l2_status(tmp_path, raw_only
         {"S100OLD", "S100LOST"} | ({"S100UNRELATED"} if raw_only else set())
     )
     assert len(scope(new).legacy_origins) == 1
-    with sqlite3.connect(new) as connection:
+    with closing(sqlite3.connect(new)) as connection, connection:
         connection.execute("DELETE FROM source_coverage WHERE source='edinet_research_facts'")
         connection.execute(
             "INSERT INTO source_coverage VALUES ('edinet_research_facts','initialized',NULL,NULL,'bad',0,'ok','not-json')"
@@ -130,7 +130,7 @@ def test_saved_scope_and_originals_do_not_depend_on_l2_status(tmp_path, raw_only
             if read_source_archive(connection, doc_id, 1) is None:
                 retain_source_archive(connection, doc_id, 1, source_zip(), stored_on=DAY)
     before_scope = scope(new)
-    with sqlite3.connect(new) as connection:
+    with closing(sqlite3.connect(new)) as connection, connection:
         originals = connection.execute(
             "SELECT * FROM edinet_source_archives ORDER BY doc_id,source_type"
         ).fetchall()
