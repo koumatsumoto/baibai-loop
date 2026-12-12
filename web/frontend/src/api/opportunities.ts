@@ -70,9 +70,8 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 export function opportunityReadFailure(reason: unknown): 'unpublished' | 'unauthorized' | 'error' {
-  const status = reason instanceof ApiError ? reason.status : undefined
   if (reason instanceof UnpublishedViewError) return 'unpublished'
-  return status === 401 || status === 403 ? 'unauthorized' : 'error'
+  return reason instanceof ApiError && reason.status === 401 ? 'unauthorized' : 'error'
 }
 
 function text(value: unknown): value is string {
