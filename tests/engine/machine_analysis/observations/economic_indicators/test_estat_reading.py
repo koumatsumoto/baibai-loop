@@ -332,37 +332,41 @@ class ReadingTests(TestCase):
 
 @pytest.mark.parametrize("series_id", ["jp.cpi.headline", "jp.unemployment"])
 @pytest.mark.parametrize(
-    ("second", "missing", "reverse"),
+    ("conflict", "missing", "reverse"),
     [
-        (True, False, False),
-        (True, True, False),
-        (True, True, True),
-        (False, True, False),
-        (False, False, False),
+        ("value", False, False),
+        ("value", True, False),
+        ("value", True, True),
+        ("unit", False, False),
+        (None, True, False),
+        (None, False, False),
     ],
     ids=[
         "conflict",
         "conflict-with-missing",
         "conflict-reversed",
+        "mixed-units",
         "only-explicit-missing",
         "equal-cells",
     ],
 )
 def test_conflicting_estat_month_isolated_at_reading_boundary(
-    tmp_path, series_id, second, missing, reverse
+    tmp_path, series_id, conflict, missing, reverse
 ):
     prior, current = date(2026, 5, 1), date(2026, 6, 1)
     series = load_definitions().by_id()[series_id]
     source = require_source(series.source_id)
     dashboard = series.provider == "estat_dashboard"
     previous, normal, different = ("2.3", "2.4", "2.6") if dashboard else ("101", "102", "103")
-    cells = [normal, different if second else normal]
+    cells = [normal, different if conflict == "value" else normal]
     if missing:
         cells.append("-")
     if reverse:
         cells.reverse()
     if dashboard:
         initial = _dashboard_row("20260500", previous)
+        if conflict == "unit":
+            initial["VALUE"]["@unit"] = "120"
         newest = [_dashboard_row("20260600", value) for value in cells]
         preliminary = _dashboard_row("20260600", different)
         preliminary["VALUE"]["@isProvisional"] = "1"
@@ -374,11 +378,14 @@ def test_conflicting_estat_month_isolated_at_reading_boundary(
         )
     else:
         binding = {"@tab": "1", "@cat01": "0001", "@area": "00000", "@unit": "指数"}
+        initial_cell = {**binding, "@time": "2026000505", "$": previous}
+        if conflict == "unit":
+            initial_cell["@unit"] = "旧基準指数"
         records = parse_estat_json(
             source,
             _estat_payload(
                 [
-                    {**binding, "@time": "2026000505", "$": previous},
+                    initial_cell,
                     *({**binding, "@time": "2026000606", "$": value} for value in cells),
                 ]
             ),
@@ -408,7 +415,7 @@ def test_conflicting_estat_month_isolated_at_reading_boundary(
         assert retained.records == tuple(records[current])
     readings = {row.series_id: row for row in snapshot.series}
     reading = readings[series_id]
-    if second:
+    if conflict:
         assert (reading.latest_value, reading.observed_at, reading.flags) == (
             None,
             None,

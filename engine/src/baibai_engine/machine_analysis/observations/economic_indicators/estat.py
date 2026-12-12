@@ -16,6 +16,7 @@ from baibai_engine.machine_analysis.observations.economic_indicators.observation
     ObservationRecord,
 )
 from baibai_engine.machine_analysis.observations.economic_indicators.validation import (
+    UnavailableObservationError,
     reading_observation,
     single_observation_value,
 )
@@ -62,7 +63,7 @@ def estat_values(records: NativeRecords, *, final_only: bool = False) -> dict[da
         if value is not None:
             observations[observed_at] = value
     if len(units) > 1:
-        raise ValueError(f"e-Stat mixed units in one Reading: {', '.join(sorted(units))}")
+        raise UnavailableObservationError("e-Stat mixed units in one Reading")
     return observations
 
 
