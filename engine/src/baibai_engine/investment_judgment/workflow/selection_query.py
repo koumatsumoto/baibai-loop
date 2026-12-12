@@ -299,32 +299,19 @@ def _withhold_unclassified_sector_peer(payload: dict[str, Any]) -> bool:
 
 
 def _label_selected_annual_ratios(payload: dict[str, Any]) -> None:
+    from baibai_engine.investment_judgment.workflow.generated_inputs import annual_flow_basis
+
     financial = payload.get("financial")
-    if not isinstance(financial, dict):
+    if not isinstance(financial, dict) or (basis := annual_flow_basis(financial)) is None:
         return
-    flows = financial.get("edinet_reported_flows")
-    if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
-        return
-    scope = flows.get("consolidation_basis")
-    scope_fields = (
-        {"consolidation_basis": scope} if scope in ("consolidated", "non_consolidated") else {}
-    )
-    ratios = financial.get("reported_cash_flow_basis", financial)
-    annual = ratios.get("reported_annual_fcf_yield")
+    annual = financial.get("reported_cash_flow_basis", financial).get("reported_annual_fcf_yield")
     if isinstance(annual, dict):
-        annual.update(scope_fields)
-    period = flows.get("filing_fiscal_period")
-    if (
-        financial.get("ev_ebitda") is not None
-        and isinstance(period, dict)
-        and period.get("start")
-        and period.get("end")
-    ):
-        # 選定時に使えるEVと組み合わせるが、書類の年度は分母のEBITDAだけに掛かる。
+        annual.update(basis)
+    if financial.get("ev_ebitda") is not None:
+        # 書類の年度は分母のEBITDAにだけ掛かり、EVの時点ではない。
         financial["ev_ebitda_denominator"] = {
-            "filing_fiscal_period": period,
+            **basis,
             "reported_period_quality": financial.pop("ttm_quality_ev_ebitda", None),
-            **scope_fields,
         }
 
 
@@ -372,7 +359,7 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             and (security := model_inputs["securities"].get(model.subject)) is not None
         ):
             _label_selected_annual_ratios(payload)
-            security.update(valuation_warnings(models.market, model))
+            security.update(valuation_warnings(model.payload))
         projected = payload.pop("full_result_ref", None) is not None
         if model.model_id == "market_context" and model.subject in detail_targets:
             projected |= _withhold_unclassified_sector_peer(payload)

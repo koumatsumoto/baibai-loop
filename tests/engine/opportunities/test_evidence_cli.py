@@ -21,6 +21,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     )
     # 両方の取得経路が同じ立会・連結範囲の相違を伝え、米国や別のモデルに転記しない。
     financial = next(m for m in company_models if m.model_id == "company_financials")
+    period = {"start": "2025-07-01", "end": "2026-06-30"}
     financial.payload.update(
         earnings_price={"price_date": "2026-10-22"},
         expected_price_date="2026-10-23",
@@ -28,6 +29,16 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
             "edinet_reported_balances": {"consolidation_basis": "consolidated"},
             "book_equity": {"statement_basis": "nonconsolidated"},
             "net_cash_to_market_cap": 0,
+            "edinet_reported_flows": {
+                "period_kind": "annual",
+                "filing_fiscal_period": period,
+                "consolidation_basis": "non_consolidated",
+            },
+            "ev_ebitda": 3.12,
+            "ttm_quality_ev_ebitda": "exact",
+            "fcf_yield": 0.0,
+            "ttm_quality_fcf_yield": "exact",
+            "ocf_ttm_period": {"start": "2025-10-01", "end": "2026-09-30"},
         },
     )
     sector_model = GeneratedModel(
@@ -105,15 +116,22 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         if market == "JP":
             assert result["valuation_price_warning"]["observed_price_date"] == "2026-10-22"
             assert result["valuation_scope_warning"]["affected_ratios"] == [
-                "net_cash_to_market_cap"
+                "ev_ebitda",
+                "net_cash_to_market_cap",
             ]
+            basis = result["reported_annual_basis"]
+            assert basis["affected_ratios"] == ["fcf_yield", "ev_ebitda"]
+            assert basis["filing_fiscal_period"] == period
+            assert basis["consolidation_basis"] == "non_consolidated"
         else:
+            assert "reported_annual_basis" not in result
             assert "valuation_price_warning" not in result
             assert "valuation_scope_warning" not in result
     assert main([*args, subject, "--model", "technical_analysis"]) == 0
     technical = json.loads(capsys.readouterr().out)
     assert "valuation_price_warning" not in technical
     assert "valuation_scope_warning" not in technical
+    assert "reported_annual_basis" not in technical
     assert main([*args, "missing-issuer"]) == 1
     assert "no saved issuer observation" in capsys.readouterr().err
 
