@@ -449,9 +449,11 @@ def _save_sec_recipe(store, pin, version, cutoff):
     ("jp_context_case", "update"),
     [
         (_WED + timedelta(days=1), "finance"),
+        (_WED + timedelta(days=1), "finance_rotation"),
         (_WED + timedelta(days=1), "prices"),
         (_MON, "retain"),
         (_MON, "finance"),
+        (_MON, "finance_rotation"),
         (_MON, "prices"),
         (_TUE, "finance"),
         (_TUE, "prices"),
@@ -511,6 +513,14 @@ def test_jp_uses_only_the_native_split_admitted_into_current_us(
     if update == "prices":
         # The latest verified wire changes, without manufacturing a new bar receipt.
         store.store_object(SPLIT_CURRENT_KEY, current.body)
+    elif update == "finance_rotation":
+        # Acquisition may advance current after US admission, before JP generation.
+        def advance_after_admission(*args, **kwargs):
+            result = seed_us_publication(*args, **kwargs)
+            store.store_object(SPLIT_CURRENT_KEY, _advance_split(pin).body)
+            return result
+
+        monkeypatch.setattr(integration, "seed_us_publication", advance_after_admission)
     status, notice = jp._run_cli(tmp_path, name, listing=jp_context_case.listing)
     assert status == 0
     assert notice["us_technical_publication"] == ("retained" if update == "retain" else "published")
@@ -528,6 +538,10 @@ def test_jp_uses_only_the_native_split_admitted_into_current_us(
         assert "us_industry" not in generation.inputs
         return
     assert payload["us_industry"] == replace(observed, split_sha256=current.split_sha256).to_dict()
+    us_context = read_generation(us.generation_id, path=runs, market="US").result(
+        "market_context", "market"
+    )
+    assert payload["us_industry"] == us_context.payload["us_industry"]
     descriptor = generation.inputs["us_industry"].descriptor
     assert descriptor["split_sha256"] == current.split_sha256
     assert descriptor["received_at"] == observed.received_at.isoformat()
