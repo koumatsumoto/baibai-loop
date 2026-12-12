@@ -2,6 +2,7 @@ import { useId } from 'react'
 
 import { OPPORTUNITY_MODEL_LABELS } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
+import { InfoHint } from './InfoHint'
 import { OpportunityBar } from './OpportunityBar'
 
 type Assessments = OpportunityItem['model_assessments']
@@ -13,47 +14,40 @@ const STRENGTH = {
   1: '+1 追い風',
   2: '+2 強い追い風',
 } as const
-const CONFIDENCE = { low: { label: '低', level: 1 }, medium: { label: '中', level: 2 }, high: { label: '高', level: 3 } } as const
+const CONFIDENCE = { low: '低', medium: '中', high: '高' } as const
 
 export function OpportunityModelChart({ assessments }: { assessments: Assessments }) {
   const title = useId()
   if (!assessments?.length) return <p className="text-sm text-muted-foreground">7モデルの評価は未収録です。</p>
   return (
-    <figure aria-labelledby={title} className="min-w-0 space-y-3">
+    <figure aria-labelledby={title} className="min-w-0 space-y-2">
       <figcaption>
-        <h3 className="font-semibold" id={title}>7モデルの評価 · {assessments.length}/7</h3>
-        <p className="mt-1 text-sm text-muted-foreground">信頼度は根拠の確かさで、勝率ではありません。</p>
+        <div className="flex items-center gap-1.5">
+          <h3 className="font-semibold" id={title}>7モデルの評価</h3>
+          <span className="text-sm tabular-nums text-muted-foreground">{assessments.length}/7</span>
+          <InfoHint label="モデルの強さと信頼度" className="size-6">
+            追い風は割安の仮説を支える材料、逆風はそれを弱める材料です。信頼度は根拠の確かさで、勝率ではありません。
+          </InfoHint>
+        </div>
       </figcaption>
-      <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground">
-        <span>← 逆風</span><span>中立</span><span>追い風 →</span>
-      </div>
       <ol aria-label="モデル別の評価" className="divide-y border-y">
         {Object.entries(OPPORTUNITY_MODEL_LABELS).map(([id, label]) => {
           const row = assessments.find(entry => entry.model_id === id)
           return (
-            <li className="grid min-w-0 gap-1.5 py-2.5" data-model-id={id} key={id}>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+            <li className="grid min-w-0 gap-1 py-2.5 text-sm" data-model-id={id} key={id}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <span className="font-semibold">{label}</span>
                 {row ? (
-                  <span className="flex flex-wrap gap-x-3">
+                  <span className="flex flex-wrap items-baseline gap-x-3">
                     <span className="font-medium tabular-nums">{STRENGTH[row.strength]}</span>
-                    <span className="inline-flex items-center gap-1 text-muted-foreground">
-                      信頼度：{CONFIDENCE[row.confidence].label}
-                      <span aria-hidden="true" className="inline-flex gap-0.5">
-                        {[1, 2, 3].map(level => (
-                          <span className={level <= CONFIDENCE[row.confidence].level
-                            ? 'size-1.5 rounded-sm bg-muted-foreground'
-                            : 'size-1.5 rounded-sm border border-border-strong'} key={level} />
-                        ))}
-                      </span>
-                    </span>
+                    <span className="text-xs text-muted-foreground">信頼度：{CONFIDENCE[row.confidence]}</span>
                   </span>
                 ) : <span className="text-muted-foreground">未評価</span>}
               </div>
               {row && (
                 <>
                   <OpportunityBar fraction={row.strength / 2} kind="strength" />
-                  <p className="text-sm leading-relaxed text-muted-foreground">{row.summary}</p>
+                  <p className="leading-relaxed text-muted-foreground">{row.summary}</p>
                 </>
               )}
             </li>
