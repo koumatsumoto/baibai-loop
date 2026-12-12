@@ -144,27 +144,21 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
   )
 }
 
+const CONCENTRATION_LABEL = new Map([
+  ['portfolio.ticker-concentration', '銘柄集中度'],
+  ['portfolio.sector-concentration', '業種集中度'],
+  ['portfolio.common_factor-concentration', '共通要因の集中度'],
+])
+
 function warningCopy(warning: WarningView) {
   const actual = formatPct(warning.actual_pct, { digits: 2 })
   const threshold = formatPct(warning.warning_pct, { digits: 2 })
-  // The unrounded ratio triggered the warning even if both labels round to the same value.
-  const concentration = `保有時価＋買付予約額は総資産の${actual}（目安 ${threshold}）。${actual === threshold ? '丸め前は目安を超過。' : ''}`
-  if (warning.code === 'portfolio.ticker-concentration') {
+  const label = CONCENTRATION_LABEL.get(warning.code)
+  // 表示上は同じ値でも、警告は丸め前の比率で判定される。
+  if (label) {
     return {
-      title: `銘柄集中度 · ${warning.key}`,
-      description: concentration,
-    }
-  }
-  if (warning.code === 'portfolio.sector-concentration') {
-    return {
-      title: `業種集中度 · ${warning.key}`,
-      description: concentration,
-    }
-  }
-  if (warning.code === 'portfolio.common_factor-concentration') {
-    return {
-      title: `共通要因の集中度 · ${warning.key}`,
-      description: concentration,
+      title: `${label} · ${warning.key}`,
+      description: `保有時価＋買付予約額は総資産の${actual}（目安 ${threshold}）。${actual === threshold ? '丸め前は目安を超過。' : ''}`,
     }
   }
   if (warning.code === 'portfolio.dry-powder') {
@@ -279,8 +273,6 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
 }
 
 const STATUS_LABEL = new Map([
-  ['active', '進行中'],
-  ['completed', '完了'],
   ['resolved', '評価済み'],
   ['unresolved', '未確定'],
 ])
