@@ -7,7 +7,6 @@ from dataclasses import dataclass, replace
 from datetime import date
 from enum import Enum
 from math import exp, isclose, log, ulp
-from typing import Literal
 
 from pydantic import JsonValue
 
@@ -747,47 +746,8 @@ def _book_period_shares(
     return own
 
 
-type _BookEquity = tuple[
-    float, Literal["assets_times_equity_ratio", "bps_times_reported_period_shares"]
-]
-
-
-def _common_equity(
-    summaries: Sequence[JQuantsFinancialSummary],
-    *,
-    total_assets: float | None,
-    equity_to_asset_ratio: float | None,
-    bps: float | None,
-    bps_period_shares: float | None,
-) -> _BookEquity | None:
-    """Choose the yen or BPS equity route under the comparable-row policy.
-
-    When both routes are available, compare the newest eligible row's TA/EqAR
-    product with its BPS/share product. Agreement within tolerance or reporting
-    precision permits the yen route; otherwise use BPS. The comparison does not
-    establish the economic cause of a discrepancy or prove accounting identity.
-    A later carried-value difference is not a second rejection test.
-
-    With no reported BPS, a ratio is an estimate. A BPS whose ordinary-share count
-    is unresolved cannot create book or make a disagreeing ratio acceptable.
-    The caller separately resolves relative freshness.
-    """
-    yen_equity = (
-        total_assets * equity_to_asset_ratio
-        if total_assets is not None and equity_to_asset_ratio is not None
-        else None
-    )
-    bps_equity = bps * bps_period_shares if bps is not None and bps_period_shares else None
-    yen_result: _BookEquity | None = (
-        (yen_equity, "assets_times_equity_ratio") if yen_equity is not None else None
-    )
-    bps_result: _BookEquity | None = (
-        (bps_equity, "bps_times_reported_period_shares") if bps_equity is not None else None
-    )
-    if yen_equity is None:
-        return bps_result
-    if bps is None:
-        return yen_result
+def _reported_equity_matches_bps(summaries: Sequence[JQuantsFinancialSummary]) -> bool:
+    """両経路を照合できる最新の開示行だけで判定する。繰越後の金額差は根拠にしない。"""
     for summary in sorted(_actual_rows(summaries), key=_accounting_observation_key, reverse=True):
         if (
             summary.bps is None
@@ -803,7 +763,7 @@ def _common_equity(
         row_bps_equity = summary.bps * row_shares
         if row_bps_equity <= 0:
             continue
-        agrees = abs(
+        return abs(
             row_yen / row_bps_equity - 1.0
         ) <= _COMMON_EQUITY_BASIS_TOLERANCE or _reported_equity_routes_overlap(
             reported_ratio=summary.equity_to_asset_ratio,
@@ -811,9 +771,7 @@ def _common_equity(
             shares=row_shares,
             total_assets=summary.total_assets,
         )
-        return yen_result if agrees else bps_result
-    # 突き合わせられる行が無い会社では、狭い方の基準を採る。
-    return bps_result
+    return False
 
 
 def _shares_excluding_treasury(
