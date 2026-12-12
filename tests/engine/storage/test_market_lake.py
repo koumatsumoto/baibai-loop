@@ -752,8 +752,23 @@ def test_resolve_cli_keeps_typed_reference_error_redacted(
     assert path.read_bytes() == before
 
 
-def _resolve_graph(mirror: Path) -> tuple[LakeReleaseSourceRef, str]:
-    leaf = _load_dataset(_dataset_payload())
+def _resolve_graph(mirror: Path, *, coverage: str = "complete") -> tuple[LakeReleaseSourceRef, str]:
+    payload = _dataset_payload()
+    if coverage == "partial":
+        digest = "e" * 64
+        partitions = payload["partitions"]
+        assert isinstance(partitions, list)
+        partitions[0]["sources"] = [
+            {
+                "kind": "native_l1",
+                "namespace": "jquants-price",
+                "source_id": f"native-l1-{digest[:24]}",
+                "sha256": digest,
+                "key": f"fixed-inputs/jquants-price/v1/selections/{digest}.json",
+            }
+        ]
+        payload["coverage_status"] = coverage
+    leaf = _load_dataset(payload)
     source_key = dataset_manifest_key(dataset=leaf.dataset, build_id=leaf.build_id)
     manifest_path = mirror / source_key
     manifest_path.parent.mkdir(parents=True)
@@ -762,6 +777,7 @@ def _resolve_graph(mirror: Path) -> tuple[LakeReleaseSourceRef, str]:
 
     root = _release_payload()
     assert isinstance(root["datasets"], dict)
+    root["datasets"][leaf.dataset]["coverage_status"] = leaf.coverage_status
     root["datasets"][leaf.dataset]["manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
     release = load_lake_model_json(json.dumps(root), ReleaseManifest)
     release_key = release_manifest_key(release_id=release.release_id)
@@ -788,16 +804,20 @@ def _resolve_graph(mirror: Path) -> tuple[LakeReleaseSourceRef, str]:
     )
 
 
-@pytest.mark.parametrize("selector", ["pins", "reference", "current"])
+@pytest.mark.parametrize(
+    ("selector", "coverage"),
+    [("pins", "complete"), ("reference", "complete"), ("current", "partial")],
+)
 def test_snapshot_resolve_needs_only_manifest_reads(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     selector: str,
+    coverage: str,
 ) -> None:
     narrow_release_policy(monkeypatch, datasets=("jquants.daily_bars",))
     mirror = tmp_path / "mirror"
-    reference, source_key = _resolve_graph(mirror)
+    reference, source_key = _resolve_graph(mirror, coverage=coverage)
     ref_path = tmp_path / "reference.json"
     ref_path.write_text(reference.model_dump_json())
     before = {path: path.read_bytes() for path in mirror.rglob("*.json")}
@@ -823,6 +843,9 @@ def test_snapshot_resolve_needs_only_manifest_reads(
         reference.sha256,
     )
     assert value["datasets"][0]["rows"] == 456
+    assert value["status"] == "ok"
+    assert value["datasets"][0]["data_as_of"] == "2026-08-12"
+    assert value["datasets"][0]["coverage_status"] == coverage
     expected_keys = [reference.key, source_key]
     if selector == "current":
         expected_keys.insert(0, current_release_pointer_key())
