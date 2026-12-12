@@ -1,9 +1,4 @@
-"""EDINET stops serving a filing's description once its inspection period ends.
-
-The day's list still returns the entry, so a re-list of an old day carries the same rows
-with their company, form, timestamp, title and parent nulled. The ingest has to treat
-that as an observation it can no longer make rather than as the filing saying nothing.
-"""
+"""縦覧期限後の空欄は原届出の取消ではない。提出時の情報と現在の公開状態を分ける。"""
 
 from __future__ import annotations
 
@@ -13,6 +8,7 @@ from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from tests.helpers.edinet_receipts import seed_list_response
 
 from baibai_engine.machine_analysis.observations.disclosures.edinet_list_rebuild import (
@@ -40,8 +36,6 @@ _SERVED = {
     "subjectEdinetCode": "E00003",
 }
 
-# What the same entry looks like once the inspection period has run out: the five
-# descriptive fields are gone and the lifecycle fields have moved to the expired state.
 _EXPIRED = {
     "seqNumber": 1,
     "docID": "S100AAAA",
@@ -61,127 +55,73 @@ _EXPIRED = {
 }
 
 
-def _read(path: Path) -> dict[str, str | None]:
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
+def _relist(
+    tmp_path: Path, first: list[dict[str, object]], latest: list[dict[str, object]]
+) -> dict[int, sqlite3.Row]:
+    path = tmp_path / "market.sqlite"
+    for offset, records in enumerate((first, latest)):
+        with closing(open_connection(path)) as conn:
+            seed_list_response(
+                conn,
+                doc_date=_DAY,
+                received_at=datetime(2026, 6, 1, tzinfo=UTC) + timedelta(seconds=offset),
+                body=json.dumps(
+                    {"metadata": {"resultset": {"count": len(records)}}, "results": records}
+                ).encode(),
+            )
+        assert rebuild_edinet_document_day(path, _DAY).error is None
+
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
-        row = conn.execute("SELECT * FROM edinet_documents").fetchone()
-        return dict(zip(row.keys(), row, strict=True))
-    finally:
-        conn.close()
+        return {
+            row["sequence_number"]: row for row in conn.execute("SELECT * FROM edinet_documents")
+        }
 
 
-def _empty_store(path: Path) -> Path:
-    open_connection(path).close()
-    return path
+def test_expiry_retains_filing_metadata_but_updates_availability(tmp_path: Path) -> None:
+    row = _relist(tmp_path, [_SERVED], [_EXPIRED])[1]
 
-
-def store_edinet_documents(path: Path, on_date: date, records: list[dict[str, object]]) -> None:
-    """Exercise historical carry from retained native responses, never prior L2."""
-    body = json.dumps(
-        {"metadata": {"resultset": {"count": len(records)}}, "results": records}
-    ).encode()
-    with closing(open_connection(path)) as conn:
-        count = conn.execute(
-            "SELECT count(*) FROM edinet_list_responses WHERE doc_date = ?",
-            (on_date.isoformat(),),
-        ).fetchone()[0]
-        seed_list_response(
-            conn,
-            doc_date=on_date,
-            received_at=datetime(2026, 6, 1, tzinfo=UTC) + timedelta(seconds=count),
-            body=body,
-        )
-    assert rebuild_edinet_document_day(path, on_date).error is None
-
-
-def test_a_relisted_day_keeps_the_description_the_expired_response_no_longer_carries(
-    tmp_path: Path,
-) -> None:
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, [_SERVED])
-
-    store_edinet_documents(store, _DAY, [_EXPIRED])
-
-    row = _read(store)
     assert row["sec_code"] == "72030"
     assert row["doc_type_code"] == "220"
     assert row["parent_doc_id"] == "S100PARENT"
     assert row["submit_datetime"] == "2026-05-01 15:49"
     assert row["doc_description"] == "自己株券買付状況報告書"
-
-
-def test_a_relisted_day_takes_the_new_lifecycle_answer(tmp_path: Path) -> None:
-    """The expiry is the whole point of reading the day again."""
-
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, [_SERVED])
-
-    store_edinet_documents(store, _DAY, [_EXPIRED])
-
-    row = _read(store)
+    assert row["edinet_code"] == "E00001"
+    assert row["issuer_edinet_code"] == "E00002"
+    assert row["subject_edinet_code"] == "E00003"
     assert row["legal_status"] == "0"
     assert row["csv_flag"] == "0"
     assert row["xbrl_flag"] == "0"
 
 
-def test_a_relisted_day_keeps_the_identity_the_expired_response_no_longer_carries(
-    tmp_path: Path,
-) -> None:
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, [_SERVED])
+def test_withdrawal_replaces_the_stored_status(tmp_path: Path) -> None:
+    row = _relist(tmp_path, [_SERVED], [{**_SERVED, "withdrawalStatus": "2"}])[1]
 
-    store_edinet_documents(store, _DAY, [_EXPIRED])
-
-    row = _read(store)
-    assert row["edinet_code"] == "E00001"
-    assert row["issuer_edinet_code"] == "E00002"
-    assert row["subject_edinet_code"] == "E00003"
+    assert row["withdrawal_status"] == "2"
 
 
-def test_a_withdrawal_observed_on_a_later_list_replaces_the_stored_status(
-    tmp_path: Path,
-) -> None:
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, [_SERVED])
+def test_served_response_fills_a_previously_expired_row(tmp_path: Path) -> None:
+    row = _relist(tmp_path, [_EXPIRED], [_SERVED])[1]
 
-    store_edinet_documents(store, _DAY, [{**_SERVED, "withdrawalStatus": "2"}])
-
-    assert _read(store)["withdrawal_status"] == "2"
-
-
-def test_a_served_response_fills_a_row_first_stored_after_its_period_ended(
-    tmp_path: Path,
-) -> None:
-    """A retained served response can fill a copy that only observed expired fields."""
-
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, [_EXPIRED])
-
-    store_edinet_documents(store, _DAY, [_SERVED])
-
-    row = _read(store)
     assert row["doc_type_code"] == "220"
     assert row["legal_status"] == "1"
 
 
-def test_a_description_is_not_carried_across_a_different_document(tmp_path: Path) -> None:
-    """A position the response fills with another filing keeps that filing's answer."""
+def test_description_does_not_cross_documents_at_the_same_position(tmp_path: Path) -> None:
+    row = _relist(tmp_path, [_SERVED], [{**_EXPIRED, "docID": "S100BBBB"}])[1]
 
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, [_SERVED])
-
-    store_edinet_documents(store, _DAY, [{**_EXPIRED, "docID": "S100BBBB"}])
-
-    row = _read(store)
     assert row["doc_id"] == "S100BBBB"
     assert row["sec_code"] is None
     assert row["doc_type_code"] is None
 
 
-# EDINET returns one document id at two positions in a day with different descriptions:
-# 113 days in the store do it, and 2026-01-29 `S100XCUA` even differs in form code
-# between its two rows. Retained values therefore cannot be held under the document id.
+def test_expiry_does_not_carry_the_previous_operation_time(tmp_path: Path) -> None:
+    row = _relist(tmp_path, [{**_SERVED, "opeDateTime": "2026-05-01 15:50"}], [_EXPIRED])[1]
+
+    assert row["operation_datetime"] is None
+
+
+# S100XCUA は同日の別の行で書類種別が異なる。書類IDだけでは元の行を特定できない。
 _TWO_POSITIONS = (
     {
         "seqNumber": 204,
@@ -206,63 +146,21 @@ _TWO_POSITIONS = (
 )
 
 
-def _rows_by_position(path: Path) -> dict[int, dict[str, str | None]]:
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
-        conn.row_factory = sqlite3.Row
-        rows = conn.execute("SELECT * FROM edinet_documents").fetchall()
-        return {
-            int(row["sequence_number"]): dict(zip(row.keys(), row, strict=True)) for row in rows
-        }
-    finally:
-        conn.close()
-
-
-def test_two_positions_sharing_a_document_id_keep_their_own_descriptions(
-    tmp_path: Path,
+@pytest.mark.parametrize("expired", [False, True])
+def test_shared_document_id_keeps_form_and_parent_by_position(
+    tmp_path: Path, expired: bool
 ) -> None:
-    """Re-listing an unchanged day must not move one position's answer to the other."""
-
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, list(_TWO_POSITIONS))
-
-    store_edinet_documents(store, _DAY, list(_TWO_POSITIONS))
-
-    rows = _rows_by_position(store)
-    assert rows[204]["doc_type_code"] == "350"
-    assert rows[204]["parent_doc_id"] is None
-    assert rows[206]["doc_type_code"] == "360"
-    assert rows[206]["parent_doc_id"] == "S100X9JM"
-
-
-def test_two_positions_sharing_a_document_id_expire_without_mixing(tmp_path: Path) -> None:
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, list(_TWO_POSITIONS))
-
-    store_edinet_documents(
-        store,
-        _DAY,
+    latest = (
         [
             {**_EXPIRED, "seqNumber": 204, "docID": "S100XCUA"},
             {**_EXPIRED, "seqNumber": 206, "docID": "S100XCUA"},
-        ],
+        ]
+        if expired
+        else list(_TWO_POSITIONS)
     )
+    rows = _relist(tmp_path, list(_TWO_POSITIONS), latest)
 
-    rows = _rows_by_position(store)
     assert rows[204]["doc_type_code"] == "350"
     assert rows[204]["parent_doc_id"] is None
     assert rows[206]["doc_type_code"] == "360"
     assert rows[206]["parent_doc_id"] == "S100X9JM"
-
-
-def test_a_column_outside_the_two_classifications_takes_the_new_answer(
-    tmp_path: Path,
-) -> None:
-    """Only the retained descriptive and identity columns survive a blanking response."""
-
-    store = _empty_store(tmp_path / "market.sqlite")
-    store_edinet_documents(store, _DAY, [{**_SERVED, "opeDateTime": "2026-05-01 15:50"}])
-
-    store_edinet_documents(store, _DAY, [_EXPIRED])
-
-    assert _read(store)["operation_datetime"] is None
