@@ -276,7 +276,7 @@ def _fold_to_sampling_cadence(
     observations: Sequence[ObservationRecord],
     *,
     cadence: SamplingCadence,
-) -> tuple[ObservationRecord, ...]:
+) -> Sequence[ObservationRecord]:
     """Use one latest observation per configured monthly or quarterly period.
 
     Some providers combine a long low-frequency history with a current value that
@@ -287,7 +287,7 @@ def _fold_to_sampling_cadence(
     """
 
     if cadence == "raw":
-        return tuple(observations)
+        return observations
 
     latest_by_period: dict[tuple[int, int], ObservationRecord] = {}
     for observation in observations:
@@ -301,7 +301,7 @@ def _fold_to_sampling_cadence(
         current = latest_by_period.get(key)
         if current is None or observation.observed_at > current.observed_at:
             latest_by_period[key] = observation
-    return tuple(sorted(latest_by_period.values(), key=lambda item: item.observed_at))
+    return tuple(latest_by_period.values())
 
 
 def _yoy_points(ascending: Sequence[ObservationRecord]) -> tuple[_StatisticPoint, ...]:
@@ -376,13 +376,12 @@ def _trend(
     """
 
     anchor_date = shift_reading_month(asof, -months)
-    candidates = [
-        observation for observation in observations if observation.observed_at <= anchor_date
-    ]
-    if not candidates:
-        return None
-    anchor = max(candidates, key=lambda observation: observation.observed_at)
-    if anchor.observed_at == latest.observed_at:
+    anchor = max(
+        (observation for observation in observations if observation.observed_at <= anchor_date),
+        key=lambda observation: observation.observed_at,
+        default=None,
+    )
+    if anchor is None or anchor.observed_at == latest.observed_at:
         return None
     if rule.is_stale(anchor.observed_at, asof=anchor_date):
         # Some series update the current point daily but keep a declared monthly

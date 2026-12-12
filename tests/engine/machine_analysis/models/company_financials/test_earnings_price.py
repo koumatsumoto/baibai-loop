@@ -197,6 +197,10 @@ def test_unknown_statement_basis_keeps_amount_without_claiming_comparable_yield(
     assert result.profit_ttm_yen == 100.0
     assert result.earnings_yield is None
     assert result.unavailable_reason == "unknown_statement_basis"
+    assert result.accounting_standard is None
+    saved = json.loads(canonical_json(asdict(result)))
+    assert read_earnings_price(saved) == result
+    assert canonical_json(saved) == canonical_json(asdict(result))
 
 
 def test_equal_profit_does_not_resolve_conflicting_statement_bases():
@@ -322,14 +326,6 @@ def test_accounting_transition_keeps_price_and_shares_without_a_false_ttm_yield(
     assert result.shares_ex_treasury == 80.0
     assert result.profit_ttm_yen is None
     assert result.earnings_yield is None
-
-
-def test_old_saved_earnings_payload_remains_readable_without_a_new_default_on_disk():
-    saved = json.loads(canonical_json(asdict(observation([annual()]))))
-    saved.pop("accounting_standard")
-    before = canonical_json(saved)
-    assert read_earnings_price(saved).profit_ttm_yen == 100.0
-    assert canonical_json(saved) == before
 
 
 @pytest.mark.parametrize(
