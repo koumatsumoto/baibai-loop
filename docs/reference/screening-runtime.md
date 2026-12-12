@@ -31,10 +31,17 @@ Runsで世代・選抜を読むときは市場を固定する（省略時JP）�
 
 ## 入力不足と品質
 
-[米国株の選抜](../../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)では、`universe` で全対象、`input_gap` で判定材料が足りない銘柄を調べる。どちらも、まず `financial_screening_included` を確認する。
+[米国株の選抜](../../engine/src/baibai_engine/investment_judgment/workflow/us_selection_context.py)では、**調査候補**と**入力の点検対象**が重なる。合計しない。件数はいずれもページをまたいだ総数。
 
-- `false`：テクニカルのみ。財務は未調査であり、候補0件とも個社の欠測ともみなさない。
-- `true`：財務も調べたが、全社で判断できたとは限らない。[財務の集計](us-research-mvp.md#secの原本と市場の材料を照合する)（`financial_coverage`）は、`input_gap` で絞っても選抜全体を対象とする。
+| 目的 | 問い | 読む件数 |
+| --- | --- | --- |
+| 候補を選ぶ | 省略で全候補。財務を含む選抜では `earning_power`（増益）、`operating_recovery`（営業回復）で絞れる | `matched_count` は問いに合う候補数 |
+| 入力を点検する | `universe` は全対象、`input_gap` はテクニカル・成長・営業回復のいずれかで判定材料が足りない銘柄 | `subject_count` は点検対象数。別の経路で候補になった銘柄も含む |
+
+点検時に `financial_screening_included` が `false` なら、テクニカルのみ。財務は未調査で、候補0件とも個社の欠測ともみなさない。`true` なら、次の集計は問いにかかわらず選抜全体を対象とする。
+
+- 候補の照会：`financial_candidate_count` は財務経路の候補数。`financial_input_unresolved_count` は成長か営業回復の材料が不足する銘柄数で、テクニカルだけの不足は含まない。
+- 入力の点検：`financial_coverage` で財務モデルの保存有無別に成長判定と不足理由を調べる。モデルがあっても比較期間などが欠けることがある。営業回復の不足は別集計で、理由は一銘柄に複数付くことがある。
 
 日本株では入力不足と仮説の有無を分け、未取得・モデル未生成・非該当・条件不成立を区別する。
 
