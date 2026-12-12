@@ -407,7 +407,9 @@ def test_filing_only_evidence_is_not_a_growth_series_or_available_before_submiss
     )
     early = generate_financial_and_price_models(**kwargs, as_of=date(2026, 7, 23))
     assert "reported_comparisons" not in early[0].payload["financial"]
+    assert "edinet-comparisons" not in early[0].calculation_revision
     after = generate_financial_and_price_models(**kwargs, as_of=ASOF)
+    assert "edinet-comparisons-v2" in after[0].calculation_revision
     saved = after[0].payload["financial"]["reported_comparisons"]
     assert [filing["observation"] for filing in saved] == [native.model_dump(mode="json")]
     assert saved[0]["changes"]
@@ -460,8 +462,6 @@ def test_reported_filing_change_keeps_native_amounts_and_exact_wire_fields(
                 "to_value": float(current),
                 "difference": difference,
                 "rate": rate,
-                "margin_points": None,
-                "sign_change": None,
                 "reason": reason,
             }
         ],
