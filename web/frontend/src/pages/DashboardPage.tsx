@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 
+import { ApiError, UnpublishedViewError } from '../api/client'
 import { pageReads } from '../api/page-reads'
 import type {
   DashboardView,
@@ -60,9 +61,7 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
   const hasAllocation = allocation.some((item) => item.value > 0)
   const unvaluedHoldings = data.holdings.filter((holding) => holding.market_value_yen === null)
   const hasPnl = data.holdings.length > 0
-  const holdingDetail = data.ledger_exists
-    ? holdingQuantityNotice(data.holding_quantity_unresolved) ?? `${data.holdings.length} 銘柄を保有`
-    : '台帳なし'
+  const holdingDetail = holdingQuantityNotice(data.holding_quantity_unresolved) ?? `${data.holdings.length} 銘柄を保有`
 
   return (
     <Card className="overflow-hidden py-0 shadow-sm">
@@ -382,7 +381,7 @@ function readOutcomesView(value: unknown): OutcomesView {
   if (!record(value)
     || (value.error !== null && typeof value.error !== 'string')
     || !Array.isArray(value.outcomes) || !value.outcomes.every(outcomeRow)) {
-    throw new Error('保存済み運用成績の表示データが不正です。')
+    return { error: '保存済み運用成績の表示データが不正です。', outcomes: [] }
   }
   return { error: value.error, outcomes: value.outcomes }
 }
@@ -459,6 +458,37 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
   </SectionCard>
 }
 
+function PortfolioSection({ data }: { data: DashboardView }) {
+  if (data.ledger_error !== null) {
+    return <Alert><CircleAlert /><AlertTitle>台帳を読み込めません。資産・保有・未約定注文を確認できません。</AlertTitle><AlertDescription>{data.ledger_error}</AlertDescription></Alert>
+  }
+  if (!data.ledger_exists) {
+    return <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">資産台帳がありません。</CardContent></Card>
+  }
+  return (
+    <>
+      <PortfolioAllocationCard data={data} />
+      {data.holdings.length > 0 ? (
+        <HoldingsTable holdings={data.holdings} unrealizedPnlYen={data.unrealized_pnl_yen} unrealizedPnlPct={data.unrealized_pnl_pct} ledgerAsOf={data.ledger_as_of} quantityUnresolved={data.holding_quantity_unresolved} warnings={data.warnings} />
+      ) : (
+        <Card className="gap-0 overflow-hidden border-dashed py-0 shadow-none">
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">
+            {holdingQuantityNotice(data.holding_quantity_unresolved) ?? '保有銘柄はありません。'}
+          </CardContent>
+          <PortfolioWarnings warnings={data.warnings} />
+        </Card>
+      )}
+      {data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
+    </>
+  )
+}
+
+function readFailure(reason: unknown): string {
+  if (reason instanceof UnpublishedViewError) return 'まだ公開されていません。'
+  if (reason instanceof ApiError) return `HTTP ${reason.status}`
+  return '再読み込みしてください。'
+}
+
 export function DashboardPage() {
   const [data, setData] = useState<DashboardView | null>(null)
   const [outcomes, setOutcomes] = useState<OutcomesView | null>(null)
@@ -467,12 +497,12 @@ export function DashboardPage() {
   useEffect(() => {
     const { read, cancel } = pageReads()
     read<DashboardView>('/api/dashboard', value => {
-      if (!readableDashboard(value)) throw new Error('資産状況の表示データが不正です。')
-      setData(value)
-    }, reason => setError(reason instanceof Error ? reason.message : '資産状況を読み込めませんでした'))
+      if (readableDashboard(value)) setData(value)
+      else setError('資産状況の表示データが不正です。')
+    }, reason => setError(readFailure(reason)))
     read<unknown>('/api/outcomes',
       value => setOutcomes(readOutcomesView(value)),
-      reason => setOutcomes({ error: reason instanceof Error ? reason.message : '運用成績を読み込めませんでした', outcomes: [] }),
+      reason => setOutcomes({ error: readFailure(reason), outcomes: [] }),
     )
     return cancel
   }, [])
@@ -491,26 +521,7 @@ export function DashboardPage() {
       {error !== null && (
         <Alert><CircleAlert /><AlertTitle>資産・保有・未約定注文を読み込めません</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
       )}
-      {data !== null && data.ledger_error !== null && (
-        <Alert><CircleAlert /><AlertTitle>台帳を読み込めません。資産・保有・未約定注文を確認できません。</AlertTitle><AlertDescription>{data.ledger_error}</AlertDescription></Alert>
-      )}
-
-      {data !== null && data.ledger_error === null && <PortfolioAllocationCard data={data} />}
-
-      {data !== null && data.ledger_error === null && (!data.ledger_exists ? (
-        <Card className="border-dashed shadow-none"><CardContent className="py-8 text-center text-sm text-muted-foreground">資産台帳がありません。</CardContent></Card>
-      ) : data.holdings.length > 0 ? (
-        <HoldingsTable holdings={data.holdings} unrealizedPnlYen={data.unrealized_pnl_yen} unrealizedPnlPct={data.unrealized_pnl_pct} ledgerAsOf={data.ledger_as_of} quantityUnresolved={data.holding_quantity_unresolved} warnings={data.warnings} />
-      ) : (
-        <Card className="gap-0 overflow-hidden border-dashed py-0 shadow-none">
-          <CardContent className="py-8 text-center text-sm text-muted-foreground">
-            {holdingQuantityNotice(data.holding_quantity_unresolved) ?? '保有銘柄はありません。'}
-          </CardContent>
-          <PortfolioWarnings warnings={data.warnings} />
-        </Card>
-      ))}
-
-      {data !== null && data.ledger_error === null && data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
+      {data && <PortfolioSection data={data} />}
 
       {outcomes === null
         ? <p className="text-sm text-muted-foreground" role="status">運用成績を読み込んでいます</p>
