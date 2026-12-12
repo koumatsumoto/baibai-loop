@@ -30,7 +30,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.servi
     prepare_edinet_metric_plan,
 )
 from baibai_engine.storage.objects.r2 import Boto3R2Store, LakePublishError
-from baibai_engine.storage.sqlite.source_cache.coverage import date_covered
+from baibai_engine.storage.sqlite.source_cache.coverage import uncovered_days
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 
@@ -72,12 +72,14 @@ def refresh_edinet_metrics_command(
     ) as exc:
         print(f"EDINET source preparation failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
+    phase = "archive acquisition"
     try:
         candidates, _ = metric_archive_candidates(
             sqlite_path, asof=asof_date, lookback_days=lookback_days
         )
         for doc_id in candidates:
             acquisition.download_csv_zip(doc_id)
+        phase = "document list check"
         _require_metric_document_window(
             sqlite_path,
             asof=asof_date,
@@ -92,7 +94,7 @@ def refresh_edinet_metrics_command(
         OSError,
         ValueError,
     ) as exc:
-        print(f"EDINET archive acquisition failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"EDINET {phase} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     plan = prepare_edinet_metric_plan(
         asof_date=asof_date,
@@ -195,13 +197,13 @@ def _require_metric_document_window(
     database: Path, *, asof: date, lookback_days: int, failed_days: set[str]
 ) -> None:
     """Incomplete lists defer L2 without preventing receipt of known originals."""
+    start = asof - timedelta(days=lookback_days)
+    # A usable earlier list can supply known ZIPs but cannot clear a failed recheck.
+    for failed in sorted(failed_days):
+        if start.isoformat() <= failed <= asof.isoformat():
+            raise EDINETProviderError(f"latest stored EDINET document list failed: {failed}")
+    days = (start + timedelta(days=offset) for offset in range(lookback_days + 1))
     with closing(connect_read_only(database)) as connection:
-        connection.execute("BEGIN")
-        day = asof - timedelta(days=lookback_days)
-        while day <= asof:
-            if not date_covered(connection, "edinet_documents", day):
-                raise EDINETProviderError("stored EDINET document list is unavailable")
-            # A usable earlier list can supply known ZIPs but cannot clear a failed recheck.
-            if day.isoformat() in failed_days:
-                raise EDINETProviderError(f"latest stored EDINET document list failed: {day}")
-            day += timedelta(days=1)
+        missing = uncovered_days(connection, "edinet_documents", days)
+    if missing:
+        raise EDINETProviderError(f"stored EDINET document list is unavailable: {missing[0]}")
