@@ -986,7 +986,8 @@ def test_legacy_browser_diagnostic_survives_l1_handoff(tmp_path, setup, monkeypa
     assert "private response" not in public
 
 
-def test_pmi_group_stop_survives_private_handoff_and_l1_integration(tmp_path, setup):
+@pytest.mark.parametrize("status", [403, 429])
+def test_pmi_group_stop_survives_private_handoff_and_l1_integration(tmp_path, setup, status):
     from baibai_engine.data_collection.receipts.native_sources.store import record_source_run
     from baibai_jobs.observability.discord import render_source_failures
 
@@ -1009,8 +1010,10 @@ def test_pmi_group_stop_survives_private_handoff_and_l1_integration(tmp_path, se
         {
             "source_id": first,
             "status": "failed",
-            "http_status": 403,
-            "error_types": ["ProviderFetchStoppedError", "SourceWithheldError", "HTTPError"],
+            "http_status": status,
+            "error_types": ["ProviderFetchStoppedError", "SourceWithheldError", "HTTPError"]
+            if status == 403
+            else ["ProviderRateLimitError", "HTTPError"],
         },
         {"source_id": sibling, "status": "failed", "blocked_by_source_id": first},
     ]
@@ -1031,7 +1034,12 @@ def test_pmi_group_stop_survives_private_handoff_and_l1_integration(tmp_path, se
     assert report["l1_sealed"]
     assert report["handoffs"][0]["result"]["acquisition_failures"] == failures
     assert not report["handoffs"][0]["failed"]
-    assert not render_source_failures(report)
+    if status == 403:
+        assert not render_source_failures(report)
+    else:
+        assert render_source_failures(report) == [
+            "要確認: economic-spglobal_pmi / 取得失敗1件・未試行1件・投影失敗0件・意味抽出失敗0件"
+        ]
     assert (directory / "receipts.sqlite").read_bytes() == before
     with closing(sqlite3.connect(tmp_path / "run.sqlite")) as conn:
         assert conn.execute("SELECT source_id, status FROM economic_source_runs").fetchall() == [

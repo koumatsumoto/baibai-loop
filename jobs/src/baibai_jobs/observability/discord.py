@@ -13,6 +13,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
@@ -292,7 +293,7 @@ def is_expected_pmi_refusal(source: str, failures: object) -> bool:
 
 def render_source_failures(report: Mapping[str, object]) -> list[str]:
     """受領・native投影・意味抽出の故障箇所を分け、原文やURLは通知へ出さない。"""
-    grouped: dict[str, list[int]] = {}
+    grouped: dict[str, Counter[str]] = {}
     issues: dict[str, set[str]] = {}
     handoffs = report.get("handoffs")
     for item in handoffs if isinstance(handoffs, list) else []:
@@ -302,7 +303,7 @@ def render_source_failures(report: Mapping[str, object]) -> list[str]:
         if not isinstance(entry, dict) or not isinstance(result, dict):
             continue
         source = sanitize_one_line(entry.get("source", "不明"))
-        counts = grouped.setdefault(source, [0, 0, 0])
+        counts = grouped.setdefault(source, Counter())
         if item.get("failed"):
             issues.setdefault(source, set()).add("統合要確認")
         acquisition_failures = result.get("acquisition_failures")
@@ -310,18 +311,26 @@ def render_source_failures(report: Mapping[str, object]) -> list[str]:
         codes = result.get("acquisition_issues")
         if isinstance(codes, list) and not expected_unavailable:
             issues.setdefault(source, set()).update(sanitize_one_line(code) for code in codes)
-        for index, field in enumerate(
-            ("acquisition_failures", "projection_failures", "extraction_failures")
-        ):
+        if isinstance(acquisition_failures, list) and not expected_unavailable:
+            for row in acquisition_failures:
+                blocked = (
+                    isinstance(row, dict)
+                    and isinstance(row.get("blocked_by_source_id"), str)
+                    and "http_status" not in row
+                )
+                counts["unattempted" if blocked else "acquisition"] += 1
+        for field in ("projection_failures", "extraction_failures"):
             failures = result.get(field)
-            if isinstance(failures, list) and not (index == 0 and expected_unavailable):
-                counts[index] += len(failures)
+            if isinstance(failures, list):
+                counts[field] += len(failures)
     return [
-        f"要確認: {source} / 取得失敗{counts[0]}件・投影失敗{counts[1]}件"
-        f"・意味抽出失敗{counts[2]}件"
+        f"要確認: {source} / 取得失敗{counts['acquisition']}件"
+        + (f"・未試行{counts['unattempted']}件" if counts["unattempted"] else "")
+        + f"・投影失敗{counts['projection_failures']}件"
+        f"・意味抽出失敗{counts['extraction_failures']}件"
         + (" / " + ",".join(sorted(issues[source])) if issues.get(source) else "")
         for source, counts in sorted(grouped.items())
-        if any(counts) or issues.get(source)
+        if counts.total() or issues.get(source)
     ][:4]
 
 
