@@ -181,6 +181,15 @@ class NativeParserTests(TestCase):
             {date(2026, 5, 1): [_dashboard_row("20260500", "2.4")["VALUE"]]},
         )
 
+    def test_dashboard_rejects_empty_history_before_filtering_the_window(self) -> None:
+        with self.assertRaisesRegex(IndicatorsProviderError, "contains no monthly cells"):
+            parse_dashboard_json(
+                _dashboard_payload([]),
+                start=date(2026, 5, 1),
+                end=date(2026, 5, 31),
+                selectors=_DASHBOARD_SELECTORS,
+            )
+
     def test_parse_dashboard_json_rejects_a_page_shorter_than_its_declared_total(self) -> None:
         text = _dashboard_payload([_dashboard_row("20260500", "2.4")], total=2)
 
