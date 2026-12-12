@@ -401,6 +401,19 @@ def render_message(
                 )
             )
         )
+        if (
+            outcome == OUTCOME_DEGRADED
+            and step_outcomes.get("portfolio-views") == "failure"
+            and all(
+                step_outcomes.get(step) == "success"
+                for step in ("machine-publication", "source-seal", "lease-release")
+            )
+        ):
+            details.append(
+                "保有・運用画面だけを復旧するには、原因を解消後、最新の main で "
+                "cloud-materialize.yml を新規実行。"
+                "この表示更新に日次の再実行・App の再送は不要です。"
+            )
     # Generation and old-file cleanup both describe the same publication.
     publication = (step_outcomes or {}).get("machine-publication")
     if publication in {"failure", "cancelled"} or (
