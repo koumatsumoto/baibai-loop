@@ -478,20 +478,21 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
         return self.fixed()
 
     def fixed(self) -> Fixed:
+        return self._load_head()[0]
+
+    def _load_head(self) -> tuple[Fixed, dict[str, Any]]:
         saved = _read(self.store, self.contract.head_key)
         if saved is None:
             raise LakePublishError("full-day L1 is not initialized; explicit cutover is required")
         fixed = self.fixed_type(*saved)
-        fixed.value()
-        return fixed
+        return fixed, fixed.value()
 
     def resume(self) -> Fixed:
         """Confirm the last durable head; never require an earlier runner's local files."""
         return self.fixed()
 
     def commit(self, attempts: Sequence[Attempt]) -> dict[str, list[str]]:
-        fixed = self.resume()
-        value = fixed.value()
+        fixed, value = self._load_head()
         report: dict[str, list[str]] = {
             key: [] for key in ("changed", "equal", "failed", "held", "retried")
         }
@@ -568,9 +569,10 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
                     adopted_attempts[identity] = item
                     scope["changed_at"] = stamp.isoformat()
             value["scopes"][day] = scope
-        packs = self._packs(packed, value)
-        if value == fixed.value():
+        # 同じ内容でも新しい受領IDは記録する。同一受領の再送だけなら書き込み不要。
+        if len(report["retried"]) == len(attempts):
             return report
+        packs = self._packs(packed, value)
         # Accepted state is the single head CAS. Every referenced immutable pack
         # must already be durable. Failure before the CAS leaves only unreferenced
         # packs, never a public head requiring a lost runner's work directory.

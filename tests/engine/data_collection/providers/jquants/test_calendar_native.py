@@ -144,7 +144,9 @@ def test_scope_query_form_order_unknown_fields_and_older_receipt_are_kept(tmp_pa
     tied = attempt("tied", hour=2, rows=[])
     source.commit([tied])
     assert source.fixed().plan(start=DAY, end=DAY) == (DAY,)
+    before = len(store.put_keys)
     assert source.commit([tied])["retried"] == ["tied"]
+    assert len(store.put_keys) == before
     with pytest.raises(ValueError, match="identity conflicts"):
         source.commit([attempt("tied", hour=2)])
     assert (

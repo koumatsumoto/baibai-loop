@@ -105,7 +105,9 @@ def test_equal_changes_and_return_to_prior_content(owner):
     assert owner.commit([attempt("a")])["changed"] == ["a"]
     first = owner.fixed()
     first_packs = packs(owner)
-    assert owner.commit([attempt("a2", at=AT + timedelta(hours=1))])["equal"] == ["a2"]
+    repeated = owner.commit([attempt("a"), attempt("a2", at=AT + timedelta(hours=1))])
+    assert repeated["retried"] == ["a"]
+    assert repeated["equal"] == ["a2"]
     assert packs(owner) == first_packs
     state = owner.fixed().value()["scopes"][DAY.isoformat()]
     assert state["adopted"] == "a"
