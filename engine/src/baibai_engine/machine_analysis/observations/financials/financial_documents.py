@@ -290,6 +290,11 @@ def _period(record: Mapping[str, Any], slot: str) -> tuple[date, date] | None:
     return (start, end) if start is not None and end is not None and start <= end else None
 
 
+def _annual_earnings_keys(keys: tuple[str, ...]) -> tuple[str, ...]:
+    prefix = keys[0].removesuffix("EPS")
+    return (*keys, f"{prefix}Sales", f"{prefix}OP")
+
+
 def _annual_earnings_revision(
     record: Mapping[str, Any], keys: tuple[str, ...], *, slot: str, basis: str
 ) -> bool:
@@ -300,8 +305,7 @@ def _annual_earnings_revision(
     """
     if record.get("DocType") != "EarnForecastRevision":
         return False
-    prefix = keys[0].removesuffix("EPS")
-    annual_keys = (*keys, f"{prefix}Sales", f"{prefix}OP")
+    annual_keys = _annual_earnings_keys(keys)
     if slot == "next":
         # An old-year revision with empty Nx fields says nothing about next year.
         # Supplemental NC scope cannot withdraw consolidated guidance.
@@ -433,7 +437,14 @@ def project_financial_documents(
                     f"{prefix}OdP",
                 )
                 nc_keys = (f"{prefix}NCEPS", f"{prefix}NCNP", f"{prefix}NCOdP")
-                has_primary = any(has_period_slot(record, key) for key in primary_keys)
+                # 連結の年間修正に個別EPSが併記されても、旧連結予想を復活させない。
+                scope_keys = (
+                    _annual_earnings_keys(primary_keys)
+                    if row.document_type == "EarnForecastRevision"
+                    and target_basis == "consolidated"
+                    else primary_keys
+                )
+                has_primary = any(has_period_slot(record, key) for key in scope_keys)
                 has_nc = any(has_period_slot(record, key) for key in nc_keys)
                 use_nc = has_nc and (target_basis == "nonconsolidated" or not has_primary)
                 keys = nc_keys if use_nc else primary_keys

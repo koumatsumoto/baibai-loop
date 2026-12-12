@@ -63,7 +63,7 @@ from baibai_engine.machine_analysis.observations.prices.price_models import (
     JQuantsDailyBar,
 )
 
-VALUATION_CALCULATION_REVISION = "continuous-annual-input-v66-common-book"
+VALUATION_CALCULATION_REVISION = "continuous-annual-input-v67-forecast-scope"
 
 
 def _reported_source(

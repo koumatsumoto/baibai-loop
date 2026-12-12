@@ -949,6 +949,21 @@ def test_revision_with_both_scopes_reads_only_the_matching_column(basis, expecte
     assert result.earnings_forecast_source["basis"] == basis.lower()
 
 
+@pytest.mark.parametrize("slot", ["current", "next"])
+def test_consolidated_annual_revision_is_independent_of_standalone_eps(slot):
+    statement, revised = _next_year_earnings_records(NxFSales="1000")
+    if slot == "current":
+        revised = document("current-annual-revision", FSales="1000")
+    baseline = snapshot(decode([statement, revised]))
+    assert baseline.earnings_forecast_source["status"] == "unresolved"
+    assert baseline.per_forward is None
+    key = "FNCEPS" if slot == "current" else "NxFNCEPS"
+    mixed = snapshot(decode([statement, {**revised, key: "23"}]))
+    assert mixed.earnings_forecast_source == baseline.earnings_forecast_source
+    assert mixed.per_forward is None
+    assert mixed.dps_forecast_annual == baseline.dps_forecast_annual == 7
+
+
 def test_explicit_consolidated_forecast_remains_when_reporting_scope_catches_up():
     statement = _scope_forecast_statement("NonConsolidated")
     revision = document("consolidated-revision", FEPS="30", FNP="150")
