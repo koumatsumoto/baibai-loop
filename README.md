@@ -7,7 +7,7 @@
 | 設計を理解し、変更先を決める | [投資方針](docs/doctrine.md) → [アーキテクチャ：データの流れ、各層の責務と変更先](docs/architecture.md) |
 | Linux / WSLでセットアップ・検証 | [開発手順](docs/development.md) |
 | 日次・データ取得・公開・失敗からの再開 | [運用手順](jobs/OPERATIONS.md)／[日米の候補と終値の日付を確かめる](jobs/OPERATIONS.md#fixed-release-read) |
-| 日米の査読済み銘柄評価を見る・保存する | [銘柄評価画面](web/README.md#表示の意味)／[銘柄評価の保存と配信](jobs/OPERATIONS.md#reviewed-opportunities) |
+| 日米の査読済み評価を見る・保存する | [割安評価の画面](web/README.md#表示の意味)／[銘柄評価の保存と配信](jobs/OPERATIONS.md#reviewed-opportunities) |
 | 日米の候補や指定銘柄の割安度を調べる | [判断の基準](docs/doctrine.md) → [原典・市場環境・反証の調べ方](.agents/skills/investment-judgment/SKILL.md) |
 | 米国株の一次資料・USD建ての調査方法を確かめる | [終値・企業開示・独立査読](docs/reference/us-research-mvp.md) |
 | 市場環境を調べる | [保存済みの経済指標を読む](jobs/OPERATIONS.md#指標観測とregistryの修正)／[市場判断を発行する（明示依頼時のみ）](.agents/skills/market-context-assessment/SKILL.md) |
