@@ -73,7 +73,13 @@ class USFinancialDiscovery:
 
     @property
     def admits_research(self) -> bool:
-        return self.growth.state == "research_candidate" or self.operating_recovery is not None
+        return admits_financial_research(self.growth, self.operating_recovery)
+
+
+def admits_financial_research(
+    growth: GrowthDiscovery, operating_recovery: USOperatingRecovery | None
+) -> bool:
+    return growth.state == "research_candidate" or operating_recovery is not None
 
 
 def evaluate_us_financial_discovery(

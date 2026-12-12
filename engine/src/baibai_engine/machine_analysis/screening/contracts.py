@@ -22,8 +22,8 @@ from baibai_engine.machine_analysis.screening.discovery_contract import discover
 from baibai_engine.machine_analysis.screening.policies.financial_growth import GrowthDiscovery
 from baibai_engine.machine_analysis.screening.policies.us_financial_discovery import (
     RecoveryInputGap,
-    USFinancialDiscovery,
     USOperatingRecovery,
+    admits_financial_research,
 )
 from baibai_engine.primitives.stocks import PrimaryUSVenue
 
@@ -56,9 +56,8 @@ class USFinancialSelection(BaseModel):
 
     @property
     def admits_research(self) -> bool:
-        return (
-            self.common_stock is not False
-            and USFinancialDiscovery(self.growth, self.operating_recovery).admits_research
+        return self.common_stock is not False and admits_financial_research(
+            self.growth, self.operating_recovery
         )
 
 
@@ -189,7 +188,6 @@ def validate_selection_source(
         raise ValueError("US technical selection identity differs from its format")
     if selection_id != discovery_publication_id(generation_id):
         raise ValueError("discovery publication identity differs from its policy")
-    if result.tickers != selection.universe_tickers or len(set(result.tickers)) != len(
-        result.tickers
-    ):
+    tickers = result.tickers
+    if tickers != selection.universe_tickers or len(set(tickers)) != len(tickers):
         raise ValueError("discovery result differs from the exact stock universe")
