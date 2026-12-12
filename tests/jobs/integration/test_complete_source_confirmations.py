@@ -133,10 +133,13 @@ def test_same_clock_with_a_different_complete_period_set_is_a_conflict(tmp_path)
     canonical, raw = tmp_path / "canonical", tmp_path / "raw"
     receive(canonical, {DAY: "A"}, 3)
     receive(raw, {DAY: "A", NEW: "B"}, 3)
-    before = canonical.read_bytes()
+    receive(raw, {DAY: "C"}, 3, source_id="fred-z")
+    before = canonical.read_bytes(), raw.read_bytes()
     with pytest.raises(EconomicReceiptConflict, match="same received time"):
         accept_rechecks(raw, canonical, tmp_path / "accepted")
-    assert canonical.read_bytes() == before
+    with pytest.raises(MergeError, match="same received time"):
+        publication.merge_stores(raw, canonical)
+    assert (canonical.read_bytes(), raw.read_bytes()) == before
 
 
 def test_no_change_export_is_self_contained_and_has_no_duplicate_body(tmp_path):

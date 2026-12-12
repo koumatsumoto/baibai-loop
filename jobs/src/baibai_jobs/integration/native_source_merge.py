@@ -90,12 +90,11 @@ def _merge_confirmations(
 ) -> None:
     for row in connection.execute("SELECT * FROM source.economic_source_record_confirmations"):
         save_confirmation(connection, tuple(row))
-    collections = connection.execute(
-        "SELECT * FROM source.economic_source_collection_confirmations"
-    )
-    merge_collection_confirmations(
-        connection, map(tuple, collections), validation_seconds=validation_seconds
-    )
+    with closing(connection.cursor()) as cursor:
+        cursor.execute("SELECT * FROM source.economic_source_collection_confirmations")
+        merge_collection_confirmations(
+            connection, map(tuple, cursor), validation_seconds=validation_seconds
+        )
 
 
 def merge_stores(
