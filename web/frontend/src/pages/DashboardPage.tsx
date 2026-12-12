@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 import { useOutletContext } from 'react-router'
 
@@ -368,7 +368,7 @@ function readOutcomesView(value: unknown): OutcomesView {
   return { error: value.error, outcomes: value.outcomes }
 }
 
-export function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) {
+export const OutcomeCard = memo(function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) {
   return (
     <SectionCard
       description={outcomes.length ? '期間累計（税・費用は記録分のみ）' : undefined}
@@ -400,7 +400,7 @@ export function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) 
       )}
     </SectionCard>
   )
-}
+})
 
 export function PendingOrdersCard({ reservations, generatedAt }: {
   reservations: ReservationView[]; generatedAt: string
@@ -440,7 +440,7 @@ export function PendingOrdersCard({ reservations, generatedAt }: {
   </SectionCard>
 }
 
-function PortfolioSection({ data }: { data: DashboardView }) {
+const PortfolioSection = memo(function PortfolioSection({ data }: { data: DashboardView }) {
   if (data.ledger_error !== null) {
     return <Alert><CircleAlert /><AlertTitle>台帳を読み込めません。資産・保有・未約定注文を確認できません。</AlertTitle><AlertDescription>{data.ledger_error}</AlertDescription></Alert>
   }
@@ -463,7 +463,7 @@ function PortfolioSection({ data }: { data: DashboardView }) {
       {data.reservations.length > 0 && <PendingOrdersCard reservations={data.reservations} generatedAt={data.generated_at} />}
     </>
   )
-}
+})
 
 function readFailure(reason: unknown): string {
   if (reason instanceof UnpublishedViewError) return 'まだ公開されていません。'
