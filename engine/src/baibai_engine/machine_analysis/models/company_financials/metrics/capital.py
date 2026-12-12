@@ -762,7 +762,8 @@ def _reported_equity_matches_bps(summaries: Sequence[JQuantsFinancialSummary]) -
             continue
         row_bps_equity = summary.bps * row_shares
         if row_bps_equity <= 0:
-            continue
+            # 普通株の簿価がゼロ以下なら、前期の一致で正の自己資本を採用できない。
+            return False
         return abs(
             row_yen / row_bps_equity - 1.0
         ) <= _COMMON_EQUITY_BASIS_TOLERANCE or _reported_equity_routes_overlap(
