@@ -260,6 +260,23 @@ describe('published opportunities', () => {
     expect(html).not.toMatch(/勝率|期待収益率|信頼度|シナリオ収益率|NaN|Infinity/)
   })
 
+  it('changes only the active link when comparing candidates on the same scale', () => {
+    const items = ['first', 'second'].map((assessment_id, i) => ({
+      ...item, assessment_id, ticker: i ? 'BBB' : 'AAA',
+      scenarios: [item.scenarios[0], { ...item.scenarios[0], profit_per_share: '-20', terminal_value: '80', return_fraction: '-0.2' }],
+    }))
+    const list = (selected: string | null) => renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(OpportunityList, { items, selected })))
+    const initial = list(null)
+    for (const { assessment_id } of items) {
+      const current = list(assessment_id)
+      const rows = current.split('<li>').slice(1)
+      expect(rows.filter(row => row.includes('aria-current="page"')).map(row => row.match(/id="candidate-([^"]+)"/)?.[1]))
+        .toEqual([assessment_id])
+      expect(current.replace(' aria-current="page"', '')).toEqual(initial)
+    }
+  })
+
   it('plots only authored return ranges, on a common scale centered at zero', () => {
     const inputs = [[-25, 25], [10, 50], [-50, -10], [0, 0], [], [100]]
     const items = inputs.map((returns, i) => ({
