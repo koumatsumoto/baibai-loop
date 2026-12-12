@@ -9,7 +9,8 @@ from math import isfinite
 from pydantic import ConfigDict, field_validator
 from pydantic.dataclasses import dataclass
 
-from baibai_engine.primitives.stocks import normalize_ticker
+from baibai_engine.machine_analysis.observations.scalars import JpTicker, ObservedFloat
+from baibai_engine.machine_analysis.observations.scalars import validate_finite as validate_finite
 
 MODEL_CONFIG = ConfigDict(strict=True, arbitrary_types_allowed=False)
 
@@ -19,12 +20,6 @@ class PriceBar:
     traded_at: date
     price: float
     turnover_value: float | None
-
-
-def validate_finite(value: float | None) -> float | None:
-    if value is not None and not isfinite(value):
-        raise ValueError("numeric values must be finite")
-    return value
 
 
 def jquants_has_zero_activity(*, volume: object, turnover_value: object) -> bool:
@@ -51,27 +46,17 @@ def close_conflicts_with_jquants_row(
 
 @dataclass(frozen=True, slots=True, config=MODEL_CONFIG)
 class JQuantsDailyBar:
-    ticker: str
+    ticker: JpTicker
     traded_at: date
-    close: float
-    turnover_value: float | None
+    close: ObservedFloat
+    turnover_value: ObservedFloat | None
     # Traded shares. Separate from `turnover_value` because a balance expressed in
     # shares (margin interest) can only be turned into days of trading by a share
     # count; dividing yen turnover by the close would substitute the close for the
     # day's average price.
-    volume: float | None = None
-    adjustment_factor: float | None = None
+    volume: ObservedFloat | None = None
+    adjustment_factor: ObservedFloat | None = None
     ex_right_type: str | None = None
-
-    @field_validator("ticker", mode="before")
-    @classmethod
-    def _normalize_ticker_field(cls, value: str) -> str:
-        return normalize_ticker(value)
-
-    @field_validator("close", "turnover_value", "volume", "adjustment_factor")
-    @classmethod
-    def _finite_numeric_fields(cls, value: float | None) -> float | None:
-        return validate_finite(value)
 
 
 @dataclass(frozen=True, slots=True, config=MODEL_CONFIG)
@@ -83,21 +68,15 @@ class JQuantsAdjustmentFactorEvent:
     Keeping the two records separate prevents a missing price from deleting the action.
     """
 
-    ticker: str
+    ticker: JpTicker
     traded_at: date
     # A reported action may have no usable ratio; never substitute a unit factor.
-    adjustment_factor: float | None
+    adjustment_factor: ObservedFloat | None
     ex_right_type: str | None = None
-
-    @field_validator("ticker", mode="before")
-    @classmethod
-    def _normalize_ticker_field(cls, value: str) -> str:
-        return normalize_ticker(value)
 
     @field_validator("adjustment_factor")
     @classmethod
-    def _finite_adjustment_factor(cls, value: float | None) -> float | None:
-        validated = validate_finite(value)
-        if validated is not None and validated <= 0:
+    def _positive_adjustment_factor(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
             raise ValueError("adjustment_factor must be positive")
-        return validated
+        return value
