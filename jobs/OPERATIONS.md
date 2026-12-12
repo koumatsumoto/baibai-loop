@@ -273,21 +273,24 @@ uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MA
   SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
 ```
 
-**配信は市場単位。** 1件の更新でも、`SOURCE_SHA` で固定した正本の全評価から市場の表示を作り直す。既存のWeb表示には追記しない。保存済みで未配信の評価も含むため、正本の `records[].review.assessment_sha256` を照合し、全件を配信してよい場合だけ次に進む。
+**配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。未配信の評価も含むため、`records[].review.assessment_sha256` で対象を確かめ、全件を配信してよい場合だけ進む。もう一方の市場を再公開する必要はない。
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref main -f market="$MARKET" -f source_sha256="${SOURCE_SHA:?}"
 ```
 
-公開後は、[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場だけを[配信検証CLI](../web/edge/scripts/verify-opportunity-release.mjs)で読み戻す。
+**配信を確認する。** 公開ジョブが返した表示内容のSHA-256を `VIEW_GENERATION` に使う。非公開正本の `SOURCE_SHA` や検証先のAPIから得た値は使わない。[閲覧用の `VIEW_PASSWORD`](#web-authentication) を環境に読み込み、更新した市場の[配信検証CLI](../web/edge/scripts/verify-opportunity-release.mjs)を実行する。
 
 ```bash
 node web/edge/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID"
 ```
 
-`VIEW_GENERATION` は公開側で確認した表示内容のSHA-256、`ASSESSMENT_ID` は保存した査読済み評価のID。照合するWeb応答から期待値を採らず、非公開正本の `SOURCE_SHA` を配信版に流用しない。片市場の更新で他市場を再公開する必要はない。
+CLIは認証済みAPIの本文から `generation` を再計算し、指定した評価IDが含まれることを確かめる。公開時刻は `generation` の計算に含まれないため、同じ内容なら公開時刻が異なっても `generation` は同じ。
 
-**公開受入**：評価の正本は市場別の `opportunities/current/{jp,us}.json`。Web向けの `opportunities/{jp,us}.json` は表示専用で、正本へ書き戻さない。固定した正本から作った全評価IDの集合と、認証済みAPIの同じ市場の集合を比べる。[通常の画面](../web/README.md#表示の意味)では銘柄・株式クラス・価格と価格日・評価期間・結論を保存値と照合する。未公開、公開済み0件、読取失敗は区別し、実銘柄の受入に空の配信や合成例を使わない。
+**公開受入**：未公開、公開済み0件、読取失敗を区別する。空の配信や合成例は実銘柄の受入には使えない。
+
+- **市場全体**：R2の表示専用ファイル `opportunities/{jp,us}.json` を直接読む。`generation` は公開ジョブの出力、全評価IDの集合は固定した正本と一致すること。公開時刻を含む本文を、同じ市場の認証済みAPI `/api/opportunities/{jp,us}` と照合する。表示用のデータを正本に書き戻さない。
+- **更新した銘柄**：株式クラス、通貨、価格と現地立会日、評価期間、結論、七モデルそれぞれの強弱と信頼度を査読済み原稿と照合する。各シナリオの一株損益は、原稿の期末価値と分配、基準価格から符号と金額を確かめる。未評価を中立、未算出をゼロで埋めていないかも見る。[画面表示](../web/README.md#表示の意味)の確認とは分ける。
 
 **失敗時**：正本の保存後に配信だけが失敗したら、保存し直さず同じ `SOURCE_SHA` で対象市場だけを再公開する。別の評価で正本が進んでいれば、対象の評価と他銘柄が残っていることを確かめ、最新の版を使う。APIの本文が正しく画面だけに問題があれば、現行の入口を直して[Webを配備](#web-serving)する。評価の再公開や台帳の変更は不要。
 
