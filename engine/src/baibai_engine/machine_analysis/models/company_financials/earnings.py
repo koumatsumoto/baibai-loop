@@ -23,6 +23,7 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.periods im
 )
 from baibai_engine.machine_analysis.observations.financials.capital_action_pdf import CapitalAction
 from baibai_engine.machine_analysis.observations.financials.financial_documents import (
+    AccountingPeriodKey,
     FinancialDocumentsAt,
     accounting_period_identity,
     accounting_standard,
@@ -215,23 +216,15 @@ def earnings_price(
         components, profit = (), None
     actual_rows = _actual_rows(normalized.summaries)
     anchor_period = max(map(accounting_period_identity, actual_rows), default=None)
-    anchor_candidates = latest_disclosure_candidates(
-        [
-            row
-            for row in reporting_basis_rows(actual_rows)
-            if accounting_period_identity(row) == anchor_period
-        ]
-    )
-    component_candidates = [
-        latest_disclosure_candidates(
-            [
-                candidate
-                for candidate in reporting_basis_rows(actual_rows)
-                if accounting_period_identity(candidate) == accounting_period_identity(row)
-            ]
+    reporting = reporting_basis_rows(actual_rows)
+
+    def candidates_in(period: AccountingPeriodKey | None) -> list[JQuantsFinancialSummary]:
+        return latest_disclosure_candidates(
+            [row for row in reporting if accounting_period_identity(row) == period]
         )
-        for row in rows
-    ]
+
+    anchor_candidates = candidates_in(anchor_period)
+    component_candidates = [candidates_in(accounting_period_identity(row)) for row in rows]
     basis_conflict = len({statement_basis(row) for row in anchor_candidates}) > 1 or any(
         {statement_basis(candidate) for candidate in candidates} != {statement_basis(row)}
         for row, candidates in zip(rows, component_candidates, strict=True)

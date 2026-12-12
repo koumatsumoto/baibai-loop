@@ -615,7 +615,7 @@ def test_monthly_reading_counts_one_statistic_point_per_calendar_month() -> None
         (date(2026, 7, 2), 120.0),
         (date(2026, 7, 24), 121.0),
     ]
-    records = observations(definition.series_id, points)
+    records = observations(definition.series_id, reversed(points))
 
     snapshot = compute_reading(
         series=[definition],
