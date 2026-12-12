@@ -19,12 +19,6 @@ from baibai_engine.machine_analysis.models.company_growth.reading import (
     metric_value,
     same_comparison_endpoints,
 )
-from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
-    _can_use_full_fy,
-    _change,
-    has_disclosed_income_reversal,
-    read_policy_growth,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +56,14 @@ _ROUTES = {
 def read_growth_discovery(
     ticker: str, growth: dict[str, JsonValue] | None, *, as_of: date
 ) -> tuple[GrowthDiscovery, CompanyGrowthReader]:
+    # 保存した選抜の読取りには、選抜を作るための価格・財務の計算は不要。
+    from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
+        _can_use_full_fy,
+        _change,
+        has_disclosed_income_reversal,
+        read_policy_growth,
+    )
+
     # F/G share the source's exact saved keys. An unrelated old operand is not a
     # normal discovery input; explicit full-company reads retain their own contract.
     reader = read_policy_growth(growth)

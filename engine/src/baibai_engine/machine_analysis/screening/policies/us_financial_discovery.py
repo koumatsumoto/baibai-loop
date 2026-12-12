@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Context, Decimal, localcontext
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 from baibai_engine.machine_analysis.models.company_financials.reported_comparisons import (
@@ -14,14 +14,16 @@ from baibai_engine.machine_analysis.observations.financials.sec_companyfacts imp
     SecReportedDuration,
     SecStatementComparison,
 )
-from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
-    SecIssuerFinancialObservations,
-)
 from baibai_engine.machine_analysis.screening.policies.financial_growth import (
     GrowthCheck,
     GrowthDiscovery,
     growth_discovery_from_checks,
 )
+
+if TYPE_CHECKING:
+    from baibai_engine.machine_analysis.observations.financials.sec_fiscal_observations import (
+        SecIssuerFinancialObservations,
+    )
 
 _OBSERVATION_PRECISION = Context(prec=34)
 _NY = ZoneInfo("America/New_York")
