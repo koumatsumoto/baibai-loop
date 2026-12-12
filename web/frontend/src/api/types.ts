@@ -57,6 +57,7 @@ export interface OpportunityItem {
   assessment_id: string
   market: 'JP' | 'US'
   ticker: string
+  company_name?: string | null
   share_class: string
   primary_mic?: PrimaryUSVenue | null
   currency: 'JPY' | 'USD'

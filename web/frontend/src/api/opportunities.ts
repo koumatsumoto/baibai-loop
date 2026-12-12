@@ -129,7 +129,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
       && text(scenario.label) && decimal(scenario.terminal_value) && decimal(scenario.distributions)
       && decimal(scenario.profit_per_share) && decimal(scenario.return_fraction)
       && optional(scenario.probability, probability))
-    && ['gi_effect', 'probability_basis'].every(key => optional(value[key], text))
+    && ['company_name', 'gi_effect', 'probability_basis'].every(key => optional(value[key], text))
     && optional(value.probability_kind, kind => kind === 'subjective' || kind === 'observed')
     && (value.value_upside === null || decimal(value.value_upside))
     && ['expected_profit_per_share', 'expected_return', 'current_value_per_share', 'value_discount']

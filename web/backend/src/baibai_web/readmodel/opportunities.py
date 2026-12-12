@@ -34,6 +34,9 @@ class OpportunityItem(BaseModel):
     assessment_id: str
     market: Literal["JP", "US"]
     ticker: str
+    company_name: str | None = Field(
+        default=None, min_length=1, exclude_if=lambda name: name is None
+    )
     share_class: str
     primary_mic: PrimaryUSVenue | None = Field(default=None, exclude_if=lambda mic: mic is None)
     currency: Literal["JPY", "USD"]

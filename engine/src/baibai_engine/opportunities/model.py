@@ -167,6 +167,7 @@ class OpportunityAssessment(_Record):
 
     market: Literal["JP", "US"]
     ticker: Annotated[Text, Field(pattern=r"^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$")]
+    company_name: Text | None = Field(default=None, exclude_if=lambda name: name is None)
     share_class: Text
     primary_mic: PrimaryUSVenue | None = Field(default=None, exclude_if=lambda mic: mic is None)
     currency: Literal["JPY", "USD"]
@@ -221,13 +222,14 @@ class OpportunityAssessment(_Record):
             raise ValueError("model_assessments must contain at most one assessment per model")
         if not self.evidence and (
             self.conclusion != "undetermined"
+            or self.company_name is not None
             or self.primary_mic is not None
             or self.current_value_per_share is not None
             or self.scenarios
             or self.model_assessments
         ):
             raise ValueError(
-                "a listing, economic conclusion or numeric valuation requires attributed evidence"
+                "an issuer, listing, conclusion or valuation requires attributed evidence"
             )
         weights = [s.probability for s in self.scenarios if s.probability is not None]
         if weights:
@@ -278,6 +280,7 @@ class ReviewedOpportunity(_Record):
             include={
                 "market",
                 "ticker",
+                "company_name",
                 "share_class",
                 "primary_mic",
                 "currency",

@@ -23,7 +23,3 @@ export function tradingViewStockLink(listing: Listing, userAgent = globalThis.na
   const symbol = encodeURIComponent(`${exchange}:${ticker}`)
   return { href: `https://www.tradingview.com/chart/?symbol=${symbol}`, destination: 'チャート' }
 }
-
-export function tradingViewWatchlistText(tickers: readonly string[]) {
-  return [...new Set(tickers)].map(ticker => `TSE:${ticker}`).join(',')
-}

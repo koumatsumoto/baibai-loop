@@ -1,34 +1,74 @@
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { ExternalLink, FileText, LayoutDashboard, Settings } from 'lucide-react'
 
 import { BrandMark } from './BrandMark'
 import { Button } from './ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from './ui/dropdown-menu'
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
+import { readSystemDates, type SystemDate, type SystemDates } from '../api/system-dates'
+import { formatJstDateTime } from '../lib/format'
 import { ACTIONS_URL, NAV_TABS } from '../lib/nav'
 
-function DevMenu() {
+const DATE_STATUS = { missing: '記録なし', unpublished: '未公開', error: '取得できません' }
+
+function DateRow({ label, value }: { label: string, value?: SystemDate }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button aria-label="開発メニュー" className="ml-auto" size="icon-sm" variant="ghost">
-          <Settings aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuLabel>開発</DropdownMenuLabel>
-        <DropdownMenuItem asChild>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="ml-auto tabular-nums whitespace-nowrap">
+        {value === undefined ? '読込中' : typeof value === 'string' ? DATE_STATUS[value] : (
+          <time dateTime={value.dateTime}>{formatJstDateTime(value.dateTime)}{value.dateTime.length > 10 && ' JST'}</time>
+        )}
+      </dd>
+    </div>
+  )
+}
+
+export function SystemInfo({ dates }: { dates: SystemDates }) {
+  return (
+    <>
+      <h2 className="text-sm font-semibold">システム情報</h2>
+      <dl aria-live="polite" className="mt-2 grid gap-2 text-xs leading-relaxed">
+        <DateRow label="資産・保有・注文の集計" value={dates.generated} />
+        <DateRow label="台帳最終記録" value={dates.ledger} />
+        <DateRow label={dates.mixedPrices ? '株価基準（銘柄別・最古）' : '株価基準'} value={dates.valuation} />
+        <DateRow label="一覧公開 · 日本株" value={dates.JP} />
+        <DateRow label="一覧公開 · 米国株" value={dates.US} />
+      </dl>
+      <div className="mt-3 border-t pt-2">
+        <Button asChild variant="ghost">
           <a href={ACTIONS_URL} rel="noreferrer noopener" target="_blank">
             <ExternalLink aria-hidden="true" />GitHub Actions
           </a>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </Button>
+      </div>
+    </>
+  )
+}
+
+function SettingsContent() {
+  const [dates, setDates] = useState<SystemDates>({})
+  useEffect(() => readSystemDates(patch => setDates(current => ({ ...current, ...patch }))), [])
+  return <SystemInfo dates={dates} />
+}
+
+function SettingsMenu() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button aria-label="設定" className="ml-auto" size="icon-sm" variant="ghost">
+          <Settings aria-hidden="true" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label="設定"
+        className="max-h-(--radix-popover-content-available-height) w-[23rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto"
+        collisionPadding={12}
+      >
+        <SettingsContent />
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -59,7 +99,7 @@ export function AppShell() {
             )
           })}
         </nav>
-        <DevMenu />
+        <SettingsMenu />
       </div>
     </header>
   )

@@ -1,0 +1,80 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { readSystemDates, type SystemDates } from '../src/api/system-dates'
+import { SystemInfo } from '../src/components/AppShell'
+import { ACTIONS_URL } from '../src/lib/nav'
+
+const dashboard = {
+  generated_at: '2026-12-11T15:44:00Z', ledger_as_of: '2026-12-02T00:00:00+09:00',
+  valuation_as_of: '2026-12-10', holdings: [{ market_price_as_of: '2026-12-10' }],
+}
+const jp = { market: 'JP', published_at: '2026-12-12T04:06:00Z', status: 'empty', items: [] }
+const us = { market: 'US', published_at: '2026-12-11T16:10:00-05:00', status: 'ready', items: [{ quote_date: '2026-12-10' }] }
+
+function start(assets: Response, japan: Response, america: Response) {
+  const fetch = vi.fn().mockResolvedValueOnce(assets).mockResolvedValueOnce(japan).mockResolvedValueOnce(america)
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  const dates: SystemDates = {}
+  const update = vi.fn((patch: SystemDates) => { Object.assign(dates, patch) })
+  const cancel = readSystemDates(update)
+  const render = () => renderToStaticMarkup(createElement(SystemInfo, { dates }))
+  return { fetch, dates, update, cancel, render }
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('keeps the five independent clocks in settings and does not use a quote or a run time for publication', async () => {
+  const { render, update, fetch } = start(Response.json(dashboard), Response.json(jp), Response.json(us))
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/dashboard', '/api/opportunities/jp', '/api/opportunities/us'])
+  expect(render().match(/読込中/g)).toHaveLength(5)
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  const html = render()
+  const text = html.replace(/<[^>]*>/g, '')
+  expect(text).toContain('資産・保有・注文の集計2026-12-12 00:44 JST')
+  expect(text).toContain('台帳最終記録2026-12-02 00:00 JST')
+  expect(text).toContain('株価基準2026-12-10一覧公開 · 日本株2026-12-12 13:06 JST')
+  expect(text).toContain('一覧公開 · 米国株2026-12-12 06:10 JST')
+  expect(html).toContain('dateTime="2026-12-10"')
+  expect(html).toContain('href="' + ACTIONS_URL + '"')
+  expect(html).toContain('GitHub Actions')
+})
+
+it('keeps the oldest quote day separate and only labels a verified missing view unpublished', async () => {
+  const mixed = { ...dashboard, ledger_as_of: null, holdings: [...dashboard.holdings, { market_price_as_of: '2026-12-11' }] }
+  const { render, update } = start(Response.json(mixed), Response.json({ detail: 'view not found' }, { status: 404 }), new Response(null, { status: 404 }))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  const text = render().replace(/<[^>]*>/g, '')
+  expect(text).toContain('台帳最終記録記録なし')
+  expect(text).toContain('株価基準（銘柄別・最古）2026-12-10')
+  expect(text).toContain('一覧公開 · 日本株未公開')
+  expect(text).toContain('一覧公開 · 米国株取得できません')
+})
+
+it('does not infer an invalid clock, swap markets, or hide good dates when a ledger fails', async () => {
+  const broken = { ...dashboard, ledger_error: 'private', ledger_as_of: null, valuation_as_of: null }
+  const { dates, update, render } = start(Response.json(broken), Response.json(us), Response.json({ ...us, published_at: '0' }))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  expect(dates).toMatchObject({
+    generated: { dateTime: dashboard.generated_at }, ledger: 'error', valuation: 'error', JP: 'error', US: 'error',
+  })
+  expect(render()).not.toMatch(/private|記録なし|未公開|1970/)
+})
+
+it('keeps the published markets available when the dashboard read fails', async () => {
+  const { dates, update } = start(new Response(null, { status: 503 }), Response.json(jp), Response.json(us))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  expect(dates).toMatchObject({
+    generated: 'error', ledger: 'error', valuation: 'error', JP: { dateTime: jp.published_at }, US: { dateTime: us.published_at },
+  })
+})
+
+it('cancels outstanding settings reads and ignores their late results', async () => {
+  const { cancel, fetch, update } = start(Response.json(dashboard), Response.json(jp), new Response(null, { status: 502 }))
+  cancel()
+  for (const [, init] of fetch.mock.calls) expect(init.signal.aborted).toBe(true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(update).not.toHaveBeenCalled()
+})

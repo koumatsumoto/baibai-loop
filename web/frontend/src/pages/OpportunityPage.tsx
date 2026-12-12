@@ -1,3 +1,4 @@
+import { CircleCheck, CircleQuestionMark, CircleX } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useParams } from 'react-router'
 
@@ -5,67 +6,127 @@ import {
   OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
 } from '../api/opportunities'
 import { pageReads } from '../api/page-reads'
-import type { OpportunityItem, OpportunityView } from '../api/types'
-import { AssessmentPeriod, OpportunityDetail } from '../components/OpportunityDetail'
+import type { OpportunityItem, OpportunityScenario, OpportunityView } from '../api/types'
+import { OpportunityDetail } from '../components/OpportunityDetail'
 import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
 import { SectionCard } from '../components/SectionCard'
 import { Button } from '../components/ui/button'
-import { formatFraction, formatJstDateTime, formatLocalAmount } from '../lib/format'
+import { formatFraction, formatLocalAmount } from '../lib/format'
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
   | { status: 'loaded', view: OpportunityView }
 
-export function MarketPublicationTime({ publishedAt }: { publishedAt: string }) {
-  return <p className="text-sm text-muted-foreground">一覧公開：<time dateTime={publishedAt}>{formatJstDateTime(publishedAt)} JST</time></p>
+const CONCLUSION_MARKS = {
+  supported: { Icon: CircleCheck, color: 'text-positive', label: '割安を支持' },
+  not_supported: { Icon: CircleX, color: 'text-destructive', label: '不支持' },
+  undetermined: { Icon: CircleQuestionMark, color: 'text-muted-foreground', label: '未確定' },
 }
 
-// Compare only the explicitly authored cases. These are not odds or bounds on all outcomes.
-function ScenarioOutcomes({ item }: { item: OpportunityItem }) {
+function scenarioRange(item: OpportunityItem) {
   const [first, ...others] = item.scenarios
   if (!first) return null
   let low = first
   let high = first
   for (const sample of others) {
-    if (Number(sample.profit_per_share) < Number(low.profit_per_share)) low = sample
-    if (Number(sample.profit_per_share) > Number(high.profit_per_share)) high = sample
+    if (Number(sample.return_fraction) < Number(low.return_fraction)) low = sample
+    if (Number(sample.return_fraction) > Number(high.return_fraction)) high = sample
   }
   if (low === high && item.expected_return != null) return null
-  const describe = (scenario: typeof first) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, item.currency)}（${formatFraction(scenario.return_fraction)}）`
-  return <span className="break-words text-sm">シナリオ別の1株損益（期間累計） {describe(low)}{high !== low && ` ／ ${describe(high)}`}</span>
+  return { low, high }
+}
+
+function ScenarioOutcomes({ range, currency, scale }: {
+  range: { low: OpportunityScenario; high: OpportunityScenario }
+  currency: OpportunityItem['currency']
+  scale: number
+}) {
+  const { low, high } = range
+  const describe = (scenario: OpportunityScenario) => `${scenario.label}：${formatLocalAmount(scenario.profit_per_share, currency)}（${formatFraction(scenario.return_fraction)}）`
+  const x = (scenario: OpportunityScenario) => 50 + 50 * (Number(scenario.return_fraction) / scale)
+  return (
+    <span>
+      <span className="sr-only">シナリオ別の1株損益（期間累計） {describe(low)}{high !== low && ` ／ ${describe(high)}`}</span>
+      {low === high ? (
+        <span aria-hidden="true">シナリオ（累計） {formatFraction(low.return_fraction)}</span>
+      ) : (
+        <span aria-hidden="true" className="grid grid-cols-[4rem_minmax(0,1fr)_4rem] items-center gap-x-1">
+          <span>{formatFraction(low.return_fraction)}</span>
+          <svg className="h-3 w-full" focusable="false" preserveAspectRatio="none" viewBox="0 0 100 12">
+            <path className="stroke-border" d="M0 6h100" strokeWidth="2" />
+            <line className="stroke-primary-ink" x1={x(low)} x2={x(high)} y1="6" y2="6" strokeWidth="5" />
+            <path className="stroke-foreground" d="M50 0v12" vectorEffect="non-scaling-stroke" />
+          </svg>
+          <span className="text-right">{formatFraction(high.return_fraction)}</span>
+        </span>
+      )}
+    </span>
+  )
 }
 
 export function OpportunityList({ items, selected }: { items: OpportunityItem[]; selected: string | null }) {
   const byTicker = new Map<string, OpportunityItem[]>()
-  for (const item of items) {
+  // 一覧の中央はすべて0%。下振れの大きさを比べられるよう、銘柄ごとに目盛りを変えない。
+  let scale = 0
+  const rows = items.map(item => ({ item, range: scenarioRange(item) }))
+  for (const { item, range } of rows) {
     const peers = byTicker.get(item.ticker)
     if (peers) peers.push(item)
     else byTicker.set(item.ticker, [item])
+    if (range && range.low !== range.high) {
+      scale = Math.max(scale, Math.abs(Number(range.low.return_fraction)), Math.abs(Number(range.high.return_fraction)))
+    }
   }
   return (
-    <SectionCard title={`評価済み候補 · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}>
+    <SectionCard
+      title={`評価済み候補 · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
+      description={(
+        <span aria-hidden="true" className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
+            <span className="inline-flex items-center gap-1" key={label}><Icon className={`size-4 ${color}`} />{label}</span>
+          ))}
+          {scale > 0 && <span>シナリオ収益率（累計・中央0%）</span>}
+        </span>
+      )}
+    >
       <ul className="divide-y">
-        {items.map(item => (
-          <li key={item.assessment_id}>
-            <Link
-              aria-current={item.assessment_id === selected ? 'page' : undefined}
-              id={`candidate-${item.assessment_id}`}
-              className="route-choice grid gap-1 p-4 focus-visible:outline-2 focus-visible:outline-ring"
-              to={{ search: new URLSearchParams({ assessment: item.assessment_id }).toString() }}
-            >
-              <span className="break-words font-medium">{item.ticker} · {shareClassName(item, byTicker.get(item.ticker) ?? [])}</span>
-              <span className="text-sm text-muted-foreground">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
-              <span className="text-sm">基準価格 {formatLocalAmount(item.quote_price, item.currency)}（<time dateTime={item.quote_date}>{item.quote_date}</time>）</span>
-              <AssessmentPeriod item={item} />
-              <span className="line-clamp-2 break-words text-sm">{item.rationale}</span>
-              {item.value_discount != null && <span className="text-sm">割安度（価値比） {formatFraction(item.value_discount)}</span>}
-              {item.expected_return != null && <span className="text-sm">期待収益率（期間累計） {formatFraction(item.expected_return)}</span>}
-              <ScenarioOutcomes item={item} />
-              {item.expected_return == null && <span className="line-clamp-2 break-words text-sm text-muted-foreground">見直す条件：{item.revisit_when}</span>}
-            </Link>
-          </li>
-        ))}
+        {rows.map(({ item, range }) => {
+          const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
+          const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
+          return (
+            <li key={item.assessment_id}>
+              <Link
+                aria-current={item.assessment_id === selected ? 'page' : undefined}
+                id={`candidate-${item.assessment_id}`}
+                className="route-choice grid min-w-0 gap-1.5 p-3 text-xs tabular-nums wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
+                to={{ search: new URLSearchParams({ assessment: item.assessment_id }).toString() }}
+              >
+                <span className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
+                  <Icon aria-hidden="true" className={`size-5 ${color}`} />
+                  <span>
+                    <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || code}</span>
+                    {item.company_name && <span>{code}</span>}
+                    <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
+                  </span>
+                  <span className="text-right">
+                    割安度<span className="sr-only">（価値比）</span>
+                    <span className="block text-base font-semibold text-foreground">
+                      {item.value_discount == null ? <><span aria-hidden="true">—</span><span className="sr-only">未算出</span></> : formatFraction(item.value_discount)}
+                    </span>
+                  </span>
+                </span>
+                <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}（<time dateTime={item.quote_date}>{item.quote_date}</time>）</span>
+                <span className="flex flex-wrap gap-x-1">
+                  <span>評価 <time dateTime={item.as_of}>{item.as_of}</time></span>
+                  <span>→ <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
+                </span>
+                {item.expected_return != null && <span>期待収益率（期間累計） {formatFraction(item.expected_return)}</span>}
+                {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
+              </Link>
+            </li>
+          )
+        })}
       </ul>
     </SectionCard>
   )
@@ -125,11 +186,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   }, [location, navigation, selected])
 
   return (
-    <PageShell
-      title={`割安評価 · ${current.label}`}
-      meta={view && <MarketPublicationTime publishedAt={view.published_at} />}
-      width="reading"
-    >
+    <PageShell title={`割安評価 · ${current.label}`} width="reading">
       <nav aria-label="割安評価の市場" className="grid w-full max-w-64 grid-cols-2 gap-1">
         {Object.entries(OPPORTUNITY_MARKETS).map(([id, tab]) => (
           <Link

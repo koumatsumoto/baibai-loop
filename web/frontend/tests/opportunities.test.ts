@@ -7,7 +7,7 @@ import { ApiError } from '../src/api/client'
 import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence } from '../src/api/opportunities'
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
-import { MarketPublicationTime, OpportunityList } from '../src/pages/OpportunityPage'
+import { OpportunityList } from '../src/pages/OpportunityPage'
 
 const item = {
   assessment_id: 'assessment-synthetic', market: 'US', ticker: 'XXXX', share_class: '普通株',
@@ -76,6 +76,14 @@ describe('published opportunities', () => {
     expect(html).toContain('href="#countercase"')
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
+  })
+
+  it('accepts reviewed issuer names only as nonblank text when present', () => {
+    const read = (company_name: unknown) =>
+      parseOpportunityView({ ...frame, items: [{ ...item, company_name }] }, 'us').items[0]
+    expect(read('Example, Inc.').company_name).toBe('Example, Inc.')
+    expect(() => read('   ')).toThrow('Invalid opportunity view')
+    expect(() => read(['Example'])).toThrow('Invalid opportunity view')
   })
 
   it.each([
@@ -208,25 +216,71 @@ describe('published opportunities', () => {
     expect(flat).not.toMatch(/NaN|Infinity|fill-profit|fill-loss/)
   })
 
-  it('lets readers compare quote, dates, thesis and calculated values before opening a report', () => {
+  it.each([
+    ['JP', 'JPY', '東京エレクトロン', '8035', 'TSE'],
+    ['US', 'USD', 'A & B <Holdings>', 'BRK.B', 'NYSE'],
+  ] as const)('names a %s issuer without replacing the code, class or chart target', (market, currency, company_name, ticker, exchange) => {
+    const entry = { ...item, market, currency, ticker, company_name, primary_mic: market === 'US' ? 'XNYS' as const : null }
+    const name = market === 'JP' ? company_name : 'A &amp; B &lt;Holdings&gt;'
+    const list = renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(OpportunityList, { items: [entry], selected: entry.assessment_id })))
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: entry }))
+    expect(list).toContain('aria-current="page"')
+    expect(list).toContain(`>${name}</span><span>${ticker} · 普通株</span>`)
+    expect(detail).toContain(`>${name} · ${ticker} · 普通株<`)
+    expect(detail).toContain(`symbol=${exchange}%3A${ticker}`)
+  })
+
+  it('distinguishes conclusions by shape and accessible text, independently of the discount or probability', () => {
+    const items = (['supported', 'not_supported', 'undetermined'] as const).map((conclusion, index) => ({
+      ...item, assessment_id: conclusion, conclusion, scenarios: [], value_discount: index === 0 ? '0' : null,
+    }))
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    const rows = html.split('<li>').slice(1)
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toMatch(/lucide-circle-check[^>]*aria-hidden="true"[\s\S]*class="sr-only">割安の根拠あり<[\s\S]*>0%<\//)
+    expect(rows[1]).toMatch(/lucide-circle-x[\s\S]*class="sr-only">割安の仮説を支持せず<[\s\S]*>未算出</)
+    expect(rows[2]).toMatch(/lucide-circle-question-mark[\s\S]*class="sr-only">割安の判断は未確定<[\s\S]*>未算出</)
+    expect(rows[2]).not.toMatch(/0%|中立/)
+    expect(html).not.toMatch(/勝率|期待収益率|信頼度|シナリオ収益率|NaN|Infinity/)
+  })
+
+  it('plots only authored return ranges, on a common scale centered at zero', () => {
+    const inputs = [[-25, 25], [10, 50], [-50, -10], [0, 0], [], [100]]
+    const items = inputs.map((returns, i) => ({
+      ...item, assessment_id: String(i), scenarios: returns.map(percent => ({
+        ...item.scenarios[0], terminal_value: String(100 + percent), profit_per_share: String(percent),
+        return_fraction: String(percent / 100),
+      })),
+    }))
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    expect(html.match(/シナリオ収益率（累計・中央0%）/g)).toHaveLength(1)
+    expect([...html.matchAll(/<line [^>]*x1="(\d+)" x2="(\d+)"/g)].map(m => m.slice(1)))
+      .toEqual([['25', '75'], ['60', '100'], ['0', '40']])
+    expect(html.match(/d="M50 0v12"/g)).toHaveLength(3)
+    expect(html).toContain('シナリオ（累計） 0%')
+    expect(html).not.toMatch(/期待収益率|勝率|NaN|Infinity/)
+  })
+
+  it('keeps issuer facts and values visible but leaves the prose in the report', () => {
     const render = (entry: OpportunityItem) => renderToStaticMarkup(createElement(MemoryRouter, {
       initialEntries: ['/opportunities/us'],
     }, createElement(OpportunityList, { items: [entry], selected: null })))
     const html = render({ ...item, expected_return: '0', value_discount: '0.20' })
     expect(html).toContain('基準価格 100.00 USD（<time dateTime="2026-12-08">2026-12-08</time>）')
-    expect(html).toContain('評価基準日 <time dateTime="2026-12-09">2026-12-09</time>')
-    expect(html).toContain('期間末 <time dateTime="2027-12-09">2027-12-09</time>')
+    expect(html).toContain('評価 <time dateTime="2026-12-09">2026-12-09</time>')
+    expect(html).toContain('→ <time dateTime="2027-12-09">2027-12-09</time>')
     expect(html).toContain('割安の判断は未確定')
-    expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
-    expect(html).toContain('割安度（価値比） 20%')
+    expect(html).not.toContain('原典の留保')
+    expect(html).toMatch(/割安度[\s\S]*>20%</)
     expect(html).toContain('期待収益率（期間累計） 0%')
     expect(html).not.toContain('シナリオ別の1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
     const unknown = render({ ...item, expected_return: null, value_discount: null })
     expect(unknown).toContain('シナリオ別の1株損益（期間累計） 基本：10 USD（10%）')
-    expect(unknown).toContain('見直す条件：次の定期開示')
+    expect(unknown).not.toContain('次の定期開示')
     expect(unknown).not.toContain('期待収益率')
-    expect(unknown).not.toContain('割安度（価値比）')
+    expect(unknown).toContain('未算出')
     const ordinary = item.scenarios[0]
     const unweighted = render({ ...item, expected_return: null, scenarios: [
       { ...ordinary, label: '需要回復', terminal_value: '140', profit_per_share: '40', return_fraction: '0.4' }, ordinary,
@@ -236,7 +290,7 @@ describe('published opportunities', () => {
     expect(unweighted).not.toMatch(/期待収益率|勝率|利益となる確率/)
     const noCases = render({ ...item, scenarios: [] })
     expect(noCases).not.toMatch(/シナリオ別の1株損益|期待収益率/)
-    expect(noCases).toContain('見直す条件：次の定期開示')
+    expect(noCases).not.toContain('次の定期開示')
   })
 
   it('names the published code order without implying a valuation rank or reordering share classes', () => {
@@ -287,13 +341,11 @@ describe('published opportunities', () => {
     const older = { ...item, market: market.toUpperCase(), currency, quote_date: '2026-12-04', as_of: '2026-12-07' }
     const newer = { ...older, assessment_id: 'another', ticker: 'YYYY', quote_date: '2026-12-09', as_of: '2026-12-10' }
     const view = parseOpportunityView({ ...frame, market: older.market, published_at: '2026-12-10T17:05:00Z', items: [older, newer] }, market)
-    const meta = renderToStaticMarkup(createElement(MarketPublicationTime, { publishedAt: view.published_at }))
-    expect(meta).toContain('一覧公開：<time dateTime="2026-12-10T17:05:00Z">2026-12-11 02:05 JST</time>')
     const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: view.items, selected: null })))
     const olderCard = list.split('</li>')[0]
     expect(olderCard).toContain('100.00 ' + currency + '（<time dateTime="2026-12-04">2026-12-04</time>）')
-    expect(olderCard).toContain('評価基準日 <time dateTime="2026-12-07">2026-12-07</time>')
-    expect(olderCard).not.toMatch(/2026-12-10|2026-12-11/)
+    expect(olderCard).toContain('評価 <time dateTime="2026-12-07">2026-12-07</time>')
+    expect(olderCard).not.toMatch(/一覧公開|2026-12-10|2026-12-11/)
     const report = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
     expect(report).toContain('評価基準日 <time dateTime="2026-12-07">2026-12-07</time>')
     expect(report).toContain('基準価格（1株）</dt>')

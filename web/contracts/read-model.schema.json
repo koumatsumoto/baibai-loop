@@ -386,6 +386,19 @@
           "title": "Ticker",
           "type": "string"
         },
+        "company_name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Company Name"
+        },
         "share_class": {
           "title": "Share Class",
           "type": "string"
