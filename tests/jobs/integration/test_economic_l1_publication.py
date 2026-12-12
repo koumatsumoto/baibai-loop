@@ -454,13 +454,13 @@ def test_wrong_group_source_isolated_from_valid_handoff(tmp_path, setup):
 def test_handoff_validation_timer_counts_only_entered_checks_including_failure(
     tmp_path, setup, monkeypatch, capsys
 ):
-    from baibai_jobs.integration import native_source_merge
+    from baibai_engine.data_collection.receipts.native_sources import confirmations
 
     store, lease, _ = setup
     stage(tmp_path, store, group="boj", name="wrong")  # rejected before merge
     stage(tmp_path, store, name="first")
     stage(tmp_path, store, name="next", clock=AT + timedelta(hours=1))
-    validate = native_source_merge.validate_collection_confirmations
+    validate = confirmations.validate_collection_confirmations
     checks = []
 
     def fail_first(conn):
@@ -470,8 +470,8 @@ def test_handoff_validation_timer_counts_only_entered_checks_including_failure(
             raise ValueError("private validation error")
 
     ticks = iter((1.0, 2.25, 4.0, 6.5))
-    monkeypatch.setattr(native_source_merge, "validate_collection_confirmations", fail_first)
-    monkeypatch.setattr(native_source_merge, "perf_counter", lambda: next(ticks))
+    monkeypatch.setattr(confirmations, "validate_collection_confirmations", fail_first)
+    monkeypatch.setattr(confirmations, "perf_counter", lambda: next(ticks))
     report = integrate(
         store,
         tmp_path / "plan",

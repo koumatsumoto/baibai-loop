@@ -9,8 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
+from time import perf_counter
 
 from baibai_engine.data_collection.catalog import DOCUMENT_PROVIDERS, load_sources
 from baibai_engine.data_collection.receipts.native_sources.receipt_policy import retain_unchanged
@@ -157,6 +158,26 @@ def collection_digest(connection: sqlite3.Connection, source_id: str, checked_at
 def save_collection_confirmation(connection: sqlite3.Connection, row: tuple[str, ...]) -> None:
     """Validate and merge a saved confirmation from another store."""
     _merge_collection_confirmation(connection, row, verify_saved_digest=True)
+
+
+def merge_collection_confirmations(
+    connection: sqlite3.Connection,
+    rows: Iterable[tuple[str, ...]],
+    *,
+    validation_seconds: list[float] | None = None,
+) -> None:
+    """Merge and validate the full store inside the caller's transaction."""
+    if not connection.in_transaction:
+        raise ValueError("merging complete source confirmations requires a transaction")
+    # The final check covers both incoming and retained period sets.
+    for row in rows:
+        _merge_collection_confirmation(connection, row, verify_saved_digest=False)
+    started = perf_counter() if validation_seconds is not None else 0.0
+    try:
+        validate_collection_confirmations(connection)
+    finally:
+        if validation_seconds is not None:
+            validation_seconds.append(perf_counter() - started)
 
 
 def _merge_collection_confirmation(
