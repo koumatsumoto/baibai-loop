@@ -77,6 +77,8 @@ def _resolved_release(args: argparse.Namespace) -> dict[str, JsonValue]:
                 "dataset": name,
                 "build_id": manifest.build_id,
                 "contract_version": manifest.contract_version,
+                "data_as_of": manifest.data_as_of.isoformat(),
+                "coverage_status": manifest.coverage_status,
                 "manifest_sha256": release.dataset_manifest_sha256[name],
                 "partitions": len(manifest.partitions),
                 "objects": manifest.totals.objects,
