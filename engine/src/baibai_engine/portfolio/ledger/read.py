@@ -9,18 +9,10 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterable, Iterator
-from datetime import date
 
 from pydantic import TypeAdapter
 
-from baibai_engine.portfolio.ledger.events import (
-    ExecutionEvent,
-    LedgerEvent,
-    PortfolioLedgerDocument,
-    ReleaseEvent,
-    ReservationEvent,
-)
-from baibai_engine.primitives.time import JST
+from baibai_engine.portfolio.ledger.events import LedgerEvent, PortfolioLedgerDocument
 from baibai_engine.storage.sqlite.read import written_schema_version
 
 
@@ -153,38 +145,3 @@ def load_ledger_events(
         _require_event_identity(row[0], event.event_id)
         events.append(event)
     return tuple(events)
-
-
-def related_decision_events(
-    connection: sqlite3.Connection,
-    *,
-    reference: str,
-    ticker: str,
-    append_head: int,
-    as_of: date,
-) -> tuple[LedgerEvent, ...]:
-    """明示参照の注文/約定とreservation連鎖だけ。同tickerやrelease単独から広げない。"""
-    # 保持旧行は参照indexがNULLでもpayloadに参照を持つため、本文から辿る。
-    events = tuple(
-        event
-        for event in load_ledger_events(connection, append_head=append_head)
-        if (event.occurred_on or event.occurred_at.astimezone(JST).date()) <= as_of
-    )
-    direct = tuple(
-        event
-        for event in events
-        if isinstance(event, (ReservationEvent, ExecutionEvent))
-        and event.decision_reference == reference
-        and event.ticker == ticker
-    )
-    reservations = {event.reservation_id for event in direct if event.reservation_id is not None}
-    direct_ids = {event.event_id for event in direct}
-    return tuple(
-        event
-        for event in events
-        if event.event_id in direct_ids
-        or (
-            isinstance(event, (ReservationEvent, ExecutionEvent, ReleaseEvent))
-            and event.reservation_id in reservations
-        )
-    )
