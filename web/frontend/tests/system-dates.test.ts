@@ -26,6 +26,26 @@ function start(assets: Response, japan: Response, america: Response) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it.each([
+  ['dashboard', { generated: { dateTime: '2026-12-10T15:44:00Z' }, ledger: 'missing', valuation: { dateTime: '2026-12-09' } }, '/api/dashboard'],
+  ['JP', { JP: { dateTime: '2026-12-11T04:06:00Z' } }, '/api/opportunities/jp'],
+  ['US', { US: { dateTime: '2026-12-10T16:10:00-05:00' } }, '/api/opportunities/us'],
+] as const)('keeps the displayed %s dates after a new publication, reading only the other feeds', async (source, displayed, active) => {
+  const latest = { '/api/dashboard': dashboard, '/api/opportunities/jp': jp, '/api/opportunities/us': us }
+  const fetch = vi.fn(async (path: keyof typeof latest) => Response.json(latest[path]))
+  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  const dates: SystemDates = { ...displayed }
+  const cancel = readSystemDates(patch => { Object.assign(dates, patch) }, source)
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(Object.keys(latest).filter(path => path !== active))
+  await vi.waitFor(() => expect(dates).toMatchObject({
+    generated: { dateTime: dashboard.generated_at }, ledger: { dateTime: dashboard.ledger_as_of },
+    valuation: { dateTime: dashboard.valuation_as_of }, JP: { dateTime: jp.published_at }, US: { dateTime: us.published_at },
+    ...displayed,
+  }))
+  cancel()
+})
+
 it('keeps the five independent clocks in settings and does not use a quote or a run time for publication', async () => {
   const { render, update, fetch } = start(Response.json(dashboard), Response.json(jp), Response.json(us))
   expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/dashboard', '/api/opportunities/jp', '/api/opportunities/us'])

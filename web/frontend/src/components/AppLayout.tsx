@@ -1,6 +1,7 @@
-import { Suspense, useLayoutEffect, useRef } from 'react'
+import { Suspense, useLayoutEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigationType } from 'react-router'
 
+import type { DisplayedDates } from '../api/system-dates'
 import { shouldStartAtTop } from '../lib/nav'
 import { AppShell } from './AppShell'
 import { LoadingPage } from './LoadingIndicator'
@@ -11,6 +12,7 @@ export function AppLayout() {
   const location = useLocation()
   const navigation = useNavigationType()
   const previousPath = useRef(location.pathname)
+  const [displayed, setDisplayed] = useState<DisplayedDates>()
 
   // Fast reads can leave the next page midway down a list.
   useLayoutEffect(() => {
@@ -20,10 +22,10 @@ export function AppLayout() {
 
   return (
     <>
-      <AppShell />
+      <AppShell displayed={displayed} />
       <RouteErrorBoundary key={location.pathname}>
         <Suspense fallback={<LoadingPage label="Baibai Loop を読み込んでいます" />}>
-          <Outlet />
+          <Outlet context={setDisplayed} />
         </Suspense>
       </RouteErrorBoundary>
     </>

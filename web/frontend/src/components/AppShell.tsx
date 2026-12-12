@@ -5,7 +5,7 @@ import { ExternalLink, FileText, LayoutDashboard, Settings } from 'lucide-react'
 import { BrandMark } from './BrandMark'
 import { Button } from './ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
-import { readSystemDates, type SystemDate, type SystemDates } from '../api/system-dates'
+import { readSystemDates, type DisplayedDates, type SystemDate, type SystemDates } from '../api/system-dates'
 import { formatJstDateTime } from '../lib/format'
 import { ACTIONS_URL, NAV_TABS } from '../lib/nav'
 
@@ -46,13 +46,16 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
   )
 }
 
-function SettingsContent() {
+type SettingsProps = { displayed?: DisplayedDates }
+
+function SettingsContent({ displayed }: SettingsProps) {
   const [dates, setDates] = useState<SystemDates>({})
-  useEffect(() => readSystemDates(patch => setDates(current => ({ ...current, ...patch }))), [])
-  return <SystemInfo dates={dates} />
+  const active = displayed?.source
+  useEffect(() => readSystemDates(patch => setDates(current => ({ ...current, ...patch })), active), [active])
+  return <SystemInfo dates={{ ...dates, ...displayed?.dates }} />
 }
 
-function SettingsMenu() {
+function SettingsMenu({ displayed }: SettingsProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -66,13 +69,13 @@ function SettingsMenu() {
         className="max-h-(--radix-popover-content-available-height) w-[23rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto"
         collisionPadding={12}
       >
-        <SettingsContent />
+        <SettingsContent key={displayed?.source} displayed={displayed} />
       </PopoverContent>
     </Popover>
   )
 }
 
-export function AppShell() {
+export function AppShell({ displayed }: SettingsProps) {
   const { pathname } = useLocation()
 
   return (
@@ -99,7 +102,7 @@ export function AppShell() {
             )
           })}
         </nav>
-        <SettingsMenu />
+        <SettingsMenu key={pathname} displayed={displayed} />
       </div>
     </header>
   )
