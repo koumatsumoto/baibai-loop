@@ -118,6 +118,11 @@ class GenerationMetadata(BaseModel):
             raise ValueError("US generation requires a fixed subject plan")
         return self
 
+    def require_stock_target(self, subject: str) -> None:
+        definition = self.subject_plan.get(subject) if self.subject_plan is not None else None
+        if definition is not None and definition.scope != "stock":
+            raise ValueError("research target names a shared context instead of a stock")
+
 
 def validate_full_plan(metadata: GenerationMetadata) -> None:
     plan = metadata.subject_plan
@@ -135,8 +140,8 @@ def research_subjects(metadata: GenerationMetadata, targets: Sequence[str]) -> t
     if plan is None:
         return tuple(sorted({"market", *targets}))
     selected = set(targets)
-    if any(subject in plan and plan[subject].scope != "stock" for subject in selected):
-        raise ValueError("research target names a shared context instead of a stock")
+    for target in selected:
+        metadata.require_stock_target(target)
     selected.update(subject for subject, definition in plan.items() if definition.scope == "market")
     pending = list(selected)
     while pending:
