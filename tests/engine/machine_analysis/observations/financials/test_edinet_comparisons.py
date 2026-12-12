@@ -164,7 +164,9 @@ def _operating_profit_fact(value: str) -> bytes:
 def test_unrelated_context_and_namespace_do_not_add_an_operating_fact():
     baseline = extract()
     fact = _operating_profit_fact("1232568000")
-    unrelated_context = fact.replace(b"Prior1YearDuration_NonConsolidatedMember", b"FilingDateInstant")
+    unrelated_context = fact.replace(
+        b"Prior1YearDuration_NonConsolidatedMember", b"FilingDateInstant"
+    )
     unrelated_namespace = fact.replace(b"jpigp_cor:", b"jppfs_cor:")
     end = b"</xbrli:xbrl>"
     result = extract(replace={end: unrelated_context + unrelated_namespace + end})
