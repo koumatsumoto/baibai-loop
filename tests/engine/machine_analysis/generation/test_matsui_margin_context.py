@@ -30,6 +30,9 @@ from baibai_engine.machine_analysis.observations.economic_indicators.definitions
 from baibai_engine.machine_analysis.observations.economic_indicators.documents import (
     read_document_series,
 )
+from baibai_engine.machine_analysis.observations.economic_indicators.matsui_margin import (
+    read_matsui_margin_documents,
+)
 from baibai_engine.machine_analysis.observations.economic_indicators.service import (
     IndicatorsService,
 )
@@ -237,6 +240,7 @@ def test_latest_per_request_then_per_observation_and_weekend_freshness(tmp_path,
         raw = list(read_documents(connection, SOURCE_ID))
         values = read_document_series(connection, series, start=DAY, end=DAY)
     assert len(raw) == 3
+    assert read_matsui_margin_documents(series, reversed(raw), start=DAY, end=DAY) == values
     assert len(values) == 1
     assert values[0].value == -13
     assert values[0].observed_at == DAY
@@ -367,6 +371,9 @@ def test_latest_unresolvable_date_still_fails_closed_for_an_earlier_range(tmp_pa
     save(path, first, bad)
     with pytest.raises(UnavailableObservationError, match="observation date has no unique match"):
         IndicatorsService(path).get_range(SERIES_ID, start=day, end=day)
+    save(path, document(body=html("10/22(木)", "-12")))
+    (corrected,) = IndicatorsService(path).get_range(SERIES_ID, start=day, end=day).observations
+    assert (corrected.value, corrected.vintage_at) == (-12, WHEN)
 
 
 def test_matsui_source_is_registered_and_has_no_history_archive():
