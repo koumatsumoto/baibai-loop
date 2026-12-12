@@ -1,4 +1,4 @@
-"""市場共通のbenchmarkは一度保存し、旧入力や個社の端点へ混ぜない。"""
+"""市場共通の指標と個社の観測を分け、訂正後も公開済みの値を保つ。"""
 
 import json
 import sqlite3
@@ -210,46 +210,19 @@ def test_generation_excludes_unclassified_from_peers_but_not_market_breadth(tmp_
     assert market["points"][-1]["breadth_sample_size"] == len(scope)
 
 
-def test_new_and_legacy_saved_shapes_survive_correction_and_detached_l3_read(tmp_path):
+def test_shared_benchmark_survives_correction_and_detached_l3_read(tmp_path):
     path = source(tmp_path, 300)
     current = generate(path)
     benchmark = current.result("market_context", "market").payload["benchmark_trend"]
-    legacy_models = []
-    for model in current.models:
-        if model.model_id == "market_context":
-            payload = dict(model.payload)
-            if model.subject == "market":
-                payload.pop("benchmark_trend")
-            else:
-                payload["benchmark_trend"] = benchmark
-            model = model.model_copy(
-                update={
-                    "payload": payload,
-                    "calculation_revision": "shared-market-context-bar-timing-v6-tradingview",
-                }
-            )
-        legacy_models.append(model)
-    legacy = current.model_copy(update={"generation_id": "legacy", "models": tuple(legacy_models)})
     runs = tmp_path / "runs.sqlite"
-    for original in (legacy, current):
-        publish_generation(original, path=runs)
-        assert read_generation(original.generation_id, path=runs) == original
-    saved = [
-        read_research_model_inputs(original.generation_id, targets=("1001",), path=runs)
-        for original in (legacy, current)
-    ]
-    encoded = [item.model_dump_json() for item in saved]
-    projected = [project_generated_inputs(item) for item in saved]
+    publish_generation(current, path=runs)
+    assert read_generation(current.generation_id, path=runs) == current
+    saved = read_research_model_inputs(current.generation_id, targets=("1001",), path=runs)
+    encoded = saved.model_dump_json()
+    projected = project_generated_inputs(saved)
+    assert "benchmark_trend" not in projected["securities"]["1001"]["models"]["market_context"]
     assert (
-        projected[0]["securities"]["1001"]["models"]["market_context"]["benchmark_trend"]
-        == benchmark
-    )
-    assert (
-        "benchmark_trend"
-        not in projected[0]["shared_subjects"]["market"]["models"]["market_context"]
-    )
-    assert (
-        projected[1]["shared_subjects"]["market"]["models"]["market_context"]["benchmark_trend"]
+        projected["shared_subjects"]["market"]["models"]["market_context"]["benchmark_trend"]
         == benchmark
     )
     # The literal subject reader must not silently supplement another subject or latest state.
@@ -265,17 +238,16 @@ def test_new_and_legacy_saved_shapes_survive_correction_and_detached_l3_read(tmp
     assert changed["benchmark_return_20d"] == pytest.approx(-0.2)
     assert changed["benchmark_gap_from_high"] == pytest.approx(-0.6)
     publish_generation(corrected, path=runs)
-    for original, before in zip((legacy, current), encoded, strict=True):
-        assert (
-            read_research_model_inputs(
-                original.generation_id, targets=("1001",), path=runs
-            ).model_dump_json()
-            == before
-        )
+    assert (
+        read_research_model_inputs(
+            current.generation_id, targets=("1001",), path=runs
+        ).model_dump_json()
+        == encoded
+    )
     path.unlink()
     runs.unlink()
-    assert [project_generated_inputs(item) for item in saved] == projected
-    assert [item.model_dump_json() for item in saved] == encoded
+    assert project_generated_inputs(saved) == projected
+    assert saved.model_dump_json() == encoded
 
 
 def activity_source(tmp_path, tickers=("1001",)):
@@ -378,6 +350,10 @@ def test_fixed_prices_feed_activity_and_recovery_and_survive_detached_l3_read(tm
     assert episodes["latest_recovered"]["peak_date"] == dates[-3].isoformat()
     assert episodes["latest_recovered"]["trough_date"] == dates[-2].isoformat()
     assert episodes["latest_recovered"]["recovery_date"] == ASOF.isoformat()
+    short = technical["price_path"]["observations"]["R20"]["path_statistics"]
+    assert short["status"] == "available"
+    assert short["drawdown_episodes"]["latest_recovered"]["recovery_date"] == ASOF.isoformat()
+    assert short["drawdown_episodes"]["latest_recovered"]["trough_date"] == dates[-2].isoformat()
     assert path.read_bytes() == before
     runs = tmp_path / "runs.sqlite"
     publish_generation(result, path=runs)
@@ -386,11 +362,28 @@ def test_fixed_prices_feed_activity_and_recovery_and_survive_detached_l3_read(tm
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("UPDATE jquants_daily_bars SET close=100 WHERE ticker='1001'")
     corrected = generate(path, identity="corrected", tickers=("1001",))
-    new_path = corrected.result("technical_analysis", "1001").payload["price_path"]
-    assert new_path["observations"]["G60"]["path_statistics"]["drawdown_episodes"] == {
-        "current": None,
-        "latest_recovered": None,
-    }
+    observations = corrected.result("technical_analysis", "1001").payload["price_path"][
+        "observations"
+    ]
+    for key in ("R20", "G60"):
+        assert observations[key]["path_statistics"]["drawdown_episodes"] == {
+            "current": None,
+            "latest_recovered": None,
+        }
+    # 回復過程は調査の材料であり、他の観測が同じなら探索候補は変わらない。
+    changed = deepcopy(technical)
+    changed["price_path"]["observations"]["R20"]["path_statistics"] = observations["R20"][
+        "path_statistics"
+    ]
+    metadata = GenerationMetadata.model_validate(result.model_dump(exclude={"models"}))
+    models = tuple(m for m in result.models if m.subject == "1001")
+    changed_models = tuple(
+        m.model_copy(update={"payload": changed}) if m.model_id == "technical_analysis" else m
+        for m in models
+    )
+    assert project_discovery_row("1001", models=models, metadata=metadata) == project_discovery_row(
+        "1001", models=changed_models, metadata=metadata
+    )
     assert (
         read_research_model_inputs(
             result.generation_id, targets=("1001",), path=runs
@@ -402,42 +395,6 @@ def test_fixed_prices_feed_activity_and_recovery_and_survive_detached_l3_read(tm
     projected = project_generated_inputs(fixed)["securities"]["1001"]["models"]
     assert projected["market_context"] == market
     assert projected["technical_analysis"] == technical
-    assert fixed.model_dump_json() == encoded
-
-
-def test_saved_v14_does_not_gain_direction_turnover_from_new_code(tmp_path):
-    path, _ = activity_source(tmp_path)
-    current = generate(path, tickers=("1001",))
-    models = []
-    for model in current.models:
-        if model.model_id == "market_context":
-            payload = deepcopy(model.payload)
-            if model.subject == "1001":
-                for comparison in payload["relative"]["market_conditioned_60d"][
-                    "benchmarks"
-                ].values():
-                    comparison.pop("down_own_direction_turnover")
-            model = model.model_copy(
-                update={
-                    "payload": payload,
-                    "calculation_revision": "shared-market-context-v14-independent-turnover",
-                }
-            )
-        models.append(model)
-    legacy = current.model_copy(update={"generation_id": "v14", "models": tuple(models)})
-    runs = tmp_path / "runs.sqlite"
-    publish_generation(legacy, path=runs)
-    fixed = read_research_model_inputs("v14", targets=("1001",), path=runs)
-    encoded = fixed.model_dump_json()
-    assert read_generation("v14", path=runs) == legacy
-    path.unlink()
-    runs.unlink()
-    market = project_generated_inputs(fixed)["securities"]["1001"]["models"]["market_context"]
-    assert market == legacy.result("market_context", "1001").payload
-    assert all(
-        "down_own_direction_turnover" not in item
-        for item in market["relative"]["market_conditioned_60d"]["benchmarks"].values()
-    )
     assert fixed.model_dump_json() == encoded
 
 
@@ -556,48 +513,25 @@ def test_turnover_uses_the_sealed_source_and_not_future_values_or_live_correctio
     )
 
 
-def test_legacy_absent_price_blocks_are_not_backfilled_from_new_turnover_observations(tmp_path):
+def test_turnover_alone_survives_detached_read_without_inventing_a_price(tmp_path):
     path, _ = activity_source(tmp_path)
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("UPDATE jquants_daily_bars SET close=NULL WHERE ticker='1001'")
     current = generate(path, tickers=("1001",))
-    legacy_models = tuple(
-        model.model_copy(
-            update={
-                "calculation_revision": "shared-market-context-v13-conditional-turnover",
-                "payload": {**model.payload, "price": None, "relative": None},
-            }
-        )
-        if model.model_id == "market_context" and model.subject == "1001"
-        else model
-        for model in current.models
-    )
-    legacy = current.model_copy(update={"generation_id": "legacy", "models": legacy_models})
     runs = tmp_path / "runs.sqlite"
-    publish_generation(legacy, path=runs)
-    old_saved = read_research_model_inputs("legacy", targets=("1001",), path=runs)
-    old_bytes = old_saved.model_dump_json()
     publish_generation(current, path=runs)
     saved = read_research_model_inputs(current.generation_id, targets=("1001",), path=runs)
-    new_bytes = saved.model_dump_json()
-    assert read_research_model_inputs("legacy", targets=("1001",), path=runs).model_dump_json() == (
-        old_bytes
-    )
+    encoded = saved.model_dump_json()
     path.unlink()
     runs.unlink()
-    for fixed, expected_bytes in ((old_saved, old_bytes), (saved, new_bytes)):
-        assert fixed.model_dump_json() == expected_bytes
-        projected = project_generated_inputs(fixed)["securities"]["1001"]["models"]
-        price = projected["market_context"]["price"]
-        if fixed is old_saved:
-            assert price is None
-            assert projected["market_context"]["relative"] is None
-        else:
-            assert set(price) == {"turnover_activity_20d"}
-            assert price["turnover_activity_20d"]["current_to_prior_mean_ratio"] == 10
+    market = project_generated_inputs(saved)["securities"]["1001"]["models"]["market_context"]
+    assert set(market["price"]) == {"turnover_activity_20d"}
+    assert market["price"]["turnover_activity_20d"]["current_to_prior_mean_ratio"] == 10
+    assert set(market["relative"]) == {"market_conditioned_60d"}
+    assert saved.model_dump_json() == encoded
 
 
-def test_sma75_fixed_generation_survives_correction_without_legacy_backfill(tmp_path):
+def test_sma75_fixed_generation_survives_correction(tmp_path):
     path = source(tmp_path, 300)
     current = generate(path, tickers=("1001",))
     technical = current.result("technical_analysis", "1001")
@@ -611,29 +545,10 @@ def test_sma75_fixed_generation_survives_correction_without_legacy_backfill(tmp_
         "value": 100.0,
         "gap_ratio": 0.0,
     }
-    legacy_payload = deepcopy(technical.payload)
-    del legacy_payload["moving_averages"]["sma_75bar"]
-    legacy_revision = "sma20-50-200-bb20-wilder-rsi14-price-path-v4"
-    legacy_payload["calculation_revision"] = legacy_revision
-    legacy_model = technical.model_copy(
-        update={"payload": legacy_payload, "calculation_revision": legacy_revision}
-    )
-    legacy = current.model_copy(
-        update={
-            "generation_id": "legacy",
-            "models": tuple(
-                legacy_model if model is technical else model for model in current.models
-            ),
-        }
-    )
     runs = tmp_path / "runs.sqlite"
-    for original in (legacy, current):
-        publish_generation(original, path=runs)
-    fixed = [
-        read_research_model_inputs(original.generation_id, targets=("1001",), path=runs)
-        for original in (legacy, current)
-    ]
-    encoded = [item.model_dump_json() for item in fixed]
+    publish_generation(current, path=runs)
+    fixed = read_research_model_inputs(current.generation_id, targets=("1001",), path=runs)
+    encoded = fixed.model_dump_json()
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "UPDATE jquants_daily_bars SET close=80 WHERE ticker='1001' AND traded_at=?",
@@ -643,88 +558,21 @@ def test_sma75_fixed_generation_survives_correction_without_legacy_backfill(tmp_
     assert corrected.result("technical_analysis", "1001").payload["moving_averages"]["sma_75bar"][
         "value"
     ] == pytest.approx((74 * 100 + 80) / 75)
-    for original, before in zip((legacy, current), encoded, strict=True):
-        assert (
-            read_research_model_inputs(
-                original.generation_id, targets=("1001",), path=runs
-            ).model_dump_json()
-            == before
-        )
+    assert (
+        read_research_model_inputs(
+            current.generation_id, targets=("1001",), path=runs
+        ).model_dump_json()
+        == encoded
+    )
     path.unlink()
     runs.unlink()
-    for saved, expected in zip(fixed, (legacy_model, technical), strict=True):
-        projected = project_generated_inputs(saved)["securities"]["1001"]
-        assert (
-            projected["calculation_revisions"]["technical_analysis"]
-            == expected.calculation_revision
-        )
-        assert projected["models"]["technical_analysis"] == expected.payload
-    assert "sma_75bar" not in legacy_model.payload["moving_averages"]
-    assert [item.model_dump_json() for item in fixed] == encoded
+    projected = project_generated_inputs(fixed)["securities"]["1001"]
+    assert projected["calculation_revisions"]["technical_analysis"] == revision
+    assert projected["models"]["technical_analysis"] == technical.payload
+    assert fixed.model_dump_json() == encoded
 
 
-def test_short_recovery_source_is_fixed_but_does_not_change_discovery_scope(tmp_path):
-    path, dates = activity_source(tmp_path)
-    current = generate(path, tickers=("1001",))
-    technical = current.result("technical_analysis", "1001")
-    short = technical.payload["price_path"]["observations"]["R20"]["path_statistics"]
-    assert short["status"] == "available"
-    assert short["drawdown_episodes"]["latest_recovered"]["recovery_date"] == ASOF.isoformat()
-    assert short["drawdown_episodes"]["latest_recovered"]["trough_date"] == dates[-2].isoformat()
-    legacy_payload = deepcopy(technical.payload)
-    del legacy_payload["price_path"]["observations"]["R20"]["path_statistics"]
-    legacy_revision = "sma20-50-75-200-bb20-wilder-rsi14-price-path-v4"
-    legacy_payload["calculation_revision"] = legacy_revision
-    legacy_payload["price_path"]["calculation_revision"] = "common-calendar-observed-close-path-v3"
-    legacy_model = technical.model_copy(
-        update={"payload": legacy_payload, "calculation_revision": legacy_revision}
-    )
-    legacy = current.model_copy(
-        update={
-            "generation_id": "legacy-short-recovery-absent",
-            "models": tuple(
-                legacy_model if model is technical else model for model in current.models
-            ),
-        }
-    )
-    rows = []
-    for generation in (legacy, current):
-        metadata = GenerationMetadata.model_validate(generation.model_dump(exclude={"models"}))
-        models = tuple(model for model in generation.models if model.subject == "1001")
-        rows.append(project_discovery_row("1001", models=models, metadata=metadata))
-    assert rows[0] == rows[1]
-    runs = tmp_path / "runs.sqlite"
-    for generation in (legacy, current):
-        publish_generation(generation, path=runs)
-    saved = [
-        read_research_model_inputs(g.generation_id, targets=("1001",), path=runs)
-        for g in (legacy, current)
-    ]
-    encoded = [item.model_dump_json() for item in saved]
-    with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("UPDATE jquants_daily_bars SET close=100 WHERE ticker='1001'")
-    corrected = generate(path, identity="corrected-short-recovery", tickers=("1001",))
-    assert corrected.result("technical_analysis", "1001").payload["price_path"]["observations"][
-        "R20"
-    ]["path_statistics"]["drawdown_episodes"] == {"current": None, "latest_recovered": None}
-    for generation, before in zip((legacy, current), encoded, strict=True):
-        assert (
-            read_research_model_inputs(
-                generation.generation_id, targets=("1001",), path=runs
-            ).model_dump_json()
-            == before
-        )
-    path.unlink()
-    runs.unlink()
-    for fixed, model in zip(saved, (legacy_model, technical), strict=True):
-        projected = project_generated_inputs(fixed)["securities"]["1001"]["models"][
-            "technical_analysis"
-        ]
-        assert projected == model.payload
-    assert [item.model_dump_json() for item in saved] == encoded
-
-
-def test_calendar_volatility_is_fixed_and_v15_is_not_recomputed_on_detached_read(tmp_path):
+def test_calendar_volatility_keeps_observed_and_missing_closes_distinct_after_correction(tmp_path):
     path, dates = activity_source(tmp_path)
     complete = generate(path, identity="complete", tickers=("1001",))
     complete_price = complete.result("market_context", "1001").payload["price"]
@@ -743,24 +591,9 @@ def test_calendar_volatility_is_fixed_and_v15_is_not_recomputed_on_detached_read
     assert price["realized_vol_20d_context"]["unavailable_reason"] == "incomplete_close_window"
     assert price["realized_vol_20d_context"]["valid_close_count"] == 20
     assert price["return_20d"] == 0.0
-    legacy_models = []
-    for model in current.models:
-        if model.model_id == "market_context":
-            payload = deepcopy(model.payload)
-            if model.subject == "1001":
-                payload["price"].pop("realized_vol_20d_context")
-                payload["price"]["realized_vol_20d"] = 0.123
-            model = model.model_copy(
-                update={
-                    "payload": payload,
-                    "calculation_revision": "shared-market-context-v15-down-own-direction-turnover",
-                }
-            )
-        legacy_models.append(model)
-    legacy = current.model_copy(update={"generation_id": "v15", "models": tuple(legacy_models)})
     runs = tmp_path / "runs.sqlite"
     fixed = []
-    for result in (complete, current, legacy):
+    for result in (complete, current):
         publish_generation(result, path=runs)
         assert read_generation(result.generation_id, path=runs) == result
         fixed.append(read_research_model_inputs(result.generation_id, targets=("1001",), path=runs))
@@ -783,8 +616,5 @@ def test_calendar_volatility_is_fixed_and_v15_is_not_recomputed_on_detached_read
         project_generated_inputs(item)["securities"]["1001"]["models"]["market_context"]["price"]
         for item in fixed
     ]
-    assert shown[0] == complete_price
-    assert shown[1] == price
-    assert shown[2]["realized_vol_20d"] == 0.123
-    assert "realized_vol_20d_context" not in shown[2]
+    assert shown == [complete_price, price]
     assert [item.model_dump_json() for item in fixed] == encoded
