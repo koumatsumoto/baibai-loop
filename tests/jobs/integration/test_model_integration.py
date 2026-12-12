@@ -415,7 +415,7 @@ def test_models_retain_applied_edinet_input_without_current_heads(
     assert generated.inputs["edinet"] == saved
     metadata_keys = [key for key in store.get_keys if key.startswith("fixed-inputs/edinet/v1/")]
     assert len(metadata_keys) == len(set(metadata_keys)) == 3
-    assert all(store.head_keys.count(key) == 1 for key in metadata_keys)
+    assert set(metadata_keys).isdisjoint(store.head_keys)
     assert LISTS not in store.get_keys
     assert ARCHIVES not in store.get_keys
     assert not any(key.endswith((".zip", ".body.gz")) for key in store.get_keys)
