@@ -611,6 +611,16 @@ def test_existing_cli_prepares_one_private_packet_after_native_split_and_sec_fil
 
         monkeypatch.setattr(us_market_daily, delayed_read, finish_late)
 
+    if busy:
+        real_replay = us_market_daily.read_fixed_us_sec_financial
+
+        def check_first_window(*args, **kwargs):
+            deadline = _MON_ORIGIN + timedelta(minutes=20)
+            assert kwargs["parallel_window"] == deadline - kwargs["cutoff"]
+            return real_replay(*args, **kwargs)
+
+        monkeypatch.setattr(us_market_daily, "read_fixed_us_sec_financial", check_first_window)
+
     if busy or injected == "expired_before_pin":
         advance = USSecDailySource.advance_periodic_filings
 
@@ -801,10 +811,7 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
     def simulate_replay(*args, **kwargs):
         attempts.append(("replay", kwargs["cutoff"]))
         expected_deadline = retry + timedelta(seconds=90 if short_window else 1200)
-        if event == "workflow_dispatch":
-            assert kwargs["parallel_window"] == expected_deadline - kwargs["cutoff"]
-        else:
-            assert kwargs["parallel_window"] is None
+        assert kwargs["parallel_window"] == expected_deadline - kwargs["cutoff"]
         result = real_replay(*args, **kwargs)
         if mode in {"scheduled", "manual", "late_replay"}:
             # The observed elapsed time was clipped, not a measurement of a full replay.
