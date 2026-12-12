@@ -587,7 +587,13 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     _workflow_output(f"handoff={args.stage_id}")
                 else:
-                    load_handoff(store, args.stage_id, directory, market=True)
+                    load_handoff(
+                        store,
+                        args.stage_id,
+                        directory,
+                        market=True,
+                        expected_market_source=args.source,
+                    )
         elif args.command in {"acquire", "export"}:
             if args.asof is None or (args.command == "export" and args.since is None):
                 raise ValueError("--asof and export --since are required")

@@ -173,7 +173,10 @@ def _analysis_source(saved: ModelInputSlice) -> dict[str, JsonValue]:
                 else {"status": "not_recorded"}
             )
             segment = name.replace("~", "~0").replace("/", "~1")
-            entry["full_result_ref"] = f"/inputs/generation/inputs/{segment}/descriptor"
+            entry["generation_input_ref"] = {
+                "generation_id": saved.generation_id,
+                "json_pointer": f"/inputs/{segment}/descriptor",
+            }
         inputs[name] = entry
     source["inputs"] = inputs
     return source

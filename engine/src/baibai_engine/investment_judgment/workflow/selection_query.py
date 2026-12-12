@@ -327,14 +327,6 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
         dict[str, Any],
         project_generated_inputs(models, full_growth_tickers=detail_targets),
     )
-    # 省略した入力は、抜粋の並びに依存せず元の生成データから引けるようにする。
-    for name, identity in models.inputs.items():
-        if identity.kind == "native_l1":
-            entry = model_inputs["analysis_source"]["inputs"][name]
-            entry["generation_input_ref"] = {
-                "generation_id": models.generation_id,
-                "json_pointer": entry.pop("full_result_ref").removeprefix("/inputs/generation"),
-            }
     for model in models.models:
         if model.model_id == "company_growth" and model.subject in detail_targets:
             # 明示詳細は完全な原文で、省略した表示への参照はない。
