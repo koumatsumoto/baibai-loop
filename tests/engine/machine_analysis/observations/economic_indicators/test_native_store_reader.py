@@ -16,6 +16,7 @@ from baibai_engine.data_collection.catalog import require_source
 from baibai_engine.data_collection.providers.cftc import CftcSource
 from baibai_engine.data_collection.providers.ecb.fx import EcbFxSource, parse_ecb_reference_csv
 from baibai_engine.data_collection.providers.estat.dashboard import EStatDashboardSource
+from baibai_engine.data_collection.providers.multpl import parse_multpl_table
 from baibai_engine.data_collection.receipts.native_sources.records import (
     read_snapshots,
     store_snapshot,
@@ -595,23 +596,33 @@ def test_multpl_ratio_rejects_percent_cell_after_persistence(tmp_path):
             reader(series.series_id, day, day)
 
 
-def test_multpl_percent_with_dagger_is_interpreted_only_in_l2(tmp_path):
+@pytest.mark.parametrize(
+    ("cell", "estimated"),
+    [('<abbr title="Estimate">†</abbr> 3.18%', True), ("† 3.18%", False), ("3.18%", False)],
+)
+def test_multpl_estimate_uses_a_cell_annotation(tmp_path, cell, estimated):
     database = tmp_path / "indicators.sqlite"
     series = load_definitions().by_id()["us.sp500_earnings_yield"]
     day = date(2026, 10, 1)
-    row = {"date_text": "Oct 1, 2026", "value_text": "† 3.18%", "table_row": 1}
+    table = f"""<table id="datatable"><caption>Market history</caption>
+        <tr><td>Oct 1, 2026</td><td>{cell}</td></tr>
+        <tr><td>Oct 1, 2026</td><td>3.18%</td></tr></table>"""
+    rows = parse_multpl_table(require_source(series.source_id), table, start=day, end=day)[day]
     with closing(initialize_database(database)) as conn, conn:
         store_snapshot(
             conn,
             source_id=series.source_id,
             observed_at=day,
             fetched_at=datetime.now(UTC),
-            records=[row],
+            records=rows,
         )
     with closing(sqlite3.connect(database)) as conn:
-        assert next(read_snapshots(conn, day, day, source_id=series.source_id)).records == (row,)
-        reader = build_store_observation_reader(conn, series=load_definitions().series)
-        assert reader(series.series_id, day, day)[0].value == 3.18
+        retained = next(read_snapshots(conn, day, day, source_id=series.source_id))
+        assert retained.records == tuple(rows)
+        snapshot = read_store_snapshot(conn, asof=day, rules_path=READING_RULES_PATH)
+    reading = next(item for item in snapshot.series if item.series_id == series.series_id)
+    assert reading.latest_value == 3.18
+    assert ("Multplの原表に推定値の注記があります。" in reading.notes) is estimated
 
 
 @pytest.mark.parametrize("cell", ["not-a-number", "1,,2"])
