@@ -14,6 +14,7 @@ from baibai_engine.machine_analysis.observations.external_assessments.contract i
     QUANTS_SCORE_COLUMNS,
     QUANTS_SCORE_SCHEMA50_COLUMNS,
     QUANTS_SCORE_TABLE,
+    Column,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.identity import (
     ANALYST_FORECAST_DATASET,
@@ -29,9 +30,15 @@ from baibai_engine.machine_analysis.observations.external_assessments.tradingvie
 )
 from baibai_engine.storage.snapshots.contracts import LakeColumn, LakeDataset
 
-_TEXT = pa.string()
-_REAL = pa.float64()
-_INTEGER = pa.int64()
+_ARROW_TYPES = {"TEXT": pa.string(), "REAL": pa.float64(), "INTEGER": pa.int64()}
+
+
+def _lake_columns(columns: tuple[Column, ...]) -> tuple[LakeColumn, ...]:
+    return tuple(
+        LakeColumn(name, kind, _ARROW_TYPES[kind], nullable, pk)
+        for name, kind, nullable, pk in columns
+    )
+
 
 TRADINGVIEW_FORECAST_SNAPSHOTS = LakeDataset(
     name="tradingview.forecast_snapshots",
@@ -39,12 +46,7 @@ TRADINGVIEW_FORECAST_SNAPSHOTS = LakeDataset(
     sqlite_table=TV_TABLE,
     date_column="snapshot_date",
     coverage_authority="unproven",
-    columns=tuple(
-        LakeColumn(
-            name, kind, {"TEXT": _TEXT, "REAL": _REAL, "INTEGER": _INTEGER}[kind], nullable, pk
-        )
-        for name, kind, nullable, pk in TV_COLUMNS
-    ),
+    columns=_lake_columns(TV_COLUMNS),
 )
 
 EXTERNAL_ASSESSMENT_MODEL_VALUATION_OBSERVATIONS = LakeDataset(
@@ -53,12 +55,7 @@ EXTERNAL_ASSESSMENT_MODEL_VALUATION_OBSERVATIONS = LakeDataset(
     sqlite_table=MODEL_VALUATION_TABLE,
     date_column="snapshot_date",
     coverage_authority="unproven",
-    columns=tuple(
-        LakeColumn(
-            name, kind, {"TEXT": _TEXT, "REAL": _REAL, "INTEGER": _INTEGER}[kind], nullable, pk
-        )
-        for name, kind, nullable, pk in MODEL_VALUATION_COLUMNS
-    ),
+    columns=_lake_columns(MODEL_VALUATION_COLUMNS),
 )
 
 EXTERNAL_ASSESSMENT_ANALYST_RATING_OBSERVATIONS = LakeDataset(
@@ -67,12 +64,7 @@ EXTERNAL_ASSESSMENT_ANALYST_RATING_OBSERVATIONS = LakeDataset(
     sqlite_table=ANALYST_RATING_TABLE,
     date_column="snapshot_date",
     coverage_authority="unproven",
-    columns=tuple(
-        LakeColumn(
-            name, kind, {"TEXT": _TEXT, "REAL": _REAL, "INTEGER": _INTEGER}[kind], nullable, pk
-        )
-        for name, kind, nullable, pk in ANALYST_RATING_COLUMNS
-    ),
+    columns=_lake_columns(ANALYST_RATING_COLUMNS),
 )
 
 EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS_V1 = LakeDataset(
@@ -81,12 +73,7 @@ EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS_V1 = LakeDataset(
     sqlite_table=QUANTS_SCORE_TABLE,
     date_column="snapshot_date",
     coverage_authority="unproven",
-    columns=tuple(
-        LakeColumn(
-            name, kind, {"TEXT": _TEXT, "REAL": _REAL, "INTEGER": _INTEGER}[kind], nullable, pk
-        )
-        for name, kind, nullable, pk in QUANTS_SCORE_SCHEMA50_COLUMNS
-    ),
+    columns=_lake_columns(QUANTS_SCORE_SCHEMA50_COLUMNS),
 )
 
 EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS = LakeDataset(
@@ -98,12 +85,7 @@ EXTERNAL_ASSESSMENT_QUANTS_SCORE_OBSERVATIONS = LakeDataset(
     sqlite_table=QUANTS_SCORE_TABLE,
     date_column="snapshot_date",
     coverage_authority="unproven",
-    columns=tuple(
-        LakeColumn(
-            name, kind, {"TEXT": _TEXT, "REAL": _REAL, "INTEGER": _INTEGER}[kind], nullable, pk
-        )
-        for name, kind, nullable, pk in QUANTS_SCORE_COLUMNS
-    ),
+    columns=_lake_columns(QUANTS_SCORE_COLUMNS),
 )
 
 EXTERNAL_ASSESSMENT_ANALYST_FORECAST_OBSERVATIONS = LakeDataset(
@@ -112,10 +94,5 @@ EXTERNAL_ASSESSMENT_ANALYST_FORECAST_OBSERVATIONS = LakeDataset(
     sqlite_table=ANALYST_FORECAST_TABLE,
     date_column="snapshot_date",
     coverage_authority="unproven",
-    columns=tuple(
-        LakeColumn(
-            name, kind, {"TEXT": _TEXT, "REAL": _REAL, "INTEGER": _INTEGER}[kind], nullable, pk
-        )
-        for name, kind, nullable, pk in ANALYST_FORECAST_COLUMNS
-    ),
+    columns=_lake_columns(ANALYST_FORECAST_COLUMNS),
 )
