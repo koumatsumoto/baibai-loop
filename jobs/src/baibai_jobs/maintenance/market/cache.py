@@ -1,4 +1,4 @@
-"""source入力の取得・再開・coverage保守。モデル生成や候補選定はしない。"""
+"""観測値とL1受領を残し、ローカルSQLiteの取得済み範囲だけを無効化する。"""
 
 from __future__ import annotations
 
