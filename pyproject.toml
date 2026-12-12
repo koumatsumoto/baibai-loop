@@ -269,8 +269,8 @@ forbidden_modules = [
 [[tool.importlinter.contracts]]
 name = "investment judgment is the top-level domain engine (lower layers do not import it)"
 type = "forbidden"
-# Research composes decision packets with portfolio state. Forbid reverse edges
-# to keep the DAG acyclic.
+# review_positions reads held tickers to scope research, not to change valuations.
+# The ledger must not depend on research.
 source_modules = [
   "baibai_engine.primitives",
   "baibai_engine.machine_analysis.observations",
@@ -281,9 +281,8 @@ source_modules = [
 forbidden_modules = ["baibai_engine.investment_judgment"]
 
 [[tool.importlinter.contracts]]
-name = "investment judgment composes explicit domain reads and portfolio judgments"
+name = "investment judgment limits direct screening imports to listed reads and contracts"
 type = "forbidden"
-# Judgment consumes saved model generations and candidate results, not acquisition.
 source_modules = ["baibai_engine.investment_judgment"]
 forbidden_modules = [
   "baibai_engine.machine_analysis.screening",
