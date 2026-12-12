@@ -25,6 +25,7 @@ from baibai_engine.opportunities.model import (
     ReviewedOpportunity,
 )
 from baibai_engine.opportunities.store import read_current, save_reviewed
+from baibai_engine.primitives.json import unique_json_object
 from baibai_engine.storage.paths import RUNS_DB_PATH
 
 
@@ -173,6 +174,11 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         }
 
 
+def _read_authored_json(path: Path) -> object:
+    # 訂正前後の値が同じ原稿に残ると、後の値だけで旧査読が通り得る。
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_json_object)
+
+
 def main(argv: list[str] | None = None, /) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -184,13 +190,13 @@ def main(argv: list[str] | None = None, /) -> int:
                 json.dumps([row.public_view() for row in rows], ensure_ascii=False, allow_nan=False)
             )
         else:
-            assessment = OpportunityAssessment.model_validate_json(args.assessment.read_bytes())
+            assessment = OpportunityAssessment.model_validate(_read_authored_json(args.assessment))
             if args.command == "draft":
                 print(assessment.model_dump_json(indent=2))
             elif args.command == "digest":
                 print(assessment.digest())
             else:
-                review = OpportunityReview.model_validate_json(args.review.read_bytes())
+                review = OpportunityReview.model_validate(_read_authored_json(args.review))
                 reviewed = ReviewedOpportunity(assessment=assessment, review=review)
                 print(save_reviewed(args.db, reviewed))
     except ValidationError as error:

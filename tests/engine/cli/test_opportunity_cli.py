@@ -112,10 +112,14 @@ def test_author_can_keep_an_older_dated_quote_without_turning_it_into_todays_clo
     ]
     assert main(save) == 0
     assert capsys.readouterr().out.strip() == digest
-    # The old signature cannot authorize an edited quote.
-    assessment.write_text(json.dumps({**draft, "quote_price": "101"}))
-    assert main(save) == 1
-    assert capsys.readouterr().out == ""
+    # A corrected quote cannot use the old review, even if the original field was left in.
+    for edited in (
+        json.dumps({**draft, "quote_price": "101"}),
+        '{"quote_price":"101",' + json.dumps(draft)[1:],
+    ):
+        assessment.write_text(edited)
+        assert main(save) == 1
+        assert capsys.readouterr().out == ""
     assert main(["opportunity", "list", "--db", str(db), "--market", market]) == 0
     [current] = json.loads(capsys.readouterr().out)
     assert (current["ticker"], current["quote_date"], current["quote_price"]) == (
