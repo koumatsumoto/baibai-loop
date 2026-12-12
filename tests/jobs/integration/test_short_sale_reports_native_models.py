@@ -30,14 +30,14 @@ from baibai_jobs.publication.l1_trading_activity_export import SHORT_SALE_REPORT
 
 
 def rows(path):
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         return connection.execute(
             "SELECT * FROM jquants_short_sale_reports ORDER BY disclosed_at,source_ordinal"
         ).fetchall()
 
 
 def coverage(path):
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         return connection.execute(
             "SELECT * FROM source_coverage WHERE source='jquants_short_sale_reports' "
             "ORDER BY coverage_start"
@@ -324,7 +324,7 @@ def test_disposable_cache_damage_returns_same_fixed_input(tmp_path, damage):
     if damage == "database":
         market.unlink()
     elif damage in {"value", "deleted", "extra", "ordinal"}:
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             if damage == "value":
                 connection.execute("UPDATE jquants_short_sale_reports SET short_ratio=0.99")
             elif damage == "deleted":

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -61,7 +62,7 @@ def test_saved_price_input_retains_failures_missing_and_empty_across_months(tmp_
     saved = model_input(
         store, fixed, as_of=end, evaluated_at=AT + timedelta(hours=1), market=market
     )
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT ticker,close FROM jquants_daily_bars").fetchall() == [
             ("1301", 100)
         ]
@@ -108,7 +109,7 @@ def test_new_empty_response_withdraws_all_old_rows(tmp_path):
     saved = model_input(
         store, owner.fixed(), as_of=DAY, evaluated_at=AT + timedelta(hours=1), market=market
     )
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM jquants_daily_bars").fetchone()[0] == 0
     assert saved.descriptor["summary"]["normal_empty_days"] == 1
     assert saved.descriptor["summary"]["coverage_status"] == "complete"
@@ -173,7 +174,7 @@ def test_invalid_native_prices_do_not_enter_market_model_populations(tmp_path, i
         attempts.append(PriceAttempt("synthetic-" + day.isoformat(), day, AT, (page,)))
     owner.commit(attempts)
     market = market_store(tmp_path / "market.sqlite")
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.executemany(
             "INSERT INTO jquants_market_calendar VALUES (?,?)",
             [(day.isoformat(), "1" if day.weekday() < 5 else "0") for day in days],
@@ -182,7 +183,7 @@ def test_invalid_native_prices_do_not_enter_market_model_populations(tmp_path, i
     assert saved.descriptor["summary"]["coverage_status"] == (
         "complete" if "C" in invalid else "partial"
     )
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert (
             connection.execute("SELECT 1 FROM jquants_daily_bars WHERE ticker='TRUE'").fetchone()
             is None
@@ -278,7 +279,7 @@ def test_saved_price_rebuild_keeps_rejections_nulls_and_partial_rows_on_retry(tm
     assert saved.descriptor["summary"]["partial_days"] == 1
     assert saved.descriptor["summary"]["normal_empty_days"] == 0
     assert saved.descriptor["summary"]["coverage_status"] == "partial"
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         warm = connection.execute("SELECT * FROM jquants_daily_bars ORDER BY ticker").fetchall()
         assert connection.execute(
             "SELECT status FROM source_coverage WHERE source='jquants_daily_bars'"
@@ -320,7 +321,7 @@ def test_native_publication_is_derived_from_saved_selection_not_latest_or_source
     with sealed_sqlite_snapshot(sqlite_path=market, mirror_root=tmp_path / "seal") as snapshot:
         del store.values[HEAD_KEY]
         # Later changes to the live execution copy do not enter the already fixed seal.
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             connection.execute("UPDATE jquants_daily_bars SET close=999")
         store.get_keys.clear()
         exported = export_prices_from_native_input(
@@ -361,7 +362,7 @@ def test_future_confirmation_rejected_before_old_execution_rows_change(tmp_path)
     )
     with pytest.raises(ValueError, match="confirmation state is later"):
         model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT, market=market)
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT close FROM jquants_daily_bars").fetchone()[0] == 999
 
 
@@ -424,7 +425,7 @@ def test_ordinary_integration_fixes_head_once_and_models_use_native_prices(tmp_p
     assert len(pack_reads) == len(set(pack_reads)) == 1
     saved = read_generation(result["generation_id"], path=tmp_path / "runs")
     assert saved.inputs["price"].descriptor["head_sha256"] == fixed.content_id
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT close FROM jquants_daily_bars").fetchone()[0] == 100
     release = resolve_current_release(
         SimpleNamespace(read_bytes=store.get_bytes),
@@ -459,7 +460,7 @@ def test_native_refresh_removes_only_daily_price_legacy_originals(tmp_path):
     owner.initialize()
     owner.commit([attempt("native")])
     market = market_store(tmp_path / "market.sqlite")
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         for source in ("daily_bars", "market_calendar"):
             connection.execute(
                 "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
@@ -474,7 +475,7 @@ def test_native_refresh_removes_only_daily_price_legacy_originals(tmp_path):
                 ),
             )
     model_input(store, owner.fixed(), as_of=DAY, evaluated_at=AT, market=market)
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT source FROM jquants_source_pages").fetchall() == [
             ("market_calendar",)
         ]
@@ -677,7 +678,7 @@ def test_native_close_reaches_discovery_and_saved_opportunity_evidence(
     for hour, partial in day_receipts:
         receive(monday, hour, partial=partial)
     path = market_store(tmp_path / "market.sqlite", daily_bars=())
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.executemany(
             "INSERT OR REPLACE INTO jquants_market_calendar VALUES (?,?)",
             [
@@ -745,7 +746,7 @@ def test_earlier_intraday_receipt_is_not_a_close_in_later_technical_history(tmp_
     source = PriceL1(store, tmp_path / "price")
     source.initialize()
     market = market_store(tmp_path / "market.sqlite", daily_bars=())
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.executemany(
             "INSERT INTO jquants_market_calendar VALUES (?, '1')", [(str(monday),), (str(tuesday),)]
         )
@@ -776,7 +777,7 @@ def test_earlier_intraday_receipt_is_not_a_close_in_later_technical_history(tmp_
         )
         assert saved.descriptor["summary"]["coverage_status"] == "complete"
         assert saved.descriptor["summary"]["normal_empty_days"] == 0
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection:
             assert connection.execute(
                 "SELECT status,record_count FROM source_coverage WHERE coverage_key=?",
                 ("native:" + str(monday),),

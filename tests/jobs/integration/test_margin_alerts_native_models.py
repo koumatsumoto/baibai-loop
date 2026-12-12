@@ -67,7 +67,7 @@ def build(store, owner, market, mirror, *, fixed=None, previous=None, at=AT, as_
 
 
 def rows(path):
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         return connection.execute(
             "SELECT * FROM jquants_margin_alerts ORDER BY publication_date,ticker,applied_date"
         ).fetchall()
@@ -192,7 +192,7 @@ def test_corrupt_or_absent_l2_rebuilds_same_fixed_input(tmp_path, damage):
     frozen = owner.fixed()
     expected = rows(market)
     if damage in {"rows", "deleted", "extra"}:
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection, connection:
             if damage == "rows":
                 connection.execute("UPDATE jquants_margin_alerts SET long_outstanding=999")
             elif damage == "deleted":

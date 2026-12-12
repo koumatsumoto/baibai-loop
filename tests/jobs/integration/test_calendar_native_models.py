@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import date, timedelta
 
 import pytest
@@ -36,7 +37,7 @@ from baibai_jobs.integration.calendar_native import (
 
 
 def rows(market):
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         return connection.execute("SELECT * FROM jquants_market_calendar ORDER BY day").fetchall()
 
 
@@ -67,7 +68,7 @@ def test_saved_input_preserves_all_history_and_future_days_without_latest(tmp_pa
     # A smaller selection replaces the working calendar, not just the rows it contains.
     materialize_saved_input(store, saved, market=market, days=(DAY,))
     assert rows(market) == [(DAY.isoformat(), "1")]
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert covered_intervals(connection, "jquants_market_calendar") == ((DAY, DAY),)
 
 
@@ -90,7 +91,7 @@ def test_partial_overlap_recovery_does_not_reapply_full_range_failure(tmp_path):
     assert rows(market) == [(DAY.isoformat(), "1"), (d2.isoformat(), "1")]
     assert result["failed_days"] == result["unavailable_days"] == 1
     assert result["rows"] == 2
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert covered_intervals(connection, "jquants_market_calendar") == ((DAY, d2),)
 
 
@@ -100,7 +101,7 @@ def test_new_bad_day_removes_stale_holiday_without_touching_other_sources(tmp_pa
     source.commit([attempt("old", rows=[{"Date": DAY.isoformat(), "HolDiv": "0"}])])
     market = market_store(tmp_path / "market.sqlite")
     model_input(store, source.fixed(), as_of=DAY, evaluated_at=AT, market=market)
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         untouched = connection.execute("SELECT * FROM jquants_daily_bars").fetchall()
         other_coverage = connection.execute(
             "SELECT * FROM source_coverage WHERE source!='jquants_market_calendar'"
@@ -126,7 +127,7 @@ def test_new_bad_day_removes_stale_holiday_without_touching_other_sources(tmp_pa
         store, source.fixed(), as_of=DAY, evaluated_at=AT + timedelta(hours=1), market=market
     )
     assert rows(market) == []
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute("SELECT * FROM jquants_daily_bars").fetchall() == untouched
         assert (
             connection.execute(
@@ -170,7 +171,7 @@ def test_current_projection_marks_unproved_day_unavailable_without_changing_raw(
     assert saved.descriptor["summary"]["invalid_days"] == 1
     assert saved.descriptor["summary"]["coverage_status"] == "partial"
     assert rows(market) == [(later.isoformat(), "1")]
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         coverage = connection.execute(
             "SELECT status,record_count FROM source_coverage WHERE source=? AND coverage_start=?",
             ("jquants_market_calendar", DAY.isoformat()),
@@ -319,7 +320,7 @@ def test_projection_drops_only_old_calendar_raw_from_disposable_execution_copy(t
     store, source = owner(tmp_path / "native")
     source.commit([attempt("native")])
     market = market_store(tmp_path / "market.sqlite")
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         for identity, provider in (("old-calendar", "market_calendar"), ("other", "margin_alerts")):
             connection.execute(
                 "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
@@ -334,7 +335,7 @@ def test_projection_drops_only_old_calendar_raw_from_disposable_execution_copy(t
                 ),
             )
     model_input(store, source.fixed(), as_of=DAY, evaluated_at=AT, market=market)
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute(
             "SELECT request_id,source FROM jquants_source_pages"
         ).fetchall() == [("other", "margin_alerts")]
