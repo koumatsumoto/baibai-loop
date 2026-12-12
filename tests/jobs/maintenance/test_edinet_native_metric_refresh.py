@@ -243,14 +243,14 @@ def test_native_refresh_missing_list_keeps_known_csv_without_completing_l2(
 def test_incomplete_list_preserves_good_metrics_while_retaining_another_known_original(
     tmp_path, monkeypatch, capsys, list_problem
 ):
-    _store, owner = native_input(tmp_path, monkeypatch, 0)
+    _store, owner = native_input(tmp_path, monkeypatch, 0, include_bad_old=False)
     database = tmp_path / "market.sqlite"
     calls = []
-    zip_content = _edinet_csv_zip()
+    originals = {"S100NATIVE": _edinet_csv_zip(), "S100NEXT": _edinet_csv_zip(include_debt=False)}
 
     def fetch(doc_id, kind):
         calls.append((doc_id, kind))
-        return EdinetResponse(AT, zip_content)
+        return EdinetResponse(AT, originals[doc_id])
 
     acquisition = EDINETRefresh("synthetic", sqlite_path=database)
     acquisition._http = SimpleNamespace(fetch_archive=fetch)
@@ -306,16 +306,27 @@ def test_incomplete_list_preserves_good_metrics_while_retaining_another_known_or
     assert refresh_window(requested_lookback) == 1
     assert calls == [("S100NATIVE", 5), ("S100NEXT", 5)]
     archives = acquisition.retained_archives()
-    assert all(archives.read_csv_zip(doc_id) == zip_content for doc_id, _ in calls)
+    assert all(archives.read_csv_zip(doc_id) == body for doc_id, body in originals.items())
     assert l2_rows() == baseline
 
+    empty = b'{"metadata":{"resultset":{"count":0}},"results":[]}'
+    error = capsys.readouterr().err
     if list_problem == "failed_recheck":
-        assert f"latest stored EDINET document list failed: {DAY}" in capsys.readouterr().err
+        assert f"latest stored EDINET document list failed: {DAY}" in error
         tomorrow = DAY + timedelta(days=1)
-        empty = b'{"metadata":{"resultset":{"count":0}},"results":[]}'
+        # A failure outside the requested window does not block recovery.
         owner.publish(
             [receive(DAY, 3, valid_body), receive(tomorrow, 4, empty), receive(tomorrow, 5, b"{")]
         )
-        # The same failed recheck outside the requested window does not block recovery.
-        assert refresh_window(0) == 0
-        assert calls == [("S100NATIVE", 5), ("S100NEXT", 5)]
+    else:
+        yesterday = DAY - timedelta(days=1)
+        assert f"stored EDINET document list is unavailable: {yesterday}" in error
+        owner.publish([receive(yesterday, 3, empty)])
+
+    assert refresh_window(requested_lookback) == 0
+    assert calls == [("S100NATIVE", 5), ("S100NEXT", 5)]
+    records = EDINETReader(database).load_metric_records(DAY)
+    assert {key: (r.source_doc_id, r.net_cash, r.fcf_ttm) for key, r in records.items()} == {
+        "7203": ("S100NATIVE", 600, 700),
+        "8306": ("S100NEXT", None, 700),
+    }
