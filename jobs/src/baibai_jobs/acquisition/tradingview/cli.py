@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
+from baibai_engine.data_collection.providers.tradingview.receipts import TradingViewReceiptError
+from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 from baibai_jobs.maintenance.tradingview_capture import retain_capture
-from baibai_jobs.observability.tradingview import failure_category
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -26,9 +28,12 @@ def main(argv: list[str] | None = None, /) -> int:
         result = retain_capture(args.sqlite, args.capture)
     except Exception as exc:
         # This imports a local capture. Do not echo its content or private path.
-        print(
-            f"TradingView receipt import failed; category={failure_category(exc)}", file=sys.stderr
+        category = (
+            "storage"
+            if isinstance(exc, (TradingViewReceiptError, SQLiteSchemaError, sqlite3.Error))
+            else "internal"
         )
+        print(f"TradingView receipt import failed; category={category}", file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True))
     return 0

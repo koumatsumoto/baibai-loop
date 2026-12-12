@@ -443,8 +443,7 @@ forbidden_modules = [
   "baibai_engine.machine_analysis.observations.external_assessments.reader",
   "baibai_engine.machine_analysis.generation.runners.external_assessment",
   "baibai_engine.cli.external_assessment",
-  "baibai_engine.data_collection.providers.tradingview.client",
-  "baibai_engine.data_collection.providers.tradingview.auth",
+  "baibai_engine.data_collection.providers.tradingview.receipts",
   "baibai_engine.machine_analysis.models",
 ]
 
@@ -456,8 +455,7 @@ forbidden_modules = [
   "baibai_engine.storage",
   "baibai_engine.machine_analysis.observations.financials.edinet_metrics.csv",
   "baibai_engine.machine_analysis.observations.external_assessments.store",
-  "baibai_engine.data_collection.providers.tradingview.client",
-  "baibai_engine.data_collection.providers.tradingview.auth",
+  "baibai_engine.data_collection.providers.tradingview.receipts",
 ]
 
 [[tool.importlinter.contracts]]
@@ -573,7 +571,7 @@ name = "source acquisition and receipt compositions do not enter investment judg
 type = "forbidden"
 source_modules = [
   "baibai_jobs.acquisition.external_assessments",
-  "baibai_jobs.observability.tradingview",
+  "baibai_jobs.maintenance.tradingview_capture",
   "baibai_jobs.acquisition.tradingview.cli",
 ]
 forbidden_modules = [

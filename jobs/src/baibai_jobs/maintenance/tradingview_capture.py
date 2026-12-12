@@ -9,9 +9,11 @@ from typing import Annotated
 from mcp.types import CallToolResult
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from baibai_engine.data_collection.providers.tradingview.receipts import retain_tool_result
+from baibai_engine.data_collection.providers.tradingview.receipts import (
+    TradingViewReceiptError,
+    retain_tool_result,
+)
 from baibai_engine.storage.sqlite.source_cache.schema import validate_current_schema
-from baibai_jobs.observability.tradingview import SourceDataError
 
 type Name = Annotated[str, Field(min_length=1)]
 
@@ -36,7 +38,7 @@ def retain_capture(sqlite_path: Path, capture_path: Path) -> dict[str, object]:
     try:
         capture = NativeToolCapture.model_validate_json(capture_path.read_bytes())
     except (OSError, ValueError):
-        raise SourceDataError("Invalid saved TradingView SDK capture") from None
+        raise TradingViewReceiptError("Invalid saved TradingView SDK capture") from None
     with closing(sqlite3.connect(sqlite_path.resolve().as_uri() + "?mode=rw", uri=True)) as conn:
         validate_current_schema(conn)
         receipt_id = retain_tool_result(
