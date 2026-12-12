@@ -80,6 +80,27 @@ def test_both_observed_endpoints_and_peak_keep_their_value_across_an_interior_ho
     assert g60["coverage"]["unpriced_dates"][state] == [hole.isoformat()]
 
 
+def test_coverage_counts_each_price_once_and_retains_missing_dates_in_calendar_order():
+    prices = dict.fromkeys(DATES[-253:], 100.0)
+    states = dict.fromkeys(prices, "priced")
+    states[DATES[-4]] = "no_trade"
+    states[DATES[-3]] = "mixed"
+    prices[DATES[-5]] = prices[DATES[-2]] = 0.0
+    del states[DATES[-6]]
+    result = observe(prices, states=states).payload
+    coverage = result["observations"]["G252"]["coverage"]
+    assert coverage["row_counts"] == {
+        "priced": 248,
+        "no_trade": 1,
+        "absent": 1,
+        "mixed": 1,
+        "invalid": 2,
+    }
+    assert list(coverage["unpriced_dates"]) == ["no_trade", "absent", "mixed", "invalid"]
+    assert coverage["unpriced_dates"]["invalid"] == [DATES[-5].isoformat(), DATES[-2].isoformat()]
+    assert result["observations"]["R1"]["coverage"]["row_counts"]["priced"] == 1
+
+
 def test_short_history_witness_and_first_observation_unknown():
     prices = {DATES[-8]: 100.0, ASOF: 75.0}
     result = observe(prices).payload

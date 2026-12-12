@@ -70,6 +70,9 @@ def test_wilder_seed_then_recursion_is_not_a_trailing_simple_average():
     assert smoothed["average_gain"] == pytest.approx(13 / 14)
     assert smoothed["average_loss"] == pytest.approx(19 / 28)
     assert smoothed["value"] == pytest.approx(100 * 26 / 45)
+    rebound = rsi_14bar(observed([*prices, prices[-1] - 3, prices[-1], prices[-1]]))
+    assert rebound["average_gain"] == pytest.approx((13 * 13 / 14 + 3) / 14 * 13 / 14)
+    assert rebound["average_loss"] == pytest.approx(19 / 28 * (13 / 14) ** 2)
 
 
 def test_old_invalid_price_invalidates_rsi_but_not_recent_bollinger():

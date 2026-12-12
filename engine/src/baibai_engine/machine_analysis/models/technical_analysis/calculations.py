@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Sequence
-from itertools import pairwise
+from itertools import islice, pairwise
 
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 
@@ -77,12 +77,13 @@ def rsi_14bar(bars: Sequence[PriceBar]) -> dict[str, object]:
         return {**result, "status": "invalid_price"}
     if len(bars) < 15:
         return result
-    changes = [current.price - previous.price for previous, current in pairwise(bars)]
-    gain = statistics.fmean(max(change, 0.0) for change in changes[:14])
-    loss = statistics.fmean(max(-change, 0.0) for change in changes[:14])
-    for change in changes[14:]:
-        gain = (13 * gain + max(change, 0.0)) / 14
-        loss = (13 * loss + max(-change, 0.0)) / 14
+    changes = (current.price - previous.price for previous, current in pairwise(bars))
+    seed = tuple(islice(changes, 14))
+    gain = statistics.fmean(max(change, 0.0) for change in seed)
+    loss = statistics.fmean(max(-change, 0.0) for change in seed)
+    for change in changes:
+        gain = (13 * gain + (change if change > 0 else 0.0)) / 14
+        loss = (13 * loss + (-change if change < 0 else 0.0)) / 14
     # Both-zero is an explicit convention, not a probability or a trading signal.
     value = 50.0 if gain == loss == 0 else 100.0 if loss == 0 else 100 * gain / (gain + loss)
     return {

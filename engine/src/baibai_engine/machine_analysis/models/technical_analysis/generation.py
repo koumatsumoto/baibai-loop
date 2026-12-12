@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Collection, Sequence
 from dataclasses import asdict
 from datetime import date
@@ -15,7 +14,7 @@ from baibai_engine.machine_analysis.models.technical_analysis.calculations impor
 )
 from baibai_engine.machine_analysis.models.technical_analysis.momentum import price_momentum_12_1
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
-from baibai_engine.primitives.json import canonical_json
+from baibai_engine.primitives.json import normalize_json_object
 from baibai_engine.primitives.stocks import normalize_ticker
 
 
@@ -66,10 +65,8 @@ def generate_technical_observations(
         },
         "bollinger_20bar": bollinger_20bar(bars),
         "rsi_14bar": rsi_14bar(bars),
-        "price_momentum": json.loads(
-            canonical_json(
-                asdict(price_momentum_12_1(momentum_bars, trading_dates=trading_dates, as_of=as_of))
-            )
+        "price_momentum": normalize_json_object(
+            asdict(price_momentum_12_1(momentum_bars, trading_dates=trading_dates, as_of=as_of))
         ),
         "price_momentum_revision": "common-calendar-252-21-v2",
         **({"price_path": price_path} if price_path is not None else {}),

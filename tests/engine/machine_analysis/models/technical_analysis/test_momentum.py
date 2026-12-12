@@ -25,6 +25,18 @@ def test_momentum_uses_shared_calendar_endpoints_not_company_observation_indices
     assert result.value == 0.5
 
 
+def test_momentum_handles_unordered_dates_duplicates_and_cutoff():
+    dates = calendar()
+    first, last, as_of = dates[0], dates[-22], dates[-1]
+    dates.extend([first, as_of + timedelta(days=1)])
+    dates.reverse()
+    bars = [PriceBar(first, 100.0, None), PriceBar(last, 125.0, None)]
+    result = price_momentum_12_1(bars, trading_dates=dates, as_of=as_of)
+    assert result.value == 0.25
+    earlier = price_momentum_12_1([], trading_dates=dates, as_of=as_of - timedelta(days=1))
+    assert earlier.status == "insufficient_calendar"
+
+
 def test_missing_exact_endpoint_does_not_fall_back_to_nearby_close():
     dates = calendar()
     bars = [PriceBar(dates[1], 100.0, None), PriceBar(dates[-22], 150.0, None)]
