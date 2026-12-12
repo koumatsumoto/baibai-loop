@@ -41,12 +41,8 @@ def export_calendar_from_native_input(
     return export_dataset_snapshot(
         dataset=JQUANTS_MARKET_CALENDAR,
         source_snapshot=source_snapshot,
-        native_source=NativeL1SourceRef(
-            kind="native_l1",
-            source_id=f"native-l1-{digest[:24]}",
-            sha256=digest,
-            namespace="jquants-market-calendar",
-            key=INPUT_PREFIX + "selections/" + digest + ".json",
+        native_source=NativeL1SourceRef.from_selection(
+            "jquants-market-calendar", prefix=INPUT_PREFIX, digest=digest
         ),
         native_coverage_status=cast(CoverageStatus, coverage),
         object_date_grain="month",

@@ -41,17 +41,12 @@ def export_prices_from_native_input(
     coverage = summary["coverage_status"]
     if coverage not in {"complete", "partial"}:
         raise ValueError("invalid native price coverage")
-    source = NativeL1SourceRef(
-        kind="native_l1",
-        source_id=f"native-l1-{digest[:24]}",
-        sha256=digest,
-        namespace="jquants-price",
-        key=INPUT_PREFIX + "selections/" + digest + ".json",
-    )
     return export_dataset_snapshot(
         dataset=JQUANTS_DAILY_BARS,
         source_snapshot=source_snapshot,
-        native_source=source,
+        native_source=NativeL1SourceRef.from_selection(
+            "jquants-price", prefix=INPUT_PREFIX, digest=digest
+        ),
         native_coverage_status=cast(CoverageStatus, coverage),
         object_date_grain="day",
         mirror_root=mirror_root,
