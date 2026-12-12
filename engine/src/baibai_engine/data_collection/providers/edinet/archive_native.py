@@ -166,11 +166,15 @@ def _read(store: ObjectStore, key: str) -> tuple[bytes, str] | None:
 
 
 class FixedEdinetArchives:
-    def __init__(self, store: ObjectStore, head: dict[str, Any] | bytes) -> None:
+    def __init__(self, store: ObjectStore, head: dict[str, Any] | bytes | _Head) -> None:
         self._store = store
-        self._head = _Head.model_validate_json(
-            head if isinstance(head, bytes) else canonical_json(head)
-        )
+        if type(head) is _Head:
+            # 公開した索引は全要素が検証済みかつ不変なので、そのまま使える。
+            self._head = head
+        else:
+            self._head = _Head.model_validate_json(
+                head if isinstance(head, bytes) else canonical_json(head)
+            )
         self._entries = {item.key: item for item in self._head.archives}
 
     @property
@@ -341,4 +345,4 @@ class EdinetArchiveL1:
                 path.write_bytes(body)
                 self._put(HEAD_KEY, path, body, etag=saved[1] if saved else None)
         pending_path.unlink()
-        return FixedEdinetArchives(self.store, body)
+        return FixedEdinetArchives(self.store, candidate)

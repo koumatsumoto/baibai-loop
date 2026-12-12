@@ -15,6 +15,7 @@ from baibai_engine.data_collection.providers.edinet.archive_native import (
 )
 from baibai_engine.data_collection.providers.edinet.facts_scope import FactsScope
 from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
+from baibai_engine.storage.json import canonical_json
 from baibai_engine.storage.objects.r2 import (
     Boto3R2Store,
     LakeCASConflict,
@@ -87,6 +88,22 @@ def test_first_retained_bytes_day_and_type_identity(tmp_path):
     assert (tmp_path / "pending.json").exists()
     with pytest.raises(LakePublishError, match="resume_work"):
         writer.publish([])
+
+
+def test_published_archive_index_matches_a_fresh_read_and_is_independent(tmp_path):
+    writer, store = owner(tmp_path)
+    first = archive()
+    fixed = writer.publish([first, archive(source_type=5)], scope=FactsScope(since=AT.date()))
+    snapshot = store.get_bytes(HEAD_KEY)
+    restored = writer.freeze()
+    fixed.value()["archives"].clear()
+    writer.publish([archive("S100NEXT")])
+
+    assert canonical_json(fixed.value()) == snapshot
+    assert fixed.identity == restored.identity
+    assert fixed.scope == restored.scope
+    assert fixed.metadata("S100ONE", 1) == restored.metadata("S100ONE", 1) == first.metadata
+    assert ("S100NEXT", 1) not in fixed.archive_keys
 
 
 def test_legacy_day_is_not_promoted_to_a_receipt_timestamp(tmp_path):
