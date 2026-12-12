@@ -11,7 +11,7 @@ function lazyPage(load: () => Promise<{ default: ComponentType }>) {
 export const applicationRoutes: RouteObject[] = [{
   element: <AppLayout />,
   children: [
-    { index: true, element: <Navigate replace to="/opportunities/jp" /> },
+    { index: true, element: <Navigate replace to="/portfolio" /> },
     { path: '/opportunities/:market', element: lazyPage(() => import('./pages/OpportunityPage').then((m) => ({ default: m.OpportunityPage }))) },
     { path: '/portfolio', element: lazyPage(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))) },
     { path: '*', element: <main className="p-6">ページが見つかりません。</main> },

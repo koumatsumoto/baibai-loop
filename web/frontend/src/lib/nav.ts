@@ -16,10 +16,13 @@ interface NavTab {
 }
 
 export const NAV_TABS: readonly NavTab[] = [
-  { to: '/portfolio', label: '資産状況', activeHref: (pathname) => matchPath('/portfolio', pathname) ? '/portfolio' : undefined },
+  {
+    to: '/portfolio', label: '資産状況', activeHref: (pathname) =>
+      pathname === '/' || matchPath('/portfolio', pathname) ? '/portfolio' : undefined,
+  },
   {
     to: '/opportunities/jp', label: '割安評価', activeHref: (pathname) =>
-      pathname === '/' || matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
+      matchPath('/opportunities/jp', pathname) ? '/opportunities/jp'
         : matchPath('/opportunities/us', pathname) ? '/opportunities/us' : undefined,
   },
 ]
