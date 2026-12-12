@@ -19,6 +19,17 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     company_models = tuple(
         row.model_copy(update={"subject": subject}) for row in seed.models if row.subject == "1234"
     )
+    # 両方の取得経路が同じ立会・連結範囲の相違を伝え、米国や別のモデルに転記しない。
+    financial = next(m for m in company_models if m.model_id == "company_financials")
+    financial.payload.update(
+        earnings_price={"price_date": "2026-10-22"},
+        expected_price_date="2026-10-23",
+        financial={
+            "edinet_reported_balances": {"consolidation_basis": "consolidated"},
+            "book_equity": {"statement_basis": "nonconsolidated"},
+            "net_cash_to_market_cap": 0,
+        },
+    )
     sector_model = GeneratedModel(
         subject=sector,
         model_id="industry_trends",
@@ -87,9 +98,22 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         "probability_of_gain",
     }.isdisjoint(packet)
     assert main([*args, subject, "--model", "company_financials"]) == 0
-    assert json.loads(capsys.readouterr().out)["observation"] == fixed.result(
-        "company_financials", subject
-    ).model_dump(mode="json")
+    single = json.loads(capsys.readouterr().out)
+    assert single["observation"] == financial.model_dump(mode="json")
+    assert single["observation"] in packet["models"]
+    for result in (packet, single):
+        if market == "JP":
+            assert result["valuation_price_warning"]["observed_price_date"] == "2026-10-22"
+            assert result["valuation_scope_warning"]["affected_ratios"] == [
+                "net_cash_to_market_cap"
+            ]
+        else:
+            assert "valuation_price_warning" not in result
+            assert "valuation_scope_warning" not in result
+    assert main([*args, subject, "--model", "technical_analysis"]) == 0
+    technical = json.loads(capsys.readouterr().out)
+    assert "valuation_price_warning" not in technical
+    assert "valuation_scope_warning" not in technical
     assert main([*args, "missing-issuer"]) == 1
     assert "no saved issuer observation" in capsys.readouterr().err
 

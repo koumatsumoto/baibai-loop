@@ -107,6 +107,7 @@ def _cash_flow_evidence(
 
 
 def _evidence(args: argparse.Namespace) -> dict[str, object]:
+    from baibai_engine.investment_judgment.workflow.generated_inputs import valuation_warnings
     from baibai_engine.machine_analysis.generation.query import (
         read_research_model_inputs,
         stream_generation_subjects,
@@ -126,24 +127,12 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             raise ValueError("generation not found for the requested market")
         if not any(model.subject == args.subject for model in scope.models):
             raise ValueError("no saved issuer observation for this subject")
+        financial = scope.result("company_financials", args.subject)
         return {
             "market": scope.market,
             "subject": args.subject,
-            **(
-                _cash_flow_evidence(
-                    scope,
-                    next(
-                        (
-                            m
-                            for m in scope.models
-                            if m.subject == args.subject and m.model_id == "company_financials"
-                        ),
-                        None,
-                    ),
-                )
-                if args.edinet_cash_flow
-                else {}
-            ),
+            **valuation_warnings(scope.market, financial),
+            **(_cash_flow_evidence(scope, financial) if args.edinet_cash_flow else {}),
             **scope.model_dump(
                 mode="json",
                 include={"generation_id", "as_of", "evaluation_time", "subject_plan", "models"},
@@ -171,6 +160,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             "as_of": metadata.as_of.isoformat(),
             "evaluation_time": metadata.evaluation_time.isoformat(),
             "observation": model.model_dump(mode="json"),
+            **valuation_warnings(metadata.market, model),
             **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
         }
 
