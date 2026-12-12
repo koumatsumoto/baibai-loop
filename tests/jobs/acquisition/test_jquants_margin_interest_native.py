@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import date, timedelta
 
 import pytest
@@ -326,7 +327,7 @@ def test_weekly_cold_read_verifies_friday_pack_outside_output(tmp_path):
     )
     healthy = tmp_path / "current-healthy.sqlite"
     materialize_saved_input(store, saved, output=healthy)
-    with sqlite3.connect(healthy) as conn:
+    with closing(sqlite3.connect(healthy)) as conn:
         assert conn.execute("SELECT day FROM jquants_market_calendar").fetchall() == [
             (thursday.isoformat(),)
         ]
@@ -430,7 +431,7 @@ def test_cold_rebuild_keeps_weekly_daily_fields_without_newest_heads_or_prices(t
     result = materialize_saved_input(store, saved, output=output)
     assert result["weekly_rows"] == result["daily_rows"] == 1
     assert result["coverage_status"] == "complete"
-    with sqlite3.connect(output) as con:
+    with closing(sqlite3.connect(output)) as con:
         assert (
             con.execute("SELECT publication_date FROM jquants_all_issues_daily_margin").fetchone()[
                 0
@@ -453,7 +454,7 @@ def test_cold_final_week_empty_keeps_native_fulfillment_separate_from_l2_coverag
     result = materialize_saved_input(store, saved, output=output)
     assert result["coverage_status"] == "partial"
     assert result["unresolved_days"] == [week.isoformat()]
-    with sqlite3.connect(output) as conn:
+    with closing(sqlite3.connect(output)) as conn:
         assert conn.execute(
             "SELECT status,record_count FROM source_coverage WHERE source='jquants_weekly_margin'"
         ).fetchone() == ("ok", 0)
