@@ -57,15 +57,24 @@ Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOK
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}" \
-  --jq '{id, head_sha, run_attempt, status, conclusion}'
+  --jq '{id, html_url, event, head_sha, run_attempt, status, conclusion, created_at}'
 ```
 
 GETが成功しても実行が完了したとは限らない。`status: completed` と `conclusion` を読み、表示された `run_attempt` を `ATTEMPT` に指定して上表のジョブを確認する。`scope=saved-inputs` で `us-market` がスキップされるのは正常。
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}/attempts/${ATTEMPT:?対象のattempt番号を指定}/jobs" \
-  --jq '.jobs[] | {name, status, conclusion, failed_steps: [.steps[]? | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name]}'
+  --jq '.jobs[] | {name, html_url, status, conclusion, started_at, completed_at,
+    failed_steps: [.steps[]? | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .name],
+    timings: ([.steps[]? | select(.started_at and .completed_at and .conclusion != "skipped") |
+      {number, name, started_at, seconds: ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601))}] | sort_by(-.seconds))}'
 ```
+
+**所要時間の読み方（UTC）**
+
+- 共通日次の定期実行では、対象の定期枠から `created_at` までがrunの作成遅延。初回に限り、`created_at` から各ジョブの `started_at` までが開始待ち。先行runの待ちも含み、runner待ちとは限らない。再実行の `created_at` は初回のまま。
+- ジョブの実行は `started_at` から `completed_at` まで。並列ジョブは合算せず、スキップを除く最後の終了までを見る。
+- `timings` は完了した工程を所要秒数の長い順に示す。統合ログの `elapsed_seconds` は親工程に足さない。銘柄評価の公開・読み戻しは別runで測る。比較には `html_url` と対象日・取得範囲を添え、同条件の成功例を使う。
 
 `failed_steps` は失敗・取消・時間切れになった工程名。空でも未実行の工程は成功ではない。`daily` で失敗したのが保有Web表示だけなら、対象attemptのMachine公開・受領の確定（seal）・lease解放を確認し、[表示だけを再開する](#web-serving)。日次やAppを再送しない。市場ごとの新規採用か前回分の保持かは、ジョブの成否ではなく公開結果で判断する。`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
 
