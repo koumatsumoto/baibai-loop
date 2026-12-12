@@ -16,12 +16,12 @@ from pydantic import JsonValue
 
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
     require_visible_full_day_scopes,
+    verify_migrated_full_day_receipts,
 )
 from baibai_engine.data_collection.providers.jquants.short_sale_reports_native import (
     FixedShortSaleReportsL1,
     ShortSaleReportsL1,
     read_short_sale_requests,
-    verify_migrated_short_sale_receipts,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.full_day_inputs import (
@@ -226,17 +226,8 @@ def model_input(
         scopes=scopes,
     )
     with closing(open_connection(market)) as connection, connection:
-        retained_ids = tuple(
-            row[0]
-            for row in connection.execute(
-                "SELECT DISTINCT request_id FROM jquants_source_pages "
-                "WHERE source='short_sale_reports'"
-            )
-        )
-        verify_migrated_short_sale_receipts(
-            connection,
-            retained_ids,
-            {identity: receipt["fingerprint"] for identity, receipt in head["receipts"].items()},
+        verify_migrated_full_day_receipts(
+            connection, head["receipts"], fixed_type=FixedShortSaleReportsL1
         )
         connection.execute(
             "DELETE FROM source_coverage WHERE source=?", (SHORT_SALE_REPORT_SOURCE,)
