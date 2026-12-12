@@ -431,7 +431,7 @@ def test_pending_publication_blocks_http_and_existing_stage_recovers_exact_recei
     assert result["receipt_count"] == 1
     assert tuple(cold.freeze().iter_receipts()) == tuple(pending)
     assert "coordination/market-sources/edinet-list-native-failed/integrated.json" in store.values
-    # An acknowledgement retry neither GETs nor invents a new UUID/clock.
+    # 再確定は保存済みの引き渡しから行い、受領IDと受領時刻は変えない。
     commit_stage(EdinetListL1(store, tmp_path / "retry"), store, "edinet-list-native-failed")
     assert tuple(cold.freeze().iter_receipts()) == tuple(pending)
 

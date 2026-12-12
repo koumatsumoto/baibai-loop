@@ -41,6 +41,7 @@ from baibai_engine.data_collection.providers.edinet.models import (
     EdinetRateLimitError,
     EdinetResponse,
 )
+from baibai_engine.data_collection.transport.http import AcquisitionDeadlineExceeded
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.edinet_inputs import read_edinet_input
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
@@ -187,15 +188,32 @@ def test_annual_route_keeps_known_zip_during_list_gap_and_resumes_missing_only(
     assert owner.freeze().metadata("S100ONE", 1) == original
 
 
-def test_later_rate_limit_keeps_prior_native_original_and_failure_status(tmp_path, monkeypatch):
-    owner, client, directory, output, argv, _ = native_cli(tmp_path, monkeypatch)
-    response = client.fetch_archive.return_value
-    client.fetch_archive.side_effect = [response, EdinetRateLimitError("limited")]
+@pytest.mark.parametrize(
+    ("group", "failure"),
+    [
+        ("edinet-metrics", AcquisitionDeadlineExceeded),
+        ("edinet-facts", AcquisitionDeadlineExceeded),
+        ("edinet-facts", EdinetRateLimitError),
+    ],
+)
+def test_interrupted_archive_batch_keeps_the_first_original_without_legacy_stage(
+    tmp_path, monkeypatch, capsys, group, failure
+):
+    owner, client, directory, output, argv, _ = native_cli(tmp_path, monkeypatch, group=group)
+    client.fetch_archive.side_effect = [client.fetch_archive.return_value, failure("stop")]
     assert source_handoff.main(argv) == 1
-    assert len(owner.freeze().archive_keys) == 1
-    assert owner.freeze().scope.doc_ids == frozenset({"S100ONE", "S100TWO"})
+    assert client.fetch_archive.call_count == 2
+    first, second = client.fetch_archive.call_args_list
+    assert json.loads(capsys.readouterr().out)["failed"] == [
+        {"doc_id": second.args[0], "reason": failure.__name__}
+    ]
+    fixed = owner.freeze()
+    assert fixed.archive_keys == {first.args}
+    if group == "edinet-facts":
+        assert fixed.scope.doc_ids == frozenset({"S100ONE", "S100TWO"})
     assert output.read_text().splitlines() == ["stage_ready=false", "native_l1=true"]
     assert not (directory / "receipts.sqlite").exists()
+    assert not (tmp_path / "absent-market.sqlite").exists()
 
 
 @pytest.mark.parametrize(

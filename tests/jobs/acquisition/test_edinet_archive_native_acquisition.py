@@ -107,7 +107,7 @@ def test_metrics_gets_ignore_l2_and_do_not_retrieve_retained_zip_bodies(tmp_path
 
 @pytest.mark.parametrize("lookback", [1, 540])
 @pytest.mark.parametrize("missing_kind", ["unreceived", "failed"])
-def test_missing_list_days_do_not_block_known_metric_originals_or_complete_l2(
+def test_missing_list_days_allow_known_csv_acquisition_but_defer_l2(
     tmp_path, lookback, missing_kind
 ):
     from baibai_engine.machine_analysis.observations.financials.edinet_integration import (
