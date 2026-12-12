@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
+from pydantic import ValidationError
 from tests.helpers.external_assessment_observations import RECEIVED, rating, valuation
 
 from baibai_engine.cli.external_assessment import main
@@ -237,58 +238,14 @@ assert "baibai_engine.machine_analysis.observations.external_assessments.store" 
     )
 
 
-def test_saved_tradingview_revisions_are_read_without_reinterpretation(tmp_path):
-    path = tmp_path / "market.sqlite"
-    from baibai_engine.machine_analysis.observations.external_assessments.history import (
-        TradingViewHistory,
-        TradingViewObservation,
-    )
-
-    stored = TradingViewHistory(
-        latest=TradingViewObservation(
-            snapshot_date=RECEIVED.astimezone(ZoneInfo("Asia/Tokyo")).date(),
-            ticker="1234",
-            provider_symbol="TSE:1234",
-            fetched_at_utc=RECEIVED,
-            fetch_status="ok",
-            eps_forecast_next_fy=10,
-            quote_close=100,
-        )
-    )
-    historical = read(path, RECEIVED).model_dump(mode="json")
-    historical.update(
-        method_version="same-series-v8-tradingview-receipts",
-        tradingview={
-            "inputs": stored.model_dump(mode="json"),
-            "availability": "forecast_fields_present",
-            "forecast_fields": ["eps_forecast_next_fy"],
-            "comparison_basis": "metric_period_mapping_unconfirmed",
-        },
-    )
-    assert ExternalAssessment.model_validate(historical).model_dump(mode="json") == historical
-
-    # V5 recorded an explicit exclusion, V7 recorded its own comparisons.
-    historical.update(
-        method_version="same-series-v5-no-tradingview",
-        tradingview={
-            "inputs": {"latest": None, "previous": None},
-            "availability": "excluded_by_source_terms",
-            "forecast_fields": [],
-            "comparisons": [],
-        },
-    )
-    assert ExternalAssessment.model_validate(historical).model_dump(mode="json") == historical
-    historical["method_version"] = "same-series-v7"
-    historical["tradingview"]["availability"] = "not_observed"
-    historical["tradingview"]["comparisons"] = [
-        {"metric": "eps_forecast_next_fy", "state": "not_observed", "reason": "no_observation"}
-    ]
-    recorded = ExternalAssessment.model_validate(historical).tradingview
-    assert [c.reason for c in recorded.comparisons] == ["no_observation"]
-    assert "comparison_basis" not in recorded.model_dump()
-    historical.pop("tradingview")
-    with pytest.raises(ValueError, match="TradingView section differs"):
-        ExternalAssessment.model_validate(historical)
+def test_only_current_comparisons_are_valid_model_inputs(tmp_path):
+    current = read(tmp_path / "market.sqlite", RECEIVED)
+    payload = current.model_dump(mode="json")
+    assert ExternalAssessment.model_validate(payload) == current
+    with pytest.raises(ValidationError):
+        ExternalAssessment.model_validate({**payload, "method_version": "other"})
+    with pytest.raises(ValidationError):
+        ExternalAssessment.model_validate({**payload, "tradingview": None})
 
 
 def test_current_show_and_population_ignore_retired_tradingview(tmp_path, monkeypatch, capsys):

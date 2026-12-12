@@ -185,7 +185,7 @@ def test_eligible_price_survives_missing_eps_without_borrowing_either_neighbors_
     assert model.model_valuations[0].inputs.previous == decode_attempt((past,))
 
 
-def test_historical_and_current_methods_remain_distinct_immutable_ledger_payloads(tmp_path):
+def test_single_cutoff_and_day_pair_keep_distinct_payloads_in_runs(tmp_path):
     db, ledger = tmp_path / "market.sqlite", tmp_path / "runs.sqlite"
     r = receipt("7203")
     price = decode_attempt((r,))
@@ -196,14 +196,14 @@ def test_historical_and_current_methods_remain_distinct_immutable_ledger_payload
         eps = monex_generation.read_generation_monex_eps(
             conn, latest={"7203": price}, cutoff=NOW, as_of=price.snapshot_date
         )["7203"]
-    legacy = read_observations(db, "7203", NOW)
+    single = read_observations(db, "7203", NOW)
     daily = read_observation_population(
         db,
         tickers=("7203",),
         cutoff=NOW,
         monex_window=MonexGenerationWindow(as_of=price.snapshot_date, received_through=NOW),
     )["7203"]
-    simple = analyze(legacy, evaluated_at=NOW)
+    simple = analyze(single, evaluated_at=NOW)
     current = analyze(daily, evaluated_at=NOW, monex_fiscal_eps=eps)
     assert current.monex_fiscal_eps == eps
     comparisons = current.model_valuations[0].comparisons
@@ -212,29 +212,7 @@ def test_historical_and_current_methods_remain_distinct_immutable_ledger_payload
         assert metric.latest_value == metric.previous_value == 1234
         assert metric.state == "not_comparable"
         assert metric.delta is None
-    archived = {
-        "inputs": {"latest": None, "previous": None},
-        "availability": "not_observed",
-        "forecast_fields": [],
-        "comparison_basis": "metric_period_mapping_unconfirmed",
-    }
     models = [
-        (
-            version,
-            ExternalAssessment.model_validate(
-                {
-                    "tradingview": archived,
-                    **result.model_dump(mode="json"),
-                    "method_version": version,
-                }
-            ),
-        )
-        for version, result in (
-            ("same-series-v8-tradingview-receipts", simple),
-            ("same-series-v9-monex-fiscal-eps", current),
-            ("same-series-v10-monex-asof-pair", current),
-        )
-    ] + [
         (SINGLE_CUTOFF_METHOD_VERSION, simple),
         (MONEX_DAY_PAIR_METHOD_VERSION, current),
     ]
