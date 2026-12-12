@@ -12,7 +12,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.history im
     AnalystRatingHistory,
     ModelValuationHistory,
     QuantsScoreHistory,
-    TradingViewHistory,
     latest_monex,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.identity import (
@@ -23,7 +22,6 @@ from baibai_engine.machine_analysis.observations.external_assessments.models imp
     MonexEPSReceipt,
 )
 
-METHOD_VERSION = "same-series-v4"
 SINGLE_CUTOFF_METHOD_VERSION = "same-series-v11-no-tradingview"
 MONEX_DAY_PAIR_METHOD_VERSION = "same-series-v11-monex-asof-pair-no-tradingview"
 _CURRENT_METHOD_VERSIONS = {SINGLE_CUTOFF_METHOD_VERSION, MONEX_DAY_PAIR_METHOD_VERSION}
@@ -67,26 +65,6 @@ class QuantsScoreAssessment(FrozenModel):
     comparisons: tuple[MetricComparison, ...]
 
 
-class _TradingViewInputs(FrozenModel):
-    inputs: TradingViewHistory
-    availability: Literal[
-        "not_observed",
-        "unresolved",
-        "all_null",
-        "forecast_fields_present",
-        "excluded_by_source_terms",
-    ]
-    forecast_fields: tuple[str, ...]
-
-
-class TradingViewReceipts(_TradingViewInputs):
-    comparison_basis: Literal["metric_period_mapping_unconfirmed"]
-
-
-class SavedTradingViewComparisons(_TradingViewInputs):
-    comparisons: tuple[MetricComparison, ...]
-
-
 class OriginReference(FrozenModel):
     distributor: str
     kind: str
@@ -104,33 +82,24 @@ class ExternalAssessment(FrozenModel):
     ticker: str
     cutoff: datetime
     evaluated_at: datetime
-    method_version: str = METHOD_VERSION
+    method_version: str
     model_valuations: tuple[ModelValuationAssessment, ...]
     analyst_ratings: tuple[AnalystRatingAssessment, ...]
     quants_scores: tuple[QuantsScoreAssessment, ...]
-    tradingview: TradingViewReceipts | SavedTradingViewComparisons | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
     origin_groups: tuple[OriginGroup, ...]
     minkabu: AnalystForecastHistory = Field(default_factory=AnalystForecastHistory)
     monex_fiscal_eps: MonexEPSReceipt | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
-    def fiscal_eps_matches_price_original(self) -> Self:
-        if (self.tradingview is None) != (self.method_version in _CURRENT_METHOD_VERSIONS):
-            raise ValueError("TradingView section differs from the external assessment revision")
+    def current_comparison(self) -> Self:
+        if self.method_version not in _CURRENT_METHOD_VERSIONS:
+            raise ValueError("unsupported external assessment method_version")
         eps = self.monex_fiscal_eps
         if eps is None:
             return self
         anchor = latest_monex(item.inputs for item in self.model_valuations)
         if (
-            self.method_version
-            not in {
-                "same-series-v9-monex-fiscal-eps",
-                "same-series-v10-monex-asof-pair",
-                *_CURRENT_METHOD_VERSIONS,
-            }
-            or anchor is None
+            anchor is None
             or (eps.ticker, anchor.ticker) != (self.ticker, self.ticker)
             or eps.source_url != monex_public_url(self.ticker)
             or anchor.source_url != eps.source_url

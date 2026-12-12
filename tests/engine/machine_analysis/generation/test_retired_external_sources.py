@@ -1,4 +1,4 @@
-"""新規計算は廃止値を採用せず、保存済みモデルと有限L3投影は読める。"""
+"""現在の比較で使わない提供元の値は読み込まず、受領履歴はそのまま保つ。"""
 
 from datetime import timedelta
 
@@ -7,36 +7,18 @@ from tests.helpers.external_assessment_observations import RECEIVED, rating, val
 from baibai_engine.machine_analysis.generation.runners.external_assessment import (
     generate_external_assessment,
 )
-from baibai_engine.machine_analysis.models.external_assessment.models import ExternalAssessment
 from baibai_engine.machine_analysis.observations.external_assessments.history import (
-    AnalystForecastHistory,
-    AnalystRatingHistory,
     ModelValuationHistory,
     ObservationHistory,
     QuantsScoreHistory,
 )
 from baibai_engine.machine_analysis.observations.external_assessments.models import (
-    AnalystForecastObservation,
     QuantsScoreObservation,
 )
 
 
 def test_new_generation_drops_retired_values_without_altering_inputs_or_survivors():
     cutoff = RECEIVED + timedelta(days=30)
-    forecast = AnalystForecastObservation(
-        ticker="1234",
-        fetched_at_utc=RECEIVED,
-        source_url="https://example.invalid/minkabu",
-        parser_version="saved-1",
-        display_as_of_date="2026-10-10",
-        target_price_yen=1500,
-        strong_buy_count=0,
-        buy_count=2,
-        analyst_eps_yen=0,
-        origin=None,
-        share_basis=None,
-    )
-    legacy_ratings = AnalystRatingHistory(latest=rating(origin="IFIS", rating_count=0))
     history = ObservationHistory(
         ticker="1234",
         cutoff=cutoff,
@@ -68,52 +50,6 @@ def test_new_generation_drops_retired_values_without_altering_inputs_or_survivor
         if group.origin == "IFIS"
     } == {("monex", "consensus_target")}
     assert history.model_dump_json() == before
-
-    # A saved v6 result is decoded, never regenerated with today's source policy.
-    old_payload = dict(
-        ticker="1234",
-        cutoff=cutoff,
-        evaluated_at=cutoff,
-        model_valuations=[],
-        quants_scores=[],
-        origin_groups=[],
-        tradingview={
-            "inputs": {},
-            "availability": "not_observed",
-            "forecast_fields": [],
-            "comparisons": [],
-        },
-        method_version="same-series-v6",
-        analyst_ratings=[
-            {
-                "distributor": "rakuten",
-                "inputs": legacy_ratings.model_dump(mode="json"),
-                "comparison": {
-                    "metric": "rating",
-                    "state": "first_observation",
-                    "latest_value": 3.5,
-                    "latest_count": 0,
-                },
-            }
-        ],
-        minkabu=AnalystForecastHistory(latest=forecast).model_dump(mode="json"),
-    )
-    saved = ExternalAssessment.model_validate(old_payload)
-    original = saved.model_dump_json()
-    assert ExternalAssessment.model_validate_json(original).model_dump_json() == original
-    assert saved.minkabu.latest.strong_buy_count == 0
-    assert saved.minkabu.latest.buy_count == 2
-    assert saved.minkabu.latest.origin is None
-    assert saved.minkabu.latest.share_basis is None
-    assert saved.analyst_ratings[0].distributor == "rakuten"
-    assert saved.analyst_ratings[0].comparison.latest_count == 0
-    # Older payloads omitted the revision/forecast slot. Their old defaults stay old.
-    old_payload.pop("method_version")
-    old_payload.pop("minkabu")
-    oldest = ExternalAssessment.model_validate(old_payload)
-    assert oldest.method_version == "same-series-v4"
-    assert oldest.minkabu.latest is None
-    assert oldest.analyst_ratings == saved.analyst_ratings
 
 
 def test_current_reads_only_use_active_sources_and_leave_all_observations_intact(
