@@ -55,7 +55,7 @@ export function OpportunityDetail({ item }: { item: OpportunityItem }) {
             </div>
             <div><dt>推定1株価値</dt><dd>{item.current_value_per_share == null ? '未算出' : formatLocalAmount(item.current_value_per_share, currency)}</dd></div>
             {item.value_discount != null && <div><dt>割安度（価値比）</dt><dd>{formatFraction(item.value_discount)}</dd></div>}
-            {item.value_upside != null && <div><dt>上昇余地（価格比）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
+            {item.value_upside != null && <div><dt>推定価値までの差（価格比）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
             {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd>{formatLocalAmount(item.expected_profit_per_share, currency)}</dd></div>}
             {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd>{formatFraction(item.expected_return)}</dd></div>}
             {item.probability_of_gain != null && (
