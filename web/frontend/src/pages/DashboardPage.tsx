@@ -30,10 +30,10 @@ function holdingQuantityNotice(unresolved: boolean): string | null {
 }
 
 const HINT = {
-  allocation: '「現金」は台帳の現金から未約定の買付分を除いた額です。売却代金は約定時に加えるため、受渡済みの金額や証券会社の買付余力とは異なる場合があります。',
-  holdings: '保有中の各銘柄の取得原価・保存終値・評価損益。未評価とゼロを区別して示す。各銘柄と合計はそれぞれ円に丸めるため、表示額を足すと合計と異なる場合がある。損益率には丸め前の評価額を使う。',
-  reservations: '報告済みの未約定注文。買付だけ資金を予約し、売付の見込代金は現金に加えません。約定・取消・失効は次の明示報告で更新します。',
-  outcomes: '時間加重収益率は、入出金をその日の初めに反映し、日々の収益率を複利でつないだものです。表示は比較期間の累計で、年率ではありません。',
+  allocation: '現金は買付予約分を除き、売却代金は約定時に加算します。受渡後の残高や証券会社の買付余力とは異なる場合があります。',
+  holdings: '評価額と損益は銘柄別・合計別に円単位で丸めます。損益率は丸め前の評価額で計算します。',
+  reservations: '買付分だけ現金を予約します。売却代金は約定前の現金に含めません。約定・取消・失効は報告後に反映します。',
+  outcomes: '時間加重収益率は入出金を日初に反映し、日々の収益率を複利でつなぎます。年率ではありません。',
 } as const
 
 // Keep the totals and holding/return tables available if the optional chart chunk is unavailable.
@@ -82,14 +82,14 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
             <Alert className="mt-2">
               <CircleAlert />
               <AlertTitle>{data.holding_quantity_unresolved === true
-                ? '全売却後の保有株数を確認できません。台帳の現金・未約定注文は表示しています。'
-                : '市場評価を読み込めません。台帳に記録された情報は表示しています。'}</AlertTitle>
+                ? '全売却後の保有株数を確認できません。'
+                : '市場評価を読み込めません。'}</AlertTitle>
               <AlertDescription>{data.valuation_error}</AlertDescription>
             </Alert>
           )}
           {unvaluedHoldings.length > 0 && (
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground" role="status">
-              一部の保有株式が未評価のため、総資産・評価損益・資産配分を表示できません。未評価: {unvaluedHoldings.map((holding) => holding.ticker).join('、')}
+              未評価: {unvaluedHoldings.map((holding) => holding.ticker).join('、')}。総資産・評価損益・資産配分を表示できません。
             </p>
           )}
           <div className="relative mx-auto min-h-[230px] w-full max-w-[360px] flex-1">
@@ -152,7 +152,8 @@ export function PortfolioAllocationCard({ data }: { data: DashboardView }) {
 function warningCopy(warning: WarningView) {
   const actual = formatPct(warning.actual_pct, { digits: 2 })
   const threshold = formatPct(warning.warning_pct, { digits: 2 })
-  const concentration = `保有時価と買付予約額を合わせた総資産比：${actual}（目安 ${threshold}）。丸め前の比率で目安を上回っています。`
+  // The unrounded ratio triggered the warning even if both labels round to the same value.
+  const concentration = `保有時価＋買付予約額は総資産の${actual}（目安 ${threshold}）。${actual === threshold ? '丸め前は目安を超過。' : ''}`
   if (warning.code === 'portfolio.ticker-concentration') {
     return {
       title: `銘柄集中度 · ${warning.key}`,
@@ -162,19 +163,19 @@ function warningCopy(warning: WarningView) {
   if (warning.code === 'portfolio.sector-concentration') {
     return {
       title: `業種集中度 · ${warning.key}`,
-      description: `${concentration}同業種への追加購入時に確認してください。`,
+      description: concentration,
     }
   }
   if (warning.code === 'portfolio.common_factor-concentration') {
     return {
       title: `共通要因の集中度 · ${warning.key}`,
-      description: `${concentration}同じリスク要因への追加投資時に確認してください。`,
+      description: concentration,
     }
   }
   if (warning.code === 'portfolio.dry-powder') {
     return {
       title: '台帳の未予約現金',
-      description: `未予約現金の総資産比：${actual}（目安 ${threshold}）。丸め前の比率で目安を下回っています。新規購入前に証券会社の発注可能額を確認してください。`,
+      description: `総資産の${actual}（目安 ${threshold}）。${actual === threshold ? '丸め前は目安未満。' : ''}発注可能額は証券会社で確認してください。`,
     }
   }
   return {
@@ -208,7 +209,7 @@ function PortfolioWarnings({ warnings }: { warnings: WarningView[] }) {
   )
 }
 
-export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityUnresolved, unrealizedPnlYen, unrealizedPnlPct }: {
+export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityUnresolved: recordedOnly, unrealizedPnlYen, unrealizedPnlPct }: {
   holdings: HoldingView[]
   warnings: WarningView[]
   ledgerAsOf?: string | null
@@ -216,17 +217,14 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
   unrealizedPnlYen: number | null
   unrealizedPnlPct: number | null
 }) {
-  const quantityNotice = holdingQuantityNotice(quantityUnresolved)
-  const recordedOnly = quantityNotice !== null
   const marketPriceAsOf = useMemo(() => {
     const values = Array.from(new Set(holdings.map((holding) => holding.market_price_as_of)))
     return values.length === 1 ? values[0] : null
   }, [holdings])
 
   return (
-    // The asset card states the shared valuation basis. Per-row dates show a mixed basis.
     <SectionCard
-      description={quantityNotice === null ? undefined : `${quantityNotice} 実際の保有銘柄・株数を確定した一覧ではありません。`}
+      description={recordedOnly ? '保有銘柄・株数は未照合です。' : undefined}
       hint={recordedOnly ? undefined : HINT.holdings}
       meta={(
         <div className="flex flex-wrap items-center justify-end gap-3">
@@ -238,14 +236,11 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
               : <YenAmount className="font-semibold" sign tone="pnl" value={unrealizedPnlYen} />}
             <PctBadge className="text-xs" tone="pnl" value={unrealizedPnlPct} />
           </div>
-          <div className="flex flex-col items-end gap-1">
-            <TradingViewWatchlistExportButton
-              filename={`${recordedOnly ? 'recorded-holdings' : 'holdings'}${ledgerAsOf ? `-${formatJstDateTime(ledgerAsOf).slice(0, 10)}` : ''}-tradingview.txt`}
-              label={recordedOnly ? '表示中の銘柄のみをTradingView用TXTに出力' : '保有銘柄をTradingView用TXTに出力'}
-              tickers={holdings.map((holding) => holding.ticker)}
-            />
-            <a className="text-xs text-muted-foreground underline" href="https://www.tradingview.com/support/solutions/43000487233-how-to-import-or-export-a-watchlist/" rel="noopener noreferrer" target="_blank">TradingViewでの取り込み方法</a>
-          </div>
+          <TradingViewWatchlistExportButton
+            filename={`${recordedOnly ? 'recorded-holdings' : 'holdings'}${ledgerAsOf ? `-${formatJstDateTime(ledgerAsOf).slice(0, 10)}` : ''}-tradingview.txt`}
+            label={recordedOnly ? 'TradingView用TXT（表示分のみ）' : 'TradingView用TXT出力'}
+            tickers={holdings.map((holding) => holding.ticker)}
+          />
         </div>
       )}
       title={recordedOnly ? '台帳上の保有記録' : '保有銘柄'}
@@ -256,7 +251,10 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
             <TableHead className="pl-5 sm:pl-6">銘柄</TableHead>
             <TableHead>業種</TableHead>
             <TableHead className="text-right">{recordedOnly ? '記録株数' : '数量'}</TableHead>
-            <TableHead className="text-right">取得 / 保存終値</TableHead>
+            <TableHead className="text-right">
+              1株あたり
+              {marketPriceAsOf && <span className="block text-xs">終値 <time dateTime={marketPriceAsOf}>{marketPriceAsOf.slice(0, 10)}</time></span>}
+            </TableHead>
             <TableHead className="text-right">評価額 / 損益</TableHead>
             <TableHead className="w-12 pr-5 text-right sm:pr-6"><span className="sr-only">チャート</span></TableHead>
           </TableRow>
@@ -273,8 +271,8 @@ export function HoldingsTable({ holdings, warnings, ledgerAsOf = null, quantityU
                 <TableCell className="text-muted-foreground">{holding.sector}</TableCell>
                 <TableCell className="text-right font-mono tabular-nums">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
                 <TableCell className="text-right">
-                  <span className="flex items-baseline justify-end gap-2 font-mono text-sm tabular-nums text-muted-foreground"><span className="text-[10px] font-medium">取得</span>{averageCostYen === null ? EMPTY : formatUnitPriceYen(averageCostYen)}</span>
-                  <span className="mt-1 flex items-baseline justify-end gap-2 font-mono text-sm font-medium tabular-nums"><span className="text-[10px] font-medium text-muted-foreground">保存終値</span>{holding.market_price_yen === null ? '未評価' : formatUnitPriceYen(Number(holding.market_price_yen))}</span>
+                  <span className="flex items-baseline justify-end gap-2 font-mono text-sm tabular-nums text-muted-foreground"><span className="text-[10px] font-medium">平均取得</span>{averageCostYen === null ? EMPTY : formatUnitPriceYen(averageCostYen)}</span>
+                  <span className="mt-1 flex items-baseline justify-end gap-2 font-mono text-sm font-medium tabular-nums"><span className="text-[10px] font-medium text-muted-foreground">終値</span>{holding.market_price_yen === null ? '未評価' : formatUnitPriceYen(Number(holding.market_price_yen))}</span>
                   {marketPriceAsOf === null && holding.market_price_as_of !== null && (
                     <span className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">株価基準 <time dateTime={holding.market_price_as_of}>{holding.market_price_as_of.slice(0, 10)}</time></span>
                   )}
@@ -392,9 +390,8 @@ function readOutcomesView(value: unknown): OutcomesView {
 export function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) {
   return (
     <SectionCard
-      description="保存した比較期間の成績です。資産・保有欄の生成時刻とは別です。記録済みの税・費用を反映したポートフォリオと配当込み TOPIX を比較し、未報告分は含みません。"
-      hint={HINT.outcomes}
-      meta={<Badge variant="secondary">{outcomes.length} 件</Badge>}
+      description={outcomes.length ? '期間累計（税・費用は記録分のみ）' : undefined}
+      hint={outcomes.length ? HINT.outcomes : undefined}
       title="運用成績"
     >
       {outcomes.length === 0 ? (
@@ -409,11 +406,12 @@ export function OutcomeCard({ outcomes }: { outcomes: PortfolioOutcomeView[] }) 
                 </span>
                 <Badge variant="outline">{STATUS_LABEL.get(item.status) ?? item.status}</Badge>
               </div>
-              <p className="break-all text-xs text-muted-foreground">{item.outcome_id}</p>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                <span>資産の時間加重収益率（期間累計） <PctBadge className="text-xs" value={item.portfolio_twr_pct} /></span>
-                <span>配当込み TOPIX（期間累計） <PctBadge className="text-xs" value={item.benchmark_cumulative_return_pct} /></span>
-              </div>
+              <dl className="grid max-w-sm grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
+                <dt>時間加重収益率</dt>
+                <dd className="text-right"><PctBadge value={item.portfolio_twr_pct} /></dd>
+                <dt>配当込み TOPIX</dt>
+                <dd className="text-right"><PctBadge value={item.benchmark_cumulative_return_pct} /></dd>
+              </dl>
               {item.reason && <p className="text-xs text-muted-foreground">{OUTCOME_REASON.get(item.reason) ?? '記録された理由の詳細は表示できません。'}</p>}
             </div>
           ))}
@@ -483,9 +481,9 @@ export function DashboardPage() {
     return <LoadingPage label="資産状況を読み込んでいます" />
   }
   return (
-    <PageShell lead="株価・評価額は表示の基準日の保存終値に基づきます。リアルタイム価格ではありません。" meta={data && (
+    <PageShell meta={data && (
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span>資産・保有・未約定注文の表示データ生成 <time dateTime={data.generated_at}>{formatJstDateTime(data.generated_at)} JST</time></span>
+        <span>資産・保有・注文の集計 <time dateTime={data.generated_at}>{formatJstDateTime(data.generated_at)} JST</time></span>
         {data.ledger_as_of !== null && <span>台帳最終記録 <time dateTime={data.ledger_as_of}>{formatJstDateTime(data.ledger_as_of)} JST</time></span>}
       </div>
     )} title="資産状況">
