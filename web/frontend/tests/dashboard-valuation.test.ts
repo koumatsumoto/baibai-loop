@@ -106,8 +106,7 @@ describe('Dashboard valuation display', () => {
     expect(allocation).not.toContain('台帳の未予約現金')
     expect(allocation).toContain('受渡未照合')
     expect(allocation).not.toContain('購入余力')
-    expect(outcomes).toContain('記録済みの税・費用を反映')
-    expect(outcomes).toContain('未報告分は含みません')
+    expect(outcomes).not.toContain('期間累計')
     expect(outcomes).toContain('公開済みの運用成績はまだありません。')
   })
 
@@ -118,8 +117,9 @@ describe('Dashboard valuation display', () => {
       status: 'resolved', reason: null,
       portfolio_twr_pct: 33.1, benchmark_cumulative_return_pct: -2.5,
     }] }))
-    expect(html).toMatch(/資産の時間加重収益率（期間累計） <span[^>]*>\+33\.1%/)
-    expect(html).toMatch(/配当込み TOPIX（期間累計） <span[^>]*>-2\.5%/)
+    expect(html).toMatch(/時間加重収益率<\/dt>\s*<dd[^>]*><span[^>]*>\+33\.1%/)
+    expect(html).toMatch(/配当込み TOPIX<\/dt>\s*<dd[^>]*><span[^>]*>-2\.5%/)
+    expect(html).toContain('期間累計（税・費用は記録分のみ）')
     expect(html).not.toMatch(/text-(?:profit|loss)\b/)
   })
 
@@ -135,8 +135,8 @@ describe('Dashboard valuation display', () => {
     expect(html).toContain('未確定')
     expect(html).toContain(explanation)
     expect(html).not.toContain(reason)
-    expect(html).toMatch(/資産の時間加重収益率（期間累計） <span[^>]*>—</)
-    expect(html).toMatch(/配当込み TOPIX（期間累計） <span[^>]*>0.0%</)
+    expect(html).toMatch(/時間加重収益率<\/dt>\s*<dd[^>]*><span[^>]*>—</)
+    expect(html).toMatch(/配当込み TOPIX<\/dt>\s*<dd[^>]*><span[^>]*>0.0%</)
   })
 
   it('shows pending buy and sell orders without treating sell proceeds as reserved cash', () => {
@@ -235,6 +235,7 @@ describe('Dashboard valuation display', () => {
     ))
     expect(positions.match(/￥10,003/g)).toHaveLength(2)
     expect(positions).toContain('￥400.1')
+    expect(positions.match(/終値 <time[^>]*>2026-09-24<\/time>/g)).toHaveLength(1)
     expect(positions).toContain('+￥5')
     expect(positions).not.toContain('+￥6')
   })
@@ -311,8 +312,8 @@ describe('Dashboard valuation display', () => {
       })),
     ))
     expect(html).toContain('銘柄集中度 · 1234')
-    expect(html).toContain('保有時価と買付予約額を合わせた総資産比：30.00%（目安 20.00%）。')
-    expect(html).toContain('丸め前の比率で目安を上回っています。')
+    expect(html).toContain('保有時価＋買付予約額は総資産の30.00%（目安 20.00%）。')
+    expect(html).not.toContain('丸め前')
     expect(html).not.toContain('追加購入')
   })
 
@@ -376,7 +377,8 @@ describe('Dashboard valuation display', () => {
     expect(html).toContain('8255')
     expect(html).toContain('未評価')
     expect(html).toContain('取得')
-    expect(html).toContain('取得 / 保存終値')
+    expect(html).toContain('平均取得')
+    expect(html).toContain('終値')
     expect(html).not.toContain('現在')
     expect(html).toContain('￥1,000')
     expect(html).toMatch(/評価損益 合計<\/span><span[^>]*>未評価/)

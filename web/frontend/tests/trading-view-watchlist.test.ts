@@ -86,7 +86,8 @@ describe('TradingView watchlist TXT', () => {
     expect(vi.mocked(TradingViewWatchlistExportButton).mock.lastCall?.[0]).toMatchObject({
       tickers: ['7203', '130A'], filename: 'holdings-2026-10-01-tradingview.txt',
     })
-    expect(html).toContain('保有銘柄をTradingView用TXTに出力')
+    expect(html).toContain('TradingView用TXT出力')
+    expect(html).not.toContain('取り込み方法')
     expect(html).toContain('7203')
     expect(html).toContain('130A')
     expect(html).toContain('未評価')
