@@ -9,11 +9,21 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: "One source group, all, or jquants-price-probe (read-only)"
-        type: string
+        description: "取得対象。保存済み日足の確認だけなら jquants-price-probe"
+        type: choice
         default: all
+        options:
+          - all
+          - jquants-market
+          - jquants-financial
+          - jpx-earnings
+          - jpx-regulations
+          - edinet-list
+          - edinet-metrics
+          - edinet-facts
+          - jquants-price-probe
       asof:
-        description: "YYYY-MM-DD (required for jquants-price-probe)"
+        description: "対象日 YYYY-MM-DD（jquants-price-probe の場合は必須）"
         type: string
         default: ''
 
@@ -54,7 +64,8 @@ jobs:
           import os
           from datetime import datetime
           from baibai_jobs.schedule import market_source_run_slot
-          all_sources = ['jquants-market', 'jquants-financial', 'jpx-earnings', 'jpx-regulations', 'edinet-list', 'edinet-metrics', 'edinet-facts']
+          independent = ['jquants-market', 'jquants-financial', 'jpx-earnings', 'jpx-regulations']
+          edinet = ['edinet-list', 'edinet-metrics', 'edinet-facts']
           clock = os.environ['RUN_CREATED_AT']
           slot, day = market_source_run_slot(
               datetime.fromisoformat(clock) if clock else None,
@@ -62,7 +73,7 @@ jobs:
               asof=os.environ['ASOF'],
           )
           source = os.environ['SOURCE']
-          if source != 'all' and source not in all_sources:
+          if source not in ['all', *independent, *edinet]:
               raise ValueError('unknown source acquisition group')
           if slot == 'edinet-metrics':
               selected = ['edinet-metrics']
@@ -77,7 +88,8 @@ jobs:
                   selected += ['jpx-earnings', 'jpx-regulations']
               selected.append('edinet-list')
           else:
-              selected = all_sources[:4] if source == 'all' else [source]
+              # Manual all runs EDINET separately so archives wait only for the list.
+              selected = independent if source == 'all' else [source]
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
               print('sources=' + json.dumps([{'source': item} for item in selected]), file=stream)
               print('asof=' + day.isoformat(), file=stream)
