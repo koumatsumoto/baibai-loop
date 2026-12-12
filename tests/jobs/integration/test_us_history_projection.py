@@ -35,6 +35,7 @@ from baibai_jobs.integration.us_history_projection import (
     ArchiveMark,
     SealedHistoryPeriod,
     _write_projection,
+    advance_current_history,
     project_us_history,
     read_archive_marks,
 )
@@ -154,9 +155,6 @@ def _rolling_capture(symbols, bars, *, status=200, seen=_AFTER_CLOSE):
 
 
 def _refresh(output, *captures):
-    # Keep tests importable against the original code to demonstrate the missing behavior.
-    from baibai_jobs.integration.us_history_projection import advance_current_history
-
     return advance_current_history(
         output,
         captures=captures,
@@ -231,8 +229,6 @@ def test_completed_split_roll_updates_only_requested_settled_range(rolling_proje
 
 
 def test_revised_first_overlap_excludes_old_scale_but_preserves_physical_rows(rolling_projection):
-    from baibai_jobs.integration.us_history_projection import advance_current_history
-
     output = rolling_projection
     capture = _rolling_capture(
         ("DIRECT", "REVISED"),
