@@ -134,7 +134,7 @@ def _requests(
     *,
     end_at: datetime | None = None,
 ) -> Iterator[tuple[AlpacaSIPDailyBatch, str]]:
-    # Keep legacy IDs; timed attempts additionally bind the actual fixed request bound.
+    # Two captures on the same NY date can have different delayed request bounds.
     profile = (
         ["alpaca-sip-split-starter-v1"]
         if end_at is None
@@ -175,7 +175,7 @@ def _requests(
 def _timed_receipts_match(source: USSplitStarterSource, *, closed_at: datetime) -> bool:
     end = source.end_at
     if end is None:
-        return True  # Historic date-only evidence keeps its original validation contract.
+        return True  # A date-only query has no intraday bound to verify.
     if end.utcoffset() is None or source.cutoff_at.utcoffset() is None:
         return False
     try:

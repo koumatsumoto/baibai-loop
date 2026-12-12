@@ -53,7 +53,7 @@ class SplitWire(BaseModel):
     v: Literal[2]
     session: date
     cutoff: AwareDatetime
-    # Omit the optional bound for original V1 packets and retain their exact dates.
+    # Omit the timestamp to preserve date-only requests on replay.
     end_at: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None)
     raw_sha256: _Digest
     raw_scope_sha256: _Digest
