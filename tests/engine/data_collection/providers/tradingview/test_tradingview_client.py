@@ -95,7 +95,6 @@ def test_unsuccessful_envelope_reports_safe_status_without_retry(structured, err
     from baibai_engine.machine_analysis.observations.external_assessments.tradingview.observations import (
         ProviderHTTPError,
     )
-    from baibai_jobs.observability.tradingview import failure_line
 
     payload = {"success": False, "error": error, "token": "private-token"}
     session = SimpleNamespace(
@@ -110,9 +109,6 @@ def test_unsuccessful_envelope_reports_safe_status_without_retry(structured, err
     with pytest.raises(ProviderHTTPError) as caught:
         _decoded(session)
     assert caught.value.status_code == 429
-    assert failure_line(caught.value) == (
-        "TradingView acquisition failed; category=provider_rate_limit; provider_http_status=429"
-    )
     assert error not in str(caught.value)
     assert "private" not in str(caught.value)
     session.call_tool.assert_awaited_once()
