@@ -11,6 +11,9 @@ from tests.helpers.model_generation import generation, publish_generation
 
 from baibai_engine.cli.app import main
 from baibai_engine.data_collection.providers.edinet.archive_native import NativeArchive
+from baibai_engine.data_collection.providers.edinet.document_events import (
+    canonicalize_document_events,
+)
 from baibai_engine.data_collection.providers.edinet.models import EdinetResponse
 from baibai_engine.machine_analysis.generation.edinet_inputs import retain_edinet_input
 from baibai_engine.machine_analysis.generation.financial_models import (
@@ -101,10 +104,32 @@ def saved(tmp_path, monkeypatch, **case):
     )
 
     def select(others=(), cutoff=AT):
-        history = ObservedFilingHistory(cutoff.date(), [annual, *others], ())
+        filings, events = canonicalize_document_events([annual, *others], origin_start=None)
+        history = ObservedFilingHistory(cutoff.date(), filings, events)
         return select_cash_bridge_sources(history, {"1234": record}, fixed, cutoff)
 
     return store, lists, fixed, select
+
+
+def test_distinct_prior_year_edit_preserves_the_cash_bridge(tmp_path, monkeypatch):
+    _, _, archives, select = saved(tmp_path, monkeypatch)
+    edit = {
+        **_edinet_document(ticker="12340", doc_id="S100FI00"),
+        "docInfoEditStatus": "1",
+        "periodStart": "2024-05-01",
+        "periodEnd": "2025-04-30",
+        "opeDateTime": "2026-12-08 10:00",
+    }
+    overlap = {**edit, "periodEnd": "2025-05-01"}
+    assert select([overlap]) == {}
+    assert select([{**edit, "periodEnd": None}]) == {}
+    assert select([{**overlap, "secCode": "56780"}]) == select()
+    assert select([{**edit, "docInfoEditStatus": "0", "withdrawalStatus": "1"}]) == {}
+    pair = select([edit])["1234"]
+    assert pair == select()["1234"]
+    result = read_cash_bridge("1234", pair, archives, cutoff=AT)
+    assert result is not None
+    assert result["arithmetic_fcf"] == 115
 
 
 def test_generation_and_opportunity_evidence_read_only_two_pinned_originals(
