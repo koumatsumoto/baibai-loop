@@ -736,9 +736,9 @@ def test_native_descriptor_is_compact_in_research_and_refers_to_exact_generation
         "generation_id": generation.generation_id,
         "json_pointer": "/inputs/financial/descriptor",
     }
-    exact = read_model_inputs(ref["generation_id"], subjects=("1234",), path=runs).model_dump(
-        mode="json"
-    )
+    saved = read_model_inputs(ref["generation_id"], subjects=("1234",), path=runs)
+    assert project_generated_inputs(saved)["analysis_source"]["inputs"]["financial"] == entry
+    exact = saved.model_dump(mode="json")
     for part in ref["json_pointer"].strip("/").split("/"):
         exact = exact[part]
     assert exact == descriptor
