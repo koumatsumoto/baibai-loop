@@ -47,8 +47,7 @@ def parse_tsr_bankruptcies_json(
         if not isinstance(entry, dict) or entry.get("period_division") != "月次":
             continue
         title = entry.get("title")
-        observed_match = _MONTH_RE.search(title) if isinstance(title, str) else None
-        if observed_match is None:
+        if not isinstance(title, str) or (observed_match := _MONTH_RE.search(title)) is None:
             raise UnavailableObservationError("tsr_bankruptcies: cannot parse monthly title")
         observed_at = date(
             int(observed_match.group("year")),
