@@ -305,6 +305,12 @@ def test_exact_benchmark_ties_do_not_create_a_technical_match(tmp_path, close, e
     assert decision.price_ready
     assert (decision.state == "matched") is match
     assert comparison["relative_return"] == pytest.approx(excess, abs=0 if excess == 0 else 1e-14)
+    # 別の経路で常に候補になる例では、短期回復だけで候補を増やす誤りを検出できない。
+    without_recovery = deepcopy(technical)
+    short = without_recovery["price_path"]["observations"]["R20"]["path_statistics"]
+    assert short["drawdown_episodes"]["latest_recovered"] is not None
+    short["drawdown_episodes"]["latest_recovered"] = None
+    assert evaluate_technical_strategy(without_recovery, market, as_of=ASOF) == decision
 
 
 def test_market_directions_are_prepared_once_across_issuer_batches(tmp_path, mocker):
