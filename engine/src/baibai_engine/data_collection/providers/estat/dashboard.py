@@ -178,6 +178,9 @@ def _extract_value_entries(text: str) -> list[Mapping[str, object]]:
     else:
         raise IndicatorsProviderError("e-Stat dashboard response missing DATA_INF.DATA_OBJ list")
     _require_complete_result(statistical_data, returned=len(rows))
+    # The request starts in 1948. Only the local window may legitimately be empty.
+    if not rows:
+        raise IndicatorsProviderError("e-Stat dashboard response contains no monthly cells")
     return [
         _require_mapping(_require_mapping(row, "DATA_OBJ").get("VALUE"), "VALUE") for row in rows
     ]
