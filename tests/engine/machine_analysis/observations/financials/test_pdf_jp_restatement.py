@@ -29,6 +29,9 @@ from baibai_engine.machine_analysis.observations.financials.pdf_statements impor
     extract_pages,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
+    project_economic_coordinates,
+)
 
 ASOF = date(2026, 11, 3)
 CURRENT = """2027年3月期 第1四半期決算短信〔日本基準〕(連結)
@@ -270,10 +273,15 @@ def test_later_restated_reference_can_reconfirm_native_annual_amounts():
     assert not selected.blocks_summary_ttm_fallback
 
 
-def test_known_annual_conflict_blocks_only_ttm_and_preserves_observed_periods():
+@pytest.mark.parametrize("prior_interim", [True, False])
+def test_annual_conflict_prevents_pricing_old_profit_but_preserves_reported_periods(prior_interim):
     kwargs = dict(
         ticker="9127",
-        documents=later_interim_docs(),
+        documents=[
+            row
+            for row in later_interim_docs()
+            if prior_interim or row.disclosure_number != "prior-interim"
+        ],
         adjusted_bars=[PriceBar(date(2026, 11, 13), 3295, None)],
         adjustment_events=[],
         trading_dates=[date(2026, 11, 13)],
@@ -287,7 +295,22 @@ def test_known_annual_conflict_blocks_only_ttm_and_preserves_observed_periods():
     financial, growth, *_ = generate_financial_and_price_models(
         **kwargs, pdf_statements=[pdf(), pdf(True)]
     )
-    assert legacy.payload["earnings_price"]["profit_ttm_yen"] == 1211_000_000
+
+    def earning_basis(finance, history):
+        paths, _ = project_economic_coordinates(
+            finance.payload,
+            sector="海運業",
+            as_of=date(2026, 11, 14),
+            growth=CompanyGrowthReader(history.payload),
+            review_unmatched_recovery=False,
+        )
+        return [path["variant"] for path in paths if path["path_id"] == "earning_power"]
+
+    assert legacy.payload["earnings_price"]["profit_ttm_yen"] == (
+        1211_000_000 if prior_interim else None
+    )
+    assert earning_basis(legacy, legacy_growth) == ["annual_ttm" if prior_interim else "full_fy"]
+    assert earning_basis(financial, growth) == []
     assert financial.payload["earnings_price"]["profit_ttm_yen"] is None
     assert financial.payload["earnings_price"]["earnings_yield"] is None
     assert financial.payload["earnings_price"]["market_cap_yen"] == 5_041_251_150
