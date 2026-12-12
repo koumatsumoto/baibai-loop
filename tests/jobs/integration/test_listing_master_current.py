@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from tests.helpers.r2_store import MemoryR2Store
+from tests.helpers.r2_store import CheckedMemoryR2Store
 
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingMarket,
@@ -16,7 +16,6 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master_file impo
     NasdaqDirectoryVersion,
 )
 from baibai_engine.storage.objects.json import MAX_PRIVATE_OBJECT_BYTES
-from baibai_engine.storage.objects.r2 import LakePublishError, RemoteObject
 from baibai_jobs.integration.listing_master_current import (
     LISTING_MASTER_CURRENT_KEY,
     ListingUpdateStatus,
@@ -32,22 +31,11 @@ _AT = datetime(2026, 11, 27, 23, tzinfo=UTC)
 _ORIGIN = {"JP": "jquants-jpx", "US": "nasdaq-trader"}
 
 
-class _Store(MemoryR2Store):
+class _Store(CheckedMemoryR2Store):
     def __init__(self) -> None:
         super().__init__()
         self.before_put: Callable[[], None] | None = None
         self.conditions: list[tuple[str | None, bool]] = []
-
-    def get_checked_object(self, key: str, *, max_bytes: int) -> tuple[bytes, RemoteObject] | None:
-        response = self.get_bytes_with_metadata(key)
-        if response is None:
-            return None
-        body, metadata = response
-        if not 0 < len(body) <= max_bytes or (
-            hashlib.sha256(body).hexdigest() != metadata.metadata["sha256"]
-        ):
-            raise LakePublishError("fail checked object fixture")
-        return body, metadata
 
     def put_file(self, key, path, *, if_match=None, if_none_match=False, **fields):
         self.conditions.append((if_match, if_none_match))

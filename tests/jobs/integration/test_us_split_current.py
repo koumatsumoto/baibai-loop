@@ -15,6 +15,7 @@ from compression import zstd
 from tests.helpers.alpaca_assets import SHORT_CLOSE as _CLOSE
 from tests.jobs.integration.test_listing_master_current import _JP, _refresh, _Store
 from tests.jobs.integration.test_us_split_starter import _acquire, _raw
+from tests.jobs.integration.test_us_split_starter import capture as capture
 from tests.jobs.integration.test_us_technical_handoff import _preclose_test_roster
 from tests.jobs.integration.test_us_technical_input import _DAYS, _FRI
 
@@ -36,8 +37,6 @@ from baibai_jobs.integration.us_split_wire import (
     encode_source,
     source_from_wire,
 )
-
-pytest_plugins = ("tests.jobs.integration.test_us_split_starter",)
 
 
 def test_complete_saved_window_and_native_raw_skip_split_even_with_new_listing():
