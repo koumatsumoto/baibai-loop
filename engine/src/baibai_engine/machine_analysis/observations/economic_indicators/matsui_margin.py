@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
@@ -128,31 +128,42 @@ def read_matsui_margin_documents(
 ) -> tuple[ObservationRecord, ...]:
     if series.reading_key != "long_evaluation_pnl_percent" or series.unit != "percent":
         raise ValueError("unsupported Matsui margin reading definition")
-    # read_documents already selected the latest saved receipt for each request
-    # day. Choose the latest saved receipt per observation date before reading
-    # its value, so a correction to missing cannot resurrect an older number.
-    ordered = sorted(documents, key=lambda item: (item.fetched_at, item.request_key), reverse=True)
-    selected: dict[date, tuple[SourceDocument, _Section]] = {}
-    for index, document in enumerate(ordered):
+    # Keep just the winning section per observation, not years of page bodies.
+    # A later correction, even to a missing value, replaces the earlier reading.
+    latest: tuple[datetime, str] | None = None
+    latest_error: ValueError | None = None
+    selected: dict[date, tuple[tuple[datetime, str], str, _Section]] = {}
+    for document in documents:
+        revision = document.fetched_at, document.request_key
+        is_latest = latest is None or revision > latest
+        if is_latest:
+            latest, latest_error = revision, None
         try:
             observed_at, section = _dated_section(document)
         except ValueError as error:
-            if index == 0:
-                raise UnavailableObservationError(f"Matsui latest saved source: {error}") from error
-            continue  # Unreadable older dates are gaps, never reconstructed.
-        selected.setdefault(observed_at, (document, section))
+            if is_latest:
+                latest_error = error
+            continue
+        if start <= observed_at <= end:
+            previous = selected.get(observed_at)
+            if previous is None or revision > previous[0]:
+                selected[observed_at] = revision, document.source_url, section
 
-    # Observation range is independent of receipt time: keep later corrections
-    # to an in-range observation, but do not parse values for later observations.
-    in_range = sorted((day, entry) for day, entry in selected.items() if start <= day <= end)
+    # An undated latest page might itself correct the requested observation.
+    if latest_error is not None:
+        raise UnavailableObservationError(
+            f"Matsui latest saved source: {latest_error}"
+        ) from latest_error
+    in_range = sorted(selected.items())
     values: list[ObservationRecord] = []
-    for observed_at, (document, section) in in_range:
+    for observed_at, (revision, source_url, section) in in_range:
+        fetched_at, request_key = revision
         try:
             observation = reading_observation(
                 series,
                 observed_at=observed_at,
                 value=_long_percentage(section),
-                vintage_at=document.fetched_at,
+                vintage_at=fetched_at,
             )
         except ValueError as error:
             # Receipt time chooses revisions within a day, not the latest economic day.
@@ -162,7 +173,7 @@ def read_matsui_margin_documents(
         values.append(
             replace(
                 observation,
-                source_url=document.source_url,
+                source_url=source_url,
                 quality_flags=("year_inferred",),
                 notes=(
                     (
@@ -171,7 +182,7 @@ def read_matsui_margin_documents(
                         "単位はpercent（原表示％）、公表値の符号を保持する。"
                     ),
                     (
-                        f"観測日の年は受領JST日{document.request_key}の当日〜過去14日で"
+                        f"観測日の年は受領JST日{request_key}の当日〜過去14日で"
                         f"原表示「{section.tokens[1]}」の月日・曜日と一致する一意候補から推定"
                         "（year_inferred）。14日は運用許容幅で、真の年や古い同月日再配信の排除を保証しない。"
                     ),
