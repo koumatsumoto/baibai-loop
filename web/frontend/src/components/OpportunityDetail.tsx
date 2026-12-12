@@ -1,6 +1,7 @@
 import { OPPORTUNITY_CONCLUSIONS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatFraction, formatLocalAmount } from '../lib/format'
+import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
 import { SectionCard } from './SectionCard'
 
@@ -12,66 +13,85 @@ function openLinkedCountercase(heading: HTMLHeadingElement | null) {
   }
 }
 
+function ScenarioComparison({ item }: { item: OpportunityItem }) {
+  const { scenarios, currency } = item
+  // Equal moves on either side of zero should occupy equal lengths, including for one-sided cases.
+  const scale = Math.max(...scenarios.map(s => Math.abs(Number(s.return_fraction)))) || 1
+  return (
+    <figure className="min-w-0 space-y-2">
+      <figcaption>
+        <h3 className="font-semibold">シナリオ別の1株損益</h3>
+        <p className="text-sm text-muted-foreground">収益率は期間累計・中央は0%{scenarios.every(s => s.probability == null) && '（確率の設定なし）'}</p>
+      </figcaption>
+      <ul className="grid gap-2 text-sm">
+        {scenarios.map((s, index) => (
+          <li className="grid min-w-0 gap-1" key={`${index}:${s.label}`}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span>{s.label}</span>
+              <span className="font-semibold tabular-nums">{formatLocalAmount(s.profit_per_share, currency)}（{formatFraction(s.return_fraction)}）</span>
+            </div>
+            <OpportunityBar fraction={Number(s.return_fraction) / scale} kind="return" />
+          </li>
+        ))}
+      </ul>
+    </figure>
+  )
+}
+
 export function OpportunityDetail({ item }: { item: OpportunityItem }) {
   const { currency } = item
   return (
     <SectionCard title={`${item.ticker} · ${item.share_class}`} padded>
-      <div className="grid gap-5 break-words">
-        <div className="border-l-2 border-primary-action pl-3">
-          <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
-          <p className="mt-1 text-sm text-muted-foreground">評価基準日 <time dateTime={item.as_of}>{item.as_of}</time> · 評価期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></p>
-        </div>
-        <section>
-          <h3 className="font-medium">評価の根拠</h3>
-          <p className="whitespace-pre-line">{item.rationale}</p>
-          <a className="text-sm underline" href="#countercase">この評価への反証を読む</a>
-        </section>
-        <section className="grid gap-2">
-          <h3 className="font-semibold">価格と評価価値</h3>
-          <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
-            <div><dt>比較価格（1株）</dt><dd>{formatLocalAmount(item.quote_price, currency)} · <time dateTime={item.quote_date}>{item.quote_date}</time></dd></div>
-            {item.current_value_per_share != null && <div><dt>評価時点の1株価値</dt><dd>{formatLocalAmount(item.current_value_per_share, currency)}</dd></div>}
-            {item.value_discount != null && <div><dt>割安度（評価価値に対して）</dt><dd>{formatFraction(item.value_discount)}</dd></div>}
-            {item.value_upside != null && <div><dt>評価時点の1株価値までの差（比較価格に対して）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
+      <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
+        <section className="grid gap-3">
+          <div className="border-l-2 border-primary-action pl-3">
+            <h3 className="text-lg font-semibold">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">評価基準日 <time dateTime={item.as_of}>{item.as_of}</time> · 評価期間末 <time dateTime={item.horizon_end}>{item.horizon_end}</time></p>
+          </div>
+          <dl className="grid grid-cols-2 gap-3 rounded-lg bg-surface-subtle p-3 text-sm tabular-nums [&_dd]:font-semibold">
+            <div>
+              <dt>比較価格（1株）</dt>
+              <dd>{formatLocalAmount(item.quote_price, currency)} <time className="block text-xs font-normal" dateTime={item.quote_date}>{item.quote_date}</time></dd>
+            </div>
+            <div><dt>推定1株価値</dt><dd>{item.current_value_per_share == null ? '未算出' : formatLocalAmount(item.current_value_per_share, currency)}</dd></div>
+            {item.value_discount != null && <div><dt>割安度（価値比）</dt><dd>{formatFraction(item.value_discount)}</dd></div>}
+            {item.value_upside != null && <div><dt>上昇余地（価格比）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
+            {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd>{formatLocalAmount(item.expected_profit_per_share, currency)}</dd></div>}
+            {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd>{formatFraction(item.expected_return)}</dd></div>}
+            {item.probability_of_gain != null && (
+              <div>
+                <dt>利益となる確率{item.probability_kind === 'subjective' ? '（主観推定）' : item.probability_kind === 'observed' ? '（観測）' : ''}</dt>
+                <dd>{formatFraction(item.probability_of_gain)}</dd>
+              </div>
+            )}
           </dl>
         </section>
-        <section className="grid gap-2">
-          <h3 className="font-semibold">評価期間の見通し</h3>
-          <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
-            <div><dt>期待損益（1株）</dt><dd>{item.expected_profit_per_share == null ? '未算出' : formatLocalAmount(item.expected_profit_per_share, currency)}</dd></div>
-            <div><dt>期待収益率（期間累計）</dt><dd>{item.expected_return == null ? '未算出' : formatFraction(item.expected_return)}</dd></div>
-            {item.probability_of_gain != null && <div><dt>利益となる確率（評価上の推定）</dt><dd>{formatFraction(item.probability_of_gain)}</dd></div>}
-          </dl>
-          {item.probability_basis && (
-            <p className="whitespace-pre-line text-sm">
-              <strong>確率の根拠{item.probability_kind === 'subjective' ? '（主観推定）' : item.probability_kind === 'observed' ? '（観測）' : ''}：</strong>{item.probability_basis}
-            </p>
-          )}
-        </section>
-        <OpportunityModelChart assessments={item.model_assessments} />
-        <div className="grid gap-4">
-          <section><h3 className="scroll-mt-16 font-medium" id="countercase" ref={openLinkedCountercase} tabIndex={-1}>反証</h3><p className="whitespace-pre-line">{item.countercase}</p></section>
-          <section><h3 className="font-medium">再評価する条件</h3><p className="whitespace-pre-line">{item.revisit_when}</p></section>
-          {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="whitespace-pre-line">{item.gi_effect}</p></section>}
-        </div>
-        {item.scenarios.length > 0 && (
-          <section className="grid gap-2">
-            <h3 className="font-medium">シナリオ別の評価（1株）</h3>
-            <ul className="grid gap-2">
-              {item.scenarios.map((scenario, index) => (
-                <li className="rounded-lg border p-3" key={`${index}:${scenario.label}`}>
-                  <h4 className="font-medium">{scenario.label}</h4>
-                  <dl className="mt-2 grid gap-2 text-sm sm:grid-cols-2">
-                    <div><dt>期間末価値</dt><dd>{formatLocalAmount(scenario.terminal_value, currency)}</dd></div>
-                    <div><dt>期間中の分配</dt><dd>{formatLocalAmount(scenario.distributions, currency)}</dd></div>
-                    <div><dt>損益</dt><dd>{formatLocalAmount(scenario.profit_per_share, currency)}</dd></div>
-                    <div><dt>比較価格からの収益率（期間累計）</dt><dd>{formatFraction(scenario.return_fraction)}</dd></div>
-                    {scenario.probability != null && <div><dt>シナリオの確率</dt><dd>{formatFraction(scenario.probability)}</dd></div>}
-                  </dl>
-                </li>
-              ))}
-            </ul>
+        <div className="grid gap-3 whitespace-pre-line text-sm leading-relaxed">
+          <section>
+            <div className="flex items-baseline justify-between">
+              <h3 className="font-semibold">評価の根拠</h3>
+              <a className="underline" href="#countercase">反証へ</a>
+            </div>
+            <p>{item.rationale}</p>
           </section>
+          <section><h3 className="scroll-mt-16 font-semibold" id="countercase" ref={openLinkedCountercase} tabIndex={-1}>最大の反証</h3><p>{item.countercase}</p></section>
+          <section><h3 className="font-semibold">見直す条件</h3><p>{item.revisit_when}</p></section>
+        </div>
+        {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
+        <OpportunityModelChart assessments={item.model_assessments} />
+        {item.gi_effect && <section><h3 className="font-medium">市場・世界動向の影響</h3><p className="whitespace-pre-line text-sm">{item.gi_effect}</p></section>}
+        {item.scenarios.length > 0 && (
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">シナリオの内訳（1株）</summary>
+            {item.scenarios.map((s, index) => (
+              <div className="mt-2" key={`${index}:${s.label}`}>
+                <h4 className="font-medium">{s.label}</h4>
+                <p>期間末価値 {formatLocalAmount(s.terminal_value, currency)} · 分配 {formatLocalAmount(s.distributions, currency)}
+                  {s.probability != null && ` · 確率 ${formatFraction(s.probability)}`}</p>
+              </div>
+            ))}
+            {item.probability_basis && <p className="mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
+          </details>
         )}
         {item.evidence.length > 0 && (
           <section className="grid gap-2">

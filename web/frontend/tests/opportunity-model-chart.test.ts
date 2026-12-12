@@ -32,9 +32,9 @@ function modelRows(html: string) {
 }
 
 describe('model chart in a published opportunity', () => {
-  it('places a labeled figure between the valuation and the conditions that challenge it', () => {
+  it('puts the labeled model figure after valuation, countercase and revisit conditions', () => {
     const html = renderReport(judgments)
-    expect(html).toMatch(/割安の根拠あり[\s\S]*20%[\s\S]*25%[\s\S]*<figure\b[\s\S]*<\/figure>[\s\S]*受注が減る場合。[\s\S]*次の決算。/)
+    expect(html).toMatch(/割安の根拠あり[\s\S]*20%[\s\S]*25%[\s\S]*受注が減る場合。[\s\S]*次の決算。[\s\S]*<figure\b[\s\S]*3\/7[\s\S]*<\/figure>/)
     const label = html.match(/<figure\b[^>]*aria-labelledby="([^"]+)"/)?.[1]
     expect(label).toBeTruthy()
     expect(html).toContain(`id="${label}"`)
@@ -43,6 +43,7 @@ describe('model chart in a published opportunity', () => {
 
   it('associates authored direction, confidence and reason with the correct model, without a hover', () => {
     const rows = modelRows(renderReport(judgments))
+    expect(rows.size).toBe(7)
     for (const [id, direction, confidence, summary] of [
       ['company_financials', '+2 強い追い風', '低', judgments[2].summary],
       ['company_growth', '0 中立', '中', judgments[1].summary],
@@ -76,15 +77,21 @@ describe('model chart in a published opportunity', () => {
     expect(bar('company_growth')).toHaveLength(0)
   })
 
-  it('keeps all seven real perspectives visible without inventing scores for unassessed reports', () => {
-    const rows = modelRows(renderReport())
-    expect([...rows.keys()].sort()).toEqual([
-      'company_financials', 'company_growth', 'external_assessment', 'industry_trends',
-      'market_context', 'social_trends', 'technical_analysis',
-    ])
-    for (const row of rows.values()) {
-      expect(row).toContain('未評価')
-      expect(row).not.toMatch(/<svg|中立|信頼度：/)
+  it('keeps all seven perspectives in report order for a complete assessment', () => {
+    const models = [
+      'company_financials', 'company_growth', 'technical_analysis', 'external_assessment',
+      'market_context', 'social_trends', 'industry_trends',
+    ]
+    const html = renderReport(models.toReversed().map(model_id => ({ ...judgments[0], model_id })))
+    expect([...modelRows(html).keys()]).toEqual(models)
+    expect(html).toContain('7/7')
+    expect(html).not.toContain('未評価')
+  })
+
+  it('does not show an empty chart or invent neutral scores without assessments', () => {
+    for (const html of [renderReport(), renderReport([])]) {
+      expect(html.match(/7モデルの評価は未収録です。/g)).toHaveLength(1)
+      expect(html).not.toMatch(/<figure|<svg|中立|信頼度：|未評価/)
     }
   })
 })
