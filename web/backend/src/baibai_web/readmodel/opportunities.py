@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import AwareDatetime, BaseModel, Field
 
 from baibai_engine.primitives.perspectives import PerspectiveModel
+from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 
 class OpportunityEvidence(BaseModel):
@@ -34,7 +35,7 @@ class OpportunityItem(BaseModel):
     market: Literal["JP", "US"]
     ticker: str
     share_class: str
-    primary_mic: str | None = Field(default=None, exclude_if=lambda mic: mic is None)
+    primary_mic: PrimaryUSVenue | None = Field(default=None, exclude_if=lambda mic: mic is None)
     currency: Literal["JPY", "USD"]
     as_of: date
     quote_date: date

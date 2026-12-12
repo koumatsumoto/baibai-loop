@@ -20,9 +20,9 @@ from pydantic import (
     model_validator,
 )
 
-from baibai_engine.data_collection.providers.nasdaq_symbols import PrimaryUSVenue
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.primitives.perspectives import PerspectiveModel
+from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 
 def _decimal_input(value: object) -> object:

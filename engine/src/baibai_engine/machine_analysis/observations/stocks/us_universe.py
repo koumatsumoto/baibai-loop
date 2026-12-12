@@ -13,14 +13,12 @@ from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 from baibai_engine.data_collection.providers.alpaca import is_alpaca_symbol
-from baibai_engine.data_collection.providers.nasdaq_symbols import (
-    PrimaryUSVenue,
-    USListing,
-)
+from baibai_engine.data_collection.providers.nasdaq_symbols import USListing
 from baibai_engine.machine_analysis.observations.stocks.listing_master import (
     ListingKey,
     ListingMasterRow,
 )
+from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 _NY = ZoneInfo("America/New_York")
 _BUYABLE_VENUES: dict[str, PrimaryUSVenue] = {

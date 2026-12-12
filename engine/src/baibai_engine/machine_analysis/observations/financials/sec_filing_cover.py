@@ -10,13 +10,14 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
 from xml.etree import ElementTree as ET  # nosec B405
 
-from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES, PrimaryUSVenue
+from baibai_engine.data_collection.providers.nasdaq_symbols import US_PRIMARY_VENUES
 from baibai_engine.data_collection.providers.sec_edgar import (
     SecEdgarQuery,
     SecPeriodicSubmissionMetadata,
 )
 from baibai_engine.data_collection.providers.sec_filing_archive import SecFilingDocumentQuery
 from baibai_engine.machine_analysis.observations.financials.sec_companyfacts import SecFilingWitness
+from baibai_engine.primitives.stocks import PrimaryUSVenue
 
 if TYPE_CHECKING:
     from baibai_engine.machine_analysis.observations.financials.us_sec_inputs import (

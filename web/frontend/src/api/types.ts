@@ -58,7 +58,7 @@ export interface OpportunityItem {
   market: 'JP' | 'US'
   ticker: string
   share_class: string
-  primary_mic?: string | null
+  primary_mic?: PrimaryUSVenue | null
   currency: 'JPY' | 'USD'
   as_of: string
   quote_date: string
@@ -125,6 +125,8 @@ export interface PortfolioOutcomeView {
   portfolio_twr_pct: number | null
   benchmark_cumulative_return_pct: number | null
 }
+
+export type PrimaryUSVenue = 'XNAS' | 'XNYS' | 'XASE' | 'ARCX' | 'BATS' | 'TXSE'
 
 export interface ReservationView {
   reservation_id: string

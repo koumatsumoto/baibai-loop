@@ -393,14 +393,13 @@
         "primary_mic": {
           "anyOf": [
             {
-              "type": "string"
+              "$ref": "#/$defs/PrimaryUSVenue"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Primary Mic"
+          "default": null
         },
         "currency": {
           "enum": [
@@ -852,6 +851,17 @@
       ],
       "title": "PortfolioOutcomeView",
       "type": "object"
+    },
+    "PrimaryUSVenue": {
+      "enum": [
+        "XNAS",
+        "XNYS",
+        "XASE",
+        "ARCX",
+        "BATS",
+        "TXSE"
+      ],
+      "type": "string"
     },
     "ReservationView": {
       "properties": {
