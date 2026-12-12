@@ -87,15 +87,44 @@ def _valuation_scope_warning(model: dict[str, JsonValue]) -> dict[str, object] |
     }
 
 
-def valuation_warnings(market: GenerationMarket, model: GeneratedModel | None) -> dict[str, object]:
+def annual_flow_basis(values: dict[str, JsonValue]) -> dict[str, JsonValue] | None:
+    flows = values.get("edinet_reported_flows")
+    if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
+        return None
+    period = flows.get("filing_fiscal_period")
+    if not isinstance(period, dict) or not period.get("start") or not period.get("end"):
+        return None
+    basis: dict[str, JsonValue] = {"filing_fiscal_period": period}
+    scope = flows.get("consolidation_basis")
+    if scope in ("consolidated", "non_consolidated"):
+        basis["consolidation_basis"] = scope
+    return basis
+
+
+def valuation_warnings(payload: dict[str, JsonValue]) -> dict[str, object]:
     """比較上の注意は調査用の表示に添え、保存した財務モデル自体は変えない。"""
+    warnings: dict[str, object] = {}
+    if (price := _valuation_price_warning(payload)) is not None:
+        warnings["valuation_price_warning"] = price
+    if (scope := _valuation_scope_warning(payload)) is not None:
+        warnings["valuation_scope_warning"] = scope
+    return warnings
+
+
+def evidence_notes(market: GenerationMarket, model: GeneratedModel | None) -> dict[str, object]:
+    """観測原文の比率名は変えず、判断に使う報告年度を併記する。"""
     if market != "JP" or model is None or model.model_id != "company_financials":
         return {}
-    warnings: dict[str, object] = {}
-    if (price := _valuation_price_warning(model.payload)) is not None:
-        warnings["valuation_price_warning"] = price
-    if (scope := _valuation_scope_warning(model.payload)) is not None:
-        warnings["valuation_scope_warning"] = scope
+    warnings = valuation_warnings(model.payload)
+    values = model.payload.get("financial")
+    if isinstance(values, dict) and (basis := annual_flow_basis(values)) is not None:
+        ratios = [k for k in ("fcf_yield", "ev_ebitda") if values.get(k) is not None]
+        if ratios:
+            warnings["reported_annual_basis"] = {
+                **basis,
+                "affected_ratios": ratios,
+                "interpretation": "通期の開示に基づくFCF・EBITDA。exact は最新のTTMを保証しない。",
+            }
     return warnings
 
 
@@ -155,18 +184,12 @@ def _analysis_source(saved: ModelInputSlice) -> dict[str, JsonValue]:
 
 
 def _label_reported_annual_fcf(values: dict[str, JsonValue]) -> None:
-    flows = values.get("edinet_reported_flows")
-    if not isinstance(flows, dict) or flows.get("period_kind") != "annual":
-        return
-    period = flows.get("filing_fiscal_period")
-    if not isinstance(period, dict) or not period.get("start") or not period.get("end"):
-        return
-    if values.get("fcf_yield") is None:
+    if values.get("fcf_yield") is None or (basis := annual_flow_basis(values)) is None:
         return
     # Filing-year completeness does not establish a newer trailing period.
     values["reported_annual_fcf_yield"] = {
         "value": values.pop("fcf_yield"),
-        "filing_fiscal_period": period,
+        "filing_fiscal_period": basis["filing_fiscal_period"],
         "reported_period_quality": values.pop("ttm_quality_fcf_yield", None),
     }
 

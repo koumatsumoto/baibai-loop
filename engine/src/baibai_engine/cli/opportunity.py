@@ -107,7 +107,7 @@ def _cash_flow_evidence(
 
 
 def _evidence(args: argparse.Namespace) -> dict[str, object]:
-    from baibai_engine.investment_judgment.workflow.generated_inputs import valuation_warnings
+    from baibai_engine.investment_judgment.workflow.generated_inputs import evidence_notes
     from baibai_engine.machine_analysis.generation.query import (
         read_research_model_inputs,
         stream_generation_subjects,
@@ -131,7 +131,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         return {
             "market": scope.market,
             "subject": args.subject,
-            **valuation_warnings(scope.market, financial),
+            **evidence_notes(scope.market, financial),
             **(_cash_flow_evidence(scope, financial) if args.edinet_cash_flow else {}),
             **scope.model_dump(
                 mode="json",
@@ -160,7 +160,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             "as_of": metadata.as_of.isoformat(),
             "evaluation_time": metadata.evaluation_time.isoformat(),
             "observation": model.model_dump(mode="json"),
-            **valuation_warnings(metadata.market, model),
+            **evidence_notes(metadata.market, model),
             **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
         }
 
