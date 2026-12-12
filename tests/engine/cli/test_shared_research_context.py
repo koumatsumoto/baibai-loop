@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 from tests.helpers.model_generation import generation, publish_generation
@@ -85,7 +86,7 @@ def args(path, *extra, generation_id=GENERATION):
 
 
 def corrupt(path, condition):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("UPDATE generated_model SET payload_gzip=? WHERE " + condition, (b"bad-gzip",))
 
 

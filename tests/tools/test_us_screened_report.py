@@ -3,6 +3,7 @@
 import json
 import socket
 import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -497,7 +498,7 @@ def test_unreadable_runs_is_a_draft_error_not_a_traceback(
 ):
     runs, raw = screening()
     draft = _write(tmp_path / "draft.json", raw)
-    with sqlite3.connect(runs) as connection:
+    with closing(sqlite3.connect(runs)) as connection, connection:
         if damage == "truncated":
             expression = "substr(payload_gzip, 1, length(payload_gzip)-3)"
         else:

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -81,7 +82,7 @@ def test_unindexed_publication_never_opens_archived_evidence(
                 ),
             ),
         )
-        with sqlite3.connect(runs) as connection:
+        with closing(sqlite3.connect(runs)) as connection, connection:
             connection.execute(
                 "UPDATE screening_selection SET published_at=? WHERE selection_id=?",
                 ((archived_at - timedelta(microseconds=1)).isoformat(), identity),

@@ -70,7 +70,7 @@ def _seed(path, *, schema_version=2):
     publish_generation(fixed, path=path)
     publish_generation(fixed.model_copy(update={"generation_id": "other-generation"}), path=path)
     # Reading the full generation, the shared market, or unrelated financials fails.
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "UPDATE generated_model SET payload_gzip=? "
             "WHERE generation_id!=? OR subject='market' OR model_id='company_financials'",
@@ -223,7 +223,7 @@ def test_read_failure_is_not_an_empty_success_and_never_creates_missing_store(
         == 1
     )
     assert capsys.readouterr().out == ""
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
             "INSERT INTO generated_model VALUES (?,?,?,?,?)",
             ("synthetic-generation", "technical_analysis", "5678", "v1", broken_payload),
