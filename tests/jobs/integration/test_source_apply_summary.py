@@ -12,7 +12,6 @@ from baibai_jobs.integration import sources
 @pytest.mark.parametrize("has_external", [False, True])
 def test_apply_summary_changes_only_stdout(tmp_path, monkeypatch, capsys, has_external):
     store = MemoryR2Store()
-    monkeypatch.setattr(store, "close", lambda: None, raising=False)
     monkeypatch.setattr(sources, "Boto3R2Store", lambda **_: store)
     edinet_input = empty_edinet_input(store, tmp_path)
     market = tmp_path / "market.sqlite"

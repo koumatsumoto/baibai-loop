@@ -182,7 +182,6 @@ def test_rebuild_cli_reports_old_projection_revision_before_reading_originals(
     path.write_text(saved.model_dump_json(), encoding="utf-8")
     output = tmp_path / "out"
     store = MemoryR2Store()
-    monkeypatch.setattr(store, "close", lambda: None, raising=False)
     monkeypatch.setattr(handler, "Boto3R2Store", lambda **_kwargs: store)
 
     assert (

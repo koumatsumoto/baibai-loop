@@ -195,7 +195,6 @@ def test_cli_releases_merge_copy_after_candidate_validation_before_upload(
     stage(tmp_path, store)
     before = store.values.copy()
     monkeypatch.setattr(economic_sources, "Boto3R2Store", lambda **_: store)
-    monkeypatch.setattr(store, "close", lambda: None, raising=False)
     validate = snapshot.validate_snapshot
 
     def reject_candidate(path):
@@ -1194,7 +1193,6 @@ def test_cli_logs_only_this_attempts_confirmed_publication(
     directory.mkdir()
     (directory / "applied.json").write_text(json.dumps({"l1_published": True, "asof": "old"}))
     monkeypatch.setattr(economic_sources, "Boto3R2Store", lambda **_: store)
-    monkeypatch.setattr(store, "close", lambda: None, raising=False)
     real_put, real_download = store.put_file, store.download_file
 
     def put(key, *args, **kwargs):

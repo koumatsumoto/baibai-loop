@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_jobs.integration import sources
 
@@ -40,8 +39,6 @@ def test_old_article_write_fails_before_source_io_or_mutation(
         )
     )
     before = incoming.read_bytes()
-    store = MemoryR2Store()
-    monkeypatch.setattr(store, "close", lambda: None, raising=False)
 
     def unexpected(*_args, **_kwargs):
         pytest.fail("old article plan reached the source or canonical IO")
@@ -76,4 +73,3 @@ def test_old_article_write_fails_before_source_io_or_mutation(
     assert incoming.read_bytes() == before
     assert list(work.iterdir()) == [incoming]
     assert market.read_bytes() == b"the database must not be opened"
-    assert not (store.get_keys + store.head_keys + store.put_keys + store.delete_keys)
