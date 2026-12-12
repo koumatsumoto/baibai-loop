@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchJson } from '../src/api/client'
+import { ApiError, fetchJson } from '../src/api/client'
 import type { DashboardView } from '../src/api/types'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { DashboardPage } from '../src/pages/DashboardPage'
@@ -23,7 +23,7 @@ vi.mock('react', async original => ({
   },
   useEffect: (setup: () => void) => { hooks.effects.push(setup) },
 }))
-vi.mock('../src/api/client', () => ({ fetchJson: vi.fn() }))
+vi.mock('../src/api/client', async original => ({ ...await original<typeof import('../src/api/client')>(), fetchJson: vi.fn() }))
 
 function dashboard(): DashboardView {
   return {
@@ -294,7 +294,7 @@ it.each(['request', 'saved-view'])('shows an outcomes %s error while the portfol
   failOutcomes(failure, 'outcomes unavailable')
   const html = await renderAfterReads(1)
   expect(html).toContain('運用成績を読み込めません')
-  expect(html).toContain('outcomes unavailable')
+  expect(html).toContain(failure === 'request' ? '再読み込みしてください。' : 'outcomes unavailable')
   expect(html).toMatch(/role="status"[^>]*>資産状況を読み込んでいます/)
   expect(html).not.toContain('資産と損益')
   expect(html).not.toContain('運用成績はまだありません')
@@ -305,11 +305,12 @@ it.each([{ outcomes: [] }, { outcomes: [{
   period_end_date: '2025-12-31', status: 'resolved', reason: null,
   portfolio_twr_pct: 10.2, benchmark_cumulative_return_pct: 8.2,
 }] }])('keeps readable outcomes visible when the portfolio request fails (%j)', async ({ outcomes }) => {
-  vi.mocked(fetchJson).mockRejectedValueOnce(new Error('API request failed: 503 Service Unavailable'))
+  vi.mocked(fetchJson).mockRejectedValueOnce(new ApiError(503, 'Service Unavailable'))
     .mockResolvedValueOnce({ error: null, outcomes })
   const html = await renderAfterReads()
   expect(html).toContain('資産・保有・未約定注文を読み込めません')
-  expect(html).toContain('API request failed: 503 Service Unavailable')
+  expect(html).toContain('HTTP 503')
+  expect(html).not.toContain('Service Unavailable')
   expect(html).toContain(outcomes.length ? '+10.2%' : '運用成績はまだありません')
   if (outcomes.length) expect(html).toContain('<time dateTime="2025-01-01">2025-01-01</time> ～ <time dateTime="2025-12-31">2025-12-31</time>')
   expect(html).not.toContain('資産と損益')
@@ -323,8 +324,8 @@ it.each(['request', 'saved-view'])('shows both independent errors when the portf
   const html = await renderAfterReads()
   expect(html).toContain('資産・保有・未約定注文を読み込めません')
   expect(html).toContain('運用成績を読み込めません')
-  expect(html).toContain('portfolio unavailable')
-  expect(html).toContain('outcomes unavailable')
+  expect(html).not.toContain('portfolio unavailable')
+  expect(html.includes('outcomes unavailable')).toBe(source === 'saved-view')
   expect(html).not.toContain('運用成績はまだありません')
   expect(html).not.toContain('保有銘柄はありません')
 })
@@ -361,7 +362,7 @@ it.each(['request', 'saved-view'])('keeps the asset clock visible during an outc
   expect(html).toContain('資産と損益')
   expect(html).toContain('資産・保有・注文の集計')
   expect(html).toContain('運用成績を読み込めません')
-  expect(html).toContain('保存済み運用成績を読み取れません。')
+  expect(html).toContain(failure === 'request' ? '再読み込みしてください。' : '保存済み運用成績を読み取れません。')
   expect(html).not.toContain('運用成績はまだありません')
 })
 
@@ -456,6 +457,20 @@ describe('wire-level read failures stay local to each saved view', () => {
     expect(html).not.toContain('運用成績を読み込めません')
   })
 
+  it('keeps an unpublished dashboard distinct from a broken response and never prints either response body', async () => {
+    const actual = await vi.importActual<typeof import('../src/api/client')>('../src/api/client')
+    vi.mocked(fetchJson).mockImplementation(actual.fetchJson)
+    vi.stubGlobal('localStorage', { getItem: () => null })
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/dashboard'
+      ? Response.json({ detail: 'view not found' }, { status: 404 })
+      : new Response('<html>gateway</html>')))
+    const html = await renderAfterReads()
+    expect(html).toContain('まだ公開されていません。')
+    expect(html).toContain('運用成績を読み込めません')
+    expect(html).toContain('再読み込みしてください。')
+    expect(html).not.toMatch(/資産台帳がありません|運用成績はまだありません|HTTP 404|gateway|Unexpected token/)
+  })
+
   it('keeps explicit gaps distinct from a measured zero', async () => {
     const html = await loadWireViews(JSON.stringify({ error: null, outcomes: [validRow] }), {
       ...validDashboard, available_cash_yen: 0, cash_pct: null, reserved_cash_yen: 100_001,
@@ -473,6 +488,7 @@ describe('wire-level read failures stay local to each saved view', () => {
       ...dashboard(), ledger_exists: false,
     })
     expect(html).toContain('資産台帳がありません。')
+    expect(html).not.toMatch(/配分データなし|資産と損益|台帳なし|総資産/)
     expect(html).not.toContain('資産・保有・未約定注文を読み込めません')
     expect(html).toContain('<time dateTime="2025-12-31">2025-12-31</time>')
   })
