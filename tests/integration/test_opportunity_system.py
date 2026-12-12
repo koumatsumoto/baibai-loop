@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 from unittest.mock import Mock
 
 import pytest
@@ -18,9 +18,23 @@ from baibai_engine.opportunities.model import (
     OpportunityReview,
     ReviewedOpportunity,
 )
+from baibai_engine.primitives.perspectives import PerspectiveModel
 from baibai_jobs.cli import main as jobs_main
 from baibai_jobs.publication import opportunities
 from baibai_web.readmodel.opportunities import OpportunityView
+
+_PERSPECTIVES: list[dict[str, object]] = [
+    {"model_id": model, "strength": strength, "confidence": confidence, "summary": summary}
+    for model, strength, confidence, summary in [
+        ("company_financials", 2, "high", "営業キャッシュフローが回復した。"),
+        ("company_growth", 1, "low", "増収は追い風だが、継続受注は未確認。"),
+        ("market_context", -1, "medium", "金利上昇で調達費用が増す。"),
+        ("external_assessment", 0, "medium", "市場の予想利益は横ばい。"),
+        ("technical_analysis", -2, "high", "直近安値を更新した。"),
+        ("industry_trends", 1, "medium", "同業の受注が回復している。"),
+        ("social_trends", -1, "low", "人手不足で納期が延びる可能性がある。"),
+    ]
+]
 
 
 def _write(path: Path, value: dict[str, object]) -> Path:
@@ -37,6 +51,7 @@ def _save(
     ticker: str,
     day: str,
     price: str,
+    perspectives: list[dict[str, object]],
 ) -> str:
     assessment = _write(
         root / f"{ticker}-assessment.json",
@@ -58,14 +73,7 @@ def _save(
             "revisit_when": "Review the next filing.",
             "evidence": [{"label": "Public issuer filing"}],
             "author": "fixture-author",
-            "model_assessments": [
-                {
-                    "model_id": "company_growth",
-                    "strength": 1,
-                    "confidence": "low",
-                    "summary": "増収は追い風だが、継続受注は未確認。",
-                }
-            ],
+            "model_assessments": perspectives,
             "scenarios": [
                 {
                     "label": "Example upside",
@@ -118,9 +126,28 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         "datetime",
         Mock(wraps=datetime, now=lambda _: datetime(2026, 12, 11, tzinfo=UTC)),
     )
+    assert {row["model_id"] for row in _PERSPECTIVES} == set(get_args(PerspectiveModel))
     db = tmp_path / "only-opportunities.sqlite"
-    jp_id = _save(tmp_path, capsys, db, market="JP", ticker="1001", day="2026-12-09", price="100")
-    us_id = _save(tmp_path, capsys, db, market="US", ticker="EXM", day="2026-12-09", price="100")
+    jp_id = _save(
+        tmp_path,
+        capsys,
+        db,
+        market="JP",
+        ticker="1001",
+        day="2026-12-09",
+        price="100",
+        perspectives=_PERSPECTIVES,
+    )
+    us_id = _save(
+        tmp_path,
+        capsys,
+        db,
+        market="US",
+        ticker="EXM",
+        day="2026-12-09",
+        price="100",
+        perspectives=_PERSPECTIVES,
+    )
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     monkeypatch.delenv("R2_STORES_BUCKET", raising=False)
     monkeypatch.delenv("R2_SERVING_BUCKET", raising=False)
@@ -158,7 +185,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert checked_preview.model_dump(mode="json")["items"] == preview["items"]
     assert [item["assessment_id"] for item in preview["items"]] == [jp_id]
     assert preview["items"][0]["expected_return"] is None
-    assert checked_preview.items[0].model_assessments[0].model_id == "company_growth"
+    assert preview["items"][0]["model_assessments"] == _PERSPECTIVES
     assert not serving.values
 
     jp_source, us_source = stage("JP"), stage("US")
@@ -176,26 +203,30 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert us_view.items[0].primary_mic == "XNAS"
     assert us_view.items[0].sector == "7372 Services-Prepackaged Software"
     assert us_view.model_dump(mode="json")["items"] == json.loads(us_before)["items"]
-    assert us_view.items[0].model_assessments[0].model_dump() == {
-        "model_id": "company_growth",
-        "strength": 1,
-        "confidence": "low",
-        "summary": "増収は追い風だが、継続受注は未確認。",
-    }
-    assert (
-        json.loads(serving.values[jp_key].body)["items"][0]["model_assessments"]
-        == (json.loads(us_before)["items"][0]["model_assessments"])
-    )
+    assert [row.model_dump() for row in us_view.items[0].model_assessments] == _PERSPECTIVES
+    assert json.loads(serving.values[jp_key].body)["items"][0]["model_assessments"] == _PERSPECTIVES
     assert [item["assessment_id"] for item in json.loads(us_before)["items"]] == [us_id]
     assert b"fixture-author" not in us_before
     assert b"fixture-independent-reviewer" not in us_before
 
     assert release("JP", jp_source) == jp_generation
-    revised = _save(tmp_path, capsys, db, market="JP", ticker="1001", day="2026-12-10", price="105")
+    # A new review may mark one perspective neutral and leave the others unrated.
+    # Never fill the gaps from an earlier review or turn them into neutral marks.
+    neutral_only = [row for row in _PERSPECTIVES if row["strength"] == 0]
+    revised = _save(
+        tmp_path,
+        capsys,
+        db,
+        market="JP",
+        ticker="1001",
+        day="2026-12-10",
+        price="105",
+        perspectives=neutral_only,
+    )
     release("JP", stage("JP"))
-    assert [item["assessment_id"] for item in json.loads(serving.values[jp_key].body)["items"]] == [
-        revised
-    ]
+    [updated] = json.loads(serving.values[jp_key].body)["items"]
+    assert updated["assessment_id"] == revised
+    assert updated["model_assessments"] == neutral_only
     assert serving.values[us_key].body == us_before
     assert list(tmp_path.glob("*.sqlite")) == [db]
 
