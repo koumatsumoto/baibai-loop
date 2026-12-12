@@ -84,6 +84,8 @@ def test_price_native_preserves_unknown_fields_and_pagination_equivalence():
     digest, row_count = full_day_content_facts(paged, contract)
     assert row_count == len(rows)
     assert full_day_content_facts(complete_request((original,)), contract) == (digest, row_count)
+    with_note = replace(original, body=json.dumps({"data": rows, "note": "revised"}).encode())
+    assert full_day_content_facts(complete_request((with_note,)), contract)[0] != digest
     for value in (None, 0, False, ""):
         changed = replace(
             original, body=json.dumps({"data": [{**rows[0], "Unknown": value}]}).encode()

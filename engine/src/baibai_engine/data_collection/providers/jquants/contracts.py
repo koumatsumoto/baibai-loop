@@ -134,6 +134,22 @@ class JQuantsRequest:
     def records(self) -> list[dict[str, Any]]:
         return [record for page in self.pages for record in page_records(page)]
 
+    def content_parts(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Discard pagination boundaries, not row order or other envelope fields."""
+        rows: list[dict[str, Any]] = []
+        extras = []
+        for page in self.pages:
+            payload = page_envelope(page)
+            rows.extend(payload["data"])
+            extra = {
+                key: value
+                for key, value in payload.items()
+                if key not in {"data", "pagination_key"}
+            }
+            if extra:
+                extras.append(extra)
+        return rows, extras
+
 
 def complete_request(pages: Sequence[JQuantsPage]) -> JQuantsRequest:
     """Validate the same native pagination chain in a bounded dependency handoff."""
