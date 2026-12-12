@@ -51,14 +51,14 @@ describe('shared primary navigation', () => {
     ['/tasks', null],
     ['/opportunities/jp', '/opportunities/jp'],
     ['/opportunities/us?assessment=sample', '/opportunities/us'],
-  ])('shows only assessments and portfolio in primary navigation at %s', (entry, activeHref) => {
+  ])('shows portfolio before assessments in primary navigation at %s', (entry, activeHref) => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, { initialEntries: [entry] }, createElement(AppShell)))
     const nav = html.match(/<nav\b[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? ''
     const links = [...nav.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)]
 
     const opportunityHref = activeHref === '/opportunities/us' ? activeHref : '/opportunities/jp'
-    expect(links.map((link) => link[1].match(/href="([^"]*)"/)?.[1])).toEqual([opportunityHref, '/portfolio'])
-    expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['割安評価', '資産状況'])
+    expect(links.map((link) => link[1].match(/href="([^"]*)"/)?.[1])).toEqual(['/portfolio', opportunityHref])
+    expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['資産状況', '割安評価'])
     expect(nav).toContain('grid-cols-2')
     for (const [, attributes, contents] of links) {
       expect(attributes).toContain('min-h-10')
