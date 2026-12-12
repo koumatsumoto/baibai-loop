@@ -393,6 +393,10 @@ def test_unknown_time_actual_agreement_is_kept_and_conflict_is_unresolved(revers
     assert _latest_actual_row(contradictory, field_names=("cumulative_eps",)) is None
     assert _resolve_capital_basis(contradictory).shares_ex_treasury is None
     masked = resolve_actual_conflicts(contradictory)
+    assert sorted((row.disclosure_number, row.sales, row.profit) for row in masked) == [
+        ("known-time", 1000, 100),
+        ("unknown-time", 1000, 100),
+    ]
     assert all("cumulative_eps" in row.unresolved_actual_fields for row in masked)
     assert all(row.cumulative_eps is None for row in masked)
     assert {row.cumulative_eps for row in contradictory} == {20, 30}
