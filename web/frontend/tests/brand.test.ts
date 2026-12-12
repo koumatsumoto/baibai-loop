@@ -169,6 +169,15 @@ describe('brand assets', () => {
   })
 })
 
+describe('Japanese typography', () => {
+  it('keeps Japanese text at its natural width and dates together', () => {
+    expect(styles).not.toMatch(/\b(?:html|body)\s*\{[^}]*["']palt["']/)
+    const time = styles.match(/\btime\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(time).toMatch(/\btabular-nums\b/)
+    expect(time).toMatch(/white-space:\s*nowrap|whitespace-nowrap/)
+  })
+})
+
 describe('light-only appearance', () => {
   it('does not install theme persistence or dark palette overrides', () => {
     expect(source('index.html')).not.toContain('baibai-theme')
