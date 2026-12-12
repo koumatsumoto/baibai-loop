@@ -7,13 +7,11 @@
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import batched
 from math import isfinite
 from pathlib import Path
-from types import EllipsisType
 from typing import Literal
 
 from baibai_engine.machine_analysis.observations.prices.calendar_reader import (
@@ -29,7 +27,6 @@ from baibai_engine.machine_analysis.observations.prices.sessions import (
     latest_eligible_close_date,
 )
 from baibai_engine.portfolio.ledger.events import ShareConversionEvent, matches_share_conversion
-from baibai_engine.primitives.jquants_calendar import cash_equity_open
 from baibai_engine.storage.sqlite.source_cache.read import connect_read_only
 from baibai_engine.storage.sqlite.source_cache.schema import (
     SQLITE_SCHEMA_VERSION,
@@ -286,52 +283,3 @@ def has_received_share_action(
         )
         for traded_at, factor, kind in rows
     )
-
-
-@dataclass(frozen=True, slots=True)
-class OrderSessionBounds:
-    earliest_possible_day: date
-    confirmed_session: date | None
-
-
-def read_order_session_bounds(
-    *, sqlite_path: Path, now: datetime, connection: sqlite3.Connection | EllipsisType | None = ...
-) -> OrderSessionBounds:
-    """Read the next session or a lower bound from a contiguous known closed prefix."""
-    earliest = latest_eligible_close_date(now) + timedelta(days=1)
-    if connection is None:
-        return OrderSessionBounds(earliest, None)
-    if isinstance(connection, EllipsisType):
-        if not sqlite_path.exists():
-            return OrderSessionBounds(earliest, None)
-        conn = connect_read_only(sqlite_path)
-    else:
-        conn = connection
-    try:
-        with closing(
-            conn.execute(
-                "SELECT day,holiday_division FROM jquants_market_calendar "
-                "WHERE day>=? ORDER BY day",
-                (earliest.isoformat(),),
-            )
-        ) as rows:
-            for day, division in rows:
-                is_open = cash_equity_open(division)
-                if day != earliest.isoformat() or is_open is None:
-                    break
-                if is_open:
-                    return OrderSessionBounds(earliest, earliest)
-                earliest += timedelta(days=1)
-    finally:
-        if isinstance(connection, EllipsisType):
-            conn.close()
-    return OrderSessionBounds(earliest, None)
-
-
-def next_order_session(
-    *, sqlite_path: Path, now: datetime, connection: sqlite3.Connection | EllipsisType | None = ...
-) -> date | None:
-    """Resolve only a confirmed next session from the caller's quote snapshot."""
-    return read_order_session_bounds(
-        sqlite_path=sqlite_path, now=now, connection=connection
-    ).confirmed_session

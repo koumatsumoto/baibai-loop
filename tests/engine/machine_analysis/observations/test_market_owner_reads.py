@@ -10,7 +10,6 @@ from baibai_engine.machine_analysis.observations.prices import calendar_reader
 from baibai_engine.machine_analysis.observations.prices.adjusted_prices import read_price_bars
 from baibai_engine.portfolio.holdings.market_observations import (
     market_basis_is_confirmed,
-    next_order_session,
     read_unadjusted_close,
 )
 from baibai_engine.storage.sqlite.source_cache.schema import open_connection
@@ -81,14 +80,6 @@ def test_adjusted_price_reader_keeps_factor_on_a_close_null_day(tmp_path: Path) 
     ] == [100.0, 100.0]
 
 
-def test_order_session_rejects_naive_instant_before_store_read(tmp_path: Path) -> None:
-    path = tmp_path / "missing.sqlite"
-    naive = datetime(2026, 10, 14, 16)  # noqa: DTZ001 - deliberately invalid input
-    with pytest.raises(ValueError, match="timezone"):
-        next_order_session(sqlite_path=path, now=naive)
-    assert not path.exists()
-
-
 def test_adjusted_price_reader_keeps_ticker_scope_without_changing_the_store(
     tmp_path: Path,
 ) -> None:
@@ -143,7 +134,6 @@ def test_readonly_market_readers_escape_uri_filename(tmp_path: Path, name: str) 
     path = tmp_path / name
     day = date(2026, 10, 14)
     _seed_bars_with_factors(path, [("2331", day.isoformat(), 1000.0, 1.0)])
-    _seed_calendar(path, [(day.isoformat(), 1), ("2026-10-15", 1)])
     now = datetime.fromisoformat("2026-10-14T16:00:00+09:00")
 
     quote = read_unadjusted_close(sqlite_path=path, ticker="2331", at=now)
@@ -152,4 +142,3 @@ def test_readonly_market_readers_escape_uri_filename(tmp_path: Path, name: str) 
     assert market_basis_is_confirmed(
         basis="shares", sqlite_path=path, ticker="2331", from_date=day, through_date=day
     )
-    assert next_order_session(sqlite_path=path, now=now) == date(2026, 10, 15)
