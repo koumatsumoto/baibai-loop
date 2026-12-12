@@ -67,7 +67,7 @@ uv run lint-imports
 <a id="webの確認"></a>
 ## Webの確認
 
-[.node-version](../.node-version)のNodeと対応するnpmを使う。型検査・ビルドとは別に表示テストを実行する。
+[.node-version](../.node-version)のNodeと対応するnpmを使う。型検査・ビルドとは別に、Vitestで表示ロジックを検証する。
 
 ```bash
 npm --prefix web/frontend ci
@@ -85,4 +85,4 @@ npm --prefix web/edge run typecheck
 npm --prefix web/edge test
 ```
 
-`npm --prefix web/frontend run dev` は画面資産だけを配信し、APIやSQLiteには接続しない。割安評価の公開・認証APIの読戻し・実画面の確認は[銘柄評価の運用](../jobs/OPERATIONS.md#reviewed-opportunities)、資産状況の表示更新は[保有・運用Web](../jobs/OPERATIONS.md#web-serving)へ。
+`npm --prefix web/frontend run dev` は画面資産だけを配信し、APIやSQLiteには接続しない。本番の配信は画面の見た目ではなく、認証済みAPIの本文を公開元と照合して確かめる。割安評価は[銘柄評価の運用](../jobs/OPERATIONS.md#reviewed-opportunities)、資産状況の表示更新は[保有・運用Web](../jobs/OPERATIONS.md#web-serving)へ。
