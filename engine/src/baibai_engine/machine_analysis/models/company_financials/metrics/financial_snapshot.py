@@ -10,10 +10,10 @@ from baibai_engine.machine_analysis.models.company_financials.metrics.capital im
     ENTITY_SCALE_MISMATCH,
     _book_period_shares,
     _capital_action_units,
-    _common_equity,
     _edinet_passes_entity_scale_check,
     _normalize_summaries_with_status,
     _period_capital_basis,
+    _reported_equity_matches_bps,
     _resolve_capital_basis,
 )
 from baibai_engine.machine_analysis.models.company_financials.metrics.dividends import (
@@ -130,7 +130,6 @@ def build_financial_snapshot(
     bps_row = _latest_non_null_row(summaries, "bps")
     cash_eq = cash_eq_row.cash_eq if cash_eq_row else None
     total_assets = assets_row.total_assets if assets_row else None
-    bps = bps_row.bps if bps_row else None
     carried_lags = {
         name: max(0, (latest_actual.disclosed_at - row.disclosed_at).days)
         for name, row in (
@@ -212,9 +211,7 @@ def build_financial_snapshot(
     )
     ev_ebitda = _safe_positive_ratio(latest_enterprise_value, ebitda_ttm)
     per_trailing = _safe_positive_ratio(latest_market_cap, profit_ttm)
-    # 同じ開示行のTAとEqARから円経路を作り、普通株BPS経路との照合と鮮度で選ぶ。
-    # 別開示日の値を掛け合わせたり、carry後の差だけで古いBPSへ戻したりしない。
-    # 行内の近さは経路選択の条件であり、差の経済的な原因を確定するものではない。
+    # 同じ開示の総資産と自己資本比率の積は、PBRに採用しないときも観測値として残す。
     common_equity_row = _latest_complete_row(summaries, ("total_assets", "equity_to_asset_ratio"))
     same_state_equity_yen = None
     if common_equity_row is not None:
@@ -223,46 +220,43 @@ def build_financial_snapshot(
         same_state_equity_yen = (
             common_equity_row.total_assets * common_equity_row.equity_to_asset_ratio
         )
-    bps_period_shares = _book_period_shares(historical_capital, bps_row)
-    # 同一状態の円経路へ直しても、その組がより新しい BPS より古ければstaleな資本を
-    # 復活させる。2経路のうち新しい観測を先に選び、同日または円経路が新しい場合だけ
-    # 下の普通株basis一致判定へ進める。
-    use_yen_route = common_equity_row is not None and (
+    # BPSの開示があれば、それより古い比率や普通株との整合を確かめられない比率に戻さない。
+    equity_yen = None
+    operands: dict[str, object]
+    if common_equity_row is not None and (
         bps_row is None
-        or _accounting_observation_key(common_equity_row) >= _accounting_observation_key(bps_row)
-    )
-    equity = _common_equity(
-        historical_capital,
-        total_assets=(
-            common_equity_row.total_assets
-            if common_equity_row is not None and use_yen_route
-            else None
-        ),
-        equity_to_asset_ratio=(
-            common_equity_row.equity_to_asset_ratio
-            if common_equity_row is not None and use_yen_route
-            else None
-        ),
-        bps=bps,
-        bps_period_shares=bps_period_shares,
-    )
-    if (
-        equity is not None
-        and equity[1] == "bps_times_reported_period_shares"
-        and bps_row is not None
-        and any(
+        or (
+            _accounting_observation_key(common_equity_row) >= _accounting_observation_key(bps_row)
+            and _reported_equity_matches_bps(historical_capital)
+        )
+    ):
+        equity_yen = same_state_equity_yen
+        source = common_equity_row
+        method = "assets_times_equity_ratio"
+        operands = {
+            "total_assets_yen": source.total_assets,
+            "equity_to_asset_ratio": source.equity_to_asset_ratio,
+        }
+    elif (
+        bps_row is not None
+        and bps_row.bps is not None
+        and (bps_period_shares := _book_period_shares(historical_capital, bps_row)) is not None
+        and not any(
             action.supersedes(bps_row.period_end, bps_row.shares_outstanding)
             for action in action_units
         )
     ):
-        # A completed capital event makes the superseded BPS route unavailable for a
-        # current PBR; it does not invalidate a separately established yen book.
-        equity = None
+        equity_yen = bps_row.bps * bps_period_shares
+        source = bps_row
+        method = "bps_times_reported_period_shares"
+        operands = {
+            "bps_yen": source.bps,
+            "shares_ex_treasury": bps_period_shares,
+            "share_measurement_date": source.period_end,
+            "share_unit_basis_as_of": asof_date,
+        }
     book_equity: dict[str, object] | None = None
-    if equity is not None:
-        equity_yen, method = equity
-        source = common_equity_row if method == "assets_times_equity_ratio" else bps_row
-        assert source is not None
+    if equity_yen is not None:
         book_equity = {
             "amount_yen": equity_yen,
             "method": method,
@@ -273,21 +267,9 @@ def build_financial_snapshot(
             "disclosed_at": source.disclosed_at,
             "disclosed_time": source.disclosed_time,
             "document_type": source.document_type,
-            "operands": (
-                {
-                    "total_assets_yen": source.total_assets,
-                    "equity_to_asset_ratio": source.equity_to_asset_ratio,
-                }
-                if method == "assets_times_equity_ratio"
-                else {
-                    "bps_yen": bps,
-                    "shares_ex_treasury": bps_period_shares,
-                    "share_measurement_date": source.period_end,
-                    "share_unit_basis_as_of": asof_date,
-                }
-            ),
+            "operands": operands,
         }
-    pbr = _safe_positive_ratio(latest_market_cap, None if equity is None else equity[0])
+    pbr = _safe_positive_ratio(latest_market_cap, equity_yen)
     shares_prior = _prior_year_summary(
         historical_capital, ttm_rules, field_name="shares_outstanding"
     )
