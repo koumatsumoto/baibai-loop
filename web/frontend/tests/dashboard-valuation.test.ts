@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { DashboardView, HoldingView, ReservationView } from '../src/api/types'
 import { AllocationTooltip } from '../src/components/AllocationChart'
+import { HoldingIdentity } from '../src/components/HoldingIdentity'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { HoldingsTable, OutcomeCard, PendingOrdersCard, PortfolioAllocationCard } from '../src/pages/DashboardPage'
 
@@ -295,6 +296,24 @@ describe('Dashboard valuation display', () => {
     }
     expect(cells[0]).toContain('情報通信の合成企業')
     expect(new Set(cells.map(cell => cell.match(/<svg.*?<\/svg>/)?.[0])).size).toBe(3)
+  })
+
+  it('uses a distinct symbol for each TSE sector and a neutral fallback for custom labels', () => {
+    const sectors = [
+      '水産・農林業 鉱業 建設業 食料品 繊維製品 パルプ・紙 化学 医薬品 石油・石炭製品 ゴム製品 ガラス・土石製品',
+      '鉄鋼 非鉄金属 金属製品 機械 電気機器 輸送用機器 精密機器 その他製品 電気・ガス業 陸運業 海運業 空運業',
+      '倉庫・運輸関連業 情報・通信業 卸売業 小売業 銀行業 証券、商品先物取引業 保険業 その他金融業 不動産業 サービス業',
+    ].join(' ').split(' ')
+    function glyph(sector: string) {
+      const html = renderToStaticMarkup(createElement(HoldingIdentity, { holding: { ...holding('130A'), sector } }))
+      expect(html).toContain(`aria-label="130A の業種：${sector}"`)
+      return html.match(/<svg.*?<\/svg>/)?.[0]
+    }
+    const symbols = new Set([...sectors, '独自分類'].map(glyph))
+    expect(symbols).not.toContain(undefined)
+    expect(symbols.size).toBe(34)
+    expect(glyph('情報･通信業')).toBe(glyph('情報・通信業'))
+    expect(glyph('証券・商品先物取引業')).toBe(glyph('証券、商品先物取引業'))
   })
 
   it('names one unvalued holding without a cash-only chart or partial total', () => {
