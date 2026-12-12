@@ -282,6 +282,8 @@ def model_input(
                         ranges[-1]["end"] = day.isoformat()
                     else:
                         ranges.append({"start": day.isoformat(), "end": day.isoformat()})
+            # Release raw pages and normalized rows before loading the next batch.
+            del requests, prepared, results
         for name, field, operation in (
             ("oldest_confirmed_at", "confirmed_at", min),
             ("latest_confirmed_at", "confirmed_at", max),
