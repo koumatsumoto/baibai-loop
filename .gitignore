@@ -28,8 +28,6 @@ dist/
 # Retained provider originals belong to runtime stores, not this cache.
 .cache/
 
-# Runtime stores are ignored by stores/.gitignore; only their contracts are tracked.
-
 # Local environment files
 .env
 .env.share.local

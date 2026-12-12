@@ -17,7 +17,6 @@ _SCAN_FILES = (
     "README.md",
     "AGENTS.md",
     "SECURITY.md",
-    "stores/README.md",
     "tests/fixtures/edinet/README.md",
 )
 _SCAN_DIRECTORIES = (
