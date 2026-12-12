@@ -15,15 +15,15 @@ describe('shared primary navigation', () => {
     [NavigationType.Push, '/opportunities/us?assessment=123', false],
     [NavigationType.Push, '/opportunities/jp?assessment=321#countercase', false],
     [NavigationType.Pop, '/portfolio', false],
-    [NavigationType.Replace, '/opportunities/jp', false],
+    [NavigationType.Replace, '/portfolio', false],
   ] as const)('resets scroll only for a new page: %s %s', (action, target, reset) => {
     expect(shouldStartAtTop('/opportunities/us', new URL(target, 'https://example.com'), action)).toBe(reset)
   })
 
-  it('opens a market evaluation at home, with no account or proposal as its default', () => {
+  it('replaces the home URL with the portfolio without adding a history entry', () => {
     const element = matchRoutes(applicationRoutes, '/')?.at(-1)?.route.element
     expect(isValidElement(element) && element.type).toBe(Navigate)
-    expect(isValidElement(element) && element.props).toMatchObject({ replace: true, to: '/opportunities/jp' })
+    expect(isValidElement(element) && element.props).toMatchObject({ replace: true, to: '/portfolio' })
   })
 
   it.each([
@@ -44,7 +44,7 @@ describe('shared primary navigation', () => {
   })
 
   it.each([
-    ['/', '/opportunities/jp'],
+    ['/', '/portfolio'],
     ['/portfolio', '/portfolio'],
     ['/portfolio/', '/portfolio'],
     ['/nowhere', null],
