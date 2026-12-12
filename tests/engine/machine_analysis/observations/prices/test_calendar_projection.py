@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 import pyarrow.parquet as pq
 import pytest
-from tests.engine.data_collection.providers.jquants.test_calendar_native import AT, attempt, owner
+from tests.helpers.calendar_native import AT, attempt, owner
 
 from baibai_engine.data_collection.providers.jquants.native_index import calendar_sessions
 from baibai_engine.machine_analysis.generation.calendar_inputs import (

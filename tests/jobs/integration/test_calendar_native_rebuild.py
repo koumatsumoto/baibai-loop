@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pyarrow.parquet as pq
 import pytest
-from tests.engine.data_collection.providers.jquants.test_calendar_native import AT, DAY, attempt
+from tests.helpers.calendar_native import AT, DAY, attempt
 from tests.helpers.r2_store import MemoryR2Store
 
 from baibai_engine.data_collection.providers.jquants.calendar_native import HEAD_KEY, CalendarL1
