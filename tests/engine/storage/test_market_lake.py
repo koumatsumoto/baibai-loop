@@ -117,14 +117,22 @@ def _load_dataset(payload: dict[str, object]) -> DatasetManifest:
     return load_lake_model_json(json.dumps(payload), DatasetManifest)
 
 
-def test_dataset_manifest_is_strict_and_round_trips() -> None:
-    payload = _dataset_payload()
+@pytest.mark.parametrize("dataset", ["jquants.daily_bars", "jquants.fin_summaries"])
+@pytest.mark.parametrize("unavailable_day", [None, "2026-08-10"])
+def test_dataset_manifest_keeps_only_declared_unavailable_dates(
+    dataset: str, unavailable_day: str | None
+) -> None:
+    payload = _dataset_payload(dataset=dataset)
+    if unavailable_day is not None:
+        payload["unavailable_dates"] = [unavailable_day]
     manifest = _load_dataset(payload)
+    expected = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
 
-    reparsed = load_lake_model_json(manifest.model_dump_json(), DatasetManifest)
-
-    assert reparsed == manifest
     assert manifest.model_dump(mode="json") == payload
+    assert canonical_lake_model_bytes(manifest) == expected + b"\n"
+    assert load_lake_model_json(manifest.model_dump_json().encode(), DatasetManifest) == manifest
 
 
 def test_edinet_list_responses_manifest_round_trips_as_optional_l1() -> None:
