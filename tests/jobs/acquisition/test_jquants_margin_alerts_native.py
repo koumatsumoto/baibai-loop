@@ -223,7 +223,7 @@ def test_saved_input_rejects_future_clock_and_missing_pack(tmp_path):
     assert not (tmp_path / "bad.sqlite").exists()
 
 
-def test_cli_end_to_end_uses_saved_input_after_head_disappears(tmp_path, monkeypatch):
+def test_cli_end_to_end_uses_saved_input_after_head_disappears(tmp_path, monkeypatch, capsys):
     from baibai_jobs import cli
     from baibai_jobs.acquisition import jquants_margin_alerts_native as acquisition
     from baibai_jobs.integration import margin_alerts_native as integration
@@ -247,6 +247,9 @@ def test_cli_end_to_end_uses_saved_input_after_head_disappears(tmp_path, monkeyp
         )
         == 0
     )
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == [
+        (DAY - timedelta(days=offset)).isoformat() for offset in range(7, -1, -1)
+    ]
     assert (
         cli.main(
             [
