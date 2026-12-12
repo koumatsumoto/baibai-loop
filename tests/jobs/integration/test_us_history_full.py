@@ -755,7 +755,8 @@ def test_statusless_checkpoint_get_retries_only_transport_once_and_preserves_fai
 
 
 @pytest.mark.parametrize(
-    "recovery", ["match", "missing", "different", "bad_digest", "missing_etag", "rejected"]
+    "recovery",
+    ["match", "missing", "different", "bad_digest", "missing_etag", "rejected", "throttled"],
 )
 def test_post_create_checkpoint_transport_recovery_is_one_checked_get(monkeypatch, recovery):
     monkeypatch.setattr(job, "_CHECKPOINT_SHARDS", 1)
@@ -769,10 +770,13 @@ def test_post_create_checkpoint_transport_recovery_is_one_checked_get(monkeypatc
             reads.append((single_attempt, request))
             if not single_attempt:
                 raise ReadTimeoutError(endpoint_url="https://private.invalid")
-            if recovery in {"missing", "rejected"}:
-                code, status = (
-                    ("NoSuchKey", 404) if recovery == "missing" else ("AccessDenied", 403)
-                )
+            errors = {
+                "missing": ("NoSuchKey", 404),
+                "rejected": ("AccessDenied", 403),
+                "throttled": ("SlowDown", 429),
+            }
+            if recovery in errors:
+                code, status = errors[recovery]
                 raise ClientError(
                     {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": status}},
                     "GetObject",
@@ -825,9 +829,11 @@ def test_post_create_checkpoint_transport_recovery_is_one_checked_get(monkeypatc
         assert report["shards_verified"] == 1
         assert _SECOND not in memory.values
         assert _MANIFEST not in memory.values
-        if recovery == "rejected":
+        if recovery in {"rejected", "throttled"}:
             assert report["error_type"] == "R2OperationStopped"
             assert report["storage_stage"] == "checkpoint_readback"
+            assert report["http_status"] == (403 if recovery == "rejected" else 429)
+            assert "checkpoint_http_status" not in report
 
 
 @pytest.mark.parametrize(

@@ -594,7 +594,7 @@ def run_history_full(
         report.update(status="failed", error_type=type(error).__name__)
         if (stage := trace.stage_for(error)) is not None:
             report["storage_stage"] = stage
-        if isinstance(error, R2Error) and error.http_status is not None:
+        if isinstance(error, (R2Error, R2OperationStopped)) and error.http_status is not None:
             report["http_status"] = error.http_status
         elif (kind := _statusless_r2_kind(error)) is not None:
             report["storage_failure_kind"] = kind
