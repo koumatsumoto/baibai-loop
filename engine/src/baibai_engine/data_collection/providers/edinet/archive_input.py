@@ -12,9 +12,11 @@ from baibai_engine.data_collection.providers.edinet.document_rows import (
     native_document_index,
     projected_documents,
 )
-from baibai_engine.data_collection.providers.edinet.list_native import FixedEdinetLists
+from baibai_engine.data_collection.providers.edinet.list_native import (
+    FixedEdinetLists,
+    NativeListReceipt,
+)
 from baibai_engine.data_collection.providers.edinet.list_projection import project_document_list
-from baibai_engine.data_collection.providers.edinet.receipts import EdinetListReceipt
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,15 +34,15 @@ class ArchiveListInput:
 
 
 def read_archive_list_input(fixed: FixedEdinetLists) -> ArchiveListInput:
-    by_day: dict[date, list[EdinetListReceipt]] = defaultdict(list)
+    by_day: dict[date, list[NativeListReceipt]] = defaultdict(list)
     for item in fixed.iter_receipts():
-        by_day[item.doc_date].append(item.decoded())
+        by_day[item.doc_date].append(item)
     documents: list[dict[str, Any]] = []
     native_rows: dict[tuple[str, int, str], dict[str, Any]] = {}
     available: set[date] = set()
     failed: list[date] = []
     for day in sorted(by_day):
-        projection = project_document_list(by_day[day])
+        projection = project_document_list([item.decoded() for item in by_day[day]])
         if projection.error is not None:
             failed.append(day)
         if projection.selected_receipt is None:
