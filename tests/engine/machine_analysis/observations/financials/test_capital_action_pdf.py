@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -79,7 +80,7 @@ def test_unconfirmed_or_ambiguous_action_is_not_observed(monkeypatch, content):
 def test_reader_only_uses_retained_evidence_known_at_cutoff(tmp_path, monkeypatch):
     action = parse(monkeypatch, HEADER + COMPLETED + COMPLETED + TOTAL)
     assert action is not None
-    with open_connection(tmp_path / "market.sqlite") as conn:
+    with closing(open_connection(tmp_path / "market.sqlite")) as conn, conn:
         bundle = create_bundle(
             conn, "capital_actions", CLOCK.date(), CLOCK, (("pdf:20260930543771", URL),)
         )
@@ -192,7 +193,7 @@ def test_late_disclosure_reader_respects_both_publication_and_exact_receipt_cuto
     receipt = action.received_at
     url = subsequent_fixture["source_url"]
     resource = "pdf:20260909533860"
-    with open_connection(tmp_path / "market.sqlite") as conn:
+    with closing(open_connection(tmp_path / "market.sqlite")) as conn, conn:
         bundle = create_bundle(conn, "capital_actions", receipt.date(), receipt, ((resource, url),))
         retain_bundle_response(
             conn,

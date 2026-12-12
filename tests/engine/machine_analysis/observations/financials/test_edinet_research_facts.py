@@ -288,9 +288,8 @@ def test_offline_facts_cli_uses_saved_archive_without_keys_or_http(tmp_path, mon
         )
     assert extraction_status(path)["S100TEST"][0] == "ok"
     assert "initialized" not in extraction_status(path)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         assert read_scope(connection).since is None
-    with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT count(*) FROM edinet_segment_facts").fetchone()[0] == 40
 
 
@@ -423,7 +422,7 @@ def test_research_facts_continue_after_one_acquisition_failure(tmp_path, monkeyp
     assert [statuses[doc_id][0] for doc_id in requested] == ["ok", "failed", "ok"]
     assert "initialized" not in statuses
     assert owner.freeze().archive_keys == {("S100TEST1", 1), ("S100TEST3", 1)}
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         saved = conn.execute(
             "SELECT DISTINCT source_doc_id FROM edinet_segment_facts ORDER BY source_doc_id"
         ).fetchall()
@@ -467,7 +466,7 @@ def test_research_facts_stop_http_after_rate_limit_and_keep_prior_originals(tmp_
     assert statuses["S100TEST1"][0] == "ok"
     assert statuses["S100TEST2"][0] == statuses["S100TEST3"][0] == "failed"
     assert "initialized" not in statuses
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         saved = conn.execute("SELECT DISTINCT source_doc_id FROM edinet_segment_facts").fetchall()
     assert saved == [("S100TEST1",)]
     report = json.loads(output.getvalue().splitlines()[0])["native_archive_acquisition"]
@@ -971,7 +970,7 @@ def test_research_facts_reextract_when_document_identity_changes(tmp_path, field
     insert_documents(path, [changed])
     assert extract_edinet_facts_command(**kwargs) == 0
     expected = filing_identity(changed["secCode"][:4], changed["docID"], changed["submitDateTime"])
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         for table in ("edinet_segment_facts", "edinet_debt_schedule"):
             assert conn.execute(
                 f"SELECT DISTINCT ticker, source_submit_datetime FROM {table}"
