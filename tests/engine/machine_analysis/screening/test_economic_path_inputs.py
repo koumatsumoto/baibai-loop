@@ -183,44 +183,39 @@ def test_valid_paths_use_fixed_observations_and_periods():
 
 
 def test_growth_policy_bounds_history_without_changing_coordinates_or_saved_payload(monkeypatch):
-    data = payloads()
-    growth = data["company_growth"]
-    latest = growth["periods"][-1]
-    history = []
-    for year in (2022, 2024, 2024):
-        state = deepcopy(latest)
-        for key in ("fiscal_year_end", "period_start", "period_end"):
-            state[key] = state[key].replace("2025", str(year))
-        for item in state["observations"]:
-            for key in ("period_start", "period_end"):
-                item[key] = item[key].replace("2025", str(year))
-        history.append(state)
-    history[-1]["fiscal_year_end"] = "2025-03-31"
-    growth["periods"] = [*history, latest]
-    old_changes = deepcopy(growth["changes"])
-    for change in old_changes:
-        change["to_start"] = change["to_start"].replace("2025", "2022")
-        change["to_end"] = change["to_end"].replace("2025", "2022")
-    duplicate = deepcopy(growth["changes"][1])
-    duplicate.pop("margin_points")
-    growth["changes"] = [*old_changes, *growth["changes"], duplicate]
-    before = canonical_json(data)
+    generation = owner_generation(alternate_quarter_profit=50.0)
+    growth = generation.result("company_growth", "1001").payload
+    prior, fy, other, latest = growth["periods"]
+    assert other["period_end"] == latest["period_end"]
+    assert other["cohort"] != latest["cohort"]
+    quarter_profit = next(
+        item
+        for item in growth["changes"]
+        if item["target_cohort"] == latest["cohort"]
+        and item["measurement"] == "quarter"
+        and item["metric"] == "operating_profit"
+    )
+    duplicate = {**quarter_profit, "difference": 999.0}
+    growth["changes"].append(duplicate)
+    before = canonical_json(growth)
 
     bounded = economic_path_inputs._growth_policy_inputs(growth)
-    assert bounded["periods"] == [*history[1:], latest]
-    assert len(bounded["changes"]) == 7
+    assert bounded["periods"] == [prior, fy, latest]
+    assert all(item["target_cohort"] != other["cohort"] for item in bounded["changes"])
+    assert quarter_profit in bounded["changes"]
     assert bounded["changes"][-1] is duplicate
     assert all(
         bounded[key] is value for key, value in growth.items() if key not in {"periods", "changes"}
     )
-    result = project(data)
+    row = project_discovery_row("1001", models=generation.models, metadata=generation)
+    assert active(row, "business_expansion")["variant"] == "quarter"
     assert not any(
         (p["path_id"], p["variant"]) == ("operating_recovery", "quarter")
-        for p in result["coordinates"]
+        for p in row["coordinates"]
     )
     monkeypatch.setattr(economic_path_inputs, "_growth_policy_inputs", lambda payload: payload)
-    assert project(data) == result
-    assert canonical_json(data) == before
+    assert project_discovery_row("1001", models=generation.models, metadata=generation) == row
+    assert canonical_json(growth) == before
 
 
 def test_price_change_moves_price_axes_not_business_axes():

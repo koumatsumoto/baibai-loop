@@ -65,31 +65,22 @@ def test_each_stock_uses_its_own_financial_observations_even_without_technical_d
     ],
 )
 def test_discovery_is_not_audit_of_an_entire_company_history(fault, used_by_discovery):
-    from copy import deepcopy
-
-    from tests.helpers.financial_growth import (
-        change,
-        metadata,
-        models,
-        payloads,
-    )
+    from tests.engine.machine_analysis.screening.test_economic_path_inputs import owner_generation
 
     from baibai_engine.machine_analysis.models.company_growth.models import CompanyGrowth
 
-    data = payloads()
-    raw = data["company_growth"]
-    prior = deepcopy(raw["periods"][-1])
-    prior.update(
-        fiscal_period="3Q",
-        fiscal_year_end="2025-12-31",
-        period_start="2025-01-01",
-        period_end="2025-09-30",
+    generation = owner_generation()
+    raw = generation.result("company_growth", "1001").payload
+    prior_quarter = next(
+        obs for obs in raw["periods"][0]["observations"] if obs["measurement"] == "quarter"
     )
-    prior_quarter = prior["observations"][0]
-    prior_quarter.update(period_start="2025-07-01", period_end="2025-09-30")
-    prior["observations"] = [prior_quarter]
-    raw["periods"].insert(0, prior)
-    row = observations.project_discovery_row("1234", models=models(data), metadata=metadata())
+
+    def project():
+        return observations.project_discovery_row(
+            "1001", models=generation.models, metadata=generation
+        )
+
+    row = project()
     if fault == "unrelated_period":
         raw["periods"].insert(
             0,
@@ -103,7 +94,7 @@ def test_discovery_is_not_audit_of_an_entire_company_history(fault, used_by_disc
         )
     elif fault == "unrelated_share_change":
         raw["changes"].append(
-            {**change(data, "sales"), "metric": "average_shares", "difference": "not-a-number"}
+            {**raw["changes"][-1], "metric": "average_shares", "difference": "not-a-number"}
         )
     elif fault == "current_period":
         raw["periods"][-1]["period_end"] = "not-a-date"
@@ -116,9 +107,6 @@ def test_discovery_is_not_audit_of_an_entire_company_history(fault, used_by_disc
         CompanyGrowth.model_validate(raw)
     if used_by_discovery:
         with pytest.raises(ValidationError):
-            observations.project_discovery_row("1234", models=models(data), metadata=metadata())
+            project()
     else:
-        assert (
-            observations.project_discovery_row("1234", models=models(data), metadata=metadata())
-            == row
-        )
+        assert project() == row

@@ -428,15 +428,16 @@ def _quarter_predecessors(
 
 
 def _growth_policy_inputs(payload: dict[str, JsonValue] | None) -> dict[str, JsonValue] | None:
-    if payload is None:
-        return None
+    if payload is None or not has_cohort_comparisons(payload.get("calculation_method")):
+        return payload
     periods = cast(list[dict[str, JsonValue]], payload.get("periods", []))
     latest = periods[-1] if periods else None
     full_fy = next((item for item in reversed(periods) if item["fiscal_period"] == "FY"), None)
-    target_observations = [
-        (state, item)
+    # 同じ決算日でも会計期は一意とは限らない。比較元は生成時に選んだものだけを残す。
+    targets = [
+        (state["cohort"], item["measurement"])
         for state in (latest, full_fy)
-        if state is not None
+        if state is not None and state.get("cohort") is not None
         for item in cast(list[dict[str, JsonValue]], state["observations"])
         if item["measurement"] == "annual_ttm"
         or (state is latest and item["measurement"] == "quarter")
@@ -445,81 +446,37 @@ def _growth_policy_inputs(payload: dict[str, JsonValue] | None) -> dict[str, Jso
         item
         for item in cast(list[dict[str, JsonValue]], payload.get("changes", []))
         if item["metric"] in _PATH_METRICS
+        and (item.get("target_cohort"), item["measurement"]) in targets
     ]
-    if has_cohort_comparisons(payload.get("calculation_method")):
-        targets = [
-            (state["cohort"], item["measurement"])
-            for state, item in target_observations
-            if state.get("cohort") is not None
-        ]
-        changes = [
-            item for item in changes if (item.get("target_cohort"), item["measurement"]) in targets
-        ]
-        priors = [
-            key
-            for item in changes
-            for key in cast(list[JsonValue], item.get("native_prior_cohorts") or [])
-        ]
+    priors: list[JsonValue] = []
+    quarter_priors: list[JsonValue] = []
+    for change in changes:
+        keys = cast(list[JsonValue], change.get("native_prior_cohorts") or [])
+        priors.extend(keys)
+        if change["measurement"] == "quarter":
+            quarter_priors.extend(keys)
+    selected = [
+        state
+        for state in periods
+        if state is latest or state is full_fy or state.get("cohort") in priors
+    ]
+    predecessors = _quarter_predecessors(
+        [state for state in selected if state is latest or state.get("cohort") in quarter_priors]
+    )
+    if predecessors:
+        retained = {id(state) for state in selected}
         selected = [
             state
             for state in periods
-            if state is latest or state is full_fy or state.get("cohort") in priors
-        ]
-        quarter_priors = [
-            key
-            for item in changes
-            if item["measurement"] == "quarter"
-            for key in cast(list[JsonValue], item.get("native_prior_cohorts") or [])
-        ]
-        predecessors = _quarter_predecessors(
-            [
-                state
-                for state in selected
-                if state is latest or state.get("cohort") in quarter_priors
-            ]
-        )
-        if predecessors:
-            retained = {id(state) for state in selected}
-            selected = [
-                state
-                for state in periods
-                if id(state) in retained
-                or (
-                    _text(state.get("period_start")),
-                    _text(state.get("fiscal_year_end")),
-                    _text(state.get("period_end")),
-                )
-                in predecessors
-            ]
-        return {**payload, "periods": list(selected), "changes": list(changes)}
-    legacy_targets = {
-        (item["measurement"], item["period_start"], item["period_end"])
-        for _, item in target_observations
-    }
-    changes = [
-        item
-        for item in changes
-        if (item["measurement"], item["to_start"], item["to_end"]) in legacy_targets
-    ]
-    prior = {
-        (item["measurement"], item.get("from_start"), item.get("from_end")) for item in changes
-    }
-    # Only the policy's temporary typed read is bounded. Keep every matching prior
-    # and duplicate comparison, plus untouched coverage/PDF evidence and saved bytes.
-    return {
-        **payload,
-        "periods": [
-            state
-            for state in periods
-            if state is latest
-            or state is full_fy
-            or any(
-                (item["measurement"], item["period_start"], item["period_end"]) in prior
-                for item in cast(list[dict[str, JsonValue]], state["observations"])
+            if id(state) in retained
+            or (
+                _text(state.get("period_start")),
+                _text(state.get("fiscal_year_end")),
+                _text(state.get("period_end")),
             )
-        ],
-        "changes": list(changes),
-    }
+            in predecessors
+        ]
+    return {**payload, "periods": list(selected), "changes": list(changes)}
 
 
 def has_disclosed_income_reversal(
