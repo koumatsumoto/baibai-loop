@@ -779,7 +779,7 @@ def test_the_batch_run_name_is_the_one_the_watchdog_parses() -> None:
     )
     run_name = workflow["run-name"]
 
-    assert run_name == "${{ format('daily {0}', inputs.asof || '') }}"
+    assert run_name == "daily"
 
 
 def test_market_scopes_match_the_workflow_run_name() -> None:

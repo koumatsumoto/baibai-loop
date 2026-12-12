@@ -78,7 +78,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 
 `failed_steps` は失敗・取消・時間切れになった工程名。空でも未実行の工程は成功ではない。`daily` で失敗したのが保有Web表示だけなら、対象attemptのMachine公開・受領の確定（seal）・lease解放を確認し、[表示だけを再開する](#web-serving)。日次やAppを再送しない。市場ごとの新規採用か前回分の保持かは、ジョブの成否ではなく公開結果で判断する。`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
 
-手動の `asof` は日本株の[モデル基準日](src/baibai_jobs/schedule.py)で、米国の立会日や全sourceの観測日ではない。省略時は元の実行作成日（日本時間）。日本株の価格はこの日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も前日指定は不要。`-f asof=YYYY-MM-DD` は過去分の照会ではない。`saved-inputs` でも、公開に成功すると日本株の現行候補は指定日基準のものに置き換わる。定期実行では元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。
+通常の手動実行と `saved-inputs` の日本株[モデル基準日](src/baibai_jobs/schedule.py)は、元の実行作成日（日本時間）。日本株の価格はこの日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も日付指定は不要。定期実行では元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。米国の立会日は別に決まる。
 
 ### 起動先と公開の排他
 
@@ -95,7 +95,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 
 Runsでは現在のGenerationとSelectionを読む。米国株でも新しく採用する入力がなければ、現に公表されている結果を新しい結果として出さない。現在の銘柄評価は[評価の公開経路](#reviewed-opportunities)で読む。本人報告の台帳は別Appで、評価の入力ではない。古いコピーから旧Generation・Selection・判断を復元しない。
 
-EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。同じ明示 `asof` を指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
+EDINET revisionの明示受入（[#3190](https://github.com/koumatsumoto/baibai-loop/pull/3190)）に限り、隔離比較済みの[受入条件](src/baibai_jobs/integration/edinet_metric_acceptance.py)を `edinet_metrics_acceptance` に渡す。JSONの検証済み `as_of` を日本株のモデル基準日として一度だけ指定し、固定list/archive・revision・対象sampleの原本/保存結果のdigestを、同じ統合のモデル生成・Machine公開より**前**に照合する。partial/延期・入力交代・差異は停止し、後付け期待値で通さない。別runの最新データによる事後比較では代替できない。先行する経済L1・planの保持は取り消されず、公開後の実読戻し・L3の受入は別。
 
 切り分けは同じrun/attemptで、対象job・止まった工程 → 正本の公開と読戻し → leaseの解放の順に確認する。全体runが失敗しても、`daily` と `us-market` の片方が成功していることがある。通知の `[FAILED]` や監視の `MISSING` だけで未公開と判断しない。公開済みなら失敗工程だけを再開し、待ち時間超過で重複起動しない。成功runでもsourceの採用日・延期は別に確認する。公開受入の診断は `release_acceptance` の理由と登録dataset名だけとし、原本・識別子は出さない。候補0とデータ不足は[別に判断](../docs/reference/screening-runtime.md#入力不足と品質)する。
 
