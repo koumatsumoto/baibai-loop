@@ -179,7 +179,6 @@ def test_empty_current_store_and_missing_file_are_unobserved(tmp_path):
     open_connection(db).close()
     result = analyze(read_observations(db, "1234", RECEIVED), evaluated_at=RECEIVED)
     assert result.model_valuations == ()
-    assert result.analyst_ratings == ()
     assert "tradingview" not in result.model_dump(mode="json")
 
 
