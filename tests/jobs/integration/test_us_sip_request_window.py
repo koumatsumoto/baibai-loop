@@ -86,10 +86,15 @@ def test_timed_end_stays_on_the_target_ny_date_and_outside_the_delay(checked, ex
             datetime(2026, 11, 27, 18, tzinfo=UTC),
             datetime(2026, 11, 30, 21, tzinfo=UTC),
         ),
+        (
+            date(2026, 7, 13),
+            datetime(2026, 7, 13, 20, tzinfo=UTC),
+            datetime(2026, 7, 14, 4, 16, tzinfo=UTC),
+        ),
         (_WINTER, _WINTER_CLOSE, datetime(2026, 12, 1, 5, 16, tzinfo=UTC)),
         (_WINTER, _WINTER_CLOSE, datetime(2026, 12, 1, 20, tzinfo=UTC)),
     ],
-    ids=["older-short-session", "date-only-boundary", "later-past-session"],
+    ids=["older-short-session", "summer-boundary", "winter-boundary", "later-past-session"],
 )
 def test_keeps_date_only_for_ready_past_market_dates(session, close, checked):
     assert sip_daily_request_end(session, close_at=close, checked_at=checked) is None
