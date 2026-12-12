@@ -3,10 +3,12 @@
 import sqlite3
 from collections import Counter
 from contextlib import closing
+from dataclasses import replace
 from datetime import timedelta
 from importlib import import_module
 
 import pytest
+from tests.helpers.jquants_receipts import receive
 from tests.helpers.margin_alerts_native import AT, DAY
 from tests.helpers.r2_store import MemoryR2Store
 
@@ -225,3 +227,34 @@ def test_fixed_replay_respects_digest_and_existing_file(tmp_path, source):
         integration.materialize_saved_input(store, saved, output=cold)
     assert not cold.exists()
     assert store.get_keys == store.head_keys == store.put_keys == []
+
+
+def test_projection_drops_only_verified_source_pages(tmp_path, source):
+    name, _, integration, helpers, owner_type = source
+    market = tmp_path / "market.sqlite"
+    store = MemoryR2Store()
+    owner = owner_type(store, tmp_path / "native")
+    owner.initialize()
+    attempt = helpers.attempt("seed")
+    (page,) = attempt.pages
+    identity = receive(market, name, page.query, page.body, page.received_at)
+
+    def project():
+        integration.model_input(
+            store,
+            owner.fixed(),
+            as_of=DAY,
+            evaluated_at=AT,
+            market=market,
+            mirror_root=tmp_path / "mirror",
+        )
+
+    with pytest.raises(ValueError, match="absent from or differs"):
+        project()
+    with closing(sqlite3.connect(market)) as conn:
+        assert conn.execute("SELECT request_id FROM jquants_source_pages").fetchall() == [
+            (identity,)
+        ]
+        owner.commit([replace(attempt, request_id=identity, attempted_at=None)])
+        project()
+        assert conn.execute("SELECT count(*) FROM jquants_source_pages").fetchone() == (0,)

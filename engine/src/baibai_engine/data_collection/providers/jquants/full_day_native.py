@@ -411,24 +411,23 @@ class FullDayObjectStore(ObjectStore, Protocol):
 
 def verify_migrated_full_day_receipts(
     connection: sqlite3.Connection,
-    request_ids: Sequence[str],
-    fingerprints: Mapping[str, str],
+    receipts: Mapping[str, Mapping[str, str]],
     *,
-    attempt_type: type[FullDayAttempt],
-    query_date_key: Literal["date", "disc_date"] = "date",
-) -> set[str]:
-    """Skip a legacy request only when the finite cutover retained these exact pages."""
-    source = attempt_type.source
-    migrated = set()
-    for identity in request_ids:
+    fixed_type: type[FixedFullDayL1],
+) -> None:
+    """Verify only SQLite originals about to leave the working copy."""
+    source = fixed_type.contract.source
+    query_date_key = fixed_type.contract.query_date_key
+    retained = connection.execute(
+        "SELECT DISTINCT request_id FROM jquants_source_pages WHERE source=?", (source,)
+    )
+    for (identity,) in retained:
         rows = connection.execute(
             "SELECT page_index,source,query_json,received_at_utc,body_gzip "
             "FROM jquants_source_pages WHERE request_id=? ORDER BY page_index",
             (identity,),
         ).fetchall()
-        if not any(row[1] == source for row in rows):
-            continue
-        if any(index != row[0] or row[1] != source for index, row in enumerate(rows)):
+        if not rows or any(index != row[0] or row[1] != source for index, row in enumerate(rows)):
             raise ValueError(f"legacy {source} has missing pages or mixed source identity")
         try:
             pages = tuple(
@@ -445,11 +444,12 @@ def verify_migrated_full_day_receipts(
         query = dict(pages[0].query)
         if set(query) != {query_date_key}:
             raise ValueError(f"legacy {source} does not have an unfiltered explicit date")
-        attempt = attempt_type(identity, date.fromisoformat(query[query_date_key]), None, pages)
-        if fingerprints.get(identity) != _digest(_json(attempt.value())):
+        attempt = fixed_type.attempt_type(
+            identity, date.fromisoformat(query[query_date_key]), None, pages
+        )
+        receipt = receipts.get(identity)
+        if receipt is None or receipt["fingerprint"] != _digest(_json(attempt.value())):
             raise ValueError(f"legacy {source} is absent from or differs from the native cutover")
-        migrated.add(identity)
-    return migrated
 
 
 MAX_PACK_BYTES = 16 * 1024 * 1024
