@@ -110,7 +110,7 @@ from baibai_engine.machine_analysis.observations.stocks.current_reader import (
     CurrentListingSection,
     read_current_jp_master,
 )
-from baibai_engine.machine_analysis.observations.stocks.universe import ELIGIBLE_MARKETS
+from baibai_engine.machine_analysis.observations.stocks.universe import is_tse_target
 from baibai_engine.primitives.json import canonical_json
 from baibai_engine.primitives.stocks import normalize_ticker
 from baibai_engine.primitives.time import JST
@@ -480,9 +480,7 @@ def read_and_generate_models(
         classifications = master.securities if master is not None else {}
         # An absent listing is not negative issuer evidence; a known ETF is not a company.
         eligible = {
-            ticker
-            for ticker, security in classifications.items()
-            if security.is_common_stock and security.market_segment.upper() in ELIGIBLE_MARKETS
+            ticker for ticker, security in classifications.items() if is_tse_target(security)
         }
         observed = _priced_unlisted_issuers(
             path,

@@ -8,7 +8,7 @@ from baibai_engine.machine_analysis.observations.stocks.listing_master import Li
 from baibai_engine.machine_analysis.observations.stocks.master_snapshot import (
     project_primary_security,
 )
-from baibai_engine.machine_analysis.observations.stocks.universe import ELIGIBLE_MARKETS
+from baibai_engine.machine_analysis.observations.stocks.universe import is_tse_target
 
 
 def current_listing_universe(rows: Sequence[ListingMasterRow]) -> tuple[str, ...]:
@@ -24,10 +24,6 @@ def current_listing_universe(rows: Sequence[ListingMasterRow]) -> tuple[str, ...
             sector_33=japan.sector_33,
             product_category=japan.product_category,
         )
-        if (
-            security
-            and security.is_common_stock
-            and security.market_segment.upper() in ELIGIBLE_MARKETS
-        ):
+        if security is not None and is_tse_target(security):
             tickers.append(security.ticker)
     return tuple(sorted(tickers))
