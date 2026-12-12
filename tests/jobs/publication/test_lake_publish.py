@@ -572,7 +572,7 @@ def test_publication_uses_current_nonempty_optional_scope(
         datasets=("jquants.daily_bars", "jquants.short_sale_reports", "jquants.source_pages"),
     )
     sqlite_path = market_store(tmp_path / "market.sqlite")
-    with sqlite3.connect(sqlite_path) as connection:
+    with closing(sqlite3.connect(sqlite_path)) as connection, connection:
         for day in ("2026-01-05", "2026-02-02"):
             connection.execute(
                 "INSERT INTO jquants_source_pages VALUES(?,?,?,?,?,?,?)",

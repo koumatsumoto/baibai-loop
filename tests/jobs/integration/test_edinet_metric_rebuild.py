@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
@@ -140,7 +141,7 @@ def test_fixed_candidates_match_complete_source(tmp_path, monkeypatch):
         assert metrics(output).rows == expected
         assert metrics(output).rows["7203"].record.cash == 1000
         assert EDINETReader(output).load_metric_records(BASE)["7203"].cash == 1000
-        with sqlite3.connect(output) as connection:
+        with closing(sqlite3.connect(output)) as connection:
             assert (
                 connection.execute("SELECT count(*) FROM edinet_source_archives").fetchone()[0] == 0
             )
@@ -172,7 +173,7 @@ def test_only_selected_csv_is_read_from_saved_heads(tmp_path):
     ]
     assert LIST_HEAD not in store.get_keys
     assert ARCHIVE_HEAD not in store.get_keys
-    with sqlite3.connect(output) as connection:
+    with closing(sqlite3.connect(output)) as connection:
         assert connection.execute("SELECT received_at_utc FROM edinet_list_responses").fetchone()[
             0
         ] == AT.isoformat(timespec="microseconds")
@@ -551,7 +552,7 @@ def test_retained_pair_reuses_cold_metric_reader_without_sql_archives(tmp_path, 
     report = run(fixed.lists, fixed.archives, output)
     assert report["edinet-metrics"]["status"] == "completed"
     assert metrics(output).rows["7203"].record.cash == 1000
-    with sqlite3.connect(output) as connection:
+    with closing(sqlite3.connect(output)) as connection:
         assert connection.execute("SELECT count(*) FROM edinet_source_archives").fetchone() == (0,)
         assert connection.execute("SELECT count(*) FROM edinet_segment_facts").fetchone() == (0,)
     assert store.values == before
@@ -638,7 +639,7 @@ def test_omitted_origin_receipt_quarantines_anonymous_withdrawal_on_cold_and_war
     assert [key for key in store.get_keys if key.endswith(".zip")] == (
         [] if current_filings == "none" else [f"l1/edinet/archives/v1/objects/{healthy.sha256}.zip"]
     )
-    with sqlite3.connect(output) as connection:
+    with closing(sqlite3.connect(output)) as connection:
         assert connection.execute("SELECT count(*) FROM edinet_source_archives").fetchone() == (0,)
         assert connection.execute(
             "SELECT count(*) FROM edinet_documents WHERE doc_id='S100ONE'"

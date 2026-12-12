@@ -221,7 +221,7 @@ def consumer_outputs(database, *, fixed=None):
         )
         == 0
     )
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection:
         facts = connection.execute("SELECT * FROM edinet_segment_facts ORDER BY 1,2,3,4").fetchall()
         assert facts
     return reader.list_documents(DAY), comparisons, holder_zip_bytes, exits, facts
@@ -254,7 +254,7 @@ def test_cold_input_preserves_exact_originals_scope_and_existing_consumers(tmp_p
             "list_failed_days": [],
             "archive_count": len(items),
         }
-        with sqlite3.connect(output) as connection:
+        with closing(sqlite3.connect(output)) as connection:
             assert read_scope(connection) == archives.scope
             assert (
                 connection.execute("SELECT count(*) FROM edinet_segment_facts").fetchone()[0] == 0
@@ -288,7 +288,7 @@ def test_saved_heads_do_not_advance_or_fallback_to_current_head(tmp_path):
     rebuild_fixed_edinet_input(lists, archives, output)
     assert ARCHIVE_HEAD not in store.get_keys
     assert LIST_HEAD not in store.get_keys
-    with sqlite3.connect(output) as connection:
+    with closing(sqlite3.connect(output)) as connection:
         assert read_scope(connection) == archives.scope
         assert (
             connection.execute(
@@ -358,7 +358,7 @@ def test_empty_scope_remains_uninitialized_and_malformed_list_is_reported(tmp_pa
     report = rebuild_fixed_edinet_input(lists, archives, output)
     assert report["status"] == "failed"
     assert report["list_failed_days"] == [DAY.isoformat()]
-    with sqlite3.connect(output) as connection:
+    with closing(sqlite3.connect(output)) as connection:
         assert read_scope(connection) == FactsScope()
         assert connection.execute("SELECT count(*) FROM edinet_source_archives").fetchone()[0] == 0
     assert EDINETReader(output).list_documents(DAY)

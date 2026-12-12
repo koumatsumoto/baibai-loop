@@ -4,7 +4,7 @@ import hashlib
 import json
 import sqlite3
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -39,7 +39,7 @@ TABLES = ("jquants_daily_bars", "jquants_source_pages", "source_coverage")
 
 
 def rows_at(path):
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         return {
             table: connection.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall()
             for table in TABLES
@@ -113,7 +113,7 @@ def test_rebuild_preserves_matching_days_and_repairs_other_days(tmp_path, fixed_
     for state in ("cold", "warm"):
         market = market_store(tmp_path / f"{state}.sqlite")
         if state == "warm":
-            with sqlite3.connect(market) as conn:
+            with closing(sqlite3.connect(market)) as conn, conn:
                 conn.executemany(
                     "INSERT INTO jquants_daily_bars VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     reversed(results[0][1]["jquants_daily_bars"]),
@@ -148,7 +148,7 @@ def test_rebuild_preserves_matching_days_and_repairs_other_days(tmp_path, fixed_
             evaluated_at=AT + timedelta(hours=1),
             market=market,
         )
-        with sqlite3.connect(market) as connection:
+        with closing(sqlite3.connect(market)) as connection:
             states = read_price_day_states(
                 connection, start=DAY, end=DAY + timedelta(days=3), tickers=("1301", "1302")
             )
@@ -170,7 +170,7 @@ def test_transfer_or_coverage_failure_rolls_back_all_replaced_tables(
 ):
     store, fixed = fixed_prices
     market = market_store(tmp_path / "market.sqlite", daily_bars=(("9999", DAY.isoformat(), 9, 1),))
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_source_pages VALUES (?,?,?,?,?,?,?)",
             ("old", 0, "daily_bars", "{}", AT.isoformat(), DAY.isoformat(), b"old"),
@@ -247,7 +247,7 @@ def test_wrong_date_in_native_price_keeps_prior_projection_but_marks_partial(
     saved = price_native.model_input(store, latest, as_of=last, evaluated_at=at, market=market)
     assert saved.descriptor["summary"]["coverage_status"] == "partial"
     assert rows_at(market)["jquants_daily_bars"] == before["jquants_daily_bars"]
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute(
             "SELECT status FROM source_coverage WHERE source=? AND coverage_start=?",
             ("jquants_daily_bars", last.isoformat()),

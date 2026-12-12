@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
@@ -127,7 +128,7 @@ def test_known_closed_unrequested_days_publish_and_rebuild_without_mutable_input
         days=(SATURDAY, SUNDAY),
     )
     assert proof == read_calendar_input(store, selected.descriptor, days=(SATURDAY, SUNDAY))
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection:
         assert connection.execute(
             "SELECT coverage_start,status,record_count FROM source_coverage "
             "WHERE source='jquants_daily_bars' AND status='unavailable' ORDER BY 1"

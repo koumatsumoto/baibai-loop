@@ -2,6 +2,7 @@
 
 import io
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -419,7 +420,7 @@ def test_input_read_boundaries_preserve_failure(tmp_path, monkeypatch, progress,
 
         monkeypatch.setattr(inputs, name, observed)
     market = market_store(tmp_path / CANARY / "market.sqlite")
-    with sqlite3.connect(market) as connection:
+    with closing(sqlite3.connect(market)) as connection, connection:
         connection.execute(
             "INSERT INTO jquants_market_calendar VALUES (?, '1')", (calendar.DAY.isoformat(),)
         )
