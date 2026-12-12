@@ -222,6 +222,22 @@ def later_capital(**changes):
     )
 
 
+@pytest.mark.parametrize("bps", [0.0, -5.0])
+def test_nonpositive_common_book_is_not_overruled_by_an_earlier_agreement(bps):
+    current = later_capital(
+        document_type="2QFinancialStatements_Consolidated_JP",
+        bps=bps,
+        total_assets=6000.0,
+        equity_to_asset_ratio=0.3,
+    )
+    for result in (snapshot(current), snapshot(row(), current)):
+        assert result.market_cap == 1300
+        assert result.same_state_equity_yen == 1800
+        assert result.book_equity["amount_yen"] == bps * 130
+        assert result.book_equity["disclosure_number"] == "h1-capital"
+        assert result.pbr is None
+
+
 @pytest.mark.parametrize("disclosed_at", [date(2026, 8, 12), date(2026, 10, 10)])
 def test_old_bps_cannot_create_new_book_after_completed_issuance(disclosed_at):
     old = row(total_assets=None, equity_to_asset_ratio=None, disclosed_at=disclosed_at)
