@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -87,7 +86,6 @@ def observe_price_path(
                 [] if window is None else [(day, prices[day]) for day in window if day in prices]
             )
             peak = max(observed, key=lambda row: (row[1], row[0]), default=None)
-            past_count = sum(day != expected for day, _ in observed)
             item.update(
                 observed_peak_date=None if peak is None else peak[0].isoformat(),
                 observed_peak_price=None if peak is None else peak[1],
@@ -97,7 +95,7 @@ def observe_price_path(
                 or ("missing_window_start_price" if start_price is None else None),
             )
             start_date, start_price = (None, None) if peak is None else peak
-            if reason is None and not past_count:
+            if reason is None and not any(day != expected for day, _ in observed):
                 reason = "no_past_price"
         elif reason is None and start_price is None:
             reason = "missing_start_price"
@@ -171,16 +169,18 @@ def _coverage(
 ) -> tuple[dict[str, object], bool]:
     if window is None:
         return {"calendar_status": "unavailable", "row_counts": None, "complete": False}, False
-    states = {day: _state(day, day_states, prices) for day in window}
-    counts = Counter(states.values())
+    # prices には約定のある有効な終値しか入らない。日付の列挙は欠測側だけでよい。
+    unpriced: dict[str, list[str]] = {}
+    for day in window:
+        if day not in prices:
+            state = _state(day, day_states, prices)
+            unpriced.setdefault(state, []).append(day.isoformat())
+    counts = {state: len(unpriced.get(state, ())) for state in _STATES}
+    counts["priced"] = len(window) - sum(counts.values())
     return {
         "calendar_status": "available",
         "expected_dates": len(window),
-        "row_counts": {state: counts[state] for state in _STATES},
-        "unpriced_dates": {
-            state: [day.isoformat() for day, actual in states.items() if actual == state]
-            for state in _STATES[1:]
-            if counts[state]
-        },
+        "row_counts": counts,
+        "unpriced_dates": {state: unpriced[state] for state in _STATES[1:] if state in unpriced},
         "complete": not any(counts[state] for state in ("absent", "mixed", "invalid")),
     }, bool(counts["no_trade"])

@@ -30,14 +30,16 @@ def price_momentum_12_1(
     配当込みリターンではない。途中の終値欠測だけでは端点比較を無効にしない。
     調整係数の検証と原本の選択は呼出元が担い、ここでは再取得や補完をしない。
     """
-    dates = sorted({day for day in trading_dates if day <= as_of})
+    # 通常は昇順の共通営業日。重複を除く際に順序を崩すと銘柄ごとに全件の再整列になる。
+    dates = sorted(dict.fromkeys(day for day in trading_dates if day <= as_of))
     reference = dates[-1] if dates else None
     if len(dates) < 253:
         return PriceMomentum("insufficient_calendar", reference, None, None, None, None, None)
-    start, end = dates[-253], dates[-22]
+    period = dates[-253], dates[-22]
+    start, end = period
     endpoints: dict[date, float] = {}
     for bar in adjusted_bars:
-        if bar.traded_at not in (start, end):
+        if bar.traded_at not in period:
             continue
         if bar.traded_at in endpoints:
             raise ValueError("momentum requires one price per endpoint")
