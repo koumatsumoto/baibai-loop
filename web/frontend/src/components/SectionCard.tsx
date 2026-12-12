@@ -6,6 +6,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from './ui/card'
 interface SectionCardProps {
   /** Also names the ⓘ for assistive technology, so it stays a plain string. */
   title: string
+  leading?: ReactNode
   hint?: ReactNode
   description?: ReactNode
   meta?: ReactNode
@@ -13,7 +14,7 @@ interface SectionCardProps {
   children: ReactNode
 }
 
-export function SectionCard({ title, hint, description, meta, padded = false, children }: SectionCardProps) {
+export function SectionCard({ title, leading, hint, description, meta, padded = false, children }: SectionCardProps) {
   return (
     <Card className="gap-0 overflow-hidden py-0 shadow-sm">
       {/* Match the primitive's border-specific bottom padding. */}
@@ -21,6 +22,7 @@ export function SectionCard({ title, hint, description, meta, padded = false, ch
         <div className="min-w-0">
           {/* Keep the hint outside the heading's accessible name. */}
           <div className="flex items-center gap-1.5">
+            {leading}
             <CardTitle aria-level={2} className="wrap-anywhere" role="heading">{title}</CardTitle>
             {hint !== undefined && <InfoHint label={title}>{hint}</InfoHint>}
           </div>

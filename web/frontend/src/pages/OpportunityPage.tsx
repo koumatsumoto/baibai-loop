@@ -12,6 +12,7 @@ import { OpportunityDetail } from '../components/OpportunityDetail'
 import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
 import { SectionCard } from '../components/SectionCard'
+import { SectorIcon } from '../components/SectorIcon'
 import { Button } from '../components/ui/button'
 import { formatFraction, formatLocalAmount } from '../lib/format'
 
@@ -88,18 +89,21 @@ function candidateList(items: OpportunityItem[]) {
     const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
     return {
       id: item.assessment_id,
+      sectorIcon: <SectorIcon ticker={item.ticker} sector={item.sector} />,
       search: new URLSearchParams({ assessment: item.assessment_id }).toString(),
       content: (
         <>
-          <span className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
-            <Icon aria-hidden="true" className={`size-5 ${color}`} />
+          <span className="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pl-10">
             <span>
               <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || code}</span>
               {item.company_name && <span>{code}</span>}
-              <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
             </span>
             <span className="text-right">
-              {valueOnly != null ? '推定1株価値' : <>割安度<span className="sr-only">（価値比）</span></>}
+              <span className="flex items-center justify-end gap-1">
+                <Icon aria-hidden="true" className={`size-4 ${color}`} />
+                <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
+                {valueOnly != null ? '推定1株価値' : <>割安度<span className="sr-only">（価値比）</span></>}
+              </span>
               <span className="block text-base font-semibold text-foreground">
                 {valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
                   : item.value_discount != null ? formatFraction(item.value_discount)
@@ -135,9 +139,10 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
         </span>
       )}
     >
-      <ul className="divide-y">
-        {choices.map(({ id, search, content }) => (
+      <ul className="divide-y [&>li]:relative">
+        {choices.map(({ id, search, sectorIcon, content }) => (
           <li key={id}>
+            <div className="absolute top-3 left-1">{sectorIcon}</div>
             <Link
               aria-current={id === selected ? 'page' : undefined}
               id={`candidate-${id}`}

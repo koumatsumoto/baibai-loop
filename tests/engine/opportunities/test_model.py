@@ -341,22 +341,25 @@ def test_review_date_is_checked_in_the_quoted_market_not_utc_or_the_reviewers_zo
         cleared(draft(market="US", currency="USD"), reviewed_at=dt)
 
 
-def test_company_name_is_reviewed_not_an_instrument_key_or_a_valuation_input():
+@pytest.mark.parametrize(
+    ("field", "label"), [("company_name", "架空精機株式会社"), ("sector", "精密機器")]
+)
+def test_issuer_label_is_reviewed_not_an_instrument_key_or_a_valuation_input(field, label):
     old = draft()
-    named = draft(company_name="  架空精機株式会社  ")
+    named = draft(**{field: f"  {label}  "})
     original = cleared(old).public_view()
     updated = cleared(named).public_view()
-    assert "company_name" not in original
-    assert "company_name" not in old.model_dump(mode="json")
-    assert updated.pop("company_name") == "架空精機株式会社"
+    assert field not in original
+    assert field not in old.model_dump(mode="json")
+    assert updated.pop(field) == label
     assert updated.pop("assessment_id") != original.pop("assessment_id")
     assert updated == original
     with pytest.raises(ValidationError, match="exact assessment"):
         ReviewedOpportunity(assessment=named, review=cleared(old).review)
     with pytest.raises(ValidationError, match="attributed evidence"):
-        draft(company_name="架空精機", conclusion="undetermined", evidence=[])
+        draft(**{field: label}, conclusion="undetermined", evidence=[])
     with pytest.raises(ValidationError):
-        draft(company_name="   ")
+        draft(**{field: "   "})
 
 
 def test_us_listing_is_optional_but_bound_to_the_reviewed_class_and_source():

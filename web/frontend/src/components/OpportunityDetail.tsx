@@ -5,6 +5,7 @@ import { tradingViewStockLink } from '../lib/trading-view'
 import { OpportunityBar } from './OpportunityBar'
 import { OpportunityModelChart } from './OpportunityModelChart'
 import { SectionCard } from './SectionCard'
+import { SectorIcon } from './SectorIcon'
 
 // A direct link can arrive before the requested report has loaded and its fragment exists.
 function openLinkedCountercase(heading: HTMLHeadingElement | null) {
@@ -58,7 +59,12 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
     </a>
   )
   return (
-    <SectionCard title={item.company_name ? `${item.company_name} · ${code}` : code} meta={chartLink} padded>
+    <SectionCard
+      title={item.company_name ? `${item.company_name} · ${code}` : code}
+      leading={<SectorIcon ticker={item.ticker} sector={item.sector} />}
+      meta={chartLink}
+      padded
+    >
       <div className="grid min-w-0 gap-5 [overflow-wrap:anywhere]">
         <section className="grid gap-3">
           <div className="border-l-2 border-primary-action pl-3">
