@@ -406,6 +406,7 @@ def _periodic_submission(
 class SecFinancialFilings:
     periodic: dict[str, SecPeriodicSubmissionMetadata]
     amended_annual_ends: frozenset[date]
+    quarter_amendments: frozenset[tuple[datetime, date]]
 
 
 def read_sec_financial_filings(
@@ -413,8 +414,8 @@ def read_sec_financial_filings(
 ) -> SecFinancialFilings:
     """Decode one current Submissions original for the financial evaluation.
 
-    An unacquired or documentless 10-K/A can question its dated old year but cannot
-    supply a usable annual statement. Keep that warning distinct from selectable rows.
+    A dated amendment can supersede an original before its document can be opened.
+    Only the separately selectable rows can supply financial statements.
     """
     recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
     filings = {
@@ -422,26 +423,32 @@ def read_sec_financial_filings(
         for accession, row in _periodic_rows(receipt, recent).items()
         if row.form != "10-K/A"
     }
-    return SecFinancialFilings(filings, _amended_annual_ends(receipt, recent))
+    annual_ends, quarters = _amendments(receipt, recent)
+    return SecFinancialFilings(filings, annual_ends, quarters)
 
 
-def _amended_annual_ends(
+def _amendments(
     receipt: SecEdgarReceipt, recent: dict[str, list[object]] | None
-) -> frozenset[date]:
+) -> tuple[frozenset[date], frozenset[tuple[datetime, date]]]:
     columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate")
     if recent is None or not recent.keys() >= set(columns):
-        return frozenset()
+        return frozenset(), frozenset()
     ends = set()
+    quarters = set()
+    counts = Counter(value for value in recent["accessionNumber"] if isinstance(value, str))
     for accession, form, accepted, end in zip(*(recent[key] for key in columns), strict=True):
         if (
-            form == "10-K/A"
+            form in ("10-K/A", "10-Q/A")
             and isinstance(accession, str)
             and _ACCESSION.fullmatch(accession)
             and (period := _native_period_times(accepted, end, received_at=receipt.received_at))
             is not None
         ):
-            ends.add(period[1])
-    return frozenset(ends)
+            if form == "10-K/A":
+                ends.add(period[1])
+            elif counts[accession] == 1:
+                quarters.add(period)
+    return frozenset(ends), frozenset(quarters)
 
 
 def _admitted_recent_submissions(

@@ -90,7 +90,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v25"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v26"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -264,10 +264,8 @@ def _read_native_periods(
         # Submissions can advance one capture before the new index/CompanyFacts.
         # An old accession cannot establish the current facts for the same quarter.
         if any(
-            row.form == "10-Q/A"
-            and row.report_end == current.report_end
-            and row.accepted_at > current.accepted_at
-            for row in filings.periodic.values()
+            end == current.report_end and accepted > current.accepted_at
+            for accepted, end in filings.quarter_amendments
         ):
             return "periodic_source_missing"
         if current.form == "10-Q/A":
