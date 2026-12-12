@@ -16,7 +16,7 @@ from baibai_engine.data_collection.providers.edinet.archive_native import FixedE
 from baibai_engine.data_collection.providers.edinet.list_native import FixedEdinetLists
 from baibai_engine.machine_analysis.generation.contracts import Digest, InputSnapshot
 from baibai_engine.primitives.json import canonical_json
-from baibai_engine.storage.objects.r2 import LakePublishError, ObjectStore
+from baibai_engine.storage.objects.r2 import LakePublishError, ObjectMetadataReader, ObjectStore
 
 INPUT_FORMAT: Final = "edinet-input-v1"
 INPUT_PREFIX = "fixed-inputs/edinet/v1/"
@@ -57,14 +57,32 @@ def _key(kind: str, digest: str) -> str:
     return INPUT_PREFIX + kind + "/" + digest + ".json"
 
 
-def _read(store: ObjectStore, kind: str, digest: str) -> bytes:
-    key = _key(kind, digest)
-    metadata = store.head(key)
-    if metadata is None or metadata.metadata.get("sha256") != digest:
-        raise LakePublishError("fixed EDINET input is unavailable or changed")
-    payload = store.get_bytes(key)
-    if len(payload) != metadata.size or hashlib.sha256(payload).hexdigest() != digest:
+def _read_if_present(store: ObjectStore, key: str, digest: str) -> bytes | None:
+    # 固定データは、同じ GET の本文とメタデータを照合すればよい。
+    if isinstance(store, ObjectMetadataReader):
+        response = store.get_bytes_with_metadata(key)
+        if response is None:
+            return None
+        payload, metadata = response
+    else:
+        before = store.head(key)
+        if before is None:
+            return None
+        metadata = before
+        payload = store.get_bytes(key)
+    if (
+        metadata.metadata.get("sha256") != digest
+        or len(payload) != metadata.size
+        or hashlib.sha256(payload).hexdigest() != digest
+    ):
         raise LakePublishError("fixed EDINET input failed integrity")
+    return payload
+
+
+def _read(store: ObjectStore, kind: str, digest: str) -> bytes:
+    payload = _read_if_present(store, _key(kind, digest), digest)
+    if payload is None:
+        raise LakePublishError("fixed EDINET input is unavailable")
     return payload
 
 
@@ -72,7 +90,8 @@ def _retain(store: ObjectStore, kind: str, value: dict[str, Any]) -> str:
     payload = canonical_json(value).encode()
     digest = hashlib.sha256(payload).hexdigest()
     key = _key(kind, digest)
-    if store.head(key) is None:
+    retained = _read_if_present(store, key, digest)
+    if retained is None:
         with tempfile.TemporaryDirectory(prefix=".edinet-input-") as temporary:
             path = Path(temporary) / "input.json"
             path.write_bytes(payload)
@@ -89,9 +108,12 @@ def _retain(store: ObjectStore, kind: str, value: dict[str, Any]) -> str:
                 )
             except LakePublishError:
                 # A lost acknowledgement only succeeds when these exact bytes survived.
-                if store.head(key) is None:
+                retained = _read_if_present(store, key, digest)
+                if retained is None:
                     raise
-    if _read(store, kind, digest) != payload:
+            else:
+                retained = _read(store, kind, digest)
+    if retained != payload:
         raise LakePublishError("fixed EDINET input conflicts with retained bytes")
     return digest
 
@@ -139,7 +161,7 @@ def retain_edinet_input(
 
 def read_edinet_input(store: ObjectStore, saved: InputSnapshot) -> EdinetModelInput:
     """現行head・L2・提供元の再取得に頼らず、保持済みobjectから組と時計を復元する。"""
-    saved = InputSnapshot.model_validate_json(saved.model_dump_json())
+    saved = InputSnapshot.model_validate(vars(saved))
     if saved.kind != "native_l1" or saved.reference != "edinet-" + saved.sha256:
         raise ValueError("a digest-verified native EDINET input is required")
     descriptor = _Descriptor.model_validate(saved.descriptor)
