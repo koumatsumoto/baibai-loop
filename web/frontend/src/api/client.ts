@@ -37,7 +37,7 @@ export async function fetchJson<T>(path: PageViewPath, { signal }: Pick<RequestI
 
   const response = await fetch(path, { signal, headers })
   if (!response.ok) {
-    if (response.status === 401 && password === getViewPassword()) {
+    if (response.status === 401 && !signal?.aborted && password === getViewPassword()) {
       clearRejectedCredential()
       notifyAuthRequired(password !== null ? 'rejected' : 'required')
     }

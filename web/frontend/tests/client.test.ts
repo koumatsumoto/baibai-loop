@@ -159,6 +159,27 @@ describe('fetchJson non-Latin-1 password self-recovery', () => {
 })
 
 describe('obsolete 401 responses', () => {
+  it('does not reopen the gate for a canceled read after its 401 headers arrive', async () => {
+    setViewPassword('current-secret')
+    const listener = vi.fn()
+    const unsubscribe = subscribeAuthRequired(listener)
+    const controller = new AbortController()
+    const rejectedView = Promise.resolve(jsonResponse({}, 401))
+    fetchMock.mockReturnValueOnce(rejectedView).mockResolvedValueOnce(jsonResponse({ generation: 'current' }))
+    try {
+      const nextView = rejectedView.then(() => {
+        controller.abort()
+        return fetchJson('/api/opportunities/us')
+      })
+      await expect(fetchJson('/api/opportunities/jp', { signal: controller.signal })).rejects.toMatchObject({ status: 401 })
+      await expect(nextView).resolves.toEqual({ generation: 'current' })
+      expect(listener).not.toHaveBeenCalled()
+      expect(getViewPassword()).toBe('current-secret')
+    } finally {
+      unsubscribe()
+    }
+  })
+
   it.each(['owner', 'none'] as const)('does not relock a new owner after a %s request', async (source) => {
     if (source === 'owner') setViewPassword('old-secret')
     let respond!: (response: Response) => void
