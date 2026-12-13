@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, get_args
@@ -145,6 +145,8 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         price="100",
         perspectives=_PERSPECTIVES,
         valuation={
+            "quote_date": "2026-12-08",
+            "horizon_end": "2028-12-09",
             "conclusion": "not_supported",
             "rationale": "A large refinancing loss outweighs the likely gain.",
             "countercase": "A new facility could limit the downside.",
@@ -219,6 +221,10 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert checked_preview.items[0].sector == "精密機器"
     assert json.loads(serving.values[jp_key].body)["items"] == preview["items"]
     [us] = us_view.items
+    assert us.quote_date == date(2026, 12, 8)
+    assert us.as_of == date(2026, 12, 9)
+    assert us_view.published_at == datetime(2026, 12, 11, tzinfo=UTC)
+    assert us.horizon_end == date(2028, 12, 9)
     assert us.company_name == "Example, Inc."
     assert us.primary_mic == "XNAS"
     assert us.sector == "7372 Services-Prepackaged Software"
@@ -230,7 +236,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert us.probability_basis == "Synthetic refinancing cases."
     assert us.probability_of_gain == "0.8"
     assert us.expected_profit_per_share == "-2"
-    assert us.expected_return == "-0.02"
+    assert us.expected_return == "-0.02"  # Cumulative over two years, not annualized.
     assert us.conclusion == "not_supported"
     assert us.assessment_id == us_id
     assert b"fixture-author" not in us_before
