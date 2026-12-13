@@ -37,7 +37,6 @@ OUTCOME_LABELS = {
 # Tracked workflow steps in execution order. Keep every unsuccessful step so an
 # optional view failure cannot hide a later publication-lease release failure.
 STEP_ORDER = (
-    "smoke",
     "validate-input",
     "setup",
     "setup-uv",

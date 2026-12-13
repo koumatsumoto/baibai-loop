@@ -165,7 +165,7 @@ def test_urllib_transport_identifies_itself_instead_of_the_default_urllib_agent(
 
 
 def test_derive_failed_steps_keeps_every_unsuccessful_step_in_order() -> None:
-    outcomes = {"smoke": "success", "setup": "success", "pull": "failure", "hydrate": "failure"}
+    outcomes = {"setup": "success", "pull": "failure", "hydrate": "failure"}
     assert derive_failed_steps(outcomes) == ["pull", "hydrate"]
 
 

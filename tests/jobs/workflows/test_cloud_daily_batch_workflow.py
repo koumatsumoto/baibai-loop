@@ -52,7 +52,6 @@ def test_common_integration_runs_without_acquisition(workflow):
 def test_core_order_and_source_receipts_survive_without_web(steps, by_id):
     ids = [step.get("id") for step in steps]
     for first, second in (
-        ("smoke", "validate-input"),
         ("validate-input", "setup"),
         ("hydrate", "source-integration"),
         ("source-integration", "listing-master"),
@@ -171,7 +170,7 @@ def test_notifications_and_credentials_remain_scoped(steps, by_id):
         if step.get("id") != "notify":
             assert "DISCORD_WEBHOOK_URL" not in str(step)
         assert "cancelled()" not in step.get("run", "")
-        if step.get("id") in ("setup", "sync", "smoke", "validate-input"):
+        if step.get("id") in ("setup", "sync", "validate-input"):
             assert "R2_SECRET_ACCESS_KEY" not in str(step)
     assert (
         notify["name"] == RESULT_STEP_PREFIX + "${{ steps.source-plan.outputs.asof || 'unknown' }}"
