@@ -127,7 +127,15 @@ def project_company_growth(
     displayed_changes = [
         change
         for change in comparisons
-        if change.measurement == "reported" and change.metric in _METRICS[:-1]
+        if change.measurement == "reported"
+        and (
+            change.metric in _METRICS[:-1]
+            or (
+                change.metric == "operating_cash_flow"
+                and "comparison" in change.model_fields_set
+                and (change.from_value is not None or change.to_value is not None)
+            )
+        )
     ]
     # Old saves have no precision/hash fields; keep their table shape unchanged.
     annotations = [
@@ -221,9 +229,11 @@ def project_company_growth(
                     *annotations,
                     *(("prior_evidence_status",) if show_prior_issue else ()),
                 ],
-                "to_values_ref": "reported.rows by target_cohort and metric column"
-                if growth.cohort_bound
-                else "reported.rows by period_start/period_end and metric column",
+                "to_values_ref": (
+                    "reported_cash_flow.rows for operating_cash_flow, reported.rows otherwise; "
+                    + ("by target_cohort" if growth.cohort_bound else "by period_start/period_end")
+                    + " and metric column"
+                ),
                 "rows": changes,
             },
             "latest_observations": latest_observations,
