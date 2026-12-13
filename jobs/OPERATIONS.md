@@ -76,7 +76,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --paginate --method GET "repos/koumatsum
 - ジョブの実行は `started_at` から `completed_at` まで。並列ジョブは合算せず、スキップを除く最後の終了までを見る。
 - `timings` は完了した工程を所要秒数の長い順に示す。統合ログの `elapsed_seconds` は親工程に足さない。銘柄評価の公開・読み戻しは別runで測る。比較には `html_url` と対象日・取得範囲を添え、同条件の成功例を使う。
 
-`failed_steps` は失敗・取消・時間切れになった工程名。空でも未実行の工程は成功ではない。`daily` で失敗したのが保有Web表示だけなら、対象attemptのMachine公開・受領の確定（seal）・lease解放を確認し、[表示だけを再開する](#web-serving)。日次やAppを再送しない。市場ごとの新規採用か前回分の保持かは、ジョブの成否ではなく公開結果で判断する。`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
+`failed_steps` は失敗・取消・時間切れの工程名。未実行は成功ではない。`daily` は一部の取得失敗、次回の経済入力の保留、旧転送ファイルの削除未完でも `[DEGRADED]` になる。保有Web表示だけが失敗し、同じattemptでMachine公開・受領確定（seal）・lease解放が成功したら、[表示だけを再開する](#web-serving)。日次やAppは再送しない。各市場の新規採用か前回分の保持かは公開結果で判断し、`us-market` の失敗は[米国入力](#米国株の日次入力)として別に確認する。
 
 通常の手動実行と `saved-inputs` の日本株[モデル基準日](src/baibai_jobs/schedule.py)は、元の実行作成日（日本時間）。日本株の価格はこの日を上限に、評価と入力固定の両時点で既に引けた直近取引日を使う。寄り前・取引中も日付指定は不要。定期実行では元の実行作成時点の直近の定期枠を使い、待機や再実行で基準日は動かない。米国の立会日は別に決まる。
 
@@ -498,14 +498,14 @@ JPX決算予定/規制は `uv run python -m baibai_jobs.integration.source_hando
 
 決算予定・規制の加工表は、個別の銘柄評価が使わなくても[現行Lakeの必須データ](src/baibai_jobs/publication/policy.py)である。表示だけの時価更新はJPXのParquetを取得しないが、現行releaseが参照するmanifestは照合する。JPX原本のLake表には、監理・整理の確認や企業財務・資本異動に使う本文も混在する。これらを退役するなら取得・公開・読戻しを先に切り替え、現行参照と未統合の受領に不要になった対象だけを整理する。
 
-失敗seal済みのJPX stageを限定回復する場合は、原本とmarkerをread-onlyで照合してからexact source・stage ID・manifest hashを指定する。複数件はoptionを繰り返す。
+JPXの `needs_explicit_recovery` は、まず原本と失敗記録を読み取り専用で照合する。次の `plan` は照会ではなく、指定した受領だけを選び、現行のEDINET一覧・ZIPの組を示すメタデータと選択時刻もR2に記録する。複数件は `--recover-jpx-stage` を繰り返す。
 
 ```bash
 uv run python -m baibai_jobs.integration.sources plan --directory "${PRIVATE_RECOVERY_DIRECTORY:?}" \
   --recover-jpx-stage "${SOURCE:?}" "${EXACT_STAGE_ID:?}" "${EXACT_MANIFEST_SHA256:?}"
 ```
 
-他のpending stageや外部評価readyは混ぜず、元ID/hash/受領時計を保つ。fresh canonicalと同じpublication leaseでapply→model-integration→readback→sealへ進める。成功は同stageのrecovered-<hash>.jsonに記録し、元の失敗markerを削除/上書きしない。通常plan/resumeは失敗stageを自動で再選択しない。
+他の未処理分や外部評価は混ぜず、元のID・ハッシュ・受領時刻を保つ。最新の正本から始め、同じ公開用leaseで `apply` → `model-integration` → 読み戻し → `seal` と進める。`apply` や `seal` の終了値0だけでは個別の回復を示さない。同じ作業先を読む `baibai_jobs.integration.sources check` の `failed_handoffs` で対象の失敗を確認する。回復したstageには `recovered-<hash>.json` が残る。元の失敗記録は消さず、通常の計画・再開では再選択しない。
 
 明示PDFは既知URLで取得済みの原本だけを`financial-pdf-source --receipts <JSON> --directory <NEW_PRIVATE_DIRECTORY>`へ渡し、daily自動取得へ加えない。HTTPなしで実UTC/bytes/hash等を検査するため、mtime/公表日で時計を作らない。生成後はintegration.source_handoff stageへ--source jpx-financial-pdfs（完了転換は--collection capital_actions/--source jpx-capital-actions）を渡す。不対応も原本を保ち、株数/自己株を推定しない。選択/訂正basisは[観測reference](../docs/reference/model-observations.md#reported-comparisons)へ。
 
