@@ -15,7 +15,6 @@ from zoneinfo import ZoneInfo
 
 from httpx2 import BaseTransport, HTTPTransport, Request, Response
 
-from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
 from baibai_engine.data_collection.providers.alpaca_calendar import (
     USRegularSession,
 )
@@ -34,6 +33,7 @@ from baibai_engine.data_collection.transport.http import (
     wait_for_read_retry,
 )
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
+    AlpacaResearchInventory,
     matches_alpaca_listing_receipt,
     prepare_alpaca_research_inventory,
 )
@@ -248,7 +248,7 @@ def _receive_current_assets(
     credentials: AlpacaCredentials,
     transport: BaseTransport,
     clock: Callable[[], datetime],
-) -> tuple[AlpacaAssetsReceipt | None, dict[str, object]]:
+) -> tuple[AlpacaResearchInventory | None, dict[str, object]]:
     """Observe today's roster, without replacing a different session's master."""
     if session is None:
         return None, {"status": "market_closed", "session": now_ny_day.isoformat()}
@@ -269,35 +269,35 @@ def _receive_current_assets(
     receipt = receive_paper_us_assets(credentials=credentials, transport=transport, clock=clock)
     if receipt.received_at.astimezone(_NY).date() != session.trading_date:
         return None, {"status": "refresh_date_changed", "session": day}
-    return receipt, {"status": "observed", "session": day}
+    inventory = prepare_alpaca_research_inventory(receipt, previous=current)
+    return inventory, {"status": "observed", "session": day}
 
 
 def _refresh_current_master(
-    store: ListingMasterStore,
-    receipt: AlpacaAssetsReceipt,
-    session: USRegularSession,
+    store: ListingMasterStore, inventory: AlpacaResearchInventory
 ) -> dict[str, object]:
-    day = session.trading_date.isoformat()
+    projected = inventory.current
+    day = projected.slice.session
     empty_projection = False
 
     def replace_us(prior: CurrentListingMarket | None) -> CurrentListingMarket | None:
         nonlocal empty_projection
-        # Replan only against the same current-file CAS, preserving a concurrent JP update.
+        # A concurrent JP write changes the file version, not the observed US inventory.
         if prior is not None:
-            if matches_alpaca_listing_receipt(prior, session=session.trading_date):
+            if matches_alpaca_listing_receipt(prior, session=day):
                 return prior
-            if prior.slice.session > session.trading_date:
+            if prior.slice.session > day:
                 return None
-        projected = prepare_alpaca_research_inventory(receipt, previous=prior).current
+        inventory.check_receipt_order(prior)
         empty_projection = not projected.slice.rows
         return None if empty_projection else projected
 
     status = apply_listing_market_update(store, "US", replace_us)
     return {
         "status": "no_eligible_assets" if empty_projection else status,
-        "session": day,
-        "received_at": receipt.received_at.isoformat(),
-        "received_assets": len(receipt.assets),
+        "session": day.isoformat(),
+        "received_at": projected.received_at.isoformat(),
+        "received_assets": projected.received_count,
     }
 
 
@@ -587,14 +587,14 @@ def run_us_market_daily(
     session_cutoff = checked_at
     closed_session = latest_closed_us_session(calendar, cutoff=session_cutoff, close_as_of=origin)
     today_session = calendar.session(today) if not price_only else None
-    assets_receipt = None
+    inventory = None
     assets_status: dict[str, object]
     if price_only:
         # The original close remains valid, but later identity must not be assigned to it.
         assets_status = {"status": "refresh_date_changed", "session": today.isoformat()}
     else:
         try:
-            assets_receipt, assets_status = _receive_current_assets(
+            inventory, assets_status = _receive_current_assets(
                 previous,
                 today_session,
                 now_ny_day=today,
@@ -604,15 +604,9 @@ def run_us_market_daily(
             )
         except Exception as error:
             assets_status = {"status": "failed", "reason": type(error).__name__}
-    current_targets = previous
-    if assets_receipt is not None:
-        try:
-            refreshed = prepare_alpaca_research_inventory(assets_receipt, previous=previous).current
-        except ValueError as error:
-            _LOG.warning("US fresh targets could not be projected: %s", type(error).__name__)
-        else:
-            if refreshed.slice.rows:
-                current_targets = refreshed
+    current_targets = (
+        inventory.current if inventory is not None and inventory.current.slice.rows else previous
+    )
 
     def acquire_prices() -> L1PriceStage[_PriorPriceReceipt]:
         try:
@@ -642,11 +636,10 @@ def run_us_market_daily(
         return L1PriceStage(outcome, "retry")
 
     def refresh_current() -> dict[str, object]:
-        if assets_receipt is None:
+        if inventory is None:
             return assets_status
-        assert today_session is not None
         try:
-            return _refresh_current_master(store, assets_receipt, today_session)
+            return _refresh_current_master(store, inventory)
         except (Exception, R2OperationStopped) as error:
             return {"status": "failed", "reason": type(error).__name__}
 
@@ -658,7 +651,7 @@ def run_us_market_daily(
     if master is None:
         master = (
             assets_status
-            if assets_receipt is None
+            if inventory is None
             else {"status": "failed", "reason": "R2OperationStopped"}
         )
     master_stopped = price.stop == "store" or master.get("reason") == "R2OperationStopped"

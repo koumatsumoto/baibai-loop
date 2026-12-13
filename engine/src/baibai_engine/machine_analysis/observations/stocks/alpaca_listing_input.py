@@ -39,6 +39,17 @@ class AlpacaResearchInventory:
     observed_by_exchange: dict[str, int]
     excluded: dict[str, int]
 
+    def check_receipt_order(self, previous: CurrentListingMarket | None) -> None:
+        if previous is None or previous.source != ALPACA_ASSETS_SOURCE:
+            return
+        if self.current.received_at < previous.received_at:
+            raise ValueError("Alpaca inventory receipt is older than the current scope")
+        if (
+            self.current.received_at == previous.received_at
+            and self.current.alpaca_assets_sha256 != previous.alpaca_assets_sha256
+        ):
+            raise ValueError("different Alpaca assets claim the same receipt clock")
+
 
 def prepare_alpaca_research_inventory(
     receipt: AlpacaAssetsReceipt, *, previous: CurrentListingMarket | None = None
@@ -46,11 +57,6 @@ def prepare_alpaca_research_inventory(
     """Keep native identity; do not infer product type, SIP success or order eligibility."""
     instant = receipt.received_at
     day = instant.astimezone(_NY).date()
-    if previous is not None and previous.source == ALPACA_ASSETS_SOURCE:
-        if instant < previous.received_at:
-            raise ValueError("Alpaca inventory receipt is older than the current scope")
-        if instant == previous.received_at and receipt.body_sha256 != previous.alpaca_assets_sha256:
-            raise ValueError("different Alpaca assets claim the same receipt clock")
 
     by_exchange = Counter(row.exchange for row in receipt.assets)
     symbols = Counter(row.symbol for row in receipt.assets)
@@ -89,7 +95,7 @@ def prepare_alpaca_research_inventory(
             )
             continue
         unpriced.append(asset)
-    return AlpacaResearchInventory(
+    inventory = AlpacaResearchInventory(
         current=CurrentListingMarket(
             slice=ListingSlice("US", day, tuple(sorted(rows, key=lambda row: row.key))),
             source=ALPACA_ASSETS_SOURCE,
@@ -104,6 +110,8 @@ def prepare_alpaca_research_inventory(
         observed_by_exchange=dict(by_exchange),
         excluded=dict(excluded),
     )
+    inventory.check_receipt_order(previous)
+    return inventory
 
 
 def matches_alpaca_listing_receipt(current: CurrentListingMarket, *, session: date) -> bool:
