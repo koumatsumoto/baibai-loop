@@ -461,14 +461,20 @@ describe('published opportunities', () => {
   it('names the published code order without implying a valuation rank or reordering share classes', () => {
     const render = (items: OpportunityItem[]) => renderToStaticMarkup(createElement(MemoryRouter, null,
       createElement(OpportunityList, { items, selected: null })))
+    const fixed = (terminal: string, profit: string, rate: string, gain: string) => ({
+      ...item, expected_return: rate, expected_profit_per_share: profit, probability_of_gain: gain,
+      probability_kind: 'subjective' as const, probability_basis: '単一ケースの比較例。',
+      scenarios: [{ ...item.scenarios[0], terminal_value: terminal, profit_per_share: profit, return_fraction: rate, probability: '1' }],
+    })
     const rows = [
-      { ...item, assessment_id: 'loss', ticker: 'AAA', share_class: 'A', expected_return: '-0.4' },
-      { ...item, assessment_id: 'flat', ticker: 'AAA', share_class: 'B', expected_return: '0' },
-      { ...item, assessment_id: 'gain', ticker: 'BBB', expected_return: '0.3' },
+      { ...fixed('100', '0', '0', '0'), assessment_id: 'flat', ticker: 'AAA', share_class: 'A' },
+      { ...fixed('110', '10', '0.1', '1'), assessment_id: 'gain', ticker: 'AAA', share_class: 'B' },
+      { ...item, assessment_id: 'unweighted', ticker: 'BBB', expected_return: null },
+      { ...fixed('70', '-30', '-0.3', '0'), assessment_id: 'loss', ticker: 'CCC' },
     ]
     const html = render(rows)
-    expect(html).toMatch(/role="heading"[^>]*>公開レポート · 3件（銘柄コード順）</)
-    expect([...html.matchAll(/id="candidate-([^"]+)"/g)].map(match => match[1])).toEqual(['loss', 'flat', 'gain'])
+    expect(html).toMatch(/role="heading"[^>]*>公開レポート · 4件（銘柄コード順）</)
+    expect([...html.matchAll(/id="candidate-([^"]+)"/g)].map(match => match[1])).toEqual(['flat', 'gain', 'unweighted', 'loss'])
     expect(render(rows.slice(0, 1))).not.toContain('銘柄コード順')
   })
 
