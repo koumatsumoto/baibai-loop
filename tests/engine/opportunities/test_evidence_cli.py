@@ -9,9 +9,17 @@ from baibai_engine.cli.app import main
 from baibai_engine.machine_analysis.generation.contracts import GeneratedModel, GenerationSubject
 
 
-@pytest.mark.parametrize(("market", "subject"), [("JP", "1234"), ("US", "provider-instrument-id")])
+@pytest.mark.parametrize(
+    ("market", "subject", "industry", "snapshot", "cash_reason"),
+    [
+        ("JP", "1234", "銀行業", "2026-10-24", "bank_funding_flows"),
+        ("JP", "1234", "機械", "2026-10-24", None),
+        ("JP", "1234", "機械", "2026-10-26", "business_model_unverified"),
+        ("US", "provider-instrument-id", "銀行業", "2026-10-24", None),
+    ],
+)
 def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
-    tmp_path, capsys, market, subject
+    tmp_path, capsys, market, subject, industry, snapshot, cash_reason
 ):
     seed = generation()
     sector = "industry-A"
@@ -19,6 +27,13 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     company_models = tuple(
         row.model_copy(update={"subject": subject}) for row in seed.models if row.subject == "1234"
     )
+    issuer = GeneratedModel(
+        subject=subject,
+        model_id="market_context",
+        calculation_revision="v1",
+        payload={"master": {"sector_33": industry, "snapshot_date": snapshot}},
+    )
+    company_models = (*company_models, issuer)
     # 両方の取得経路が同じ立会・連結範囲の相違を伝え、米国や別のモデルに転記しない。
     financial = next(m for m in company_models if m.model_id == "company_financials")
     period = {"start": "2025-07-01", "end": "2026-06-30"}
@@ -37,6 +52,8 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
             "ev_ebitda": 3.12,
             "ttm_quality_ev_ebitda": "exact",
             "fcf_yield": 0.0,
+            "ocf_yield": 0.2,
+            "pcfr": 5.0,
             "ttm_quality_fcf_yield": "exact",
             "ocf_ttm_period": {"start": "2025-10-01", "end": "2026-09-30"},
         },
@@ -93,6 +110,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
         fixed.generation_id,
     )
     assert {(row["subject"], row["model_id"]) for row in packet["models"]} == {
+        (subject, "market_context"),
         (subject, "technical_analysis"),
         (subject, "company_financials"),
         (sector, "industry_trends"),
@@ -112,6 +130,15 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     single = json.loads(capsys.readouterr().out)
     assert single["observation"] == financial.model_dump(mode="json")
     assert single["observation"] in packet["models"]
+    if cash_reason is None:
+        assert "cash_flow_warning" not in packet
+    else:
+        assert packet["cash_flow_warning"]["reason"] == cash_reason
+        assert packet["cash_flow_warning"]["affected_ratios"] == ["fcf_yield", "ocf_yield", "pcfr"]
+    if market == "JP":
+        assert single["cash_flow_warning"]["reason"] == "business_model_unverified"
+    else:
+        assert "cash_flow_warning" not in single
     for result in (packet, single):
         if market == "JP":
             assert result["valuation_price_warning"]["observed_price_date"] == "2026-10-22"
@@ -131,6 +158,7 @@ def test_evidence_scope_is_the_named_issuer_plus_l2s_own_shared_context(
     technical = json.loads(capsys.readouterr().out)
     assert "valuation_price_warning" not in technical
     assert "valuation_scope_warning" not in technical
+    assert "cash_flow_warning" not in technical
     assert "reported_annual_basis" not in technical
     assert main([*args, "missing-issuer"]) == 1
     assert "no saved issuer observation" in capsys.readouterr().err
