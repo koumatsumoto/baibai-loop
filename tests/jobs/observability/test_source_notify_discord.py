@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -53,10 +54,20 @@ def test_notification_failure_is_visible_but_does_not_replace_acquisition_result
 
 
 def test_source_failure_has_batch_identity_and_suppresses_run_preview(monkeypatch, mocker):
-    monkeypatch.setenv("SOURCE_GROUP", "external-minkabu")
+    monkeypatch.setenv("SOURCE_GROUP", "external-monex")
     monkeypatch.setenv("ASOF", "2026-10-25")
     monkeypatch.setenv("ACQUIRE_RESULT", "failure")
     monkeypatch.setenv("STAGE_RESULT", "success")
+    monkeypatch.setenv(
+        "EXTERNAL_RECEIPT",
+        json.dumps(
+            {
+                "source": "monex",
+                "status": "ready_for_integration",
+                "state_counts": {"success": 8, "normal_null": 2, "failure": 1, "unattempted": 3},
+            }
+        ),
+    )
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://github.com")
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
@@ -65,10 +76,41 @@ def test_source_failure_has_batch_identity_and_suppresses_run_preview(monkeypatc
     deliver = mocker.patch.object(source_discord, "deliver", return_value=None)
     assert source_discord.main() == 0
     text = deliver.call_args.args[1]
-    assert text.startswith("**[FAILED] 情報取得（external-minkabu）**")
+    assert text.startswith("**[FAILED] 情報取得（external-monex）**")
     assert "Executor: GitHub Actions" in text
     assert "取得ジョブ: 失敗 / private受領: 成功" in text
+    assert "統合用に保存済み（取得成功8件・正常欠測2件・取得失敗1件・未試行3件）" in text
+    assert "公開を示しません" in text
     assert text.endswith("Run: <https://github.com/owner/repo/actions/runs/12/attempts/2>")
+
+
+@pytest.mark.parametrize(
+    ("stage", "receipt", "expected"),
+    [
+        ("success", {"status": "already_published"}, "同じ取得分の統合: 確定済み"),
+        ("success", {"status": "already_partially_published"}, "同じ取得分の統合: 部分確定済み"),
+        ("success", {"status": "ready_for_integration", "state_counts": {"success": 2}}, ""),
+        ("success", {"source": "kabumap", "status": "already_published"}, ""),
+        ("failure", {"status": "already_published"}, ""),
+        ("success", {}, ""),
+    ],
+)
+def test_external_notice_only_reports_matching_verified_receipts(
+    monkeypatch, mocker, capsys, stage, receipt, expected
+):
+    monkeypatch.setenv("SOURCE_GROUP", "external-monex")
+    monkeypatch.setenv("ACQUIRE_RESULT", "failure")
+    monkeypatch.setenv("STAGE_RESULT", stage)
+    raw = json.dumps({"source": "monex", **receipt}) if receipt else ""
+    monkeypatch.setenv("EXTERNAL_RECEIPT", raw)
+    deliver = mocker.patch.object(source_discord, "deliver", return_value=None)
+    assert source_discord.main() == 0
+    deliver.assert_called_once()
+    text = capsys.readouterr().out
+    if expected:
+        assert expected in text
+    else:
+        assert "統合" not in text
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -14,6 +15,33 @@ from .discord import (
     sanitize_one_line,
     step_label,
 )
+
+
+def _external_receipt(source: str, raw: str) -> list[str]:
+    try:
+        receipt = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(receipt, dict) or source != f"external-{receipt.get('source')}":
+        return []
+    status = receipt.get("status")
+    if status == "already_published":
+        return ["同じ取得分の統合: 確定済み"]
+    if status == "already_partially_published":
+        return ["同じ取得分の統合: 部分確定済み"]
+    counts = receipt.get("state_counts")
+    if status != "ready_for_integration" or not isinstance(counts, dict):
+        return []
+    labels = {
+        "success": "取得成功",
+        "normal_null": "正常欠測",
+        "failure": "取得失敗",
+        "unattempted": "未試行",
+    }
+    if not all(type(counts.get(key)) is int and counts[key] >= 0 for key in labels):
+        return []
+    summary = "・".join(f"{label}{counts[key]}件" for key, label in labels.items())
+    return [f"統合用に保存済み（{summary}）"]
 
 
 def main() -> int:
@@ -39,12 +67,14 @@ def main() -> int:
     else:
         label = "[SKIPPED]" if acquired == "skipped" else "[UNKNOWN]"
     stage_label = "対象外（native L1を直接処理）" if staged == "native" else step_label(staged)
+    receipt = os.environ.get("EXTERNAL_RECEIPT")
     message = render_run_notice(
         label=label,
         batch=f"情報取得（{source}）",
         asof=asof if asof != "unknown" else "",
         details=[
             f"取得ジョブ: {step_label(acquired)} / private受領: {stage_label}",
+            *(_external_receipt(source, receipt) if staged == "success" and receipt else []),
             *(
                 ["既知のPMI HTTP 403。取得不達を保持し、繰返し通知のみ省略"]
                 if expected_unavailable
