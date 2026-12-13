@@ -399,7 +399,7 @@ def test_new_id_cannot_double_book_a_saved_idless_sale_and_its_charges(
         assert yaml.safe_load(capsys.readouterr().out)["status"] == "no_change"
         assert not (tmp_path / "unchanged.yaml").exists()
     arbitrary_id = [*args, *retry_at, "--price-yen", "1100", "--execution-id", "new-id"]
-    # Omitting or amending fee, tax or Proposal metadata does not identify a separate sale.
+    # A changed fee, tax or decision reference does not identify a separate sale.
     for report in (
         details,
         ["--fees-yen", "200", "--decision-reference", "updated-ref"],
