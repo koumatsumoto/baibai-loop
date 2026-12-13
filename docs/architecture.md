@@ -22,7 +22,7 @@
 
 - **日本株**：企業財務、企業成長、テクニカル、外部評価、市場環境が日次の生成対象。個社と市場全体の観測は分ける。[数値外部評価](../jobs/OPERATIONS.md#external-assessment-acquisition)と[国内の業種比較](reference/model-observations.md#relative-market-comparison)は用途が異なる。TradingViewの個社観測や、産業・社会の変化が特定の企業に及ぼす影響は必要に応じてL3で調べる。実装済みの日次五モデルと、L3が個社を説明する七観点は同じものではない。
 - **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。同じ立会に対応するSEC入力を[価格取得の対象銘柄ごとに照合](../jobs/src/baibai_jobs/integration/us_technical_publication.py)し、増益・営業回復の候補も探す。営業利益の改善額を時価と比べる別の経路では、[発行体全体の時価総額の不足](reference/screening-runtime.md#入力不足と品質)を候補と分けて示す。一覧全体の一致は求めない。テクニカルだけでも発行できるため、[世代の更新](../jobs/OPERATIONS.md#米国株の日次入力)と財務を調べた範囲を分けて読む。[米国の半導体と広域市場の比較](reference/model-observations.md#米国の半導体と広域市場の相対動向)は市場の補助材料として使う。
-- **判断の進め方**：[日米の候補から調べる](../jobs/OPERATIONS.md#reviewed-opportunities)か、指定銘柄を直接調べる。銘柄指定では選抜実績を要求しない。市場全体の判断を別に保存することも前提ではない。いずれも[同じ本文を独立査読した銘柄評価](../engine/src/baibai_engine/opportunities/model.py)を公開する。
+- **判断の進め方**：[日米の候補から調べる](../jobs/OPERATIONS.md#reviewed-opportunities)か、指定銘柄を直接調べる。銘柄指定では選抜実績を要求しない。市場全体の判断を別に保存することも前提ではない。公開する場合は、どちらの入口でも[その本文を独立査読](../engine/src/baibai_engine/opportunities/model.py)する。
 
 ### 現在の判断に必要なものだけを残す
 
