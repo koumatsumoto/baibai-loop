@@ -137,7 +137,7 @@ sources:
     frequency: daily
     provider: frb_h15
     provider_series_id: ''
-    source_url: https://www.federalreserve.gov/datadownload/Output.aspx
+    source_url: https://www.federalreserve.gov/releases/h15/data/FRB_h15_xml.zip
   fred-a191rl1q225sbea:
     frequency: quarterly
     provider: fred_csv

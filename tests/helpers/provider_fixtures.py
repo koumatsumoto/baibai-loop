@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date
@@ -345,3 +346,42 @@ class _FakeResponse:
 
     def iter_content(self, *, chunk_size: int) -> list[bytes]:
         return [self.content]
+
+
+def h15_zip(
+    series: dict[str, dict[date, str]],
+    *,
+    units: str = "Percent:_Per_Year",
+    name: str = "H15_data.xml",
+    prepared: str = "2026-07-24T16:40:03",
+) -> bytes:
+    """A compact FRB day: other maturities can have no observation or an explicit ND."""
+    xml = [
+        (
+            '<message:MessageGroup xmlns:message="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/message" '
+            'xmlns:frb="http://www.federalreserve.gov/structure/compact/common" '
+            'xmlns:common="http://www.SDMX.org/resources/SDMXML/schemas/v1_0/common" '
+            'xmlns:kf="http://www.federalreserve.gov/structure/compact/H15_H15">'
+        ),
+        f"<message:Header><message:Prepared>{prepared}</message:Prepared></message:Header>",
+        '<frb:DataSet id="H15">',
+    ]
+    for key, rows in series.items():
+        years = int(key.split("Y")[-1].split("_")[0])
+        xml.append(
+            f'<kf:Series CURRENCY="NA" FREQ="9" INSTRUMENT="TCMNOM" MATURITY="Y{years}" '
+            f'SERIES_NAME="{key}" UNIT="{units}" UNIT_MULT="1">'
+            "<frb:Annotations><common:Annotation>"
+            "<common:AnnotationType>Long Description</common:AnnotationType>"
+            "<common:AnnotationText>Synthetic yield</common:AnnotationText>"
+            "</common:Annotation></frb:Annotations>"
+        )
+        for day, value in rows.items():
+            status, raw = ("ND", "-9999") if value == "ND" else ("A", value)
+            xml.append(f'<frb:Obs TIME_PERIOD="{day}" OBS_STATUS="{status}" OBS_VALUE="{raw}"/>')
+        xml.append("</kf:Series>")
+    xml.append("</frb:DataSet></message:MessageGroup>")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(name, "".join(xml))
+    return buffer.getvalue()
