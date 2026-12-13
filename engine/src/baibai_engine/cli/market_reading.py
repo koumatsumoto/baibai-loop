@@ -72,7 +72,7 @@ def _print_table(snapshot: ReadingSnapshot) -> None:
     print(
         "series_id\tlatest\tobserved_at\tnext_print\tdue_days\tstale_days\t"
         "short_trend\tlong_trend\t"
-        "statistic\tstat_value\tpercentile\tz\twindow\tnotes",
+        "statistic\tstat_value\tpercentile\tz\twindow\tnotes\tunit\tstatistic_unit",
     )
     for reading in snapshot.series:
         notes = [*reading.flags, *(" ".join(note.split()) for note in reading.notes)]
@@ -101,6 +101,8 @@ def _print_table(snapshot: ReadingSnapshot) -> None:
                     _number(reading.z_score, digits=2),
                     f"{reading.window_years}y/{reading.window_observations}",
                     ",".join(notes) if notes else "-",
+                    reading.unit,
+                    reading.statistic_unit,
                 )
             )
         )

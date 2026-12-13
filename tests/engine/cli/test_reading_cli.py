@@ -36,20 +36,25 @@ from baibai_engine.machine_analysis.observations.economic_indicators.observation
 )
 
 
-def test_table_labels_each_trend_with_its_actual_window(capsys: pytest.CaptureFixture[str]) -> None:
-    definition = series_definition(frequency="daily")
+def test_table_distinguishes_level_trends_from_yoy(capsys: pytest.CaptureFixture[str]) -> None:
+    definition = series_definition(frequency="daily", unit="index")
     published = load_reading_rules(DEFAULT_RULES_PATH)
     rules = ReadingRules(
         schema_version=published.schema_version,
         defaults=published.defaults,
-        overrides={definition.series_id: SeriesOverride(short_trend_months=1, long_trend_months=6)},
+        overrides={
+            definition.series_id: SeriesOverride(
+                short_trend_months=1, long_trend_months=6, statistic="yoy"
+            )
+        },
     )
     points = observations(
         definition,
         [
-            (date(2026, 1, 15), 10.0),
-            (date(2026, 6, 15), 15.0),
-            (date(2026, 7, 15), 20.0),
+            (date(2025, 7, 15), 200.0),
+            (date(2026, 1, 15), 195.0),
+            (date(2026, 6, 15), 200.0),
+            (date(2026, 7, 15), 205.0),
         ],
     )
     snapshot = compute_reading(
@@ -65,6 +70,8 @@ def test_table_labels_each_trend_with_its_actual_window(capsys: pytest.CaptureFi
     row = dict(zip(header, lines[2].split("\t"), strict=True))
     assert row["short_trend"] == "1m:up(+5)"
     assert row["long_trend"] == "6m:up(+10)"
+    assert (row["latest"], row["unit"]) == ("205", "index")
+    assert (row["statistic"], row["stat_value"], row["statistic_unit"]) == ("yoy", "2.5", "percent")
     assert "3m" not in header
     assert "12m" not in header
 
@@ -125,7 +132,7 @@ def _yield_observation(value: float, second: int) -> ObservationRecord:
 
 
 def test_table_preserves_definition_and_unreadable_source_notes_in_one_cell(capsys):
-    definition = series_definition(frequency="daily")
+    definition = series_definition(frequency="daily", unit="index")
     snapshot = compute_reading(
         series=[definition],
         reader=store_reader(()),
@@ -146,4 +153,5 @@ def test_table_preserves_definition_and_unreadable_source_notes_in_one_cell(caps
     assert "source: missing header" in row["notes"]
     assert "source_unreadable" in row["notes"]
     assert "insufficient_history" in row["notes"]
-    assert row["latest"] == "-"
+    assert row["latest"] == row["stat_value"] == "-"
+    assert row["unit"] == row["statistic_unit"] == "index"
