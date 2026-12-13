@@ -231,13 +231,15 @@ uv run baibai-engine investment-judgment selection-context \
 
 日本株で問いを省くと、問い別の件数が返る。`repeat_command_args` に選んだ問いの `discovery.questions[].append_args` を足して再実行し、`discovery.rows` から銘柄コードを選ぶ。続きは同じ `repeat_command_args` に `discovery.next_args` を足す。
 
-米国株は全候補の最初のページだけで選ばない。初回の `purpose` が `multi_path_discovery_only`（[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)）なら、まず `--discovery-question earning_power`（増益）と `--discovery-question operating_recovery`（営業回復）を別々に読み、問いなしの全候補からテクニカルだけで該当した銘柄を補う。問いを替えるときも下記のページ送りと同じRuns・初回応答の4項目を固定し、`--screening-page` は引き継がない。同じ `candidates[].instrument_id` は一度だけ調べ、該当理由はすべて残す。`technical_discovery_only` では問いを省く。ここで財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
+米国株は全候補の最初のページだけで選ばない。初回の `purpose` が `multi_path_discovery_only`（[財務を含む選抜](../docs/reference/screening-runtime.md#入力不足と品質)）なら、まず `--discovery-question earning_power`（増益）と `--discovery-question operating_recovery`（営業回復）を別々に読み、問いなしの全候補からテクニカルだけで該当した銘柄を補う。問いを替えるときも下記のページ送りと同じRuns・初回応答の4項目を固定する。同じ `candidates[].instrument_id` は一度だけ調べ、該当理由はすべて残す。`technical_discovery_only` では問いを省く。ここで財務の問いを指定すると、候補0件ではなく `invalid_source` になる。
 
 米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。
 
 日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、[発行体の原典で確認する](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。
 
 米国株の応答は1ページ最大24件で、割安順ではない。続きを調べるには、最初と同じコマンド・問い・Runsを使い、初回応答の `research_as_of`、`input_known_at`、`generation_id`、`screening_selection_id` を固定し、直前の `next_page` を渡す。
+
+既に読んだ銘柄の再確認だけなら、同じ市場・問い・絞り込み・現行版に限り、前回応答のページ番号（日本株は `discovery.page`、米国株は `page`）を `--screening-page` に渡す。新規探索や問い・絞り込みを替える場合は先頭から読む。
 
 ```bash
 # 例：universe の続き。環境変数は上記の応答値。next_page が null なら最終ページ。
