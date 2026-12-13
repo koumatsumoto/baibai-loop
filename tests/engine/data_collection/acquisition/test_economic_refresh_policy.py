@@ -72,6 +72,34 @@ def test_recovery_uses_contiguous_success_ranges_and_finds_internal_gaps(tmp_pat
         assert recovery_ranges(conn, source, END) == ()
 
 
+def test_recovery_reads_partial_days_only_inside_gaps_between_successes(tmp_path):
+    from unittest.mock import call, patch
+
+    import baibai_engine.data_collection.acquisition.policy as policy
+
+    source = load_sources()["multpl-sp500-pe"]
+    sid = source.source_id
+    first = date(1871, 1, 1)
+    last = recent_start(source, END) - timedelta(days=1)
+    weekend = date(2024, 2, 3)
+    with (
+        closing(initialize_database(tmp_path / "source.sqlite")) as conn,
+        conn,
+        patch.object(policy, "stored_days", wraps=policy.stored_days) as reads,
+    ):
+        attempt(conn, first, date(2024, 2, 2), source_id=sid)
+        attempt(conn, date(2024, 2, 5), last - timedelta(days=1), source_id=sid)
+        assert recovery_ranges(conn, source, END) == ((weekend, date(2024, 2, 4)), (last, last))
+        assert reads.call_args_list == [
+            call(conn, weekend, date(2024, 2, 4), source_id=sid),
+            call(conn, last, last, source_id=sid),
+        ]
+        reads.reset_mock()
+        attempt(conn, weekend, END, source_id=sid)
+        assert recovery_ranges(conn, source, END) == ()
+        reads.assert_not_called()
+
+
 def test_first_recent_refresh_is_distinct_from_explicit_history_rebuild(tmp_path, monkeypatch):
     import baibai_engine.data_collection.acquisition.refresh as acquisition
 
