@@ -384,7 +384,7 @@ describe('published opportunities', () => {
     expect(rows[1]).toMatch(/lucide-circle-x[\s\S]*class="sr-only">割安の仮説を支持せず<[\s\S]*>未算出</)
     expect(rows[2]).toMatch(/lucide-circle-question-mark[\s\S]*class="sr-only">割安の判断は未確定<[\s\S]*>未算出</)
     expect(rows[2]).not.toMatch(/0%|中立/)
-    expect(html).not.toMatch(/勝率|期待収益率|信頼度|シナリオ収益率|NaN|Infinity/)
+    expect(html).not.toMatch(/勝率|期待収益率|信頼度|条件別累計収益率|NaN|Infinity/)
   })
 
   it('changes only the active link when comparing candidates on the same scale', () => {
@@ -413,7 +413,7 @@ describe('published opportunities', () => {
       })),
     }))
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
-    expect(html.match(/シナリオ収益率（累計・中央0%）/g)).toHaveLength(1)
+    expect(html.match(/条件別累計収益率 最小〜最大 共通軸 中央0%/g)).toHaveLength(1)
     expect([...html.matchAll(/<line [^>]*x1="(\d+)" x2="(\d+)"/g)].map(m => m.slice(1)))
       .toEqual([['25', '75'], ['60', '100'], ['0', '40']])
     expect(html.match(/d="M50 0v12"/g)).toHaveLength(3)

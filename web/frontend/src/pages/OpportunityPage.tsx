@@ -149,7 +149,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
           {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
             <span className="inline-flex items-center gap-1" key={label}><Icon className={`size-4 ${color}`} />{label}</span>
           ))}
-          {scale > 0 && <span>シナリオ収益率（累計・中央0%）</span>}
+          {scale > 0 && <span>条件別累計収益率 最小〜最大 共通軸 中央0%</span>}
         </span>
       )}
     >
