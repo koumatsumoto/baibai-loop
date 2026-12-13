@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigationType, useOutletContext, useParams } from 'react-router'
 
 import {
-  OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
+  OPPORTUNITY_CONCLUSIONS, OPPORTUNITY_MARKETS, PROBABILITY_KINDS,
+  opportunityMarket, opportunityReadFailure, parseOpportunityView, type OpportunityMarket,
 } from '../api/opportunities'
 import { pageReads } from '../api/page-reads'
 import { failedDate, marketDates, type SetDisplayedDates } from '../api/system-dates'
@@ -71,10 +72,12 @@ function ScenarioOutcomes({ range, currency, scale }: {
 
 function candidateList(items: OpportunityItem[]) {
   const byTicker = new Map<string, OpportunityItem[]>()
+  const probabilityKinds = new Set<keyof typeof PROBABILITY_KINDS>()
   // 一覧の中央はすべて0%。下振れの大きさを比べられるよう、銘柄ごとに目盛りを変えない。
   let scale = 0
   const rows = items.map(item => ({ item, range: scenarioRange(item) }))
   for (const { item, range } of rows) {
+    if (item.expected_return != null && item.probability_kind) probabilityKinds.add(item.probability_kind)
     const peers = byTicker.get(item.ticker)
     if (peers) peers.push(item)
     else byTicker.set(item.ticker, [item])
@@ -116,7 +119,12 @@ function candidateList(items: OpportunityItem[]) {
             <span>評価 <time dateTime={item.as_of}>{item.as_of}</time></span>
             <span>→ <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
           </span>
-          {item.expected_return != null && <span>期待収益率（期間累計） {formatFraction(item.expected_return)}</span>}
+          {item.expected_return != null && (
+            <span>
+              期待収益率（期間累計） {formatFraction(item.expected_return)}
+              {probabilityKinds.size > 1 && item.probability_kind && ` · 確率：${PROBABILITY_KINDS[item.probability_kind]}`}
+            </span>
+          )}
           {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
         </>
       ),
