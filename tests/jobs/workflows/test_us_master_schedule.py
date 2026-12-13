@@ -10,15 +10,14 @@ from baibai_jobs.schedule import (
 )
 
 
+@pytest.mark.parametrize("delay", [timedelta(0), timedelta(minutes=10)])
 @pytest.mark.parametrize(
     ("session", "et_hour"),
     [(date(2026, 7, 15), 9), (date(2026, 11, 23), 8), (date(2026, 11, 27), 8)],
 )
-def test_us_daily_pins_its_origin_to_the_shared_slot_across_dst(session, et_hour):
+def test_us_daily_pins_its_origin_to_the_shared_slot_across_dst(session, et_hour, delay):
     fire = datetime.combine(session, US_MASTER_SCHEDULED_FIRE_TIME)
-    origin = us_market_run_origin(
-        fire + timedelta(minutes=10), fire + timedelta(hours=8), scheduled=True
-    )
+    origin = us_market_run_origin(fire + delay, fire + timedelta(hours=8), scheduled=True)
     assert origin == fire
     assert origin.astimezone(ZoneInfo("Asia/Tokyo")).strftime("%H:%M") == "22:43"
     assert origin.astimezone(ZoneInfo("America/New_York")).strftime("%H:%M") == f"{et_hour:02}:43"
