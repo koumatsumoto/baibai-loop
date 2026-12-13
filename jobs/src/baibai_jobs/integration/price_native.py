@@ -393,11 +393,18 @@ def rebuild_saved_input(
     descriptor = record["descriptor"]
     with _cold_price_output(output) as staged:
         selected = read_price_input(store, descriptor, days=days)
+        scopes, receipts = selected["scopes"], selected["receipts"]
+        # Keep closure proofs with their month: a failed price read must not fetch later proofs.
+        batches = (
+            _months(days)
+            if any("closed_calendar" in scope for scope in scopes.values())
+            else _native_batches(days, scopes=scopes, receipts=receipts)
+        )
         result = _write_cold_price_parquet(
             store,
-            scopes=selected["scopes"],
-            receipts=selected["receipts"],
-            batches=_months(days),
+            scopes=scopes,
+            receipts=receipts,
+            batches=batches,
             staged=staged,
             saved_selection=True,
         )
