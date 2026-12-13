@@ -720,7 +720,7 @@ uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}"
 
 銘柄と提出日（JST）で絞り、[訂正・取下げ後も利用できる書類](../engine/src/baibai_engine/data_collection/providers/edinet/annual_filings.py)と `source_doc_id` を照合する。日末の一覧から日中の状態は分からず、対象外でも書類がないとは限らない。比較時は対象期・連結範囲・通貨を揃え、抽出行だけで全債務や資金余命を判断しない。
 
-**年次XBRLの継続取得**は、銘柄を限定せず、対象書類がある状態で初回のL1取得に成功すると始まる。`--ticker` で個別に取得しても全体の開始日や取得範囲は狭まらない。
+**年次XBRLの継続取得**は、銘柄を限定せず、対象書類がある状態で初回のL1取得に成功すると始まる。個社の資料を読むだけなら発行体の原本を直接参照する。作業用SQLiteへ保存・投影する `refresh-edinet-facts --ticker` は新規取得と抽出を絞るが、全体の開始日・取得範囲や保存済み年次XBRLの複写範囲は狭めない。
 
 次は隔離環境の例。`--sqlite-path` は作業用SQLiteの指定で、原本と取得範囲はR2に書き込む。コマンドで指定した `R2_STORES_BUCKET` は `.env` より優先され、どちらにも指定がなければ `baibai-stores` が使われる。
 
