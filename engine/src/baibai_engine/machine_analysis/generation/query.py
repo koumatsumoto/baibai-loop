@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
+import zlib
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import closing, contextmanager
 from itertools import groupby
@@ -199,11 +200,15 @@ def _read_metadata(
 def _decode_model(
     model_id: str, subject: str, calculation_revision: str, payload_gzip: bytes
 ) -> GeneratedModel:
+    try:
+        payload = gzip.decompress(payload_gzip)
+    except (EOFError, zlib.error) as error:
+        raise ValueError("saved generated model payload is unreadable") from error
     return GeneratedModel(
         model_id=model_id,
         subject=subject,
         calculation_revision=calculation_revision,
-        payload=json.loads(gzip.decompress(payload_gzip)),
+        payload=json.loads(payload),
     )
 
 
