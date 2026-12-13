@@ -517,7 +517,7 @@ uv run python -m baibai_jobs.integration.sources plan --directory "${PRIVATE_REC
   --recover-jpx-stage "${SOURCE:?}" "${EXACT_STAGE_ID:?}" "${EXACT_MANIFEST_SHA256:?}"
 ```
 
-他の未処理分や外部評価は混ぜず、元のID・ハッシュ・受領時刻を保つ。最新の正本から始め、同じ公開用leaseで `apply` → `model-integration` → 読み戻し → `seal` と進める。`apply` や `seal` の終了値0だけでは個別の回復を示さない。同じ作業先を読む `baibai_jobs.integration.sources check` の `failed_handoffs` で対象の失敗を確認する。回復したstageには `recovered-<hash>.json` が残る。元の失敗記録は消さず、通常の計画・再開では再選択しない。
+他の未処理分や外部評価は混ぜず、元のID・ハッシュ・受領時刻を保つ。未反映の変更を単独で再統合する場合は、最新の正本から同じ公開用leaseで `apply` し、`applied.json` の対象stageが `applied=true`・`failed=false` のときだけ `model-integration` → 読み戻し → `seal` へ進む。原本が揃っていないstageは再適用しない。`apply` や `seal` の終了値0だけでは個別の回復を示さない。同じ作業先を読む `baibai_jobs.integration.sources check` の `failed_handoffs` で対象の失敗を確認する。回復したstageには `recovered-<hash>.json` が残る。元の失敗記録は消さず、通常の計画・再開では再選択しない。
 
 明示PDFは既知URLで取得済みの原本だけを`financial-pdf-source --receipts <JSON> --directory <NEW_PRIVATE_DIRECTORY>`へ渡し、daily自動取得へ加えない。HTTPなしで実UTC/bytes/hash等を検査するため、mtime/公表日で時計を作らない。生成後はintegration.source_handoff stageへ--source jpx-financial-pdfs（完了転換は--collection capital_actions/--source jpx-capital-actions）を渡す。不対応も原本を保ち、株数/自己株を推定しない。選択/訂正basisは[観測reference](../docs/reference/model-observations.md#reported-comparisons)へ。
 
