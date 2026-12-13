@@ -48,6 +48,11 @@ export const OPPORTUNITY_CONCLUSIONS = {
   undetermined: '割安の判断は未確定',
 } as const satisfies Record<OpportunityItem['conclusion'], string>
 
+export const PROBABILITY_KINDS = {
+  subjective: '主観推定',
+  observed: '観測',
+} as const satisfies Record<NonNullable<OpportunityItem['probability_kind']>, string>
+
 // The report always displays the full roster, independently of which models the author assessed.
 export const OPPORTUNITY_MODEL_LABELS = {
   company_financials: '企業財務',
@@ -124,7 +129,7 @@ function item(value: unknown, spec: typeof OPPORTUNITY_MARKETS[OpportunityMarket
       && decimal(scenario.profit_per_share) && decimal(scenario.return_fraction)
       && optional(scenario.probability, probability))
     && ['company_name', 'sector', 'gi_effect', 'probability_basis'].every(key => optional(value[key], text))
-    && optional(value.probability_kind, kind => kind === 'subjective' || kind === 'observed')
+    && optional(value.probability_kind, kind => typeof kind === 'string' && Object.hasOwn(PROBABILITY_KINDS, kind))
     && (value.value_upside === null || decimal(value.value_upside))
     && ['expected_profit_per_share', 'expected_return', 'current_value_per_share', 'value_discount']
       .every(key => optional(value[key], decimal))
