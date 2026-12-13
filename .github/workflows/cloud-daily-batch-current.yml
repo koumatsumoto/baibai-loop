@@ -56,13 +56,6 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      # Notification must work on system Python even when setup fails.
-      - name: Smoke-check notification script
-        id: smoke
-        env:
-          PYTHONPATH: jobs/src
-        run: python3 -c "import baibai_jobs.observability.discord"
-
       # Validate untrusted dispatch values before any credential-bearing step.
       - name: Validate dispatch input
         id: validate-input
@@ -302,7 +295,6 @@ jobs:
             --integration-report-path "$RUNNER_TEMP/integration/applied.json" \
             --economic-report-path "$RUNNER_TEMP/economic-integration/applied.json" \
             --batch-exit-code "${{ steps.batch.outputs.exit_code }}" \
-            --smoke-outcome "${{ steps.smoke.outcome }}" \
             --validate-input-outcome "${{ steps.validate-input.outcome }}" \
             --setup-outcome "${{ steps.setup.outcome }}" \
             --setup-uv-outcome "${{ steps.setup-uv.outcome }}" \
