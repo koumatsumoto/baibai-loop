@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from tests.helpers.edinet_saved_inputs import BASE, RECORDED, TARGET, _seed
-from tests.helpers.financial_native import fixed_empty_financial_input
+from tests.helpers.financial_native import fixed_empty_financial_input, seed_financial
 from tests.helpers.lake_release import market_store
 from tests.helpers.master_calendar_native import pinned_jp_listing, seed_listing_session
 from tests.helpers.model_generation import materialize_generation
@@ -25,6 +25,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.store
 )
 from baibai_engine.machine_analysis.observations.prices.price_observation import price_calendar
 from baibai_engine.storage.snapshots.writer import sealed_sqlite_snapshot
+from baibai_jobs.integration.financial_native import model_input
 
 
 def test_generation_reads_shared_snapshots_and_uses_new_release_not_old_origin(tmp_path, mocker):
@@ -320,9 +321,11 @@ def test_edinet_uses_one_fixed_shared_read_and_preserves_delayed_source_contract
     ("market_cap", "high", "volume"),
     [(200.0, None, None), (None, None, None), (200.0, 9.0, None), (200.0, None, 0.0)],
 )
-def test_optional_provider_capital_preserves_the_expected_price_basis(
+def test_native_provider_capital_does_not_change_generated_price_or_equity_value(
     tmp_path, market_cap, high, volume
 ):
+    from tests.helpers.r2_store import MemoryR2Store
+
     path = market_store(
         tmp_path / "market.sqlite",
         daily_bars=(("1234", "2025-12-30", 9.0, 1.0), ("1234", "2026-01-05", 10.0, 1.0)),
@@ -347,18 +350,43 @@ def test_optional_provider_capital_preserves_the_expected_price_basis(
                 for n in range(500)
             ],
         )
+    as_of = date(2026, 1, 5)
+    evaluated_at = datetime(2026, 1, 6, tzinfo=UTC)
+    store = MemoryR2Store()
+    owner = seed_financial(
+        store,
+        tmp_path / "financial-native",
+        by_day={
+            as_of: [
+                {
+                    "Code": "12340",
+                    "DiscDate": as_of.isoformat(),
+                    "DiscNo": "20260105000123",
+                    "DocType": "FYFinancialStatements_Consolidated_JP",
+                    "CurPerType": "FY",
+                    "CurPerSt": "2024-11-01",
+                    "CurPerEn": "2025-10-31",
+                    "CurFYSt": "2024-11-01",
+                    "CurFYEn": "2025-10-31",
+                    "NP": "100",
+                    "ShOutFY": "100",
+                    "TrShFY": "20",
+                }
+            ]
+        },
+        received_at=evaluated_at,
+    )
+    financial = model_input(store, owner.fixed(), as_of=as_of, evaluated_at=evaluated_at)
     with sealed_sqlite_snapshot(sqlite_path=path, mirror_root=tmp_path / "lake") as snapshot:
         stream = generation_reader.read_and_generate_models(
             generation_id="provider-capital",
-            current_master=pinned_jp_listing(as_of=date(2026, 1, 5), tickers=("1234",)),
-            financial_input=fixed_empty_financial_input(
-                tmp_path / "financial-native", date(2026, 1, 5)
-            ),
+            current_master=pinned_jp_listing(as_of=as_of, tickers=("1234",)),
+            financial_input=financial,
             market_snapshot=snapshot,
             market_release=InputRelease(release_id="fixed", manifest_sha256="a" * 64),
             economic_input=None,
-            as_of=date(2026, 1, 5),
-            evaluation_time=datetime(2026, 1, 6, tzinfo=UTC),
+            as_of=as_of,
+            evaluation_time=evaluated_at,
             ttm_rules=DEFAULT_TTM_RULES,
             tickers=("1234",),
         )
@@ -369,15 +397,10 @@ def test_optional_provider_capital_preserves_the_expected_price_basis(
     assert (earnings["price_date"], earnings["price_yen"]) == (
         ("2026-01-05", 10.0) if current_close else ("2025-12-30", 9.0)
     )
-    assert earnings["market_cap_yen"] is None  # No issuer shares in this fixture.
-    if market_cap is None or not current_close:
-        assert payload["provider_capital_observation"] is None
-    else:
-        assert payload["provider_capital_observation"] == {
-            "price_date": "2026-01-05",
-            "close_yen": 10.0,
-            "market_cap_million_yen": market_cap,
-        }
+    assert earnings["shares_ex_treasury"] == 80.0
+    assert earnings["market_cap_yen"] == (800.0 if current_close else 720.0)
+    assert payload["financial"]["market_cap"] == earnings["market_cap_yen"]
+    assert "provider_capital_observation" not in payload
 
 
 def test_shared_market_model_contains_retained_tradingview_observations(tmp_path):
