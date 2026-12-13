@@ -129,6 +129,19 @@ describe('published opportunities', () => {
     expect(detail.indexOf('</button>')).toBeLessThan(detail.indexOf('role="heading"'))
   })
 
+  it('distinguishes an unmapped SIC from a missing sector without changing the label', () => {
+    function glyph(sector?: string) {
+      const html = renderToStaticMarkup(createElement(SectorIcon, { ticker: item.ticker, sector }))
+      expect(html).toContain(`aria-label="XXXX の業種：${sector ?? '未分類'}"`)
+      return html.match(/<svg.*?<\/svg>/)?.[0]
+    }
+    const tag = glyph('4213 Trucking, Except Local')
+    expect(tag).toBeDefined()
+    expect(tag).toBe(glyph('4700 Transportation Services'))
+    expect(tag).not.toBe(glyph())
+    expect(tag).not.toBe(glyph('7372 Services-Prepackaged Software'))
+  })
+
   it.each([
     ['AMAT', 'common', 'XNAS', 'NASDAQ'],
     ['BRK.B', 'B', 'XNYS', 'NYSE'],

@@ -36,9 +36,10 @@ const sectorPaths = new Map([
   ['不動産業', 'M4 21V3h10v18Zm10-12h6v12h-6M8 8h2m-2 4h2m-1 5v4'],
   ['サービス業', 'M4 15a8 8 0 0 1 16 0ZM12 3v4m-2-4h4M2 20h20'],
 ])
+const sicTagPath = 'M3 3h8l10 10-8 8L3 11ZM7.5 6a1.5 1.5 0 1 0 0 3 1.5 1.5 0 1 0 0-3Z'
 const unclassifiedPath = 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 12h.01'
 
-// SIC は図柄だけを共用し、東証の業種名には置き換えない。
+// SIC の原分類名は保つ。専用の図柄がない分類も、未分類とは区別する。
 const sicGlyphs = new Map([
   ['2080', '食料品'], ['2082', '食料品'], ['3674', '電気機器'],
   ['5331', '小売業'], ['7372', '情報・通信業'],
@@ -48,7 +49,7 @@ export function SectorIcon({ ticker, sector }: { ticker: string; sector?: string
   const label = sector?.trim() || '未分類'
   const sic = /^(\d{4})\s/.exec(label)
   const glyph = sic ? sicGlyphs.get(sic[1]) : label.replace(/[･、]/g, '・')
-  const path = sectorPaths.get(glyph ?? '') ?? unclassifiedPath
+  const path = sectorPaths.get(glyph ?? '') ?? (sic ? sicTagPath : unclassifiedPath)
   return (
     <Popover>
       <PopoverTrigger
