@@ -25,6 +25,103 @@ class _WindowReturns:
     daily: list[Fraction] | None
 
 
+class _Direction:
+    def __init__(self, sessions: list[tuple[int, date, Fraction]]) -> None:
+        self.sessions = tuple(sessions)
+        self.total = sum((value for _, _, value in sessions), Fraction())
+
+    def comparison(self, own: list[Fraction]) -> dict[str, object]:
+        days = len(self.sessions)
+        own_sum = sum((own[i] for i, _, _ in self.sessions), Fraction())
+        return {
+            "days": days,
+            "own_up_days": sum(own[i] > 0 for i, _, _ in self.sessions),
+            "outperform_days": sum(own[i] > market for i, _, market in self.sessions),
+            "own_mean_return": float(own_sum / days) if days else None,
+            "benchmark_mean_return": float(self.total / days) if days else None,
+            "mean_excess_return": float((own_sum - self.total) / days) if days else None,
+        }
+
+    def activity(self, turnover: Mapping[date, float | None]) -> dict[str, object]:
+        return _turnover_condition([turnover.get(day) for _, day, _ in self.sessions])
+
+
+class _Benchmark:
+    """Only the ETF determines the return dates and their direction, even without own prices."""
+
+    def __init__(self, prices: Mapping[date, float], window: tuple[date, ...] | None) -> None:
+        returns = _returns(prices, window)
+        self.window = window
+        self.valid_count = returns.valid_count
+        self.reason = (
+            "insufficient_calendar"
+            if window is None
+            else "incomplete_benchmark_price_window"
+            if returns.valid_count != len(window)
+            else "nonfinite_benchmark_return"
+            if returns.daily is None
+            else None
+        )
+        up, down = [], []
+        self.flat = 0
+        if window is not None and returns.daily is not None:
+            for i, (day, value) in enumerate(zip(window[1:], returns.daily, strict=True)):
+                if value > 0:
+                    up.append((i, day, value))
+                elif value < 0:
+                    down.append((i, day, value))
+                else:
+                    self.flat += 1
+        self.up = _Direction(up)
+        self.down = _Direction(down)
+
+    def observe(
+        self, own: _WindowReturns, turnover: Mapping[date, float | None]
+    ) -> dict[str, object]:
+        reason = (
+            "insufficient_calendar"
+            if self.window is None
+            else "incomplete_price_window"
+            if self.valid_count != len(self.window) or own.valid_count != len(self.window)
+            else "nonfinite_return"
+            if own.daily is None or self.reason is not None
+            else None
+        )
+        daily = own.daily if reason is None else None
+        rising: list[float | None] = []
+        other: list[float | None] = []
+        if daily is not None:
+            for i, day, _ in self.down.sessions:
+                group = rising if daily[i] > 0 else other
+                group.append(turnover.get(day))
+        return {
+            "status": "unavailable" if reason is not None else "available",
+            "unavailable_reason": reason,
+            "own_valid_close_count": own.valid_count,
+            "benchmark_valid_close_count": self.valid_count,
+            "up": self.up.comparison(daily) if daily is not None else None,
+            "down": self.down.comparison(daily) if daily is not None else None,
+            "flat_market_days": self.flat if daily is not None else None,
+            "turnover": {
+                "basis": "traded_value_yen_not_share_volume",
+                "window_basis": "return_end_dates_in_common_trading_window",
+                "market_direction_status": "unavailable" if self.reason else "available",
+                "market_direction_unavailable_reason": self.reason,
+                "up": self.up.activity(turnover) if self.reason is None else None,
+                "down": self.down.activity(turnover) if self.reason is None else None,
+                "flat_market_days": self.flat if self.reason is None else None,
+            },
+            "down_own_direction_turnover": {
+                "basis": "traded_value_yen_not_share_volume",
+                "window_basis": "return_end_dates_in_common_trading_window",
+                "direction_status": "unavailable" if reason is not None else "available",
+                "direction_unavailable_reason": reason,
+                "own_up": _turnover_condition(rising) if daily is not None else None,
+                "own_nonpositive": _turnover_condition(other) if daily is not None else None,
+            },
+        }
+
+
 class MarketConditions:
     """Both ETF series belong to this generation's calendar, not to individual issuers."""
 
@@ -33,7 +130,7 @@ class MarketConditions:
     ) -> None:
         self._window = calendar.windows[60]
         self._benchmarks = {
-            ticker: _returns(benchmark_prices.get(ticker, {}), self._window)
+            ticker: _Benchmark(benchmark_prices.get(ticker, {}), self._window)
             for ticker in ETF_PRICE_BENCHMARKS
         }
 
@@ -51,58 +148,11 @@ class MarketConditions:
             "benchmarks": {
                 ticker: {
                     "benchmark_kind": kind,
-                    **_conditioned(own, self._benchmarks[ticker], turnover, window),
+                    **self._benchmarks[ticker].observe(own, turnover),
                 }
                 for ticker, kind in ETF_PRICE_BENCHMARKS.items()
             },
         }
-
-
-def _conditioned(
-    own: _WindowReturns,
-    benchmark: _WindowReturns,
-    turnover: Mapping[date, float | None],
-    window: tuple[date, ...] | None,
-) -> dict[str, object]:
-    benchmark_reason = (
-        "insufficient_calendar"
-        if window is None
-        else "incomplete_benchmark_price_window"
-        if benchmark.valid_count != len(window)
-        else "nonfinite_benchmark_return"
-        if benchmark.daily is None
-        else None
-    )
-    reason = (
-        "insufficient_calendar"
-        if window is None
-        else "incomplete_price_window"
-        if own.valid_count != len(window) or benchmark.valid_count != len(window)
-        else "nonfinite_return"
-        if own.daily is None or benchmark.daily is None
-        else None
-    )
-    pairs = None
-    if own.daily is not None and benchmark.daily is not None:
-        pairs = list(zip(own.daily, benchmark.daily, strict=True))
-    return {
-        "status": "unavailable" if reason is not None else "available",
-        "unavailable_reason": reason,
-        "own_valid_close_count": own.valid_count,
-        "benchmark_valid_close_count": benchmark.valid_count,
-        "up": None if pairs is None else _condition([pair for pair in pairs if pair[1] > 0]),
-        "down": None if pairs is None else _condition([pair for pair in pairs if pair[1] < 0]),
-        "flat_market_days": None if pairs is None else sum(value == 0 for _, value in pairs),
-        "turnover": _market_turnover(
-            turnover,
-            window=window,
-            benchmark_returns=benchmark.daily,
-            reason=benchmark_reason,
-        ),
-        "down_own_direction_turnover": _down_own_turnover(
-            turnover, window=window, pairs=pairs, reason=reason
-        ),
-    }
 
 
 def _returns(prices: Mapping[date, float], window: tuple[date, ...] | None) -> _WindowReturns:
@@ -122,36 +172,6 @@ def _returns(prices: Mapping[date, float], window: tuple[date, ...] | None) -> _
     )
 
 
-def _market_turnover(
-    turnover: Mapping[date, float | None],
-    *,
-    window: tuple[date, ...] | None,
-    benchmark_returns: list[Fraction] | None,
-    reason: str | None,
-) -> dict[str, object]:
-    result: dict[str, object] = {
-        "basis": "traded_value_yen_not_share_volume",
-        "window_basis": "return_end_dates_in_common_trading_window",
-        "market_direction_status": "unavailable" if reason is not None else "available",
-        "market_direction_unavailable_reason": reason,
-        "up": None,
-        "down": None,
-        "flat_market_days": None,
-    }
-    if reason is not None:
-        return result
-    assert window is not None
-    assert benchmark_returns is not None
-    # Own closes do not determine market direction or validate an observed yen value.
-    pairs = list(zip(window[1:], benchmark_returns, strict=True))
-    return {
-        **result,
-        "up": _turnover_condition([turnover.get(day) for day, value in pairs if value > 0]),
-        "down": _turnover_condition([turnover.get(day) for day, value in pairs if value < 0]),
-        "flat_market_days": sum(value == 0 for value in benchmark_returns),
-    }
-
-
 def _turnover_condition(values: list[float | None]) -> dict[str, object]:
     valid = [checked for value in values if (checked := _valid(value, positive=False)) is not None]
     reason = (
@@ -169,46 +189,6 @@ def _turnover_condition(values: list[float | None]) -> dict[str, object]:
         "median_yen": _mean([median_low(valid), median_high(valid)]) if complete else None,
         "status": "available" if complete else "unavailable",
         "unavailable_reason": reason,
-    }
-
-
-def _down_own_turnover(
-    turnover: Mapping[date, float | None],
-    *,
-    window: tuple[date, ...] | None,
-    pairs: list[tuple[Fraction, Fraction]] | None,
-    reason: str | None,
-) -> dict[str, object]:
-    result: dict[str, object] = {
-        "basis": "traded_value_yen_not_share_volume",
-        "window_basis": "return_end_dates_in_common_trading_window",
-        "direction_status": "unavailable" if reason is not None else "available",
-        "direction_unavailable_reason": reason,
-        "own_up": None,
-        "own_nonpositive": None,
-    }
-    if reason is not None:
-        return result
-    assert window is not None
-    assert pairs is not None
-    groups: dict[str, list[float | None]] = {"own_up": [], "own_nonpositive": []}
-    for day, (own, benchmark) in zip(window[1:], pairs, strict=True):
-        if benchmark < 0:
-            groups["own_up" if own > 0 else "own_nonpositive"].append(turnover.get(day))
-    return {**result, **{name: _turnover_condition(values) for name, values in groups.items()}}
-
-
-def _condition(pairs: list[tuple[Fraction, Fraction]]) -> dict[str, object]:
-    days = len(pairs)
-    own_sum = sum((own for own, _ in pairs), Fraction())
-    benchmark_sum = sum((benchmark for _, benchmark in pairs), Fraction())
-    return {
-        "days": days,
-        "own_up_days": sum(own > 0 for own, _ in pairs),
-        "outperform_days": sum(own > benchmark for own, benchmark in pairs),
-        "own_mean_return": float(own_sum / days) if days else None,
-        "benchmark_mean_return": float(benchmark_sum / days) if days else None,
-        "mean_excess_return": float((own_sum - benchmark_sum) / days) if days else None,
     }
 
 
