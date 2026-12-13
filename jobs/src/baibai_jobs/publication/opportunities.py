@@ -31,6 +31,11 @@ type Market = Literal["JP", "US"]
 
 # Bound both the generated object and the checked read before it is replaced.
 _MAX_BYTES = 64 * 1024 * 1024
+_MISSING_CURRENT_VALUE = "a new or revised opportunity requires current_value_per_share"
+
+
+class _MissingCurrentValue(ValueError):
+    """An unvalued finding cannot be newly staged for publication."""
 
 
 class ServingStore(ObjectStore, CheckedObjectMetadataReader, Protocol): ...
@@ -160,6 +165,8 @@ def stage_reviewed(path: Path, market: Market, *, private: ServingStore, now: da
         instrument = _instrument(row)
         previous = current.get(instrument)
         if previous is None or accept_revision(previous, row):
+            if row.assessment.current_value_per_share is None:
+                raise _MissingCurrentValue(_MISSING_CURRENT_VALUE)
             current[instrument] = row
     _require_reviewed_by(current.values(), now)
     records = [current[k].model_dump(mode="json") for k in sorted(current)]
@@ -221,6 +228,9 @@ def main(argv: list[str] | None = None) -> int:
                     args.market, args.source_sha256, private=private, serving=serving, now=now
                 )
             print(result)
+    except _MissingCurrentValue:
+        print(f"opportunity publication failed: {_MISSING_CURRENT_VALUE}", file=sys.stderr)
+        return 1
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
         print(f"opportunity publication failed: {type(exc).__name__}", file=sys.stderr)
         return 1

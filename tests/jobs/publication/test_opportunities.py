@@ -9,7 +9,7 @@ import pytest
 from tests.helpers.r2_store import CheckedMemoryR2Store
 
 from baibai_engine.opportunities.model import OpportunityAssessment, ReviewedOpportunity
-from baibai_engine.opportunities.store import initialize_store, save_reviewed
+from baibai_engine.opportunities.store import initialize_store, read_current, save_reviewed
 from baibai_engine.primitives.json import encode_json
 from baibai_engine.storage.objects.json import put_private
 from baibai_engine.storage.objects.r2 import LakeCASConflict, LakePublishError
@@ -21,7 +21,14 @@ JP_KEY = "opportunities/jp.json"
 
 
 def _save_finding(
-    db, *, market="JP", ticker="DEMO", when=NOW, reason="Illustrative only.", **valuation
+    db,
+    *,
+    market="JP",
+    ticker="DEMO",
+    when=NOW,
+    reason="Illustrative only.",
+    current_value_per_share="100",
+    **valuation,
 ):
     draft = OpportunityAssessment.model_validate(
         dict(
@@ -30,6 +37,7 @@ def _save_finding(
             share_class="ordinary",
             currency="JPY" if market == "JP" else "USD",
             quote_price="100",
+            current_value_per_share=current_value_per_share,
             as_of="2026-12-09",
             quote_date="2026-12-09",
             horizon_end="2027-12-09",
@@ -82,10 +90,30 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
     monkeypatch.delenv("R2_STORES_BUCKET", raising=False)
     monkeypatch.delenv("R2_SERVING_BUCKET", raising=False)
     assert main([*args, "--stage-reviewed"]) == 1
-    capsys.readouterr()
+    assert capsys.readouterr().err == "opportunity publication failed: ValueError\n"
     assert not private.put_keys
     assert not serving.put_keys
-    row = _save_finding(db)
+    unfinished = tmp_path / "unfinished.sqlite"
+    draft = _save_finding(
+        unfinished,
+        current_value_per_share=None,
+        scenarios=[{"label": "Recovery", "terminal_value": "120", "distributions": "0"}],
+    )
+    assert draft["scenarios"][0]["return_fraction"] == "0.2"
+    draft_args = ["publish-opportunities", "--store", str(unfinished), "--market", "JP"]
+    assert main(draft_args) == 0
+    assert json.loads(capsys.readouterr().out)["items"] == [draft]
+    assert main([*draft_args, "--stage-reviewed"]) == 1
+    failed = capsys.readouterr()
+    assert not failed.out
+    assert failed.err == (
+        "opportunity publication failed: a new or revised opportunity "
+        "requires current_value_per_share\n"
+    )
+    assert not private.put_keys
+    assert not serving.put_keys
+
+    row = _save_finding(db, current_value_per_share="0")
     _save_finding(db, market="US")
     assert main([*args, "--stage-reviewed"]) == 0
     digest = capsys.readouterr().out.strip()
@@ -96,6 +124,9 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
     assert main(release) == 0
     ready = json.loads(serving.values[JP_KEY].body)
     assert ready["items"] == [row]
+    assert row["current_value_per_share"] == "0"
+    assert row["value_discount"] is None
+    assert row["value_upside"] == "-1"
     assert ready["generation"] == capsys.readouterr().out.strip()
     assert "private-reviewer" not in serving.values[JP_KEY].body.decode()
     assert main(release) == 0
@@ -149,6 +180,56 @@ def test_partial_stage_preserves_peers_refuses_old_digest_and_conflicting_revisi
     assert private.values["opportunities/current/us.json"].body == us_before
     assert us != second
     assert serving.put_keys == [JP_KEY, JP_KEY]
+
+
+@pytest.mark.parametrize("unvalued_ticker", ["OLD", "ZZZ"], ids=["revision", "new"])
+def test_only_new_or_revised_findings_require_a_value_in_a_mixed_store(tmp_path, unvalued_ticker):
+    db = tmp_path / "mixed.sqlite"
+    private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
+    source_key, serving_key = "opportunities/current/us.json", "opportunities/us.json"
+    old = _save_finding(db, market="US", ticker="OLD", current_value_per_share=None)
+    # A snapshot accepted before today's admission rule stays readable and releasable.
+    old_payload = encode_json(
+        {
+            "schema_version": 1,
+            "market": "US",
+            "records": [row.model_dump(mode="json") for row in read_current(db, "US")],
+        }
+    ).encode()
+    put_private(private, source_key, old_payload, previous_etag=None)
+    old_digest = sha256(old_payload).hexdigest()
+    publish_staged("US", old_digest, private=private, serving=serving, now=NOW)
+    assert stage_reviewed(db, "US", private=private, now=NOW) == old_digest
+    publish_staged("US", old_digest, private=private, serving=serving, now=NOW)
+    assert private.put_keys == [source_key]
+    assert serving.put_keys == [serving_key]
+
+    later = NOW + timedelta(days=1)
+    valued = _save_finding(db, market="US", ticker="AAA", when=later, current_value_per_share="80")
+    digest = stage_reviewed(db, "US", private=private, now=later)
+    publish_staged("US", digest, private=private, serving=serving, now=later)
+    staged, served = private.values[source_key].body, serving.values[serving_key].body
+    assert json.loads(served)["items"] == [valued, old]
+    assert valued["value_discount"] == "-0.25"
+
+    follow_up = later + timedelta(days=1)
+    # AAA sorts before OLD / ZZZ; a valid update must not leak through a rejected stage.
+    _save_finding(db, market="US", ticker="AAA", when=follow_up, current_value_per_share="90")
+    _save_finding(
+        db,
+        market="US",
+        ticker=unvalued_ticker,
+        when=follow_up,
+        reason="The updated or new assessment lacks a substantiated value.",
+        current_value_per_share=None,
+    )
+    with pytest.raises(ValueError, match="requires current_value_per_share"):
+        stage_reviewed(db, "US", private=private, now=follow_up)
+    assert private.put_keys == [source_key, source_key]
+    assert private.values[source_key].body == staged
+    publish_staged("US", digest, private=private, serving=serving, now=follow_up)
+    assert serving.put_keys == [serving_key, serving_key]
+    assert serving.values[serving_key].body == served
 
 
 def test_withdrawn_weights_and_neutral_mark_do_not_leak_into_a_revised_report(tmp_path):
