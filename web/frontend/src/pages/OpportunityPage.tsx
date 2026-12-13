@@ -76,12 +76,10 @@ function ScenarioOutcomes({ range, currency, scale }: {
 
 function candidateList(items: OpportunityItem[]) {
   const byTicker = new Map<string, OpportunityItem[]>()
-  const probabilityKinds = new Set<keyof typeof PROBABILITY_KINDS>()
   // 一覧の中央はすべて0%。下振れの大きさを比べられるよう、銘柄ごとに目盛りを変えない。
   let scale = 0
   const rows = items.map(item => ({ item, range: scenarioRange(item) }))
   for (const { item, range } of rows) {
-    if (item.expected_return != null && item.probability_kind) probabilityKinds.add(item.probability_kind)
     const peers = byTicker.get(item.ticker)
     if (peers) peers.push(item)
     else byTicker.set(item.ticker, [item])
@@ -128,7 +126,7 @@ function candidateList(items: OpportunityItem[]) {
           {item.expected_return != null && (
             <span>
               期待収益率（期間累計） {formatFraction(item.expected_return)}
-              {probabilityKinds.size > 1 && item.probability_kind && ` · 確率：${PROBABILITY_KINDS[item.probability_kind]}`}
+              {item.probability_kind && ` · 確率：${PROBABILITY_KINDS[item.probability_kind]}`}
             </span>
           )}
           {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}

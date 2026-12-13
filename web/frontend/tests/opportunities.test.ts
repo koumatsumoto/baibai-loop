@@ -344,7 +344,7 @@ describe('published opportunities', () => {
     expect(detail).toContain(`symbol=${exchange}%3A${ticker}`)
   })
 
-  it('distinguishes equal expected returns only when the weights mix observed and subjective probabilities', () => {
+  it('identifies the probability basis of each expected return independently of the other entries', () => {
     const weighted = {
       ...item, expected_return: '0.1', expected_profit_per_share: '10', probability_of_gain: '1',
       scenarios: [{ ...item.scenarios[0], probability: '1' }],
@@ -360,7 +360,9 @@ describe('published opportunities', () => {
     expect(rows[0]).toContain('期待収益率（期間累計） 10% · 確率：主観推定')
     expect(rows[1]).toContain('期待収益率（期間累計） 10% · 確率：観測')
     expect(rows[2]).not.toMatch(/期待収益率|確率：/)
-    expect(render([subjective, unweighted])).not.toContain('確率：')
+    const secondEstimate = { ...subjective, assessment_id: 'fourth', ticker: 'WWWW' }
+    expect(render([subjective, secondEstimate, unweighted]).match(/確率：主観推定/g)).toHaveLength(2)
+    expect(render([observed])).toContain('期待収益率（期間累計） 10% · 確率：観測')
   })
 
   it('distinguishes conclusions by shape and accessible text, independently of the discount or probability', () => {
