@@ -9,13 +9,14 @@ import { SectorIcon } from './SectorIcon'
 
 function ScenarioComparison({ item }: { item: OpportunityItem }) {
   const { scenarios, currency } = item
+  const unweighted = scenarios.every(s => s.probability == null)
   // Equal moves on either side of zero should occupy equal lengths, including for one-sided cases.
   const scale = Math.max(...scenarios.map(s => Math.abs(Number(s.return_fraction)))) || 1
   return (
     <figure className="min-w-0 space-y-2">
       <figcaption>
-        <h3 className="font-semibold">シナリオ別の1株損益</h3>
-        <p className="text-sm text-muted-foreground">収益率は期間累計・中央は0%{scenarios.every(s => s.probability == null) && '（確率の設定なし）'}</p>
+        <h3 className="font-semibold">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
+        <p className="text-sm text-muted-foreground">{unweighted ? '累計収益率・中央0%・銘柄別目盛り' : '収益率は期間累計・中央は0%'}</p>
       </figcaption>
       <ul className="grid gap-2 text-sm">
         {scenarios.map((s, index) => (

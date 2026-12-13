@@ -309,7 +309,7 @@ describe('published opportunities', () => {
     expect(detail).toContain('期待収益率（期間累計）</dt><dd>16%</dd>')
     expect(detail).toContain('利益となる確率（主観推定）</dt><dd>100%</dd>')
     expect(detail).toMatch(/収益率は期間累計[\s\S]*発生確率 100%[\s\S]*16 USD（16%）[\s\S]*<details[\s\S]*期間末価値 110 USD · 分配 6 USD[\s\S]*仮定を固定した例。/)
-    expect(detail).not.toContain('確率の設定なし')
+    expect(detail).not.toContain('確率未設定')
   })
 
   it.each([['JP', 'JPY'], ['US', 'USD']] as const)('compares %s conditional returns around zero without implying probabilities', (market, currency) => {
@@ -320,7 +320,9 @@ describe('published opportunities', () => {
       })),
     } }))
     const html = render([-10, 0, 20])
-    expect(html).toContain('確率の設定なし')
+    expect(html).toContain('条件別の1株損益（確率未設定）</h3>')
+    expect(html).toContain('累計収益率・中央0%・銘柄別目盛り</p>')
+    expect(html.match(/確率/g)).toHaveLength(1)
     expect(html).not.toMatch(/期待収益率|利益となる確率|発生確率|勝率/)
     expect(html).toContain(`-10 ${currency}（-10%）`)
     expect(html).toContain('width="25" x="25"')
@@ -382,7 +384,7 @@ describe('published opportunities', () => {
     expect(rows[1]).toMatch(/lucide-circle-x[\s\S]*class="sr-only">割安の仮説を支持せず<[\s\S]*>未算出</)
     expect(rows[2]).toMatch(/lucide-circle-question-mark[\s\S]*class="sr-only">割安の判断は未確定<[\s\S]*>未算出</)
     expect(rows[2]).not.toMatch(/0%|中立/)
-    expect(html).not.toMatch(/勝率|期待収益率|信頼度|シナリオ収益率|NaN|Infinity/)
+    expect(html).not.toMatch(/勝率|期待収益率|信頼度|条件別累計収益率|NaN|Infinity/)
   })
 
   it('changes only the active link when comparing candidates on the same scale', () => {
@@ -411,7 +413,7 @@ describe('published opportunities', () => {
       })),
     }))
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
-    expect(html.match(/シナリオ収益率（累計・中央0%）/g)).toHaveLength(1)
+    expect(html.match(/条件別累計収益率 最小〜最大 共通軸 中央0%/g)).toHaveLength(1)
     expect([...html.matchAll(/<line [^>]*x1="(\d+)" x2="(\d+)"/g)].map(m => m.slice(1)))
       .toEqual([['25', '75'], ['60', '100'], ['0', '40']])
     expect(html.match(/d="M50 0v12"/g)).toHaveLength(3)
@@ -463,7 +465,7 @@ describe('published opportunities', () => {
       { ...item, assessment_id: 'gain', ticker: 'BBB', expected_return: '0.3' },
     ]
     const html = render(rows)
-    expect(html).toMatch(/role="heading"[^>]*>評価済み候補 · 3件（銘柄コード順）</)
+    expect(html).toMatch(/role="heading"[^>]*>公開レポート · 3件（銘柄コード順）</)
     expect([...html.matchAll(/id="candidate-([^"]+)"/g)].map(match => match[1])).toEqual(['loss', 'flat', 'gain'])
     expect(render(rows.slice(0, 1))).not.toContain('銘柄コード順')
   })
