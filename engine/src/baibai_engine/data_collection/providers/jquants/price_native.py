@@ -48,7 +48,9 @@ class PriceAttempt(FullDayAttempt):
 
     def complete(self) -> JQuantsContent:
         content = super().complete()
-        if not _same_session_side(self):
+        close = cash_equity_close_at(self.day)
+        after_close = self.started_after_close
+        if any((page.received_at >= close) != after_close for page in self.pages):
             raise JQuantsAcquisitionError("daily bars request crossed the cash-equity close")
         return content
 
@@ -58,9 +60,9 @@ class FixedPriceL1(FixedFullDayL1):
     attempt_type = PriceAttempt
 
 
-def _same_session_side(item: FullDayAttempt) -> bool:
-    # Keep genuine intraday originals as intraday. A chain spanning the close
-    # is neither one intraday observation nor a finalized daily response.
+def _retained_session_side(item: FullDayAttempt) -> bool:
+    # Preserve the fixed projection's start/terminal receipt basis. Fresh
+    # acquisition checks all page clocks before accepting a new original.
     if not item.pages:
         return False
     close = cash_equity_close_at(item.day)
@@ -85,7 +87,7 @@ def read_price_requests(
         attempt_type=PriceAttempt,
         consume=consume,
         read_pack=read_pack,
-        accept=_same_session_side,
+        accept=_retained_session_side,
     )
 
 

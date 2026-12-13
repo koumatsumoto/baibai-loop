@@ -123,6 +123,47 @@ def test_price_partial_is_retained_and_replanned_without_a_projection(tmp_path):
     ] == [("old", False), ("partial", True)]
 
 
+@pytest.mark.parametrize("middle_offset", [-1, 3], ids=["cross-close", "all-after-close"])
+def test_new_price_receipt_checks_nonterminal_page_against_close(tmp_path, middle_offset):
+    store = MemoryR2Store()
+    owner = PriceL1(store, tmp_path)
+    owner.initialize()
+    close = datetime(2026, 11, 2, 6, 30, tzinfo=UTC)
+    owner.commit([attempt("previous-close", at=close)])
+    start = close + timedelta(minutes=1)
+    middle = close + timedelta(minutes=middle_offset)
+    finish = close + timedelta(minutes=2)
+    query = {"date": DAY.isoformat()}
+    row = {"Code": "13010", "Date": DAY.isoformat(), "C": 110}
+    pages = (
+        JQuantsPage("daily_bars", query, start, b'{"data":[],"pagination_key":"middle"}'),
+        JQuantsPage(
+            "daily_bars",
+            {**query, "pagination_key": "middle"},
+            middle,
+            json.dumps({"data": [row], "pagination_key": "last"}).encode(),
+        ),
+        JQuantsPage("daily_bars", {**query, "pagination_key": "last"}, finish, b'{"data":[]}'),
+    )
+    result = owner.commit([PriceAttempt("three-pages", DAY, start, pages)])
+    fixed = owner.fixed()
+    retained = {item.request_id: item for item in fixed.requests(store, days=[DAY])}
+    refreshed = retained["three-pages"]
+    assert refreshed.last_received_at == max(middle, finish)
+    if middle < close:
+        assert result["failed"] == ["three-pages"]
+        assert refreshed.request is None
+        previous = retained["previous-close"].request
+        assert previous is not None and previous.records()[0]["C"] == 100
+        assert fixed.plan(start=DAY, end=DAY, revision_overlap_days=0) == (DAY,)
+        assert owner.commit([attempt("recovery", close=120, at=AT)])["changed"] == ["recovery"]
+    else:
+        # Out-of-order clocks on the same side do not invalidate a complete response.
+        assert result["changed"] == ["three-pages"]
+        assert refreshed.request is not None and refreshed.request.records() == [row]
+        assert refreshed.request.received_at == finish
+
+
 @pytest.mark.parametrize(
     "records",
     [
