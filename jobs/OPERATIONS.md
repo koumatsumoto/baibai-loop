@@ -162,7 +162,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run us-iex-acceptance.yml --repo ko
 
 時間切れなら同じ年・終了日で未取得区画から再開する。受領のエラーや結果不明時は元のrunと保存状況を確かめ、期間を変えて起こし直さない。任意の `history_max_shards` は未完了期間の**計画全体**の区画数を制限し、超過時は `shard_limit_exceeded` で日足取得・新規保存前に止まる。完了済みの読取りには適用しない。料金の上限ではない。
 
-新規完了は全対象区画の受領を照合し、未確認がなく取引足がある場合に確定する。取引あり・価格あり出来高ゼロ・確認済み未返却は別で、完了しても全銘柄・全立会に取引があったとは限らない。すでに完了マニフェストがある期間は、[保存時の集計を読み戻して](src/baibai_jobs/integration/us_history_full.py) `already_saved` を返す。今回の再取得や全区画の再検証ではない。L2が実際に採用した窓は[現行Runsの選抜](../docs/reference/screening-runtime.md#発行物を固定して読む)で確認する。年途中の完了を通年の完了に数えない。
+新規完了は全対象区画の受領を照合し、未確認がなく取引足がある場合に確定する。取引あり・価格あり出来高ゼロ・確認済み未返却は別で、完了しても全銘柄・全立会に取引があったとは限らない。すでに完了マニフェストがある期間は、[保存時の集計を読み戻して](src/baibai_jobs/integration/us_history_full.py) `already_saved` を返す。今回の再取得や全区画の再検証ではない。現行の個社観測があれば、候補入りを問わず[その世代・証券IDの個社モデル](#reviewed-opportunities)を `opportunity evidence --market US --model technical_analysis` で読み、採用した価格窓を確認する（原本の受領や無調整の評価価格は別に確認する）。年途中の完了を通年の完了に数えない。
 
 #### 固定7銘柄だけを確かめる
 
