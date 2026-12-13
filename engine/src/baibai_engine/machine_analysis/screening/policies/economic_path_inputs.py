@@ -78,7 +78,7 @@ def project_economic_coordinates(
     if not pricing_valid:
         cap = None
     y = _number(earnings.get("earnings_yield")) if pricing_valid else None
-    price_input_reason = None
+    price_input_reason = recovery_price_reason = None
     if earnings_read is not None and _positive(earnings_read.price_yen) is not None:
         share_gap = (
             earnings_read.unavailable_reason
@@ -91,16 +91,22 @@ def project_economic_coordinates(
             and earnings_read.market_cap_yen is None
             and price_on_expected_day
         )
-        stale_price = (
-            earnings_read.unavailable_reason == "stale_price"
-            and _positive(earnings_read.shares_ex_treasury) is not None
+        older_price = (
+            _positive(earnings_read.shares_ex_treasury) is not None
             and _positive(earnings_read.market_cap_yen) is not None
             and earnings_read.price_date is not None
             and expected_date is not None
             and earnings_read.price_date < expected_date <= as_of
         )
-        if share_gap or stale_price:
-            price_input_reason = earnings_read.unavailable_reason
+        reason = earnings_read.unavailable_reason
+        if share_gap or (older_price and reason == "stale_price"):
+            price_input_reason = reason
+        # 親会社利益の未取得は、独立した営業回復の価格確認を妨げない。
+        recovery_price_reason = (
+            "stale_price"
+            if older_price and reason == "unavailable_annual_profit"
+            else price_input_reason
+        )
 
     anchor = growth.latest_period
     annual = growth.observation(anchor, "annual_ttm")
@@ -247,13 +253,13 @@ def project_economic_coordinates(
                     if (
                         review_unmatched_recovery
                         and cap is None
-                        and price_input_reason is not None
+                        and recovery_price_reason is not None
                         and expected_date is not None
                         and expected_date <= as_of
                         and recovery_period is not None
                         and recovery_period.period_end <= as_of
                     ):
-                        review_reason = price_input_reason
+                        review_reason = recovery_price_reason
                     if _is_positive(recovery_price):
                         coordinates.append(
                             EconomicCoordinate(
