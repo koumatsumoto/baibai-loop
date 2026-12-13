@@ -250,7 +250,7 @@ uv run baibai-engine investment-judgment selection-context \
   --screening-selection-id "$SELECTION_ID" --screening-page "$NEXT_PAGE"
 ```
 
-同じRuns・世代で個社と関連する業界・市場の観測を読む。銘柄指定に候補入りは不要。`SUBJECT` は日本株の銘柄コード、または米国株の `instrument_id`。 米国の指定銘柄で現行の証券IDだけが必要なら、手元の取扱銘柄一覧を再利用し、なければ[最新一覧の作業コピーを取得](src/baibai_jobs/integration/listing_master_current.py)する。US区画が `alpaca-assets` の場合に限り、ティッカーと主上場MICが一致する現役行から証券IDを取る。特定Runsの記録を照合する場合は、そのRunsの `universe` の `subjects` で `symbol` と `primary_mic` を確かめる。最新一覧は候補入り・株式クラス・価格の証拠ではない。
+同じRuns・世代で個社と関連する業界・市場の観測を読む。銘柄指定に候補入りは不要。`SUBJECT` は日本株の銘柄コード、または米国株の `instrument_id`。米国の指定銘柄で現行の証券IDだけが必要なら、最新取扱銘柄一覧の作業コピーを再利用し、なければ[最新一覧を読み取る](src/baibai_jobs/integration/listing_master_current.py)。US区画の取得元が `alpaca-assets` の場合に限り、ティッカーと主上場MICが一致する現役行から証券IDを取る。特定Runsの記録を照合する場合は、そのRunsの `universe` の `subjects` で `symbol` と `primary_mic` を確かめる。最新一覧は候補入り・株式クラス・価格の証拠ではない。
 
 ```bash
 uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" \
