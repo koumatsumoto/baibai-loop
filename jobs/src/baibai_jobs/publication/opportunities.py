@@ -160,6 +160,8 @@ def stage_reviewed(path: Path, market: Market, *, private: ServingStore, now: da
         instrument = _instrument(row)
         previous = current.get(instrument)
         if previous is None or accept_revision(previous, row):
+            if row.assessment.current_value_per_share is None:
+                raise ValueError("a new or revised opportunity requires current_value_per_share")
             current[instrument] = row
     _require_reviewed_by(current.values(), now)
     records = [current[k].model_dump(mode="json") for k in sorted(current)]
