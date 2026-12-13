@@ -227,7 +227,7 @@ Company Research factsは年次/訂正と比較年度の任意入力。外部/�
 
 同じ出典・尺度で比べる。初回の観測、欠測の解消、予想人数の変化を業績の改善とみなさない。保存済みの最新値だけでは、直近の取得成功も現在値も分からない。受領間の変化は自分の評価との差ではない。人数・年表示・過去欄から未記載の期末・EPS・履歴を補わず、銘柄を特定できない404や「情報なし」を正常な欠測としない。
 
-マネックスの4価格はEPSではない。参考EPSの読取は、ready stageの原本照合に使う `monex-theory-4` の版・戻り値を変えない。同じ保存HTMLの「参考EPS」を個社で確認するときは、`external-assessment show --db <LOCAL_MARKET_COPY> --ticker <TICKER> --cutoff <AWARE_ISO_TIMESTAMP> --monex-eps-receipt-id <RECEIPT_UUID>` に、当時までに受領したその銘柄の原本を1件指定する。原本が未指定なら `selected_monex_eps_receipt` は出力せず、指定した原本がないか受領が締切後なら読取に失敗する。原本を読めても表を特定できなければ `selected_monex_eps_receipt.reference_eps` は `null` で、明記された0円とは異なる。年月は提供元表示の決算末月で、正確な末日を作らない。今期・来期のアナリスト予想とローリング1年を分け、会社予想・モデル価格・目標株価の人数で補わない。12か月換算・株数基準は同じ表に明記された時だけ示す。受領時刻はEPSの公表/改定時刻ではない。既存Selectionや評価へ遡及する操作ではない。
+マネックスの4価格はEPSではない。参考EPSの読取は、ready stageの原本照合に使う `monex-theory-4` の版・戻り値を変えない。同じ保存HTMLの「参考EPS」を個社で確認するときは、`uv run --offline --no-sync baibai-engine external-assessment show --db "${LOCAL_MARKET_COPY:?}" --ticker "${TICKER:?}" --cutoff "${CUTOFF:?}" --monex-eps-receipt-id "${RECEIPT_ID:?}"` で、締切までに受領したその銘柄の原本を1件読む。`CUTOFF` はUTCオフセット付きの日時。原本が未指定なら `selected_monex_eps_receipt` は出力せず、指定した原本がないか受領が締切後なら読取に失敗する。原本を読めても表を特定できなければ `selected_monex_eps_receipt.reference_eps` は `null` で、明記された0円とは異なる。年月は提供元表示の決算末月で、正確な末日を作らない。今期・来期のアナリスト予想とローリング1年を分け、会社予想・モデル価格・目標株価の人数で補わない。12か月換算・株数基準は同じ表に明記された時だけ示す。受領時刻はEPSの公表/改定時刻ではない。既存Selectionや評価へ遡及する操作ではない。
 
 latest/previousは隣接した保存受領で、連続した営業日の観測とは限らない。両方の受領時計と、scoreでは両方の基準日を読んで、欠けた過去情報の回復を当日の改訂としない。受領間隔は提供元の改訂時刻を確定しない。
 
