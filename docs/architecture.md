@@ -21,7 +21,7 @@
 市場環境・世界の動向（GI）と個社の見通しを[七つの観点](reference/stock-assessment.md#analysis-domain-integration)から調べ、**条件別の一株損益と、現在価格で割安かどうかの判断**に結び付ける。確率の根拠があるときだけ[期待収益率](doctrine.md#fact-analysis-separation)を示す。多くの銘柄が共有する反復可能な市場観測はL2、金利や業界需要がこの会社の利益・倍率・シナリオの確からしさにどう伝わるかはL3が扱う。個社を先にL2で見つけて市場条件をL3で照合しても、市場変化から影響を受ける企業を探してもよい。GIを先に完了する工程や、七つの得点を足す規則は置かない。
 
 - **日本株**：企業財務、企業成長、テクニカル、外部評価、市場環境が日次の生成対象。個社と市場全体の観測は分ける。[数値外部評価](../jobs/OPERATIONS.md#external-assessment-acquisition)と[国内の業種比較](reference/model-observations.md#relative-market-comparison)は用途が異なる。TradingViewの個社観測や、産業・社会の変化が特定の企業に及ぼす影響は必要に応じてL3で調べる。実装済みの日次五モデルと、L3が個社を説明する七観点は同じものではない。
-- **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。同じ立会に対応するSEC入力を[価格取得の対象銘柄ごとに照合](../jobs/src/baibai_jobs/integration/us_technical_publication.py)し、成長からも候補を探す。一覧全体の一致は求めない。発行体全体の時価総額がなく、営業利益の改善額を時価に対して測れない場合は、候補とは別に入力不足から回復の手がかりを調べる。テクニカルだけでも発行できるため、[世代の更新](../jobs/OPERATIONS.md#米国株の日次入力)と[財務を調べた範囲](reference/screening-runtime.md#入力不足と品質)を分けて読む。[米国の半導体と広域市場の比較](reference/model-observations.md#米国の半導体と広域市場の相対動向)は市場の補助材料として使う。
+- **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。同じ立会に対応するSEC入力を[価格取得の対象銘柄ごとに照合](../jobs/src/baibai_jobs/integration/us_technical_publication.py)し、増益・営業回復の候補も探す。営業利益の改善額を時価と比べる別の経路では、[発行体全体の時価総額の不足](reference/screening-runtime.md#入力不足と品質)を候補と分けて示す。一覧全体の一致は求めない。テクニカルだけでも発行できるため、[世代の更新](../jobs/OPERATIONS.md#米国株の日次入力)と財務を調べた範囲を分けて読む。[米国の半導体と広域市場の比較](reference/model-observations.md#米国の半導体と広域市場の相対動向)は市場の補助材料として使う。
 - **判断の進め方**：[日米の候補から調べる](../jobs/OPERATIONS.md#reviewed-opportunities)か、指定銘柄を直接調べる。銘柄指定では選抜実績を要求しない。市場全体の判断を別に保存することも前提ではない。いずれも[同じ本文を独立査読した銘柄評価](../engine/src/baibai_engine/opportunities/model.py)を公開する。
 
 ### 現在の判断に必要なものだけを残す

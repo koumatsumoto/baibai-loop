@@ -88,7 +88,7 @@ EDINETの金融残高は、簿価や予想と別の出典・連結範囲で読�
 
 実績DPSは期/原単位/分割を確認し、不明actionを解決済みにしない。採用元の報告期・文書は予想sourceと分け、欠測期間を最新開示日や予想年度で補わない。四半期末を基準日、総額÷期末株数を換算値とせず、相殺で変更を消さない。無配/未解決を分け、欠年度を飛ばして増配streakを復活させない。実績と当該会計期の予想DPSは分けて読む。確定配当が評価を左右する場合は、[権利付き最終売買日](stock-assessment.md#scenario-arithmetic)と支払日・金額を原典で確かめ、期末後の入金を期間内の分配に含めない。旧保存の混合利回りは新たな買い手の受取額でも持続利回りでもない。適用年度の配当訂正に年間額がなければ旧予想を復活させず、翌年度slotの訂正は翌年度の支払期情報で対象を確認する。
 
-日米の財務で揃えるのは、実績/予想、期間と会計範囲、通貨・単位、出典、不足の区別。日本株の円（EPSなどは円/株）と[米国株のSEC財務](us-research-mvp.md#secの原本と市場の材料を照合する)の発行体全体のUSDを直接比較・合算しない。SECの四半期売上・営業利益と期首来の営業CF・有形固定資産取得支出は期間も別。EDINETの設備取得支出は原本の絶対値、SECの取得支出は原本の符号付き額で、同じ費目範囲とも限らない。比較に必要な額がなければ0を補わない。
+日米の財務で揃えるのは、実績/予想、期間と会計範囲、通貨・単位、出典、不足の区別。日本株の円（EPSなどは円/株）と[米国株のSEC財務](us-research-mvp.md#secの原本と市場の材料を照合する)の発行体全体のUSDを直接比較・合算しない。SECの10-Q・10-Q/Aでは、売上高と営業利益は四半期、営業CFと有形固定資産取得支出は期首来の値を使う（第1四半期は同じ期間）。10-Kではどちらも通期を使う。EDINETの設備取得支出は原本の絶対値、SECの取得支出は原本の符号付き額で、同じ費目範囲とも限らない。比較に必要な額がなければ0を補わない。
 
 ### EDINET金額を評価へ使うとき
 
@@ -218,7 +218,7 @@ Company Research factsは年次/訂正と比較年度の任意入力。外部/�
 | multpl/松井 | 月次推定を日々の過去currentへ戻さない。松井は同社信用買建だけで全市場/追証人数でない。紹介算式で符号を直さず、年推定/再掲を公表年/鮮度の証明としない。 |
 
 <a id="option-iv"></a>
-IVの満期/30日補間は[計算owner](../../engine/src/baibai_engine/machine_analysis/observations/economic_indicators/option_iv.py)へ。SQ直後の欠測≠平穏、term負値≠パニック、skew縮小≠警戒後退、put/call差≠source誤り。緊急証拠金日は指定部の清算値を使う。[過去診断](https://github.com/koumatsumoto/baibai-loop/blob/88dcc68d768bbedf85df91fcfe7e7e30f76d0ed8/reports/studies/2026-07-31-option-iv-quantiles/report.md)は売買閾値/収益を検証していない。
+[日経225オプションのIV](../../engine/src/baibai_engine/machine_analysis/observations/economic_indicators/option_iv.py)は水準とスキューを30日基準で求め、満期の異なる二つの限月から期間差を取る。SQ直後の欠測は平穏を、期間差が負であることはパニックを、スキューの縮小は警戒後退を意味するとは限らない。プットとコールの差だけで原本の誤りとせず、緊急証拠金日は指定部の清算値を使う。これらの観測から売買の閾値や収益性は決められない。
 
 <a id="external-assessment"></a>
 ## 外部評価と記事
@@ -254,7 +254,7 @@ latest/previousは隣接した保存受領で、連続した営業日の観測�
 
 [個社と市場の観測](../../jobs/OPERATIONS.md#reviewed-opportunities)に加え、必要なら[同じ世代の共有材料](../../jobs/OPERATIONS.md#shared-observations)を読む。一覧にあるだけで本文が生成済み、またはその会社の業績に影響するとはみなさない。
 
-外部評価の利益/倍率/資本/期の重要差は原典確認し、銀行のEBITDA/FCF等を全社必須にしない。rating加点/coverage別laneを設けず、[固定8社での不採用](https://github.com/koumatsumoto/baibai-loop/blob/88dcc68d768bbedf85df91fcfe7e7e30f76d0ed8/reports/studies/2026-10-22-decision-quality-closure/report.md)も将来効果の否定にしない。Investing.comは変更の補助で、第二の日次consensusではない。
+外部評価と自分の見積もりで利益・倍率・資本・対象期に重要な差があれば原典を確認する。銀行のEBITDAやFCFなどを全社共通の必須項目にしない。格付けを理由に加点せず、評価の有無で探索経路を分けない。Investing.comは予想の変更を調べる補助資料で、別の日次コンセンサスとして扱わない。
 
 <a id="public-research-reports"></a>
 [SRC](https://holistic-r.org/report/)・[フィスコ](https://www.fisco.co.jp/service/report/)・[トウシル](https://media.rakuten-sec.net/)などの事業・成長・競争・懸念に関する見解は、重要な仮説の前提・反証を調べる補助に使う。対象と問いに合う[発行元の資料](stock-assessment.md#recent-news-research)を読む。目標株価/ratingだけで済ませず、著者の因果説明を自分の事業理解・価値実現条件と比べ、判断に関係する差や残る問いを既存Research/Assessmentへ残す。
