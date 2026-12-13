@@ -52,6 +52,7 @@ def _save(
     day: str,
     price: str,
     perspectives: list[dict[str, object]],
+    valuation: dict[str, object],
 ) -> str:
     assessment = _write(
         root / f"{ticker}-assessment.json",
@@ -67,25 +68,11 @@ def _save(
             "quote_date": day,
             "quote_price": price,
             "horizon_end": "2027-12-10",
-            "conclusion": "supported",
-            "rationale": "Operating cash recovery supports the valuation.",
-            "countercase": "Margin recovery may not follow demand.",
+            **valuation,
             "revisit_when": "Review the next filing.",
             "evidence": [{"label": "Public issuer filing"}],
             "author": "fixture-author",
             "model_assessments": perspectives,
-            "scenarios": [
-                {
-                    "label": "Example upside",
-                    "terminal_value": "130",
-                    "distributions": "0",
-                },
-                {
-                    "label": "Example downside",
-                    "terminal_value": "80",
-                    "distributions": "0",
-                },
-            ],
         },
     )
     assert engine_main(["opportunity", "digest", "--assessment", str(assessment)]) == 0
@@ -128,6 +115,15 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     )
     assert {row["model_id"] for row in _PERSPECTIVES} == set(get_args(PerspectiveModel))
     db = tmp_path / "only-opportunities.sqlite"
+    unweighted: dict[str, object] = {
+        "conclusion": "supported",
+        "rationale": "Operating cash recovery supports the valuation.",
+        "countercase": "Margin recovery may not follow demand.",
+        "scenarios": [
+            {"label": "Example upside", "terminal_value": "130", "distributions": "0"},
+            {"label": "Example downside", "terminal_value": "80", "distributions": "0"},
+        ],
+    }
     jp_id = _save(
         tmp_path,
         capsys,
@@ -137,6 +133,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         day="2026-12-09",
         price="100",
         perspectives=_PERSPECTIVES,
+        valuation=unweighted,
     )
     us_id = _save(
         tmp_path,
@@ -147,6 +144,27 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         day="2026-12-09",
         price="100",
         perspectives=_PERSPECTIVES,
+        valuation={
+            "conclusion": "not_supported",
+            "rationale": "A large refinancing loss outweighs the likely gain.",
+            "countercase": "A new facility could limit the downside.",
+            "probability_kind": "subjective",
+            "probability_basis": "Synthetic refinancing cases.",
+            "scenarios": [
+                {
+                    "label": "Roll",
+                    "terminal_value": "104",
+                    "distributions": "1",
+                    "probability": "0.8",
+                },
+                {
+                    "label": "Loss",
+                    "terminal_value": "70",
+                    "distributions": "0",
+                    "probability": "0.2",
+                },
+            ],
+        },
     )
     private, serving = CheckedMemoryR2Store(), CheckedMemoryR2Store()
     monkeypatch.delenv("R2_STORES_BUCKET", raising=False)
@@ -185,6 +203,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert checked_preview.model_dump(mode="json")["items"] == preview["items"]
     assert [item["assessment_id"] for item in preview["items"]] == [jp_id]
     assert preview["items"][0]["expected_return"] is None
+    assert preview["items"][0]["probability_of_gain"] is None
     assert preview["items"][0]["model_assessments"] == _PERSPECTIVES
     assert not serving.values
 
@@ -198,14 +217,22 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     assert us_view.market == "US"
     assert checked_preview.items[0].company_name == "架空精機"
     assert checked_preview.items[0].sector == "精密機器"
-    assert json.loads(serving.values[jp_key].body)["items"][0]["company_name"] == "架空精機"
-    assert us_view.items[0].company_name == "Example, Inc."
-    assert us_view.items[0].primary_mic == "XNAS"
-    assert us_view.items[0].sector == "7372 Services-Prepackaged Software"
+    assert json.loads(serving.values[jp_key].body)["items"] == preview["items"]
+    [us] = us_view.items
+    assert us.company_name == "Example, Inc."
+    assert us.primary_mic == "XNAS"
+    assert us.sector == "7372 Services-Prepackaged Software"
     assert us_view.model_dump(mode="json")["items"] == json.loads(us_before)["items"]
-    assert [row.model_dump() for row in us_view.items[0].model_assessments] == _PERSPECTIVES
-    assert json.loads(serving.values[jp_key].body)["items"][0]["model_assessments"] == _PERSPECTIVES
-    assert [item["assessment_id"] for item in json.loads(us_before)["items"]] == [us_id]
+    # Both markets have identical confidence marks. Only authored weights yield a gain
+    # probability, and even 80% can mean a loss: 0.8 * (104 + 1 - 100) + 0.2 * (70 - 100).
+    assert [row.model_dump() for row in us.model_assessments] == _PERSPECTIVES
+    assert us.probability_kind == "subjective"
+    assert us.probability_basis == "Synthetic refinancing cases."
+    assert us.probability_of_gain == "0.8"
+    assert us.expected_profit_per_share == "-2"
+    assert us.expected_return == "-0.02"
+    assert us.conclusion == "not_supported"
+    assert us.assessment_id == us_id
     assert b"fixture-author" not in us_before
     assert b"fixture-independent-reviewer" not in us_before
 
@@ -222,6 +249,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         day="2026-12-10",
         price="105",
         perspectives=neutral_only,
+        valuation=unweighted,
     )
     release("JP", stage("JP"))
     [updated] = json.loads(serving.values[jp_key].body)["items"]
