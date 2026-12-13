@@ -161,6 +161,7 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
     financial = _financial_model("151A", edinet_scope="consolidated", book_scope="consolidated")
     period = {"start": "2025-07-01", "end": "2026-06-30"}
     financial.payload["financial"].update(
+        ev_ebitda=None,
         fcf_yield=value,
         ttm_quality_fcf_yield="exact",
         edinet_reported_flows={
@@ -190,6 +191,12 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
         "reported_period_quality": "exact",
     }
     assert annual(shown) == {**annual(fixed), **({"consolidation_basis": scope} if scope else {})}
+    ref = shown["securities"]["151A"]["company_financials"]["generation_model_ref"]
+    assert ref["generation_id"] == generation.generation_id
+    original = read_model_inputs(
+        ref["generation_id"], subjects=(ref["subject"],), path=tmp_path / "runs"
+    ).result(ref["model_id"], ref["subject"])
+    assert original == financial
     assert generation.model_dump_json() == raw
 
 
@@ -199,6 +206,7 @@ def test_named_ev_multiple_identifies_the_denominator_period_without_rewriting_f
 ):
     financial = _financial_model("4391", edinet_scope="non_consolidated", book_scope="consolidated")
     period = {"start": "2025-07-01", "end": "2026-06-30"}
+    del financial.payload["financial"]["fcf_yield"]
     financial.payload["financial"].update(
         ev_ebitda=3.12,
         ttm_quality_ev_ebitda="exact",
@@ -215,9 +223,16 @@ def test_named_ev_multiple_identifies_the_denominator_period_without_rewriting_f
     def values(view):
         return view["securities"]["4391"]["company_financials"]["financial"]
 
-    shown = values(_model_context(generation, {"4391"}))
+    context = _model_context(generation, {"4391"})
+    shown = values(context)
+    ref = context["securities"]["4391"]["company_financials"].get("generation_model_ref")
     assert shown["ev_ebitda"] == values(fixed)["ev_ebitda"] == 3.12
     if period_kind == "annual":
+        assert ref == {
+            "generation_id": generation.generation_id,
+            "subject": "4391",
+            "model_id": "company_financials",
+        }
         assert shown["ev_ebitda_denominator"] == {
             "filing_fiscal_period": period,
             "consolidation_basis": "non_consolidated",
@@ -225,6 +240,7 @@ def test_named_ev_multiple_identifies_the_denominator_period_without_rewriting_f
         }
         assert "ttm_quality_ev_ebitda" not in shown
     else:
+        assert ref is None
         assert "ev_ebitda_denominator" not in shown
     assert "ev_ebitda_denominator" not in values(_model_context(generation, set()))
     assert values(fixed)["ttm_quality_ev_ebitda"] == "exact"
