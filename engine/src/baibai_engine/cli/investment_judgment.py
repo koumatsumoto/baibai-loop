@@ -106,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--screening-page",
         type=int,
         default=0,
-        help="zero-based page of the same discovery question",
+        help="zero-based discovery page; later pages require --screening-selection-id",
     )
     context_parser.add_argument("--db", type=Path)
     context_parser.add_argument("--runs-path", type=Path, default=RUNS_DB_PATH)
@@ -129,6 +129,14 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None) -> int:
     try:
         if args.market == "US" and (args.scope != "discover_new" or args.ticker):
             raise ValueError("US selection-context supports discover_new without --ticker")
+        if (
+            args.market == "JP"
+            and args.scope == "discover_new"
+            and args.screening_page > 0
+            and args.discovery_question is not None
+            and args.screening_selection_id is None
+        ):
+            raise ValueError("pin --screening-selection-id for a later page")
         try:
             request = ResearchRequest(
                 text=args.request, scope=args.scope, requested_tickers=tuple(args.ticker)
