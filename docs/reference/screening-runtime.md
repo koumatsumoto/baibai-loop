@@ -27,7 +27,7 @@ Runsで世代・選抜を読むときは市場を固定する（省略時JP）�
 
 `earning_power` の件数は日米で直接比べられない。日本株は稼ぐ力・資本生産性・増益のいずれか、米国株は増益経路（`profit_growth`）に該当する会社を返す。
 
-例えば米国企業で、四半期の売上が前年同期と同じなら増益の問いには出ない。それでも、営業赤字が縮小して利益率も改善し、純資産が正で比較の条件がそろえば、[成長判定の営業回復](../../engine/src/baibai_engine/machine_analysis/screening/policies/financial_growth.py)で候補に入る。テクニカルからも独立に探せる。同じ選抜の `universe` で `admits_research` を確かめ、候補なら問いを省いた一覧から調べる。候補外の銘柄を指定して調査した場合は選抜による発見に数えない。
+例えば米国企業で、四半期の売上が前年同期と同じなら増益の問いには出ない。それでも、営業赤字が縮小して利益率も改善し、純資産が正で比較の条件がそろえば、[成長判定の営業回復](../../engine/src/baibai_engine/machine_analysis/screening/policies/financial_growth.py)で候補に入る。テクニカルからも独立に探せる。[同じ選抜を営業回復の問いで絞って読む](../../jobs/OPERATIONS.md#reviewed-opportunities)。候補外の銘柄を指定して調査した場合は選抜による発見に数えない。
 
 日本株を価格座標で絞るときは、経路・variant・価格座標をそろえて下限を指定する（`--price-coordinate-min`）。`reported_assets` では、代わりに推計簿価に基づくPBRの上限（`--reported-pbr-max`）を指定できる。どちらも日本株の閲覧条件で、要求利回りや棄却基準ではない。値がない銘柄を割高とはみなさない。[価格・事業座標の算出](../../engine/src/baibai_engine/machine_analysis/screening/policies/economic_path_inputs.py)を参照する。
 
