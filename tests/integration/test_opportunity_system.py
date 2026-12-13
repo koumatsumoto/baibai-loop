@@ -224,7 +224,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     jp_view = OpportunityView.model_validate_json(serving.values[jp_key].body)
     assert jp_view.generation == jp_generation
     assert us_view.generation == us_generation
-    assert jp_view.model_dump(mode="json")["items"] == preview["items"]
+    assert json.loads(serving.values[jp_key].body)["items"] == preview["items"]
     [jp] = jp_view.items
     assert jp.current_value_per_share == "125"
     assert (jp.value_discount, jp.value_upside) == ("0.2", "0.25")
