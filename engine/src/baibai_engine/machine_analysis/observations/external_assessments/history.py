@@ -8,8 +8,6 @@ from datetime import date, datetime
 from pydantic import AwareDatetime, Field
 
 from baibai_engine.machine_analysis.observations.external_assessments.models import (
-    AnalystForecastObservation,
-    AnalystRatingObservation,
     FrozenModel,
     ModelValuationObservation,
     QuantsScoreObservation,
@@ -30,19 +28,9 @@ def latest_monex(series: Iterable[ModelValuationHistory]) -> ModelValuationObser
     return rows[0] if len(rows) == 1 else None
 
 
-class AnalystRatingHistory(FrozenModel):
-    latest: AnalystRatingObservation | None = None
-    previous: AnalystRatingObservation | None = None
-
-
 class QuantsScoreHistory(FrozenModel):
     latest: QuantsScoreObservation | None = None
     previous: QuantsScoreObservation | None = None
-
-
-class AnalystForecastHistory(FrozenModel):
-    latest: AnalystForecastObservation | None = None
-    previous: AnalystForecastObservation | None = None
 
 
 class MonexGenerationWindow(FrozenModel):

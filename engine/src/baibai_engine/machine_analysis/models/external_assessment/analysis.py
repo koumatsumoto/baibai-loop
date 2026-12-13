@@ -203,7 +203,6 @@ def analyze(
         else MONEX_DAY_PAIR_METHOD_VERSION,
         monex_fiscal_eps=monex_fiscal_eps,
         model_valuations=tuple(models),
-        analyst_ratings=(),
         quants_scores=tuple(scores),
         origin_groups=tuple(
             OriginGroup(origin=origin, references=tuple(refs))

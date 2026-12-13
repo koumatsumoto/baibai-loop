@@ -157,16 +157,7 @@ def build_market_snapshot(
     use_latest_cached_day: bool = False,
     read_current_master: CurrentMasterReader | None = None,
 ) -> dict[str, object]:
-    """Assemble the market snapshot as of ``asof_date``.
-
-    ``points`` walks weekly evaluation dates from oldest to ``asof_date`` so a
-    reader sees how trend and breadth evolved; ``sectors``
-    aggregates per-sector returns and breadth at ``asof_date`` only. Market breadth
-    uses current common-stock membership only for the latest view. Each member
-    must still have a price on the benchmark's actual price date.
-    A raw store read can resolve its latest cached price day and use a current
-    master reader on the same snapshot as the prices and calendar.
-    """
+    """週次は指標の推移を示し、普通株の市場の広がりと業種別集計は最新断面だけで求める。"""
     if prepared is None:
         raw = read_store_if_written(
             sqlite_path,

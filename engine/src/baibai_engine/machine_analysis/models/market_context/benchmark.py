@@ -83,33 +83,26 @@ def benchmark_trend_from_series(
     if not benchmark_series:
         return None
     observation_date = benchmark_series[-1][0]
-    benchmark_return_20d = trailing_return(
-        [price for _, price in benchmark_series], TREND_WINDOW_BARS
-    )
-    benchmark_return_60d = trailing_return(
-        [price for _, price in benchmark_series], LONG_TREND_WINDOW_BARS
-    )
+    prices = [price for _, price in benchmark_series]
+    benchmark_return_20d = trailing_return(prices, TREND_WINDOW_BARS)
     return BenchmarkTrendSnapshot(
         as_of=asof_date,
         benchmark_ticker=benchmark_ticker,
         observation_date=observation_date,
         benchmark_return_20d=benchmark_return_20d,
-        benchmark_return_60d=benchmark_return_60d,
-        benchmark_gap_from_high=_gap_from_high(benchmark_series),
+        benchmark_return_60d=trailing_return(prices, LONG_TREND_WINDOW_BARS),
+        benchmark_gap_from_high=_gap_from_high(prices),
         trend_state=classify_benchmark_trend(benchmark_return_20d),
     )
 
 
-def _gap_from_high(series: list[tuple[date, float]]) -> float | None:
+def _gap_from_high(prices: list[float]) -> float | None:
     """Current close vs the highest of up to 252 available closes (<=0).
 
     Zero means the latest close is the high in the available comparison window.
     It does not establish a 52-week high when the source history is shorter.
     """
-    if not series:
+    window = prices[-_WEEK_52_WINDOW_BARS:]
+    if any(not isfinite(price) or price <= 0 for price in window):
         return None
-    window = series[-_WEEK_52_WINDOW_BARS:]
-    if any(not isfinite(price) or price <= 0 for _, price in window):
-        return None
-    high = max(price for _, price in window)
-    return window[-1][1] / high - 1
+    return window[-1] / max(window) - 1

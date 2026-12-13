@@ -140,7 +140,6 @@ def test_original_origin_groups_do_not_merge_different_models_into_votes(tmp_pat
     }
     assert groups["Monex Scouter model"][0].metric == "per_company_forecast"
     assert result.model_valuations[0].inputs.latest.consensus_target == 1200
-    assert result.analyst_ratings == ()
     assert not hasattr(result, "composite_score")
 
 
