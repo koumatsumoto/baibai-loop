@@ -64,7 +64,7 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
 
 ### 現行対象の日足を作業用に取得する
 
-同じ銘柄・直近完了立会の保存済みL1か受領原本を優先する。XNAS・XNYSの一銘柄の終値だけが足りない場合は、[一銘柄用の `sip-close-proof`](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)を使う。`research_request` には私有の依頼のSHA-256を渡し、原稿には実行ステータスではなく受領した暦・日足の原本を使う。他の市場は[通常の日次入力](../../jobs/OPERATIONS.md#米国株の日次入力)の保存済みL1か `result.json` 付きの原本を使う。[暦だけが足りない場合](#暦だけが足りない場合)は日足を取り直さない。以下は対象全体を取得するCLIで、一銘柄の欠測を理由に再実行しない。
+同じ銘柄・直近完了立会の保存済みL1か `result.json` 付き原本を優先する。`retained-close` の未返却（`not_returned`）と出来高ゼロ（`zero_volume`）は再照会せず、未確認（`capture_unverified`）は[日次の手順](../../jobs/OPERATIONS.md#米国株の日次入力)に従う。作業環境から取得元に接続できず、XNAS・XNYSの一銘柄を指定された場合は[個別依頼の `sip-close-proof`](../../jobs/OPERATIONS.md#本番の米国株調査に必要な原本だけを取得する)で受領した暦・日足を使う。[暦の不足](#暦だけが足りない場合)で日足を取り直さない。一銘柄の欠測で全件を取り直さない。
 
 ```bash
 uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
