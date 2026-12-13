@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import calendar
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -139,10 +140,7 @@ def _missing_ranges(
                 (source.source_id, last.isoformat(), first.isoformat()),
             )
         )
-    covered.extend(
-        (day, day) for day in stored_days(connection, first, last, source_id=source.source_id)
-    )
-    if source.provider == "spglobal_pmi":
+    else:
         for document in read_document_metadata(connection, source.source_id):
             identity = document.metadata
             if "observed_at" not in identity or identity.get("phase", "final") != "final":
@@ -151,6 +149,16 @@ def _missing_ranges(
             covered.append(
                 (month, month.replace(day=calendar.monthrange(month.year, month.month)[1]))
             )
+    # Partial receipts can fill gaps, but cannot change already covered intervals.
+    # Avoid expanding years of completed history into individual days on every run.
+    missing: list[tuple[date, date]] = []
+    for start, finish in _gaps(first, last, covered):
+        days = stored_days(connection, start, finish, source_id=source.source_id)
+        missing.extend(_gaps(start, finish, ((day, day) for day in days)))
+    return tuple(missing)
+
+
+def _gaps(first: date, last: date, covered: Iterable[tuple[date, date]]) -> list[tuple[date, date]]:
     cursor = first
     missing: list[tuple[date, date]] = []
     for start, finish in sorted(covered):
@@ -165,4 +173,4 @@ def _missing_ranges(
             break
     if cursor <= last:
         missing.append((cursor, last))
-    return tuple(missing)
+    return missing
