@@ -2720,6 +2720,54 @@ def test_hydration_retains_fixed_metadata_for_offline_research(session, lake, tm
     assert offline.dataset_manifest_sha256 == release.dataset_manifest_sha256
 
 
+def test_fixed_metadata_reuses_verified_bytes_and_repairs_only_missing_entries(
+    lake, tmp_path, monkeypatch
+):
+    source = RecordingSource(LocalMirrorSource(lake.mirror))
+    key = release_manifest_key(release_id=lake.release_id)
+    original = lake.mirror / key
+    pinned = original.read_bytes() + b"\n"  # Valid JSON, not the canonical byte representation.
+    original.write_bytes(pinned)
+    release = resolve_release(
+        source, lake.release_id, manifest_sha256=hashlib.sha256(pinned).hexdigest()
+    )
+    source.reads.clear()
+    cache = LakeObjectCache(root=tmp_path / "cache", source=source)
+    reader_module.materialize_release_metadata(cache, release)
+    assert source.reads == [key]
+    assert (cache.root / key).read_bytes() == pinned
+
+    serialized = []
+    dump = DatasetManifest.model_dump
+
+    def record(manifest, **kwargs):
+        serialized.append(manifest.dataset)
+        return dump(manifest, **kwargs)
+
+    monkeypatch.setattr(DatasetManifest, "model_dump", record)
+    source.reads.clear()
+    reader_module.materialize_release_metadata(cache, release)
+    assert source.reads == serialized == []
+
+    name = release.dataset_names()[0]
+    entry = dataset_manifest_key(dataset=name, build_id=release.dataset_manifest(name).build_id)
+    for damage in ("missing", "corrupt"):
+        if damage == "missing":
+            (cache.root / entry).unlink()
+        else:
+            (cache.root / entry).write_bytes(b"corrupt")
+        reader_module.materialize_release_metadata(cache, release)
+        assert (cache.root / entry).read_bytes() == (lake.mirror / entry).read_bytes()
+    assert serialized == [name, name]
+    assert source.reads == []
+
+    (cache.root / key).write_bytes(b"corrupt")
+    original.write_bytes(pinned + b"\n")
+    with pytest.raises(LakeObjectError, match="metadata digest differs"):
+        reader_module.materialize_release_metadata(cache, release)
+    assert (cache.root / key).read_bytes() == b"corrupt"
+
+
 def test_edinet_acquisition_scope_survives_dehydrate_and_hydrate(session, lake, tmp_path):
     from datetime import date
 
