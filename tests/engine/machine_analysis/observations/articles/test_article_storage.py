@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from baibai_engine.cli.articles import _semantic_validation, build_parser
+from baibai_engine.cli.articles import _semantic_validation, build_parser, main
 from baibai_engine.data_collection.receipts.articles.contracts import (
     ArticleEvidenceRef,
     ArticleReceipt,
@@ -185,12 +185,13 @@ def test_exact_304_body_owner_can_be_in_an_earlier_month(tmp_path, monkeypatch):
     first_at = datetime(2026, 9, 30, 23, 59, tzinfo=UTC)
     second_at = datetime(2026, 10, 1, 0, 1, tzinfo=UTC)
     raw = payload()
-    first = receipt("september", raw, at=first_at)
+    first = receipt("september", raw, at=first_at).model_copy(update={"encoding": "utf-8"})
     unchanged = ArticleReceipt(
         receipt_id="october-304",
         source="tsr_data",
         requested_url=URL,
         received_at=second_at,
+        encoding="cp932",
         status="not_modified",
         http_status=304,
         body_ref=first.body_ref,
@@ -226,6 +227,30 @@ def test_exact_304_body_owner_can_be_in_an_earlier_month(tmp_path, monkeypatch):
     assert evidence.observation.receipt_id == unchanged.receipt_id
     receipt_reads = [months for name, months in selections if name == ARTICLE_RECEIPTS.name]
     assert receipt_reads[-1] == (9,)
+
+    source = tmp_path / "reference.json"
+    source.write_text(reference.model_dump_json())
+    for command in ("get", "exact-evidence"):
+        output = tmp_path / command
+        args = [
+            command,
+            "--release",
+            reader.release.release_id,
+            "--manifest-sha256",
+            reader.release.manifest_sha256,
+            "--mirror",
+            str(tmp_path / "mirror"),
+            "--cache",
+            str(tmp_path / "cli-cache"),
+            "--reference-file",
+            str(source),
+            "--output-dir",
+            str(output),
+        ]
+        assert main(args) == 0
+        saved = json.loads((output / "evidence.json").read_bytes())
+        assert saved["receipt"] == unchanged.model_dump(mode="json")
+        assert (output / "body.bin").read_bytes().decode(saved["body_encoding"]) == raw.decode()
 
 
 def receipt(identity, body, *, at=AT):
@@ -594,8 +619,6 @@ def test_tsr_document_uses_explicit_feed_title_when_h1_is_missing(tmp_path):
 
 
 def test_cli_validation_does_not_echo_private_input(tmp_path, capsys):
-    from baibai_engine.cli.articles import main
-
     private = tmp_path / "invalid.json"
     private.write_text('{"private_original":"DO_NOT_PRINT_SYNTHETIC_SECRET"}')
     result = main(
@@ -637,8 +660,6 @@ def test_assistant_extraction_requires_fixed_model_prompt_and_config(tmp_path):
 
 
 def test_private_discovery_filters_before_pagination_and_preserves_exact_refs(tmp_path, capsys):
-    from baibai_engine.cli.articles import main
-
     path = tmp_path / "market.sqlite"
     with closing(schema.open_connection(path)) as conn, conn:
         for i, published in enumerate(

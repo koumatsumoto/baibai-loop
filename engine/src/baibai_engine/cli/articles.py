@@ -199,7 +199,7 @@ def _run(argv: list[str] | None = None) -> int:
             # Refuse accidental replacement; the command is explicit private materialization.
             with (args.output_dir / "body.bin").open("xb") as output:
                 output.write(evidence.body)
-            payload = {
+            payload: dict[str, object] = {
                 "reference": reference.model_dump(mode="json"),
                 "lookup_release_id": evidence.lookup_release_id,
                 "lookup_manifest_sha256": evidence.lookup_manifest_sha256,
@@ -212,6 +212,8 @@ def _run(argv: list[str] | None = None) -> int:
                 else None,
                 "semantic_validation": semantic_validation,
             }
+            if evidence.receipt.status == "not_modified":
+                payload["body_encoding"] = evidence.body_encoding
             with (args.output_dir / "evidence.json").open("x") as output:
                 json.dump(payload, output, ensure_ascii=False)
             result = {
