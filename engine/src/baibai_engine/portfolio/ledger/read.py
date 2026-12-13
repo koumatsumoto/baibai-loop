@@ -8,11 +8,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator
 
-from pydantic import TypeAdapter
-
-from baibai_engine.portfolio.ledger.events import LedgerEvent, PortfolioLedgerDocument
+from baibai_engine.portfolio.ledger.events import PortfolioLedgerDocument
 from baibai_engine.storage.sqlite.read import written_schema_version
 
 
@@ -36,35 +33,30 @@ def _require_schema(connection: sqlite3.Connection) -> bool:
     raise LedgerSchemaError("application DB ledger schema is incomplete")
 
 
-def ledger_append_head(connection: sqlite3.Connection) -> int:
-    if not _require_schema(connection):
-        raise LedgerConflictError("ledger has not been imported")
-    return _append_head(connection)
-
-
-def _append_head(connection: sqlite3.Connection) -> int:
-    return int(
-        connection.execute("SELECT coalesce(max(append_seq), 0) FROM ledger_event").fetchone()[0]
+def _read_ordered_events(connection: sqlite3.Connection) -> list[dict[str, object]]:
+    rows = connection.execute(
+        """
+        SELECT event_id,payload,occurred_at,append_seq FROM ledger_event
+        ORDER BY occurred_at ASC, same_instant_order ASC, append_seq ASC
+        """
     )
-
-
-def _require_event_identity(stored_id: object, payload_id: object) -> None:
-    if payload_id != str(stored_id):
-        raise LedgerConflictError("ledger event identity differs from payload")
-
-
-def _checked_replay_rows(rows: Iterable[sqlite3.Row]) -> Iterator[sqlite3.Row]:
-    """Validate the derived tie order without changing the stored replay sequence."""
+    events = []
     previous_at: str | None = None
     previous_seq = 0
-    for row in rows:
-        occurred_at, append_seq = row[-2], row[-1]
+    for event_id, payload, occurred_at, append_seq in rows:
+        # 遅れて届いた事実は過去に挿入できるが、同時刻の FIFO は追記順を守る。
         if occurred_at == previous_at and append_seq <= previous_seq:
             raise LedgerConflictError(
                 "ledger same-instant replay order conflicts with append order"
             )
         previous_at, previous_seq = occurred_at, append_seq
-        yield row
+        event = json.loads(str(payload))
+        if not isinstance(event, dict):
+            raise LedgerConflictError("ledger event payload must be an object")
+        if event.get("event_id") != str(event_id):
+            raise LedgerConflictError("ledger event identity differs from payload")
+        events.append(event)
+    return events
 
 
 def load_ledger_document(connection: sqlite3.Connection) -> PortfolioLedgerDocument | None:
@@ -80,21 +72,7 @@ def load_ledger_document(connection: sqlite3.Connection) -> PortfolioLedgerDocum
     raw = json.loads(str(meta[0]))
     if not isinstance(raw, dict):
         raise LedgerConflictError("ledger metadata payload must be an object")
-    events = []
-    for event_id, payload, _occurred_at, _append_seq in _checked_replay_rows(
-        connection.execute(
-            """
-            SELECT event_id,payload,occurred_at,append_seq FROM ledger_event
-            ORDER BY occurred_at ASC, same_instant_order ASC, append_seq ASC
-            """
-        )
-    ):
-        event = json.loads(str(payload))
-        if not isinstance(event, dict):
-            raise LedgerConflictError("ledger event payload must be an object")
-        _require_event_identity(event_id, event.get("event_id"))
-        events.append(event)
-    raw["events"] = events
+    raw["events"] = _read_ordered_events(connection)
     return PortfolioLedgerDocument.model_validate(raw)
 
 
@@ -105,43 +83,5 @@ def load_ledger_in_transaction(
     document = load_ledger_document(connection)
     if document is None:
         raise LedgerConflictError("ledger has not been imported")
-    return document, _append_head(connection)
-
-
-def load_ledger_events(
-    connection: sqlite3.Connection,
-    *,
-    append_head: int,
-    event_ids: tuple[str, ...] | None = None,
-) -> tuple[LedgerEvent, ...]:
-    """固定prefixか保存済みID列を読む。現在headとの一致や残高適格性は要求しない。"""
-    if append_head < 0 or append_head > ledger_append_head(connection):
-        raise LedgerConflictError("ledger snapshot head is outside the recorded prefix")
-    adapter: TypeAdapter[LedgerEvent] = TypeAdapter(LedgerEvent)
-    rows: Iterable[sqlite3.Row]
-    if event_ids is None:
-        rows = _checked_replay_rows(
-            connection.execute(
-                "SELECT event_id,payload,occurred_at,append_seq "
-                "FROM ledger_event WHERE append_seq<=? "
-                "ORDER BY occurred_at,same_instant_order,append_seq",
-                (append_head,),
-            )
-        )
-    else:
-        selected = []
-        for identity in event_ids:
-            row = connection.execute(
-                "SELECT event_id,payload FROM ledger_event WHERE event_id=? AND append_seq<=?",
-                (identity, append_head),
-            ).fetchone()
-            if row is None:
-                raise LedgerConflictError(f"ledger snapshot event is unavailable: {identity}")
-            selected.append(row)
-        rows = selected
-    events: list[LedgerEvent] = []
-    for row in rows:
-        event = adapter.validate_json(str(row[1]))
-        _require_event_identity(row[0], event.event_id)
-        events.append(event)
-    return tuple(events)
+    head = connection.execute("SELECT coalesce(max(append_seq), 0) FROM ledger_event").fetchone()[0]
+    return document, int(head)

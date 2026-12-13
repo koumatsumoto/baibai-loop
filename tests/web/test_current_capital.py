@@ -27,12 +27,7 @@ from baibai_engine.portfolio.ledger.drafts import (
     build_share_conversion_draft,
 )
 from baibai_engine.portfolio.ledger.events import ContributionEvent, PortfolioLedgerDocument
-from baibai_engine.portfolio.ledger.read import (
-    LedgerConflictError,
-    ledger_append_head,
-    load_ledger_document,
-    load_ledger_events,
-)
+from baibai_engine.portfolio.ledger.read import LedgerConflictError
 from baibai_engine.portfolio.ledger.store import LedgerStoreService, _event_values
 from baibai_engine.storage.paths import APPLICATION_DB_PATH, MARKET_DB_PATH
 from baibai_web.materialize import export_read_models
@@ -414,8 +409,8 @@ def test_reported_full_sale_does_not_turn_unresolved_share_units_into_cash_only_
     assert (db.read_bytes(), market.read_bytes()) == before
 
 
-@pytest.mark.parametrize("consistent", [True, False], ids=["valid_archive", "mismatched_identity"])
-def test_dashboard_and_exact_ledger_bind_the_same_event_identity(
+@pytest.mark.parametrize("consistent", [True, False], ids=["valid_append", "mismatched_identity"])
+def test_dashboard_and_current_ledger_bind_the_same_event_identity(
     holding_case, monkeypatch, consistent
 ):
     db, market, ledger = holding_case
@@ -433,28 +428,24 @@ def test_dashboard_and_exact_ledger_bind_the_same_event_identity(
         occurred_at=ledger.as_of,
         amount_yen=57_123,
     )
+    service = LedgerStoreService(db)
+    original, head = service.load_with_head()
+    assert original == ledger
     with closing(sqlite3.connect(db)) as connection, connection:
-        archived_head = ledger_append_head(connection)
-        row = _event_values(archived_head + 1, event, len(ledger.events))
+        row = _event_values(head + 1, event, len(ledger.events))
         if not consistent:
             # A typed payload with a different index ID is not an admitted ledger event.
             row = (row[0], "fixture-other-index-id", *row[2:])
         connection.execute("INSERT INTO ledger_event VALUES (?,?,?,?,?,?,?,?)", row)
     before = db.read_bytes(), market.read_bytes()
 
-    with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
-        connection.execute("BEGIN")
-        assert load_ledger_events(connection, append_head=archived_head) == ledger.events
-        if consistent:
-            document = load_ledger_document(connection)
-            assert document is not None
-            assert document.events == (*ledger.events, event)
-            assert document.events == load_ledger_events(connection, append_head=archived_head + 1)
-        else:
-            with pytest.raises(LedgerConflictError, match="ledger event identity differs"):
-                load_ledger_events(connection, append_head=archived_head + 1)
-            with pytest.raises(LedgerConflictError, match="ledger event identity differs"):
-                load_ledger_document(connection)
+    if consistent:
+        document, new_head = service.load_with_head()
+        assert new_head == head + 1
+        assert document.events == (*ledger.events, event)
+    else:
+        with pytest.raises(LedgerConflictError, match="ledger event identity differs"):
+            service.load_with_head()
 
     view = build_dashboard(DbLedgerSource(db, market), CurrentJpMarketSource())
     assert view.ledger_exists

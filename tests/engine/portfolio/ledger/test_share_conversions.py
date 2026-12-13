@@ -1,4 +1,4 @@
-"""Confirmed whole-share conversions preserve capital, order facts and frozen history."""
+"""Confirmed whole-share conversions preserve capital, order facts and existing entries."""
 
 import sqlite3
 from contextlib import closing
@@ -27,7 +27,6 @@ from baibai_engine.portfolio.ledger.events import (
     PortfolioLedgerError,
     replay_events_through,
 )
-from baibai_engine.portfolio.ledger.read import load_ledger_events
 from baibai_engine.portfolio.ledger.store import LedgerStoreService
 from baibai_engine.portfolio.performance.calculate import (
     compute_portfolio_outcome,
@@ -117,7 +116,7 @@ def _sell(service, quantity, identity, *, when=NOW):
 
 
 @pytest.mark.parametrize(("n", "d", "after"), [(2, 1, 200), (3, 1, 300), (1, 2, 50)])
-def test_conversion_keeps_cash_total_cost_and_old_prefix(tmp_path, n, d, after):
+def test_conversion_keeps_cash_total_cost_and_existing_events(tmp_path, n, d, after):
     service = _service(tmp_path)
     source, head = service.load_with_head()
     with closing(sqlite3.connect(tmp_path / "app.sqlite")) as connection:
@@ -143,7 +142,8 @@ def test_conversion_keeps_cash_total_cost_and_old_prefix(tmp_path, n, d, after):
             ).fetchall()
             == before
         )
-        assert load_ledger_events(connection, append_head=head) == source.events
+    assert service.load_with_head() == (document, head + 1)
+    assert document.events[:-1] == source.events
     assert source.schema_version == 3
     assert (
         prepare_holding_history(document, now=NOW).open_by_ticker["1234"].first_buy
