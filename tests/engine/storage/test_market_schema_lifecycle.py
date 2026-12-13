@@ -36,9 +36,10 @@ def test_unwritten_market_can_be_initialized_by_normal_writer(tmp_path, shape):
         assert connection.execute("SELECT ticker FROM edinet_metrics").fetchall() == [("7203",)]
 
 
-@pytest.mark.parametrize("version", [51, schema.SQLITE_SCHEMA_VERSION, 53])
+@pytest.mark.parametrize("version_delta", [-1, 0, 1])
 @pytest.mark.parametrize("opener", [schema.open_connection, schema.connect_current])
-def test_versioned_empty_market_is_not_an_unwritten_database(tmp_path, version, opener):
+def test_versioned_empty_market_is_not_an_unwritten_database(tmp_path, version_delta, opener):
+    version = schema.SQLITE_SCHEMA_VERSION + version_delta
     path = tmp_path / "market.sqlite"
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(f"PRAGMA user_version = {version}")
