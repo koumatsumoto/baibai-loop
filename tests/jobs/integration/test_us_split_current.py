@@ -191,7 +191,7 @@ def test_malformed_or_mismatched_evidence_is_unavailable_not_fallback(capture, c
     assert not store.head_keys
 
 
-@pytest.mark.parametrize("prices", [(), ("AAPL", "AAPL"), ("bad ticker",)])
+@pytest.mark.parametrize("prices", [("AAPL", "AAPL"), ("bad ticker",)])
 def test_reader_rejects_invalid_raw_prices(capture, prices):
     _, raw, source, _, _ = capture
     wire = decode_wire(encode_source(source, raw=raw)).model_copy(

@@ -346,7 +346,6 @@ def _replay_split(
         source_from_wire(wire),
         raw_closed_at=wire.raw_closed_at,
         raw_expected=wire.raw_expected,
-        raw_priced_symbols=wire.raw_priced_symbols,
         read_archive=read_archive,
     )
     if technical is None:

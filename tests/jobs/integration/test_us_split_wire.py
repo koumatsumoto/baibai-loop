@@ -103,6 +103,7 @@ def _retained_source(*, end_at):
                 (reading, AlpacaHTTPReceipt(calendar_url, BarsResponse(200, _CUTOFF, native), ())),
             ),
             captures=(capture,),
+            raw_priced_symbols=("AAPL",),
             end_at=query.end_at,
         ),
         fixed,

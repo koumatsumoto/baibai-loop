@@ -183,7 +183,6 @@ def test_real_raw_friday_survives_holiday_and_fixed_source_replay():
             source_from_wire(wire),
             raw_closed_at=wire.raw_closed_at,
             raw_expected=wire.raw_expected,
-            raw_priced_symbols=wire.raw_priced_symbols,
         )
         == admitted
     )
@@ -213,7 +212,6 @@ def test_fallback_keeps_actual_roster_session_through_split_writer_and_replay(sa
         source_from_wire(wire),
         raw_closed_at=wire.raw_closed_at,
         raw_expected=wire.raw_expected,
-        raw_priced_symbols=wire.raw_priced_symbols,
     )
     assert technical is not None
     assert technical.listing_received_at == observed_at
@@ -291,7 +289,6 @@ def test_split_starter_replays_the_timed_end_frozen_before_calendar_or_bars():
             reused,
             raw_closed_at=raw.day.closed_at,
             raw_expected=raw.day.expected,
-            raw_priced_symbols=tuple(row.symbol for row in raw.day.bars),
         )
         == technical
     )
@@ -384,18 +381,20 @@ def test_next_owner_replays_one_producer_verified_receipt_without_raw_price_or_s
     raw_scope = dict(
         raw_closed_at=raw.day.closed_at,
         raw_expected=raw.day.expected,
-        raw_priced_symbols=tuple(row.symbol for row in raw.day.bars),
     )
     technical = admit_us_split_starter(src, raw_day=raw)
     assert technical is not None
     assert replay_us_split_starter(src, **raw_scope) == technical
     for k, v in (
-        ("raw_priced_symbols", ("AAPL", "AAPL")),
         ("raw_expected", 0),
         ("raw_closed_at", raw.day.closed_at + timedelta(minutes=1)),
     ):
         assert replay_us_split_starter(src, **{**raw_scope, k: v}) is None
     assert replay_us_split_starter(replace(src, raw_sha256="f" * 64), **raw_scope) is None
+    assert (
+        replay_us_split_starter(replace(src, raw_priced_symbols=("AAPL", "AAPL")), **raw_scope)
+        is None
+    )
 
 
 @pytest.mark.parametrize("kind", ["zero_volume", "missing"])
@@ -436,7 +435,6 @@ def test_missing_usable_raw_close_does_not_discard_split_model_or_create_candida
             source_from_wire(wire),
             raw_closed_at=wire.raw_closed_at,
             raw_expected=wire.raw_expected,
-            raw_priced_symbols=wire.raw_priced_symbols,
         )
         == admitted
     )
@@ -475,14 +473,21 @@ def test_retry_uses_new_capture_id_and_only_accepts_the_one_paced_replay(capture
     assert admit_us_split_starter(replace(source, captures=(forged,)), raw_day=raw) is None
 
 
-def test_current_targets_and_actual_raw_tickers_have_independent_membership(capture):
+@pytest.mark.parametrize(
+    ("asset", "exchange", "ready"),
+    [(1, "NASDAQ", True), (401, "NASDAQ", False), (1, "NYSE", False)],
+    ids=["same-listing", "reused-symbol-new-asset", "changed-venue"],
+)
+def test_current_split_keeps_adjusted_bars_but_requires_its_own_raw_listing(
+    capture, asset, exchange, ready
+):
     _, raw, _, _, _ = capture
-    # Received after the RAW close: "AAPL" now has another asset ID, and FRESH
-    # has adjusted bars but never appeared in that closed day's RAW receipt.
+    # A newer roster can acquire split bars independently of the raw receipt.
+    # An earlier observation with the same symbol does not prove a different listing.
     latest = prepare_alpaca_research_inventory(
         _receipt(
-            _asset(401, "AAPL"),
-            _asset(402, "FRESH"),
+            _asset(asset, "AAPL", exchange),
+            _asset(3, "FRESH"),  # Same UUID and venue as the raw EXT, but a new symbol.
             received_at=_CUTOFF - timedelta(seconds=1),
         )
     ).current
@@ -495,21 +500,22 @@ def test_current_targets_and_actual_raw_tickers_have_independent_membership(capt
     assert technical.listing_received_at > technical.closed_at
     assert technical.price_session == raw.day.session
     by_symbol = {row.target.listing_key[1]: row for row in technical.rows}
-    assert by_symbol["AAPL"].target.instrument_id == f"us:alpaca:{UUID(int=401)}"
-    assert by_symbol["AAPL"].technical.price_ready
+    assert by_symbol["AAPL"].target.instrument_id == f"us:alpaca:{UUID(int=asset)}"
+    assert by_symbol["AAPL"].technical.price_ready is ready
+    if not ready:
+        assert by_symbol["AAPL"].technical.state == "unavailable"
+    assert not by_symbol["AAPL"].missing_current
     assert not by_symbol["FRESH"].technical.price_ready
     assert not by_symbol["FRESH"].missing_current
     assert {model.payload["ticker"] for model in technical.models} == {"AAPL", "FRESH"}
 
     wire = decode_wire(encode_source(source, raw=raw))
-    assert wire.raw_priced_symbols == tuple(sorted(row.symbol for row in raw.day.bars))
-    assert "FRESH" not in wire.raw_priced_symbols
+    assert wire.raw_priced_symbols == (("AAPL",) if ready else ())
     assert (
         replay_us_split_starter(
             source_from_wire(wire),
             raw_closed_at=wire.raw_closed_at,
             raw_expected=wire.raw_expected,
-            raw_priced_symbols=wire.raw_priced_symbols,
         )
         == technical
     )
