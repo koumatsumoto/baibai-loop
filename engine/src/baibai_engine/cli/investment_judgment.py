@@ -53,7 +53,16 @@ def build_parser() -> argparse.ArgumentParser:
     delegate("company-research", "save/revisit partial company research")
     delegate("shared-context", "discover/read fixed shared model subjects")
     context_parser = subparsers.add_parser(
-        "selection-context", help="read saved inputs for AI target selection"
+        "selection-context",
+        help="read saved inputs for AI target selection",
+        description=(
+            "discover_new defaults to counts by question for JP and a page of candidates for US. "
+            "US supports discover_new only. Ticker, PBR and price coordinate options are JP-only."
+        ),
+        epilog=(
+            "For a US stock: baibai-engine opportunity evidence --market US "
+            "--generation-id ID --subject US_INSTRUMENT_ID"
+        ),
     )
     context_parser.add_argument("--request", required=True)
     context_parser.add_argument(
