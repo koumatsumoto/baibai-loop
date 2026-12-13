@@ -19,7 +19,6 @@ from tests.jobs.integration.test_us_daily_prices import _payload
 from tests.jobs.integration.test_us_technical_input import _DAYS
 
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
-from baibai_engine.data_collection.providers.alpaca_calendar import USRegularSession
 from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX, read_alpaca_sip_day
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
@@ -92,34 +91,32 @@ def _seed_master_roll():
     _seed_listing(store, _WED_ORIGIN, _ROWS)
     _seed_outgoing(store, _FRI_ORIGIN, _ROWS)
     receipt = AlpacaAssetsReceipt(_MON_ORIGIN, json.dumps([*_ROWS, _asset(4, "NEW")]).encode())
-    session = USRegularSession(_MON, _MON_ORIGIN.replace(hour=14, minute=30), _MON_CLOSE)
-    return store, receipt, session
+    return store, prepare_alpaca_research_inventory(receipt)
 
 
 def test_oversized_current_master_keeps_current_us_and_jp_partitions(monkeypatch):
-    store, receipt, session = _seed_master_roll()
+    store, inventory = _seed_master_roll()
     whole = store.values[LISTING_MASTER_CURRENT_KEY]
     before = store.put_keys.copy()
     entries = read_current_listing_master(store)
-    outgoing = entries["US"]
-    entries["US"] = prepare_alpaca_research_inventory(receipt, previous=outgoing).current
+    entries["US"] = inventory.current
     exact_size = len(encode_current_listing_master(entries))
 
     assert len(whole.body) < exact_size - 1
     monkeypatch.setattr(listing_master_current, "LISTING_MASTER_MAX_BYTES", exact_size - 1)
     with pytest.raises(ValueError, match="invalid private JSON payload size"):
-        us_market_daily._refresh_current_master(store, receipt, session)
+        us_market_daily._refresh_current_master(store, inventory)
     assert store.values[LISTING_MASTER_CURRENT_KEY] == whole
     assert store.put_keys == before
 
     monkeypatch.setattr(listing_master_current, "LISTING_MASTER_MAX_BYTES", exact_size)
-    assert us_market_daily._refresh_current_master(store, receipt, session)["status"] == "updated"
+    assert us_market_daily._refresh_current_master(store, inventory)["status"] == "updated"
     assert read_current_listing_master(store) == entries
     assert store.put_keys == [*before, LISTING_MASTER_CURRENT_KEY]
 
 
 def test_us_master_retries_after_concurrent_jp_cas():
-    store, receipt, session = _seed_master_roll()
+    store, inventory = _seed_master_roll()
     new_jp = replace(_JP, key=("XTKS", "72200"))
     before = len(store.put_keys)
 
@@ -127,17 +124,31 @@ def test_us_master_retries_after_concurrent_jp_cas():
         assert _refresh(store, "JP", (_JP, new_jp), day=_MON, received=_MON_ORIGIN) == "updated"
 
     store.before_put = refresh_jp
-    assert us_market_daily._refresh_current_master(store, receipt, session)["status"] == "updated"
+    assert us_market_daily._refresh_current_master(store, inventory)["status"] == "updated"
 
     current = read_current_listing_master(store)
     assert {row.key for row in current["JP"].slice.rows} == {_JP.key, new_jp.key}
-    assert current["US"].received_at == receipt.received_at
+    assert current["US"] == inventory.current
     assert ("XNAS", "AAPL") in {row.key for row in current["US"].slice.rows}
     assert store.put_keys[before:] == [
         LISTING_MASTER_CURRENT_KEY,  # the concurrent JP write
         LISTING_MASTER_CURRENT_KEY,  # the stale ETag failed
         LISTING_MASTER_CURRENT_KEY,  # the rebased US write kept JP's partition
     ]
+
+
+def test_concurrent_fresher_empty_roster_keeps_its_receipt_clock():
+    store, inventory = _seed_master_roll()
+
+    newer = _MON_ORIGIN + timedelta(minutes=1)
+
+    def refresh_us():
+        _seed_listing(store, newer, [_asset(50, "PINK", "OTC")])
+
+    store.before_put = refresh_us
+    with pytest.raises(ValueError, match="older than the current scope"):
+        us_market_daily._refresh_current_master(store, inventory)
+    assert read_current_listing_master(store)["US"].received_at == newer
 
 
 @pytest.fixture
@@ -1326,7 +1337,15 @@ def test_optional_cutoff_during_encoding_never_starts_split_put(
     assert us_split_current.SPLIT_CURRENT_KEY not in store.put_keys
 
 
-def test_current_only_new_raw_uses_same_run_assets_without_a_us_master(run):
+def test_current_only_new_raw_uses_same_run_assets_without_a_us_master(run, monkeypatch):
+    projections = []
+
+    def project(receipt, *, previous):
+        inventory = prepare_alpaca_research_inventory(receipt, previous=previous)
+        projections.append(inventory.current)
+        return inventory
+
+    monkeypatch.setattr(us_market_daily, "prepare_alpaca_research_inventory", project)
     fresh = [_asset(101, "NEXT"), _asset(102, "NEW")]
 
     def check_scope(request, symbols):
@@ -1343,6 +1362,7 @@ def test_current_only_new_raw_uses_same_run_assets_without_a_us_master(run):
     saved = read_alpaca_sip_day(store, session=_FRI)
     assert saved is not None
     assert {bar.symbol for bar in saved.day.bars} == {"NEW", "NEXT"}
+    assert projections == [read_current_listing_master(store)["US"]]
 
 
 def test_current_only_new_raw_accepts_actual_postclose_roster(run):
