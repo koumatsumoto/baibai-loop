@@ -20,7 +20,7 @@ description: 日本株・米国株の割安候補を一次資料と地合いか�
 
 ### 個社にひも付かない材料も探す
 
-[同じ世代の共有観測](../../../jobs/OPERATIONS.md#shared-observations)を読む。市場や業界の動きがこの会社の損益にどう響くかは、同業というだけで判断せず、対象製品と地域を一次資料で確かめる。[共有観測の読み方](../../../docs/reference/model-observations.md#judgment-use)
+L2の共有観測を使う場合は、[個社と同じ現行世代](../../../jobs/OPERATIONS.md#shared-observations)から読む。市場や業界の動きがこの会社の損益にどう響くかは、同業というだけで判断せず、対象製品と地域を一次資料で確かめる。[共有観測の読み方](../../../docs/reference/model-observations.md#judgment-use)
 
 ### 記事の原文へ戻る
 
