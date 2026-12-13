@@ -583,7 +583,8 @@ def test_same_year_amendment_warning_needs_no_cover_or_primary_document() -> Non
     )
 
 
-def test_periodic_roster_uses_only_unique_as_of_same_issuer_rows_from_recent():
+@pytest.mark.parametrize("duplicate_form", ["10-K", "10-K/A", "10-Q/A"])
+def test_periodic_roster_uses_only_unique_as_of_same_issuer_rows_from_recent(duplicate_form):
     accession = "0000000001-26-000002"  # Native accession prefix is not the registrant CIK.
     duplicate = "0000000001-26-000003"
     future = "0000000001-26-000004"
@@ -593,7 +594,7 @@ def test_periodic_roster_uses_only_unique_as_of_same_issuer_rows_from_recent():
         "filings": {
             "recent": {
                 "accessionNumber": [accession, duplicate, duplicate, future, nonperiodic],
-                "form": ["10-Q", "10-K", "8-K", "10-K", "8-K"],
+                "form": ["10-Q", duplicate_form, "8-K", "10-K", "8-K"],
                 "acceptanceDateTime": ["2026-10-20T20:00:00Z"] * 3
                 + ["2026-12-02T20:00:00Z", "2026-10-20T20:00:00Z"],
                 "reportDate": ["2026-09-30"] * 5,
@@ -610,6 +611,12 @@ def test_periodic_roster_uses_only_unique_as_of_same_issuer_rows_from_recent():
     assert isinstance(receipt, SecEdgarReceipt)
     rows = sec_edgar.read_sec_periodic_submissions(receipt, cutoff=received_at)
     assert set(rows) == {accession}
+    filings = sec_edgar.read_sec_financial_filings(receipt, cutoff=received_at)
+    assert filings.periodic == rows
+    assert not filings.quarter_amendments
+    assert filings.amended_annual_ends == (
+        {date(2026, 9, 30)} if duplicate_form == "10-K/A" else set()
+    )
     assert (rows[accession].issuer_cik, rows[accession].receipt_id) == (
         "0001590715",
         receipt.receipt_id,
