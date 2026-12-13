@@ -97,7 +97,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             </div>
             <p className="report-prose">{item.rationale}</p>
           </section>
-          <section><h3 className="scroll-mt-16 font-semibold" id="countercase" ref={openLinkedCountercase} tabIndex={-1}>最大の反証</h3><p className="report-prose">{item.countercase}</p></section>
+          <section><h3 className="scroll-mt-3 font-semibold md:scroll-mt-16" id="countercase" ref={openLinkedCountercase} tabIndex={-1}>最大の反証</h3><p className="report-prose">{item.countercase}</p></section>
           <section><h3 className="font-semibold">見直す条件</h3><p className="report-prose">{item.revisit_when}</p></section>
         </div>
         {item.scenarios.length > 0 && <ScenarioComparison item={item} />}
