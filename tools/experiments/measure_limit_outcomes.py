@@ -1,10 +1,6 @@
-"""Describe recorded buy-order outcomes without inferring fills or policy effects.
+"""報告済みの買い注文と、失効した注文の指値に対する日足安値の差を集計する。
 
-台帳上の買付予約・約定・解放と、失効した注文の日足安値と指値の差を集計する。
-前日終値固定の旧ルールやProposalの承認を参照IDだけから推定しない。
-価格差は実現できた利益・因果効果ではなく、価格basisを確認できる場合の記述統計。
-失効後の最高値を逸失利益へ置き換えず、経済成果は同じ資金・終期の別比較で扱う。
-read-only。asofはJST日付で、ledgerとmarket storeを書き換えない。
+asofは日本時間の日付。台帳と市場データは読み取り専用。
 """
 
 from __future__ import annotations
@@ -117,19 +113,19 @@ def build_limit_outcomes(*, app_db: Path, market_db: Path, asof: date) -> dict[s
     finally:
         connection.close()
 
-    # 参照IDの有無を分けるだけで、Proposal由来や承認済みとは推定しない。
     decision_bound = [item for item in outcomes if item.decision_reference is not None]
     return {
         "kind": "limit-outcome-aggregate",
         "asof": asof.isoformat(),
         "scope": "buy_reservations",
         "interpretation": (
-            "報告済み注文状態とJSTの日足安値の記述統計。観測期間は報告された失効日と"
-            "記録された期限日の早い方まで（期限不明なら報告された失効日まで）、両端の日を含む。"
-            "日足安値には発注前や期限後の同日価格も入り得るため、注文有効時間内の"
-            "値動きや約定可能性を証明せず、未観測の価格や約定を補わない。"
-            "失効後の最高値・逸失利益・投資成績・指値方針の因果効果は測定しない。"
-            "参照IDがあるだけでProposalの承認や特定の注文規律に従ったとはみなさない。"
+            "全約定率は全約定と失効の合計件数に占める全約定の割合。"
+            "一部約定後に残りが失効した注文は失効に数え、継続中・取消・拒否・判断変更は除く。"
+            "安値差（%）は（観測した期間安値÷指値−1）×100。"
+            "安値が指値を下回ると負になる。比較可能な失効注文だけで中央値を示す。"
+            "期間は発注日から失効日まで（日本時間、両端を含み、記録済みの期限日を上限とする）。"
+            "発注前や期限後の同日価格も含み得るため、約定の可否や逸失利益、指値の効果は判断できない。"
+            "参照IDの有無は集計区分であり、承認や注文条件を示さない。"
         ),
         "ledger_as_of": ledger.as_of.isoformat(),
         "orders": [_order_payload(item) for item in outcomes],
