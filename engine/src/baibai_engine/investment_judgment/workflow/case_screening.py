@@ -104,7 +104,7 @@ def validate_saved_us_candidate_models(
     ):
         raise ValueError("US candidate differs from its saved technical evidence")
     financial = evidence.result("company_financials", row.instrument_id)
-    if (financial is None and row.financial is not None and row.financial.admits_research) or (
+    if (financial is None and row.financial_candidate) or (
         financial is not None
         and (
             financial.payload.get("market"),

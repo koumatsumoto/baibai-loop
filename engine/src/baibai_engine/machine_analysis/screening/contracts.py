@@ -83,13 +83,15 @@ class USSelectionRow(BaseModel):
         )
 
     @property
+    def financial_candidate(self) -> bool:
+        return self.financial is not None and self.financial.admits_research
+
+    @property
     def admits_research(self) -> bool:
         # Keep the measured technical state even when a proved non-common class is excluded.
-        if self.financial is not None and self.financial.common_stock is False:
-            return False
-        return self.technical_state == "matched" or (
-            self.financial is not None and self.financial.admits_research
-        )
+        if self.technical_state == "matched":
+            return self.financial is None or self.financial.common_stock is not False
+        return self.financial_candidate
 
     @field_validator("symbol")
     @classmethod

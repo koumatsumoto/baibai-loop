@@ -377,6 +377,7 @@ def test_ordinary_discovery_excludes_only_verified_non_common_while_keeping_tech
     discovery = _read(path)
     assert discovery["universe_count"] == 2
     assert discovery["technical_matched_count"] == 1
+    assert discovery["financial_candidate_count"] == int(expected_stock is True)
     assert discovery["financial_input_unresolved_count"] == (2 if expected_stock is None else 1)
     assert discovery["matched_count"] == int(admitted)
     assert [entry["instrument_id"] for entry in discovery["candidates"]] == (
