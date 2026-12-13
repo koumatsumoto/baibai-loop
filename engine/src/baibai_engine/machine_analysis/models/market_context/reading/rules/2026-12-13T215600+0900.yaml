@@ -170,8 +170,17 @@ overrides:
     percentile_window_years: 3
   credit.hy_ig_spread:
     percentile_window_years: 3
+  # FRB H.15 は通常、前営業日の金利を公表する。10年−2年も同じ表を使う。
+  # https://www.federalreserve.gov/releases/h15/
+  us.10y:
+    publication_lag_days: 1
+  us.2y:
+    publication_lag_days: 1
+  us.30y:
+    publication_lag_days: 1
   # 教科書的な閾値の注記（水準の解釈は L3 の判断に委ねる）。
   us.10y_2y_spread:
+    publication_lag_days: 1
     flags:
       - id: inverted
         comparison: below

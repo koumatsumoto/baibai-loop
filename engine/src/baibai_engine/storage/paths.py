@@ -7,7 +7,7 @@ MARKET_DB_PATH = Path("stores/market/market.sqlite")
 RUNS_DB_PATH = Path("stores/screening/runs.sqlite")
 INDICATORS_DB_PATH = Path("stores/market_context/indicators.sqlite")
 READING_RULES_PATH = Path(
-    "engine/src/baibai_engine/machine_analysis/models/market_context/reading/rules/2026-08-01T100000+0900.yaml"
+    "engine/src/baibai_engine/machine_analysis/models/market_context/reading/rules/2026-12-13T215600+0900.yaml"
 )
 
 
