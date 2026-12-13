@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -154,6 +154,16 @@ def _basis_floor(db: sqlite3.Connection, symbol: str) -> str:
     return str(row[0]) if row else ""
 
 
+def split_basis_aligned(common: Sequence[bool]) -> bool:
+    """Compare positive-volume closes in session order, before replacing or reading history."""
+    # A split can reprice the entire prefix. An isolated later correction cannot
+    # invalidate it when the earliest and at least one other close still agree.
+    if not common or not common[0]:
+        return False
+    changed = common.count(False)
+    return changed == 0 or (changed == 1 and len(common) >= 3)
+
+
 def _replace_settled(
     db: sqlite3.Connection, symbol: str, *, start: str, end: str, observed: dict[str, _MarkValues]
 ) -> None:
@@ -177,10 +187,7 @@ def _replace_settled(
         for day, (close, activity) in sorted(observed.items())
         if activity is traded and day in saved and saved[day][1] is traded
     ]
-    # Two agreeing closes, including the earliest one, retain the prefix for
-    # an isolated later change. A disagreeing first close cannot witness it.
-    changed = common.count(False)
-    needs_basis = changed > 0 and not (len(common) >= 3 and common[0] and changed == 1)
+    needs_basis = bool(common) and not split_basis_aligned(common)
     if (
         not common
         and db.execute(
