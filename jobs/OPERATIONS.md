@@ -306,7 +306,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-opportunities.yml --ref m
 node web/edge/scripts/verify-opportunity-release.mjs "$MARKET" "$VIEW_GENERATION" "$ASSESSMENT_ID"
 ```
 
-CLIは認証済みAPIの本文から `generation` を再計算し、指定した評価IDが含まれることを確かめる。公開時刻は `generation` の計算に含まれないため、同じ内容なら公開時刻が異なっても `generation` は同じ。
+CLIは認証済みAPIの本文から `generation` を再計算し、指定した評価IDが含まれることを確かめる。公開時刻は `generation` の計算に含まれず、公開中の `generation` と同じなら配信ファイルを書き換えないため、再実行しても公開時刻は変わらない。
 
 **公開受入**：未公開、公開済み0件、読取失敗を区別する。空の配信や合成例は実銘柄の受入には使えない。
 
