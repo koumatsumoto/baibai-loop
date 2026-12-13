@@ -140,6 +140,7 @@ def test_reviewed_report_round_trips_without_substitution_or_overwrite(
     assert review["draft_sha256"] in shown
     assert shown.startswith(f"# {ticker} ")
     assert json.loads(before)["draft"]["ticker"] == ticker
+    assert json.loads(before)["draft"]["comparison"] == payload["comparison"]
     assert "正式提案未発行" in shown
     assert "USD 110 ～ 124 / 株、末尾 USD 119 / 株" in shown
     assert "2026-11-27T13:00:00-05:00" in shown
@@ -164,6 +165,46 @@ def test_reviewed_report_round_trips_without_substitution_or_overwrite(
     assert captured.out == ""
     assert captured.err.endswith("FAIL rendered file\n")
     assert saved.read_bytes() == before
+
+
+@pytest.mark.parametrize("priced_downside", [False, True])
+def test_upside_uses_total_proceeds_without_forcing_downside(tmp_path, capsys, priced_downside):
+    payload = _draft()
+    disclosure = "合成の売却計画。成立すれば普通株一株に4ドルを特別分配する予定。"
+    payload["financial_evidence"].append(
+        {
+            **payload["financial_evidence"][0],
+            "source_url": "https://www.sec.gov/synthetic-disposal",
+            "fact_and_scope": disclosure,
+        }
+    )
+    cases = payload["comparison"]
+    cases["base"]["terminal_value_usd_per_share"] = "118"
+    premise = "売却成立で終価から持分1ドルを除き、期内に特別分配を受け取る。"
+    cases["upside"] = {
+        "terminal_value_usd_per_share": "117",
+        "eligible_distributions_usd_per_share": "5",
+        "assumptions": [premise],
+    }
+    if not priced_downside:
+        del cases["downside"]
+        payload["unresolved"] = ["コスト増の規模は次の決算で確認する。"]
+    draft, review = _prepare(tmp_path, capsys, payload)
+    saved = tmp_path / "reviewed.json"
+    review_path = _write(tmp_path / "review.json", review)
+    assert main(["save", draft, review_path, "--output", str(saved)]) == 0
+    assert main(["render", str(saved)]) == 0
+    shown = capsys.readouterr().out
+    assert disclosure in shown
+    assert premise in shown
+    assert payload["strongest_countercase"] in shown
+    assert "現金との差 USD -1" in shown
+    assert "上振れ: 終価 USD 117、取得権のある分配 USD 5、現金との差 USD +2" in shown
+    assert ("下振れ:" in shown) is priced_downside
+
+    cases["upside"]["eligible_distributions_usd_per_share"] = "1"
+    with pytest.raises(ValidationError, match="coherent scenarios"):
+        ReportDraft.model_validate(payload)
 
 
 @pytest.mark.parametrize("command", ["draft-digest", "save"])
