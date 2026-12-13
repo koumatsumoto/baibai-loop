@@ -1038,7 +1038,7 @@ def test_pmi_group_stop_survives_private_handoff_and_l1_integration(tmp_path, se
         assert not render_source_failures(report)
     else:
         assert render_source_failures(report) == [
-            "要確認: economic-spglobal_pmi / 取得失敗1件・未試行1件・投影失敗0件・意味抽出失敗0件"
+            "要確認: economic-spglobal_pmi / 取得失敗1件・未試行1件"
         ]
     assert (directory / "receipts.sqlite").read_bytes() == before
     with closing(sqlite3.connect(tmp_path / "run.sqlite")) as conn:

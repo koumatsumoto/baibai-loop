@@ -1011,35 +1011,56 @@ def test_source_failure_notice_separates_acquisition_projection_and_extraction()
     ]
 
 
-def test_successful_integration_with_retained_http_failures_is_degraded_not_clean():
-    message = discord.render_message(
-        outcome=discord.OUTCOME_OK,
-        asof="2026-11-02",
-        failed_steps=[],
-        notice={
-            "models_ready": True,
-            "company_count": 2,
-            "model_count": 10,
-            "screening_summary": {"planned_stocks": 2},
-        },
-        url="https://github.com/example/repo/actions/runs/1",
-        integration_report={
-            "handoffs": [
-                {
-                    "failed": False,
-                    "entry": {"source": "synthetic"},
-                    "result": {
-                        "acquisition_failures": [{"receipt_id": "one", "http_status": 403}],
-                        "projection_failures": [],
-                        "extraction_failures": [],
-                    },
-                }
-            ]
-        },
+@pytest.mark.parametrize("overflow", [False, True])
+def test_daily_notice_keeps_every_failing_group_that_fits_and_the_deferred_input(
+    tmp_path, monkeypatch, overflow
+):
+    economic = tmp_path / "economic.json"
+    groups = ["boj", "cftc", "ecb_fx", "multpl", "nikkei_indexes", "boj"]
+    handoffs = [
+        {
+            "failed": False,
+            "entry": {"source": f"economic-{group}"},
+            "result": {"acquisition_failures": [{"http_status": 403}]},
+        }
+        for group in groups
+    ]
+    if overflow:
+        handoffs[0]["result"]["acquisition_issues"] = [
+            f"series-{i}:history_recovery_required" for i in range(80)
+        ]
+    economic.write_text(json.dumps({"handoffs": handoffs}))
+    market = tmp_path / "market.json"
+    pending = {"status": "deferred_input", "deferred_inputs": ["latest_document_list_delayed"]}
+    market.write_text(json.dumps({"extractions": {"edinet-metrics": pending}}))
+    _, transport = _run_main(
+        tmp_path,
+        monkeypatch,
+        "--batch-exit-code",
+        "0",
+        "--machine-publication-outcome",
+        "success",
+        "--economic-report-path",
+        str(economic),
+        "--integration-report-path",
+        str(market),
+        notice=_notice(tmp_path / "notice.json"),
     )
-    assert "[DEGRADED]" in message
-    assert "取得失敗1件・投影失敗0件・意味抽出失敗0件" in message
+    message = _sent(transport)
+    assert message.startswith("**[DEGRADED]")
     assert "[OK]" not in message
+    assert "Machine・Lake公開 成功" in message
+    assert "入力延期: edinet-metrics / 抽出保留 / 当日一覧なし" in message
+    assert len(message) <= discord.MESSAGE_MAX_CHARS
+    assert ("…" in message) is overflow
+    assert message.endswith(f"Run: <{RUN_URL}>")
+    if not overflow:
+        assert message.count("要確認: economic-") == len(set(groups))
+        for group in set(groups):
+            assert (
+                f"- 要確認: economic-{group} / 取得失敗{groups.count(group)}件"
+                in message.splitlines()
+            )
 
 
 def test_non_http_acquisition_issue_is_not_lost_after_successful_raw_integration():
@@ -1055,9 +1076,7 @@ def test_non_http_acquisition_issue_is_not_lost_after_successful_raw_integration
             }
         ]
     }
-    assert discord.render_source_failures(report) == [
-        "要確認: synthetic / 取得失敗0件・投影失敗0件・意味抽出失敗0件 / document_redirect_cycle"
-    ]
+    assert discord.render_source_failures(report) == ["要確認: synthetic / document_redirect_cycle"]
 
 
 def test_l1_success_and_fixed_date_survive_a_later_l2_failure(tmp_path, monkeypatch):

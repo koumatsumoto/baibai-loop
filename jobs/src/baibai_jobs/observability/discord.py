@@ -296,7 +296,7 @@ def render_deferred_inputs(report: Mapping[str, object]) -> list[str]:
         if "snapshot_asof" in result:
             line += f" / 保存指標の基準日={_notice_date(result['snapshot_asof']) or '未確認'}"
         lines.append(line)
-    return lines[:4]
+    return lines
 
 
 def is_expected_pmi_refusal(source: str, failures: object) -> bool:
@@ -356,15 +356,21 @@ def render_source_failures(report: Mapping[str, object]) -> list[str]:
             failures = result.get(field)
             if isinstance(failures, list):
                 counts[field] += len(failures)
-    return [
-        f"要確認: {source} / 取得失敗{counts['acquisition']}件"
-        + (f"・未試行{counts['unattempted']}件" if counts["unattempted"] else "")
-        + f"・投影失敗{counts['projection_failures']}件"
-        f"・意味抽出失敗{counts['extraction_failures']}件"
-        + (" / " + ",".join(sorted(issues[source])) if issues.get(source) else "")
-        for source, counts in sorted(grouped.items())
-        if counts.total() or issues.get(source)
-    ][:4]
+    labels = {
+        "acquisition": "取得失敗",
+        "unattempted": "未試行",
+        "projection_failures": "投影失敗",
+        "extraction_failures": "意味抽出失敗",
+    }
+    lines = []
+    for source, counts in sorted(grouped.items()):
+        summary = "・".join(
+            f"{label}{counts[key]}件" for key, label in labels.items() if counts[key]
+        )
+        reasons = ",".join(sorted(issues.get(source, ())))
+        if summary or reasons:
+            lines.append(" / ".join(filter(None, (f"要確認: {source}", summary, reasons))))
+    return lines
 
 
 def render_run_notice(
@@ -485,8 +491,9 @@ def render_message(
         outcome = OUTCOME_DEGRADED
     if retirement_failed:
         details.append("旧Machine転送ファイル: 削除未完了（現行は公開済み）")
-    details.extend(source_failures)
+    # 再取得先が多い日も延期理由を残し、省略はRunリンク付きの通知全体で行う。
     details.extend(render_deferred_inputs(integration_report or {}))
+    details.extend(source_failures)
     return render_run_notice(
         label=OUTCOME_LABELS[outcome],
         batch="共通統合（cloud-daily-batch）",
