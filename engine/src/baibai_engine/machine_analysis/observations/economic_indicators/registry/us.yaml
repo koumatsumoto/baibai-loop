@@ -501,7 +501,7 @@ series:
     plausible_max: 100
     reading_key: us_manufacturing
     source_id: spglobal-us-pmi-mfg
-    notes: S&P Global 米製造業PMI(50=拡大縮小の境界)。同じ観測月は公式PDFの確報を優先し、公式PDFがない月は保存済み二次記事の確報、次に速報を使う。ISM製造業と対で米製造業サイクルを読む
+    notes: S&P Global 米製造業PMI。50が拡大・縮小の境目。同じ観測月は公式PDFの確報を優先し、公式PDFがない月は保存済み二次記事の確報、次に速報を使う。
     aliases: [米製造業PMI, US manufacturing PMI, S&P US manufacturing PMI]
   - series_id: us.pmi_services
     name: 米サービス業PMI
@@ -573,7 +573,7 @@ series:
     plausible_max: 100
     reading_key: GACDISA066MSFRBNY
     source_id: fred-gacdisa066msfrbny
-    notes: ニューヨーク連銀 Empire State製造業サーベイの総合景況指数(月次・季節調整済・DI)。0が横ばいの分岐点。当月中旬に当月分が出る最速級の米サーベイで、有償のISMを載せられない中でS&P Global PMIを別sourceから相互検証する
+    notes: ニューヨーク連銀の製造業景況指数（Empire State、月次・季節調整済みのDI）。0が横ばいの目安。地域の調査なので、全米の製造業PMIとは水準ではなく拡大・縮小の方向を比べる。
     aliases: [Empire State, エンパイアステート, NY連銀製造業, Empire manufacturing, GACDISA066MSFRBNY]
   - series_id: us.philly_fed_manufacturing
     name: 米フィラデルフィア連銀製造業景況指数
