@@ -321,7 +321,7 @@ describe('published opportunities', () => {
     } }))
     const html = render([-10, 0, 20])
     expect(html).toContain('条件別の1株損益（確率未設定）</h3>')
-    expect(html).toContain('累計収益率・中央0%・銘柄別目盛り</p>')
+    expect(html).toContain('分配込みの累計収益率 <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
     expect(html.match(/確率/g)).toHaveLength(1)
     expect(html).not.toMatch(/期待収益率|利益となる確率|発生確率|勝率/)
     expect(html).toContain(`-10 ${currency}（-10%）`)
