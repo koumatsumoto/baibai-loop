@@ -1,12 +1,23 @@
 """CLIごとの責務: 固定L2観測、明示価格の原稿、査読と公開用の読戻し。"""
 
 import json
+import sqlite3
+from contextlib import closing
+from datetime import UTC, date, datetime
+from unittest.mock import Mock
 
 import pytest
-from tests.helpers.model_generation import generation, publish_generation
+from tests.helpers.model_generation import (
+    generation,
+    publish_generation,
+    publish_machine_generation,
+)
 
 from baibai_engine.cli.app import main
+from baibai_engine.cli.investment_judgment import main as judgment_main
 from baibai_engine.machine_analysis.generation.contracts import GenerationSubject
+from baibai_engine.machine_analysis.screening import selection_store
+from baibai_engine.machine_analysis.screening.discovery_contract import discovery_publication_id
 
 
 @pytest.mark.parametrize(
@@ -59,6 +70,87 @@ def test_selected_l2_observation_is_not_an_assessment_or_an_execution_quote(
     assert "conclusion" not in saved
     assert main([*args, "US" if market == "JP" else "JP", "--model", observation.model_id]) == 1
     assert "generation not found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("damage", ["truncated", "invalid_deflate"])
+def test_damaged_generated_model_reports_an_invalid_source(tmp_path, capsys, monkeypatch, damage):
+    runs = tmp_path / "runs.sqlite"
+    now = datetime(2026, 10, 25, tzinfo=UTC)
+    monkeypatch.setattr(selection_store, "datetime", Mock(wraps=datetime, now=lambda _: now))
+    publish_machine_generation(
+        runs, release_id="previous", release_sha256="a" * 64, as_of=date(2026, 10, 22), select=False
+    )
+    publish_machine_generation(runs, release_id="current", release_sha256="b" * 64)
+    current = "models-current"
+    research = [
+        "selection-context",
+        "--scope",
+        "specified_stocks",
+        "--request",
+        "個社資料を調べる",
+        "--ticker",
+        "1234",
+        "--runs-path",
+        str(runs),
+        "--db",
+        str(tmp_path / "no-app.sqlite"),
+        "--generation-id",
+        current,
+        "--screening-selection-id",
+        discovery_publication_id(current),
+        "--research-asof",
+        "2026-10-23",
+    ]
+    assert judgment_main(research, now=now) == 0
+    assert json.loads(capsys.readouterr().out)["generation_id"] == current
+    with closing(sqlite3.connect(runs)) as connection, connection:
+        key = (current, "company_financials", "1234")
+        payload = connection.execute(
+            "SELECT payload_gzip FROM generated_model "
+            "WHERE generation_id=? AND model_id=? AND subject=?",
+            key,
+        ).fetchone()[0]
+        if damage == "truncated":
+            payload = payload[:-1]
+        else:
+            # The 10-byte gzip header is intact; DEFLATE block type 3 is reserved.
+            payload = payload[:10] + bytes((payload[10] | 0b110,)) + payload[11:]
+        connection.execute(
+            "UPDATE generated_model SET payload_gzip=? "
+            "WHERE generation_id=? AND model_id=? AND subject=?",
+            (payload, *key),
+        )
+
+    before = runs.read_bytes()
+    failure = "saved generated model payload is unreadable"
+    evidence = [
+        "opportunity",
+        "evidence",
+        "--runs-path",
+        str(runs),
+        "--market",
+        "JP",
+        "--subject",
+        "1234",
+    ]
+    for extra in ([], ["--model", "company_financials"]):
+        assert main([*evidence, "--generation-id", current, *extra]) == 1
+        output = capsys.readouterr()
+        assert output.out == ""
+        assert output.err == f"error: {failure}\n"
+    assert judgment_main(research, now=now) == 3
+    assert json.loads(capsys.readouterr().out) == {"status": "invalid_source", "reason": failure}
+
+    for generation_id, model_id in (
+        (current, "technical_analysis"),
+        ("models-previous", "company_financials"),
+    ):
+        assert main([*evidence, "--generation-id", generation_id, "--model", model_id]) == 0
+        result = json.loads(capsys.readouterr().out)
+        assert result["generation_id"] == generation_id
+        expected = generation().result(model_id, "1234")
+        assert result["observation"] == expected.model_dump(mode="json")
+    assert runs.read_bytes() == before
 
 
 @pytest.mark.parametrize(
