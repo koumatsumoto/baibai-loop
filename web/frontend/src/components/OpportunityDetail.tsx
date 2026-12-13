@@ -17,9 +17,7 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
       <figcaption>
         <h3 className="font-semibold">{unweighted ? '条件別の1株損益（確率未設定）' : 'シナリオ別の1株損益'}</h3>
         <p className="text-sm text-muted-foreground">
-          {unweighted
-            ? <>分配込みの累計収益率 <span className="whitespace-nowrap">中央0%・銘柄別目盛り</span></>
-            : '収益率は期間累計・中央は0%'}
+          分配込みの累計収益率 <span className="whitespace-nowrap">{unweighted ? '中央0%・銘柄別目盛り' : '中央は0%'}</span>
         </p>
       </figcaption>
       <ul className="grid gap-2 text-sm">
