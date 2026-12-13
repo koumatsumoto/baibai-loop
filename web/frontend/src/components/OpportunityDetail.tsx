@@ -1,4 +1,4 @@
-import { OPPORTUNITY_CONCLUSIONS, publicOpportunityEvidence } from '../api/opportunities'
+import { OPPORTUNITY_CONCLUSIONS, PROBABILITY_KINDS, publicOpportunityEvidence } from '../api/opportunities'
 import type { OpportunityItem } from '../api/types'
 import { formatFraction, formatLocalAmount } from '../lib/format'
 import { tradingViewStockLink } from '../lib/trading-view'
@@ -83,7 +83,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             {item.expected_return != null && <div><dt>期待収益率（期間累計）</dt><dd>{formatFraction(item.expected_return)}</dd></div>}
             {item.probability_of_gain != null && (
               <div>
-                <dt>利益となる確率{item.probability_kind === 'subjective' ? '（主観推定）' : item.probability_kind === 'observed' ? '（観測）' : ''}</dt>
+                <dt>利益となる確率{item.probability_kind && `（${PROBABILITY_KINDS[item.probability_kind]}）`}</dt>
                 <dd>{formatFraction(item.probability_of_gain)}</dd>
               </div>
             )}

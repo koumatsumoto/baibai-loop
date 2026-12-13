@@ -273,6 +273,25 @@ describe('published opportunities', () => {
     expect(detail).toContain(`symbol=${exchange}%3A${ticker}`)
   })
 
+  it('distinguishes equal expected returns only when the weights mix observed and subjective probabilities', () => {
+    const weighted = {
+      ...item, expected_return: '0.1', expected_profit_per_share: '10', probability_of_gain: '1',
+      scenarios: [{ ...item.scenarios[0], probability: '1' }],
+    }
+    const subjective = { ...weighted, probability_kind: 'subjective', probability_basis: '仮定' }
+    const observed = { ...weighted, assessment_id: 'second', ticker: 'YYYY', probability_kind: 'observed', probability_basis: '実測' }
+    const unweighted = { ...item, assessment_id: 'third', ticker: 'ZZZZ' }
+    const render = (entries: unknown[]) => {
+      const { items } = parseOpportunityView({ ...frame, items: entries }, 'us')
+      return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
+    }
+    const rows = render([subjective, observed, unweighted]).split('<li>').slice(1)
+    expect(rows[0]).toContain('期待収益率（期間累計） 10% · 確率：主観推定')
+    expect(rows[1]).toContain('期待収益率（期間累計） 10% · 確率：観測')
+    expect(rows[2]).not.toMatch(/期待収益率|確率：/)
+    expect(render([subjective, unweighted])).not.toContain('確率：')
+  })
+
   it('distinguishes conclusions by shape and accessible text, independently of the discount or probability', () => {
     const items = (['supported', 'not_supported', 'undetermined'] as const).map((conclusion, index) => ({
       ...item, assessment_id: conclusion, conclusion, scenarios: [], current_value_per_share: index === 0 ? '100' : null,
