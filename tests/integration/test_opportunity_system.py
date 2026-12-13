@@ -117,6 +117,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     db = tmp_path / "only-opportunities.sqlite"
     unweighted: dict[str, object] = {
         "conclusion": "supported",
+        "current_value_per_share": "125",
         "rationale": "Operating cash recovery supports the valuation.",
         "countercase": "Margin recovery may not follow demand.",
         "scenarios": [
@@ -148,6 +149,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
             "quote_date": "2026-12-08",
             "horizon_end": "2028-12-09",
             "conclusion": "not_supported",
+            "current_value_per_share": "80",
             "rationale": "A large refinancing loss outweighs the likely gain.",
             "countercase": "A new facility could limit the downside.",
             "probability_kind": "subjective",
@@ -212,14 +214,21 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     jp_source, us_source = stage("JP"), stage("US")
     assert not serving.values
     jp_generation = release("JP", jp_source)
-    release("US", us_source)
+    us_generation = release("US", us_source)
     jp_key, us_key = "opportunities/jp.json", "opportunities/us.json"
     us_before = serving.values[us_key].body
     us_view = OpportunityView.model_validate_json(us_before)
     assert us_view.market == "US"
     assert checked_preview.items[0].company_name == "架空精機"
     assert checked_preview.items[0].sector == "精密機器"
+    jp_view = OpportunityView.model_validate_json(serving.values[jp_key].body)
+    assert jp_view.generation == jp_generation
+    assert us_view.generation == us_generation
     assert json.loads(serving.values[jp_key].body)["items"] == preview["items"]
+    [jp] = jp_view.items
+    assert jp.current_value_per_share == "125"
+    assert (jp.value_discount, jp.value_upside) == ("0.2", "0.25")
+    assert [case.return_fraction for case in jp.scenarios] == ["0.3", "-0.2"]
     [us] = us_view.items
     assert us.quote_date == date(2026, 12, 8)
     assert us.as_of == date(2026, 12, 9)
@@ -232,6 +241,8 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     # Both markets have identical confidence marks. Only authored weights yield a gain
     # probability, and even 80% can mean a loss: 0.8 * (104 + 1 - 100) + 0.2 * (70 - 100).
     assert [row.model_dump() for row in us.model_assessments] == _PERSPECTIVES
+    assert us.current_value_per_share == "80"
+    assert (us.value_discount, us.value_upside) == ("-0.25", "-0.2")
     assert us.probability_kind == "subjective"
     assert us.probability_basis == "Synthetic refinancing cases."
     assert us.probability_of_gain == "0.8"
