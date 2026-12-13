@@ -17,7 +17,7 @@ describe('shared primary navigation', () => {
     expect(header).toContain('md:sticky')
     expect(header).not.toContain('sticky')
     expect(header).not.toContain('backdrop-blur')
-    expect(html).toMatch(/<nav class="primary-nav [\s\S]*?<\/nav>[\s\S]*?aria-label="設定"[\s\S]*?<\/header>/)
+    expect(html).toMatch(/<nav class="primary-nav [\s\S]*?<\/nav>[\s\S]*?aria-label="システム情報"[\s\S]*?<\/header>/)
 
     const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8')
     expect(css).toMatch(/@media \(width < 48rem\)[\s\S]*?\.primary-nav \{[^}]*fixed inset-x-0 bottom-0/)
@@ -76,8 +76,10 @@ describe('shared primary navigation', () => {
     expect(links.map((link) => link[1].match(/href="([^"]*)"/)?.[1])).toEqual(['/portfolio', opportunityHref])
     expect(links.map((link) => link[2].replace(/<[^>]*>/g, ''))).toEqual(['資産状況', '割安評価'])
     expect(nav).toContain('grid-cols-2')
-    expect(html).toContain('aria-label="設定"')
-    expect(html).not.toMatch(/システム情報|一覧公開|資産・保有・注文の集計/)
+    expect(html).toContain('aria-label="システム情報"')
+    expect(html).toContain('lucide-activity')
+    expect(html).not.toContain('lucide-settings')
+    expect(html).not.toMatch(/一覧公開|資産・保有・注文の集計/)
     for (const [, attributes, contents] of links) {
       expect(attributes).toContain('min-h-12')
       expect(attributes).toContain('md:min-h-10')

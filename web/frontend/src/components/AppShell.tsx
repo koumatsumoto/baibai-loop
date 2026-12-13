@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
-import { ExternalLink, FileText, LayoutDashboard, Settings } from 'lucide-react'
+import { Activity, ExternalLink, FileText, LayoutDashboard } from 'lucide-react'
 
 import { BrandMark } from './BrandMark'
 import { Button } from './ui/button'
@@ -46,36 +46,36 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
   )
 }
 
-type SettingsProps = { displayed?: DisplayedDates }
+type SystemInfoProps = { displayed?: DisplayedDates }
 
-function SettingsContent({ displayed }: SettingsProps) {
+function SystemInfoContent({ displayed }: SystemInfoProps) {
   const [dates, setDates] = useState<SystemDates>({})
   const active = displayed?.source
   useEffect(() => readSystemDates(patch => setDates(current => ({ ...current, ...patch })), active), [active])
   return <SystemInfo dates={{ ...dates, ...displayed?.dates }} />
 }
 
-function SettingsMenu({ displayed }: SettingsProps) {
+function SystemInfoMenu({ displayed }: SystemInfoProps) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button aria-label="設定" className="ml-auto" size="icon-sm" variant="ghost">
-          <Settings aria-hidden="true" />
+        <Button aria-label="システム情報" className="ml-auto" size="icon-sm" variant="ghost">
+          <Activity aria-hidden="true" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        aria-label="設定"
+        aria-label="システム情報"
         className="max-h-(--radix-popover-content-available-height) w-[23rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto"
         collisionPadding={12}
       >
-        <SettingsContent key={displayed?.source} displayed={displayed} />
+        <SystemInfoContent key={displayed?.source} displayed={displayed} />
       </PopoverContent>
     </Popover>
   )
 }
 
-export function AppShell({ displayed }: SettingsProps) {
+export function AppShell({ displayed }: SystemInfoProps) {
   const { pathname } = useLocation()
 
   return (
@@ -102,7 +102,7 @@ export function AppShell({ displayed }: SettingsProps) {
             )
           })}
         </nav>
-        <SettingsMenu key={pathname} displayed={displayed} />
+        <SystemInfoMenu key={pathname} displayed={displayed} />
       </div>
     </header>
   )
