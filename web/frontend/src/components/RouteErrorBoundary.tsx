@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 import { PageState } from './PageState'
+import { Button } from './ui/button'
 
 interface Props {
   children: ReactNode
@@ -26,10 +27,11 @@ export class RouteErrorBoundary extends Component<Props, State> {
   override render(): ReactNode {
     if (this.state.failed) {
       return (
-        <PageState
-          message="この画面を表示できませんでした"
-          title="ページを再読み込みしてください。改善しない場合は時間をおいて再度お試しください"
-        />
+        <PageState message="この画面を表示できませんでした">
+          <Button className="mt-4" onClick={() => window.location.reload()} type="button" variant="outline">
+            ページを再読み込み
+          </Button>
+        </PageState>
       )
     }
     return this.props.children
