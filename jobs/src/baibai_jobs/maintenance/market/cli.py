@@ -31,6 +31,7 @@ from baibai_engine.machine_analysis.observations.financials.edinet_metrics.servi
 )
 from baibai_engine.machine_analysis.observations.financials.edinet_reader import EDINETReader
 from baibai_engine.primitives.dates import parse_iso_date as _parse_iso_date
+from baibai_engine.storage.paths import MARKET_DB_PATH
 from baibai_engine.storage.sqlite.source_cache.schema import SQLiteSchemaError
 from baibai_jobs.maintenance.edinet_extraction import (
     refresh_edinet_facts_command,
@@ -39,11 +40,7 @@ from baibai_jobs.maintenance.edinet_extraction import (
 from baibai_jobs.maintenance.market.cache import (
     invalidate_coverage_command,
 )
-from baibai_jobs.maintenance.market.config import (
-    DEFAULT_SQLITE_CACHE_DIR,
-    ConfigError,
-    SourceMaintenanceConfig,
-)
+from baibai_jobs.maintenance.market.config import ConfigError, SourceMaintenanceConfig
 from baibai_jobs.maintenance.market.delisting_cli import (
     build_saved_tender_offer_exits_command,
     build_tender_offer_exits_command,
@@ -56,6 +53,14 @@ from baibai_jobs.maintenance.market.disclosures_cli import (
 from baibai_jobs.maintenance.source_refresh.edinet import EDINETRefresh
 
 
+def _add_market_store(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--sqlite-path",
+        default=str(MARKET_DB_PATH),
+        help="SQLite cache path (default: %(default)s)",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs maintain-market")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -66,11 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rebuild_lists_parser.add_argument("--start", required=True, help="first date (YYYY-MM-DD)")
     rebuild_lists_parser.add_argument("--end", required=True, help="last date (YYYY-MM-DD)")
-    rebuild_lists_parser.add_argument(
-        "--sqlite-path",
-        default=str(DEFAULT_SQLITE_CACHE_DIR / "market.sqlite"),
-        help=f"SQLite cache path (default: {DEFAULT_SQLITE_CACHE_DIR}/market.sqlite)",
-    )
+    _add_market_store(rebuild_lists_parser)
 
     rebuild_jpx_parser = subparsers.add_parser(
         "rebuild-jpx-snapshot",
@@ -128,21 +129,13 @@ def build_parser() -> argparse.ArgumentParser:
         "refresh-tse-capital-policy",
         help="fetch and save the TSE capital-policy workbook, then rebuild its observations",
     )
-    capital_policy_parser.add_argument(
-        "--sqlite-path",
-        default=str(DEFAULT_SQLITE_CACHE_DIR / "market.sqlite"),
-        help=f"SQLite cache path (default: {DEFAULT_SQLITE_CACHE_DIR}/market.sqlite)",
-    )
+    _add_market_store(capital_policy_parser)
 
     delistings_parser = subparsers.add_parser(
         "refresh-jpx-delistings",
         help="capture the linked JPX delisting pages and replace the observed view",
     )
-    delistings_parser.add_argument(
-        "--sqlite-path",
-        default=str(DEFAULT_SQLITE_CACHE_DIR / "market.sqlite"),
-        help=f"SQLite cache path (default: {DEFAULT_SQLITE_CACHE_DIR}/market.sqlite)",
-    )
+    _add_market_store(delistings_parser)
 
     for name, help_text in (
         ("build-tender-offer-exits", "derive tender-offer exits from stored EDINET archives"),
@@ -154,11 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
             required=True,
             help="latest delisting date to resolve (YYYY-MM-DD)",
         )
-        exits_parser.add_argument(
-            "--sqlite-path",
-            default=str(DEFAULT_SQLITE_CACHE_DIR / "market.sqlite"),
-            help=f"SQLite cache path (default: {DEFAULT_SQLITE_CACHE_DIR}/market.sqlite)",
-        )
+        _add_market_store(exits_parser)
         if name == "build-tender-offer-exits":
             exits_parser.add_argument(
                 "--saved-input",
@@ -183,11 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--end",
         help="restrict to coverage windows overlapping to this date (YYYY-MM-DD)",
     )
-    invalidate_parser.add_argument(
-        "--sqlite-path",
-        default=str(DEFAULT_SQLITE_CACHE_DIR / "market.sqlite"),
-        help=f"SQLite cache path (default: {DEFAULT_SQLITE_CACHE_DIR}/market.sqlite)",
-    )
+    _add_market_store(invalidate_parser)
 
     return parser
 
