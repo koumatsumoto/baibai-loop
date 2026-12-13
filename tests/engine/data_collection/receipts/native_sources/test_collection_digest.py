@@ -79,14 +79,27 @@ def test_native_confirmation_reads_its_complete_proof_once_per_clock(tmp_path, m
         return collection_digest(connection, source_id, checked_at)
 
     monkeypatch.setattr(confirmations, "collection_digest", count_scan)
-    with closing(initialize_database(tmp_path / "source.sqlite")) as connection, connection:
-        for hours, days in ((0, DAYS), (1, DAYS[1:])):
+    with closing(initialize_database(tmp_path / "source.sqlite")) as connection:
+        statements = []
+        connection.set_trace_callback(statements.append)
+        # Fresh and withdrawn rows start the transaction; a wholly unchanged recheck does not.
+        for hours, days, anchor_rechecks in ((0, DAYS, 0), (1, DAYS[1:], 0), (2, DAYS[1:], 1)):
             fetched_at = CLOCK + timedelta(hours=hours)
-            confirm_source_response(
-                connection,
-                source_id=SOURCE,
-                fetched_at=fetched_at,
-                records_by_day={day: [{"value": SOURCE}] for day in days},
+            statements.clear()
+            with connection:
+                confirm_source_response(
+                    connection,
+                    source_id=SOURCE,
+                    fetched_at=fetched_at,
+                    records_by_day={day: [{"value": SOURCE}] for day in days},
+                )
+            assert (
+                sum(
+                    sql.startswith("SELECT payload FROM economic_source_records WHERE ")
+                    and "COALESCE" not in sql
+                    for sql in statements
+                )
+                == anchor_rechecks
             )
             checked = fetched_at.isoformat(timespec="microseconds")
             expected.append((SOURCE, checked))
@@ -96,6 +109,47 @@ def test_native_confirmation_reads_its_complete_proof_once_per_clock(tmp_path, m
                     "SELECT * FROM economic_source_collection_confirmations"
                 ).fetchone()
             ) == (SOURCE, checked, collection_digest(connection, SOURCE, checked))
+
+
+def test_native_confirmation_rechecks_period_anchor_without_transaction(tmp_path):
+    path = tmp_path / "source.sqlite"
+    observed_at = DAYS[0]
+    records = [{"value": SOURCE}]
+    checked = CLOCK.isoformat(timespec="microseconds")
+    with closing(initialize_database(path)) as initial, initial:
+        assert initial.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        confirm_source_response(
+            initial, source_id=SOURCE, fetched_at=CLOCK, records_by_day={observed_at: records}
+        )
+
+    with (
+        closing(sqlite3.connect(path, autocommit=True)) as connection,
+        closing(sqlite3.connect(path)) as competitor,
+    ):
+
+        def replace_anchor(cursor, row):
+            if tuple(column[0] for column in cursor.description) == ("fetched_at", "payload"):
+                # Change the anchor in a separate WAL writer after the initial read.
+                with competitor:
+                    competitor.execute(
+                        "UPDATE economic_source_records SET payload=? "
+                        "WHERE source_id=? AND observed_at=? AND fetched_at=?",
+                        (b"replaced anchor", SOURCE, observed_at.isoformat(), checked),
+                    )
+            return row
+
+        connection.row_factory = replace_anchor
+        with pytest.raises(ValueError, match="does not match its adopted source receipt"):
+            confirm_snapshot(
+                connection,
+                source_id=SOURCE,
+                observed_at=observed_at,
+                fetched_at=CLOCK + timedelta(hours=1),
+                records=records,
+            )
+        assert connection.execute(
+            "SELECT checked_at FROM economic_source_record_confirmations"
+        ).fetchone() == (checked,)
 
 
 def test_native_confirmation_rechecks_proof_if_no_write_transaction(tmp_path, monkeypatch):

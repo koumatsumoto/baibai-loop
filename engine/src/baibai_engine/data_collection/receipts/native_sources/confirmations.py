@@ -67,6 +67,8 @@ def confirm_snapshot(
         retain_unchanged.reset(token)
     key = (source_id, observed_at.isoformat())
     checked_at = fetched_at.astimezone(UTC).isoformat(timespec="microseconds")
+    # An open transaction protects the selected anchor until the confirmation upsert.
+    protected_anchor = connection.in_transaction
     adopted = connection.execute(
         "SELECT fetched_at, payload FROM economic_source_records "
         "WHERE source_id=? AND observed_at=? AND fetched_at=?",
@@ -85,9 +87,10 @@ def confirm_snapshot(
     assert adopted is not None
     if str(adopted[0]) > checked_at:
         raise ValueError("native confirmation predates the latest retained source receipt")
-    save_confirmation(
+    _merge_confirmation(
         connection,
         (*key, checked_at, str(adopted[0]), hashlib.sha256(adopted[1]).hexdigest()),
+        verify_saved_digest=not protected_anchor,
     )
     return changed
 
