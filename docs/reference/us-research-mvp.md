@@ -33,7 +33,7 @@ SECのCIKと最新の提出表紙で発行体・上場市場・普通株クラ�
 買戻しや株式発行が一株価値を左右する場合は、[CFと終期資本](stock-assessment.md#capital-bridge)に従う。承認枠と実行を分け、同じ期間の実際の支出・調達額と普通株数の増減を原典で照合する。現金と株数の変化を終価にどう反映したかを示す。保有を続ける株主への分配に買戻し額を加えない。
 集中が採否を左右する場合は、[事業集中の比較](stock-assessment.md#business-concentration)に従う。
 
-CompanyFactsの反映を待たず、受領済みの10-Q・10-Kとその訂正のうち、指定した1件の本文を新しい私有ファイルに取り出す。
+指定した提出番号・期末に対応するSubmissions・提出索引・本文を現在の保存情報で照合でき、いずれも締切までに受領していれば、CompanyFactsの反映を待たず、10-Q・10-Kまたはその訂正の本文を1件だけ新しい私有ファイルに取り出せる。
 
    ```bash
    uv run --offline python -m tools.experiments.us_research_report sec-filing \
