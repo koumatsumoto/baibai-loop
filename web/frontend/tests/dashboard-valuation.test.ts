@@ -433,11 +433,10 @@ describe('Dashboard valuation display', () => {
         warnings: [],
       })),
     ))
-    expect(html).toContain('株価基準')
-    expect(html).toContain('2026-09-24')
+    expect(html.match(/株価基準/g)).toHaveLength(1)
+    expect(html).toContain('株価基準 <time dateTime="2026-09-24">2026-09-24</time>')
     expect(html).toContain('8255')
     expect(html).toContain('未評価')
-    expect(html).toContain('取得')
     expect(html).toContain('平均取得')
     expect(html).toContain('終値')
     expect(html).not.toContain('現在')
