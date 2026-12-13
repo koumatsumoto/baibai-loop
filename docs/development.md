@@ -19,10 +19,10 @@ cd baibai-loop
 `setup-dev.sh` はリポジトリ用の Python・uv・依存を [.python-version](../.python-version)・[pyproject.toml](../pyproject.toml)・[uv.lock](../uv.lock) に従って用意する。`.env` や本番storeは読まない。
 
 ```bash
-bash tools/setup-dev.sh
-source .cache/dev/env.sh
-uv run baibai-engine --help
-uv run baibai-jobs --help
+bash tools/setup-dev.sh &&
+  source .cache/dev/env.sh &&
+  uv run baibai-engine --help &&
+  uv run baibai-jobs --help
 ```
 
 新しいシェルでは `env.sh` を再度読み込み、作業コピーを移動したらsetupをやり直す。Chromiumを使う検証ではsetupに `--with-browser` を付ける。
