@@ -9,7 +9,7 @@
 - **時計**: 対象日/会計期、公表/訂正、実受領、入力cutoff、評価時刻を分ける。未知日を受領日で埋めず、Web Archiveの原URL/captureも当時公表の証明にしない。保存入力identityをas-of/latest headで代用しない。固定snapshotは未保持vintage/intradayまでの完全PITではない。
 - **比較**: 期間・会計scope・通貨/単位・株式basisを揃え、原値・定義・時計・参照を保つ。加工/転載/再受領を独立証拠、有限fixture/coverageを全市場・将来収益の実証にしない。後日訂正と当時既知を分ける。
 - **不足**: 未取得・失敗・取得済み空・partial・正常null・比較不能・明示0を分ける。新期/訂正の不足を旧版・別期・別basisで埋めず、影響を依存値へ局所化する。障害を不存在、固定object破損を正常欠測にせず、原額/独立観測を残す。
-- **代替**: 継続障害時に期間・定義・値が複数経路で一致した場合だけ、一次未確認を明示して二次配信を採る。単一値・不一致・一時障害で代用せず、AI転記でstoreを埋めない。実装・受領・公開・切替・計算可能は別である。
+- **補助資料**: [原典と第三者の見解を分けて使う](stock-assessment.md#観測と根拠)。AI転記でstoreを埋めない。実装・受領・公開・切替・計算可能は別である。
 
 [経済catalog](../../engine/src/baibai_engine/data_collection/catalog.yaml)は経済の取得範囲で全L1一覧ではない。他sourceの入口は[取得/復旧](../../jobs/OPERATIONS.md#sources)を参照する。
 
