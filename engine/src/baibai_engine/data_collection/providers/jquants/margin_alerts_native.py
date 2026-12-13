@@ -19,7 +19,9 @@ from baibai_engine.storage.objects.r2 import ObjectStore
 PREFIX = "l1/jquants/margin-alerts/v1/"
 HEAD_KEY = PREFIX + "head.json"
 FORMAT = "jquants-margin-alerts-native-v1"
-_CONTRACT = FullDayContract("margin_alerts", PREFIX, FORMAT, query_date_format="%Y-%m-%d")
+_CONTRACT = FullDayContract(
+    "margin_alerts", PREFIX, FORMAT, query_date_format="%Y-%m-%d", response_day_key="PubDate"
+)
 
 
 class MarginAlertsAttempt(FullDayAttempt):
