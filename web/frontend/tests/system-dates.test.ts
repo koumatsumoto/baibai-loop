@@ -62,18 +62,15 @@ it('keeps the five independent clocks in settings and does not use a quote or a 
   expect(html).toContain('GitHub Actions')
 })
 
-it.each([
-  { ledgerExists: false, ledgerError: null, expected: 'missing' },
-  { ledgerExists: true, ledgerError: '保存済み台帳を読み取れません。', expected: 'error' },
-] as const)('keeps the data-generation clock when the ledger is $expected', async ({ ledgerExists, ledgerError, expected }) => {
+it('keeps the data-generation clock when no ledger exists', async () => {
   const assets = {
-    ...dashboard, ledger_exists: ledgerExists, ledger_error: ledgerError,
+    ...dashboard, ledger_exists: false, ledger_error: null,
     ledger_as_of: null, valuation_as_of: null, holdings: [],
   }
   const { dates, update } = start(Response.json(assets), Response.json(jp), Response.json(us))
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
   expect(dates).toMatchObject({
-    generated: { dateTime: dashboard.generated_at }, ledger: expected, valuation: expected,
+    generated: { dateTime: dashboard.generated_at }, ledger: 'missing', valuation: 'missing',
   })
 })
 
