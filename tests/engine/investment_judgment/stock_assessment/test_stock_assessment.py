@@ -3,7 +3,7 @@
 import sqlite3
 from contextlib import closing
 from copy import deepcopy
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -26,7 +26,6 @@ from baibai_engine.investment_judgment.stock_assessment.document import (
     UnpublishedAssessment,
     assessment_core_hash,
     assessment_valuation_context,
-    current_price_projection,
     evaluate_assessment,
 )
 from baibai_engine.investment_judgment.stock_assessment.store import (
@@ -530,29 +529,10 @@ def test_required_rate_change_requires_a_new_core_review():
     )
 
 
-def test_current_projection_same_day_guards_and_origin_context_are_separate():
+def test_original_valuation_context_uses_the_recorded_price():
     document, review = pair_payload()
     typed = StockAssessmentDocument.model_validate(document)
     original = assessment_core_hash(typed)
-    args = dict(
-        price_yen=Decimal(1000),
-        price_as_of=date(2026, 10, 14),
-        as_of=date(2026, 10, 14),
-        basis_confirmed=True,
-        max_quote_age_days=7,
-    )
-    projected = current_price_projection(typed, **args)
-    assert projected["base"]["annualized_return_pct"] == 10
-    assert projected["downside"]["annualized_return_pct"] == -30
-    for changes in (
-        dict(as_of=date(2026, 10, 15)),
-        dict(basis_confirmed=False),
-        dict(price_as_of=date(2026, 10, 6)),
-        dict(price_as_of=date(2026, 10, 15)),
-        dict(price_basis="last_close_adjusted"),
-        dict(price_yen=None),
-    ):
-        assert current_price_projection(typed, **(args | changes)) is None
     context = assessment_valuation_context(typed, evaluation(document, review))
     assert context["price_context"] == "assessment_snapshot"
     assert context["price_yen"] == 1100
@@ -563,21 +543,16 @@ def test_current_projection_same_day_guards_and_origin_context_are_separate():
     ("terminal", "total_return", "delayed_annual"),
     [("700", -30, -16.334), ("0", -100, -100)],
 )
-def test_current_projection_delay_preserves_total_loss_and_assessment_horizon(
+def test_valuation_context_delay_preserves_total_loss_and_assessment_horizon(
     terminal, total_return, delayed_annual
 ):
     raw, _ = pair_payload()
+    raw["input_snapshot"]["facts"][0]["value"] = 1000
     raw["valuation"]["downside"]["terminal_value_per_share_yen"] = terminal
     document = StockAssessmentDocument.model_validate(raw)
     original = assessment_core_hash(document)
-    result = current_price_projection(
-        document,
-        price_yen=Decimal(1000),
-        price_as_of=date(2026, 10, 14),
-        as_of=date(2026, 10, 14),
-        basis_confirmed=True,
-        max_quote_age_days=7,
-    )
+    result = assessment_valuation_context(document, evaluation(raw))
+    assert result is not None
     assert result["downside"]["total_value_yen"] == int(terminal)
     assert result["downside"]["total_return_pct"] == total_return
     assert result["downside"]["annualized_return_pct"] == total_return

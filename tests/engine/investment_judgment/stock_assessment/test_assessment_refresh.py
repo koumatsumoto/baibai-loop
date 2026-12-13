@@ -18,10 +18,15 @@ from tests.helpers.assessment_v1 import (
 from baibai_engine.investment_judgment.independent_review.contracts import (
     AssessmentReview,
 )
+from baibai_engine.investment_judgment.stock_assessment.calculation import (
+    CalculationInput,
+    PriceComparisonInput,
+    calculate,
+)
 from baibai_engine.investment_judgment.stock_assessment.document import (
     StockAssessmentDocument,
     UnpublishedAssessment,
-    current_price_projection,
+    assessment_valuation_context,
     evaluate_assessment,
 )
 from baibai_engine.investment_judgment.stock_assessment.refresh import scaffold_assessment_refresh
@@ -165,24 +170,15 @@ def test_same_day_reuses_original_immutable_pair_without_new_publication(connect
         connection, assessment_id(), document, review, published_at=NOW
     )
     first_hash = pair.core_sha256
-    args = dict(
-        price_as_of=date(2026, 10, 14),
-        as_of=date(2026, 10, 14),
-        basis_confirmed=True,
-        max_quote_age_days=7,
+    numbers = calculate(
+        CalculationInput(
+            input_snapshot=pair.document.input_snapshot,
+            valuation=pair.document.valuation,
+            price_comparison=PriceComparisonInput(price_yen=Decimal(1000)),
+        )
     )
-    assert (
-        current_price_projection(pair.document, price_yen=Decimal(1100), **args)["base"][
-            "annualized_return_pct"
-        ]
-        == 0
-    )
-    assert (
-        current_price_projection(pair.document, price_yen=Decimal(1000), **args)["base"][
-            "annualized_return_pct"
-        ]
-        == 10
-    )
+    assert numbers["projection_numbers"]["base"]["annualized_return_pct"] == 0
+    assert numbers["price_comparison_numbers"]["base"]["annualized_return_pct"] == 10
     assert load_reviewed_assessment(connection, pair.assessment_id).core_sha256 == first_hash
     assert connection.execute("SELECT count(*) FROM stock_assessment").fetchone()[0] == 1
 
@@ -266,17 +262,7 @@ def test_unknown_future_distribution_stays_unresolved_without_zero_fill(prior, c
     assert pair.document.valuation.base is None
     assert pair.document.valuation.horizon_months is None
     assert pair.evaluation.assessment_readiness == "ready"
-    assert (
-        current_price_projection(
-            pair.document,
-            price_yen=Decimal(1000),
-            price_as_of=date(2026, 10, 14),
-            as_of=date(2026, 10, 14),
-            basis_confirmed=True,
-            max_quote_age_days=7,
-        )
-        is None
-    )
+    assert assessment_valuation_context(pair.document, pair.evaluation) is None
 
 
 @pytest.mark.parametrize("field", ["core_sha256", "review_id", "assessment_id"])
