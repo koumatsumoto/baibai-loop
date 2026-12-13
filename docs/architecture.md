@@ -1,10 +1,10 @@
 # アーキテクチャ
 
-[資産を増やすための投資方針](doctrine.md)を、広く割安候補を探す日次処理と、企業と市場の材料から現在価格での割安度と期待する見返りを確かめる調査に分けて実装する。本書は人間・AIの開発者が、ある判断を変えたいとき、その入力・責務・変更先をたどるための案内である。
+[投資方針](doctrine.md)を実装するための、入力・責務・変更先の案内。
 
 ## 情報と判断の流れ
 
-割安分析には二つの仕事がある。**スクリーニング**は多くの会社から「なぜ現在の価格が安いかもしれないか」という問いを拾う。**リサーチ**は、その問いを一次資料で確かめ、反証を探し、普通株主に帰属する価値を見積もる。前者だけで割安とは結論しない。後者では同じ時点の一株の価格に対し、市場のモメンタムや金利などがその企業の収益・評価倍率に与える影響も含め、期間内に見込む損益を比べる。通常の出力は、その価格から利益を得る確からしさ、利益と損失の幅（リスクリワード）、期待する見返りとその根拠であり、売買指示ではない。保有や余力によって結論が変わるなら、企業の評価に注文条件が混ざっている。
+**スクリーニング**は「なぜ今の株価が安いかもしれないか」という問いを広く拾う。**リサーチ**はその問いを一次資料で検証し、反証も踏まえて普通株主に帰属する価値を見積もる。前者だけで割安とは結論しない。
 
 | 流れ | 受け取るもの → 次に渡すもの | この段階では決めないこと |
 | --- | --- | --- |
@@ -14,19 +14,19 @@
 | 評価 → **銘柄評価の公開** | [銘柄評価](../engine/src/baibai_engine/opportunities/)は、独立査読した本文を市場別に保存・公開する。 | 実際に売買するか、いくら投じるか、どう保有を組み合わせるかは本人が決める。発注はしない。 |
 | 人間の報告 → **台帳・表示** | 本人が確認した取引・入出金 → 台帳・保有・成績の[表示](../web/README.md#表示の意味)。 | 評価から注文・約定・資金移動を推測しない。 |
 
-たとえば「利益回復が株価に織り込まれていないのでは」という問いなら、L1が開示と価格を保持し、L2が財務・成長の観測から調査先を見つける。L3は一時益を除いても普通株主に現金が残るかを調べる。回復しても既に価格に織り込まれていれば割安とはしない。例えば借換金利が上がれば回復時に残る現金も見直す。確率を裏付けられなければ、見かけの期待値を作らず、条件と損益幅を示す（[期待値と必要勝率の読み方](doctrine.md#fact-analysis-separation)）。一株価値に対して価格が安ければ、すでに保有していても割安と示す。逆に、候補に載らなかったことは、銘柄指定の調査を退ける理由にはならない。
+たとえば「利益回復が株価に織り込まれていないのでは」という問いなら、L1が開示と価格を保持し、L2が財務・成長の観測から調査先を見つける。L3は一時益を除いても普通株主に現金が残るかを調べる。回復しても既に価格に織り込まれていれば割安とはしない。借換金利が上がれば回復時に残る現金も見直す。一株価値に対して価格が安ければ、すでに保有していても割安と示す。逆に、候補に載らなかったことは、銘柄指定の調査を退ける理由にはならない。
 
 ### 現在の解析モデル
 
-市場環境・世界の動向（GI）と個社の見通しは、[七つの観点](reference/stock-assessment.md#analysis-domain-integration)から**一つの銘柄の期待値**に結び付ける。多くの銘柄が共有する反復可能な市場観測はL2、金利や業界需要がこの会社の利益・倍率・シナリオの確からしさにどう伝わるかはL3が扱う。個社を先にL2で見つけて市場条件をL3で照合しても、市場変化から影響を受ける企業を探してもよい。GIを先に完了する工程や、七つの得点を足す規則は置かない。
+市場環境・世界の動向（GI）と個社の見通しを[七つの観点](reference/stock-assessment.md#analysis-domain-integration)から調べ、**条件別の一株損益と、現在価格で割安かどうかの判断**に結び付ける。確率の根拠があるときだけ[期待収益率](doctrine.md#fact-analysis-separation)を示す。多くの銘柄が共有する反復可能な市場観測はL2、金利や業界需要がこの会社の利益・倍率・シナリオの確からしさにどう伝わるかはL3が扱う。個社を先にL2で見つけて市場条件をL3で照合しても、市場変化から影響を受ける企業を探してもよい。GIを先に完了する工程や、七つの得点を足す規則は置かない。
 
-- **日本株**：企業財務、企業成長、テクニカル、外部評価、市場環境が日次の生成対象。個社と市場全体の観測は分ける。[数値外部評価](../jobs/OPERATIONS.md#external-assessment-acquisition)と[業種の相対動向](reference/model-observations.md#米国の半導体と広域市場の相対動向)は用途が異なる。TradingViewの個社観測や、産業・社会の変化が特定の企業に及ぼす影響は必要に応じてL3で調べる。実装済みの日次五モデルと、L3が個社を説明する七観点は同じものではない。
-- **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。同じ立会に対応するSEC入力を[価格取得の対象銘柄ごとに照合](../jobs/src/baibai_jobs/integration/us_technical_publication.py)し、成長・営業回復からも候補を探す。一覧全体の一致は求めない。テクニカルだけでも発行できるため、[世代の更新](../jobs/OPERATIONS.md#米国株の日次入力)と[財務を調べた範囲](reference/screening-runtime.md#入力不足と品質)を分けて読む。
+- **日本株**：企業財務、企業成長、テクニカル、外部評価、市場環境が日次の生成対象。個社と市場全体の観測は分ける。[数値外部評価](../jobs/OPERATIONS.md#external-assessment-acquisition)と[国内の業種比較](reference/model-observations.md#relative-market-comparison)は用途が異なる。TradingViewの個社観測や、産業・社会の変化が特定の企業に及ぼす影響は必要に応じてL3で調べる。実装済みの日次五モデルと、L3が個社を説明する七観点は同じものではない。
+- **米国株**：テクニカルには分割調整済み日足、価格との比較には無調整SIP日足を使う。同じ立会に対応するSEC入力を[価格取得の対象銘柄ごとに照合](../jobs/src/baibai_jobs/integration/us_technical_publication.py)し、成長からも候補を探す。一覧全体の一致は求めない。発行体全体の時価総額がなく、営業利益の改善額を時価に対して測れない場合は、候補とは別に入力不足から回復の手がかりを調べる。テクニカルだけでも発行できるため、[世代の更新](../jobs/OPERATIONS.md#米国株の日次入力)と[財務を調べた範囲](reference/screening-runtime.md#入力不足と品質)を分けて読む。[米国の半導体と広域市場の比較](reference/model-observations.md#米国の半導体と広域市場の相対動向)は市場の補助材料として使う。
 - **判断の進め方**：[日米の候補から調べる](../jobs/OPERATIONS.md#reviewed-opportunities)か、指定銘柄を直接調べる。銘柄指定では選抜実績を要求しない。市場全体の判断を別に保存することも前提ではない。いずれも[同じ本文を独立査読した銘柄評価](../engine/src/baibai_engine/opportunities/model.py)を公開する。
 
 ### 現在の判断に必要なものだけを残す
 
-現在の計算に使う価格・財務の観測履歴は保つが、古い判断・報告・スナップショットを再現するための状態や互換処理は持たない。取扱銘柄一覧は**いま何を取得するか**を決める資料で、過去または現在の一覧との照合を保存・読取・銘柄評価の条件にしない。実行条件が未確認でも、すでに確かめた価格や調査の根拠まで捨てない。
+現在の計算に使う価格・財務の観測履歴は保つが、古い判断・報告・スナップショットを再現するための状態や互換処理は持たない。取扱銘柄一覧は**いま何を取得するか**を決め、[表示名・業種](reference/model-observations.md#source-owners)や市場の最新の構成を確かめる資料。過去の一覧を復元せず、一覧との照合を原本の保存・読取・銘柄評価の条件にしない。実行条件が未確認でも、すでに確かめた価格や調査の根拠まで捨てない。
 
 ## 変更する場所
 
@@ -35,7 +35,7 @@
 | 取得範囲、受領、失敗後の再開 | [provider・受領](../engine/src/baibai_engine/data_collection/)／[取得Jobs](../jobs/src/baibai_jobs/acquisition/) | L1は受領内容と時計を持つ。規格化した値で原本を置き換えない。 |
 | 原本の抽出・比較値 | [観測](../engine/src/baibai_engine/machine_analysis/observations/)／[解析モデル](../engine/src/baibai_engine/machine_analysis/models/) | 観測は出典・期間・範囲・精度を持ち、モデルが計算する。[値の読み方](reference/model-observations.md)には経済的な意味と限界を置く。 |
 | 分析入力と索引の固定 | [経済L1](../jobs/src/baibai_jobs/integration/economic_sources.py)・[市場受領](../jobs/src/baibai_jobs/integration/sources.py) → [モデルと索引](../jobs/src/baibai_jobs/integration/models.py) | [JPのモデル入力](../engine/src/baibai_engine/machine_analysis/generation/inputs.py)と[索引の構築](../engine/src/baibai_engine/machine_analysis/screening/policies/discovery.py)は別。生成中に提供元へ取り直さず、表示や個社照会で再選抜しない。日次の実行・再開は[運用手順](../jobs/OPERATIONS.md#daily)。 |
-| 銘柄評価の執筆・保存 | [評価CLI](../engine/src/baibai_engine/cli/opportunity.py) → [評価と査読](../engine/src/baibai_engine/opportunities/model.py) → [現行評価の保存・読取](../engine/src/baibai_engine/opportunities/store.py) | 日米とも市場・銘柄・株式クラスに対応する査読済みの評価を読む。候補順位を割安判定に変換せず、台帳・口座を経由しない。 |
+| 銘柄評価の執筆・保存 | [評価CLI](../engine/src/baibai_engine/cli/opportunity.py) → [評価と査読](../engine/src/baibai_engine/opportunities/model.py) → [現行評価の保存・読取](../engine/src/baibai_engine/opportunities/store.py) | 日米とも市場・銘柄・株式クラスに対応する査読済みの評価を読む。掲載順や該当数を割安判定に変換せず、台帳・口座を経由しない。 |
 | 約定・cash・保有・成績 | [台帳](../engine/src/baibai_engine/portfolio/ledger/) → [保有](../engine/src/baibai_engine/portfolio/holdings/)・[成績](../engine/src/baibai_engine/portfolio/performance/) | 報告された事実を保ち、銘柄の評価や調査完了と混ぜない。 |
 | 保存・公開・表示 | [保存機構](../engine/src/baibai_engine/storage/)／[Machineの切替](../jobs/src/baibai_jobs/publication/machine_current.py)／[Webの表示生成と配信](../web/README.md#データの流れ) | storageはSQLite・snapshot・条件付き転送を担当し、採否や業務規則を決めない。公開と表示はデータの正本を決める処理と保存済みデータを読む処理に分ける。 |
 
