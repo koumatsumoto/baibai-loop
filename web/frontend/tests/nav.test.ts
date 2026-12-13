@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { OpportunityItem, OpportunityView } from '../src/api/types'
 
 import { AppShell } from '../src/components/AppShell'
-import { ACTIONS_URL, shouldStartAtTop } from '../src/lib/nav'
+import { ACTIONS_URL, reportFocusTarget, shouldStartAtTop } from '../src/lib/nav'
 import { applicationRoutes } from '../src/routes'
 
 describe('shared primary navigation', () => {
@@ -105,6 +105,24 @@ describe('ACTIONS_URL', () => {
 })
 
 describe('deep links into the current market publication', () => {
+  it.each([false, true])('restores the countercase rather than the report top on history return (same report: %s)', same => {
+    const heading = {}
+    const panel = { querySelector: (selector: string) => selector === '#countercase' ? heading : null } as unknown as HTMLElement
+    expect(reportFocusTarget(panel, '#countercase', NavigationType.Pop, same)).toBe(heading)
+  })
+
+  it('keeps ordinary history restoration and mobile report selection independent', () => {
+    const panel = {} as HTMLElement
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) })
+    try {
+      expect(reportFocusTarget(panel, '', NavigationType.Pop, true)).toBeNull()
+      expect(reportFocusTarget(panel, '', NavigationType.Pop, false)).toBe(panel)
+      expect(reportFocusTarget(panel, '', NavigationType.Push, true)).toBe(panel)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   async function renderPublication(path: string, view: OpportunityView) {
     // SSR cannot run the page's fetch effect. Provide its completed state only;
     // route matching, search parameters, document order, and links are the real page.
