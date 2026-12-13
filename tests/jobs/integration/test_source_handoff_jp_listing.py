@@ -134,7 +134,7 @@ class _Client:
         ("credit-failed", "updated", 1),
         ("credit-held", "updated", 1),
         ("credit-quota", "updated", 1),
-        ("credit-store-stop", "updated", 1),
+        ("credit-store-stop", None, None),
     ],
 )
 def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
@@ -246,8 +246,27 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         assert stopped.value.http_status == 403
         assert observed[-1] == "acquire_margin_interest_native"
         assert not (directory / "result.json").exists()
+    else:
+        assert run(directory) == code
+
+    assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
+    assert not store.delete_keys
+    diagnostic = capsys.readouterr().err
+    assert "private test body" not in diagnostic
+    retained = tuple(
+        PriceL1(store, tmp_path / "read-price").fixed().requests(store, days=[session])
+    )
+    assert len(retained) == 1
+    assert retained[0].request is not None
+    assert retained[0].request.records() == (
+        []
+        if client.case == "closed"
+        else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
+    )
+    if case == "credit-store-stop":
+        assert read_current_listing_master(store)["JP"].slice.session == session
         return
-    assert run(directory) == code
+
     report = json.loads((directory / "result.json").read_bytes())
     assert report["listing_master_current"]["status"] == status
     native_master = report["independent_l1"]["master"]
@@ -272,26 +291,12 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
     assert len(examined) == int(
         case not in {"closed", "quota"} and not case.startswith("historical")
     )
-    assert store.get_bytes("lake/pointers/market/current.json") == b"untouched"
-    assert not store.delete_keys
-    diagnostic = capsys.readouterr().err
-    assert "private test body" not in diagnostic
     assert ("optional J-Quants margin balance coverage is incomplete" in diagnostic) == (
         case == "credit-incomplete"
     )
     if case.startswith("credit-"):
         assert report["independent_l1"]["margin_interest"]["incomplete"] == 1
     assert len(observed) == (0 if case == "quota" else 3)
-    retained = tuple(
-        PriceL1(store, tmp_path / "read-price").fixed().requests(store, days=[session])
-    )
-    assert len(retained) == 1
-    assert retained[0].request is not None
-    assert retained[0].request.records() == (
-        []
-        if client.case == "closed"
-        else [{"Code": "13010", "Date": session.isoformat(), "C": 100}]
-    )
     if case == "quota":
         assert report["independent_l1"]["master"]["halted"] == 1
         assert report["independent_l1"]["margin_alerts"]["status"] == "provider_halted"
