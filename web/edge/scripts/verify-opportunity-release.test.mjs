@@ -28,6 +28,32 @@ test('both verified; returns counts and independent stable identifiers, not resp
     market: ['JP', 'US'][i], count: 1, generation: gens[i], assessment_id: ids[i],
   })))
 })
+test('checks both markets in parallel but returns receipts in JP/US order', async () => {
+  const calls = []
+  const jp = Promise.withResolvers()
+  const request = serve()
+  const pending = verifyRelease(expected, fixturePassword, async (url, options) => {
+    const market = url.split('/').pop()
+    const authenticated = !!options.headers.Authorization
+    calls.push([market, authenticated])
+    if (authenticated && market === 'jp') await jp.promise
+    return request(url, options)
+  })
+  await new Promise(setImmediate)
+  jp.resolve()
+  assert.deepEqual(calls, [['jp', false], ['us', false], ['jp', true], ['us', true]])
+  assert.deepEqual((await pending).map(receipt => receipt.market), ['JP', 'US'])
+})
+test('does not send credentials if either market allows anonymous access', async () => {
+  for (const market of ['jp', 'us']) {
+    const calls = []
+    await assert.rejects(verifyRelease(expected, fixturePassword, async (url, options) => {
+      calls.push(!!options.headers.Authorization)
+      return new Response(null, { status: url.endsWith('/' + market) ? 200 : 401 })
+    }), /expected authentication to be required/)
+    assert.deepEqual(calls, [false, false])
+  }
+})
 test('a nonempty 200 or a credible-looking generation in the body is not proof', async () => {
   for (const change of [v => { v.items[0].quote_price = '80.124' }, v => { v.generation = gens[0] },
     v => { v.market = 'JP' }, v => { v.items = [] }, v => { v.status = 'empty' }]) {
