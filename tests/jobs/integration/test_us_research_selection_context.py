@@ -151,6 +151,7 @@ def test_mixed_cli_us_reads_exact_split_and_default_is_still_jp(mixed, capsys, m
     assert candidate["instrument_id"] == expected.instrument_id == f"us:alpaca:{UUID(int=1)}"
     assert (candidate["primary_mic"], candidate["symbol"]) == expected.listing_key
     assert candidate["price_ready"] is True
+    assert candidate["missing_current"] is False
     assert candidate["technical_model"] == replay.models[0].model_dump(mode="json")
     assert _run(db, "--market", "US", "--screening-selection-id", _US, "--generation-id", _GEN) == 0
     assert json.loads(capsys.readouterr().out) == obj
