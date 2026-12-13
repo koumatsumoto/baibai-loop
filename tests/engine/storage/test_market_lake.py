@@ -937,12 +937,20 @@ def test_snapshot_cli_lists_current_commands_and_rejects_unknown_before_io(
     monkeypatch.setattr(snapshot_cli, "open_lake_source", unexpected_io)
     monkeypatch.setattr(snapshot_cli, "inventory", unexpected_io)
     monkeypatch.setattr(snapshot_write_cli, "open_lake", unexpected_io)
+    monkeypatch.setattr(snapshot_write_cli, "open_lake_source", unexpected_io)
     monkeypatch.setattr(snapshot_write_cli, "plan_gc", unexpected_io)
     main = lake_main if entrypoint == "dispatch" else snapshot_write_cli.main
     before = {path: path.read_bytes() if path.is_file() else None for path in tmp_path.rglob("*")}
     if entrypoint == "dispatch":
+        assert main([]) == 0
+        assert commands in capsys.readouterr().out
         assert main(["--help"]) == 0
     else:
+        for arguments in ([], ["inventory"], ["resolve", "--mirror", str(tmp_path)]):
+            with pytest.raises(SystemExit) as raised:
+                main(arguments)
+            assert raised.value.code == 2
+        capsys.readouterr()
         with pytest.raises(SystemExit) as raised:
             main(["--help"])
         assert raised.value.code == 0
@@ -955,6 +963,21 @@ def test_snapshot_cli_lists_current_commands_and_rejects_unknown_before_io(
     assert {
         path: path.read_bytes() if path.is_file() else None for path in tmp_path.rglob("*")
     } == before
+
+
+def test_snapshot_inventory_never_plans_or_applies_gc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from baibai_jobs.publication import snapshot_cli, snapshot_write_cli
+
+    def unexpected_gc(*args: object, **kwargs: object) -> None:
+        pytest.fail("inventory must not enter garbage collection")
+
+    monkeypatch.setattr(snapshot_write_cli, "plan_gc", unexpected_gc)
+    monkeypatch.setattr(snapshot_write_cli, "apply_gc", unexpected_gc)
+    monkeypatch.setattr(snapshot_cli, "inventory", lambda root: {"root": root.name})
+    assert lake_main(["inventory", "--root", str(tmp_path), "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"root": tmp_path.name}
 
 
 def test_every_lake_dataset_states_a_release_policy() -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -28,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
         "inventory",
         help="list object/byte totals and capacity classes in a local mirror",
     )
+    inventory_parser.set_defaults(handler=_read)
     inventory_parser.add_argument(
         "--root",
         type=Path,
@@ -40,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
         "resolve",
         help="resolve one fixed release and print the immutable identity a run would use",
     )
+    resolve_parser.set_defaults(handler=_read)
     resolve_parser.add_argument("--mirror", type=Path, required=True)
     resolve_parser.add_argument(
         "--bucket", help="read manifests from this R2 bucket instead of the local mirror"
@@ -90,33 +93,25 @@ def _resolved_release(args: argparse.Namespace) -> dict[str, JsonValue]:
     }
 
 
-def _read_only_main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+def _read(args: argparse.Namespace) -> int:
     try:
-        if args.command == "inventory":
-            _emit(inventory(args.root), args.format)
-            return 0
-        _emit(_resolved_release(args), args.format)
+        payload = inventory(args.root) if args.command == "inventory" else _resolved_release(args)
+        _emit(payload, args.format)
         return 0
-    except (LakeCredentialError, LakeObjectError, LakeReadError) as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 1
-    except (OSError, ValueError) as error:
+    except (LakeCredentialError, LakeObjectError, LakeReadError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    from baibai_jobs.publication.snapshot_write_cli import WRITE_COMMANDS
-    from baibai_jobs.publication.snapshot_write_cli import main as write_main
-
-    arguments = list(sys.argv[1:] if argv is None else argv)
+    arguments = sys.argv[1:] if argv is None else argv
+    parser = build_parser()
     if not arguments or arguments[0] in {"-h", "--help"}:
-        build_parser().print_help()
+        parser.print_help()
         return 0
-    if arguments[0] in WRITE_COMMANDS:
-        return write_main(arguments)
-    return _read_only_main(arguments)
+    args = parser.parse_args(arguments)
+    handler: Callable[[argparse.Namespace], int] = args.handler
+    return handler(args)
 
 
 if __name__ == "__main__":

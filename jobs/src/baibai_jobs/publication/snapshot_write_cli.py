@@ -50,16 +50,6 @@ from baibai_jobs.publication._snapshot_target import add_release_target, resolve
 from baibai_jobs.publication.datasets import JP_RESEARCH_BALANCES, LAKE_DATASETS, NON_DAILY_DATASETS
 from baibai_jobs.publication.policy import edinet_metrics_contract_is_current
 
-WRITE_COMMANDS = frozenset(
-    {
-        "dehydrate",
-        "gc",
-        "hydrate",
-        "hydrate-for-daily",
-        "hydrate-portfolio",
-    }
-)
-
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="baibai-jobs snapshots")
@@ -71,12 +61,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def add_write_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    for command, help_text in (
-        ("hydrate", "fill a market SQLite store's lake tables from one fixed release"),
-        ("hydrate-for-daily", "prepare a machine store for immediate native model integration"),
-        ("hydrate-portfolio", "fill only portfolio display inputs inside the store's release"),
+    for command, mode, help_text in (
+        ("hydrate", "full", "fill a market SQLite store's lake tables from one fixed release"),
+        (
+            "hydrate-for-daily",
+            "daily",
+            "prepare a machine store for immediate native model integration",
+        ),
+        (
+            "hydrate-portfolio",
+            "portfolio",
+            "fill only portfolio display inputs inside the store's release",
+        ),
     ):
         hydrate = commands.add_parser(command, help=help_text)
+        hydrate.set_defaults(handler=_hydrate, mode=mode)
         hydrate.add_argument("--mirror", type=Path, required=True)
         hydrate.add_argument("--store", type=Path, required=True)
         _add_write_source(hydrate)
@@ -84,6 +83,7 @@ def add_write_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     dehydrate = commands.add_parser(
         "dehydrate", help="empty a market SQLite copy of every row one release already holds"
     )
+    dehydrate.set_defaults(handler=_dehydrate)
     dehydrate.add_argument("--mirror", type=Path, required=True)
     dehydrate.add_argument("--store", type=Path, required=True)
     dehydrate.add_argument(
@@ -92,6 +92,7 @@ def add_write_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
     _add_write_source(dehydrate)
 
     gc = commands.add_parser("gc", help="plan or apply deletion of unreachable objects")
+    gc.set_defaults(handler=_gc)
     gc.add_argument("--mirror", type=Path, required=True)
     gc.add_argument(
         "--apply",
@@ -103,11 +104,8 @@ def add_write_commands(commands: argparse._SubParsersAction[argparse.ArgumentPar
 
 def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
-    if args.command in {"hydrate", "hydrate-for-daily", "hydrate-portfolio"}:
-        return _hydrate(args)
-    if args.command == "dehydrate":
-        return _dehydrate(args)
-    return _gc(args)
+    handler: Callable[[argparse.Namespace], int] = args.handler
+    return handler(args)
 
 
 def _add_write_source(parser: argparse.ArgumentParser) -> None:
@@ -282,11 +280,7 @@ def _hydrate(args: argparse.Namespace) -> int:
                 store=args.store,
                 release=release,
                 bucket=args.bucket,
-                mode={
-                    "hydrate": "full",
-                    "hydrate-for-daily": "daily",
-                    "hydrate-portfolio": "portfolio",
-                }[args.command],
+                mode=args.mode,
                 still_current=still_current,
             )
     except (
