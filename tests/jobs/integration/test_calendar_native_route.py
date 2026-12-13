@@ -128,13 +128,13 @@ def test_schedule_uses_the_same_calendar_snapshot_as_its_acquisition_result(tmp_
     monkeypatch.setattr(calendar, "acquire_calendar_native", correct_after_acquisition)
     assert handoff._acquire_market_l1(DAY, tmp_path / "first")
     first = json.loads((tmp_path / "first/result.json").read_bytes())
-    assert first["acquisition"]["status"] == "skipped_non_business_day"
+    assert first["independent_l1"]["master"] == {"status": "not_required_non_business_day"}
 
     monkeypatch.setattr(calendar, "acquire_calendar_native", acquire)
     store.get_keys.clear()
     assert handoff._acquire_market_l1(DAY, tmp_path / "second")
     second = json.loads((tmp_path / "second/result.json").read_bytes())
-    assert second["acquisition"]["status"] == "native_l1"
+    assert second["independent_l1"]["master"]["incomplete"] == 0
     assert store.get_keys.count(HEAD_KEY) == 2  # window + final handoff; no caller rereads
     assert len(client.calls) == 1  # the correction was already present for the next cycle
 
