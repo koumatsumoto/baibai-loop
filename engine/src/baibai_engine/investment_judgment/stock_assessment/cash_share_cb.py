@@ -398,6 +398,8 @@ def calculate_cash_share_cb(inputs: CashShareCBInput) -> dict[str, object]:
             "settlement_vwap_window_end": inputs.settlement_vwap_window_end.isoformat()
             if inputs.settlement_vwap_window_end
             else None,
+            "existing_shares": existing,
+            "equity_value_yen_with_bond_liability": str(equity),
             "face_cash_yen": str(face * count),
             "face_cash_treatment": "extinguishes_recognized_bond_liability_no_second_deduction",
             "settlement_group_bond_counts": list(groups),
