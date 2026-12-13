@@ -119,6 +119,7 @@ class BookPriceComparison:
 
     def detail(self, ticker: str) -> dict[str, Any]:
         own = self.prices[ticker]
+        basis = own.basis
         sector = self.sectors[ticker]
 
         def comparison(sector_only: bool) -> dict[str, Any]:
@@ -130,7 +131,7 @@ class BookPriceComparison:
             dated = [
                 p for t in others if (p := self.prices.get(t)) and p.price_date == own.price_date
             ]
-            exact = [p.value for p in dated if own.basis is not None and p.basis == own.basis]
+            exact = None if basis is None else [p.value for p in dated if p.basis == basis]
             return {
                 "other_companies": len(others),
                 "same_price_date": {
@@ -139,7 +140,7 @@ class BookPriceComparison:
                 },
                 "same_book_basis": (
                     {"count": len(exact), "median_pbr": median(exact) if exact else None}
-                    if own.basis is not None
+                    if exact is not None
                     else None
                 ),
             }
