@@ -725,7 +725,7 @@ uv run baibai-jobs edinet-archives-native freeze --bucket "${ISOLATED_BUCKET:?}"
 **再抽出**は同じSQLiteで `extract-edinet-facts` を実行する。`--initialize` を付けても継続取得は始まらない。手動取得で新たに複写するZIPは年次対象のXBRLだけ。[固定した一覧と全ZIPの再構築](#zipscopeの通常取得と固定consumer)でも、保存されていない原本は取得しない。`stored_on` は初回保存日（UTC）であり、公表日ではない。抽出失敗や書式未対応による0行と、原本の鮮度は分けて確認する。
 
 <a id="edinet-metrics-revision"></a>
-metric revisionは抽出/選択の意味変更だけで更新し、配置/import/retryやfacts revisionと分ける。隔離copyで保存CSVを再抽出・比較後、同じleaseでfresh pull/hydrate→extract-edinet-metrics→共通公開→固定readback。期待外差/失敗は止め、変更後hydrateや旧copyの本番復元はしない。
+指標の抽出・選択の意味が変わるときだけ metric revision を更新する。配置・import・再試行の変更や facts revision とは分ける。[固定した一覧とZIP](#zipscopeの通常取得と固定consumer)で隔離比較し、想定外の差や失敗があれば止める。切替時は[日次の明示受入](#daily)で公開前に照合し、公開後は[現在の正本](#fixed-release-read)を読み戻す。比較用や旧版のDBで本番を上書きしない。
 
 ### 公開失敗の再開
 
