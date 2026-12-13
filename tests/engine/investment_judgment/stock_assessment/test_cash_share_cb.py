@@ -77,10 +77,13 @@ def test_contract_rounding_with_assumed_adjusted_conversion_price():
     assert result["separate_settlement_vwap"]["delivered_shares"] % 100 == 0
     assert result["separate_settlement_vwap"]["odd_lot_shares_cash_settled"] > 0
     settlement = result["separate_settlement_vwap"]
-    assert (
-        (14773415 + settlement["delivered_shares"]) * Decimal(settlement["terminal_price_yen"])
-        + Decimal(settlement["odd_lot_cash_yen"])
-    ) == pytest.approx(Decimal("39600000000"), abs=Decimal("0.000001"))
+    assert result["existing_shares"] == 14773415
+    assert result["equity_value_yen_with_bond_liability"] == "39600000000"
+    shares = result["existing_shares"] + settlement["delivered_shares"]
+    equity = Decimal(result["equity_value_yen_with_bond_liability"])
+    settled_equity = shares * Decimal(settlement["terminal_price_yen"])
+    odd_lot_cash = Decimal(settlement["odd_lot_cash_yen"])
+    assert settled_equity + odd_lot_cash == pytest.approx(equity, abs=Decimal("0.000001"))
     fixed = result["fixed_point"]
     assert Decimal(fixed["continuous_price_yen"]) == pytest.approx(2610, rel=0.01)
     # Per-bond whole-share rounding gives a two-point oscillation in this case.
