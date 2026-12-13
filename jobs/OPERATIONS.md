@@ -440,7 +440,7 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-economic-sources-current.
 
 H.15はBoardの自動取得用パッケージを1回読み、必要な観測日だけ保存する。空・HTML・拒否を別経路で埋めない。現行パッケージの終了予定（2027-03-31）までに後継の出所・単位・観測日・受領時刻を確認する。
 
-取得窓/空seed/確認はsource別[policy](../engine/src/baibai_engine/data_collection/acquisition/policy.py)に従う。空seedを欠落の自動初期化にせず、一律の短期窓へ狭めない。FRED全CSV・BOJ四半期APIは期間を狭めても通信が減らず、返却された窓外期間も保持する。未返却を撤回/全履歴確認とせず、history_recovery_requiredは別の有限期間/all-historyで回復する。同じ無期間応答を回復用に重ねて処理しない。
+取得窓と確認はsource別[policy](../engine/src/baibai_engine/data_collection/acquisition/policy.py)に従い、欠落を空seedで埋めず一律の短期窓へ狭めない。FRED全CSVとBOJ四半期APIは窓を狭めても通信は減らない。窓外の返却も保存し、日付の穴ごとに同じ応答を取り直さない。FREDの有効な完全CSVから消えた既知日は、元の受領を残して現行値を欠測とする。BOJ四半期で未返却の期は保存済みの行と受領時刻を保ち、明示 `null` と区別する。提供元の撤回や全履歴の充足は断定しない。期間指定できる取得元の `history_recovery_required` は別の有限期間または全履歴で回復する。
 
 FRED成功時のL1は従来のnative行とし、同値は原本を複写せず実確認時計を進め、本文変更・公表時計と分ける。完全応答の期間集合/hashを保ち、headerだけ/短い行を成功としない。GET後のdecode/CSV解析失敗でnative行を作れない場合だけ、requestsのresponse entity bodyを既存economic_source_documentsへ保全し、runは失敗のままにする。HTTP header/圧縮wireや成功応答全文のarchiveではなく、旧原文/時計も復元しない。確認欠落/遅着で通常pushを拒否されたときだけ、fresh正本を基点に実GETする。
 
