@@ -244,7 +244,7 @@ uv run baibai-engine investment-judgment selection-context \
   --screening-selection-id "$SELECTION_ID" --screening-page "$NEXT_PAGE"
 ```
 
-候補を選んだら、同じRuns・世代で個社と関連する業界・市場の観測を読む。銘柄指定なら選抜を経由しない。`SUBJECT` は日本株なら銘柄コード、米国株ならRunsの証券ID。
+同じRuns・世代で個社と関連する業界・市場の観測を読む。銘柄指定に候補入りは不要。`SUBJECT` は日本株の銘柄コード、または米国株の `instrument_id`。米国株のティッカーから探すときは、上の `universe` を必要なページまでたどり、`subjects` の `symbol` と `primary_mic` が一致する行から証券IDを取る。
 
 ```bash
 uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$GENERATION_ID" \
