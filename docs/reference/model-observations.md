@@ -41,13 +41,13 @@
 
 EDINET書誌編集の元書類がなくても、編集後に明示された対象期が独立した現行書類より前で重ならなければ、現行書類のCSVを取得・採用する。診断は残すが、旧書類は復元しない。現行の訂正系列、取下げ・不開示、期間不明・重複はこの扱いに含めない。
 
-[comparison再利用](../../engine/src/baibai_engine/machine_analysis/generation/comparison_evidence.py)は任意cache。同じ原本/抽出入力・revisionに一致する適格入力だけ再利用し、旧/不正形式なら再抽出する。原本の取得/保持を代替せず、cold再生成に前回L2を要しない。
+[前回の比較結果](../../engine/src/baibai_engine/machine_analysis/generation/comparison_evidence.py)は再抽出を省くための補助で、原本の代わりにはしない。金額の比較には同じ原本・抽出条件・現行版の結果だけを使う。旧版から引き継げるのは、[判定方法が変わっていない版](../../engine/src/baibai_engine/machine_analysis/observations/financials/edinet_comparisons.py)で非IFRSと確定した結果に限る。
 
 EDINETでは明示された日本/米国基準もIFRS抽出の確定的な非対象として再利用するが、空/未知基準・観測全体の欠測/解析失敗は再試行する。成功観測内の個別operand欠測は、その理由を保って再利用できる。旧来の非対応理由から確定非対象を推定しない。現在の文書状態・親と固定type=1受領のhashが一致する確定非対象だけは、金額を用いないためZIPを読み直さない。これは保管物が現在も読めるという検査ではない。金額を取り得るIFRSや未確定・状態変更は固定原本を読み、原本を明示して開く場合や前回観測なしの再生成も実物の欠落・破損を拒否する。
 
 | 経路 | 固有の成立範囲 |
 | --- | --- |
-| [EDINET同一文書](../../engine/src/baibai_engine/machine_analysis/observations/financials/edinet_comparisons.py) | IFRS年次/半期本表の当期・比較期は企業財務（`financial.reported_comparisons`）に保存する。成長系列の期間窓/不足とは別で、企業成長しか持たない新しい単独出力からは読めない。J-Quants TTM/倍率へ横結合せず、単体利益を親利益、相対年度名を比較日に読み替えない。 |
+| [EDINET同一文書](../../engine/src/baibai_engine/machine_analysis/observations/financials/edinet_comparisons.py) | 受領済みのIFRS本表から当期と比較期を読み、企業財務（`financial.reported_comparisons`）に保存する。[通常のXBRL取得](../../jobs/OPERATIONS.md#edinet-research-facts)は年次のみ。半期の比較には保存済みの半期XBRLが必要で、CSVでは代用しない。成長系列やJ-QuantsのTTM・倍率には混ぜず、単体利益を親利益、相対年度名を比較日に読み替えない。 |
 | [PDF組替](../../engine/src/baibai_engine/machine_analysis/observations/financials/pdf_selection.py) | 最新期/訂正を照合した同一基準の比較欄/TTM。日本基準の遡及変更は同日公表の組替済み前期実績を要し、表示丸めの近似/不明を精密XBRL値としない。参考実績は年度の訂正原本ではなく、四半期とは別の公表時計で照合する。後の年次訂正や公表順不明を再確認済みとしない。 |
 
 同日IFRS年次operandも、そのPDFに一致するnative文書の時計で四半期以前を確認する。額不変で旧PDFを使う場合は、後のEPS訂正の時刻を借用しない。
