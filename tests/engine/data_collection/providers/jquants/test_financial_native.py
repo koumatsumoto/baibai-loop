@@ -70,36 +70,37 @@ def test_complete_request_equivalence_preserves_values_unknowns_and_duplicates()
     a = attempt("a")
     first = a.pages[0]
     records = json.loads(first.body)["data"]
-    paged = complete_request(
-        (
+    paged = replace(
+        a,
+        pages=(
             replace(first, body=json.dumps({"data": [], "pagination_key": "x"}).encode()),
             replace(
                 first,
                 query={**first.query, "pagination_key": "x"},
                 body=json.dumps({"data": records}).encode(),
             ),
-        )
+        ),
     )
     digest, row_count = full_day_content_facts(paged, contract)
     assert row_count == len(records)
-    assert full_day_content_facts(complete_request(a.pages), contract) == (digest, row_count)
+    assert full_day_content_facts(a, contract) == (digest, row_count)
     for extra in (None, 0, "", False):
         changed = replace(
             first, body=json.dumps({"data": [{**records[0], "Unknown": extra}]}).encode()
         )
         changed_digest, changed_count = full_day_content_facts(
-            complete_request((changed,)), contract
+            replace(a, pages=(changed,)), contract
         )
         assert changed_digest != digest
         assert changed_count == row_count
     duplicate = replace(first, body=json.dumps({"data": records + records}).encode())
     duplicate_digest, duplicate_count = full_day_content_facts(
-        complete_request((duplicate,)), contract
+        replace(a, pages=(duplicate,)), contract
     )
     assert duplicate_digest != digest
     assert duplicate_count == 2 * row_count
     extra_envelope = replace(first, body=json.dumps({"data": records, "Unknown": None}).encode())
-    assert full_day_content_facts(complete_request((extra_envelope,)), contract)[0] != digest
+    assert full_day_content_facts(replace(a, pages=(extra_envelope,)), contract)[0] != digest
 
 
 def test_equal_changes_and_return_to_prior_content(owner):
@@ -454,8 +455,8 @@ def test_valid_unicode_keeps_content_hash_and_raw_identity(owner, body, monkeypa
     raw = original.value()
     with monkeypatch.context() as baseline:
         baseline.setattr(contracts, "_require_unicode_scalars", lambda value: None)
-        previous = full_day_content_facts(complete_request(original.pages), owner.contract)
-    assert full_day_content_facts(complete_request(original.pages), owner.contract) == previous
+        previous = full_day_content_facts(original, owner.contract)
+    assert full_day_content_facts(original, owner.contract) == previous
     assert original.value() == raw
 
 

@@ -9,7 +9,7 @@ from typing import Any
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsAcquisitionError,
-    JQuantsRequest,
+    JQuantsContent,
     RetainedRequest,
 )
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
@@ -46,11 +46,11 @@ class PriceAttempt(FullDayAttempt):
         close = cash_equity_close_at(self.day)
         return (self.attempted_at or self.pages[0].received_at) >= close
 
-    def complete(self) -> JQuantsRequest:
-        request = super().complete()
+    def complete(self) -> JQuantsContent:
+        content = super().complete()
         if not _same_session_side(self):
             raise JQuantsAcquisitionError("daily bars request crossed the cash-equity close")
-        return request
+        return content
 
 
 class FixedPriceL1(FixedFullDayL1):

@@ -134,21 +134,15 @@ class JQuantsRequest:
     def records(self) -> list[dict[str, Any]]:
         return [record for page in self.pages for record in page_records(page)]
 
-    def content_parts(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Discard pagination boundaries, not row order or other envelope fields."""
-        rows: list[dict[str, Any]] = []
-        extras = []
-        for page in self.pages:
-            payload = page_envelope(page)
-            rows.extend(payload["data"])
-            extra = {
-                key: value
-                for key, value in payload.items()
-                if key not in {"data", "pagination_key"}
-            }
-            if extra:
-                extras.append(extra)
-        return rows, extras
+
+type JQuantsContent = tuple[JQuantsRequest, list[dict[str, Any]], list[dict[str, Any]]]
+
+
+def complete_request_with_content(pages: Sequence[JQuantsPage]) -> JQuantsContent:
+    """Pagination changes do not change content; row order and other envelope fields do."""
+    records: list[dict[str, Any]] = []
+    extras: list[dict[str, Any]] = []
+    return _complete_request(pages, records, extras), records, extras
 
 
 def complete_request(pages: Sequence[JQuantsPage]) -> JQuantsRequest:
@@ -165,7 +159,9 @@ def complete_request_with_records(
 
 
 def _complete_request(
-    pages: Sequence[JQuantsPage], records: list[dict[str, Any]] | None
+    pages: Sequence[JQuantsPage],
+    records: list[dict[str, Any]] | None,
+    extras: list[dict[str, Any]] | None = None,
 ) -> JQuantsRequest:
     if not pages:
         raise JQuantsAcquisitionError("J-Quants request has no pages")
@@ -181,6 +177,10 @@ def _complete_request(
         payload = page_envelope(page)
         if records is not None:
             records.extend(payload["data"])
+        if extras is not None:
+            extra = {k: v for k, v in payload.items() if k not in {"data", "pagination_key"}}
+            if extra:
+                extras.append(extra)
         next_query = next_page_query(payload, base, seen)
         if next_query is None:
             if index != len(pages) - 1:

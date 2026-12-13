@@ -18,9 +18,9 @@ from typing import Any
 
 from baibai_engine.data_collection.providers.jquants.contracts import (
     JQuantsAcquisitionError,
+    JQuantsContent,
     JQuantsPage,
-    JQuantsRequest,
-    complete_request,
+    complete_request_with_content,
 )
 from baibai_engine.data_collection.providers.jquants.full_day_native import FullDayObjectStore
 from baibai_engine.data_collection.providers.jquants.native_index import (
@@ -133,13 +133,13 @@ def _response_day(raw: object) -> date | None:
 
 
 def _content(
-    request: JQuantsRequest, *, days: Iterable[date] | None = None
+    content: JQuantsContent, *, days: Iterable[date] | None = None
 ) -> tuple[str, dict[str, dict[str, Any]]]:
+    request, rows, extras = content
     start, end = (
         date.fromisoformat(request.params["from"]),
         date.fromisoformat(request.params["to"]),
     )
-    rows, extras = request.content_parts()
     grouped: dict[date, list[dict[str, Any]]] = {}
     divisions: dict[date, str] = {}
     valid_range = True
@@ -263,10 +263,10 @@ def read_calendar_attempts(
 
 
 def _matching_calendar_request_days(
-    request: JQuantsRequest, *, scopes: Mapping[str, Mapping[str, Any]]
+    validated: JQuantsContent, *, scopes: Mapping[str, Mapping[str, Any]]
 ) -> set[str]:
     """Compare day claims to this already completed request, without fetching its pack again."""
-    _, actual = _content(request, days=map(date.fromisoformat, scopes))
+    _, actual = _content(validated, days=map(date.fromisoformat, scopes))
     return {
         day
         for day, scope in scopes.items()
@@ -320,12 +320,12 @@ def verify_calendar_selection(
             raise ValueError("calendar input contains receipts later than the evaluation clock")
         if (adopted := by_adopted.get(attempt.request_id)) is None:
             continue
-        request = complete_request(attempt.pages)
+        content = complete_request_with_content(attempt.pages)
         if any(not attempt.start <= date.fromisoformat(day) <= attempt.end for day in adopted):
             raise ValueError("adopted calendar request differs from its fixed dates")
         claims = {day: scope for day, scope in adopted.items() if scope.get("valid")}
         if claims:
-            matches = _matching_calendar_request_days(request, scopes=claims)
+            matches = _matching_calendar_request_days(content, scopes=claims)
             for day, scope in claims.items():
                 confirmed = scope.get("confirmed_at")
                 if (
@@ -381,12 +381,11 @@ class CalendarL1:
                 report["retried"].append(identity)
                 continue
             try:
-                request = complete_request(item.pages)
+                content, states = _content(complete_request_with_content(item.pages))
             except JQuantsAcquisitionError:
-                request = None
+                content, states = None, {}
             stamp = item.order_time
             range_key = item.start.isoformat() + "/" + item.end.isoformat()
-            content, states = _content(request) if request else (None, {})
             days = [day.isoformat() for day in interval(item.start, item.end)]
             newer = [
                 day
@@ -395,7 +394,7 @@ class CalendarL1:
                 or stamp > datetime.fromisoformat(at)
             ]
             equal = bool(
-                request
+                content
                 and all(
                     day in newer
                     or (
@@ -417,7 +416,7 @@ class CalendarL1:
                 else "held"
                 if not newer
                 else "failed"
-                if request is None
+                if content is None
                 else "changed"
             )
             report[kind].append(identity)
@@ -433,7 +432,7 @@ class CalendarL1:
                         value["days"][day] = {**scope, "held": identity}
                     continue
                 scope["last_attempt_at"] = stamp.isoformat()
-                if request is None:
+                if content is None:
                     scope["failure"] = identity
                 else:
                     changed = scope.get("content_id") != states[day]["content_id"]
@@ -448,7 +447,7 @@ class CalendarL1:
                     if changed:
                         scope["changed_at"] = stamp.isoformat()
                 value["days"][day] = scope
-            if request is not None:
+            if content is not None:
                 prior_range = value["ranges"].get(range_key, {})
                 if not prior_range or stamp > datetime.fromisoformat(prior_range["received_at"]):
                     value["ranges"][range_key] = {
