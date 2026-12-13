@@ -225,7 +225,8 @@ def test_materialize_keeps_verified_application_independent_of_market_failure():
     checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
     acquire = by_id["lease-acquire"]
     assert steps.index(checkout) < steps.index(current_revision) < steps.index(acquire)
-    assert "if" not in current_revision and "continue-on-error" not in current_revision
+    assert "if" not in current_revision
+    assert "continue-on-error" not in current_revision
     assert upload["if"] == "${{ !cancelled() && steps.materialize.outcome == 'success' }}"
 
 
