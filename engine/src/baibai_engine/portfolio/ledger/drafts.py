@@ -109,11 +109,9 @@ def build_broker_fact_draft(
 ) -> tuple[LedgerDraft | None, tuple[str, ...]]:
     """Build a draft from a saved buy binding or an explicitly reported direct fact.
 
-    The saved decision binding identifies the buy ticker. Order terms are
-    human-reported facts, separate from the published proposal. Existing reservations keep the same
-    decision reference for every partial or terminal broker fact. The resolver
-    is called only when the report is not tied to a saved reservation. A fill's
-    reservation must be active at its insertion instant, not at today's ledger head.
+    A saved buy reference identifies the ticker, not the reported order terms. Partial
+    fills and terminal reports keep the original reservation's reference.
+    A fill's reservation must be active at its insertion instant, not at today's ledger head.
     """
     if reservation_id is not None and reservation_ids:
         raise ValueError("provide reservation_id or reservation_ids, not both")
@@ -479,9 +477,9 @@ def build_sell_execution_draft(
     The sell consumes FIFO cost from the holding at the reported occurrence;
     event replay checks quantity consistency and available cash. Broker fees and
     the confirmed capital-gain tax are recorded as their own cost / tax events so
-    realized proceeds and cost stay separable in replay. ``decision_reference``
-    can retain the reported Trade Proposal reference. A matching
-    ``execution_id`` and complete report returns None without a draft.
+    realized proceeds and cost stay separable in replay. A reserved sale can
+    inherit the order's reference even on a retry after the final fill.
+    An exact retry returns None without a new draft.
     """
 
     if (occurred_at is None) == (occurred_on is None):
@@ -772,7 +770,7 @@ def _require_distinct_sell_execution(
     occurrence: date,
     reservation_id: str | None,
 ) -> None:
-    # Neither another recorder, another proposal reference nor amended charges proves a second sale.
+    # A different recorder, reference or fee correction does not prove a second sale.
     if any(
         isinstance(event, ExecutionEvent)
         and event.side == "sell"

@@ -25,7 +25,7 @@ from baibai_engine.portfolio.ledger.events import (
 
 
 def unavailable(_reference):
-    pytest.fail("a direct fact or known broker identity must not resolve a proposal")
+    pytest.fail("a direct fact or known broker identity must not trigger a buy reference lookup")
 
 
 def open_direct(service, **overrides):

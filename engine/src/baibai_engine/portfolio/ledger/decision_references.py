@@ -50,7 +50,7 @@ class DecisionReferenceBinding(BaseModel):
 
 
 def resolve_buy_reference(reference: str, *, db_path: Path | None = None) -> str:
-    """保存 binding の ticker だけを読む。現在の提案適格性は再評価しない。"""
+    """保存済みの買付参照から銘柄を引く。照合に銘柄評価は使わない。"""
     if not database_path(db_path).is_file():
         raise ValueError("application database is unavailable")
     with closing(connect_read_only(db_path)) as connection:
