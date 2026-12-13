@@ -1,10 +1,12 @@
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
+from unittest.mock import Mock
 
 import pytest
 from compression import zstd
 from tests.helpers.r2_store import MemoryR2Store
+from tests.jobs.integration.test_us_split_starter import capture as capture
 
 from baibai_engine.storage.objects.r2 import RemoteObject
 from baibai_jobs.integration import us_history_current
@@ -69,6 +71,42 @@ def test_no_current_archive_keeps_the_daily_window():
     with open_current_us_split_archive(store) as read:
         assert read is None
     assert store.calls == [("head", CURRENT_US_SPLIT_HISTORY)]
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_optional_replay_needs_time_left_after_download(tmp_path, monkeypatch, capture, expired):
+    class Store(_SavedArchive):
+        def put_file(self, key, path, *, if_match, if_none_match, single_attempt, **kwargs):
+            assert if_match == "current"
+            assert not if_none_match
+            assert single_attempt
+            self.calls.append(("write", key))
+            self.data = path.read_bytes()
+
+    _, _, source, _, _ = capture
+    database = tmp_path / "prices.sqlite"
+    _write_projection(database, [(source.session.year, "abc", [])])
+    original = zstd.compress(database.read_bytes())
+    store = Store(original)
+    key = CURRENT_US_SPLIT_HISTORY
+    replay = Mock(wraps=us_history_current.advance_current_history)
+    monkeypatch.setattr(us_history_current, "Boto3R2Store", Store)
+    monkeypatch.setattr(us_history_current, "advance_current_history", replay)
+
+    us_history_current.retain_current_us_split_prices(
+        store, source, may_start=lambda: not expired or ("read", key) not in store.calls
+    )
+
+    assert replay.call_count == (0 if expired else 1)
+    assert store.calls == [("head", key), ("read", key)] + ([] if expired else [("write", key)])
+    if expired:
+        assert store.data == original
+    else:
+        with open_current_us_split_archive(store) as read:
+            assert read is not None
+            marks = read("AAPL", date(source.session.year, 1, 1), source.session)
+            assert len(marks) == 20
+            assert marks[-1].session < source.session
 
 
 def test_publish_checks_the_compressed_object_then_writes_conditionally(tmp_path, monkeypatch):
