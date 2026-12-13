@@ -48,7 +48,7 @@ class JQuantsFinancialSummary:
     period_end: date | None = None
     dps_actual_annual: ObservedFloat | None = None
     dps_forecast_annual: ObservedFloat | None = None
-    # 期末自己株式数。企業財務モデルの時価総額は「株価 × 自己株控除後株数」。
+    # 期末自己株式数。企業財務モデルの時価総額は株価と自己株控除後の株数の積。
     # 発行済総数のままでは自己株式の分だけ過大になる。
     treasury_shares: ObservedFloat | None = None
     # 開示された自己資本比率。`equity` は非支配株主持分を含む純資産なので、`equity / total_assets`
