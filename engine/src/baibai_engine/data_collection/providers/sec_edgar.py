@@ -10,6 +10,7 @@ from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from functools import cached_property
 from hashlib import sha256
 from typing import Literal
 from uuid import UUID
@@ -92,6 +93,14 @@ class SecEdgarQuery:
 
 
 @dataclass(frozen=True, slots=True)
+class _SubmissionLabels:
+    state: SecEdgarState
+    tickers: tuple[str, ...] | None = None
+    exchanges: tuple[str, ...] = ()
+    sic: str | None = None
+
+
+@dataclass(frozen=True)
 class SecEdgarReceipt:
     """Original received bytes (a prefix on transfer failure), not a filing or public-time proof."""
 
@@ -121,6 +130,29 @@ class SecEdgarReceipt:
             ]
         )
         object.__setattr__(self, "receipt_id", f"sec-edgar:{identity}")
+
+    @cached_property
+    def _submission_labels(self) -> _SubmissionLabels:
+        # Share class and SIC lookups without retaining the expanded filing history.
+        payload = _read_payload(self.body)
+        state, _ = _payload_state(self.request, payload)
+        if state != "received" or payload is None:
+            return _SubmissionLabels(state)
+        tickers = payload.get("tickers")
+        exchanges = payload.get("exchanges")
+        sic = payload.get("sic")
+        return _SubmissionLabels(
+            state,
+            tuple(tickers)
+            if isinstance(tickers, list)
+            and all(type(t) is str and t and t == t.strip() for t in tickers)
+            and len(set(tickers)) == len(tickers)
+            else None,
+            tuple(e for e in exchanges if isinstance(e, str))
+            if isinstance(exchanges, list)
+            else (),
+            sic if isinstance(sic, str) else None,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,31 +279,21 @@ def observe_reported_ticker(
     ):
         return "unusable_submissions_receipt"
 
-    payload = _read_payload(receipt.body)
-    state, _ = _payload_state(expected, payload)
-    if state == "issuer_mismatch":
-        return state
-    if state != "received" or payload is None:
+    labels = receipt._submission_labels
+    if labels.state == "issuer_mismatch":
+        return "issuer_mismatch"
+    if labels.state != "received":
         return "unusable_submissions_receipt"
-    tickers = payload.get("tickers")
-    if (
-        not isinstance(tickers, list)
-        or any(
-            type(ticker) is not str or not ticker or ticker != ticker.strip() for ticker in tickers
-        )
-        or len(set(tickers)) != len(tickers)
-    ):
+    tickers = labels.tickers
+    if tickers is None:
         return "ticker_list_unverified"
     if symbol not in tickers:
         return "ticker_not_reported"
-    if expected_exchange is not None:
-        exchanges = payload.get("exchanges")
-        # These are issuer-level labels. Do not pair two independent arrays by position.
-        if not isinstance(exchanges, list) or not any(
-            isinstance(exchange, str) and exchange.casefold() == expected_exchange.casefold()
-            for exchange in exchanges
-        ):
-            return "exchange_not_reported"
+    # These are issuer-level labels. Do not pair two independent arrays by position.
+    if expected_exchange is not None and not any(
+        exchange.casefold() == expected_exchange.casefold() for exchange in labels.exchanges
+    ):
+        return "exchange_not_reported"
     return SecReportedTicker(
         symbol,
         expected.cik,
