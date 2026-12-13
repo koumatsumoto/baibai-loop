@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     for command in (draft, digest, save):
         command.add_argument("--assessment", type=Path, required=True)
     save.add_argument("--review", type=Path, required=True)
-    listing = commands.add_parser("list", help="list saved current public assessments, not leads")
+    listing = commands.add_parser("list", help="list reviewed assessments in the local database")
     listing.add_argument("--market", choices=("JP", "US"))
     for command in (save, listing):
         command.add_argument(
