@@ -6,6 +6,7 @@ from collections import Counter
 import pytest
 from tests.helpers.external_assessment_publication import prepare_plan
 from tests.helpers.external_assessment_publication import publication as publication
+from tests.helpers.r2_store import CheckedMemoryR2Store
 from tests.jobs.integration.external_assessments.test_cumulative_handoff import (
     add_cohort,
     make_partial,
@@ -167,6 +168,26 @@ def test_valid_terminal_before_or_during_scan_prevents_adoption(
     if published_before_scan:
         assert first["key"] not in store.get_keys
         assert second["key"] not in store.get_keys
+
+
+def test_terminal_created_after_first_read_supersedes_pending_selection(publication, monkeypatch):
+    initial, plan, _, _ = cumulative_pair(publication)
+    store = CheckedMemoryR2Store()
+    store.values.update(initial.values)
+    marker = prefix(plan.run_id) + "/published.json"
+    get = store.get_checked_object
+
+    def seal_after_miss(key, *, max_bytes):
+        result = get(key, max_bytes=max_bytes)
+        if key == marker and result is None:
+            store.store_object(marker, terminal(plan))
+        return result
+
+    monkeypatch.setattr(store, "get_checked_object", seal_after_miss)
+    assert available_ready(store) == ([], [])
+    assert store.get_keys.count(marker) == 2
+    assert marker not in store.head_keys
+    assert not store.put_keys
 
 
 def test_create_only_objects_use_one_get_while_current_markers_are_rechecked(

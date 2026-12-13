@@ -17,6 +17,7 @@ from tests.helpers.external_assessment_publication import (
     prepare_plan,
 )
 from tests.helpers.external_assessment_publication import publication as publication
+from tests.helpers.r2_store import CheckedMemoryR2Store
 
 import baibai_jobs.acquisition.external_assessments.staging as staging
 import baibai_jobs.publication.snapshot_publication as publisher
@@ -124,7 +125,13 @@ def test_partial_ack_keeps_plan_open_and_later_superset_integrates(publication, 
     assert result["receipt_date_coverage"] == {"2026-10-01": {"monex": 2}}
     assert staging.read_terminal(store, plan) is None
     assert read_acknowledgement(store, load_ready(store, first), first) == ack
-    assert available_ready(store) == ([], [])
+    checked = CheckedMemoryR2Store()
+    checked.values.update(store.values)
+    assert available_ready(checked) == ([], [])
+    latest_ack = acknowledgement_key(plan, second)
+    assert checked.get_keys.count(latest_ack) == 1
+    assert latest_ack not in checked.head_keys
+    assert not checked.put_keys
 
     # These are actual acknowledgements from two publications of a growing plan.
     ready_values = [json.loads(store.values[ref["key"]].body) for ref in (first, second)]
