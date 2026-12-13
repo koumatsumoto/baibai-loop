@@ -300,25 +300,6 @@ def _withhold_unclassified_sector_peer(payload: dict[str, Any]) -> bool:
     return True
 
 
-def _label_selected_annual_ratios(payload: dict[str, Any]) -> bool:
-    from baibai_engine.investment_judgment.workflow.generated_inputs import annual_flow_basis
-
-    financial = payload.get("financial")
-    if not isinstance(financial, dict) or (basis := annual_flow_basis(financial)) is None:
-        return False
-    annual = financial.get("reported_cash_flow_basis", financial).get("reported_annual_fcf_yield")
-    if isinstance(annual, dict):
-        annual.update(basis)
-    if financial.get("ev_ebitda") is not None:
-        # 書類の年度は分母のEBITDAにだけ掛かり、EVの時点ではない。
-        financial["ev_ebitda_denominator"] = {
-            **basis,
-            "reported_period_quality": financial.pop("ttm_quality_ev_ebitda", None),
-        }
-        return True
-    return isinstance(annual, dict)
-
-
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
     from baibai_engine.investment_judgment.workflow.generated_inputs import (
         project_generated_inputs,
@@ -327,7 +308,7 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
 
     model_inputs = cast(
         dict[str, Any],
-        project_generated_inputs(models, full_growth_tickers=detail_targets),
+        project_generated_inputs(models, detail_targets=detail_targets),
     )
     for model in models.models:
         if model.model_id == "company_growth" and model.subject in detail_targets:
@@ -355,7 +336,6 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
             and model.subject in detail_targets
             and (security := model_inputs["securities"].get(model.subject)) is not None
         ):
-            projected |= _label_selected_annual_ratios(payload)
             security.update(valuation_warnings(model.payload))
         if model.model_id == "market_context" and model.subject in detail_targets:
             projected |= _withhold_unclassified_sector_peer(payload)

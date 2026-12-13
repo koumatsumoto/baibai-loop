@@ -12,6 +12,7 @@ from pydantic import JsonValue
 
 from baibai_engine.investment_judgment.cash_flow_use import (
     GENERATED_CASH_FLOW_RATIOS,
+    CashFlowLimit,
     cash_flow_limit,
     label_reported_cash,
 )
@@ -199,22 +200,42 @@ def _analysis_source(saved: ModelInputSlice) -> dict[str, JsonValue]:
     return source
 
 
-def _label_reported_annual_fcf(values: dict[str, JsonValue]) -> None:
-    if values.get("fcf_yield") is None or (basis := annual_flow_basis(values)) is None:
-        return
-    # Filing-year completeness does not establish a newer trailing period.
-    values["reported_annual_fcf_yield"] = {
-        "value": values.pop("fcf_yield"),
-        "filing_fiscal_period": basis["filing_fiscal_period"],
-        "reported_period_quality": values.pop("ttm_quality_fcf_yield", None),
-    }
+def _label_financial_ratios(
+    values: dict[str, JsonValue], limit: CashFlowLimit | None, *, detail: bool
+) -> bool:
+    """原本への参照が必要なときは True を返す。"""
+    has_fcf = values.get("fcf_yield") is not None
+    basis = annual_flow_basis(values) if detail or has_fcf else None
+    needs_ref = False
+    # 業種によってCFの表示先が変わる前に、通期の数値と連結範囲を合わせる。
+    if has_fcf and basis is not None:
+        annual = {
+            "value": values.pop("fcf_yield"),
+            "filing_fiscal_period": basis["filing_fiscal_period"],
+            "reported_period_quality": values.pop("ttm_quality_fcf_yield", None),
+        }
+        if detail and "consolidation_basis" in basis:
+            annual["consolidation_basis"] = basis["consolidation_basis"]
+        values["reported_annual_fcf_yield"] = annual
+        needs_ref = detail
+    if limit is not None:
+        label_reported_cash(values, limit, GENERATED_CASH_FLOW_RATIOS)
+        needs_ref |= "reported_cash_flow_basis" in values
+    if detail and basis is not None and values.get("ev_ebitda") is not None:
+        # 書類の年度は分母のEBITDAにだけ掛かり、EVの時点ではない。
+        values["ev_ebitda_denominator"] = {
+            **basis,
+            "reported_period_quality": values.pop("ttm_quality_ev_ebitda", None),
+        }
+        return True
+    return needs_ref
 
 
 def project_generated_inputs(
     saved: ModelInputSlice,
     *,
     company_growth_periods: int | None = 12,
-    full_growth_tickers: Set[str] = frozenset(),
+    detail_targets: Set[str] = frozenset(),
 ) -> dict[str, JsonValue]:
     """モデル固有の意味を維持し、未生成と生成内の欠測を区別して提示する。"""
     # 保存した原文に注記を添えるだけのときは、成長モデルの投影は不要。
@@ -245,7 +266,7 @@ def project_generated_inputs(
                 financial_index = index
             payload: dict[str, JsonValue]
             if scope == "stock" and model.model_id == "company_growth":
-                if ticker in full_growth_tickers:
+                if ticker in detail_targets:
                     # 検証後に再シリアライズすると、旧保存の未収録欄や整数表現を変えてしまう。
                     CompanyGrowth.model_validate(model.payload)
                     payload = deepcopy(model.payload)
@@ -282,13 +303,14 @@ def project_generated_inputs(
             financial = models.get("company_financials")
             values = financial.get("financial") if isinstance(financial, dict) else None
             if isinstance(financial, dict) and isinstance(values, dict):
-                _label_reported_annual_fcf(values)
-                if limit is not None:
-                    label_reported_cash(values, limit, GENERATED_CASH_FLOW_RATIOS)
-                    if "reported_cash_flow_basis" in values and financial_index is not None:
-                        financial["full_result_ref"] = (
-                            f"/inputs/generation/models/{financial_index}/payload"
-                        )
+                detail = saved.market == "JP" and ticker in detail_targets
+                if (
+                    _label_financial_ratios(values, limit, detail=detail)
+                    and financial_index is not None
+                ):
+                    financial["full_result_ref"] = (
+                        f"/inputs/generation/models/{financial_index}/payload"
+                    )
         if plan is None:
             securities[ticker] = {**models, **row}
         else:

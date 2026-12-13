@@ -7,6 +7,7 @@ import pytest
 from tests.helpers.model_generation import publish_generation
 
 from baibai_engine.cli.investment_judgment import main
+from baibai_engine.investment_judgment.workflow import generated_inputs
 from baibai_engine.investment_judgment.workflow.generated_inputs import project_generated_inputs
 from baibai_engine.investment_judgment.workflow.selection_query import _model_context
 from baibai_engine.machine_analysis.generation.contracts import (
@@ -155,13 +156,14 @@ def test_selection_context_warns_only_on_reported_scope_conflicts_with_present_r
     ("sector", "scope", "value"),
     [("機械", "non_consolidated", 0.16), ("銀行業", "consolidated", 0.0), ("機械", None, 0.02)],
 )
+@pytest.mark.parametrize("ev_ratio", [None, 3.12])
 def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
-    tmp_path, sector, scope, value
+    tmp_path, sector, scope, value, ev_ratio, mocker
 ):
     financial = _financial_model("151A", edinet_scope="consolidated", book_scope="consolidated")
     period = {"start": "2025-07-01", "end": "2026-06-30"}
     financial.payload["financial"].update(
-        ev_ebitda=None,
+        ev_ebitda=ev_ratio,
         fcf_yield=value,
         ttm_quality_fcf_yield="exact",
         edinet_reported_flows={
@@ -179,7 +181,9 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
     generation = _saved_models(tmp_path / "runs", "151A", financial, market)
     raw = generation.model_dump_json()
     fixed = project_generated_inputs(generation)
+    basis = mocker.spy(generated_inputs, "annual_flow_basis")
     shown = _model_context(generation, {"151A"})
+    assert basis.call_count == 1
 
     def annual(view):
         ratios = view["securities"]["151A"]["company_financials"]["financial"]
@@ -191,7 +195,14 @@ def test_named_fcf_yield_uses_its_flow_scope_not_the_balance_or_book(
         "reported_period_quality": "exact",
     }
     assert annual(shown) == {**annual(fixed), **({"consolidation_basis": scope} if scope else {})}
-    ref = shown["securities"]["151A"]["company_financials"]["generation_model_ref"]
+    detail = shown["securities"]["151A"]["company_financials"]
+    if ev_ratio is not None:
+        assert detail["financial"]["ev_ebitda_denominator"] == {
+            "filing_fiscal_period": period,
+            **({"consolidation_basis": scope} if scope else {}),
+            "reported_period_quality": None,
+        }
+    ref = detail["generation_model_ref"]
     assert ref["generation_id"] == generation.generation_id
     original = read_model_inputs(
         ref["generation_id"], subjects=(ref["subject"],), path=tmp_path / "runs"
