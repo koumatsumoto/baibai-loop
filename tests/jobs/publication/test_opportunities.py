@@ -90,18 +90,26 @@ def test_cli_never_treats_missing_source_as_empty_and_only_publishes_on_request(
     monkeypatch.delenv("R2_STORES_BUCKET", raising=False)
     monkeypatch.delenv("R2_SERVING_BUCKET", raising=False)
     assert main([*args, "--stage-reviewed"]) == 1
-    capsys.readouterr()
+    assert capsys.readouterr().err == "opportunity publication failed: ValueError\n"
     assert not private.put_keys
     assert not serving.put_keys
     unfinished = tmp_path / "unfinished.sqlite"
-    draft = _save_finding(unfinished, current_value_per_share=None)
+    draft = _save_finding(
+        unfinished,
+        current_value_per_share=None,
+        scenarios=[{"label": "Recovery", "terminal_value": "120", "distributions": "0"}],
+    )
+    assert draft["scenarios"][0]["return_fraction"] == "0.2"
     draft_args = ["publish-opportunities", "--store", str(unfinished), "--market", "JP"]
     assert main(draft_args) == 0
     assert json.loads(capsys.readouterr().out)["items"] == [draft]
     assert main([*draft_args, "--stage-reviewed"]) == 1
     failed = capsys.readouterr()
     assert not failed.out
-    assert "requires current_value_per_share" in failed.err
+    assert failed.err == (
+        "opportunity publication failed: a new or revised opportunity "
+        "requires current_value_per_share\n"
+    )
     assert not private.put_keys
     assert not serving.put_keys
 
