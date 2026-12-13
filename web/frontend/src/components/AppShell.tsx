@@ -34,7 +34,7 @@ export function SystemInfo({ dates }: { dates: SystemDates }) {
       <dl aria-live="polite" className="mt-2 grid gap-2 text-xs leading-relaxed">
         <DateRow label="資産・保有・注文の集計" value={dates.generated} />
         <DateRow label="台帳最終記録" value={dates.ledger} />
-        <DateRow label={dates.mixedPrices ? '株価基準（銘柄別・最古）' : '株価基準'} value={dates.valuation} />
+        <DateRow label={dates.mixedPrices ? '保有株の価格基準（銘柄別・最古）' : '保有株の価格基準'} value={dates.valuation} />
         <DateRow label="一覧公開 · 日本株" value={dates.JP} />
         <DateRow label="一覧公開 · 米国株" value={dates.US} />
       </dl>
