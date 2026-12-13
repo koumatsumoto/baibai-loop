@@ -26,6 +26,7 @@ import { Badge } from '../components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { EMPTY, formatJstDateTime, formatPct, formatUnitPriceYen, toInstant } from '../lib/format'
+import { tradingViewStockLink } from '../lib/trading-view'
 import { cn } from '../lib/utils'
 
 function holdingQuantityNotice(unresolved: boolean): string | null {
@@ -261,7 +262,9 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                   )}
                 </TableCell>
                 <TableCell className="text-right font-mono tabular-nums">{holding.quantity.toLocaleString('ja-JP')}</TableCell>
-                <TableCell className="pr-5 text-right sm:pr-6"><TradingViewButton ticker={holding.ticker} /></TableCell>
+                <TableCell className="pr-5 text-right sm:pr-6">
+                  <TradingViewButton ticker={holding.ticker} link={tradingViewStockLink({ market: 'JP', ticker: holding.ticker })} />
+                </TableCell>
               </TableRow>
             )
           })}

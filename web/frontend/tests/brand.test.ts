@@ -118,6 +118,12 @@ function flatten(foreground: string, background: string, alpha: number): Rgb {
   }
 }
 
+it('keeps the startup shell empty unless JavaScript is disabled', () => {
+  const html = source('index.html')
+  expect(html).toMatch(/<noscript>[^<]*JavaScript[^<]*<\/noscript>/)
+  expect(html.replace(/<noscript>.*?<\/noscript>/s, '')).toMatch(/<body>\s*<div id="root"><\/div>\s*<script type="module" src="\/src\/main\.tsx">/)
+})
+
 describe('brand assets', () => {
   it('wires the favicon, home-screen icon and shared logo asset', () => {
     expect(source('index.html')).toContain('<link rel="icon" href="/favicon.ico" sizes="16x16 32x32" />')

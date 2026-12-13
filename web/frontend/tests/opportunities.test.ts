@@ -8,6 +8,7 @@ import { opportunityReadFailure, parseOpportunityView, publicOpportunityEvidence
 import type { OpportunityItem } from '../src/api/types'
 import { OpportunityDetail } from '../src/components/OpportunityDetail'
 import { SectorIcon } from '../src/components/SectorIcon'
+import { TooltipProvider } from '../src/components/ui/tooltip'
 import { OpportunityList } from '../src/pages/OpportunityPage'
 
 const item = {
@@ -144,12 +145,41 @@ describe('published opportunities', () => {
     }
   })
 
+  it.each([
+    ['8035', 'jp', 'JP', 'JPY', null, 'TSE'],
+    ['AMAT', 'us', 'US', 'USD', 'XNAS', 'NASDAQ'],
+    ['BRK.B', 'us', 'US', 'USD', 'XNYS', 'NYSE'],
+  ] as const)('opens %s on Android independently of the report', (ticker, route, market, currency, primary_mic, exchange) => {
+    vi.stubGlobal('navigator', { userAgent: 'Android' })
+    try {
+      const entry = { ...item, ticker, market, currency, primary_mic }
+      const path = '/opportunities/' + route
+      const { items } = parseOpportunityView({ ...frame, market, items: [entry] }, route)
+      const html = renderToStaticMarkup(createElement(TooltipProvider, null,
+        createElement(MemoryRouter, { initialEntries: [path] }, createElement(OpportunityList, { items, selected: null }))))
+      const anchors = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(m => m[0])
+      expect(anchors).toHaveLength(2)
+      expect(anchors[0]).toContain('href="' + path + '?assessment=' + entry.assessment_id + '"')
+      expect(anchors[1]).toContain('href="https://www.tradingview.com/symbols/' + exchange + '-' + ticker + '/"')
+      expect(anchors[1]).toContain('aria-label="' + ticker + ' の TradingView 銘柄ページを開く"')
+      expect(anchors[1]).toContain('<svg')
+      expect(anchors[1]).toContain('target="_blank"')
+      expect(anchors[1]).toContain('rel="noopener noreferrer"')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps the assessment but omits links for unmapped venues and ambiguous ticker aliases', () => {
     for (const entry of [
+      { ticker: 'AMAT' },
       ...['XASE', 'ARCX', 'BATS', 'TXSE'].map(primary_mic => ({ ticker: 'XXXX', primary_mic })),
       { ticker: 'BRK-B', primary_mic: 'XNYS' },
     ]) {
       const saved = parseOpportunityView({ ...frame, items: [{ ...item, ...entry }] }, 'us')
+      const list = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items: saved.items, selected: null })))
+      expect(list).toContain('?assessment=assessment-synthetic')
+      expect(list).not.toContain('tradingview.com')
       expect(renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))).not.toContain('tradingview.com')
     }
   })
@@ -264,8 +294,9 @@ describe('published opportunities', () => {
   ] as const)('names a %s issuer without replacing the code, class or chart target', (market, currency, company_name, ticker, exchange) => {
     const entry = { ...item, market, currency, ticker, company_name, primary_mic: market === 'US' ? 'XNYS' as const : null }
     const name = market === 'JP' ? company_name : 'A &amp; B &lt;Holdings&gt;'
-    const list = renderToStaticMarkup(createElement(MemoryRouter, null,
-      createElement(OpportunityList, { items: [entry], selected: entry.assessment_id })))
+    const list = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(MemoryRouter, null,
+      createElement(OpportunityList, { items: [entry], selected: entry.assessment_id }))))
+    expect(list).toContain(`symbol=${exchange}%3A${ticker}`)
     const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: entry, shareClass: '普通株' }))
     expect(list).toContain('aria-current="page"')
     expect(list).toContain(`>${name}</span><span>${ticker} · 普通株</span>`)
