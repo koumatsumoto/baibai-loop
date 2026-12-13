@@ -122,7 +122,8 @@ def _hypotheses_brief(
 
 
 def _source_brief(source_ids: tuple[str, ...], sources: tuple[Source, ...]) -> dict[str, object]:
-    # URLそのものは複写せず、同じ文字列の参照も独立票にしない。
+    # 同じ出典の再引用で表示枠を埋めない。同じURLでも別IDの資料日・取得時刻は残す。
+    source_ids = tuple(dict.fromkeys(source_ids))
     by_id = {source.source_id: source for source in sources}
     return {
         "sources": [

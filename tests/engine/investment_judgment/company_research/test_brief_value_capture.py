@@ -57,7 +57,7 @@ def test_sourced_note_reaches_catalog_and_selection_without_adoption(tmp_path, n
             if note_field == "business_understanding"
             else "外部の需要増→会社の数量/売価→追加費用・必要投資後の普通株cash。係数は未確認。"
         ),
-        "source_ids": ["industry", "company"],
+        "source_ids": ["industry", "industry", "company"],
     }
     submitted, record, context = _save(app, note, sources, note_field=note_field)
     assert not record.document.hypotheses

@@ -15,10 +15,15 @@ from baibai_engine.investment_judgment.company_research.query import research_ca
 
 def test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_unknowns(tmp_path):
     path = tmp_path / "app"
-    sources = [make_source("company"), make_source("external", day="2026-08-31", local=True)]
+    sources = [
+        make_source("company"),
+        make_source("external", day="2026-08-31", local=True),
+        {**make_source("revision"), "ref": "https://example.test/revision"},
+    ]
+    citations = ["external", "company", "company", "revision"]
     hypotheses = [
         make_hypothesis("会社資料は利益計画を掲げる", ["company"], result="supported"),
-        make_hypothesis("外部値は同じ対象期・基準の独立予想か", ["external", "company"]),
+        make_hypothesis("外部値は同じ対象期・基準の独立予想か", citations),
         make_hypothesis("未取得の業界見通しが計画を支持するか", []),
     ]
     context = save_evidence_context(path, sources, hypotheses)
@@ -33,7 +38,8 @@ def test_revisit_keeps_shared_reference_and_each_source_clock_without_upgrading_
     }
     first, second, unknown = brief["hypotheses"]
     assert first["sources"] == [expected["company"]]
-    assert second["sources"] == [expected["external"], expected["company"]]
+    assert second["sources"] == [expected["external"], expected["company"], expected["revision"]]
+    assert context.research.record.document.hypotheses[1].source_ids == tuple(citations)
     assert second["result"] == "unresolved"
     assert second["reason"] == hypotheses[1]["reason"]
     assert unknown["sources"] == []
