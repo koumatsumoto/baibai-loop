@@ -3,6 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from hashlib import sha256
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -57,7 +58,22 @@ def _whole(request, value, *, status=200, fields=None, reported_request=None):
 
 
 @pytest.fixture
-def invoke(tmp_path, monkeypatch, capsys):
+def sip_waits(monkeypatch):
+    waits = []
+    monkeypatch.setattr(
+        us_daily_handoff,
+        "paced_sip_bar_reader",
+        partial(
+            us_daily_handoff.paced_sip_bar_reader,
+            wait=waits.append,
+            monotonic_clock=lambda: sum(waits),
+        ),
+    )
+    return waits
+
+
+@pytest.fixture
+def invoke(tmp_path, monkeypatch, capsys, sip_waits):
     for name, value in _ENV.items():
         monkeypatch.setenv(name, value)
     for name in ("APCA_PAPER_API_KEY_ID", "APCA_PAPER_API_SECRET_KEY"):
@@ -114,6 +130,15 @@ def invoke(tmp_path, monkeypatch, capsys):
     return run
 
 
+def _current_alpaca_roster():
+    assets = tuple(
+        (("XNYS" if symbol == "BRK.B" else "XNAS", symbol), number)
+        for number, symbol in enumerate(_ESTABLISHED, start=1)
+    )
+    prior = observe_alpaca_us(assets, at=_CUTOFF - timedelta(days=3))
+    return observe_alpaca_us(assets, at=_CUTOFF - timedelta(minutes=1), previous=prior)
+
+
 def _calendar_only(request):
     assert urlsplit(str(request.url)).path == "/v2/calendar"
     return _whole(request, _CALENDAR_ROWS)
@@ -156,12 +181,7 @@ def test_existing_handoff_entrypoint_replays_exact_one_date_terminal_native_pack
             return _whole(request, _payload(symbols[7:]))
         return _whole(request, _payload(symbols))
 
-    assets = tuple(
-        (("XNYS" if symbol == "BRK.B" else "XNAS", symbol), number)
-        for number, symbol in enumerate(_ESTABLISHED, start=1)
-    )
-    prior = observe_alpaca_us(assets, at=_CUTOFF - timedelta(days=3))
-    current = observe_alpaca_us(assets, at=_CUTOFF - timedelta(minutes=1), previous=prior)
+    current = _current_alpaca_roster()
 
     def unnecessary(_):
         pytest.fail("counting a verified handoff must not build per-symbol result lists")
@@ -289,6 +309,39 @@ def test_additional_primary_venue_requires_its_generated_daily_handoff(
         ticker=ticker,
         acquired_at=acquired_at,
     )
+
+
+@pytest.mark.parametrize("alpaca_roster", [True, False])
+def test_daily_handoff_restarts_throttled_page_and_keeps_subsequent_batches(
+    invoke, sip_waits, alpaca_roster
+):
+    current = _current_alpaca_roster() if alpaca_roster else None
+    first = True
+
+    def receive(request):
+        nonlocal first
+        parts = urlsplit(str(request.url))
+        if parts.path == "/v2/calendar":
+            return _calendar_only(request)
+        query = parse_qs(parts.query)
+        symbols = query["symbols"][0].split(",")
+        if first:
+            first = False
+            return _whole(request, _payload(symbols[:7], next_page="partial"))
+        if "page_token" in query:
+            return _whole(request, {}, status=429, fields={"Retry-After": "2"})
+        return _whole(request, _payload(symbols))
+
+    code, output, calls, directory, _ = invoke(receive, current=current)
+    assert code == 0
+    assert json.loads(output.out)["received"] == 42
+    assert len(calls) == 6
+    assert calls[1].url == calls[3].url
+    assert sip_waits == pytest.approx([0.4, 2, 0.4, 0.4])
+    proof = json.loads((directory / "batch-001/capture.json").read_bytes())
+    assert proof["request_id"].endswith("-1-retry")
+    assert len(proof["pages"]) == 1
+    assert proof["pages"][0]["status"] == 200
 
 
 def test_direct_handoff_does_not_fetch_sip_before_the_verified_close_plus_delay(
