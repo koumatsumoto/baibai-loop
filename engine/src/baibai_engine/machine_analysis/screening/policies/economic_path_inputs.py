@@ -196,19 +196,12 @@ def project_economic_coordinates(
         or (quarter_sales_difference is not None and quarter_sales_difference <= 0)
         else annual_variant
     )
-    quarter_deterioration = any(
-        value is not None and value <= 0
-        for value in (
-            _number(quarter_changes[metric].get("difference"))
-            for metric in ("operating_profit", "operating_margin")
-        )
+    recovery = _recovery_pair(quarter_changes, cohort_bound=growth.cohort_bound)
+    keep_quarter = recovery is not None or any(
+        (delta := _number(quarter_changes[metric].get("difference"))) is not None and delta <= 0
+        for metric in _RECOVERY_METRICS
     )
-    recovery_variant = (
-        "quarter"
-        if _recovery_available(quarter_changes, cohort_bound=growth.cohort_bound)
-        or quarter_deterioration
-        else annual_variant
-    )
+    recovery_variant = "quarter" if keep_quarter else annual_variant
     # 先に採用期間を選び、保存しない期間の座標は計算しない。公開配列は従来の期間順を保つ。
     for variant in ("quarter", annual_variant):
         if variant == expansion_variant and expansion_issue is None:
@@ -237,20 +230,18 @@ def project_economic_coordinates(
                         )
                     )
         if variant == recovery_variant and recovery_issue is None:
-            changes = (
-                quarter_changes
-                if variant == "quarter"
-                else {
+            changes = quarter_changes
+            if variant != "quarter":
+                changes = {
                     metric: _change(growth, annual, metric, disclosed_by=annual_cutoff)
                     for metric in _RECOVERY_METRICS
                 }
-            )
+                recovery = _recovery_pair(changes, cohort_bound=growth.cohort_bound)
             if any(change.get("reason") == _COMPARISON_AFTER_AS_OF for change in changes.values()):
                 recovery_issue = _AFTER_AS_OF
-            if _recovery_available(changes, cohort_bound=growth.cohort_bound):
-                improvement = _number(changes["operating_profit"].get("difference"))
-                margin_improvement = _number(changes["operating_margin"].get("difference"))
-                if _is_positive(improvement) and _is_positive(margin_improvement):
+            if recovery is not None:
+                improvement, margin_improvement = recovery
+                if improvement > 0 and margin_improvement > 0:
                     recovery_price = _ratio(improvement, cap)
                     recovery_period = quarter if variant == "quarter" else annual
                     if (
@@ -631,13 +622,18 @@ def _change(
     return saved
 
 
-def _recovery_available(changes: dict[Metric, dict[str, JsonValue]], *, cohort_bound: bool) -> bool:
+def _recovery_pair(
+    changes: dict[Metric, dict[str, JsonValue]], *, cohort_bound: bool
+) -> tuple[float, float] | None:
     op = changes["operating_profit"]
     margin = changes["operating_margin"]
+    amount, margin_delta = _number(op.get("difference")), _number(margin.get("difference"))
+    if amount is None or margin_delta is None:
+        return None
     return (
-        _number(op.get("difference")) is not None
-        and _number(margin.get("difference")) is not None
-        and same_comparison_endpoints(op, margin, cohort_bound=cohort_bound)
+        (amount, margin_delta)
+        if same_comparison_endpoints(op, margin, cohort_bound=cohort_bound)
+        else None
     )
 
 
