@@ -125,23 +125,26 @@ def read_store_snapshot(
 ) -> ReadingSnapshot:
     definitions = load_definitions()
     rules = load_reading_rules(rules_path)
-    source_reader = build_store_observation_reader(connection, series=definitions.series)
-    fixed: dict[str, tuple[ObservationRecord, ...] | UnavailableObservationError] = {}
-    # Preserve the model's exact window and source-specific vintage rules. The
-    # calculation callback below can only access this already materialized input.
-    for series_id, (start, end) in reading_observation_ranges(
-        series=definitions.series, rules=rules, asof=asof
-    ).items():
+    fixed: dict[tuple[str, date, date], tuple[ObservationRecord, ...]] = {}
+    unavailable: dict[str, UnavailableObservationError] = {}
+    source_reader = build_store_observation_reader(
+        connection,
+        series=definitions.series,
+        selected=fixed if connection.in_transaction else None,
+    )
+    ranges = reading_observation_ranges(series=definitions.series, rules=rules, asof=asof)
+    # Resolve the underlying series before formulas, regardless of registry order.
+    for item in sorted(definitions.series, key=lambda item: item.provider == "derived"):
+        key = item.series_id, *ranges[item.series_id]
         try:
-            fixed[series_id] = tuple(source_reader(series_id, start, end))
+            fixed[key] = tuple(source_reader(*key))
         except UnavailableObservationError as error:
-            fixed[series_id] = error
+            unavailable[item.series_id] = error
 
     def fixed_reader(series_id: str, start: date, end: date) -> tuple[ObservationRecord, ...]:
-        value = fixed[series_id]
-        if isinstance(value, UnavailableObservationError):
-            raise value
-        return value
+        if series_id in unavailable:
+            raise unavailable[series_id]
+        return fixed[series_id, start, end]
 
     snapshot = compute_reading(
         series=definitions.series,
@@ -150,6 +153,8 @@ def read_store_snapshot(
         rules_revision=rules_revision(rules_path),
         asof=asof,
     )
+    # The recursive reader can outlive this call until cyclic garbage collection.
+    fixed.clear()
     failure_notes = latest_acquisition_failure_notes(connection, series=definitions.series)
     return replace(
         snapshot,
