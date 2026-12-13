@@ -24,20 +24,22 @@ export async function verifyRelease(args, password, request = fetch) {
   if (!password || hashes.length !== markets.length * 2 || !hashes.every(s => typeof s === 'string' && digest.test(s))) {
     throw new Error('Supply VIEW_PASSWORD and independent receipts: JP or US followed by its generation and assessment hashes; or all four JP then US hashes.')
   }
-  const receipts = []
-  for (const [index, market] of markets.entries()) {
-    const [expectedGeneration, expectedAssessment] = hashes.slice(index * 2, index * 2 + 2)
+  async function read(market, headers) {
     const url = origin + '/api/opportunities/' + market.toLowerCase()
-    async function read(headers) {
-      try {
-        return await request(url, { headers, redirect: 'error', signal: AbortSignal.timeout(30_000) })
-      } catch {
-        throw new Error(market + ': Worker request failed')
-      }
+    try {
+      return await request(url, { headers, redirect: 'error', signal: AbortSignal.timeout(30_000) })
+    } catch {
+      throw new Error(market + ': Worker request failed')
     }
-    const denied = await read({})
+  }
+  // Probe every requested market before sending the credential to any of them.
+  await Promise.all(markets.map(async market => {
+    const denied = await read(market, {})
     if (denied.status !== 401) throw new Error(market + ': expected authentication to be required')
-    const response = await read({ Authorization: 'Bearer ' + password })
+  }))
+  return Promise.all(markets.map(async (market, index) => {
+    const [expectedGeneration, expectedAssessment] = hashes.slice(index * 2, index * 2 + 2)
+    const response = await read(market, { Authorization: 'Bearer ' + password })
     if (response.status !== 200) throw new Error(market + ': expected published Worker JSON (HTTP ' + response.status + ')')
     let view
     try { view = await response.json() } catch { throw new Error(market + ': unreadable Worker JSON') }
@@ -53,9 +55,8 @@ export async function verifyRelease(args, password, request = fetch) {
     const ids = view.items.map(item => item?.assessment_id)
     if (!ids.every(id => typeof id === 'string' && digest.test(id)) || new Set(ids).size !== ids.length
       || !ids.includes(expectedAssessment)) throw new Error(market + ': expected reviewed assessment not verified')
-    receipts.push({ market, count: ids.length, generation, assessment_id: expectedAssessment })
-  }
-  return receipts
+    return { market, count: ids.length, generation, assessment_id: expectedAssessment }
+  }))
 }
 
 if (import.meta.main) {
