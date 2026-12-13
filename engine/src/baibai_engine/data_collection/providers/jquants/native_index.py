@@ -45,7 +45,7 @@ class NativeAcquisitionPlan:
 
 
 def _day_state(
-    index: NativeMarketIndex, *, date_key: str
+    index: NativeMarketIndex,
 ) -> tuple[dict[date, ReceiptEvidence], set[date], dict[date, datetime | None], list[str]]:
     latest: dict[date, ReceiptEvidence] = {}
     ambiguous: set[date] = set()
@@ -61,11 +61,11 @@ def _day_state(
     unknown: list[str] = []
     for item in index.incomplete:
         query = dict(item.query or ())
-        if set(query) != {date_key}:
+        if set(query) != {"date"}:
             unknown.append(item.request_id)
             continue
         try:
-            day = date.fromisoformat(query[date_key])
+            day = date.fromisoformat(query["date"])
         except ValueError:
             unknown.append(item.request_id)
             continue
@@ -80,8 +80,7 @@ def plan_required_days(
     index: NativeMarketIndex, *, days: Iterable[date], require_nonempty: bool
 ) -> NativeAcquisitionPlan:
     """Find missing full-scope days without asserting downstream row quality."""
-    date_key = "disc_date" if index.source == "short_sale_reports" else "date"
-    latest, ambiguous, incomplete, unknown = _day_state(index, date_key=date_key)
+    latest, ambiguous, incomplete, unknown = _day_state(index)
     wanted = []
     for day in sorted(set(days)):
         current = latest.get(day)
@@ -252,7 +251,7 @@ def plan_weekly_margin(
             candidates.append(balance)
             publication[balance] = later[1]
     planned = plan_required_days(margin, days=candidates, require_nonempty=False)
-    latest, ambiguous, _, _ = _day_state(margin, date_key="date")
+    latest, ambiguous, _, _ = _day_state(margin)
     refresh = set(planned.days)
     jst = timezone(timedelta(hours=9))
     for day in candidates:
