@@ -268,24 +268,23 @@ def test_native_current_write_reuses_exact_capture_not_a_second_master_replay(
         return
 
     report = json.loads((directory / "result.json").read_bytes())
+    assert report["acquisition"]["status"] == "native_l1"
     assert report["listing_master_current"]["status"] == status
     native_master = report["independent_l1"]["master"]
     assert (native_master.get("status") == "not_required_non_business_day") == (case == "closed")
     if case == "closed":
         assert native_master == {"status": "not_required_non_business_day"}
-        assert report["acquisition"]["status"] == "skipped_non_business_day"
+        assert report["independent_l1"]["daily_bars"]["changed"] == 1
         assert client.calls == ["market_calendar", "daily_bars"]
         assert not any(key.startswith(PREFIX + "packs/") for key in store.put_keys)
     elif case.startswith("historical"):
         if case == "historical-closed-pack-missing":
-            assert report["acquisition"]["status"] == "native_l1"
             assert not any("/market-calendar/v1/packs/" in key for key in store.get_keys)
         assert client.calls == ["market_calendar", "daily_bars"]
         assert native_master == {"status": "not_current_session"}
         assert not any(key.startswith(PREFIX + "packs/") for key in store.put_keys)
     else:
         assert client.calls == ["market_calendar", "daily_bars", "master"]
-        assert report["acquisition"]["status"] == "native_l1"
         if case == "manual-closed":
             assert native_master["incomplete"] == 1  # explicit raw empty is not a roster
     assert len(examined) == int(

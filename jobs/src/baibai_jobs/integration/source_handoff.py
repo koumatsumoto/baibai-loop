@@ -200,7 +200,6 @@ class _JPCurrentL1:
     master: dict[str, object]
     listing: dict[str, object]
     provider_halted: bool
-    closed_schedule: bool = False
 
 
 def _acquire_market_l1(asof: date, directory: Path) -> bool:
@@ -301,7 +300,6 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
                             {"status": "not_required_non_business_day"},
                             {"status": "closed"},
                             False,
-                            True,
                         )
                 master_owner = MasterL1(master_store, directory / "master-native")
                 with closing(JQuantsHTTP(os.environ.get("JQUANTS_API_KEY", ""))) as master_client:
@@ -448,9 +446,7 @@ def _acquire_market_l1(asof: date, directory: Path) -> bool:
             "source": "jquants-market",
             "asof": asof.isoformat(),
             "native_l1": True,
-            "acquisition": {
-                "status": "skipped_non_business_day" if current.closed_schedule else "native_l1"
-            },
+            "acquisition": {"status": "native_l1"},
             "listing_master_current": listing_result,
             "independent_l1": {
                 "daily_bars": price.handoff,
