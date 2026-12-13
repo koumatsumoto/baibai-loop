@@ -22,6 +22,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A queued run or rerun may already be obsolete. Upload rechecks after generation.
+      - name: Confirm current main before acquiring the lease
+        id: current-revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          checked_out_sha=$(git rev-parse HEAD)
+          if [[ "$current_sha" != "$checked_out_sha" ]]; then
+            echo 'main changed; regenerate views from the current main without repeating App upload.' >&2
+            exit 1
+          fi
+
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
@@ -104,21 +117,8 @@ jobs:
             uv run python -m baibai_web.materialize "${args[@]}"
           } > "$RUNNER_TEMP/materialize-private.log" 2>&1
 
-      - name: Confirm the generated views are from current main
-        id: current-revision
-        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          current_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
-          checked_out_sha=$(git rev-parse HEAD)
-          if [[ "$current_sha" != "$checked_out_sha" ]]; then
-            echo 'main changed; regenerate views from the current main without repeating App upload.' >&2
-            exit 1
-          fi
-
       - name: Upload serving objects
-        if: ${{ !cancelled() && steps.current-revision.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.materialize.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLICATION_LEASE_HANDLE: ${{ runner.temp }}/publication-lease-handle.json
