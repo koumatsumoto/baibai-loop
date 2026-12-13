@@ -63,7 +63,7 @@ from baibai_jobs.integration.us_daily_handoff import (
 from baibai_jobs.integration.us_daily_native import (
     alpaca_sip_coverage_counts,
     prepare_alpaca_sip_day,
-    retain_omitted_sip_trades,
+    retain_verified_sip_trades,
 )
 from baibai_jobs.integration.us_daily_plan import plan_alpaca_current_roster_prices
 from baibai_jobs.integration.us_daily_prices import (
@@ -210,7 +210,7 @@ def _save_previous_prices(
     ]
     attempted = prepare_alpaca_sip_day(received)
     if fresh and saved is not None:
-        current = retain_omitted_sip_trades(attempted, saved.day, plan)
+        current = retain_verified_sip_trades(attempted, saved.day, plan)
         stored = save_alpaca_sip_day(store, current, replace_partial=saved.sha256)
     else:
         stored = save_alpaca_sip_day(store, attempted)
@@ -225,10 +225,11 @@ def _save_previous_prices(
         result = {
             **_receipts("partial", saved.day),
             "retry_status": "current_capture_did_not_replace_previous_prices",
-            "current_target_observations": len(attempted.bars) + len(attempted.zero_volume),
         }
     else:
         result = {**_receipts("partial" if stored.day.unverified else "saved", stored.day), **basis}
+    if fresh:
+        result["current_target_observations"] = len(attempted.bars) + len(attempted.zero_volume)
     if received.requests_stopped:
         result["requests_stopped"] = True
     if http_failures:

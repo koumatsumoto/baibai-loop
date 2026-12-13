@@ -60,32 +60,32 @@ def prepare_alpaca_sip_day(collection: USDailyPriceCollection) -> AlpacaSIPDay:
     )
 
 
-def retain_omitted_sip_trades(
+def retain_verified_sip_trades(
     day: AlpacaSIPDay, previous: AlpacaSIPDay, plan: USDailyPricePlan
 ) -> AlpacaSIPDay:
-    """An omission in a complete batch does not erase the same-session trade."""
-    if not day.missing or not (day.bars or day.zero_volume):
+    """Use the original same-session trade when a partial refresh cannot replace it."""
+    if not (day.missing or day.unverified) or not (day.bars or day.zero_volume):
         return day
     if (day.session, day.closed_at) != (previous.session, previous.closed_at):
         raise ValueError("cannot carry SIP trades across different closes")
-    missing = set(day.missing)
+    unobserved = set(day.missing + day.unverified)
     targets = {target.listing_key: target.instrument_id for target in plan.targets}
     retained = [
         bar
         for bar in previous.bars
-        if bar.asset_id in missing and targets.get((bar.mic, bar.symbol)) == bar.instrument_id
+        if bar.asset_id in unobserved and targets.get((bar.mic, bar.symbol)) == bar.instrument_id
     ]
     if not retained:
         return day
-    missing.difference_update(bar.asset_id for bar in retained)
+    retained_ids = {bar.asset_id for bar in retained}
     return AlpacaSIPDay(
         session=day.session,
         closed_at=day.closed_at,
         scope_sha256=day.scope_sha256,
         bars=tuple(sorted((*day.bars, *retained), key=lambda bar: bar.asset_id)),
         zero_volume=day.zero_volume,
-        missing=tuple(sorted(missing)),
-        unverified=day.unverified,
+        missing=tuple(asset for asset in day.missing if asset not in retained_ids),
+        unverified=tuple(asset for asset in day.unverified if asset not in retained_ids),
     )
 
 

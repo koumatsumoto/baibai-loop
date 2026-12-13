@@ -20,6 +20,7 @@ from tests.jobs.integration.test_us_technical_input import _DAYS
 
 from baibai_engine.data_collection.providers.alpaca_assets import AlpacaAssetsReceipt
 from baibai_engine.data_collection.providers.alpaca_sip_native import PREFIX, read_alpaca_sip_day
+from baibai_engine.investment_judgment.us_research import retained_sip_daily_close
 from baibai_engine.machine_analysis.observations.stocks.alpaca_listing_input import (
     prepare_alpaca_research_inventory,
 )
@@ -1396,8 +1397,14 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
 
     def reply(request, symbols):
         seen.extend(symbols)
-        if answer == "denied" or (answer == "later_denied" and "S27" in symbols):
+        if answer == "denied":
             return _whole(request, {}, status=403)
+        if answer == "later_denied" and "S27" in symbols:
+            return _whole(
+                request,
+                {"message": "subscription does not permit querying recent SIP data"},
+                status=403,
+            )
         if answer == "complete":
             return _whole(request, _payload(symbols))
         if answer == "all_missing":
@@ -1415,6 +1422,13 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
     assert "/v2/stocks/bars" in calls
     assert "NEW" in seen
     current = read_alpaca_sip_day(store, session=_FRI)
+    assert report["sip_prices"]["current_target_observations"] == {
+        "denied": 0,
+        "all_missing": 0,
+        "sparse": 3,
+        "later_denied": 3,
+        "complete": 41,
+    }[answer]
     if answer in {"denied", "all_missing"}:
         assert report["sip_prices"]["status"] == "partial"
         assert (
@@ -1430,9 +1444,11 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
         if answer == "later_denied":
             assert report["sip_prices"]["status"] == "partial"
             assert report["sip_prices"]["http_errors"] == [403]
-            assert report["sip_prices"]["unverified"] == 21
+            assert report["sip_prices"]["requests_stopped"] is True
+            assert report["sip_prices"]["provider_reason"] == "recent_sip_data_not_permitted"
+            assert report["sip_prices"]["unverified"] == 20
             assert set(seen) == expected_symbols - {"S40"}
-            assert current.day.unverified == tuple(UUID(int=i) for i in range(21, 42))
+            assert current.day.unverified == tuple(UUID(int=i) for i in range(21, 41))
             assert calls.count("/v2/stocks/bars") == 2
         else:
             assert set(seen) == expected_symbols
@@ -1444,10 +1460,19 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
                 for bar in saved.day.bars
                 if bar.symbol not in {"S00", "S01", "S02", "S03", "S04", "S06"}
             }
-            if answer == "later_denied":
-                assert retained.pop("S40").asset_id in current.day.unverified
             assert set(by_symbol) == {"NEW", "S06"} | retained.keys()
             assert {symbol: by_symbol[symbol] for symbol in retained} == retained
+            if answer == "later_denied":
+                old = retained["S40"]
+                selection = {
+                    "instrument_id": old.instrument_id,
+                    "venue": "XNAS",
+                    "ticker": "S40",
+                    "cutoff": old.received_at,
+                }
+                assert retained_sip_daily_close(current, **selection) == retained_sip_daily_close(
+                    saved, **selection
+                )
             assert by_symbol["S06"].close == 11
             assert [bar.symbol for bar in current.day.zero_volume] == ["S04"]
             assert UUID(int=201) in current.day.missing
