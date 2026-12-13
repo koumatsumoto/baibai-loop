@@ -4,7 +4,7 @@ import { OPPORTUNITY_MARKETS } from './opportunities'
 import { pageReads } from './page-reads'
 import type { DashboardView, OpportunityView } from './types'
 
-export type SystemDate = { dateTime: string } | 'missing' | 'unpublished' | 'error'
+export type SystemDate = { dateTime: string } | 'missing' | 'unpublished' | 'error' | 'partial' | 'unvalued'
 export interface SystemDates {
   generated?: SystemDate
   ledger?: SystemDate
@@ -30,13 +30,22 @@ export function failedDate(reason: unknown) {
   return reason instanceof UnpublishedViewError ? 'unpublished' : 'error'
 }
 
+function valuationDate(view: DashboardView): SystemDate {
+  if (view.ledger_error != null || view.valuation_error != null) return 'error'
+  if (view.valuation_as_of !== null) return date(view.valuation_as_of, true)
+  // 1銘柄でも終値が欠けると全体の基準日はない。残りの銘柄から日付を補わない。
+  if (!Array.isArray(view.holdings)) return 'error'
+  if (!view.holdings.length) return 'missing'
+  return view.holdings.some(row => row?.market_price_yen != null && isCalendarDay(row.market_price_as_of))
+    ? 'partial' : 'unvalued'
+}
+
 export function dashboardDates(view: DashboardView): SystemDates {
-  const ledgerFailed = view.ledger_error != null
   const valuation = view.valuation_as_of
   return {
     generated: date(view.generated_at),
-    ledger: ledgerFailed ? 'error' : view.ledger_as_of === null ? 'missing' : date(view.ledger_as_of),
-    valuation: ledgerFailed || view.valuation_error != null ? 'error' : valuation === null ? 'missing' : date(valuation, true),
+    ledger: view.ledger_error != null ? 'error' : view.ledger_as_of === null ? 'missing' : date(view.ledger_as_of),
+    valuation: valuationDate(view),
     mixedPrices: !!valuation && Array.isArray(view.holdings)
       && view.holdings.some(row => row?.market_price_as_of && row.market_price_as_of !== valuation),
   }
