@@ -233,7 +233,7 @@ uv run baibai-engine investment-judgment selection-context \
 
 米国株の入力を点検する `universe`・`input_gap` では `subjects[].instrument_id` を読む。候補と重なることがあり、点検対象に載っただけでは選抜実績に数えない。
 
-日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、調査対象の開示表紙で株式の種類と上場先を確認する。
+日本株の価格座標を比べるときは同じ問い・経路・variant・算出基準をそろえ、必要に応じて業種内で比べる。成長経路の判定（`financial_state`）だけで別の経路の候補を除かない。米国株の普通株区分が未確認なら、[発行体の原典で確認する](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)。
 
 米国株の応答は1ページ最大24件で、割安順ではない。続きを調べるには、最初と同じコマンド・問い・Runsを使い、初回応答の `research_as_of`、`input_known_at`、`generation_id`、`screening_selection_id` を固定し、直前の `next_page` を渡す。
 
