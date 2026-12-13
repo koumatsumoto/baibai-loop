@@ -1,5 +1,6 @@
 """Optional US-built financial evidence for the existing Machine input freeze."""
 
+import logging
 from base64 import b64encode
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from baibai_jobs.integration.us_sec_financial_read import incomplete_sec_replay_
 from baibai_jobs.integration.us_split_wire import WIRE_LIMIT as SPLIT_WIRE_LIMIT
 from baibai_jobs.integration.us_split_wire import SplitWire, decode_wire
 
+_LOG = logging.getLogger(__name__)
 CURRENT_PREPARED_US_FINANCIAL_KEY = "l2/us/sec-financial/v1/current.bin"
 _FINANCIAL_WIRE_LIMIT = 12 * 1024 * 1024
 _PREFIX_BYTES = 4
@@ -220,13 +222,18 @@ def read_prepared_us_pair(
 
 
 def save_prepared_us_financial(
-    store: _PreparedStore, pair: PreparedUSFinancialPair, *, before_write: Callable[[], bool]
+    store: _PreparedStore,
+    pair: PreparedUSFinancialPair,
+    *,
+    before_write: Callable[[], bool],
+    partial_transport: bool = False,
 ) -> Literal["updated", "partial", "unchanged", "older", "conflict", "cutoff"]:
     """Do not replace a newer sealed packet; a conflict never retries against a new base."""
     if not before_write():
         return "cutoff"
     packet = pair.packet
     reference = packet.financial.reference
+    incomplete_base = incomplete_sec_replay_base(reference)
     previous = _current(store)
     if previous is not None:
         old = previous[0].packet
@@ -237,6 +244,18 @@ def save_prepared_us_financial(
         old_order = (old_sec.price_session, old.split_cutoff, old_sec.cutoff)
         if new_order <= old_order:
             return "older" if new_order < old_order else "conflict"
+        if (
+            partial_transport
+            and incomplete_base == old.financial.reference
+            and old.prepared_at <= new_sec.cutoff
+            and old.split_sha256 == packet.split_sha256
+            and old.raw_day_sha256 == packet.raw_day_sha256
+            and old.raw_scope_sha256 == packet.raw_scope_sha256
+            and old_order[:2] == new_order[:2]
+            and old_sec.price_close_at == new_sec.price_close_at
+        ):
+            _LOG.warning("SEC replay was partial due to transport; exact prepared input retained")
+            return "partial"
     data = _encode(pair)
     digest = sha256(data).hexdigest()
     previous_etag = previous[1].etag if previous is not None else None
@@ -287,4 +306,4 @@ def save_prepared_us_financial(
         else:
             if not _matches_receipt(result, size=len(data), digest=digest):
                 raise LakePublishError("prepared US financial receipt differs from the candidate")
-    return "partial" if incomplete_sec_replay_base(reference) is not None else "updated"
+    return "partial" if incomplete_base is not None else "updated"
