@@ -35,7 +35,6 @@ from baibai_engine.storage.snapshots.models import (
     PartitionManifest,
     ReleaseManifest,
     ReleasePolicy,
-    canonical_lake_model_bytes,
     load_lake_model_json,
     parquet_source_kind,
     validate_dataset_contract,
@@ -292,26 +291,13 @@ def _load_release(
 
 def materialize_release_metadata(cache: LakeObjectCache, release: FixedRelease) -> None:
     """Retain the resolved graph so the same cached release can be read offline."""
-    metadata = [
-        (
-            release.manifest_key,
-            release.manifest_sha256,
-            canonical_lake_model_bytes(release.manifest),
-        ),
-        *(
-            (
-                dataset_manifest_key(dataset=name, build_id=manifest.build_id),
-                release.dataset_manifest_sha256[name],
-                canonical_lake_model_bytes(manifest),
-            )
-            for name, manifest in release.dataset_manifests.items()
-        ),
-    ]
-    for key, digest, payload in metadata:
-        # Readers accept valid noncanonical JSON too; preserve its actual pinned bytes.
-        if sha256_bytes(payload) != digest:
-            payload = cache.source.read_bytes(key)
-        cache.retain_metadata(key, payload, sha256=digest)
+    cache.retain_metadata(release.manifest_key, release.manifest, sha256=release.manifest_sha256)
+    for name, manifest in release.dataset_manifests.items():
+        cache.retain_metadata(
+            dataset_manifest_key(dataset=name, build_id=manifest.build_id),
+            manifest,
+            sha256=release.dataset_manifest_sha256[name],
+        )
 
 
 def accepted_dataset(release: FixedRelease, dataset: LakeDataset) -> LakeDataset:

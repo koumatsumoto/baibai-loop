@@ -15,7 +15,12 @@ from typing import Protocol
 from baibai_engine.storage.objects.r2 import Boto3R2Store, R2Error
 from baibai_engine.storage.snapshots.duck import LakeSession, lake_session
 from baibai_engine.storage.snapshots.keys import validate_lake_object_key
-from baibai_engine.storage.snapshots.models import LakeObject
+from baibai_engine.storage.snapshots.models import (
+    DatasetManifest,
+    LakeObject,
+    ReleaseManifest,
+    canonical_lake_model_bytes,
+)
 from baibai_engine.storage.snapshots.sources import sha256_file
 
 _GLOB_METACHARACTERS = frozenset("*?[]{}")
@@ -244,13 +249,20 @@ class LakeObjectCache:
     evict_large_after_read: bool = False
     keep_for_export: frozenset[str] = frozenset()
 
-    def retain_metadata(self, key: str, payload: bytes, *, sha256: str) -> Path:
+    def retain_metadata(
+        self, key: str, manifest: ReleaseManifest | DatasetManifest, *, sha256: str
+    ) -> Path:
         """Keep already-resolved immutable metadata beside its verified Parquet objects."""
-        if sha256_bytes(payload) != sha256:
-            raise LakeObjectError("resolved lake metadata digest differs")
         path = mirror_path(self.root, key)
-        if not path.is_file() or sha256_file(path) != sha256:
-            _install(path, payload)
+        if path.is_file() and sha256_file(path) == sha256:
+            return path
+        payload = canonical_lake_model_bytes(manifest)
+        if sha256_bytes(payload) != sha256:
+            # Valid noncanonical JSON must retain its exact pinned bytes.
+            payload = self.source.read_bytes(key)
+            if sha256_bytes(payload) != sha256:
+                raise LakeObjectError("resolved lake metadata digest differs")
+        _install(path, payload)
         return path
 
     def materialize(self, lake_object: LakeObject) -> Path:
