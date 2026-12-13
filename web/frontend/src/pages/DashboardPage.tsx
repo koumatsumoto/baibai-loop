@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, memo, Suspense, useEffect, useState } from 'react'
 import { CircleAlert } from 'lucide-react'
 import { useOutletContext } from 'react-router'
 
@@ -205,10 +205,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
   unrealizedPnlYen: number | null
   unrealizedPnlPct: number | null
 }) {
-  const marketPriceAsOf = useMemo(() => {
-    const values = Array.from(new Set(holdings.map((holding) => holding.market_price_as_of)))
-    return values.length === 1 ? values[0] : null
-  }, [holdings])
+  const mixedPriceDates = holdings.some(holding => holding.market_price_as_of !== holdings[0]?.market_price_as_of)
 
   return (
     <SectionCard
@@ -256,7 +253,7 @@ export function HoldingsTable({ holdings, warnings, quantityUnresolved: recorded
                 <TableCell className="text-right">
                   <span className="flex items-baseline justify-end gap-2 font-mono text-sm tabular-nums text-muted-foreground"><span className="text-[10px] font-medium">平均取得</span>{averageCostYen === null ? EMPTY : formatUnitPriceYen(averageCostYen)}</span>
                   <span className="mt-1 flex items-baseline justify-end gap-2 font-mono text-sm font-medium tabular-nums"><span className="text-[10px] font-medium text-muted-foreground">終値</span>{holding.market_price_yen === null ? '未評価' : formatUnitPriceYen(Number(holding.market_price_yen))}</span>
-                  {marketPriceAsOf === null && holding.market_price_as_of !== null && (
+                  {mixedPriceDates && holding.market_price_as_of !== null && (
                     <span className="mt-1 flex items-center justify-end gap-1 text-xs text-muted-foreground">株価基準 <time dateTime={holding.market_price_as_of}>{holding.market_price_as_of.slice(0, 10)}</time></span>
                   )}
                 </TableCell>
