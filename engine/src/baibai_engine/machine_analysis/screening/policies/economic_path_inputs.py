@@ -506,8 +506,15 @@ def _can_use_full_fy(
     # 旧モデルの科目欠測から、保存されていない期間statusを推定しない。
     if annual.period_status != "matching_period_not_observed":
         return False
-    # 前年同期が欠けても、遡及修正と矛盾する旧通期を探索に使わない。
-    if any(v.reason == "known_restated_annual_operand_conflict" for v in annual.metrics.values()):
+    # 中間期の遡及比較を確認できても、旧通期と同じ基準である証明にはならない。
+    if any(
+        v.reason
+        in {
+            "known_restated_annual_operand_conflict",
+            "jp_interim_annual_restatement_basis_unverified",
+        }
+        for v in annual.metrics.values()
+    ):
         return False
     current_start = full_fy.period_end + timedelta(days=1)
     return (

@@ -1,5 +1,6 @@
 """日本基準・明示的に遡及した中間期の表紙。値は合成で原本の転載ではない。"""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
@@ -24,6 +25,9 @@ from baibai_engine.machine_analysis.observations.financials.pdf_statements impor
     extract_pages,
 )
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
+from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
+    project_economic_coordinates,
+)
 
 H1 = """2027年3月期 第2四半期（中間期）決算短信〔日本基準〕(連結)
 2026年11月4日
@@ -56,6 +60,22 @@ def interim(text=H1):
     )
 
 
+def interim_models(documents, statements):
+    return generate_financial_and_price_models(
+        ticker="9127",
+        documents=documents,
+        adjusted_bars=[PriceBar(date(2026, 11, 13), 3295, None)],
+        adjustment_events=[],
+        trading_dates=[date(2026, 11, 13)],
+        expected_price_date=date(2026, 11, 13),
+        sector="海運業",
+        as_of=date(2026, 11, 14),
+        input_release=InputRelease(release_id="synthetic", manifest_sha256="a" * 64),
+        ttm_rules=DEFAULT_TTM_RULES,
+        pdf_statements=statements,
+    )
+
+
 @pytest.mark.parametrize("same_day_reference", [False, True])
 def test_interim_cumulative_display_does_not_borrow_annual_reference(same_day_reference):
     item = interim()
@@ -85,19 +105,7 @@ def test_interim_cumulative_display_does_not_borrow_annual_reference(same_day_re
                 ),
             }
         )
-    financial, growth, *_ = generate_financial_and_price_models(
-        ticker="9127",
-        documents=later_interim_docs(),
-        adjusted_bars=[PriceBar(date(2026, 11, 13), 3295, None)],
-        adjustment_events=[],
-        trading_dates=[date(2026, 11, 13)],
-        expected_price_date=date(2026, 11, 13),
-        sector="海運業",
-        as_of=date(2026, 11, 14),
-        input_release=InputRelease(release_id="synthetic", manifest_sha256="a" * 64),
-        ttm_rules=DEFAULT_TTM_RULES,
-        pdf_statements=[pdf(), annual, item],
-    )
+    financial, growth, *_ = interim_models(later_interim_docs(), [pdf(), annual, item])
     sel = financial.payload["financial"]["pdf_selection"]
     assert sel == growth.payload["pdf_selection"]
     assert sel["reason"] == "jp_interim_annual_restatement_basis_unverified"
@@ -128,6 +136,49 @@ def test_interim_cumulative_display_does_not_borrow_annual_reference(same_day_re
         metric_value(reader.observation(reader.latest_period, "annual_ttm"), "parent_profit")
         is None
     )
+
+
+def interim_coordinates(documents, statements):
+    financial, growth, *_ = interim_models(documents, statements)
+    paths, _ = project_economic_coordinates(
+        financial.payload,
+        sector="海運業",
+        as_of=date(2026, 11, 14),
+        growth=CompanyGrowthReader(growth.payload),
+        review_unmatched_recovery=False,
+    )
+    return paths
+
+
+def test_missing_prior_interim_keeps_comparable_full_fy():
+    current, annual, h1, _ = later_interim_docs()
+    paths = interim_coordinates([current, annual, h1], [])
+    (earnings,) = [path for path in paths if path["path_id"] == "earning_power"]
+    assert earnings["variant"] == "full_fy"
+    assert earnings["price_value"] == pytest.approx(774_000_000 / 5_041_251_150)
+
+
+def test_restated_interim_preserves_quarter_recovery_without_reviving_old_fy():
+    current, annual, h1, prior_h1 = later_interim_docs()
+    prior_q1 = replace(
+        current,
+        disclosed_at=date(2025, 8, 5),
+        disclosure_number="prior-q1",
+        period_start=date(2025, 4, 1),
+        period_end=date(2025, 6, 30),
+        fiscal_year_end=date(2026, 3, 31),
+        sales=1_004_000_000,
+        operating_profit=-36_000_000,
+        profit=-61_000_000,
+    )
+    prior_h1 = replace(prior_h1, operating_profit=125_000_000, profit=71_000_000)
+    paths = interim_coordinates(
+        [current, annual, h1, prior_q1, prior_h1], [pdf(), pdf(True), interim()]
+    )
+    assert not any(path["variant"] == "full_fy" for path in paths)
+    (recovery,) = [path for path in paths if path["path_id"] == "operating_recovery"]
+    assert recovery["variant"] == "quarter"
+    assert recovery["price_value"] == pytest.approx(155_000_000 / 5_041_251_150)
 
 
 @pytest.mark.parametrize(
