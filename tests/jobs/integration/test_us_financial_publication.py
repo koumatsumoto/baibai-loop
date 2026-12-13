@@ -84,15 +84,21 @@ def _financial_input(*, future=False, income=(30, 10), published_at=None, previo
     data = loads(filing.capture.body)
     concepts = data["facts"]["us-gaap"]
     sales = concepts["Revenues"]["units"]["USD"]
-    concepts["OperatingIncomeLoss"] = {
-        "units": {
-            "USD": [
-                {**point, "val": val}
-                for point, val in zip(sales, income, strict=True)
-                if val is not None
-            ]
-        }
-    }
+    ytd = [
+        {**sales[0], "start": filing.current_fiscal_start.isoformat()},
+        {**sales[1], "start": filing.prior_fiscal_start.isoformat()},
+    ]
+    for tag, periods, values in (
+        ("OperatingIncomeLoss", sales, income),
+        ("NetCashProvidedByUsedInOperatingActivities", ytd, (-2, 14)),
+        ("PaymentsToAcquirePropertyPlantAndEquipment", ytd, (15, 3)),
+    ):
+        amounts = [
+            {**point, "val": val}
+            for point, val in zip(periods, values, strict=True)
+            if val is not None
+        ]
+        concepts[tag] = {"units": {"USD": amounts}}
     raw = dumps(data).encode()
     filing = replace(
         filing, capture=replace(filing.capture, body=raw, body_sha256=sha256(raw).hexdigest())
@@ -212,7 +218,17 @@ def test_financial_only_subject_survives_runs_snapshot_and_reaches_research(
     assert (candidate["technical_model"] is not None) is has_adjusted_evidence
     assert case["missing_current_count"] == (1 if has_adjusted_evidence else 2)
     assert candidate["financial_screening"]["growth"]["matched_paths"] == ["operating_recovery"]
+    # A recovery match must not hide weaker cumulative cash flows from research.
     facts = candidate["financial_model"]["payload"]
+    comparisons = {row["metric"]: row for row in facts["issuer_observations"]["periodic"]}
+    for metric, basis, amounts in (
+        ("operating_income", "quarter", ("30", "10")),
+        ("operating_cash_flow", "year_to_date", ("-2", "14")),
+        ("ppe_cash_paid", "year_to_date", ("15", "3")),
+    ):
+        row = comparisons[metric]
+        assert row["basis"] == basis
+        assert (row["current"]["amount"], row["prior"]["amount"]) == amounts
     assert (
         facts["issuer_observations"]["periodic_accession"] == sec_fixture._filing().filing.accession
     )
