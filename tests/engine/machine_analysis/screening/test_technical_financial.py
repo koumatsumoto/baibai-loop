@@ -46,7 +46,9 @@ def test_each_stock_uses_its_own_financial_observations_even_without_technical_d
     }
     saved = observations.evaluate_discovery_rows(meta, tickers=universe, rows=by)
     assert saved.result.tickers == saved.universe_tickers == tuple(sorted(universe))
-    assert by["2345"]["financial_state"] == "not_selected"
+    assert by["1234"]["matched_paths"]["growth"] == ["profit_growth", "operating_recovery"]
+    assert by["2345"]["screening_lane"] == "growth_research"
+    assert by["2345"]["matched_paths"] == {"financial": [], "growth": ["profit_growth"]}
     assert by["3456"]["financial_state"] == "input_unresolved"
     assert by["5678"]["technical_state"] == "unavailable"
     assert by["5678"]["financial_state"] == "research_candidate"

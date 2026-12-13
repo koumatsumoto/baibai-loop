@@ -126,6 +126,21 @@ def test_growth_hypotheses_match_jp_without_any_technical_or_price_data(
     assert result.recovery_input_gap is None
 
 
+@pytest.mark.parametrize("equity", [-1, 0])
+def test_observed_nonpositive_equity_keeps_profit_growth_but_not_growth_recovery(equity):
+    values = _inputs(_issuer())
+    values.update(equity=replace(values["equity"], amount_usd=Decimal(equity)), capitalization=None)
+    result = evaluate_us_financial_discovery("GOOGL", **values)
+
+    data = jp.payloads()
+    jp.current(data, "balance")["metrics"]["net_assets"]["value"] = equity
+    assert result.growth == jp.evaluate(data)
+    assert result.growth.matched_paths == ("profit_growth",)
+    assert result.admits_research
+    assert result.operating_recovery is None
+    assert result.recovery_input_gap is None
+
+
 def test_missing_operating_profit_is_not_break_even_in_either_market():
     values = _inputs(_issuer(sales=(100, 120), income=(-15, None)))
     values.update(annual=replace(values["annual"], amount_usd=Decimal(-90)), capitalization=None)
@@ -155,6 +170,7 @@ def test_missing_operating_profit_is_not_break_even_in_either_market():
 
 def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_issuer_cap():
     values = _inputs(_issuer())
+    values["annual"] = replace(values["annual"], amount_usd=Decimal(-1))
     values["equity"] = replace(values["equity"], amount_usd=Decimal(-1))
     original = values["capitalization"]
     result = evaluate_us_financial_discovery("GOOG", **values)
@@ -176,7 +192,7 @@ def test_operating_recovery_is_independent_of_growth_and_uses_only_same_session_
 
 
 def test_older_price_does_not_gain_a_quarter_published_after_that_session():
-    values = _inputs(_issuer())
+    values = _inputs(_issuer(sales=(100, 100)))
     # The fiscal quarter had already ended but the filing was not published until Aug 26.
     session = date(2026, 8, 25)
     values.update(
@@ -194,7 +210,7 @@ def test_older_price_does_not_gain_a_quarter_published_after_that_session():
 @pytest.mark.parametrize("witness", ["release", "public-index"])
 def test_price_relative_recovery_needs_public_witness_by_exact_ny_close(minutes, witness):
     available = _CLOSE.astimezone(UTC) + timedelta(minutes=minutes)
-    issuer = _issuer()
+    issuer = _issuer(sales=(100, 100))
 
     def revised(amount):
         if not isinstance(amount, SecIssuerUsdObservation):

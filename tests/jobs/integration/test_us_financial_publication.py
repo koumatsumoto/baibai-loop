@@ -598,10 +598,38 @@ def test_input_review_distinguishes_unpriced_recovery_from_a_known_negative(
     assert normal["financial_input_unresolved_count"] == 1 + int(gap)
 
 
+def test_growth_reaches_research_without_turning_a_deficit_into_an_issuer_price(tmp_path):
+    ready = _financial_input()
+    ((instrument, operand),) = ready.financial.operands_by_instrument.items()
+    end = operand.equity.period_end
+    operand = replace(
+        operand,
+        equity=replace(operand.equity, amount_usd=Decimal(-1)),
+        annual=USTTMOperatingIncome(
+            operand.issuer_cik, SecReportedDuration(end - timedelta(days=363), end), Decimal(90)
+        ),
+    )
+    financial = replace(ready.financial, operands_by_instrument={instrument: operand})
+    path = tmp_path / "runs.sqlite"
+    target = ready.technical.rows[0].target
+    assert _publish(path, _with_price(replace(ready, financial=financial), target)) == "published"
+    (candidate,) = _read(path, question="earning_power")["candidates"]
+    assert candidate["technical_state"] == "not_matched"
+    assert candidate["instrument_id"] == instrument
+    assert candidate["financial_screening"]["growth"]["matched_paths"] == ["profit_growth"]
+    assert candidate["financial_screening"]["operating_recovery"] is None
+    assert not candidate["financial_screening"].get("recovery_input_gap")
+    amounts = candidate["financial_model"]["payload"]["operands"]
+    assert amounts["equity"]["amount_usd"] == "-1"
+    assert amounts["capitalization"] is None
+    assert _read(path, question="operating_recovery")["candidates"] == []
+
+
 @pytest.mark.parametrize("later", [False, True], ids=["preclose", "postclose"])
 def test_published_input_gap_compares_release_clock_against_the_actual_short_close(tmp_path, later):
     published_at = sec_fixture._CLOSE + timedelta(minutes=10 if later else -10)
-    ready = _financial_input(published_at=published_at)
+    # 赤字縮小に絞る。増収・黒字なら時価比較とは別に増益の調査対象になりうる。
+    ready = _financial_input(published_at=published_at, income=(-5, -30))
     target = ready.technical.rows[0].target
     instrument = target.instrument_id
     operand = ready.financial.operands_by_instrument[instrument]

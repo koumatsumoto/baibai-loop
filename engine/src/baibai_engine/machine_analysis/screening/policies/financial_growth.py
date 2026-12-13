@@ -31,7 +31,7 @@ class GrowthDiscovery:
 type GrowthCheck = Literal["met", "not_met", "missing", "not_applicable"]
 _ROUTES = {
     "profit_growth": (
-        "positive_net_assets",
+        "net_assets_observed",
         "positive_annual_operating_profit",
         "positive_quarter_operating_profit",
         "quarter_sales_increase",
@@ -111,7 +111,11 @@ def read_growth_discovery(
 
 def growth_discovery_from_checks(checks: Mapping[str, GrowthCheck]) -> GrowthDiscovery:
     """Keep the two routes and missing-input semantics common across markets."""
-    states = {route: {checks[name] for name in names} for route, names in _ROUTES.items()}
+    # 増益の比較で純資産は分母ではない。負の実額も、未観測とは区別する。
+    equity = checks["positive_net_assets"]
+    route_checks = dict(checks)
+    route_checks["net_assets_observed"] = "met" if equity in {"met", "not_met"} else equity
+    states = {route: {route_checks[name] for name in names} for route, names in _ROUTES.items()}
     matched = tuple(route for route, values in states.items() if values == {"met"})
     if matched:
         return GrowthDiscovery("research_candidate", matched, ())
