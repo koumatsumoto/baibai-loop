@@ -90,7 +90,7 @@ _REPLAY_RECIPE = ":recipe:"
 # The original native bundle ID used this wire profile. Its digest stays stable
 # when the evaluator changes; the recipe is named separately in the replay ID.
 _NATIVE_BUNDLE_PROFILE = "native-fiscal-v5"
-_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v27"
+_NATIVE_REPLAY_SUFFIX = _REPLAY_RECIPE + "native-fiscal-v28"
 _MAX_REUSED_SUBMISSIONS_BYTES = 16 * 1024 * 1024
 _MAX_WAVE_ORIGINAL_BYTES = 64 * 1024 * 1024
 _PARALLEL_READ_WIDTH = 4
@@ -183,6 +183,26 @@ def _body(store: SecOriginalStore, ref: SecRawReceipt) -> bytes:
 
 def _eligible(ref: SecRawReceipt | None, cutoff: datetime) -> bool:
     return ref is not None and ref.received_at <= cutoff
+
+
+def _issuer_industry(
+    roster: SecIssuerIndustry | None, period: SecEdgarReceipt, *, cik: str, cutoff: datetime
+) -> SecIssuerIndustry | None:
+    # The roster proves the listing; a later filing refresh may report a new issuer SIC.
+    if (
+        roster is None
+        or period.received_at < roster.received_at
+        or period.body_sha256 == roster.body_sha256
+    ):
+        return roster
+    updated = observe_sec_issuer_industry(period, expected_cik=cik, cutoff=cutoff)
+    if updated is None:
+        return None
+    if updated.sic is None:
+        return roster
+    if updated.received_at == roster.received_at and roster.sic not in (None, updated.sic):
+        return None
+    return updated
 
 
 def _issuer_refs(
@@ -581,7 +601,7 @@ def _read_fixed(
             cover.body_sha256,
             cover_bytes,
         )
-        industry = industries.get(cik)
+        industry = _issuer_industry(industries.get(cik), recent, cik=cik, cutoff=cutoff)
         margin_applicable = (
             None
             if industry is None or industry.category == "unknown"
@@ -610,6 +630,8 @@ def _read_fixed(
             period.capture.received_at,
             recent.received_at,
         ]
+        if industry is not None and industry.sic is not None:
+            actual_clocks.append(industry.received_at)
         for witness in (period, year):
             if witness is not None and witness.publicly_observed_by is not None:
                 actual_clocks.append(witness.publicly_observed_by.observed_at)

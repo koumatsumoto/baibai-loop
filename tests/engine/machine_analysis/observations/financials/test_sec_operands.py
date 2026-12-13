@@ -308,6 +308,11 @@ def test_parent_balance_is_independent_of_missing_annual_or_wrong_accession():
     assert res.equity.amount_usd == Decimal(0)
     assert res.ttm_operating_income == "prior_fiscal_year_missing"
     res = observe_sec_financial_operands(
+        q, replace(annual, publicly_observed_by=None), expected_cik=_CIK, cutoff=cutoff
+    )
+    assert res.equity.amount_usd == Decimal(0)
+    assert res.ttm_operating_income == "publication_unverified"
+    res = observe_sec_financial_operands(
         q,
         replace(annual, filing=replace(annual.filing, issuer_cik="0000000001")),
         expected_cik=_CIK,

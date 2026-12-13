@@ -115,7 +115,7 @@ def observe_sec_quarter_inputs(
     cik = _cik(expected_cik)
     if quarter.filing.form not in ("10-Q", "10-Q/A"):
         raise ValueError("SEC quarterly operands require a pinned 10-Q or 10-Q/A")
-    pinned = _balance_source(quarter, cik=cik, cutoff=cutoff)
+    pinned = _public_source(quarter, cik=cik, cutoff=cutoff)
     if isinstance(pinned, str):
         return SecFinancialOperands(pinned, pinned), operating_margin_applicable
     quarterly, index = pinned
@@ -135,7 +135,7 @@ def observe_sec_quarter_inputs(
     return amounts, operating_margin_applicable
 
 
-def _balance_source(
+def _public_source(
     period: SecFiscalQuarterInput | SecFiscalYearInput, *, cik: str, cutoff: datetime
 ) -> tuple[_PinnedCompanyFacts, SecPublicFilingObservation] | _UnavailableReceipt:
     source = _pin_companyfacts(
@@ -161,7 +161,7 @@ def observe_sec_year_end_equity(
     """Read only the accepted 10-K's reported fiscal-year-end parent equity."""
     if year.filing.form != "10-K" or not year.current_year.fits_regular_fiscal_year:
         return "filing_period_unverified"
-    pinned = _balance_source(year, cik=_cik(expected_cik), cutoff=cutoff)
+    pinned = _public_source(year, cik=_cik(expected_cik), cutoff=cutoff)
     if isinstance(pinned, str):
         return pinned
     source, index = pinned
@@ -205,22 +205,12 @@ def _ttm_operating_income(
         # All three amounts must be observations in the same original response.
         return "companyfacts_capture_mismatch"
     try:
-        annual = _pin_companyfacts(
-            prior_fy.capture,
-            prior_fy.filing,
-            issuer=quarterly.filing.issuer_cik,
-            cutoff=cutoff,
-            publicly_observed_by=prior_fy.publicly_observed_by,
-            current_period_end=prior_fy.report_end,
-        )
+        pinned = _public_source(prior_fy, cik=quarterly.filing.issuer_cik, cutoff=cutoff)
     except (ValueError, ArithmeticError):
         return "invalid_fact"
-    if isinstance(annual, str):
-        return annual
-    if not annual.known_public:
-        return "publication_unverified"
-    if annual.publicly_observed_by is None:
-        return "filing_period_unverified"
+    if isinstance(pinned, str):
+        return pinned
+    annual, _ = pinned
     if annual.accepted_at >= quarterly.accepted_at:
         return "incomparable_periods"
 
