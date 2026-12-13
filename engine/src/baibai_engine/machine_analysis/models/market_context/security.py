@@ -7,10 +7,7 @@ import statistics
 from collections.abc import Mapping, Sequence
 from datetime import date
 
-from baibai_engine.machine_analysis.models.market_context.history import (
-    price_return,
-    trailing_return,
-)
+from baibai_engine.machine_analysis.models.market_context.history import price_return
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_observation import PriceCalendar
 from baibai_engine.machine_analysis.observations.stocks.contracts import (
@@ -25,16 +22,13 @@ _RETURN_WINDOWS_BARS = (1, 5, 20, 60)
 _PEER_RETURN_WINDOW_BARS = 20
 
 
-def _price_block(bars: Sequence[PriceBar], *, calendar: PriceCalendar) -> dict[str, object] | None:
-    if not bars:
-        return None
-    # 高安・騰落率は実在bar。年率変動は別の共通営業日窓をすべて必要とする。
+def _price_block(
+    bars: Sequence[PriceBar], *, calendar: PriceCalendar, returns: Mapping[str, float | None]
+) -> dict[str, object]:
+    # 高安は実在bar。年率変動は別の共通営業日窓をすべて必要とする。
     high_low_bars = bars[-_WEEK_52_WINDOW_BARS:]
     prices = [bar.price for bar in high_low_bars]
     current = prices[-1]
-    returns = {
-        f"return_{window}d": trailing_return(prices, window) for window in _RETURN_WINDOWS_BARS
-    }
     valid_range = all(math.isfinite(price) and price > 0 for price in prices)
     high_52w = max(prices) if valid_range else None
     low_52w = min(prices) if valid_range else None
@@ -154,39 +148,19 @@ def calculate_security_market_context(
 ) -> dict[str, object]:
     """固定した個社・市場・同業価格から比較を計算する。追加読取を行わない。"""
     security = None if master is None else master.securities.get(ticker)
-    return {
-        "master": None
-        if master is None or security is None
-        else {
+    master_info = None
+    if master is not None and security is not None:
+        master_info = {
             "name": security.name,
             "market_segment": security.market_segment,
             "sector_33": security.sector_33,
             "is_common_stock": security.is_common_stock,
             "snapshot_date": master.as_of.isoformat(),
-        },
-        "price": _price_block(bars, calendar=calendar),
-        "relative": _relative_block(
-            bars=bars,
-            sector=None if security is None else security.sector_33,
-            master=master,
-            benchmark_ticker=benchmark_ticker,
-            benchmark_prices=benchmark_prices,
-            peer_returns=peer_returns,
-        ),
-    }
-
-
-def _relative_block(
-    *,
-    bars: Sequence[PriceBar],
-    sector: str | None,
-    master: MasterSnapshot | None,
-    benchmark_ticker: str,
-    benchmark_prices: Mapping[date, float],
-    peer_returns: Sequence[float],
-) -> dict[str, object] | None:
+        }
     if not bars:
-        return None
+        return {"master": master_info, "price": None, "relative": None}
+
+    returns = {}
     versus_benchmark = {}
     comparison_windows = {}
     for window in _RETURN_WINDOWS_BARS:
@@ -196,6 +170,7 @@ def _relative_block(
             if endpoints is not None
             else None
         )
+        returns[f"return_{window}d"] = own
         bench = _endpoint_return(benchmark_prices, endpoints)
         name = f"relative_{window}d"
         versus_benchmark[name] = own - bench if own is not None and bench is not None else None
@@ -204,8 +179,8 @@ def _relative_block(
             if endpoints is None
             else {"start_date": endpoints[0].isoformat(), "end_date": endpoints[1].isoformat()}
         )
-    peer_sector = sector_33_peer_key(sector)
-    return {
+    peer_sector = None if security is None else sector_33_peer_key(security.sector_33)
+    relative = {
         "benchmark_ticker": benchmark_ticker,
         **versus_benchmark,
         "window_basis": "observed_security_bar_differences",
@@ -215,6 +190,11 @@ def _relative_block(
         )
         if peer_sector is not None
         else None,
+    }
+    return {
+        "master": master_info,
+        "price": _price_block(bars, calendar=calendar, returns=returns),
+        "relative": relative,
     }
 
 
