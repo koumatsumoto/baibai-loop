@@ -780,8 +780,13 @@ def test_consolidated_comparisons_reach_l3_without_replacing_series_or_ttm(doc):
     ]
     assert reported == [comparison]
     if doc == "S100Z3FV":
-        sales = next(change for change in comparison["changes"] if change["metric"] == "sales")
+        changes = {change["metric"]: change for change in reported[0]["changes"]}
+        sales = changes["sales"]
         assert sales["difference"] == 263_769_000
         assert sales["rate"] == pytest.approx(263_769_000 / 25_370_424_000)
+        operating = changes["operating_profit"]
+        assert operating["difference"] == 2_256_218_000
+        assert operating["rate"] is None
+        assert operating["reason"] == "nonpositive_base"
     reported[0]["observation"]["pairs"][1]["current"]["amount"] = "display-only-change"
     assert saved.model_dump_json() == before
