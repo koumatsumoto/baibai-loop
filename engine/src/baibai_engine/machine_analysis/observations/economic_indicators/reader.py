@@ -134,6 +134,7 @@ def build_store_observation_reader(
     *,
     series: Sequence[SeriesDefinition],
     vintage_cutoff: date | None = None,
+    selected: Mapping[tuple[str, date, date], tuple[ObservationRecord, ...]] | None = None,
 ) -> ObservationReader:
     """Bind one registry-aware observation reader to an open L1 connection.
 
@@ -141,6 +142,7 @@ def build_store_observation_reader(
     observation range's end. Reading uses its as-of as the cutoff only for providers
     that opt in; other providers retain the latest stored history, including later
     retrievals and revisions. No overall historical-knowledge guarantee follows.
+    Only the snapshot runner supplies its own transaction's already selected rows.
     """
 
     definitions = {item.series_id: item for item in series}
@@ -157,6 +159,8 @@ def build_store_observation_reader(
                     inputs[key] = read_native_series(
                         connection, definitions[key], start=first, end=last, mof_month_end=True
                     )
+                elif selected is not None and (rows := selected.get((key, first, last))):
+                    inputs[key] = rows
                 else:
                     inputs[key] = read(key, first, last)
             return derive_series(definition, inputs, start=start, end=end)

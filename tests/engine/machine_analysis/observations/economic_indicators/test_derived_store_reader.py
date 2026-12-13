@@ -196,3 +196,55 @@ def test_jp_real_yield_does_not_replace_unavailable_month_end_with_earlier_rate(
         note.startswith("input[jp.10y]:") and note.endswith(f"source_url={source}")
         for note in proxy["notes"]
     )
+
+
+@pytest.mark.parametrize("day", [date(2026, 7, 1), date(2026, 7, 17)])
+def test_fixed_reading_reuses_only_the_same_native_window(tmp_path, mocker, day):
+    from baibai_engine.machine_analysis.observations.economic_indicators import reader
+
+    native = mocker.spy(reader, "read_native_series")
+
+    def windows(series_id):
+        return [
+            (call.kwargs["start"], call.kwargs["end"], call.kwargs.get("mof_month_end", False))
+            for call in native.call_args_list
+            if call.args[1].series_id == series_id
+        ]
+
+    with closing(initialize_database(tmp_path / "indicators.sqlite")) as connection:
+        store_h15_observations(
+            connection, [observation("us.10y", day, 4), observation("us.2y", day, 3)]
+        )
+        store_mof_observations(connection, [observation("jp.10y", day, 1)])
+        connection.commit()
+        independent = read_store_snapshot(connection, asof=day, rules_path=READING_RULES_PATH)
+        assert not connection.in_transaction
+        separate_reads = native.call_count
+        native.reset_mock()
+        connection.execute("BEGIN")
+        fixed = read_store_snapshot(connection, asof=day, rules_path=READING_RULES_PATH)
+        assert fixed == independent
+        values = {row.series_id: row.latest_value for row in fixed.series}
+        assert values["us.10y_2y_spread"] == 100
+        assert values["rate_diff.us_jp_10y"] == 3
+        daily = (day.replace(year=2016), day, False)
+        monthly = (date(2016, 7, 1), day, False)
+        assert sorted(windows("us.10y")) == sorted({monthly, daily})
+        assert windows("us.2y") == [daily]
+        assert sorted(windows("jp.10y")) == sorted([(monthly[0], day, True), daily])
+        assert {start for start, _, _ in windows("us.fed_assets")} == {
+            date(2015, 6, day.day),
+            daily[0],
+        }
+        assert native.call_count < separate_reads
+        connection.rollback()
+        store_h15_observations(
+            connection, [observation("us.10y", day, 3.5, datetime(2026, 7, 18, tzinfo=UTC))]
+        )
+        connection.commit()
+        connection.execute("BEGIN")
+        revised = read_store_snapshot(connection, asof=day, rules_path=READING_RULES_PATH)
+        assert (
+            next(r.latest_value for r in revised.series if r.series_id == "rate_diff.us_jp_10y")
+            == 2.5
+        )
