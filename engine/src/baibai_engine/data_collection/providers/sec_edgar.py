@@ -367,15 +367,25 @@ def read_sec_periodic_submissions(
     receipt: SecEdgarReceipt, *, cutoff: datetime
 ) -> dict[str, SecPeriodicSubmissionMetadata]:
     """Read unique periodic rows from this fixed recent response, never its linked files."""
-    return _periodic_rows(receipt, _admitted_recent_submissions(receipt, cutoff=cutoff))
+    recent, counts = _indexed_submissions(receipt, cutoff=cutoff)
+    return _periodic_rows(receipt, recent, counts)
+
+
+def _indexed_submissions(
+    receipt: SecEdgarReceipt, *, cutoff: datetime
+) -> tuple[dict[str, list[object]], Counter[str]]:
+    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    if recent is None or "reportDate" not in recent:
+        return {}, Counter()
+    # An accession can conflict with a nonperiodic row, even without a primary document.
+    return recent, Counter(value for value in recent["accessionNumber"] if isinstance(value, str))
 
 
 def _periodic_rows(
-    receipt: SecEdgarReceipt, recent: dict[str, list[object]] | None
+    receipt: SecEdgarReceipt, recent: dict[str, list[object]], counts: Counter[str]
 ) -> dict[str, SecPeriodicSubmissionMetadata]:
-    if recent is None or not recent.keys() >= set(_PERIODIC_COLUMNS):
+    if "primaryDocument" not in recent:
         return {}
-    counts = Counter(value for value in recent["accessionNumber"] if isinstance(value, str))
     rows = {}
     for accession, form, accepted, end, document in zip(
         *(recent[key] for key in _PERIODIC_COLUMNS), strict=True
@@ -439,25 +449,24 @@ def read_sec_financial_filings(
     A dated amendment can supersede an original before its document can be opened.
     Only the separately selectable rows can supply financial statements.
     """
-    recent = _admitted_recent_submissions(receipt, cutoff=cutoff)
+    recent, counts = _indexed_submissions(receipt, cutoff=cutoff)
     filings = {
         accession: row
-        for accession, row in _periodic_rows(receipt, recent).items()
+        for accession, row in _periodic_rows(receipt, recent, counts).items()
         if row.form != "10-K/A"
     }
-    annual_ends, quarters = _amendments(receipt, recent)
+    annual_ends, quarters = _amendments(receipt, recent, counts)
     return SecFinancialFilings(filings, annual_ends, quarters)
 
 
 def _amendments(
-    receipt: SecEdgarReceipt, recent: dict[str, list[object]] | None
+    receipt: SecEdgarReceipt, recent: dict[str, list[object]], counts: Counter[str]
 ) -> tuple[frozenset[date], frozenset[tuple[datetime, date]]]:
-    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate")
-    if recent is None or not recent.keys() >= set(columns):
+    if not recent:
         return frozenset(), frozenset()
+    columns = ("accessionNumber", "form", "acceptanceDateTime", "reportDate")
     ends = set()
     quarters = set()
-    counts = Counter(value for value in recent["accessionNumber"] if isinstance(value, str))
     for accession, form, accepted, end in zip(*(recent[key] for key in columns), strict=True):
         if (
             form in ("10-K/A", "10-Q/A")
