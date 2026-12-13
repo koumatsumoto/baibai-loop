@@ -34,6 +34,7 @@ class CompanyGrowthReader:
     def __init__(self, payload: dict[str, JsonValue] | None) -> None:
         self.model = CompanyGrowth.model_validate(payload) if payload is not None else None
         self._payload = payload if payload is not None else {}
+        self._last_comparisons: tuple[Observation, tuple[Change, ...]] | None = None
 
     @property
     def cohort_bound(self) -> bool:
@@ -112,9 +113,15 @@ class CompanyGrowthReader:
     def year_over_year(self, observation: Observation | None, metric: Metric) -> tuple[Change, ...]:
         if observation is None:
             return ()
+        # Growth and price paths inspect several metrics on the same quarter. Reuse only
+        # the owned comparisons, not their values or each path's disclosure cutoff.
+        last = self._last_comparisons
+        if last is None or last[0] is not observation:
+            last = observation, self.comparisons_for((observation,))
+            self._last_comparisons = last
         return tuple(
             item
-            for item in self.comparisons_for((observation,))
+            for item in last[1]
             if item.metric == metric
             # A decoder default is not an explicitly saved comparison observation.
             and "comparison" in item.model_fields_set

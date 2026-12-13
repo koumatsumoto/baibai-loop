@@ -738,9 +738,19 @@ def owner_generation(
     return materialize_generation(stream)
 
 
-def test_owner_fy_and_cumulative_quarter_reach_economic_coordinates():
+def test_owner_fy_and_cumulative_quarter_reach_economic_coordinates(monkeypatch):
     generation = owner_generation()
+    comparisons_for = CompanyGrowthReader.comparisons_for
+    quarter_scans = 0
+
+    def counted(reader, observations):
+        nonlocal quarter_scans
+        quarter_scans += sum(item.measurement == "quarter" for item in observations)
+        return comparisons_for(reader, observations)
+
+    monkeypatch.setattr(CompanyGrowthReader, "comparisons_for", counted)
     row = project_discovery_row("1001", models=generation.models, metadata=generation)
+    assert quarter_scans == 1
     paths = {item["path_id"]: item for item in row["coordinates"]}
     assert set(paths) >= {"earning_power", "business_expansion", "operating_recovery"}
     income = paths["earning_power"]
