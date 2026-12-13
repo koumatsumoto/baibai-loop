@@ -19,6 +19,7 @@ from baibai_engine.data_collection.providers.edinet.document_events import (
 from baibai_engine.data_collection.providers.edinet.document_rows import (
     is_document_operation,
     native_document_index,
+    observed_document,
 )
 from baibai_engine.data_collection.providers.edinet.models import EDINETProviderError
 from baibai_engine.storage.sqlite.source_cache.coverage import date_covered
@@ -163,15 +164,7 @@ def read_observed_documents(
                 else projected
             )
             continue
-        identity = (int(projected["seqNumber"]), str(projected["docID"]))
-        source = native.get(identity)
-        if source is None:
-            raise EDINETProviderError(
-                f"EDINET stored document has no matching native row: {doc_date}/{identity}"
-            )
-        documents.append(
-            {**source, "doc_date": doc_date} if is_document_operation(source) else projected
-        )
+        documents.append(observed_document(projected, native))
     return documents
 
 
