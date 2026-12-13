@@ -35,7 +35,7 @@ from baibai_engine.storage.objects.r2 import ObjectStore
 PREFIX = "l1/jquants/margin-interest/v1/"
 HEAD_KEY = PREFIX + "head.json"
 FORMAT = "jquants-margin-interest-native-v1"
-_CONTRACT = FullDayContract("margin_interest", PREFIX, FORMAT)
+_CONTRACT = FullDayContract("margin_interest", PREFIX, FORMAT, response_day_key="Date")
 
 
 class MarginInterestAttempt(FullDayAttempt):
