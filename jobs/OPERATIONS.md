@@ -120,7 +120,9 @@ GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh workflow run cloud-batch-watchdog.yml --ref 
 
 米国企業の最新の定期報告書だけが欠けた場合は、[終値確認](#本番の米国株調査に必要な原本だけを取得する)と同じ非公開依頼のSHA-256を `-f research_request="$DIGEST"` で米国入力workflowに渡す。`expected_date` は終値の対象日で、SECの取得では依頼の鮮度（ニューヨークの当日から7日前まで）の確認にだけ使う。過去の提出を日付で指定する機能ではない。取扱一覧とSECディレクトリで銘柄を同定し、受領したSubmissionsの最新決算期を通常と同じキュー・保存先で扱う。
 
-原本取得の成否は `sec_filings.research_latest` で分かる。`ready` は今回の取得完了、`already_saved` は同じ提出の完了記録あり。それ以外の指定結果は、価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・銘柄評価配信を示さない。
+個別取得の完了は `sec_filings.research_latest` で確認する。`ready` は今回完了、`already_saved` は同じ提出の完了記録あり。それ以外は価格取得が成功していても非ゼロ終了となる。`sec_prepared` は市場全体の別結果で、対象銘柄の収録・L2採用・銘柄評価配信を示さない。
+
+`companyfacts_unavailable`（当期のCompanyFacts未確認）や `preceding_10k_unavailable`（直前の10-Kの索引・対応する数値などが未確認）でも、当期の本文は保存できていることがある。再実行の前に[保存済みの提出原本](../docs/reference/us-research-mvp.md#secの原本と市場の材料を照合する)を確認する。調査締切までに受領した同じ提出番号・期末の本文を読めれば、それだけを目的に再取得しない。機械比較用の不足は取得待ちのまま残る。
 
 定期枠の翌日（ニューヨーク時間）に初めてrunが作成されると、すぐに実行を始めても `run_origin_expired` で取得前に止まる。元のrunを再試行しても固定時刻は変わらない。必要な立会が保存済みでなく、実行中の同じ取得がないと確認した場合だけ、現時点の時刻で米国専用の新しいrunを起動する。
 

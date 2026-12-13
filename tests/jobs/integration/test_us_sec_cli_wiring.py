@@ -56,7 +56,7 @@ from baibai_jobs.integration.us_research_request import request_key
 from baibai_jobs.integration.us_sec_daily import USSecDailyTarget
 from baibai_jobs.integration.us_sec_financial_read import read_fixed_us_sec_financial
 from baibai_jobs.integration.us_sec_prepared import CURRENT_PREPARED_US_FINANCIAL_KEY
-from baibai_jobs.integration.us_sec_source import USSecDailySource
+from baibai_jobs.integration.us_sec_source import USSecDailySource, read_retained_sec_filing
 from baibai_jobs.integration.us_split_current import (
     SPLIT_CURRENT_KEY,
     read_current_us_technical,
@@ -889,13 +889,19 @@ def test_sec_cli_allows_slow_saved_original_replay_within_the_job_cutoff(
 
 
 @pytest.mark.parametrize(
-    ("venue", "expected", "unavailable_packet"),
-    [("XNAS", "ready", False), ("XNYS", "listing_unavailable", False), ("XNAS", "ready", True)],
+    ("venue", "expected", "missing"),
+    [
+        ("XNAS", "ready", None),
+        ("XNYS", "listing_unavailable", None),
+        ("XNAS", "ready", "packet"),
+        ("XNAS", "companyfacts_unavailable", "facts_row"),
+        ("XNAS", "preceding_10k_unavailable", "prior_index"),
+    ],
 )
 def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_writer(
-    run, monkeypatch, venue, expected, unavailable_packet
+    run, monkeypatch, venue, expected, missing
 ):
-    if unavailable_packet:
+    if missing == "packet":
         monkeypatch.setattr(
             us_market_daily, "_prepare_sec_financial", lambda *a, **kw: "source_unavailable"
         )
@@ -913,7 +919,12 @@ def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_wri
     archive = []
 
     def seed(store):
-        archive.append(_seed_received_sec_archive(store))
+        wire = _seed_received_sec_archive(store)
+        if missing == "facts_row":
+            wire.facts_override = {"cik": int(_CIK), "facts": {}}
+        elif missing == "prior_index":
+            wire.bad_end = _FY
+        archive.append(wire)
         store.store_object(request_key(digest), body)
         get = store.get_verified_object
 
@@ -938,7 +949,19 @@ def test_manual_private_latest_request_reaches_the_ordinary_sec_and_prepared_wri
     assert report["sec_filings"]["research_latest"] == expected
     assert report["sec_filings"]["ready"] == int(expected == "ready")
     assert not any(value in json.dumps(report) for value in ("GOOG", _CIK, _ACC_A, digest))
-    if unavailable_packet:
+    if missing in {"facts_row", "prior_index"}:
+        checkpoint = read_sec_intake_current(store).checkpoint
+        assert (_CIK, _ACC_A) in checkpoint.pending
+        primary = read_retained_sec_filing(
+            store,
+            cik=_CIK,
+            accession=_ACC_A,
+            period_end=date(2026, 9, 30),
+            cutoff=_MON_ORIGIN + timedelta(seconds=1),
+        )
+        assert primary.query.accession == _ACC_A
+        assert primary.body == archive[0].primary_cover()
+    elif missing == "packet":
         assert report["sec_prepared"] == "source_unavailable"
         assert CURRENT_PREPARED_US_FINANCIAL_KEY not in store.values
     elif expected == "ready":
