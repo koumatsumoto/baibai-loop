@@ -53,13 +53,25 @@ it('keeps the five independent clocks in settings and does not use a quote or a 
   await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
   const html = render()
   const text = html.replace(/<[^>]*>/g, '')
-  expect(text).toContain('資産・保有・注文の集計2026-12-12 00:44 JST')
+  expect(text).toContain('資産データ生成2026-12-12 00:44 JST')
   expect(text).toContain('台帳最終記録2026-12-02 00:00 JST')
   expect(text).toContain('保有株の価格基準2026-12-10一覧公開 · 日本株2026-12-12 13:06 JST')
   expect(text).toContain('一覧公開 · 米国株2026-12-12 06:10 JST')
   expect(html).toContain('dateTime="2026-12-10"')
   expect(html).toContain('href="' + ACTIONS_URL + '"')
   expect(html).toContain('GitHub Actions')
+})
+
+it('keeps the data-generation clock when no ledger exists', async () => {
+  const assets = {
+    ...dashboard, ledger_exists: false, ledger_error: null,
+    ledger_as_of: null, valuation_as_of: null, holdings: [],
+  }
+  const { dates, update } = start(Response.json(assets), Response.json(jp), Response.json(us))
+  await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(3))
+  expect(dates).toMatchObject({
+    generated: { dateTime: dashboard.generated_at }, ledger: 'missing', valuation: 'missing',
+  })
 })
 
 it('keeps the oldest quote day separate and only labels a verified missing view unpublished', async () => {
