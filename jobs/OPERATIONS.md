@@ -253,7 +253,7 @@ uv run baibai-engine opportunity evidence --market "$MARKET" --generation-id "$G
   --subject "$SUBJECT" --runs-path "$PINNED_RUNS"
 ```
 
-`--model` を指定すると個社のそのモデルだけを読み、共有の市場観測は返さない。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
+`--model` は指定した個社モデルだけを読むので、日本株の財務単独で `business_model_unverified` と出ても業種の欠測と決めず、上のコマンドで同じ世代の業種とCFの注意点を確かめる。日本株のFCF利回り・EV/EBITDAに `reported_annual_basis` が付く場合は、[対象年度と連結範囲](../docs/reference/model-observations.md#financial-periods)を確認する。直近12か月の営業CFと同じ期間とは限らない。
 
 観測は選抜済みの証明ではない。返された調整済み終値を評価価格に流用せず、同じ株式クラス・立会日の無調整終値を日足原本で確認する。`no saved issuer observation` は候補から外れたという意味ではない。モデル値や世代を補わず、発行体の開示とその銘柄の無調整価格、必要なら共有の市場資料を直接確認する。
 
