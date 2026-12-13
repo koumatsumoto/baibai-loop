@@ -20,6 +20,9 @@ type SecRevenueConcept = Literal[
     "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
     "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax",
 ]
+_TAX_INCLUSIVE_REVENUE: SecRevenueConcept = (
+    "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax"
+)
 # Enumeration is for evidence, not preference or a net-sales definition.
 _REVENUE_CONCEPTS: tuple[SecRevenueConcept, ...] = (
     "us-gaap:Revenues",
@@ -511,10 +514,7 @@ def _reported_gross_profit_sales(
             current, prior = (_observe(source, period, _REVENUE_CONCEPTS) for period in periods)
         if current in _ABSENT_FACT and prior in _ABSENT_FACT:
             current, prior = (
-                _observe(
-                    source, period, ("us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax",)
-                )
-                for period in periods
+                _observe(source, period, (_TAX_INCLUSIVE_REVENUE,)) for period in periods
             )
         if isinstance(current, SecRevenueAmbiguity) and isinstance(prior, SecRevenueAmbiguity):
             for column in (current, prior):
