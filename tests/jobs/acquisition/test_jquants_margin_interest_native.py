@@ -220,6 +220,32 @@ def test_daily_empty_retries_and_nonempty_malformed_l2_is_not_refetched(tmp_path
     assert result["daily_rows"] == 0
 
 
+def test_wrong_balance_date_does_not_settle_normal_daily_acquisition(tmp_path):
+    published = date(2026, 9, 28)
+    store, owner, cal = setup(tmp_path, end=published)
+    wrong = Client(rows=records(published, publication=published + timedelta(days=1)))
+    report = acquire_margin_interest_native(
+        owner, cal, asof=published, client=wrong, clock=lambda: wrong.at
+    )
+    assert wrong.calls == [("margin_interest", {"date": DAY.strftime("%Y%m%d")})]
+    assert report["failed"] == 1
+    assert report["remaining"]["days"] == [DAY.isoformat()]
+    (failed,) = owner.fixed().requests(store, days=(DAY,))
+    assert failed.request is None
+    assert failed.last_received_at == wrong.at
+
+    retry = MarginInterestL1(store, tmp_path / "retry")
+    correct = Client(at=AT + timedelta(hours=1), rows=records(DAY, publication=published))
+    report = acquire_margin_interest_native(
+        retry, cal, asof=published, client=correct, clock=lambda: correct.at
+    )
+    assert correct.calls == wrong.calls
+    assert report["changed"] == 1
+    assert report["incomplete"] == 0
+    (received,) = retry.fixed().requests(store, days=(DAY,))
+    assert received.request.records() == records(DAY, publication=published)
+
+
 def test_force_backfill_is_finite_and_includes_last_day(tmp_path):
     _, owner, cal = setup(tmp_path)
     owner.commit([attempt("one")])
