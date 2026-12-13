@@ -6,6 +6,7 @@ import io
 import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -315,6 +316,36 @@ def test_lost_put_response_is_verified_without_new_request(tmp_path):
     assert len(packs(owner)) == 1
 
 
+def test_packs_stage_canonical_receipts_once_at_the_v1_boundary(owner, monkeypatch):
+    import baibai_engine.data_collection.providers.jquants.full_day_native as full_day
+    from baibai_engine.data_collection.providers.jquants.native_objects import _json
+
+    writes = []
+    write = Path.write_bytes
+
+    def record(path, data):
+        writes.append(path)
+        return write(path, data)
+
+    first = attempt("開示")
+    partial = attempt("partial", day=DAY + timedelta(days=1), partial=True)
+    last = attempt("last", day=DAY + timedelta(days=2))
+    pair = _json([first.value(), partial.value()])
+    monkeypatch.setattr(full_day, "MAX_PACK_BYTES", len(pair) + 1)
+    monkeypatch.setattr(Path, "write_bytes", record)
+    report = owner.commit([first, partial, last])
+    assert report["changed"] == ["開示", "last"]
+    assert report["failed"] == ["partial"]
+    receipts = owner.fixed().value()["receipts"]
+    for expected, items in [(pair, [first, partial]), (_json([last.value()]), [last])]:
+        body = gzip.compress(expected, mtime=0)
+        digest = hashlib.sha256(body).hexdigest()
+        assert owner.store.values[PREFIX + f"packs/{digest}.json.gz"].body == body
+        assert writes.count(owner.directory / f"{digest}.object") == 1
+        for item in items:
+            assert receipts[item.request_id]["pack"] == digest
+
+
 def test_packs_are_bounded_and_no_single_request_is_truncated(owner, monkeypatch):
     import baibai_engine.data_collection.providers.jquants.full_day_native as full_day
 
@@ -323,8 +354,15 @@ def test_packs_are_bounded_and_no_single_request_is_truncated(owner, monkeypatch
     assert len(packs(owner)) == 2
     before = owner.fixed().content_id
     with pytest.raises(ValueError, match="exceeds pack limit"):
-        owner.commit([attempt("big", "x" * 2000, at=AT + timedelta(hours=1))])
+        owner.commit(
+            [
+                attempt("c", day=DAY + timedelta(days=2)),
+                attempt("d", day=DAY + timedelta(days=3)),
+                attempt("big", "x" * 2000, at=AT + timedelta(hours=1)),
+            ]
+        )
     assert owner.fixed().content_id == before
+    assert len(packs(owner)) == 2
 
 
 def test_missing_or_corrupt_head_is_not_an_empty_source(owner):

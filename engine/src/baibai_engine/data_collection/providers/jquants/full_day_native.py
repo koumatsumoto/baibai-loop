@@ -496,12 +496,12 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
         report: dict[str, list[str]] = {
             key: [] for key in ("changed", "equal", "failed", "held", "retried")
         }
-        packed: list[dict[str, Any]] = []
+        packed: list[tuple[str, bytes]] = []
         adopted_attempts: dict[str, Attempt] = {}
         for item in attempts:
-            raw = item.value()
+            raw = _json(item.value())
             identity, day = item.request_id, item.day.isoformat()
-            fingerprint = _digest(_json(raw))
+            fingerprint = _digest(raw)
             scope = value["scopes"].get(day, {})
             prior = value["receipts"].get(identity)
             if prior is None and scope.get("confirmation_id") == identity:
@@ -540,7 +540,13 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
             # replaying a saved acquisition directory never stores equal bodies.
             value["receipts"][identity] = {"fingerprint": fingerprint}
             if kind != "equal":
-                packed.append(raw)
+                # Preflight every receipt before any PUT. The v1 budget reserves
+                # two brackets and one separator per receipt, including the last.
+                if len(raw) + 3 > MAX_PACK_BYTES:
+                    raise ValueError(
+                        "single full-day request exceeds pack limit; retained work needs review"
+                    )
+                packed.append((identity, raw))
                 value["receipts"][identity]["pack"] = ""
             if held:
                 if stamp == datetime.fromisoformat(previous_at):
@@ -572,16 +578,14 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
         # 同じ内容でも新しい受領IDは記録する。同一受領の再送だけなら書き込み不要。
         if len(report["retried"]) == len(attempts):
             return report
-        packs = self._packs(packed, value)
         # Accepted state is the single head CAS. Every referenced immutable pack
         # must already be durable. Failure before the CAS leaves only unreferenced
         # packs, never a public head requiring a lost runner's work directory.
-        for digest in packs:
-            path = self.directory / (digest + ".object")
+        for digest, body in self._packs(packed, value):
             _put(
                 self.store,
                 self.contract.prefix + "packs/" + digest + ".json.gz",
-                path.read_bytes(),
+                body,
                 self.directory,
                 etag=None,
             )
@@ -597,31 +601,25 @@ class FullDayL1[Attempt: FullDayAttempt, Fixed: FixedFullDayL1]:
     ) -> bool:
         return True
 
-    def _packs(self, rows: list[dict[str, Any]], head: dict[str, Any]) -> list[str]:
-        packs: list[str] = []
-        batch: list[dict[str, Any]] = []
+    def _packs(
+        self, rows: list[tuple[str, bytes]], head: dict[str, Any]
+    ) -> Iterator[tuple[str, bytes]]:
+        batch: list[tuple[str, bytes]] = []
         size = 2
 
-        def flush() -> None:
-            if not batch:
-                return
-            body = gzip.compress(_json(batch), mtime=0)
+        def encode() -> tuple[str, bytes]:
+            body = gzip.compress(b"[" + b",".join(raw for _, raw in batch) + b"]", mtime=0)
             digest = _digest(body)
-            (self.directory / (digest + ".object")).write_bytes(body)
-            packs.append(digest)
-            for row in batch:
-                head["receipts"][row["request_id"]]["pack"] = digest
+            for identity, _ in batch:
+                head["receipts"][identity]["pack"] = digest
+            return digest, body
 
         for row in rows:
-            count = len(_json(row)) + 1
-            if count + 2 > MAX_PACK_BYTES:
-                raise ValueError(
-                    "single full-day request exceeds pack limit; retained work needs review"
-                )
+            count = len(row[1]) + 1
             if size + count > MAX_PACK_BYTES:
-                flush()
+                yield encode()
                 batch, size = [], 2
             batch.append(row)
             size += count
-        flush()
-        return packs
+        if batch:
+            yield encode()
