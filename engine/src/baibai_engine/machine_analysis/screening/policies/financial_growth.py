@@ -83,9 +83,7 @@ def read_growth_discovery(
     margin_observed = _metric_check(quarter, "operating_margin", positive=False)
     # 当期に非該当なら、前年の利益率を取得しても比較には使えない。
     margin_change: GrowthCheck = (
-        "not_applicable"
-        if margin_observed == "not_applicable"
-        else _change_check(margin)
+        "not_applicable" if margin_observed == "not_applicable" else _change_check(margin)
     )
     adverse = uses_fy and has_disclosed_income_reversal(quarter, reported, as_of=as_of)
     checks: dict[str, GrowthCheck] = {
