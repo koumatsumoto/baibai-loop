@@ -346,7 +346,7 @@ it('keeps the system timestamps out of portfolio content', () => {
   })
   const html = render()
   expect(html).toContain('資産と損益')
-  expect(html).not.toMatch(/資産・保有・注文の集計|台帳最終記録|株価基準|2026-10-16 22:43|2026-10-12 10:30|2026-10-15/)
+  expect(html).not.toMatch(/資産データ生成|台帳最終記録|株価基準|2026-10-16 22:43|2026-10-12 10:30|2026-10-15/)
   expect(html).not.toContain('リアルタイム')
 })
 
