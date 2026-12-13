@@ -325,34 +325,24 @@ def _prepare_complete_responses(
             late.append([source_id, "*", "collection_confirmation_missing"])
             blocked.add(source_id)
             continue
-        periods = [
-            str(item[0])
-            for item in current.execute(
-                "SELECT DISTINCT observed_at FROM economic_source_records "
-                "WHERE source_id=? AND record_count>0",
-                (source_id,),
-            )
-        ]
-        for day in periods:
-            key = (source_id, day)
-            if not current.execute(
-                "SELECT 1 FROM economic_source_record_confirmations "
-                "WHERE source_id=? AND observed_at=?",
-                key,
-            ).fetchone():
+        # In this snapshot the digest covered every known period, or the
+        # source had no confirmations at all. Calendar-only [] are not periods.
+        payload = gzip.compress(b"[]", mtime=0)
+        for (day,) in current.execute(
+            "SELECT DISTINCT observed_at FROM economic_source_records "
+            "WHERE source_id=? AND record_count>0",
+            (source_id,),
+        ):
+            key = (source_id, str(day))
+            if prior is None:
                 late.append([*key, "confirmation_missing"])
                 blocked.add(source_id)
-        if source_id in blocked:
-            continue
-        # Absence is proved by this actual complete response, including periods
-        # the stale acquisition copy never knew. Calendar-only [] are excluded.
-        payload = gzip.compress(b"[]", mtime=0)
-        for day in periods:
-            key = (source_id, day)
-            if key not in confirmations:
+            elif key not in confirmations:
+                # A complete response also proves absence outside a stale seed.
                 extra[key] = (*key, checked, 0, payload)
                 confirmations[key] = (*key, checked, checked, hashlib.sha256(payload).hexdigest())
-        accepted.append(row)
+        if source_id not in blocked:
+            accepted.append(row)
     for key in list(confirmations):
         if key[0] in blocked:
             del confirmations[key]
