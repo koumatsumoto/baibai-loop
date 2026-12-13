@@ -129,7 +129,8 @@ def _valid_partial_counts(value: dict[str, object], plan: RunPlan) -> bool:
 
 
 def read_terminal(store: ObjectStore, plan: RunPlan) -> dict[str, object] | None:
-    saved = read_private(store, prefix(plan.run_id) + "/published.json")
+    # 完了印は初回作成だけ。進捗を上書きする cohort とは異なる。
+    saved = read_write_once_private(store, prefix(plan.run_id) + "/published.json")
     if saved is None:
         return None
     value = json.loads(saved.payload, object_pairs_hook=_terminal_object)

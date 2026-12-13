@@ -12,7 +12,6 @@ from typing import Any, cast
 from baibai_engine.storage.objects.json import (
     put_private,
     read_fixed_private,
-    read_private,
     read_write_once_private,
 )
 from baibai_engine.storage.objects.r2 import (
@@ -191,7 +190,7 @@ def acknowledgement_key(plan: RunPlan, reference: dict[str, str]) -> str:
 def read_acknowledgement(
     store: ObjectStore, item: PreparedPlan, reference: dict[str, str]
 ) -> dict[str, object] | None:
-    saved = read_private(store, acknowledgement_key(item.plan, reference))
+    saved = read_write_once_private(store, acknowledgement_key(item.plan, reference))
     if saved is None:
         return None
     return _validate_acknowledgement(item.plan, reference, json.loads(saved.payload), item)
