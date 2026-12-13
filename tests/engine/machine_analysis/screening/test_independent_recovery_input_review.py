@@ -67,6 +67,8 @@ def _generation(
     )
     docs = []
     for i, (year, fiscal_period, sales, operating_profit, profit) in enumerate(periods):
+        if not i and prior_standard is None:
+            continue
         end = date(year + 1, 3, 31) if fiscal_period == "FY" else date(year, 6, 30)
         standard = prior_standard if not i else "JP"
         docs.append(
@@ -259,4 +261,54 @@ def test_recovery_gap_does_not_expand_scope_or_override_matched_growth(overrides
     assert row["matched_paths"]["financial"] == []
     assert row["screening_lane"] == (
         "growth_research" if overrides.get("growth_match") else "no_current_hypothesis"
+    )
+
+
+@pytest.mark.parametrize(
+    ("sector", "prior_standard", "margin_unresolved"),
+    [
+        ("銀行業", None, False),
+        ("銀行業", "IFRS", False),
+        ("情報・通信業", None, True),
+        ("その他", None, True),
+    ],
+)
+def test_inapplicable_current_margin_is_not_a_missing_growth_comparison(
+    tmp_path, sector, prior_standard, margin_unresolved
+):
+    fixed = _generation(
+        sector=sector,
+        prior_standard=prior_standard,
+        growth_match=True,
+        treasury_shares=20.0,
+        equity=500.0,
+    )
+    row = project_discovery_row(_TICKER, models=fixed.models, metadata=fixed)
+    assert row["price_ready"]
+    assert row["financial_state"] == "input_unresolved"
+    assert "growth:quarter_sales_increase" in row["missing"]
+    assert "growth:quarter_operating_profit_increase" in row["missing"]
+    assert ("growth:quarter_operating_margin_increase" in row["missing"]) is margin_unresolved
+    assert not row["matched_paths"]["growth"]
+    assert "operating_recovery" not in row["matched_paths"]["financial"]
+
+    path = tmp_path / "runs"
+    publish_generation(fixed, path=path)
+    identity = discovery_publication_id(fixed.generation_id)
+    selection = evaluate_discovery_rows(fixed, tickers=(_TICKER,), rows={_TICKER: row})
+    assert ScreeningSelectionStore(path).publish(identity, selection)
+    detail = load_generated_selection_context(
+        request=ResearchRequest(
+            scope="specified_stocks", text="test margin applicability", requested_tickers=(_TICKER,)
+        ),
+        generation_id=fixed.generation_id,
+        screening_selection_id=identity,
+        research_as_of=_AS_OF,
+        known_at=datetime.now(UTC),
+        runs_path=path,
+        db_path=tmp_path / "absent-app",
+    )
+    assert detail["discovery"]["rows"] == [row]
+    assert detail["model_inputs"]["securities"][_TICKER]["models"]["company_growth"] == (
+        fixed.result("company_growth", _TICKER).payload
     )
