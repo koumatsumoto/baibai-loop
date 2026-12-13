@@ -61,10 +61,21 @@ def test_real_us_unrealized_gain_and_loss_are_removed_symmetrically(
 
 
 def test_standalone_gain_does_not_change_a_consolidated_pretax_base(tmp_path, capsys):
-    # Synthetic consolidated result; only the outside-scope treatment comes from the disclosure.
-    period = {**_input(reported="1234000000"), "currency": "JPY", "source": "synthetic statement"}
+    # Keep the period identical: the standalone estimate is outside consolidated earnings.
+    period = {
+        "period_start": "2026-10-01",
+        "period_end": "2026-12-31",
+        "currency": "JPY",
+        "source": "synthetic statement",
+        "reported_consolidated_pretax": "1234000000",
+    }
     adjustment = _adjustment(
-        period, amount="189000000000", inclusion="outside", source=_NTT, label="standalone gain"
+        period,
+        amount="189000000000",
+        inclusion="outside",
+        source=_NTT,
+        label="estimated standalone gain",
+        components=["NEC share disposal"],
     )
     status, captured = _invoke(tmp_path, capsys, period, adjustment)
     assert status == 0
