@@ -131,7 +131,9 @@ def test_main_validates_sources_without_reading_the_application_store(
 
 
 @pytest.mark.parametrize("damage", [None, "gzip", "shape", "count", "old_vintage"])
-def test_validation_checks_native_payloads_without_imposing_scalar_semantics(tmp_path, damage):
+def test_validation_checks_native_payloads_without_imposing_scalar_semantics(
+    tmp_path, damage, monkeypatch
+):
     import gzip
 
     database = tmp_path / "indicators.sqlite"
@@ -159,6 +161,9 @@ def test_validation_checks_native_payloads_without_imposing_scalar_semantics(tmp
             )
         elif damage == "count":
             connection.execute("UPDATE economic_source_records SET record_count=7")
+            monkeypatch.setattr(
+                "baibai_jobs.observability.source_stores.MAX_RENDERED_VIOLATIONS", 1
+            )
     before = database.read_bytes()
     report = validate_store(database)
     assert report.valid is (damage is None)
@@ -166,7 +171,11 @@ def test_validation_checks_native_payloads_without_imposing_scalar_semantics(tmp
     assert report.source_documents == 1
     assert report.source_runs == 1
     if damage is not None:
-        assert all("native" in item for item in report.violations)
+        assert report.violation_count == (2 if damage == "count" else 1)
+        (message,) = report.violations
+        assert "native" in message
+        day = "02" if damage in {"count", "old_vintage"} else "03"
+        assert message.startswith(f"unregistered-raw-source 2026-07-01 fetched 2026-07-{day}")
     assert database.read_bytes() == before
 
 
@@ -206,5 +215,9 @@ def test_validation_checks_every_document_metadata_revision_without_parsing_opaq
     assert not report.valid
     assert report.source_documents == 2
     assert report.violation_count == 1
+    day = "02" if older else "03"
+    assert report.violations[0].startswith(
+        f"unregistered-document-source 2026-07 fetched 2026-07-{day}"
+    )
     assert "document metadata is not a JSON object" in report.violations[0]
     assert database.read_bytes() == before
