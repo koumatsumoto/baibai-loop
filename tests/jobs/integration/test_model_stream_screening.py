@@ -280,15 +280,18 @@ def test_full_models_are_released_as_companies_are_consumed(tmp_path):
     assert all(reference() is None for _, reference in references)
 
 
-def test_normal_job_publishes_all_t_g_states_without_old_economic_ranking(
-    integration, tmp_path, monkeypatch
-):
-    from tests.helpers.technical_financial import _seed
+def test_normal_job_publishes_all_t_g_states_without_old_economic_ranking(integration, monkeypatch):
+    from tests.helpers.financial_growth import change
+    from tests.helpers.technical_financial import build_generation
 
     from baibai_engine.machine_analysis.generation.contracts import GenerationMetadata
 
     arguments, _ = integration
-    fixed = _seed(tmp_path / "synthetic-source")
+    fixed = build_generation()
+    # 負の純資産だけでは増益の候補から外れない。売上横ばいで非該当の対照を置く。
+    growth = fixed.result("company_growth", "2345").payload
+    sales = change({"company_growth": growth}, "sales")
+    sales.update(from_value=sales["to_value"], difference=0.0)
     arguments["as_of"] = fixed.as_of
     metadata = GenerationMetadata.model_validate(fixed.model_dump(exclude={"models"})).model_copy(
         update={
@@ -302,7 +305,6 @@ def test_normal_job_publishes_all_t_g_states_without_old_economic_ranking(
         }
     )
     tickers = tuple(t for t, plan in metadata.subject_plan.items() if plan.scope == "stock")
-    # The fixture uses the same full source models as the pure T/G connection test.
     # Only generation plumbing is substituted; the actual T/G owners run in the writer stream.
     monkeypatch.setattr(
         job,
@@ -321,6 +323,9 @@ def test_normal_job_publishes_all_t_g_states_without_old_economic_ranking(
         "input_unresolved": 2,
         "not_selected": 1,
     }
+    assert (
+        next(r for r in selected.rows if r["ticker"] == "2345")["financial_state"] == "not_selected"
+    )
     assert "candidate_count" not in result
     assert result["screening_summary"]["planned_stocks"] == len(tickers)
     assert publication.selection.generation_id == metadata.generation_id
