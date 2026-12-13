@@ -336,7 +336,7 @@ def test_invalid_margin_dates_do_not_certify_phantom_rows(db_path, field, bad):
 
 
 @pytest.mark.parametrize(
-    ("source", "writer", "day", "scope", "malformed"),
+    ("source", "writer", "day", "scope", "malformed", "table"),
     [
         (
             "margin_interest",
@@ -344,6 +344,7 @@ def test_invalid_margin_dates_do_not_certify_phantom_rows(db_path, field, bad):
             "2026-07-24",
             ("week_end",),
             {"Date": "2026-07-24garbage"},
+            "jquants_weekly_margin",
         ),
         (
             "margin_interest",
@@ -351,6 +352,7 @@ def test_invalid_margin_dates_do_not_certify_phantom_rows(db_path, field, bad):
             "2026-10-02",
             ("balance_date",),
             {"Date": "2026-10-02garbage"},
+            "jquants_all_issues_daily_margin",
         ),
         (
             "short_sale_reports",
@@ -358,23 +360,29 @@ def test_invalid_margin_dates_do_not_certify_phantom_rows(db_path, field, bad):
             DAY,
             ("requested_start", "requested_end"),
             {"CalcDate": False},
+            "jquants_short_sale_reports",
         ),
     ],
 )
-def test_credit_and_report_partitions_do_not_claim_malformed_required_days(
-    db_path, source, writer, day, scope, malformed
+def test_credit_and_report_counts_follow_normalized_rows_without_recounting(
+    db_path, source, writer, day, scope, malformed, table
 ):
-    rejected = {**source_record(source, day), **malformed}
-    assert (
-        seed_projected_partition(
-            writer, db_path, [rejected], **dict.fromkeys(scope, date.fromisoformat(day))
-        )
-        == 0
-    )
-    with closing(sqlite3.connect(db_path)) as connection:
-        assert connection.execute("SELECT record_count,status FROM source_coverage").fetchall() == [
-            (0, "partial")
-        ]
+    valid = source_record(source, day)
+    rejected = {**valid, **malformed}
+    # Credit rows collapse by ticker; two identical disclosures have separate ordinals.
+    kept = 2 if source == "short_sale_reports" else 1
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        for records, expected in (([valid, valid, rejected], kept), ([rejected], 0)):
+            statements = []
+            connection.set_trace_callback(statements.append)
+            count = writer(connection, records, **dict.fromkeys(scope, date.fromisoformat(day)))
+            connection.set_trace_callback(None)
+            assert not any("COUNT(" in sql.upper() for sql in statements)
+            stored = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            assert count == expected == stored
+            assert connection.execute(
+                "SELECT record_count,status FROM source_coverage"
+            ).fetchall() == [(expected, "partial")]
 
 
 def test_offline_readers_report_missing_input_without_store_or_http(tmp_path, monkeypatch):

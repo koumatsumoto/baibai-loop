@@ -57,12 +57,7 @@ def store_jquants_weekly_margin(
             """,
             rows,
         )
-    persisted_count = int(
-        conn.execute(
-            "SELECT COUNT(*) FROM jquants_weekly_margin WHERE week_end = ?", (iso,)
-        ).fetchone()[0]
-        or 0
-    )
+    persisted_count = len(rows)
     record_source_coverage(
         conn,
         source=WEEKLY_MARGIN_SOURCE,
@@ -148,25 +143,19 @@ def store_jquants_all_issues_daily_margin(
             """,
             normalized.rows,
         )
-    persisted = int(
-        conn.execute(
-            "SELECT COUNT(*) FROM jquants_all_issues_daily_margin WHERE balance_date = ?",
-            (iso,),
-        ).fetchone()[0]
-        or 0
-    )
+    persisted_count = len(normalized.rows)
     record_source_coverage(
         conn,
         source=ALL_ISSUES_DAILY_MARGIN_SOURCE,
         coverage_key=all_issues_daily_margin_coverage_key(balance_date),
         coverage_start=iso,
         coverage_end=iso,
-        record_count=persisted,
+        record_count=persisted_count,
         status=normalized.status,
         error=normalized.error,
         fetched_at_utc=fetched_at_utc,
     )
-    return persisted
+    return persisted_count
 
 
 def store_jquants_short_sale_reports(
@@ -228,13 +217,7 @@ def store_jquants_short_sale_reports(
             fetched_at_utc=fetched_at_utc,
         )
         cursor += timedelta(days=1)
-    return int(
-        conn.execute(
-            "SELECT COUNT(*) FROM jquants_short_sale_reports WHERE disclosed_at BETWEEN ? AND ?",
-            (requested_start.isoformat(), requested_end.isoformat()),
-        ).fetchone()[0]
-        or 0
-    )
+    return len(rows)
 
 
 def _short_sale_report_rows_with_quality(
