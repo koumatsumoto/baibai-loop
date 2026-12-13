@@ -300,12 +300,12 @@ def _withhold_unclassified_sector_peer(payload: dict[str, Any]) -> bool:
     return True
 
 
-def _label_selected_annual_ratios(payload: dict[str, Any]) -> None:
+def _label_selected_annual_ratios(payload: dict[str, Any]) -> bool:
     from baibai_engine.investment_judgment.workflow.generated_inputs import annual_flow_basis
 
     financial = payload.get("financial")
     if not isinstance(financial, dict) or (basis := annual_flow_basis(financial)) is None:
-        return
+        return False
     annual = financial.get("reported_cash_flow_basis", financial).get("reported_annual_fcf_yield")
     if isinstance(annual, dict):
         annual.update(basis)
@@ -315,6 +315,8 @@ def _label_selected_annual_ratios(payload: dict[str, Any]) -> None:
             **basis,
             "reported_period_quality": financial.pop("ttm_quality_ev_ebitda", None),
         }
+        return True
+    return isinstance(annual, dict)
 
 
 def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[str, Any]:
@@ -346,15 +348,15 @@ def _model_context(models: ModelInputSlice, detail_targets: set[str]) -> dict[st
                 else "shared_subjects"
             )
             payload = model_inputs[group][model.subject]["models"][model.model_id]
+        projected = payload.pop("full_result_ref", None) is not None
         if (
             model.model_id == "company_financials"
             and models.market == "JP"
             and model.subject in detail_targets
             and (security := model_inputs["securities"].get(model.subject)) is not None
         ):
-            _label_selected_annual_ratios(payload)
+            projected |= _label_selected_annual_ratios(payload)
             security.update(valuation_warnings(model.payload))
-        projected = payload.pop("full_result_ref", None) is not None
         if model.model_id == "market_context" and model.subject in detail_targets:
             projected |= _withhold_unclassified_sector_peer(payload)
         if projected:
