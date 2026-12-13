@@ -408,7 +408,13 @@ def test_missing_usable_raw_close_does_not_discard_split_model_or_create_candida
     assert [target.listing_key for target in original.candidate_targets()] == [("XNAS", "AAPL")]
 
     raw = _raw(pin, **{kind: "AAPL"})
-    assert raw.day.unpriced_asset_ids == (UUID(int=1),)
+    assert not raw.day.unverified
+    if kind == "zero_volume":
+        assert [bar.asset_id for bar in raw.day.zero_volume] == [UUID(int=1)]
+        assert not raw.day.missing
+    else:
+        assert raw.day.missing == (UUID(int=1),)
+        assert not raw.day.zero_volume
     source, *_ = _acquire(pin, raw, failure="mixed_missing")
     assert source is not None
     admitted = admit_us_split_starter(source, raw_day=raw)

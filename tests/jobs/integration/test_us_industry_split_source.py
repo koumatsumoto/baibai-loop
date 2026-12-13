@@ -116,8 +116,12 @@ def test_real_closed_split_replay_exposes_opt_in_context(case, monkeypatch, tmp_
         missing={"raw_missing": "SOXX", "unrelated_raw_missing": "AAPL"}.get(case),
         previous_session=previous_session,
     )
-    if expected_unpriced := {"raw_zero": 2, "raw_missing": 3, "unrelated_raw_missing": 1}.get(case):
-        assert raw.day.unpriced_asset_ids == (UUID(int=expected_unpriced),)
+    assert not raw.day.unverified
+    assert [bar.asset_id for bar in raw.day.zero_volume] == (
+        [UUID(int=2)] if case == "raw_zero" else []
+    )
+    missing_ids = {"raw_missing": (UUID(int=3),), "unrelated_raw_missing": (UUID(int=1),)}
+    assert raw.day.missing == missing_ids.get(case, ())
     synthetic = _provider([], [], [])
 
     def get(request):
