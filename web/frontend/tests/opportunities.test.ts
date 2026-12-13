@@ -97,6 +97,7 @@ describe('published opportunities', () => {
       expect(html).toContain('利益となる確率（主観推定）</dt><dd>80%</dd>')
       expect(html).toContain('信頼度：低')
       const chart = html.split('</figure>')[0]
+      expect(chart).toContain('中央0%・銘柄別目盛り')
       const rows = chart.split('</li>').slice(0, -1).map(row => row.replace(/(?:<[^>]*>)+/g, ' '))
       expect(rows[0]).toContain('好転 発生確率 80%')
       expect(rows[0]).toContain('5 ' + currency + '（5%）')
@@ -308,7 +309,7 @@ describe('published opportunities', () => {
     expect(list).toContain('期待収益率（期間累計） 16%')
     expect(detail).toContain('期待収益率（期間累計）</dt><dd>16%</dd>')
     expect(detail).toContain('利益となる確率（主観推定）</dt><dd>100%</dd>')
-    expect(detail).toContain('分配込みの累計収益率 <span class="whitespace-nowrap">中央は0%</span></p>')
+    expect(detail).toContain('分配込みの累計収益率 <span class="whitespace-nowrap">中央0%・銘柄別目盛り</span></p>')
     expect(detail).toMatch(/発生確率 100%[\s\S]*16 USD（16%）[\s\S]*<details[\s\S]*期間末価値 110 USD · 分配 6 USD[\s\S]*仮定を固定した例。/)
     expect(detail).not.toContain('確率未設定')
   })
