@@ -92,15 +92,17 @@ function candidateList(items: OpportunityItem[]) {
     const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
     const valueOnly = item.value_discount == null ? item.current_value_per_share : null
+    const metric = valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
+      : item.value_discount != null ? formatFraction(item.value_discount) : null
     const code = `${item.ticker} · ${shareClassName(item, byTicker.get(item.ticker) ?? [])}`
     return {
       id: item.assessment_id,
       sectorIcon: <SectorIcon ticker={item.ticker} sector={item.sector} />,
-      chartButton: <TradingViewButton ticker={item.ticker} link={chart} className="absolute top-3 right-1 size-11" />,
+      chartButton: <TradingViewButton ticker={item.ticker} link={chart} className="absolute right-1 bottom-2 size-11 text-muted-foreground" />,
       search: new URLSearchParams({ assessment: item.assessment_id }).toString(),
       content: (
         <>
-          <span className={cn('grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pl-10', chart && 'pr-10')}>
+          <span className="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pl-10">
             <span>
               <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || code}</span>
               {item.company_name && <span>{code}</span>}
@@ -111,17 +113,10 @@ function candidateList(items: OpportunityItem[]) {
                 <span className="sr-only">{OPPORTUNITY_CONCLUSIONS[item.conclusion]}</span>
                 {valueOnly != null ? '推定1株価値' : <>割安度<span className="sr-only">（価値比）</span></>}
               </span>
-              <span className="block text-base font-semibold text-foreground">
-                {valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
-                  : item.value_discount != null ? formatFraction(item.value_discount)
-                  : '未算出'}
-              </span>
+              {metric == null
+                ? <span className="block text-xs font-normal text-muted-foreground">未算出</span>
+                : <span className="block text-base font-semibold text-foreground">{metric}</span>}
             </span>
-          </span>
-          <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}（<time dateTime={item.quote_date}>{item.quote_date}</time>）</span>
-          <span className="flex flex-wrap gap-x-1">
-            <span>評価 <time dateTime={item.as_of}>{item.as_of}</time></span>
-            <span>→ <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
           </span>
           {item.expected_return != null && (
             <span>
@@ -130,6 +125,13 @@ function candidateList(items: OpportunityItem[]) {
             </span>
           )}
           {range && <ScenarioOutcomes range={range} currency={item.currency} scale={scale} />}
+          <span className={cn('grid min-h-10 content-center gap-1', chart && 'pr-10')}>
+            <span>基準価格 {formatLocalAmount(item.quote_price, item.currency)}（<time dateTime={item.quote_date}>{item.quote_date}</time>）</span>
+            <span className="flex flex-wrap gap-x-1">
+              <span>評価 <time dateTime={item.as_of}>{item.as_of}</time></span>
+              <span>→ <time dateTime={item.horizon_end}>{item.horizon_end}</time></span>
+            </span>
+          </span>
         </>
       ),
     }

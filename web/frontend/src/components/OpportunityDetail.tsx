@@ -71,7 +71,12 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
               <dt>基準価格（1株）</dt>
               <dd>{formatLocalAmount(item.quote_price, currency)} <time className="block text-xs font-normal" dateTime={item.quote_date}>{item.quote_date}</time></dd>
             </div>
-            <div><dt>推定1株価値</dt><dd>{item.current_value_per_share == null ? '未算出' : formatLocalAmount(item.current_value_per_share, currency)}</dd></div>
+            <div>
+              <dt>推定1株価値</dt>
+              <dd>{item.current_value_per_share == null
+                ? <span className="text-xs font-normal text-muted-foreground">未算出</span>
+                : formatLocalAmount(item.current_value_per_share, currency)}</dd>
+            </div>
             {item.value_discount != null && <div><dt>割安度（価値比）</dt><dd>{formatFraction(item.value_discount)}</dd></div>}
             {item.value_upside != null && <div><dt>推定価値までの差（価格比）</dt><dd>{formatFraction(item.value_upside)}</dd></div>}
             {item.expected_profit_per_share != null && <div><dt>期待損益（1株）</dt><dd>{formatLocalAmount(item.expected_profit_per_share, currency)}</dd></div>}
