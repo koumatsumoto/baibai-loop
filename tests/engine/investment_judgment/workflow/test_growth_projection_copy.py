@@ -54,6 +54,7 @@ def growth_payload(kind):
             fiscal_period="FY" if quarter == 4 else f"{quarter}Q",
             sales=1000 * quarter,
             profit=0,
+            cfo={2020: -10, 2021: 20, 2022: 0}.get(year) if quarter == 4 else None,
         )
         for year in range(2020, 2024)
         for quarter in range(1, 5)
@@ -151,3 +152,30 @@ def test_shown_periods_keep_reported_values_and_their_fixed_input(kind, periods)
         else:
             value.append("mutation_probe")
     assert canonical_json(saved.model_dump(mode="json")) == before
+
+
+def test_reported_cash_yoy_preserves_recovery_decline_and_missing_in_the_display_window():
+    payload = growth_payload("current")
+
+    def cash_changes(periods):
+        table = project_company_growth(payload, ticker="1234", periods=periods)["reported_yoy"]
+        changes = (dict(zip(table["columns"], row, strict=True)) for row in table["rows"])
+        return [item for item in changes if item["metric"] == "operating_cash_flow"]
+
+    recovered, declined, missing = cash_changes(9)
+    assert (recovered["to_end"], recovered["from_value"], recovered["difference"]) == (
+        "2021-12-31",
+        -10,
+        30,
+    )
+    assert recovered["sign_change"] == "negative_to_positive"
+    assert recovered["rate"] is None
+    assert recovered["reason"] == "nonpositive_base"
+    assert (declined["difference"], declined["rate"]) == (-20, -1)
+    assert missing["from_value"] == 0
+    assert missing["difference"] is None
+    assert missing["reason"] == "operand_unavailable"
+    assert cash_changes(1) == [missing]
+    for item in payload["changes"]:
+        item.pop("comparison")
+    assert not cash_changes(9)
