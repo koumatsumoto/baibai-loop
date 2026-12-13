@@ -326,17 +326,28 @@ def test_warm_ranges_split_at_changed_input_and_keep_the_last_days_clock(tmp_pat
         ) == [changed + timedelta(days=1)]
 
 
-def test_failed_refresh_is_partial_but_keeps_adopted_rows(tmp_path):
+@pytest.mark.parametrize("wrong_pubdate", [False, True], ids=["unfinished", "wrong-pubdate"])
+def test_failed_refresh_is_partial_but_keeps_adopted_rows(tmp_path, wrong_pubdate):
     store, owner, market, mirror = fixture(tmp_path)
     _, first = build(store, owner, market, mirror)
     expected = rows(market)
-    owner.commit([attempt("partial", at=AT + timedelta(hours=1), partial=True)])
-    saved, second = build(
-        store, owner, market, mirror, previous=first.manifest, at=AT + timedelta(hours=1)
+    assert len(expected) == 1
+    at = AT + timedelta(hours=1)
+    refresh = attempt(
+        "failed",
+        at=at,
+        rows=records(DAY - timedelta(days=1)) if wrong_pubdate else None,
+        partial=not wrong_pubdate,
     )
+    outcomes = owner.commit([refresh])
+    saved, second = build(store, owner, market, mirror, previous=first.manifest, at=at)
     assert rows(market) == expected
+    assert outcomes["failed"] == [refresh.request_id]
     assert saved.descriptor["summary"]["coverage_status"] == "partial"
     assert second.manifest.coverage_status == "partial"
+    cold = tmp_path / "cold-refresh.sqlite"
+    assert materialize_saved_input(store, saved, output=cold)["coverage_status"] == "partial"
+    assert rows(cold) == expected
 
 
 def test_normal_empty_is_complete_without_fabricating_a_lake_row(tmp_path):
