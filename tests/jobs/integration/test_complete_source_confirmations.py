@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 import baibai_engine.data_collection.acquisition.refresh as acquisition
+import baibai_engine.data_collection.receipts.native_sources.store as store
 import baibai_jobs.integration.native_source_merge as publication
 from baibai_engine.data_collection.catalog import SourceDefinition
 from baibai_engine.data_collection.receipts.native_sources.confirmations import (
@@ -157,6 +158,40 @@ def test_no_change_export_is_self_contained_and_has_no_duplicate_body(tmp_path):
             assert connection.execute(
                 "SELECT checked_at FROM economic_source_collection_confirmations"
             ).fetchone()[0] == (STAMP + timedelta(hours=3)).isoformat(timespec="microseconds")
+
+
+def test_export_reads_mixed_history_without_querying_each_confirmed_day(tmp_path, monkeypatch):
+    source, exported = tmp_path / "source", tmp_path / "exported"
+    receive(source, {DAY: "A", NEW: "B", ARTIFICIAL: "C"}, 1)
+    receive(source, {DAY: "A", NEW: "."}, 3)
+    reader = store.open_read_only_connection(source)
+    queries = []
+    reader.set_trace_callback(queries.append)
+    monkeypatch.setattr(store, "open_read_only_connection", lambda _: reader)
+
+    export_receipts(source, exported, source_ids=[SOURCE], since=STAMP + timedelta(hours=3))
+
+    assert current(exported) == current(source)
+    reads = [q for q in queries if q.startswith("SELECT") and "economic_source_records" in q]
+    assert 1 <= len(reads) <= 2
+
+
+@pytest.mark.parametrize("missing", [DAY, NEW])
+def test_export_rolls_back_if_an_adopted_receipt_is_missing(tmp_path, missing):
+    source, exported = tmp_path / "source", tmp_path / "exported"
+    receive(source, {DAY: "A"}, 1)
+    receive(source, {DAY: "A", NEW: "B"}, 3)
+    with closing(initialize_database(source)) as connection, connection:
+        connection.execute(
+            "DELETE FROM economic_source_records WHERE observed_at=?", (str(missing),)
+        )
+
+    with pytest.raises(ValueError, match="native confirmation"):
+        export_receipts(source, exported, source_ids=[SOURCE], since=STAMP + timedelta(hours=3))
+
+    with closing(initialize_database(exported)) as connection:
+        assert store.row_count(connection, "economic_source_records") == 0
+        assert store.row_count(connection, "economic_source_record_confirmations") == 0
 
 
 def test_incomplete_export_cannot_claim_a_complete_source_response(tmp_path):
