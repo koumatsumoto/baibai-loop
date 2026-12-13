@@ -2,19 +2,20 @@ import { ChartNoAxesCombined } from 'lucide-react'
 
 import { Button } from './ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
-import { tradingViewStockLink } from '../lib/trading-view'
+import type { tradingViewStockLink } from '../lib/trading-view'
 
 interface TradingViewButtonProps {
   ticker: string
+  link: ReturnType<typeof tradingViewStockLink>
+  className?: string
 }
 
-export function TradingViewButton({ ticker }: TradingViewButtonProps) {
-  const link = tradingViewStockLink({ market: 'JP', ticker })
+export function TradingViewButton({ ticker, link, className }: TradingViewButtonProps) {
   if (!link) return null
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button asChild size="icon-sm" variant="ghost">
+        <Button asChild className={className} size="icon-sm" variant="ghost">
           <a
             aria-label={`${ticker} の TradingView ${link.destination}を開く`}
             href={link.href}

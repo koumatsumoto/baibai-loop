@@ -14,9 +14,12 @@ import { PageShell } from '../components/PageShell'
 import { PageState } from '../components/PageState'
 import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
+import { TradingViewButton } from '../components/TradingViewButton'
 import { Button } from '../components/ui/button'
 import { formatFraction, formatLocalAmount } from '../lib/format'
 import { reportFocusTarget } from '../lib/nav'
+import { tradingViewStockLink } from '../lib/trading-view'
+import { cn } from '../lib/utils'
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
@@ -87,6 +90,7 @@ function candidateList(items: OpportunityItem[]) {
     }
   }
   const choices = rows.map(({ item, range }) => {
+    const chart = tradingViewStockLink(item)
     const { Icon, color } = CONCLUSION_MARKS[item.conclusion]
     // 普通株主に残る価値がゼロなら、割安度は定義できないが価値は未算出ではない。
     const valueOnly = item.value_discount == null ? item.current_value_per_share : null
@@ -94,10 +98,11 @@ function candidateList(items: OpportunityItem[]) {
     return {
       id: item.assessment_id,
       sectorIcon: <SectorIcon ticker={item.ticker} sector={item.sector} />,
+      chartButton: <TradingViewButton ticker={item.ticker} link={chart} className="absolute top-3 right-1 size-11" />,
       search: new URLSearchParams({ assessment: item.assessment_id }).toString(),
       content: (
         <>
-          <span className="grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pl-10">
+          <span className={cn('grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pl-10', chart && 'pr-10')}>
             <span>
               <span className="block text-base leading-snug font-semibold text-foreground">{item.company_name || code}</span>
               {item.company_name && <span>{code}</span>}
@@ -149,7 +154,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
       )}
     >
       <ul className="divide-y [&>li]:relative">
-        {choices.map(({ id, search, sectorIcon, content }) => (
+        {choices.map(({ id, search, sectorIcon, chartButton, content }) => (
           <li key={id}>
             <div className="absolute top-3 left-1">{sectorIcon}</div>
             <Link
@@ -160,6 +165,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
             >
               {content}
             </Link>
+            {chartButton}
           </li>
         ))}
       </ul>
