@@ -893,16 +893,23 @@ def test_reviewed_assessment_can_report_an_unknown_with_a_quantified_downside(co
     )
     document["findings"]["unresolved_questions"] = ["更新後の顧客別採算"]
     review["uncertainty_acceptance_reason"] = (
-        "合成例。確認した契約総額と更新実績を中心に継続を評価する。"
-        "1000円でBase年率10%、顧客縮小時は30%損失の経路。"
-        "採算の未知は重要なままだが、継続実績と価格差を理由に引き受ける。"
+        "合成例。終値1100円に対し、12か月後は基本ケースで横ばい、"
+        "顧客縮小時に約36.4%の損失。"
+        "顧客別採算は未開示だが、検収記録が裏付ける追加契約の寄与を評価する。"
     )
     update_review_hash(document, review)
-    pair = publish(connection, document, review)
+    saved = publish(connection, document, review)
+    pair = load_reviewed_assessment(connection, saved.assessment_id)
     assert pair.evaluation.assessment_status == "ready_with_warnings"
     assert pair.document.permanent_loss_risks[4].assessment == "unknown"
     assert pair.document.permanent_loss_risks[4].evidence_status == "partially_verified"
     assert pair.document.valuation.downside.terminal_value_per_share_yen == Decimal(700)
+    context = assessment_valuation_context(pair.document, pair.evaluation)
+    assert context is not None
+    assert context["price_yen"] == 1100
+    assert context["horizon_months"] == 12
+    assert context["base"]["total_return_pct"] == 0
+    assert context["downside"]["total_return_pct"] == -36.3636
     # Acceptance prose cannot repair an unevaluated case or unverified primary observations.
     document["investment_case"]["status"] = "uncertain"
     assert "uncertain investment case cannot be supported" in evaluation(document, review).errors
