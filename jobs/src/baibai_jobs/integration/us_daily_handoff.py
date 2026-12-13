@@ -363,12 +363,12 @@ def acquire_us_daily(
 
     pages: dict[str, AlpacaHTTPReceipt] = {}
 
-    def read_bar_page(url: str) -> BarsResponse:
-        page = receive_alpaca(
-            url, endpoint="bars", credentials=credentials, transport=transport, clock=clock
-        )
-        pages[url] = page
-        return page.response
+    def remember(page: AlpacaHTTPReceipt) -> None:
+        pages[page.url] = page
+
+    read_bar_page, wait_and_retry = paced_sip_bar_reader(
+        credentials=credentials, transport=transport, clock=clock, on_receipt=remember
+    )
 
     if current.source == ALPACA_ASSETS_SOURCE:
         plan = plan_alpaca_current_roster_prices(
@@ -384,6 +384,7 @@ def acquire_us_daily(
             attempt_id=uuid4(),
             clock=clock,
             transport=read_bar_page,
+            wait_and_retry=wait_and_retry,
         )
         if current.slice.session < cutoff.astimezone(_NY).date():
             _LOG.warning(
@@ -399,6 +400,7 @@ def acquire_us_daily(
             attempt_id=uuid4(),
             clock=clock,
             transport=read_bar_page,
+            wait_and_retry=wait_and_retry,
             expected_price_session=session.trading_date,
             session_cutoff=cutoff,
             request_end_at=request_end_at,
