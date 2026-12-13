@@ -1485,6 +1485,42 @@ def test_current_only_partial_collects_changed_targets_without_relabeling(run, p
         assert store.values[f"l1/alpaca/sip-captures/v1/{saved.sha256}.json"].body == original
 
 
+@pytest.mark.parametrize("denied", [True, False], ids=["forbidden", "invalid"])
+def test_complete_saved_coverage_can_still_result_from_a_partial_sip_refresh(
+    run, partial_day, denied
+):
+    _stamp, assets, store, previous = partial_day
+    changed = [
+        row
+        for row in assets
+        if row["symbol"] != "S05" and (row["symbol"] < "S20" or row["symbol"] == "S40")
+    ]
+    changed.append(_asset(200, "NEW"))
+
+    def reply(request, symbols):
+        if "S40" not in symbols:
+            return _whole(request, _payload(("NEW",)))
+        if denied:
+            return _whole(request, {}, status=403)
+        invalid = _payload(("S40",))
+        invalid["bars"]["S40"][0]["v"] = -1
+        return _whole(request, invalid)
+
+    code, report, calls, _ = run(received_at=None, assets=changed, bars_reply=reply)
+    assert code == 0
+    assert calls.count("/v2/stocks/bars") == 2
+    prices = report["sip_prices"]
+    assert prices["status"] == "partial"
+    assert prices.get("http_errors") == ([403] if denied else None)
+    assert prices.get("requests_stopped", False) is denied
+    assert prices["current_target_observations"] == 1
+    assert (prices["observed"], prices["missing"], prices["unverified"]) == (21, 0, 0)
+    current = read_alpaca_sip_day(store, session=_FRI)
+    assert current is not None
+    assert set(previous.day.bars) < set(current.day.bars)
+    assert not current.day.unverified
+
+
 def test_current_only_usable_retained_price_survives_failed_roster_refresh(run):
     saturday = _FRI_ORIGIN + timedelta(days=1)
     _, _, _, store = run(saturday)

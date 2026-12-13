@@ -227,7 +227,9 @@ def _save_previous_prices(
             "retry_status": "current_capture_did_not_replace_previous_prices",
         }
     else:
-        result = {**_receipts("partial" if stored.day.unverified else "saved", stored.day), **basis}
+        # Reused trades can complete the saved scope without completing this refresh.
+        partial = bool(stored.day.unverified or (fresh and attempted.unverified))
+        result = {**_receipts("partial" if partial else "saved", stored.day), **basis}
     if fresh:
         result["current_target_observations"] = len(attempted.bars) + len(attempted.zero_volume)
     if received.requests_stopped:

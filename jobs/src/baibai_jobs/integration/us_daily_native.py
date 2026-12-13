@@ -63,7 +63,7 @@ def prepare_alpaca_sip_day(collection: USDailyPriceCollection) -> AlpacaSIPDay:
 def retain_verified_sip_trades(
     day: AlpacaSIPDay, previous: AlpacaSIPDay, plan: USDailyPricePlan
 ) -> AlpacaSIPDay:
-    """Use the original same-session trade when a partial refresh cannot replace it."""
+    """Retain verified same-session trades omitted or unavailable on a partial refresh."""
     if not (day.missing or day.unverified) or not (day.bars or day.zero_volume):
         return day
     if (day.session, day.closed_at) != (previous.session, previous.closed_at):
