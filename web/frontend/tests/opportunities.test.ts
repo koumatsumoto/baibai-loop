@@ -74,8 +74,35 @@ describe('published opportunities', () => {
       const [zero, unknown] = html.split('<li>').slice(1)
       expect(zero.replace(/<[^>]*>/g, '')).toContain('推定1株価値0 ' + currency)
       expect(zero).not.toMatch(/未算出|割安度|0%/)
-      expect(unknown).toContain('未算出')
+      expect(unknown).toContain('>未算出</span>')
+      expect(unknown).not.toMatch(/>—<|class="sr-only">未算出/)
       expect(unknown).not.toContain('推定1株価値')
+    })
+
+    it('pairs each return with its own probability, separate from the chance of a gain and model confidence', () => {
+      const entry = {
+        ...item, market, currency, probability_kind: 'subjective', probability_basis: '需要の仮定',
+        expected_profit_per_share: '-2', expected_return: '-0.02', probability_of_gain: '0.8',
+        scenarios: [
+          { label: '好転', terminal_value: '105', distributions: '0', profit_per_share: '5', return_fraction: '0.05', probability: '0.8' },
+          { label: '低迷', terminal_value: '70', distributions: '0', profit_per_share: '-30', return_fraction: '-0.3', probability: '0.2' },
+          { label: '横ばい', terminal_value: '100', distributions: '0', profit_per_share: '0', return_fraction: '0', probability: '0' },
+        ],
+        model_assessments: [{ model_id: 'company_growth', strength: 0, confidence: 'low', summary: '横ばい' }],
+      }
+      const view = parseOpportunityView({ ...frame, market, items: [entry] }, route)
+      const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: view.items[0] }))
+      expect(html).toContain('期待収益率（期間累計）</dt><dd>-2%</dd>')
+      expect(html).toContain('利益となる確率（主観推定）</dt><dd>80%</dd>')
+      expect(html).toContain('信頼度：低')
+      const chart = html.split('</figure>')[0]
+      const rows = chart.split('</li>').slice(0, -1).map(row => row.replace(/(?:<[^>]*>)+/g, ' '))
+      expect(rows[0]).toContain('好転 発生確率 80%')
+      expect(rows[0]).toContain('5 ' + currency + '（5%）')
+      expect(rows[1]).toContain('低迷 発生確率 20%')
+      expect(rows[1]).toContain('-30 ' + currency + '（-30%）')
+      expect(rows[2]).toContain('横ばい 発生確率 0%')
+      expect(html.match(/発生確率/g)).toHaveLength(3)
     })
 
     it('does not project a trade instruction as a valuation', () => {
@@ -277,7 +304,7 @@ describe('published opportunities', () => {
     expect(list).toContain('期待収益率（期間累計） 16%')
     expect(detail).toContain('期待収益率（期間累計）</dt><dd>16%</dd>')
     expect(detail).toContain('利益となる確率（主観推定）</dt><dd>100%</dd>')
-    expect(detail).toMatch(/収益率は期間累計[\s\S]*16 USD（16%）[\s\S]*<details[\s\S]*期間末価値 110 USD · 分配 6 USD · 確率 100%[\s\S]*仮定を固定した例。/)
+    expect(detail).toMatch(/収益率は期間累計[\s\S]*発生確率 100%[\s\S]*16 USD（16%）[\s\S]*<details[\s\S]*期間末価値 110 USD · 分配 6 USD[\s\S]*仮定を固定した例。/)
     expect(detail).not.toContain('確率の設定なし')
   })
 
@@ -290,7 +317,7 @@ describe('published opportunities', () => {
     } }))
     const html = render([-10, 0, 20])
     expect(html).toContain('確率の設定なし')
-    expect(html).not.toMatch(/期待収益率|利益となる確率|勝率/)
+    expect(html).not.toMatch(/期待収益率|利益となる確率|発生確率|勝率/)
     expect(html).toContain(`-10 ${currency}（-10%）`)
     expect(html).toContain('width="25" x="25"')
     expect(html).toContain(`20 ${currency}（20%）`)

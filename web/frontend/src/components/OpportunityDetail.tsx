@@ -21,7 +21,10 @@ function ScenarioComparison({ item }: { item: OpportunityItem }) {
         {scenarios.map((s, index) => (
           <li className="grid min-w-0 gap-1" key={`${index}:${s.label}`}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <span>{s.label}</span>
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <span>{s.label}</span>
+                {s.probability != null && <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">発生確率 {formatFraction(s.probability)}</span>}
+              </span>
               <span className="font-semibold tabular-nums">{formatLocalAmount(s.profit_per_share, currency)}（{formatFraction(s.return_fraction)}）</span>
             </div>
             <OpportunityBar fraction={Number(s.return_fraction) / scale} kind="return" />
@@ -101,8 +104,7 @@ export function OpportunityDetail({ item, shareClass = item.share_class }: { ite
             {item.scenarios.map((s, index) => (
               <div className="mt-2" key={`${index}:${s.label}`}>
                 <h4 className="font-medium">{s.label}</h4>
-                <p>期間末価値 {formatLocalAmount(s.terminal_value, currency)} · 分配 {formatLocalAmount(s.distributions, currency)}
-                  {s.probability != null && ` · 確率 ${formatFraction(s.probability)}`}</p>
+                <p>期間末価値 {formatLocalAmount(s.terminal_value, currency)} · 分配 {formatLocalAmount(s.distributions, currency)}</p>
               </div>
             ))}
             {item.probability_basis && <p className="report-prose mt-2 whitespace-pre-line">確率の根拠：{item.probability_basis}</p>}
