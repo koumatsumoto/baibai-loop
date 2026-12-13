@@ -385,21 +385,17 @@ def _retain_economic_input(
                 for document_row in read_document_rows(connection, source_id):
                     remember("documents", document_row)
             else:
-                for row in read_snapshot_rows(
+                complete = confirmations[source_id] is not None
+                for record in read_snapshot_rows(
                     connection, *record_ranges[source_id], source_id=source_id
                 ):
-                    key = tuple(row[:3])
-                    check = connection.execute(
-                        "SELECT checked_at FROM economic_source_record_confirmations "
-                        "WHERE source_id=? AND observed_at=?",
-                        key[:2],
-                    ).fetchone()
-                    complete = confirmations[source_id] is not None
+                    # 再確認時刻は採用原文の一部ではなく、同じ内容でも更新される。
+                    row, checked_at = record[:5], record[5]
                     remember(
                         "records",
                         row,
-                        confirmed=check is not None and complete,
-                        checked_at=str(check[0]) if check is not None and not complete else None,
+                        confirmed=complete and checked_at is not None,
+                        checked_at=None if complete else checked_at,
                     )
 
         # This is the same pre-interpretation boundary as stored_market_context:
@@ -508,7 +504,7 @@ def _rebuild_economic_input(
     *,
     rules_path: Path,
 ) -> EconomicModelInput:
-    saved = InputSnapshot.model_validate_json(saved.model_dump_json())
+    saved = InputSnapshot.model_validate(vars(saved))
     descriptor = saved.descriptor
     if (
         saved.kind != "native_l1"

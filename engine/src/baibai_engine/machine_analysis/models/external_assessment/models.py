@@ -8,8 +8,6 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from baibai_engine.machine_analysis.observations.external_assessments.history import (
-    AnalystForecastHistory,
-    AnalystRatingHistory,
     ModelValuationHistory,
     QuantsScoreHistory,
     latest_monex,
@@ -22,8 +20,8 @@ from baibai_engine.machine_analysis.observations.external_assessments.models imp
     MonexEPSReceipt,
 )
 
-SINGLE_CUTOFF_METHOD_VERSION = "same-series-v11-no-tradingview"
-MONEX_DAY_PAIR_METHOD_VERSION = "same-series-v11-monex-asof-pair-no-tradingview"
+SINGLE_CUTOFF_METHOD_VERSION = "same-series-v12"
+MONEX_DAY_PAIR_METHOD_VERSION = "same-series-v12-monex-asof-pair"
 _CURRENT_METHOD_VERSIONS = {SINGLE_CUTOFF_METHOD_VERSION, MONEX_DAY_PAIR_METHOD_VERSION}
 
 
@@ -54,12 +52,6 @@ class ModelValuationAssessment(FrozenModel):
     comparisons: tuple[MetricComparison, ...]
 
 
-class AnalystRatingAssessment(FrozenModel):
-    distributor: str
-    inputs: AnalystRatingHistory
-    comparison: MetricComparison
-
-
 class QuantsScoreAssessment(FrozenModel):
     inputs: QuantsScoreHistory
     comparisons: tuple[MetricComparison, ...]
@@ -84,10 +76,8 @@ class ExternalAssessment(FrozenModel):
     evaluated_at: datetime
     method_version: str
     model_valuations: tuple[ModelValuationAssessment, ...]
-    analyst_ratings: tuple[AnalystRatingAssessment, ...]
     quants_scores: tuple[QuantsScoreAssessment, ...]
     origin_groups: tuple[OriginGroup, ...]
-    minkabu: AnalystForecastHistory = Field(default_factory=AnalystForecastHistory)
     monex_fiscal_eps: MonexEPSReceipt | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")

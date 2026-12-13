@@ -36,9 +36,6 @@ class _ReportedFilingChange(BaseModel):
     to_value: FiniteFloat | None
     difference: FiniteFloat | None
     rate: FiniteFloat | None
-    # 成長系列の旧共用形式にあったnullを、保存形式を変えずに残す。
-    margin_points: None = None
-    sign_change: None = None
     reason: str | None
 
 

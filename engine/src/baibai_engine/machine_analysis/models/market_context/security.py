@@ -7,7 +7,10 @@ import statistics
 from collections.abc import Mapping, Sequence
 from datetime import date
 
-from baibai_engine.machine_analysis.models.market_context.history import trailing_return
+from baibai_engine.machine_analysis.models.market_context.history import (
+    price_return,
+    trailing_return,
+)
 from baibai_engine.machine_analysis.observations.prices.price_models import PriceBar
 from baibai_engine.machine_analysis.observations.prices.price_observation import PriceCalendar
 from baibai_engine.machine_analysis.observations.stocks.contracts import (
@@ -90,18 +93,6 @@ def _endpoint_return(
     if endpoints is None:
         return None
     return price_return(prices.get(endpoints[0]), prices.get(endpoints[1]))
-
-
-def price_return(start: float | None, end: float | None) -> float | None:
-    """Return on the two supplied endpoints; do not seek another day."""
-    if (
-        start is None
-        or end is None
-        or not all(math.isfinite(price) and price > 0 for price in (start, end))
-    ):
-        return None
-    value = end / start - 1
-    return value if math.isfinite(value) else None
 
 
 def _realized_vol(

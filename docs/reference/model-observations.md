@@ -41,13 +41,13 @@
 
 EDINET書誌編集の元書類がなくても、編集後に明示された対象期が独立した現行書類より前で重ならなければ、現行書類のCSVを取得・採用する。診断は残すが、旧書類は復元しない。現行の訂正系列、取下げ・不開示、期間不明・重複はこの扱いに含めない。
 
-[comparison再利用](../../engine/src/baibai_engine/machine_analysis/generation/comparison_evidence.py)は任意cache。同じ原本/抽出入力・revisionに一致する適格入力だけ再利用し、旧/不正形式なら再抽出する。原本の取得/保持を代替せず、cold再生成に前回L2を要しない。
+[前回の比較結果](../../engine/src/baibai_engine/machine_analysis/generation/comparison_evidence.py)は再抽出を省くための補助で、原本の代わりにはしない。金額の比較には同じ原本・抽出条件・現行版の結果だけを使う。旧版から引き継げるのは、[判定方法が変わっていない版](../../engine/src/baibai_engine/machine_analysis/observations/financials/edinet_comparisons.py)で非IFRSと確定した結果に限る。
 
 EDINETでは明示された日本/米国基準もIFRS抽出の確定的な非対象として再利用するが、空/未知基準・観測全体の欠測/解析失敗は再試行する。成功観測内の個別operand欠測は、その理由を保って再利用できる。旧来の非対応理由から確定非対象を推定しない。現在の文書状態・親と固定type=1受領のhashが一致する確定非対象だけは、金額を用いないためZIPを読み直さない。これは保管物が現在も読めるという検査ではない。金額を取り得るIFRSや未確定・状態変更は固定原本を読み、原本を明示して開く場合や前回観測なしの再生成も実物の欠落・破損を拒否する。
 
 | 経路 | 固有の成立範囲 |
 | --- | --- |
-| [EDINET同一文書](../../engine/src/baibai_engine/machine_analysis/observations/financials/edinet_comparisons.py) | IFRS年次/半期本表の当期・比較期は企業財務（`financial.reported_comparisons`）に保存する。成長系列の期間窓/不足とは別で、企業成長しか持たない新しい単独出力からは読めない。J-Quants TTM/倍率へ横結合せず、単体利益を親利益、相対年度名を比較日に読み替えない。 |
+| [EDINET同一文書](../../engine/src/baibai_engine/machine_analysis/observations/financials/edinet_comparisons.py) | 受領済みのIFRS本表から当期と比較期を読み、企業財務（`financial.reported_comparisons`）に保存する。[通常のXBRL取得](../../jobs/OPERATIONS.md#edinet-research-facts)は年次のみ。半期の比較には保存済みの半期XBRLが必要で、CSVでは代用しない。成長系列やJ-QuantsのTTM・倍率には混ぜず、単体利益を親利益、相対年度名を比較日に読み替えない。 |
 | [PDF組替](../../engine/src/baibai_engine/machine_analysis/observations/financials/pdf_selection.py) | 最新期/訂正を照合した同一基準の比較欄/TTM。日本基準の遡及変更は同日公表の組替済み前期実績を要し、表示丸めの近似/不明を精密XBRL値としない。参考実績は年度の訂正原本ではなく、四半期とは別の公表時計で照合する。後の年次訂正や公表順不明を再確認済みとしない。 |
 
 同日IFRS年次operandも、そのPDFに一致するnative文書の時計で四半期以前を確認する。額不変で旧PDFを使う場合は、後のEPS訂正の時刻を借用しない。
@@ -221,7 +221,9 @@ IVの満期/30日補間は[計算owner](../../engine/src/baibai_engine/machine_a
 <a id="external-assessment"></a>
 ## 外部評価と記事
 
-モデル価格・予想/rating・Quants score・投稿/総合診断を分け、origin/尺度を揃える。初回/欠測回復/人数変更は改善でなく、保存最新値は現在値/最新試行成功でない。受領間比較を自己評価との比較とせず、人数/年表示/過去列から未記載の期末/EPS/履歴を作らない。銘柄同一性のない404/「情報なし」は正常欠測でない。
+日次の数値は[マネックスと株マップ](../../jobs/OPERATIONS.md#external-assessment-acquisition)から取得する。マネックスの理論株価・参考EPSと、株マップのスコアは尺度が異なる。楽天・みんかぶの保存済みの数値は新しい評価に使わない。記事の扱いは[発行元の資料を読む手順](#public-research-reports)を参照する。
+
+同じ出典・尺度で比べる。初回の観測、欠測の解消、予想人数の変化を業績の改善とみなさない。保存済みの最新値だけでは、直近の取得成功も現在値も分からない。受領間の変化は自分の評価との差ではない。人数・年表示・過去欄から未記載の期末・EPS・履歴を補わず、銘柄を特定できない404や「情報なし」を正常な欠測としない。
 
 マネックスの4価格はEPSではない。参考EPSの読取は、ready stageの原本照合に使う `monex-theory-4` の版・戻り値を変えない。同じ保存HTMLの「参考EPS」を個社で確認するときは、`external-assessment show --db <LOCAL_MARKET_COPY> --ticker <TICKER> --cutoff <AWARE_ISO_TIMESTAMP> --monex-eps-receipt-id <RECEIPT_UUID>` に、当時までに受領したその銘柄の原本を1件指定する。通常の結果を変えず、指定原本の投影を別に返す。年月は提供元表示の決算末月で、正確な末日を作らない。今期・来期のアナリスト予想とローリング1年を分け、会社予想・モデル価格・目標株価の人数で補わない。12か月換算・株数基準は同じ表に明記された時だけ示す。受領時刻はEPSの公表/改定時刻ではない。原本なし・締切後は読取失敗、表を特定できない時は任意欄なしで、いずれもEPSゼロを意味しない。既存Selectionや評価へ遡及する操作ではない。
 

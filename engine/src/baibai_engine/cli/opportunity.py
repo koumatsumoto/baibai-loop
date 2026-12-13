@@ -131,7 +131,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
         return {
             "market": scope.market,
             "subject": args.subject,
-            **evidence_notes(scope.market, financial),
+            **evidence_notes(scope, financial),
             **(_cash_flow_evidence(scope, financial) if args.edinet_cash_flow else {}),
             **scope.model_dump(
                 mode="json",
@@ -160,7 +160,7 @@ def _evidence(args: argparse.Namespace) -> dict[str, object]:
             "as_of": metadata.as_of.isoformat(),
             "evaluation_time": metadata.evaluation_time.isoformat(),
             "observation": model.model_dump(mode="json"),
-            **evidence_notes(metadata.market, model),
+            **evidence_notes(metadata, model),
             **(_cash_flow_evidence(metadata, model) if args.edinet_cash_flow else {}),
         }
 

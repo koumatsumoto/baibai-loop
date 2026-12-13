@@ -7,10 +7,12 @@ import pytest
 from baibai_engine.machine_analysis.models.market_context.benchmark import (
     benchmark_trend_from_series,
 )
-from baibai_engine.machine_analysis.models.market_context.history import trailing_return
+from baibai_engine.machine_analysis.models.market_context.history import (
+    price_return,
+    trailing_return,
+)
 from baibai_engine.machine_analysis.models.market_context.security import (
     calculate_security_market_context,
-    price_return,
 )
 from baibai_engine.machine_analysis.models.market_context.snapshot import (
     _Series,
