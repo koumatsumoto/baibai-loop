@@ -7,7 +7,7 @@ description: 人間が確認した注文・約定・資金の事実をdraftで�
 
 確認済み事実をapplication DBへ追記し、cash・予約・保有をreplayする。銘柄評価から採用・注文・約定を推測せず、broker残高を自動取得/推定/完全照合しない。価格はmarketで読み台帳に複製しない。
 
-以下の `APP_DB` は、今回準備した作業用application DBのパス。DB更新はこのコピーへの保存で、クラウド反映とは別。[application手順](../../../jobs/OPERATIONS.md#application-db-を反映する)で開始/再開・保存後反映を行う。
+`APP_DB` には、[application手順](../../../jobs/OPERATIONS.md#application-db-を反映する)で準備した作業用DBのパスを指定する。
 
 ## 事実からdraftを作る
 
@@ -67,7 +67,12 @@ uv run baibai-engine portfolio sell-execution-draft --db "${APP_DB:?}" \
 
 ## 確認と反映
 
-`DRAFT`には今回の報告専用の未使用パスを指定する。結果が`no_change`なら記帳済みなので、適用せず終了する。`draft_created`のときだけ、今回の草案を使う。`output`が返ったら`DRAFT`と同じパスか確かめる。草案の内容と現金・予約・保有の差分を人間が確認してから、`portfolio apply-draft "${DRAFT:?}" --db "${APP_DB:?}" --confirmed`で適用する。staleは再作成/再確認し、矛盾時は書かない。確認するのは報告された取引と台帳の整合だけ。銘柄の割安評価や市場データの更新は、記帳の前提ではない。
+`DRAFT` には今回の報告専用の未使用パスを指定する。確認するのは報告された取引と台帳の整合だけで、銘柄の割安評価や市場データの更新は記帳の前提にしない。
+
+- `draft_created`：`output` があれば `DRAFT` と同じパスか確かめる。人間が草案と現金・予約・保有の差分を確認してから、`portfolio apply-draft "${DRAFT:?}" --db "${APP_DB:?}" --confirmed` で適用する。草案の作成後に台帳が変わったら作り直して再確認し、矛盾があれば書き込まない。
+- `no_change`：指定した作業DBに記帳済み。草案を適用しない。
+
+`applied` と `no_change` で確認できるのは作業DBの状態まで。本番反映も依頼された場合は上記の手順に従う。反映の成否が不明なら正本を読み戻し、Appに反映済みなら再送せず[表示更新](../../../jobs/OPERATIONS.md#web-serving)の状況を確認する。
 
 未作成/未登録と破損を分け、不正storeを空保有にしない。現在条件で過去取引を変えず、必要なら[ローカルcheckpointを確認する](../../../jobs/OPERATIONS.md#inspect-local-application-db)。
 
