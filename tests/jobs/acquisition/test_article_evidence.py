@@ -23,15 +23,17 @@ from baibai_jobs.acquisition.economic_staging import save_handoff
 def test_private_exact_export_keeps_original(tmp_path, conditional, packet_schema, terminal):
     store = MemoryR2Store()
     packet = make_packet(tmp_path)
-    original = receipt(body=b"<rss><channel/></rss>")
+    body = "<html>合成記事</html>".encode("cp932")
+    original = receipt(body=body).model_copy(update={"encoding": "cp932"})
     with closing(open_connection(packet / "receipts.sqlite")) as conn, conn:
-        retain_receipt(conn, original, body=b"<rss><channel/></rss>")
+        retain_receipt(conn, original, body=body)
         if conditional:
             original = original.model_copy(
                 update={
                     "receipt_id": "conditional",
                     "status": "not_modified",
                     "http_status": 304,
+                    "encoding": "utf-8",
                     "received_at": original.received_at + timedelta(minutes=1),
                 }
             )
@@ -42,7 +44,7 @@ def test_private_exact_export_keeps_original(tmp_path, conditional, packet_schem
         "started_at": SLOT.isoformat(),
         "asof": SLOT.date().isoformat(),
         "receipt_ids": [original.receipt_id],
-        "projection_kinds": {original.receipt_id: "index"},
+        "projection_kinds": {original.receipt_id: "document"},
     }
     (packet / "result.json").write_text(json.dumps(report))
     save_handoff(store, "fixed", packet, namespace="article-sources")
@@ -79,8 +81,14 @@ def test_private_exact_export_keeps_original(tmp_path, conditional, packet_schem
     evidence = json.loads((exported / "evidence.json").read_text())
     assert evidence["scope"] == "native_originals_only"
     assert evidence["stage"]["started_at"] == SLOT.isoformat()
-    assert evidence["receipts"][0]["receipt_sha256"] == original.sha256
-    assert (exported / "body-0.bin").read_bytes() == b"<rss><channel/></rss>"
+    entry = evidence["receipts"][0]
+    assert entry["receipt_sha256"] == original.sha256
+    assert entry["receipt"] == original.model_dump(mode="json")
+    raw = (exported / "body-0.bin").read_bytes()
+    assert raw == body
+    encoding = entry.get("body_encoding", entry["receipt"]["encoding"])
+    assert raw.decode(encoding) == "<html>合成記事</html>"
+    assert ("body_encoding" in entry) == conditional
     assert {key: value.body for key, value in store.values.items()} == before
     assert f"{prefix}/integrated.json" not in store.get_keys + store.head_keys
     with pytest.raises(FileExistsError):

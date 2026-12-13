@@ -62,6 +62,7 @@ class ArticleEvidence:
     lookup_manifest_sha256: str
     receipt: ArticleReceipt
     body: bytes = field(repr=False)
+    body_encoding: str | None
     observation: ArticleObservation | None
     artifact: ArticleExtractionArtifact | None
 
@@ -342,6 +343,7 @@ class FixedArticleReader:
             self.release.manifest_sha256,
             receipt,
             body,
+            baseline.encoding,
             observation,
             artifact,
         )

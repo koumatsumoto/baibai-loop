@@ -86,20 +86,21 @@ def export_evidence(
             receipt = read_receipt(conn, identity, receipt_sha256=digest)
             if receipt.source != source:
                 raise ValueError("requested receipt belongs to another source")
-            filename = None
+            item: dict[str, Any] = {
+                "receipt": receipt.model_dump(mode="json"),
+                "receipt_sha256": receipt.sha256,
+                "body_file": None,
+                "projection_kind": report["projection_kinds"][identity],
+            }
             if receipt.body_ref is not None:
-                _, body = read_receipt_body(conn, receipt)
+                owner, body = read_receipt_body(conn, receipt)
                 filename = f"body-{index}.bin"
                 with (directory / filename).open("xb") as output:
                     output.write(body)
-            outputs.append(
-                {
-                    "receipt": receipt.model_dump(mode="json"),
-                    "receipt_sha256": receipt.sha256,
-                    "body_file": filename,
-                    "projection_kind": report["projection_kinds"][identity],
-                }
-            )
+                item["body_file"] = filename
+                if receipt.status == "not_modified":
+                    item["body_encoding"] = owner.encoding
+            outputs.append(item)
     evidence = {"stage": entry, "receipts": outputs, "scope": "native_originals_only"}
     write_json_atomic(directory / "evidence.json", evidence)
     return {"stage_id": stage_id, "receipts": len(outputs), "output_dir": str(directory)}
