@@ -218,7 +218,7 @@ def evaluate_us_financial_discovery(
         return USFinancialDiscovery(
             growth,
             recovery_input_gap="issuer_capitalization_unverified"
-            if growth.state == "not_selected"
+            if growth.state != "research_candidate"
             else None,
         )
     return USFinancialDiscovery(
