@@ -243,7 +243,6 @@ def test_h15_bad_package_stops_after_one_get_and_keeps_the_last_receipt(
     assert isinstance(outcome, SourceRefreshFailure)
     assert reason in outcome.message
     assert outcome.http_status == status
-    assert outcome.browser_download_diagnostic is None
     assert wire.calls == ["2"]
     assert wire.waits == []
     with closing(store.open_read_only_connection(path)) as connection:

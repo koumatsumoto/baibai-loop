@@ -163,12 +163,7 @@ def integrate(
                         "status": "failed",
                         **{
                             key: row[key]
-                            for key in (
-                                "http_status",
-                                "error_types",
-                                "blocked_by_source_id",
-                                "browser_download_diagnostic",
-                            )
+                            for key in ("http_status", "error_types", "blocked_by_source_id")
                             if key in row
                         },
                     }

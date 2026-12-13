@@ -935,46 +935,46 @@ def test_incomplete_valuation_markup_is_a_gap_not_an_empty_revision(
     assert report["handoffs"][0]["result"]["acquisition_failures"] == []
 
 
-def test_legacy_browser_diagnostic_survives_l1_handoff(tmp_path, setup, monkeypatch, capsys):
+def test_h15_timeout_keeps_only_typed_causes_through_l1_handoff(
+    tmp_path, setup, monkeypatch, capsys
+):
     from unittest.mock import Mock
 
-    import baibai_engine.data_collection.acquisition.refresh as acquisition
-    from baibai_engine.data_collection.transport.context import (
-        BrowserDownloadTimeoutError,
-        IndicatorsProviderError,
-    )
+    import requests
+
     from baibai_jobs.integration.economic_handoff import acquire as acquire_source
 
     secret = "SYNTHETIC_SECRET_MARKER"
-    diagnostic = "no download started within 60000 ms; navigation returned HTTP 200"
-    legacy_error = BrowserDownloadTimeoutError("legacy attachment timeout", diagnostic=diagnostic)
-    legacy_error.__cause__ = TimeoutError(f"https://redirect.example.test/?token={secret}")
-    error = IndicatorsProviderError(f"private response {secret}")
-    error.__cause__ = legacy_error
-    native = Mock(side_effect=error)
-    monkeypatch.setattr(acquisition, "fetch_native_records", native)
+    get = Mock(
+        side_effect=requests.ReadTimeout(
+            f"private response https://redirect.example.test/?token={secret}"
+        )
+    )
+    monkeypatch.setattr(requests.Session, "get", get)
     database = tmp_path / "source.sqlite"
     with closing(initialize_database(database)) as conn, conn:
         confirm_source_response(
             conn, source_id="fed-h15", fetched_at=AT, records_by_day={DAY: [{"value": "retained"}]}
         )
-    directory = tmp_path / "browser-failure"
+    directory = tmp_path / "h15-timeout"
     assert acquire_source("frb_h15", "", DAY, directory, database) == 1
     source_report = json.loads((directory / "result.json").read_text())
     failure = {
         "source_id": "fed-h15",
         "status": "failed",
-        "error_types": ["IndicatorsProviderError", "BrowserDownloadTimeoutError", "TimeoutError"],
-        "browser_download_diagnostic": diagnostic,
+        "error_types": ["IndicatorsProviderError", "ReadTimeout"],
     }
     assert source_report["sources"] == [{**failure, "history_recovery_required": False}]
-    native.assert_called_once()
+    get.assert_called_once()
+    with closing(sqlite3.connect(directory / "receipts.sqlite")) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM economic_source_runs").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM economic_source_records").fetchone()[0] == 0
     with closing(sqlite3.connect(database)) as conn:
         assert next(read_snapshots(conn, DAY, DAY, source_id="fed-h15")).records == (
             {"value": "retained"},
         )
     store, _, _ = setup
-    save_handoff(store, "frb_h15-browser-failure", directory)
+    save_handoff(store, "frb_h15-timeout", directory)
     report = run(tmp_path, setup)
     assert report["l1_published"]
     assert report["l1_sealed"]
