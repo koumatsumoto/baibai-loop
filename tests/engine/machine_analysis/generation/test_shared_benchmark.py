@@ -315,16 +315,30 @@ def test_exact_benchmark_ties_do_not_create_a_technical_match(tmp_path, close, e
 
 def test_market_directions_are_prepared_once_across_issuer_batches(tmp_path, mocker):
     tickers = tuple(str(i) for i in range(1001, 1066))
-    path, _ = activity_source(tmp_path, tickers)
+    path, dates = activity_source(tmp_path, tickers)
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            "UPDATE jquants_daily_bars SET open=102,high=102,low=102,close=102 "
+            "WHERE ticker=? AND traded_at=?",
+            (tickers[-1], dates[-2].isoformat()),
+        )
     returns = mocker.spy(activity, "_returns")
+    directions = mocker.spy(activity, "_Direction")
     result = generate(path, tickers=tickers)
     for ticker in (tickers[0], tickers[-1]):
         market = result.result("market_context", ticker).payload
         conditions = market["relative"]["market_conditioned_60d"]["benchmarks"]
         for key in ("1321", "1306"):
             expected = 1000000 if ticker == "1001" else 100000
-            assert conditions[key]["turnover"]["up"]["mean_yen"] == expected
+            observed = conditions[key]
+            assert observed["turnover"]["up"]["mean_yen"] == expected
+            assert observed["flat_market_days"] == 58
+            assert observed["down"]["benchmark_mean_return"] == -0.02
+            assert observed["down"]["mean_excess_return"] == (0 if ticker == "1001" else 0.04)
+            joint = observed["down_own_direction_turnover"]
+            assert joint["own_up"]["days"] == (0 if ticker == "1001" else 1)
     assert returns.call_count == len(tickers) + 2
+    assert directions.call_count == 4  # Two directions for each ETF, not each company.
 
 
 def test_fixed_prices_feed_activity_and_recovery_and_survive_detached_l3_read(tmp_path):
