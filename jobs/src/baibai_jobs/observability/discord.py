@@ -252,6 +252,31 @@ def render_generation(notice: Mapping[str, object]) -> list[str]:
     return [*lines, *us_lines]
 
 
+_EXTRACTION_LABELS = {
+    "deferred_input": "抽出保留",
+    "partial": "一部処理",
+    "completed": "抽出完了",
+    "unchanged": "変更なし",
+    "failed": "抽出失敗",
+}
+
+
+def _deferred_reasons(pending: object, missing: object) -> str:
+    if not isinstance(pending, list):
+        return "理由未確認"
+    count = f"{missing}件" if type(missing) is int and missing > 0 else ""
+    labels = {
+        "document_list_unavailable": "保存一覧なし",
+        "document_window_incomplete": "一覧の対象期間に欠落",
+        "document_list_behind_saved_snapshot": "一覧が保存指標より古い",
+        "no_selected_filings": "対象書類なし",
+        "csv_archives_unavailable": f"CSV原本不足{count}",
+        "xbrl_archives_unavailable": f"XBRL原本不足{count}",
+        "latest_document_list_delayed": "当日一覧なし",
+    }
+    return "・".join(labels.get(str(reason), "理由未確認") for reason in pending)[:180]
+
+
 def render_deferred_inputs(report: Mapping[str, object]) -> list[str]:
     extractions = report.get("extractions")
     if not isinstance(extractions, Mapping):
@@ -260,14 +285,16 @@ def render_deferred_inputs(report: Mapping[str, object]) -> list[str]:
     for source, result in extractions.items():
         if not isinstance(result, Mapping) or not result.get("deferred_inputs"):
             continue
-        reasons = sanitize_one_line(result["deferred_inputs"], 180)
+        # 同じ原本不足でも、抽出できた分があるのか、失敗したのかは処理結果で決まる。
+        status = _EXTRACTION_LABELS.get(str(result.get("status")), "抽出状態未確認")
+        reasons = _deferred_reasons(result["deferred_inputs"], result.get("missing_archive_count"))
         input_date = sanitize_one_line(result.get("input_asof") or "未取得")
-        line = f"入力延期: {sanitize_one_line(source)} / {reasons} / 保存一覧日={input_date}"
+        line = (
+            f"入力延期: {sanitize_one_line(source)} / {status} / {reasons}"
+            f" / 保存一覧日={input_date}"
+        )
         if "snapshot_asof" in result:
             line += f" / 保存指標の基準日={_notice_date(result['snapshot_asof']) or '未確認'}"
-        missing = result.get("missing_archive_count")
-        if type(missing) is int and missing > 0:
-            line += f" / 原本不足{missing}件"
         lines.append(line)
     return lines[:4]
 

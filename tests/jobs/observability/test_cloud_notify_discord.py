@@ -552,6 +552,7 @@ def test_daily_notice_separates_the_run_from_retained_price_and_metric_dates(tmp
         },
     )
     metrics = {
+        "status": "deferred_input",
         "input_asof": "2026-12-11",
         "snapshot_asof": "2026-12-10",
         "deferred_inputs": ["csv_archives_unavailable"],
@@ -577,11 +578,40 @@ def test_daily_notice_separates_the_run_from_retained_price_and_metric_dates(tmp
     assert "[OK]" in message
     assert "対象日: 2026-12-11" in message
     assert "適格3660/3690社 / 価格照合基準日: 2026-12-10" in message
-    assert "保存一覧日=2026-12-11 / 保存指標の基準日=2026-12-10 / 原本不足1件" in message
+    assert "入力延期: edinet-metrics / 抽出保留 / CSV原本不足1件" in message
+    assert "csv_archives_unavailable" not in message
+    assert "保存一覧日=2026-12-11 / 保存指標の基準日=2026-12-10" in message
     assert "not-for-notification" not in message
 
 
-def test_successful_integration_notice_keeps_deferred_input_and_real_source_day():
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [
+        ("partial", "一部処理"),
+        ("failed", "抽出失敗"),
+        ("deferred_input", "抽出保留"),
+        (None, "抽出状態未確認"),
+    ],
+)
+def test_same_missing_archive_does_not_determine_extraction_status(status, label):
+    facts = {
+        "status": status,
+        "deferred_inputs": ["xbrl_archives_unavailable", "latest_document_list_delayed"],
+        "input_asof": "2026-12-10",
+        "missing_archive_count": 1,
+    }
+    assert discord.render_deferred_inputs({"extractions": {"edinet-facts": facts}}) == [
+        (
+            f"入力延期: edinet-facts / {label} / XBRL原本不足1件・当日一覧なし"
+            " / 保存一覧日=2026-12-10"
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "label"), [("unchanged", "変更なし"), ("completed", "抽出完了")]
+)
+def test_successful_integration_notice_keeps_deferred_input_and_real_source_day(status, label):
     message = render_message(
         outcome=discord.OUTCOME_OK,
         asof="2026-10-24",
@@ -596,6 +626,7 @@ def test_successful_integration_notice_keeps_deferred_input_and_real_source_day(
         integration_report={
             "extractions": {
                 "edinet-metrics": {
+                    "status": status,
                     "input_asof": "2026-10-23",
                     "deferred_inputs": ["latest_document_list_delayed"],
                 }
@@ -603,7 +634,7 @@ def test_successful_integration_notice_keeps_deferred_input_and_real_source_day(
         },
     )
     assert "[OK]" in message
-    assert "入力延期: edinet-metrics" in message
+    assert f"入力延期: edinet-metrics / {label} / 当日一覧なし" in message
     assert "保存一覧日=2026-10-23" in message
     assert "日本株のモデル生成: 2社 / 11件 / 探索母集団2社" in message
 
@@ -906,6 +937,8 @@ def test_deferred_input_text_is_single_line_and_keeps_the_run_link():
     )
     assert len(message) <= discord.MESSAGE_MAX_CHARS
     assert message.count("入力延期:") == 1
+    assert "抽出状態未確認 / 理由未確認" in message
+    assert "xxxx" not in message
     assert "edinet extra" in message
     assert "2026-10-23 date" in message
     assert message.endswith(f"Run: <{RUN_URL}>")
