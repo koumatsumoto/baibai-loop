@@ -42,7 +42,7 @@ Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOK
 
 [共通日次](../.github/workflows/cloud-daily-batch-current.yml)の定期枠は毎日22:43 JST（13:43 UTC）。実際の起動は遅れることがある。`daily` は到着済みの入力から[Machineを公開](#machine-publication)し、`us-market` は米国の入力を取得する。両ジョブと各[取得枠](#sources)は互いを待たない。公開に間に合わなかった入力は次の統合で使う。
 
-**手動で動かすときは目的に合う一行だけを選ぶ。** 現行 `main` のSHAと同じ工程の実行有無を確認する。日本株の候補を更新する場合は基準日と[日足の受領](#price-native-l1)も確認する。
+**手動で動かすときは目的に合う一行だけを選ぶ。** 新規起動は現行 `main` を対象とし、先に[同じ対象日の実行](#check-action-run)を確認する。日本株の候補を更新する場合は基準日と[日足の受領](#price-native-l1)も確認する。
 
 | 目的 | 実行するコマンド | 確認するジョブ |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ Actionsの起動と実行結果の読取では、読み込んだ `GH_ACTIONS_TOK
 `edinet_metrics_acceptance` は後述のEDINET抽出切替時だけ指定し、通常は空欄にする。日次は[Runsの候補と観測](#fixed-release-read)を作り、Machine公開後に[保有・運用Webの表示更新](#web-serving)を行う。個別銘柄の割安度は日次で評価せず、[別の手順で分析・査読・公開する](#reviewed-opportunities)。修正後の受入は、旧SHAで動く `Re-run jobs` や古いローカルcheckoutではなく、現行 `main` で起動する。
 
 <a id="check-action-run"></a>
-**起動済みのrunを確認する。** 再起動は不要。Actions画面で対象runのIDを確認する。手動の日次なら `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-daily-batch-current.yml --branch main --event workflow_dispatch --limit 5` でも直近の候補を探せる。先頭のrunを決め打ちせず、対象のworkflow・起動時刻・SHAを確認して `RUN_ID` に指定する。
+**起動済みのrunを確認する。** 共通日次は `GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh run list --workflow cloud-daily-batch-current.yml --branch main --limit 10 --json databaseId,event,headSha,createdAt,status,conclusion` で定期・手動の候補を確認する。現行SHAや結論では絞らない。候補runの `databaseId` を `RUN_ID` に指定し、下のattempt情報とログで対象日・ジョブを照合する。対象枠のrunが未登録なのと、登録済みrunのジョブが `skipped` なのは別。実行中の同じ処理は重ねて起動しない。
 
 ```bash
 GH_TOKEN="${GH_ACTIONS_TOKEN:?}" gh api --method GET "repos/koumatsumoto/baibai-loop/actions/runs/${RUN_ID:?対象のrun IDを指定}" \
