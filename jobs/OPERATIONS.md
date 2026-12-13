@@ -799,7 +799,7 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 両コマンドは指定した作業用Marketに原本を保存し、観測表を更新する。本番には反映しない。保存済みのJPX原本を再投影するだけなら `uv run baibai-jobs maintain-market rebuild-jpx-snapshot --bundle-id "${BUNDLE_ID:?}" --sqlite-path "${MARKET_COPY:?}"` を使い、再取得しない。
 
-全履歴監査を定例化しない。依頼された注文結果だけmeasure_limit_outcomesで測り、価格差を逸失利益や指値規律の因果効果としない。
+全履歴監査を定例化しない。[指値の集計](../tools/experiments/measure_limit_outcomes.py)は、依頼があった場合に、日本時間の指定日までに発生した買付予約を台帳から一括集計する。個別注文や売付の確認には使わない。日足安値と指値の差は、約定可否・逸失利益や指値の効果を示さない。
 
 通知webhookのrotationは新規/再生成→DISCORD_WEBHOOK_URL更新→通常通知確認。旧webhookはDiscord側で消すまで有効。実credential変更は別の依頼範囲に従い、過去Screeningを再実行しない。
 
