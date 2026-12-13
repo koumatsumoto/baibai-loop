@@ -287,8 +287,11 @@ def test_cold_price_rebuilds_reuse_verified_inputs_and_publish_the_marker_last(
     assert Counter(key.split("/")[-2] for key in store.get_keys) == {
         "selections": 1,
         "months": 2,
-        "packs": 3,
+        "packs": 2,
     }
+    assert len(set(_pack_reads(store))) == 2  # The complete cross-month pack and the failed retry.
+    assert cold["failed"] == 1
+    assert cold["coverage_status"] == "partial"
     store.get_keys.clear()
     direct = price_native.rebuild(store, fixed, start=DAY, end=end, output=direct_output)
     assert Counter(key.split("/")[-2] for key in store.get_keys) == {"packs": 2}
