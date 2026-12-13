@@ -268,7 +268,7 @@ uv run baibai-engine opportunity draft --assessment "$ASSESSMENT"
 uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
 ```
 
-**独立に査読して保存する。** 別の担当が原典と原稿を照合し、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
+**独立に査読して保存する。** 別の担当が原典と原稿を照合し、[結論を覆す仮説を独立に検証](../docs/reference/stock-assessment.md#independent-second-pass)する。査読を通った原稿について、`digest` の出力を `assessment_sha256` に記した査読ファイル（`REVIEW`）を作る。原稿を直したら再度査読する。`OPPORTUNITY_DB` には今回の依頼専用の新しいファイルを指定する。台帳や本番の正本は使わない。
 
 ```bash
 (
