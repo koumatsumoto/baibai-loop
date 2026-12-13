@@ -4,12 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from baibai_engine.data_collection.providers.sec_edgar import (
-    SecEdgarQuery,
-    SecEdgarReceipt,
-    _payload_state,
-    _read_payload,
-)
+from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery, SecEdgarReceipt
 
 # SEC's SIC code list and its classification of registrants in final rule 33-10835:
 # https://www.sec.gov/search-filings/standard-industrial-classification-sic-code-list
@@ -112,13 +107,13 @@ def observe_sec_issuer_industry(
         or received_at > cutoff.astimezone(UTC)
     ):
         return None
-    payload = _read_payload(receipt.body)
-    if payload is None or _payload_state(expected, payload)[0] != "received":
+    labels = receipt._submission_labels
+    if labels.state != "received":
         return None
-    native = payload.get("sic")
+    native = labels.sic
     sic = (
         native
-        if isinstance(native, str)
+        if native is not None
         and 1 <= len(native) <= 4
         and native.isascii()
         and native.isdecimal()

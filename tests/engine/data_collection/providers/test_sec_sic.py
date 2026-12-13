@@ -3,11 +3,17 @@
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
 
-from baibai_engine.data_collection.providers.sec_edgar import SecEdgarQuery, SecEdgarReceipt
+from baibai_engine.data_collection.providers.sec_edgar import (
+    SecEdgarQuery,
+    SecEdgarReceipt,
+    SecReportedTicker,
+    observe_reported_ticker,
+)
 from baibai_engine.data_collection.providers.sec_sic import observe_sec_issuer_industry
 
 _RECEIVED = datetime(2026, 11, 27, 12, tzinfo=timezone(timedelta(hours=-5)))
@@ -105,3 +111,37 @@ def test_unzoned_cutoff_is_not_a_verified_clock():
         observe_sec_issuer_industry(
             _submissions(sic="2080"), expected_cik="21344", cutoff=_RECEIVED.replace(tzinfo=None)
         )
+
+
+@pytest.mark.parametrize("symbols", [("SYNTH",), ("SYNTH.A", "SYNTH.B")])
+def test_tickers_and_sic_share_one_decode_per_receipt(monkeypatch, symbols):
+    receipt = _submissions(tickers=symbols, exchanges=["Nasdaq"], sic="7370")
+    decode = Mock(wraps=json.loads)
+    monkeypatch.setattr(json, "loads", decode)
+
+    for index, symbol in enumerate(symbols):
+        observed = observe_reported_ticker(
+            receipt,
+            symbol=symbol,
+            expected_cik="21344",
+            expected_exchange="NASDAQ",
+            cutoff=_RECEIVED,
+        )
+        assert isinstance(observed, SecReportedTicker)
+        assert observed.ticker_pointer == f"/tickers/{index}"
+    industry = observe_sec_issuer_industry(receipt, expected_cik="21344", cutoff=_RECEIVED)
+    assert industry is not None
+    assert industry.sic == "7370"
+    assert decode.call_count == 1
+
+    earlier = _RECEIVED - timedelta(microseconds=1)
+    assert observe_sec_issuer_industry(receipt, expected_cik="21344", cutoff=earlier) is None
+    changed = replace(receipt, body=_submissions(tickers=["X", "X"], sic="4700").body)
+    assert (
+        observe_reported_ticker(changed, symbol="X", expected_cik="21344", cutoff=_RECEIVED)
+        == "ticker_list_unverified"
+    )
+    industry = observe_sec_issuer_industry(changed, expected_cik="21344", cutoff=_RECEIVED)
+    assert industry is not None
+    assert (industry.sic, industry.category) == ("4700", "unknown")
+    assert decode.call_count == 2
