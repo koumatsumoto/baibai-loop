@@ -283,6 +283,24 @@ def test_explicit_recovery_rechecks_fresh_canonical_and_preserves_originals(
             )
 
 
+def test_lost_confirmation_state_reports_each_known_period_once(tmp_path):
+    canonical, raw = tmp_path / "canonical", tmp_path / "raw"
+    receive(canonical, {DAY: "A", NEW: "."}, 1)
+    receive(canonical, {DAY: "B"}, 2)
+    with closing(initialize_database(canonical)) as connection, connection:
+        connection.execute("DELETE FROM economic_source_record_confirmations")
+        connection.execute("DELETE FROM economic_source_collection_confirmations")
+    receive(raw, {DAY: "C"}, 3)
+
+    result = accept_rechecks(raw, canonical, tmp_path / "accepted")
+
+    assert sorted(result["late_recovery_required"]) == [
+        [SOURCE, str(DAY), "confirmation_missing"],
+        [SOURCE, str(NEW), "confirmation_missing"],
+    ]
+    assert result["accepted_receipts"] == 0
+
+
 def test_period_confirmation_without_complete_response_cannot_bypass_source_order(tmp_path):
     canonical, local = tmp_path / "canonical", tmp_path / "local"
     receive(canonical, {DAY: "A"}, 3)
