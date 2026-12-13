@@ -116,7 +116,7 @@ function candidateList(items: OpportunityItem[]) {
               <span className="block text-base font-semibold text-foreground">
                 {valueOnly != null ? formatLocalAmount(valueOnly, item.currency)
                   : item.value_discount != null ? formatFraction(item.value_discount)
-                  : <><span aria-hidden="true">—</span><span className="sr-only">未算出</span></>}
+                  : '未算出'}
               </span>
             </span>
           </span>
