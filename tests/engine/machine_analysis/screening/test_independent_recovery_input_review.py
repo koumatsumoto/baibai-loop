@@ -41,9 +41,9 @@ def _generation(
     margin_improved=True,
     prior_standard="JP",
     growth_match=False,
+    equity=-50.0,
 ):
-    # Flat sales and loss narrowing; negative net assets mean G's independent
-    # balance condition is known false, not a failed positive-price test.
+    # Flat sales and narrowing losses support recovery independently of net assets.
     periods = (
         (
             2024,
@@ -78,7 +78,7 @@ def _generation(
                 profit=profit,
                 shares_outstanding=100.0,
                 treasury_shares=treasury_shares,
-                equity=500.0 if growth_match else -50.0,
+                equity=500.0 if growth_match else equity,
                 disclosure_number=f"native-recovery-{year}-{fiscal_period}",
                 document_type=f"{fiscal_period}FinancialStatements_Consolidated_{standard}",
             )
@@ -141,21 +141,25 @@ def _generation(
         ("stale", 20.0, "stale_price"),
     ],
 )
+@pytest.mark.parametrize(("equity", "state"), [(-50.0, "not_selected"), (None, "input_unresolved")])
 def test_native_recovery_reaches_input_gap_without_inventing_a_match(
-    tmp_path, quote, treasury_shares, reason
+    tmp_path, quote, treasury_shares, reason, equity, state
 ):
-    fixed = _generation(quote=quote, treasury_shares=treasury_shares)
+    fixed = _generation(quote=quote, treasury_shares=treasury_shares, equity=equity)
     assert (
         fixed.result("company_financials", _TICKER).payload["earnings_price"]["unavailable_reason"]
         == reason
     )
     row = project_discovery_row(_TICKER, models=fixed.models, metadata=fixed)
-    assert row["financial_state"] == "not_selected"
+    assert row["financial_state"] == state
     assert row["price_ready"] is (quote == "current")
     assert row["matched_paths"]["growth"] == []
     assert row["matched_paths"]["financial"] == ([] if reason else ["operating_recovery"])
-    assert row["screening_lane"] == ("input_review" if reason else "alternative_financial_research")
-    assert row["missing"] == ([f"financial:{reason}"] if reason else [])
+    review = reason is not None or state == "input_unresolved"
+    assert row["screening_lane"] == ("input_review" if review else "alternative_financial_research")
+    financial = [f"financial:{reason}"] if reason else []
+    growth = ["growth:positive_net_assets"] if equity is None else []
+    assert row["missing"] == financial + growth
     if reason:
         assert row["coordinates"] == []
 
