@@ -172,6 +172,7 @@ describe('deep links into the current market publication', () => {
       ...view, items: [{ ...entry, share_class: first }, { ...entry, assessment_id: 'second', share_class: second }],
     })
     expect(html).toContain(`aria-label="米国株、CURRENT、${label}の評価詳細"`)
+    expect(html).toContain('>一覧に戻る</a>')
     const row = html.match(/id="candidate-second"[^>]*>([\s\S]*?)<\/a>/)?.[1]
     expect(row?.replace(/<[^>]*>/g, '')).toContain(`CURRENT · ${label}`)
     expect(html.slice(html.indexOf('<section aria-label="米国株'))).toContain(`>CURRENT · ${label}<`)
@@ -179,7 +180,7 @@ describe('deep links into the current market publication', () => {
 
   it('opens the reviewed list without a tutorial or order disclaimer', async () => {
     const html = await renderPublication('/opportunities/us', view)
-    expect(html).toContain('評価済み候補 · 1件')
+    expect(html).toContain('公開レポート · 1件')
     expect(html).not.toMatch(/市場探索または銘柄指定|売買を指示|候補を選ぶと/)
   })
 
@@ -188,7 +189,7 @@ describe('deep links into the current market publication', () => {
       ...view, status, items: status === 'ready' ? [entry] : [],
     })
     const missing = html.indexOf('この評価は現在公開されていません。')
-    const current = html.indexOf(status === 'ready' ? '評価済み候補' : '公開された評価は0件です。')
+    const current = html.indexOf(status === 'ready' ? '公開レポート' : '公開された評価は0件です。')
     expect(missing).toBeGreaterThanOrEqual(0)
     expect(current).toBeGreaterThan(missing)
   })

@@ -465,7 +465,7 @@ describe('published opportunities', () => {
       { ...item, assessment_id: 'gain', ticker: 'BBB', expected_return: '0.3' },
     ]
     const html = render(rows)
-    expect(html).toMatch(/role="heading"[^>]*>評価済み候補 · 3件（銘柄コード順）</)
+    expect(html).toMatch(/role="heading"[^>]*>公開レポート · 3件（銘柄コード順）</)
     expect([...html.matchAll(/id="candidate-([^"]+)"/g)].map(match => match[1])).toEqual(['loss', 'flat', 'gain'])
     expect(render(rows.slice(0, 1))).not.toContain('銘柄コード順')
   })

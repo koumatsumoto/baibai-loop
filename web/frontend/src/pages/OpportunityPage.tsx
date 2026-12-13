@@ -143,7 +143,7 @@ export function OpportunityList({ items, selected }: { items: OpportunityItem[];
   const { choices, scale } = useMemo(() => candidateList(items), [items])
   return (
     <SectionCard
-      title={`評価済み候補 · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
+      title={`公開レポート · ${items.length}件${items.length > 1 ? '（銘柄コード順）' : ''}`}
       description={(
         <span aria-hidden="true" className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
           {Object.values(CONCLUSION_MARKS).map(({ Icon, label, color }) => (
@@ -266,7 +266,7 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
           </div>
           {detail && (
             <section aria-label={`${current.label}、${detail.ticker}、${shareClass}の評価詳細`} className="grid min-w-0 scroll-mt-3 gap-2 md:scroll-mt-16" ref={detailPanel} tabIndex={-1}>
-              <Link className="route-choice w-fit px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>候補一覧に戻る</Link>
+              <Link className="route-choice w-fit px-2 py-1 text-sm underline focus-visible:outline-2 focus-visible:outline-ring md:hidden" to={{ search: '' }}>一覧に戻る</Link>
               <OpportunityDetail item={detail} shareClass={shareClass} />
             </section>
           )}
