@@ -794,7 +794,9 @@ TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な�
 
 日次の表示更新に失敗した場合、公開ログの `portfolio_views_failed_stage` でApp取得・表示生成・公開のどこで止まったかを確認する。公開段階には現行 `main` の照合も含まれるため、この表示だけではR2に書き込んだかは分からない。
 
-**生成中に `main` が更新された場合:** `Confirm the generated views are from current main` が `main changed` で失敗し、`Upload serving objects` がスキップされたら、生成済みの表示は公開されていない。[Re-run jobsや `gh run rerun` は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、上記の表示生成だけを現行の `main` で新規起動する。成功済みのApp PUTや日次の再実行は不要。ガードやleaseを迂回せず、新しいrunの現在版確認・表示アップロード・lease返却がすべて成功したことを確認する。
+**表示生成だけを実行した場合:** `Confirm current main before acquiring the lease` が `main changed` で失敗したら、lease取得・データ取得・公開は未実施。生成中の変更も検知するため、`Upload serving objects` の冒頭で `main` を再確認する。この工程で失敗したら、書込みの有無を確認してから復旧する。
+
+`main` が進んでいたら、[再実行は元のSHAを使う](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)ため、上記の表示生成だけを現行の `main` で新規起動する。成功済みのApp PUTや日次の再実行は不要。新しいrunで現在版の確認・表示アップロード・lease返却の成功を確かめる。
 
 ```bash
 LOCAL_VIEWS="$(mktemp -d)" && uv run --offline python -m baibai_web.materialize \

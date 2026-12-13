@@ -222,13 +222,15 @@ def test_materialize_keeps_verified_application_independent_of_market_failure():
     assert "R2_SECRET_ACCESS_KEY" not in materialize["env"]
     current_revision = by_id["current-revision"]
     assert upload["env"]["GH_TOKEN"] == current_revision["env"]["GH_TOKEN"] == "${{ github.token }}"
-    assert steps.index(materialize) < steps.index(current_revision) < steps.index(upload)
-    assert current_revision["if"] == "${{ !cancelled() && steps.materialize.outcome == 'success' }}"
-    assert upload["if"] == "${{ !cancelled() && steps.current-revision.outcome == 'success' }}"
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    acquire = by_id["lease-acquire"]
+    assert steps.index(checkout) < steps.index(current_revision) < steps.index(acquire)
+    assert "if" not in current_revision and "continue-on-error" not in current_revision
+    assert upload["if"] == "${{ !cancelled() && steps.materialize.outcome == 'success' }}"
 
 
 @pytest.mark.parametrize(("main_is_current", "api_exit"), [(True, 0), (False, 0), (True, 1)])
-def test_materialize_checks_main_before_upload(tmp_path, main_is_current, api_exit):
+def test_materialize_checks_main_before_acquiring_the_lease(tmp_path, main_is_current, api_exit):
     steps = _steps(_workflow("cloud-materialize.yml"), "materialize")
     script = next(step["run"] for step in steps if step.get("id") == "current-revision")
     checked_out = "a" * 40
