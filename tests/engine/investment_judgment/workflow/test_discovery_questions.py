@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 from tests.helpers.archived_technical_financial import seed_archived_context
-from tests.helpers.model_generation import seed_retired_header
+from tests.helpers.model_generation import generation, publish_generation, seed_retired_header
 
 from baibai_engine.cli.investment_judgment import main
 from baibai_engine.investment_judgment.workflow.discovery import PriceCoordinateMinimum, _explore
@@ -169,6 +169,65 @@ def test_question_pages_reach_every_match_without_promotion_or_replacement():
     assert pages[0]["next_args"] == ["--discovery-question", "universe", "--screening-page", "1"]
     assert pages[1]["next_args"] is None
     assert [r["ticker"] for p in pages for r in p["rows"]] == universe
+
+
+def test_jp_continuation_cannot_switch_to_a_new_selection(tmp_path, monkeypatch, capsys):
+    runs = tmp_path / "runs"
+    base = ["selection-context", "--scope", "discover_new", "--request", "営業回復を調べる"]
+    base += ["--runs-path", str(runs)]
+    question = ["--discovery-question", "operating_recovery"]
+    seed = generation()
+    first_clock = seed.evaluation_time
+    second_clock = first_clock + timedelta(minutes=1)
+    clock = Mock(wraps=datetime)
+    monkeypatch.setattr(selection_store, "datetime", clock)
+    universe = tuple(str(i) for i in range(1001, 1027))
+
+    def publish(key, at, omitted=None):
+        fixed = seed.model_copy(update={"generation_id": key, "evaluation_time": at})
+        publish_generation(fixed, path=runs)
+        matched = dict(
+            screening_lane="growth_research",
+            financial_state="research_candidate",
+            matched_paths={"financial": [], "growth": ["operating_recovery"]},
+        )
+        rows = tuple(observation(t, **(matched if t != omitted else {})) for t in universe)
+        clock.now.return_value = at
+        identity = discovery_publication_id(key)
+        assert ScreeningSelectionStore(runs).publish(
+            identity,
+            ScreeningSelection(key, universe, DiscoverySelection(DiscoveryPolicy(), rows, {})),
+        )
+        return identity
+
+    def cli(args, *, now, status=0):
+        assert main(args, now=now) == status
+        return json.loads(capsys.readouterr().out)
+
+    def codes(value):
+        return tuple(row["ticker"] for row in value["discovery"]["rows"])
+
+    previous = publish("page-first", first_clock)
+    first = cli([*base, *question], now=first_clock)
+    assert first["screening_selection_id"] == previous
+    assert codes(first) == universe[:24]
+    assert first["discovery"]["total"] == 26
+
+    current = publish("page-next", second_clock, omitted=universe[0])
+    next_args = first["discovery"]["next_args"]
+    result = cli([*base, *next_args], now=second_clock, status=3)
+    assert result == {
+        "status": "invalid_source",
+        "reason": "pin --screening-selection-id for a later page",
+    }
+
+    continued = cli([*first["repeat_command_args"][1:], *next_args], now=second_clock)
+    assert continued["screening_selection_id"] == previous
+    assert codes(continued) == universe[24:]
+    restarted = cli([*base, *question], now=second_clock)
+    assert restarted["screening_selection_id"] == current
+    assert codes(restarted) == universe[1:25]
+    assert restarted["discovery"]["total"] == 25
 
 
 def test_cli_question_to_one_fixed_company_and_finite_comparison(tmp_path, monkeypatch, capsys):
