@@ -48,9 +48,8 @@ class JQuantsFinancialSummary:
     period_end: date | None = None
     dps_actual_annual: ObservedFloat | None = None
     dps_forecast_annual: ObservedFloat | None = None
-    # 期末自己株式数。`shares_outstanding` は自己株式を含む発行済株式総数なので、時価総額の
-    # 分母にはこれを引いた株数を使う。自己株式は議決権も配当請求権も持たないため、含めると
-    # 時価総額が過大になり、現金比率・利回りが薄く見える。
+    # 期末自己株式数。企業財務モデルの時価総額は「株価 × 自己株控除後株数」。
+    # 発行済総数のままでは自己株式の分だけ過大になる。
     treasury_shares: ObservedFloat | None = None
     # 開示された自己資本比率。`equity` は非支配株主持分を含む純資産なので、`equity / total_assets`
     # は自己資本比率にならない。導出でなく開示値を持つのは、自己資本を別途持たずに済むため。
