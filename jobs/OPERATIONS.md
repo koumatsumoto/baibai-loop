@@ -791,7 +791,12 @@ uv run baibai-jobs snapshots gc --mirror stores --apply --plan-hash "${PLAN_HASH
 
 ## 定期maintenance
 
-TSE資本政策/JPX廃止は翌月15日以降に既存refresh/buildと必要な公開を行う。全履歴監査を定例化しない。依頼された注文結果だけmeasure_limit_outcomesで測り、価格差を逸失利益や指値規律の因果効果としない。
+- [東証の資本コスト対応一覧](https://www.jpx.co.jp/equities/follow-up/02.html)は、月末分が翌月15日を目途に掲載される。更新後に必要なら `uv run baibai-jobs maintain-market refresh-tse-capital-policy --sqlite-path "${MARKET_COPY:?}"` で取得する。
+- [JPX上場廃止一覧（株式）](https://www.jpx.co.jp/listing/stocks/delisted/index.html)は個別の廃止決定に応じて掲載される。銘柄を確認するだけなら同一覧を読み、作業用Marketに新しい観測が必要なときだけ、月次の更新を待たず `uv run baibai-jobs maintain-market refresh-jpx-delistings --sqlite-path "${MARKET_COPY:?}"` で取得する。
+
+両コマンドは指定した作業用Marketに原本を保存し、観測表を更新する。本番には反映しない。保存済みのJPX原本を再投影するだけなら `uv run baibai-jobs maintain-market rebuild-jpx-snapshot --bundle-id "${BUNDLE_ID:?}" --sqlite-path "${MARKET_COPY:?}"` を使い、再取得しない。
+
+全履歴監査を定例化しない。依頼された注文結果だけmeasure_limit_outcomesで測り、価格差を逸失利益や指値規律の因果効果としない。
 
 通知webhookのrotationは新規/再生成→DISCORD_WEBHOOK_URL更新→通常通知確認。旧webhookはDiscord側で消すまで有効。実credential変更は別の依頼範囲に従い、過去Screeningを再実行しない。
 
