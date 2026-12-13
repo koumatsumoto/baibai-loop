@@ -89,6 +89,8 @@ describe('shared primary navigation', () => {
       expect(attributes).toContain('route-choice')
       expect(attributes).not.toMatch(/underline|bg-primary|before:/)
       expect(contents).toContain('aria-hidden="true"')
+      expect(contents).toContain('size-4')
+      expect(contents).not.toMatch(/class="[^"]*\bhidden\b/)
     }
   })
 })

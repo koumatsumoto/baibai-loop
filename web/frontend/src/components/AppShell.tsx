@@ -83,7 +83,7 @@ export function AppShell({ displayed }: SettingsProps) {
       <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-2 px-4 sm:gap-6 sm:px-6 lg:px-8">
         <Link aria-label="Baibai Loop ホーム" className="flex shrink-0 items-center gap-2.5 rounded-md font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" to="/">
           <BrandMark />
-          <span>Baibai Loop</span>
+          <span className="hidden sm:inline">Baibai Loop</span>
         </Link>
         <nav className="primary-nav grid min-w-0 grid-cols-2 gap-1 md:w-60 md:flex-none" aria-label="メインナビゲーション">
           {NAV_TABS.map((item) => {
@@ -96,7 +96,7 @@ export function AppShell({ displayed }: SettingsProps) {
                 key={item.to}
                 to={activeHref ?? item.to}
               >
-                {item.to === '/portfolio' ? <LayoutDashboard aria-hidden="true" className="hidden size-4 shrink-0 sm:block" /> : <FileText aria-hidden="true" className="hidden size-4 shrink-0 sm:block" />}
+                {item.to === '/portfolio' ? <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" /> : <FileText aria-hidden="true" className="size-4 shrink-0" />}
                 {item.label}
               </Link>
             )
