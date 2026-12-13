@@ -87,6 +87,43 @@ def test_failure_is_preserved_and_halts_pass_without_marking_unattempted_days(tm
     assert retained.first_query == {"disc_date": first.isoformat()}
 
 
+@pytest.mark.parametrize("wrong_code", ["13010", "13015"], ids=["ordinary", "non-primary"])
+def test_mixed_disclosure_day_preserves_last_good_original(tmp_path, wrong_code):
+    store = MemoryR2Store()
+    owner = ShortSaleReportsL1(store, tmp_path / "raw")
+    owner.initialize()
+    previous_day = DAY - timedelta(days=1)
+    owner.commit([attempt("last-good", rows=records(calculated=previous_day))])
+    wrong_day = {**records(previous_day)[0], "Code": wrong_code}
+    client = Client(
+        at=AT + timedelta(hours=1),
+        rows=[*records(calculated=previous_day, ratio=0.008), wrong_day],
+    )
+    report = acquire_short_sale_reports_native(
+        owner, asof=DAY, start=DAY, client=client, clock=lambda: client.at
+    )
+    assert report["failed"] == 1
+    assert report["changed"] == 0
+    fixed = owner.fixed()
+    scope = fixed.value()["scopes"][DAY.isoformat()]
+    assert scope["adopted"] == "last-good"
+    assert scope["confirmed_at"] == AT.isoformat()
+    prior, failed = fixed.requests(store, days=[DAY])
+    assert prior.request.records() == records(calculated=previous_day)
+    assert failed.request is None
+    assert failed.request_id == scope["failure"]
+    assert failed.last_received_at == client.at
+    assert failed.first_query == {"disc_date": DAY.isoformat()}
+    saved = fixed_input(store, fixed, start=DAY, end=DAY, evaluated_at=client.at)
+    output = tmp_path / "reader.sqlite"
+    result = materialize_saved_input(store, saved, output=output)
+    assert result["coverage_status"] == "partial"
+    with closing(sqlite3.connect(output)) as conn:
+        assert conn.execute(
+            "SELECT disclosed_at, calculated_at, short_ratio FROM jquants_short_sale_reports"
+        ).fetchall() == [(DAY.isoformat(), previous_day.isoformat(), 0.006)]
+
+
 def test_fixed_consumer_keeps_discdate_calcdate_and_original_identity(tmp_path):
     store = MemoryR2Store()
     owner = ShortSaleReportsL1(store, tmp_path / "raw")

@@ -25,6 +25,7 @@ _CONTRACT = FullDayContract(
     FORMAT,
     query_date_format="%Y-%m-%d",
     query_date_key="disc_date",
+    response_day_key="DiscDate",
 )
 
 
