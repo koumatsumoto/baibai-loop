@@ -294,10 +294,10 @@ def verify_held(
         raise LeaseError("publication lease is expired or replaced")
 
 
-def release(store: ObjectStore, handle: PublicationLeaseHandle) -> None:
+def _validated_held_lease(handle: PublicationLeaseHandle) -> PublicationLease:
     if not handle.etag or len(handle.etag) > 256:
         raise LeaseError("invalid publication lease handle ETag")
-    held = _validate(
+    return _validate(
         PublicationLease(
             "held",
             handle.owner,
@@ -306,6 +306,10 @@ def release(store: ObjectStore, handle: PublicationLeaseHandle) -> None:
             handle.expires_at_utc,
         )
     )
+
+
+def release(store: ObjectStore, handle: PublicationLeaseHandle) -> None:
+    held = _validated_held_lease(handle)
     payload = _encode(replace(held, state="released"))
     try:
         _put(store, payload, etag=handle.etag)
@@ -366,17 +370,7 @@ def _load_handle(path: Path) -> PublicationLeaseHandle:
             _timestamp(value["acquired_at_utc"]),
             _timestamp(value["expires_at_utc"]),
         )
-        if not handle.etag or len(handle.etag) > 256:
-            raise LeaseError("invalid publication lease handle ETag")
-        _validate(
-            PublicationLease(
-                "held",
-                handle.owner,
-                handle.purpose,
-                handle.acquired_at_utc,
-                handle.expires_at_utc,
-            )
-        )
+        _validated_held_lease(handle)
         return handle
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         raise LeaseError("invalid publication lease handle") from exc

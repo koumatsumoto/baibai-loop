@@ -733,21 +733,21 @@ def test_documented_parser_is_pure_and_requires_the_existing_options(monkeypatch
     assert parsed.handle == Path("handle.json")
 
 
-def test_missing_etag_rejects_release(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("etag", ["", "x" * 257])
+def test_invalid_etag_rejects_release(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, etag: str
+) -> None:
     store = MemoryStore()
     monkeypatch.setattr(lease, "Boto3R2Store", lambda **_: store)
     path = tmp_path / "handle.json"
-    path.write_text(
-        json.dumps(
-            {
-                "owner": "local:" + "a" * 32,
-                "purpose": "daily",
-                "etag": "",
-                "acquired_at_utc": NOW.isoformat(),
-                "expires_at_utc": (NOW + lease.LEASE_TTL).isoformat(),
-            }
-        )
+    handle = lease.PublicationLeaseHandle(
+        "local:" + "a" * 32, "daily", etag, NOW, NOW + lease.DAILY_LEASE_TTL
     )
+    lease._save_handle(path, handle)
+    with pytest.raises(lease.LeaseError, match="invalid publication lease handle ETag"):
+        lease._load_handle(path)
+    with pytest.raises(lease.LeaseError, match="invalid publication lease handle ETag"):
+        lease.release(store, handle)
     assert lease.main(["release", "--handle", str(path)]) == 1
     assert store.writes == []
     assert path.exists()
