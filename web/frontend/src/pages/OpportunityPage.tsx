@@ -16,6 +16,7 @@ import { SectionCard } from '../components/SectionCard'
 import { SectorIcon } from '../components/SectorIcon'
 import { Button } from '../components/ui/button'
 import { formatFraction, formatLocalAmount } from '../lib/format'
+import { reportFocusTarget } from '../lib/nav'
 
 type ReadState =
   | { status: 'loading' | 'unpublished' | 'unauthorized' | 'error' }
@@ -209,20 +210,17 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
   useEffect(() => {
     const previous = previousSelection.current
     previousSelection.current = selected
-    // Reselecting a candidate can leave the URL unchanged even when its report is off screen.
-    if (previous === selected && (location.hash || navigation === 'POP')) return
     if (selected !== null) {
       const panel = detailPanel.current
-      if (!panel) return
-      // A long list can put the adjacent report above the sticky header.
-      if (window.matchMedia('(min-width: 48rem)').matches
-        && panel.getBoundingClientRect().top >= parseFloat(getComputedStyle(panel).scrollMarginTop)) return
-      panel.focus({ preventScroll: true })
-      panel.scrollIntoView({ block: 'start' })
+      // A direct link can arrive before its published report is loaded.
+      if (!detail || !panel) return
+      const target = reportFocusTarget(panel, location.hash, navigation, previous === selected)
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
       document.getElementById(`candidate-${previous}`)?.focus()
     }
-  }, [location, navigation, selected])
+  }, [location, navigation, selected, detail])
 
   return (
     <PageShell title={`割安評価 · ${current.label}`} width="reading">
