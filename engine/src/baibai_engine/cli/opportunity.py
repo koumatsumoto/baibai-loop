@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import sys
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,6 +26,7 @@ from baibai_engine.opportunities.model import (
 )
 from baibai_engine.opportunities.store import read_current, save_reviewed
 from baibai_engine.primitives.json import unique_json_object
+from baibai_engine.primitives.stocks import SecurityCodeError, normalize_ticker
 from baibai_engine.storage.paths import RUNS_DB_PATH
 
 
@@ -174,6 +175,10 @@ def main(argv: list[str] | None = None, /) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.command == "evidence":
+            if args.market == "JP":
+                # 業種・市場など銘柄コード以外のIDは、保存済みの対象区分で判別する。
+                with suppress(SecurityCodeError):
+                    args.subject = normalize_ticker(args.subject)
             print(json.dumps(_evidence(args), ensure_ascii=False, allow_nan=False))
         elif args.command == "list":
             rows = read_current(args.db, market=args.market)

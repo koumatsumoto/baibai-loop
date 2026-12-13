@@ -11,7 +11,7 @@ from baibai_engine.machine_analysis.generation.contracts import GenerationSubjec
 
 @pytest.mark.parametrize(
     ("market", "subject"),
-    [("JP", "1234"), ("US", "us:alpaca:00000000-0000-4000-a000-000000000001")],
+    [("JP", "1234"), ("JP", "285A"), ("US", "us:alpaca:00000000-0000-4000-a000-000000000001")],
 )
 def test_selected_l2_observation_is_not_an_assessment_or_an_execution_quote(
     market, subject, tmp_path, capsys
@@ -43,19 +43,21 @@ def test_selected_l2_observation_is_not_an_assessment_or_an_execution_quote(
         "--generation-id",
         fixed.generation_id,
         "--subject",
-        subject,
-        "--model",
-        observation.model_id,
+        subject.lower() if market == "JP" else subject,
         "--market",
     ]
     assert main([*args, market]) == 0
+    packet = json.loads(capsys.readouterr().out)
+    assert packet["subject"] == subject
+    assert packet["models"] == [observation.model_dump(mode="json")]
+    assert main([*args, market, "--model", observation.model_id]) == 0
     saved = json.loads(capsys.readouterr().out)
     assert saved["market"] == market
     assert saved["as_of"] == fixed.as_of.isoformat()
     assert saved["observation"] == observation.model_dump(mode="json")
     assert "quote_price" not in saved
     assert "conclusion" not in saved
-    assert main([*args, "US" if market == "JP" else "JP"]) == 1
+    assert main([*args, "US" if market == "JP" else "JP", "--model", observation.model_id]) == 1
     assert "generation not found" in capsys.readouterr().err
 
 
