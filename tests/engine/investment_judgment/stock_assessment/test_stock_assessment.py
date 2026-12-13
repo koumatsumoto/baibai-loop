@@ -900,6 +900,11 @@ def test_reviewed_assessment_can_report_an_unknown_with_a_quantified_downside(co
     update_review_hash(document, review)
     saved = publish(connection, document, review)
     pair = load_reviewed_assessment(connection, saved.assessment_id)
+    assert pair.review.uncertainty_acceptance_reason == review["uncertainty_acceptance_reason"]
+    assert publish(connection, document, review) == pair
+    changed = dict(review, uncertainty_acceptance_reason="後から異なるリスクを受容")
+    with pytest.raises(ResearchConflictError):
+        publish(connection, document, changed)
     assert pair.evaluation.assessment_status == "ready_with_warnings"
     assert pair.document.permanent_loss_risks[4].assessment == "unknown"
     assert pair.document.permanent_loss_risks[4].evidence_status == "partially_verified"
@@ -919,53 +924,3 @@ def test_reviewed_assessment_can_report_an_unknown_with_a_quantified_downside(co
         "supported requires verified material primary evidence"
         in evaluation(document, review).errors
     )
-
-
-def test_legacy_review_read_and_retry_preserve_stored_payload(connection):
-    document, review = pair_payload()
-    review["uncertainty_acceptance_reason"] = "細目は非重要とした当時の説明"
-    update_review_hash(document, review)
-    typed = StockAssessmentDocument.model_validate(document)
-    typed_review = AssessmentReview.model_validate(review)
-    legacy = typed_review.model_dump(mode="json")
-    legacy["nonmaterial_unknown_reason"] = legacy.pop("uncertainty_acceptance_reason")
-    legacy_json = canonical_json(legacy)
-    # Seed the historical representation directly; published rows remain immutable.
-    connection.execute(
-        "INSERT INTO stock_assessment VALUES(?,?,?,?,?,?,?,?)",
-        (
-            assessment_id(),
-            "1234",
-            "2026-10-14",
-            "supported",
-            NOW.isoformat(),
-            None,
-            canonical_json(typed.model_dump(mode="json")),
-            assessment_core_hash(typed),
-        ),
-    )
-    connection.execute(
-        "INSERT INTO stock_assessment_review VALUES(?,?,?,?)",
-        (
-            typed_review.review_id,
-            assessment_id(),
-            typed_review.reviewed_at.isoformat(),
-            legacy_json,
-        ),
-    )
-    pair = load_reviewed_assessment(connection, assessment_id())
-    assert pair.document == typed
-    assert pair.review == typed_review
-    assert publish(connection, document, legacy) == pair
-    assert publish(connection, document, review) == pair
-    assert (
-        connection.execute(
-            "SELECT payload FROM stock_assessment_review WHERE review_id = ?",
-            (pair.review.review_id,),
-        ).fetchone()[0]
-        == legacy_json
-    )
-    assert load_reviewed_assessment(connection, pair.assessment_id).core_sha256 == pair.core_sha256
-    changed = dict(review, uncertainty_acceptance_reason="後から異なるリスクを受容")
-    with pytest.raises(ResearchConflictError):
-        publish(connection, document, changed)
