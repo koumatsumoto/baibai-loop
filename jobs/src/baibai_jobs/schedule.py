@@ -25,13 +25,14 @@ MARKET_SCHEDULE_SCOPES = {
 }
 
 
+def _latest_slot(instant: datetime, fire_time: time) -> datetime:
+    fired = datetime.combine(instant.astimezone(UTC).date(), fire_time)
+    return fired if fired <= instant else fired - timedelta(days=1)
+
+
 def batch_target_date(instant: datetime) -> date:
     """Return the JST day served by the latest batch cron at ``instant``."""
-
-    fired = datetime.combine(instant.astimezone(UTC).date(), BATCH_SCHEDULED_FIRE_TIME)
-    if fired > instant:
-        fired -= timedelta(days=1)
-    return fired.astimezone(_JST).date()
+    return _latest_slot(instant, BATCH_SCHEDULED_FIRE_TIME).astimezone(_JST).date()
 
 
 def integration_target_date(created_at: datetime, *, scheduled: bool) -> date:
@@ -47,10 +48,7 @@ def acquisition_target_date(
     """Acquisition has its own clock, independent of the late common integration."""
     if instant.tzinfo is None or instant.utcoffset() is None:
         raise ValueError("timezone-aware acquisition clock required")
-    fired = datetime.combine(instant.astimezone(UTC).date(), fire_time)
-    if fired > instant:
-        fired -= timedelta(days=1)
-    return fired.astimezone(_JST).date()
+    return _latest_slot(instant, fire_time).astimezone(_JST).date()
 
 
 def market_source_run_slot(
@@ -95,11 +93,7 @@ def us_market_run_origin(
     created = created_at.astimezone(UTC)
     if now.astimezone(UTC) < created:
         raise ValueError("US master run creation clock is in the future")
-    pinned = created
-    if scheduled:
-        pinned = datetime.combine(created.date(), US_MASTER_SCHEDULED_FIRE_TIME)
-        if pinned > created:
-            pinned -= timedelta(days=1)
+    pinned = _latest_slot(created, US_MASTER_SCHEDULED_FIRE_TIME) if scheduled else created
     new_york = ZoneInfo("America/New_York")
     pinned_day = pinned.astimezone(new_york).date()
     lag = (now.astimezone(new_york).date() - pinned_day).days
