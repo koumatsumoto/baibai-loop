@@ -61,24 +61,25 @@ jobs:
 
       - name: Sync
         run: uv sync --locked --all-groups
+      # The uv run gates below reuse this locked environment; the no-dev smoke above stays separate.
 
       - name: Build distributions
         run: uv build --out-dir "$RUNNER_TEMP/baibai-dist"
 
       - name: Ruff format
-        run: uv run ruff format --check --diff .
+        run: uv run --no-sync ruff format --check --diff .
 
       - name: Ruff lint
         if: ${{ !cancelled() }}
-        run: uv run ruff check --output-format github .
+        run: uv run --no-sync ruff check --output-format github .
 
       - name: Type check
         if: ${{ !cancelled() }}
-        run: uv run mypy
+        run: uv run --no-sync mypy
 
       - name: Import contracts
         if: ${{ !cancelled() }}
-        run: uv run lint-imports
+        run: uv run --no-sync lint-imports
 
       - name: Drift gates
         if: ${{ !cancelled() }}
@@ -89,7 +90,7 @@ jobs:
           status=0
           for gate in tools/quality/drift/check_*.py; do
             echo "== $gate"
-            uv run python -m "tools.quality.drift.$(basename "$gate" .py)" || status=$?
+            uv run --no-sync python -m "tools.quality.drift.$(basename "$gate" .py)" || status=$?
           done
           exit "$status"
 
@@ -102,7 +103,7 @@ jobs:
         # `coverage run -m pytest` would only see the controller and report a near-empty run.
         env:
           TMPDIR: /dev/shm
-        run: uv run pytest -n 4 --maxfail=0 --cov --cov-report=term-missing --durations=25 --durations-min=0.1
+        run: uv run --no-sync pytest -n 4 --maxfail=0 --cov --cov-report=term-missing --durations=25 --durations-min=0.1
 
       # The scanners share this job to avoid a second billed runner, so they are asked
       # even after an earlier gate has failed. A red test would otherwise hide a CVE
@@ -112,7 +113,7 @@ jobs:
         # Whole directories, not named files: a script added under tools/ is scanned from
         # its first commit instead of waiting for someone to remember this list.
         run: >-
-          uv run bandit -c pyproject.toml -q -r
+          uv run --no-sync bandit -c pyproject.toml -q -r
           engine/src/baibai_engine web/backend/src/baibai_web jobs/src/baibai_jobs tools
 
       - name: Dependency audit
@@ -128,7 +129,7 @@ jobs:
             --no-emit-project \
             --no-hashes \
             --output-file /tmp/baibai-loop-requirements.txt
-          uv run pip-audit \
+          uv run --no-sync pip-audit \
             --no-deps --disable-pip --strict \
             -r /tmp/baibai-loop-requirements.txt
 
@@ -136,7 +137,7 @@ jobs:
       - name: Build dependency audit
         if: ${{ !cancelled() }}
         run: |
-          uv run python - <<'PY' > /tmp/baibai-loop-build-requirements.txt
+          uv run --no-sync python - <<'PY' > /tmp/baibai-loop-build-requirements.txt
           import tomllib
           from pathlib import Path
 
@@ -144,5 +145,5 @@ jobs:
           for requirement in config["build-system"]["requires"]:
               print(requirement)
           PY
-          uv run pip-audit \
+          uv run --no-sync pip-audit \
             -r /tmp/baibai-loop-build-requirements.txt
