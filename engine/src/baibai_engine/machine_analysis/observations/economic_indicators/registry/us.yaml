@@ -345,7 +345,7 @@ series:
     plausible_max: 200000
     reading_key: ^SOX
     source_id: yahoo-sox
-    notes: PHLX半導体指数(日次)。AI/半導体サイクルの先行ゲージで、日本の半導体株は本指数に高感応。proprietary指数でFRED非対応のためYahooで取得
+    notes: 米国上場の半導体企業の値動きを示す日次の配当なし指数。SOXX ETFが連動するNYSE半導体指数とは異なる。
     aliases: [SOX, 半導体指数, sox_semiconductor, フィラデルフィア半導体, PHLX Semiconductor]
   - series_id: us.gdp_growth
     name: 米実質GDP成長率(前期比年率)
