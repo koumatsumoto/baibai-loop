@@ -240,31 +240,37 @@ def inspect_ready(
             continue
         saved = read_stages(store, plan)
         results = [stage.result for stage, _ in saved.values()]
-        accounting = summarize(plan, results)
-        blocked = any(
-            item.http_status in {401, 403, 429} for result in results for item in result.entries
-        )
-        if not (confirmed_partial or cumulative) and (
-            blocked or not accounting["attempted_completeness"]
-        ):
-            reports[source] = {
-                **accounting,
-                "source": source,
-                "status": "blocked" if blocked else "incomplete",
-            }
-            continue
         if cumulative and not any(
             entry.state != "unattempted" for result in results for entry in result.entries
         ):
-            reports[source] = {**accounting, "source": source, "status": "not_started"}
+            reports[source] = {
+                **summarize(plan, results),
+                "source": source,
+                "status": "not_started",
+            }
             continue
-        # Validate the exact stages before freezing a handoff; do not integrate here.
-        prepared.append(
-            prepare_saved_stages(
-                plan, saved, confirmed_partial=confirmed_partial, cumulative=cumulative
+        if not (confirmed_partial or cumulative):
+            accounting = summarize(plan, results)
+            blocked = any(
+                item.http_status in {401, 403, 429} for result in results for item in result.entries
             )
+            if blocked or not accounting["attempted_completeness"]:
+                reports[source] = {
+                    **accounting,
+                    "source": source,
+                    "status": "blocked" if blocked else "incomplete",
+                }
+                continue
+        # Validate the exact stages before freezing a handoff; do not integrate here.
+        handoff = prepare_saved_stages(
+            plan, saved, confirmed_partial=confirmed_partial, cumulative=cumulative
         )
-        reports[source] = {**accounting, "source": source, "status": "publication_unconfirmed"}
+        prepared.append(handoff)
+        reports[source] = {
+            **handoff.accounting,
+            "source": source,
+            "status": "publication_unconfirmed",
+        }
     return prepared, reports
 
 

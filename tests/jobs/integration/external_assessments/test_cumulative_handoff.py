@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import timedelta
 from gzip import BadGzipFile
+from unittest.mock import Mock
 
 import pytest
 from tests.helpers.external_assessment_publication import (
@@ -280,6 +281,7 @@ def test_cumulative_inspect_freezes_reported_stages_and_later_reads_progress(
     publication, monkeypatch
 ):
     import baibai_jobs.acquisition.external_assessments.sources as sources
+    import baibai_jobs.integration.external_assessment_ready as ready
 
     store, plan = make_partial(publication)
     selected = [{"source": "monex", "run_id": plan.run_id}]
@@ -292,11 +294,19 @@ def test_cumulative_inspect_freezes_reported_stages_and_later_reads_progress(
         return saved
 
     with monkeypatch.context() as patch:
+        aggregate = Mock(wraps=sources.summarize)
+        patch.setattr(sources, "summarize", aggregate)
+        patch.setattr(ready, "summarize", aggregate)
         patch.setattr(sources, "read_stages", advance_after_read)
         prepared, reports = sources.inspect_ready(store, selected, cumulative=True)
+    aggregate.assert_called_once()
     assert len(prepared) == 1
     assert prepared[0].cumulative
-    assert prepared[0].accounting["state_counts"] == reports["monex"]["state_counts"]
+    assert reports["monex"] == {
+        **prepared[0].accounting,
+        "source": "monex",
+        "status": "publication_unconfirmed",
+    }
     assert reports["monex"]["state_counts"]["unattempted"] == 1
     assert set(prepared[0].stages) == {0}
     first = save_ready(store, prepared[0])
