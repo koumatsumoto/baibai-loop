@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createHash } from 'node:crypto'
 import { verifyRelease } from './verify-opportunity-release.mjs'
 
 // Digests of these two synthetic editions from the Jobs publisher's _version/encode_json.
@@ -8,6 +9,10 @@ const gens = ['49875d567edc926a58c56e8ffbfca24704be2c41cd91fa0226d44c12d948c275'
 const ids = ['a'.repeat(64), 'b'.repeat(64)]
 const expected = [gens[0], ids[0], gens[1], ids[1]]
 const fixturePassword = 'only-a-test'
+const fixtureView = i => ({ generation: gens[i], published_at: '2026-12-09T22:00:00Z', status: 'ready', schema_version: 1,
+      items: [{ rationale: '見直しの根拠', quote_price: '80.125', assessment_id: ids[i], quote_date: '2026-12-09',
+        evidence: [{ public_url: null, label: '一次資料' }] }], market: ['JP', 'US'][i] })
+const hashBody = bytes => createHash('sha256').update(bytes).digest('hex')
 function serve(change = () => {}, status = 200, anonymous = 401) {
   return async (url, options) => {
     assert.equal(options.redirect, 'error')
@@ -16,16 +21,14 @@ function serve(change = () => {}, status = 200, anonymous = 401) {
     if (i === 1) assert.equal(url, 'https://baibai-loop.koumatsumoto.workers.dev/api/opportunities/us')
     if (!options.headers.Authorization) return new Response(null, { status: anonymous })
     assert.equal(options.headers.Authorization, 'Bearer ' + fixturePassword)
-    const body = { generation: gens[i], published_at: '2026-12-09T22:00:00Z', status: 'ready', schema_version: 1,
-      items: [{ rationale: '見直しの根拠', quote_price: '80.125', assessment_id: ids[i], quote_date: '2026-12-09',
-        evidence: [{ public_url: null, label: '一次資料' }] }], market: ['JP', 'US'][i] }
+    const body = fixtureView(i)
     if (i === 1) change(body)
     return Response.json(body, { status })
   }
 }
 test('both verified; returns counts and independent stable identifiers, not response content', async () => {
   assert.deepEqual(await verifyRelease(expected, fixturePassword, serve()), [0, 1].map(i => ({
-    market: ['JP', 'US'][i], count: 1, generation: gens[i], assessment_id: ids[i],
+    market: ['JP', 'US'][i], count: 1, generation: gens[i], assessment_id: ids[i], body_sha256: hashBody(JSON.stringify(fixtureView(i))),
   })))
 })
 test('checks both markets in parallel but returns receipts in JP/US order', async () => {
@@ -80,9 +83,36 @@ test('an independently published market is verified without requesting the other
       return serve()(url, options)
     }
     assert.deepEqual(await verifyRelease([market, gens[i], ids[i]], fixturePassword, onlyMarket),
-      [{ market, count: 1, generation: gens[i], assessment_id: ids[i] }])
+      [{ market, count: 1, generation: gens[i], assessment_id: ids[i], body_sha256: hashBody(JSON.stringify(fixtureView(i))) }])
     assert.equal(calls.length, 2) // anonymous probe and authenticated readback
   }
   await assert.rejects(verifyRelease(['US', gens[1], ids[0]], fixturePassword, serve()), /US: expected reviewed assessment/)
   await assert.rejects(verifyRelease(['XX', gens[0], ids[0]], fixturePassword, () => assert.fail('unexpected call')), /Supply VIEW_PASSWORD/)
+})
+
+test('the same authenticated response hashes the exact bytes, including publication time', async () => {
+  const [market, hash, id] = ['JP', gens[0], ids[0]]
+  const base = fixtureView(0)
+  const sameGenerationLaterStamp = { ...base, published_at: '2026-12-09T22:01:00Z' }
+  const expectedR2Bytes = JSON.stringify(base)
+  for (const view of [base, sameGenerationLaterStamp]) {
+    const bytes = JSON.stringify(view)
+    const calls = []
+    const [receipt] = await verifyRelease([market, hash, id], fixturePassword, (_url, { headers }) => {
+      const authenticated = !!headers.Authorization
+      calls.push(authenticated)
+      return authenticated ? new Response(bytes) : new Response(null, { status: 401 })
+    })
+    assert.deepEqual(calls, [false, true])
+    assert.equal(receipt.generation, hash)
+    assert.equal(receipt.body_sha256, hashBody(bytes))
+    assert.equal(receipt.body_sha256 === hashBody(expectedR2Bytes), view === base)
+  }
+})
+test('an authenticated 200 HTML or truncated JSON cannot produce a body receipt', async () => {
+  for (const value of ['<html></html>', '{']) {
+    await assert.rejects(verifyRelease(['JP', gens[0], ids[0]], fixturePassword, (_url, { headers }) =>
+      headers.Authorization ? new Response(value) : new Response(null, { status: 401 })),
+    /JP: unreadable Worker JSON/)
+  }
 })
