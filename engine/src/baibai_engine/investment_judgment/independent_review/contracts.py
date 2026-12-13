@@ -6,7 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import AliasChoices, AwareDatetime, BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from baibai_engine.investment_judgment.contracts import (
     _CONFIG,
@@ -43,12 +43,7 @@ class AssessmentReview(BaseModel):
     checked_source_ids: Annotated[tuple[NonEmptyStr, ...], Field(min_length=1)]
     recalculated_projections: tuple[ReviewedProjection, ...]
     strongest_countercase: NonEmptyStr
-    uncertainty_acceptance_reason: NonEmptyStr | None = Field(
-        default=None,
-        validation_alias=AliasChoices(
-            "uncertainty_acceptance_reason", "nonmaterial_unknown_reason"
-        ),
-    )
+    uncertainty_acceptance_reason: NonEmptyStr | None = None
     review_scope: NonEmptyStr
 
     @field_validator("reviewed_at", mode="before")
