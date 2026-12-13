@@ -127,6 +127,12 @@ def _month_anchors(window: str, *, month: str) -> Iterator[re.Match[str]]:
     patterns = (
         rf"(?P<value>{_VALUE})\s+(?:(?:in|for|during)\s+)?{month}\b",
         rf"\b{month}(?:['’]s)?\s+(?P<value>{_VALUE})\b",
+        # 基準値との比較を除いた後も、文頭の水準と同じ文の対象月は対応する。
+        (
+            rf"^At\s+(?P<value>{_VALUE}),\s+the headline S&P Global (?:US|Japan) Services "
+            r"PMI\s*®?\s+Business Activity Index remained(?: well)?\s+"
+            rf"no[-\s]change mark in {month}\b"
+        ),
         (
             rf"\b(?:{_MOVEMENT_VERBS})\b[^.\d]{{0,60}}?"
             rf"\bin\s+{month}\s+to\s+{_RECORD_LEVEL}(?P<value>{_VALUE})\b"

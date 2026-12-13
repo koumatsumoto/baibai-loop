@@ -284,6 +284,10 @@ class PmiExtractionTests(TestCase):
         for text in (
             "The headline PMI posted 54.8, up from 54.5.",
             "The headline PMI recorded 54.8 in July, up from 54.5.",
+            (
+                "At 52.6, the headline S&P Global US Services PMI® Business Activity Index "
+                "remained above the 50.0 no-change mark. The index rose in June."
+            ),
         ):
             with self.subTest(text=text):
                 self.assertIsNone(
@@ -297,6 +301,23 @@ class PmiExtractionTests(TestCase):
             ),
             54.8,
         )
+
+    def test_services_level_before_index_is_bound_to_its_own_month(self) -> None:
+        text = (
+            "The Composite Output Index posted 53.7 in November. "
+            "At 52.6, the headline S&P Global US Services PMI ® Business Activity Index "
+            "remained well above the 50.0 no-change mark in November. "
+            "The final reading fell short of the flash estimate of 54.7 and was down "
+            "from 56.1 in October."
+        )
+        for month, level in ((11, 52.6), (10, 56.1), (9, None)):
+            with self.subTest(month=month):
+                self.assertEqual(
+                    extract_pmi_value(
+                        text, expected_observed_at=date(2026, month, 1), release_observed_at=None
+                    ),
+                    level,
+                )
 
     def test_extract_pmi_value_accepts_full_diffusion_index_domain(self) -> None:
         for expected in (0.0, 9.9, 21.5, 70.4, 100.0):

@@ -89,6 +89,8 @@ series:
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/9b2cb53ee47d4014a447e4774f5e7952
     - observed_at: 2026-08-01
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/a6bac56fe01e4e07b2fdb451bbe1b56e
+    - observed_at: 2026-11-01
+      url: https://www.pmi.spglobal.com/Public/Home/PressRelease/4dd8e136c1c042e79f6d34b0471a0979
   us_manufacturing:
     - observed_at: 2022-12-01
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/fd49c3c51d79418b9622ad78993a762b
@@ -172,6 +174,8 @@ series:
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/c1430bf93dfa42d3bb8927edf49494db
     - observed_at: 2026-08-01
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/bfb270a44c2b4490a0f1adb76b8e8f9f
+    - observed_at: 2026-11-01
+      url: https://www.pmi.spglobal.com/Public/Home/PressRelease/0a6ec0b6d2f841998f92ddc0ba9cab82
   us_services:
     - observed_at: 2023-05-01
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/3183406116e0481b881fc34e03a788af
@@ -258,6 +262,8 @@ series:
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/b7c4bbe33baf452bb7aeb58021ccfa14
     - observed_at: 2026-08-01
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/851836381ace416982e3230c80ebfc64
+    - observed_at: 2026-11-01
+      url: https://www.pmi.spglobal.com/Public/Home/PressRelease/c2c72bbfae2a430b97691b7ac7607707
   jp_services:
     - observed_at: 2023-07-01
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/e5cd58966d53401680d3cfa09f1a006b
@@ -334,3 +340,5 @@ series:
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/96de5677ac0a49a5bd7f08c8d4637165
     - observed_at: 2026-08-01
       url: https://www.pmi.spglobal.com/Public/Home/PressRelease/55b418e617f34269b3e1b0f056317a30
+    - observed_at: 2026-11-01
+      url: https://www.pmi.spglobal.com/Public/Home/PressRelease/9b9dc478a5294306a1c6210020f3ccdf
