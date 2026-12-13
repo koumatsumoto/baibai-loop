@@ -477,25 +477,32 @@ describe('published opportunities', () => {
       label, terminal_value: String(100 + profit), distributions: '0', probability: '0.5',
       profit_per_share: String(profit), return_fraction: String(profit / 100),
     })
-    const render = (up: number, down: number) => renderToStaticMarkup(createElement(MemoryRouter, null,
+    const render = (up: number, down: number, probabilityOfGain: string) => renderToStaticMarkup(createElement(MemoryRouter, null,
       createElement(OpportunityList, { selected: null, items: [{
-        ...item, expected_return: '0.10', scenarios: [scenario('回復', up), scenario('低迷', down)],
+        ...item, quote_price: '100', expected_profit_per_share: '10', expected_return: '0.1',
+        probability_kind: 'subjective', probability_basis: '回復と低迷を同じ重みで比較する。',
+        probability_of_gain: probabilityOfGain,
+        scenarios: [scenario('回復', up), scenario('低迷', down)],
       }] })))
-    const narrow = render(25, -5)
-    const wide = render(60, -40)
+    const narrow = render(25, -5, '0.5')
+    const wide = render(60, -40, '0.5')
     for (const html of [narrow, wide]) expect(html).toContain('期待収益率（期間累計） 10%')
     expect(narrow).toContain('シナリオ別の1株損益（期間累計） 低迷：-5 USD（-5%） ／ 回復：25 USD（25%）')
     expect(wide).toContain('シナリオ別の1株損益（期間累計） 低迷：-40 USD（-40%） ／ 回復：60 USD（60%）')
-    expect(render(10, 10)).not.toContain('シナリオ別の1株損益')
+    expect(render(10, 10, '1')).not.toContain('シナリオ別の1株損益')
   })
 
   it('compares scenario losses across differently priced shares without confusing the yen or dollar amount with its rate', () => {
-    const assessment = (id: string, quote: number, loss: number) => ({
-      ...item, assessment_id: id, ticker: id, quote_price: String(quote),
-      scenarios: [{ label: '減益', terminal_value: String(quote - loss), distributions: '0',
+    const assessment = (id: string, quote: number, value: string, loss: number) => ({
+      ...item, assessment_id: id, ticker: id, quote_price: String(quote), current_value_per_share: value,
+      probability_kind: null, probability_basis: null, probability_of_gain: null,
+      expected_profit_per_share: null, expected_return: null,
+      scenarios: [{ label: '減益', terminal_value: String(quote - loss), distributions: '0', probability: null,
         profit_per_share: String(-loss), return_fraction: String(-loss / quote) }],
     })
-    const { items } = parseOpportunityView({ ...frame, items: [assessment('A', 50, 10), assessment('B', 200, 20)] }, 'us')
+    const { items } = parseOpportunityView({ ...frame, items: [
+      assessment('A', 50, '62.5', 10), assessment('B', 200, '250', 20),
+    ] }, 'us')
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
     expect(html).toContain('減益：-10 USD（-20%）')
     expect(html).toContain('減益：-20 USD（-10%）')
