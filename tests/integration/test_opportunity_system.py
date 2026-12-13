@@ -68,8 +68,8 @@ def _save(
             "quote_date": day,
             "quote_price": price,
             "horizon_end": "2027-12-10",
-            **valuation,
             "revisit_when": "Review the next filing.",
+            **valuation,
             "evidence": [{"label": "Public issuer filing"}],
             "author": "fixture-author",
             "model_assessments": perspectives,
@@ -115,6 +115,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     )
     assert {row["model_id"] for row in _PERSPECTIVES} == set(get_args(PerspectiveModel))
     db = tmp_path / "only-opportunities.sqlite"
+    downside = {"label": "Example downside", "terminal_value": "80", "distributions": "0"}
     unweighted: dict[str, object] = {
         "conclusion": "supported",
         "current_value_per_share": "125",
@@ -122,7 +123,7 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         "countercase": "Margin recovery may not follow demand.",
         "scenarios": [
             {"label": "Example upside", "terminal_value": "130", "distributions": "0"},
-            {"label": "Example downside", "terminal_value": "80", "distributions": "0"},
+            downside,
         ],
     }
     jp_id = _save(
@@ -257,6 +258,8 @@ def test_cli_to_serving_both_markets_without_any_app_database(
     # A new review may mark one perspective neutral and leave the others unrated.
     # Never fill the gaps from an earlier review or turn them into neutral marks.
     neutral_only = [row for row in _PERSPECTIVES if row["strength"] == 0]
+    countercase = "新規受注で利益が上振れする余地はあるが、採算は未開示。"
+    revisit = "次の四半期決算で粗利率が回復すれば、減益の見通しを見直す。"
     revised = _save(
         tmp_path,
         capsys,
@@ -266,12 +269,25 @@ def test_cli_to_serving_both_markets_without_any_app_database(
         day="2026-12-10",
         price="105",
         perspectives=neutral_only,
-        valuation=unweighted,
+        valuation={
+            "conclusion": "not_supported",
+            "current_value_per_share": "100",
+            "rationale": "既存事業の減益を織り込むと、一株価値は基準価格を下回る。",
+            "countercase": countercase,
+            "revisit_when": revisit,
+            "scenarios": [downside],
+        },
     )
     release("JP", stage("JP"))
     [updated] = json.loads(serving.values[jp_key].body)["items"]
     assert updated["assessment_id"] == revised
     assert updated["model_assessments"] == neutral_only
+    assert updated["conclusion"] == "not_supported"
+    assert updated["current_value_per_share"] == "100"
+    assert (updated["countercase"], updated["revisit_when"]) == (countercase, revisit)
+    assert [case["profit_per_share"] for case in updated["scenarios"]] == ["-25"]
+    assert updated["expected_return"] is None
+    assert updated["probability_of_gain"] is None
     assert serving.values[us_key].body == us_before
     assert list(tmp_path.glob("*.sqlite")) == [db]
 
