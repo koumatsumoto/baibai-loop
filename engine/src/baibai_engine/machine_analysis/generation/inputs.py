@@ -160,7 +160,6 @@ class PinnedGenerationMaster:
 class _MarketPriceInputs:
     calendar: PriceCalendar
     adjustment_events: dict[str, list[JQuantsAdjustmentFactorEvent]]
-    provider_capital: dict[str, dict[str, object]]
     day_states: PriceDayStates
     turnover_values: TurnoverValues
     prepared: PreparedMarketContext
@@ -198,29 +197,6 @@ def _read_market_price_inputs(
             default=path_calendar.expected_price_date or as_of,
         )
         issuer_scope = canonical_json(subjects)
-        # Keep the provider's own gross market cap as a separate observation.
-        # It can lag or use another basis and is never a replacement denominator.
-        provider_capital: dict[str, dict[str, object]] = {}
-        if path_calendar.expected_price_date is not None:
-            for ticker, close, market_cap, high, low, volume, turnover in connection.execute(
-                "SELECT ticker,close,market_cap_million_yen,high,low,volume,turnover_value "
-                "FROM jquants_daily_bars "
-                "WHERE traded_at=? AND close IS NOT NULL AND market_cap_million_yen IS NOT NULL "
-                "AND ticker IN (SELECT value FROM json_each(?))",
-                (path_calendar.expected_price_date.isoformat(), issuer_scope),
-            ):
-                if not all(
-                    isinstance(value, (int, float)) and isfinite(value) and value > 0
-                    for value in (close, market_cap)
-                ) or close_conflicts_with_jquants_row(
-                    close, high=high, low=low, volume=volume, turnover_value=turnover
-                ):
-                    continue
-                provider_capital[str(ticker)] = {
-                    "price_date": path_calendar.expected_price_date.isoformat(),
-                    "close_yen": close,
-                    "market_cap_million_yen": market_cap,
-                }
         turnover_start = min(
             (window[0] for size in (20, 60) if (window := path_calendar.windows[size]) is not None),
             default=path_calendar.expected_price_date or as_of,
@@ -281,7 +257,6 @@ def _read_market_price_inputs(
     return _MarketPriceInputs(
         calendar=path_calendar,
         adjustment_events=events,
-        provider_capital=provider_capital,
         day_states=day_states,
         turnover_values=turnover_values,
         prepared=prepared,
@@ -584,7 +559,6 @@ def read_and_generate_models(
                 comparisons=comparisons.get(ticker, ()),
                 pdf_statements=pdf_statements.get(ticker, ()),
                 capital_actions=capital_actions.get(ticker, ()),
-                provider_capital=price_inputs.provider_capital.get(ticker),
                 price_path=prices.price_path,
                 market_context=prices.context,
             )

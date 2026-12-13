@@ -222,7 +222,7 @@ def test_discovery_uses_only_completed_tokyo_closes(
         db.execute("INSERT INTO jquants_market_calendar VALUES (?, '1')", (str(monday),))
         db.execute(
             "UPDATE jquants_daily_bars SET open=close, high=close, low=close, "
-            "volume=10, turnover_value=10*close, market_cap_million_yen=1000, "
+            "volume=10, turnover_value=10*close, "
             "adjustment_factor=CASE WHEN traded_at=? THEN 0.5 ELSE 1 END",
             (str(monday),),
         )
@@ -253,8 +253,3 @@ def test_discovery_uses_only_completed_tokyo_closes(
     finance = result.result("company_financials", "1234").payload
     assert finance["as_of"] == str(monday)
     assert finance["expected_price_date"] == str(expected)
-    provider = finance["provider_capital_observation"]
-    if row["price_ready"]:
-        assert (provider["price_date"], provider["close_yen"]) == (str(expected), row["price"])
-    else:
-        assert provider is None

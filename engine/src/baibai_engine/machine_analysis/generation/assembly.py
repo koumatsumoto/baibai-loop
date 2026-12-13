@@ -59,7 +59,6 @@ class CompanyModelInputs:
     comparisons: Sequence[FilingComparisons] = ()
     pdf_statements: Sequence[PdfStatement] = ()
     capital_actions: Sequence[CapitalAction] = ()
-    provider_capital: dict[str, object] | None = None
     cash_bridge_sources: CashBridgeSources | None = None
     market_context: dict[str, object] | None = None
 
@@ -148,7 +147,6 @@ def generate_models(
                 comparisons=company.comparisons,
                 pdf_statements=company.pdf_statements,
                 capital_actions=company.capital_actions,
-                provider_capital=company.provider_capital,
             )
             history = external_observations.get(ticker)
             if history is not None:
