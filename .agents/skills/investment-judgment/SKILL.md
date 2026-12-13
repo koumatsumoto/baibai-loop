@@ -18,7 +18,9 @@ L2で個社と同じ世代の市場・業界の観測を読み、L3で一次資�
 
 ### 会社に未関連の共有材料を調べる
 
-`MARKET` に対象市場（JPまたはUS）を指定し、`uv run --offline --no-sync baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` で同じ世代の共有観測を読む。一覧は既定20件で、続きがあれば返された `next_after_subject` を `--after-subject` に渡す。個別の本文は一覧のIDを `--subject` で指定する。市場・業界観測は仮説の入口とし、特定企業の対象製品・地域・損益への波及は一次資料で別に確かめる。単に同じ業種であるだけでは適用しない。[共有観測の読み方](../../../docs/reference/model-observations.md#judgment-use)を参照する。
+`MARKET` に対象市場（JPまたはUS）を指定し、`uv run --offline --no-sync baibai-engine investment-judgment shared-context --market "$MARKET" --generation-id "$GENERATION_ID" --runs-path "$PINNED_RUNS"` で同じ世代の一覧を読む（既定20件）。続きがあれば `next_after_subject` を `--after-subject` に渡す。本文を読むときは `--after-subject` を外し、一覧の `subjects[].subject` を `--subject` に渡す。
+
+初回の一覧が空でも、`scope_status` の `recorded`（共有対象なし）と `not_recorded`（対象範囲が不明）は区別する。本文の `not_generated` は対象だが未生成のモデルを示す。市場・業界の動きが個社の損益にどう響くかは、同業というだけで判断せず、対象製品と地域を一次資料で確かめる。[共有観測の読み方](../../../docs/reference/model-observations.md#judgment-use)を参照する。
 
 ### 記事の原文へ戻る
 
