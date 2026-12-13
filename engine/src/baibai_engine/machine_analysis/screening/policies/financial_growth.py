@@ -80,6 +80,11 @@ def read_growth_discovery(
     sales = _change(reader, quarter, "sales")
     profit = _change(reader, quarter, "operating_profit")
     margin = _change(reader, quarter, "operating_margin")
+    margin_observed = _metric_check(quarter, "operating_margin", positive=False)
+    # 当期に非該当なら、前年の利益率を取得しても比較には使えない。
+    margin_change: GrowthCheck = (
+        "not_applicable" if margin_observed == "not_applicable" else _change_check(margin)
+    )
     adverse = uses_fy and has_disclosed_income_reversal(quarter, reported, as_of=as_of)
     checks: dict[str, GrowthCheck] = {
         "positive_net_assets": _metric_check(balance, "net_assets"),
@@ -89,13 +94,11 @@ def read_growth_discovery(
         "positive_quarter_operating_profit": _metric_check(quarter, "operating_profit"),
         "quarter_sales_increase": _change_check(sales),
         "quarter_operating_profit_increase": _change_check(profit),
-        "quarter_operating_margin_increase": _change_check(margin),
+        "quarter_operating_margin_increase": margin_change,
         "quarter_operating_profit_observed": _metric_check(
             quarter, "operating_profit", positive=False
         ),
-        "quarter_operating_margin_observed": _metric_check(
-            quarter, "operating_margin", positive=False
-        ),
+        "quarter_operating_margin_observed": margin_observed,
         "balance_quarter_basis": _basis_check(balance, quarter, same_end=True),
         "annual_quarter_basis": _basis_check(annual, quarter, same_end=not uses_fy),
         "growth_comparison_interval": _interval_check(
