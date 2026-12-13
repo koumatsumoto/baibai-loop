@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: jobs/scripts/pull.sh\n'
-  printf 'Download the current machine pair with hydrated Market, then pull market context.\n'
+  printf 'Download the current machine pair with hydrated Market, then pull economic indicators.\n'
 }
 
 if [[ $# -ne 0 ]]; then
@@ -23,4 +23,4 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   printf 'To keep this Machine pair, retry only jobs/scripts/r2_transfer.sh pull-indicators from the repository root.\n' >&2
   exit "${status}"
 }
-printf 'market/runs/market-context stores pulled, validated, and market hydrated\n'
+printf 'Market/Runs and economic indicators pulled and validated; market hydrated\n'
