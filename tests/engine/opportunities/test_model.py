@@ -1,10 +1,12 @@
 """The evaluation at the current price is independent of account or execution state."""
 
 import json
+from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
 
+from baibai_engine.investment_judgment.stock_assessment.scenario import Projection, two_case_balance
 from baibai_engine.opportunities.model import (
     OpportunityAssessment,
     OpportunityReview,
@@ -126,6 +128,47 @@ def test_win_probability_alone_does_not_rank_expected_return(up, down, prob, oth
     ).public_view()
     assert item["expected_return"] == expected
     assert item["probability_of_gain"] == prob
+
+
+@pytest.mark.parametrize("base_wins", [True, False])
+def test_jp_research_break_even_weight_and_reviewed_expected_return_agree(base_wins):
+    # Common quote/horizon: after its distribution one share ends at 130 or 90 yen.
+    terminals = ("128", "88") if base_wins else ("88", "128")
+    projections = [
+        Projection.model_validate(
+            dict(
+                terminal_value_per_share_yen=v,
+                cash_distribution_per_share_yen="2",
+                calculation="Synthetic two-case payoff",
+                source_ids=["fixture"],
+            )
+        )
+        for v in terminals
+    ]
+    boundary = two_case_balance(
+        *projections,
+        price_yen=Decimal(100),
+        horizon_months=12,
+        required_annual_return_pct=Decimal(8),
+    )["nominal_cash"]
+    assert boundary["condition"] == ("minimum_base_weight" if base_wins else "maximum_base_weight")
+    threshold = Decimal(boundary["break_even_base_weight_pct"]) / 100
+    assert threshold == Decimal("0.25" if base_wins else "0.75")
+    for offset, expected in [("-0.05", "-0.02"), ("0", "0"), ("0.05", "0.02")]:
+        weight = threshold + Decimal(offset) * (1 if base_wins else -1)
+        rows = [
+            case(name, end, str(p), dividend="2")
+            for name, end, p in zip(("base", "other"), terminals, (weight, 1 - weight), strict=True)
+        ]
+        view = cleared(
+            draft(
+                scenarios=rows,
+                probability_kind="subjective",
+                probability_basis="Synthetic scenario weights.",
+            )
+        ).public_view()
+        assert view["expected_return"] == expected
+        assert Decimal(view["probability_of_gain"]) == (weight if base_wins else 1 - weight)
 
 
 def test_perspectives_are_authored_research_not_a_profit_probability_or_an_average():
