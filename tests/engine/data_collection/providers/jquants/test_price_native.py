@@ -155,8 +155,10 @@ def test_new_price_receipt_checks_nonterminal_page_against_close(tmp_path, middl
         assert refreshed.request is None
         previous = retained["previous-close"].request
         assert previous is not None and previous.records()[0]["C"] == 100
-        assert fixed.plan(start=DAY, end=DAY, revision_overlap_days=0) == (DAY,)
+        tomorrow = DAY + timedelta(days=1)
+        assert fixed.plan(start=DAY, end=tomorrow, revision_overlap_days=0) == (DAY, tomorrow)
         assert owner.commit([attempt("recovery", close=120, at=AT)])["changed"] == ["recovery"]
+        assert owner.fixed().plan(start=DAY, end=tomorrow, revision_overlap_days=0) == (tomorrow,)
     else:
         # Out-of-order clocks on the same side do not invalidate a complete response.
         assert result["changed"] == ["three-pages"]
