@@ -7,6 +7,9 @@ from tests.helpers.model_generation import materialize_generation, publish_gener
 
 from baibai_engine.investment_judgment.workflow.discovery import discovery_context
 from baibai_engine.investment_judgment.workflow.selection import ResearchRequest
+from baibai_engine.investment_judgment.workflow.selection_query import (
+    load_generated_selection_context,
+)
 from baibai_engine.machine_analysis.generation.assembly import CompanyModelInputs, generate_models
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.models.company_financials.metrics.models import (
@@ -42,6 +45,7 @@ def _generation(
     prior_standard="JP",
     growth_match=False,
     equity=-50.0,
+    parent_profit_available=True,
 ):
     # Flat sales and narrowing losses support recovery independently of net assets.
     periods = (
@@ -75,7 +79,7 @@ def _generation(
                 period_end=end,
                 sales=sales,
                 operating_profit=operating_profit,
-                profit=profit,
+                profit=profit if parent_profit_available else None,
                 shares_outstanding=100.0,
                 treasury_shares=treasury_shares,
                 equity=500.0 if growth_match else equity,
@@ -134,33 +138,48 @@ def _generation(
 
 
 @pytest.mark.parametrize(
-    ("quote", "treasury_shares", "reason"),
+    ("quote", "treasury_shares", "parent_profit_available", "earnings_reason", "review_reason"),
     [
-        ("current", 20.0, None),
-        ("current", None, "missing_capital_basis"),
-        ("stale", 20.0, "stale_price"),
+        ("current", 20.0, True, None, None),
+        ("current", None, True, "missing_capital_basis", "missing_capital_basis"),
+        ("stale", 20.0, True, "stale_price", "stale_price"),
+        ("current", 20.0, False, "unavailable_annual_profit", None),
+        ("stale", 20.0, False, "unavailable_annual_profit", "stale_price"),
     ],
 )
 @pytest.mark.parametrize(("equity", "state"), [(-50.0, "not_selected"), (None, "input_unresolved")])
 def test_native_recovery_reaches_input_gap_without_inventing_a_match(
-    tmp_path, quote, treasury_shares, reason, equity, state
+    tmp_path,
+    quote,
+    treasury_shares,
+    parent_profit_available,
+    earnings_reason,
+    review_reason,
+    equity,
+    state,
 ):
-    fixed = _generation(quote=quote, treasury_shares=treasury_shares, equity=equity)
-    assert (
-        fixed.result("company_financials", _TICKER).payload["earnings_price"]["unavailable_reason"]
-        == reason
+    fixed = _generation(
+        quote=quote,
+        treasury_shares=treasury_shares,
+        equity=equity,
+        parent_profit_available=parent_profit_available,
     )
+    earnings = fixed.result("company_financials", _TICKER).payload["earnings_price"]
+    assert earnings["unavailable_reason"] == earnings_reason
+    if not parent_profit_available:
+        assert earnings["profit_ttm_yen"] is None
+        assert earnings["earnings_yield"] is None
     row = project_discovery_row(_TICKER, models=fixed.models, metadata=fixed)
     assert row["financial_state"] == state
     assert row["price_ready"] is (quote == "current")
     assert row["matched_paths"]["growth"] == []
-    assert row["matched_paths"]["financial"] == ([] if reason else ["operating_recovery"])
-    review = reason is not None or state == "input_unresolved"
+    assert row["matched_paths"]["financial"] == ([] if review_reason else ["operating_recovery"])
+    review = review_reason is not None or state == "input_unresolved"
     assert row["screening_lane"] == ("input_review" if review else "alternative_financial_research")
-    financial = [f"financial:{reason}"] if reason else []
+    financial = [f"financial:{review_reason}"] if review_reason else []
     growth = ["growth:positive_net_assets"] if equity is None else []
     assert row["missing"] == financial + growth
-    if reason:
+    if review_reason:
         assert row["coordinates"] == []
 
     path = tmp_path / "runs"
@@ -193,6 +212,24 @@ def test_native_recovery_reaches_input_gap_without_inventing_a_match(
             "detail_args": ["--compare-ticker", _TICKER],
         }
     ]
+    detail = load_generated_selection_context(
+        request=ResearchRequest(
+            scope="specified_stocks", text="test independent recovery", requested_tickers=(_TICKER,)
+        ),
+        generation_id=fixed.generation_id,
+        screening_selection_id=identity,
+        research_as_of=_AS_OF,
+        known_at=known_at,
+        runs_path=path,
+        db_path=tmp_path / "absent-app",
+    )
+    assert detail["discovery"]["rows"] == [row]
+    security = detail["model_inputs"]["securities"][_TICKER]
+    assert security["models"]["company_financials"]["earnings_price"] == earnings
+    if quote == "stale":
+        warning = security["valuation_price_warning"]
+        assert warning["observed_price_date"] == earnings["price_date"]
+        assert warning["expected_price_date"] == _AS_OF.isoformat()
 
 
 @pytest.mark.parametrize(
@@ -203,6 +240,14 @@ def test_native_recovery_reaches_input_gap_without_inventing_a_match(
         {"sector": "その他"},
         {"common_stock": False},
         {"quote": "none"},
+        {"quote": "none", "parent_profit_available": False, "treasury_shares": 20.0},
+        {"quote": "stale", "parent_profit_available": False},
+        {
+            "quote": "stale",
+            "parent_profit_available": False,
+            "treasury_shares": 20.0,
+            "margin_improved": False,
+        },
         {"growth_match": True},
     ],
 )
