@@ -73,7 +73,8 @@ def acquire_archives(
         "asof": asof.isoformat(),
         "list_identity": lists.identity,
     }
-    inputs = read_archive_list_input(lists)
+    plan_zips = group == "edinet-metrics" or fixed.scope.since is not None or initialize_facts
+    inputs = read_archive_list_input(lists, through=asof if plan_zips else None)
     # Earlier lists still resolve edits/withdrawals outside the metric coverage window.
     start = asof - timedelta(days=lookback_days) if group == "edinet-metrics" else date.min
     list_failed_days = [day.isoformat() for day in inputs.failed_days if start <= day <= asof]
@@ -87,15 +88,11 @@ def acquire_archives(
             if start + timedelta(days=offset) not in inputs.available_days
         ]
         report["list_unavailable_days"] = unavailable_days
-        candidates, quarantined = select_metric_archives(
-            inputs.observed_documents(through=asof), origin_start=start
-        )
+        candidates, quarantined = select_metric_archives(inputs.documents, origin_start=start)
         documents = [(doc_id, 5) for doc_id in candidates]
     else:
         plan = prepare_fact_acquisition(
-            inputs.observed_documents(through=asof)
-            if fixed.scope.since is not None or initialize_facts
-            else [],
+            inputs.documents,
             fixed.scope,
             initialize=initialize_facts,
             tickers=tickers,

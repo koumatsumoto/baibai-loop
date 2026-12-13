@@ -26,6 +26,7 @@ from baibai_engine.machine_analysis.observations.disclosures.edinet_document_sto
     read_observed_documents,
     read_stored_documents,
 )
+from baibai_jobs.acquisition.edinet_archive_native import acquire_archives
 from baibai_jobs.integration.edinet_list_native import materialize_lists
 
 
@@ -34,6 +35,7 @@ def test_source_plan_matches_sql_projection_inputs(tmp_path, latest):
     documents = [
         filing("S100HOLDER", docTypeCode="350", secCode=None, docDescription="holder"),
         filing("S100ANNUAL", docDescription="original", issuerEdinetCode="E00001"),
+        filing("S100TAKEN"),
     ]
     _, _, owner, _ = setup(tmp_path, documents)
     # Expired origins carry fields from retained native receipts, not former L2.
@@ -42,22 +44,31 @@ def test_source_plan_matches_sql_projection_inputs(tmp_path, latest):
         [
             filing("S100HOLDER", docTypeCode=None, secCode=None, legalStatus="0"),
             filing("S100ANNUAL", secCode=None, docTypeCode=None, legalStatus="0"),
+            filing("S100TAKEN"),
         ],
         receipt=2,
     )
+    # The same (sequence, docID) can reappear on another day with different fields.
     edits = [
         {
-            "seqNumber": 5,
+            "seqNumber": 2,
             "docID": "S100ANNUAL",
             "docInfoEditStatus": "1",
             "docDescription": None,
             "opeDateTime": "2026-11-06 10:00",
         },
         {
-            "seqNumber": 3,
+            "seqNumber": 1,
             "docID": "S100HOLDER",
             "docInfoEditStatus": "1",
             "opeDateTime": "2026-11-06 09:00",
+        },
+        {
+            "seqNumber": 3,
+            "docID": "S100NOTICE",
+            "parentDocID": "S100TAKEN",
+            "withdrawalStatus": "1",
+            "opeDateTime": "2026-11-06 11:00",
         },
     ]
     save_lists(owner, edits, day=DAY + timedelta(days=1), receipt=3)
@@ -76,17 +87,18 @@ def test_source_plan_matches_sql_projection_inputs(tmp_path, latest):
         owner.publish(receipts)
     fixed = owner.freeze()
     before = fixed.value()
-    inputs = read_archive_list_input(fixed)
     database = tmp_path / "comparison.sqlite"
     result = materialize_lists(fixed, database)
     through = DAY + timedelta(days=1)
     with closing(sqlite3.connect(database)) as conn:
         projected = read_stored_documents(conn, through=through)
-    assert inputs.observed_documents(through=through) == projected
+    inputs = read_archive_list_input(fixed, through=through)
+    assert inputs.documents == projected
     assert [day.isoformat() for day in inputs.failed_days] == result["failed_days"]
-    folded, _ = canonicalize_document_events(projected, origin_start=None)
+    folded, _ = canonicalize_document_events(inputs.documents, origin_start=None)
     assert next(doc for doc in folded if doc["docID"] == "S100ANNUAL")["docDescription"] is None
     assert next(doc for doc in folded if doc["docID"] == "S100HOLDER")["docDescription"] == "holder"
+    assert next(doc for doc in folded if doc["docID"] == "S100TAKEN")["withdrawalStatus"] == "2"
     assert owner.freeze().value() == before
 
 
@@ -100,8 +112,8 @@ def test_unavailable_day_remains_failed_for_annual_planning_but_retains_other_ev
             )
         ]
     )
-    inputs = read_archive_list_input(fixed)
-    assert [doc["docID"] for doc in inputs.observed_documents(through=bad_day)] == ["S100KNOWN"]
+    inputs = read_archive_list_input(fixed, through=bad_day)
+    assert [doc["docID"] for doc in inputs.documents] == ["S100KNOWN"]
     database = tmp_path / "comparison.sqlite"
     materialize_lists(fixed, database)
     with (
@@ -123,20 +135,27 @@ def test_document_identity_checks_follow_date(tmp_path):
     )
     future_day = DAY + timedelta(days=1)
     fixed = save_lists(owner, [filing(" S100FUTURE ")], day=future_day, receipt=2)
-    inputs = read_archive_list_input(fixed)
     database = tmp_path / "comparison.sqlite"
     materialize_lists(fixed, database)
     with closing(sqlite3.connect(database)) as conn:
         for read in (
             lambda: read_observed_documents(conn, through=DAY),
-            lambda: inputs.observed_documents(through=DAY),
+            lambda: read_archive_list_input(fixed, through=DAY),
         ):
             with pytest.raises(EDINETProviderError, match="no matching native row"):
                 read()
     # A future mismatching row does not participate in the current-day read.
     _, _, future_owner, _ = setup(tmp_path / "future", [filing("S100CURRENT")])
     fixed = save_lists(future_owner, [filing(" S100FUTURE ")], day=future_day, receipt=2)
-    inputs = read_archive_list_input(fixed)
-    assert [doc["docID"] for doc in inputs.observed_documents(through=DAY)] == ["S100CURRENT"]
+    inputs = read_archive_list_input(fixed, through=DAY)
+    assert [doc["docID"] for doc in inputs.documents] == ["S100CURRENT"]
     with pytest.raises(EDINETProviderError, match="no matching native row"):
-        inputs.observed_documents(through=future_day)
+        read_archive_list_input(fixed, through=future_day)
+
+
+def test_uninitialized_facts_only_reports_list_coverage(tmp_path):
+    owner, client, _, fixed = setup(tmp_path, [filing(" S100OTHER ")])
+    result = acquire_archives(owner, client, fixed, group="edinet-facts", asof=DAY)
+    assert result["status"] == "received"
+    assert result["annual_archive_plan"] == "skipped_not_initialized"
+    client.fetch_archive.assert_not_called()

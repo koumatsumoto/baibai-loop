@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from baibai_engine.data_collection.providers.edinet.fields import coalesce_field
@@ -54,29 +54,18 @@ def projected_documents(
     ]
 
 
-def document_inputs(
-    projected_documents: Sequence[Mapping[str, Any]],
-    native_rows: Mapping[tuple[str, int, str], Mapping[str, Any]],
-) -> list[dict[str, Any]]:
-    """Resolve native keys only after the caller's date/document scope is selected.
-
-    Ordinary filings retain normalized fields observed across source receipts.
-    Operation rows use only keys supplied by the selected native response, so
-    explicit nulls clear metadata while omissions do not.
-    """
-    inputs = []
-    for projected in projected_documents:
-        day = str(projected["doc_date"])
-        identity = (int(projected["seqNumber"]), str(projected["docID"]))
-        source = native_rows.get((day, *identity))
-        if source is None:
-            raise EDINETProviderError(
-                f"EDINET stored document has no matching native row: {day}/{identity}"
-            )
-        inputs.append(
-            {**source, "doc_date": day} if is_document_operation(source) else dict(projected)
+def observed_document(
+    projected: dict[str, Any], native: Mapping[tuple[int, str], dict[str, Any]]
+) -> dict[str, Any]:
+    """Use the day's projection for origins; native operations distinguish null from omission."""
+    identity = (int(projected["seqNumber"]), str(projected["docID"]))
+    source = native.get(identity)
+    day = str(projected["doc_date"])
+    if source is None:
+        raise EDINETProviderError(
+            f"EDINET stored document has no matching native row: {day}/{identity}"
         )
-    return inputs
+    return {**source, "doc_date": day} if is_document_operation(source) else projected
 
 
 def document_rows(

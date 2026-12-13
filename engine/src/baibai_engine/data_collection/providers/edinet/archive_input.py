@@ -8,8 +8,8 @@ from datetime import date
 from typing import Any
 
 from baibai_engine.data_collection.providers.edinet.document_rows import (
-    document_inputs,
     native_document_index,
+    observed_document,
     projected_documents,
 )
 from baibai_engine.data_collection.providers.edinet.list_native import (
@@ -21,24 +21,17 @@ from baibai_engine.data_collection.providers.edinet.list_projection import proje
 
 @dataclass(frozen=True, slots=True)
 class ArchiveListInput:
-    projected_documents: tuple[dict[str, Any], ...]
-    native_rows: dict[tuple[str, int, str], dict[str, Any]]
+    documents: list[dict[str, Any]]
     available_days: frozenset[date]
     failed_days: tuple[date, ...]
 
-    def observed_documents(self, *, through: date) -> list[dict[str, Any]]:
-        documents = [
-            doc for doc in self.projected_documents if str(doc["doc_date"]) <= through.isoformat()
-        ]
-        return document_inputs(documents, self.native_rows)
 
-
-def read_archive_list_input(fixed: FixedEdinetLists) -> ArchiveListInput:
+def read_archive_list_input(fixed: FixedEdinetLists, *, through: date | None) -> ArchiveListInput:
+    """Resolve native rows one day at a time; None requests list coverage only."""
     by_day: dict[date, list[NativeListReceipt]] = defaultdict(list)
     for item in fixed.iter_receipts():
         by_day[item.doc_date].append(item)
     documents: list[dict[str, Any]] = []
-    native_rows: dict[tuple[str, int, str], dict[str, Any]] = {}
     available: set[date] = set()
     failed: list[date] = []
     for day in sorted(by_day):
@@ -50,14 +43,11 @@ def read_archive_list_input(fixed: FixedEdinetLists) -> ArchiveListInput:
         # A failed latest receipt remains reported. An eligible prior is the
         # same source evidence used by cold/warm list materialization.
         available.add(day)
-        documents.extend(projected_documents(day.isoformat(), projection.documents))
-        native_rows.update(
-            {
-                (day.isoformat(), *identity): row
-                for identity, row in native_document_index(
-                    projection.native_payload, doc_date=day.isoformat()
-                ).items()
-            }
-        )
-    documents.sort(key=lambda doc: (str(doc["doc_date"]), int(doc["seqNumber"])))
-    return ArchiveListInput(tuple(documents), native_rows, frozenset(available), tuple(failed))
+        if through is None or day > through:
+            continue
+        day_iso = day.isoformat()
+        projected = projected_documents(day_iso, projection.documents)
+        projected.sort(key=lambda doc: int(doc["seqNumber"]))
+        native = native_document_index(projection.native_payload, doc_date=day_iso)
+        documents.extend(observed_document(doc, native) for doc in projected)
+    return ArchiveListInput(documents, frozenset(available), tuple(failed))
