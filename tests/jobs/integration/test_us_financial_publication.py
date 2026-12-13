@@ -505,6 +505,27 @@ def test_financial_coverage_distinguishes_the_same_gap_before_and_after_model_bi
     assert sha256(path.read_bytes()).digest() == bytes_before
 
 
+@pytest.mark.parametrize("with_price", [False, True])
+def test_recovery_gap_survives_missing_equity_without_counting_a_stock_twice(tmp_path, with_price):
+    ready = _financial_input(income=(-5, -30))
+    target = ready.technical.rows[0].target
+    operand = ready.financial.operands_by_instrument[target.instrument_id]
+    operands = {target.instrument_id: replace(operand, equity=None)}
+    ready = replace(ready, financial=replace(ready.financial, operands_by_instrument=operands))
+    path = tmp_path / "runs.sqlite"
+    assert _publish(path, _with_price(ready, target) if with_price else ready) == "published"
+
+    gaps = _read(path, question="input_gap")
+    row = next(r for r in gaps["subjects"] if r["instrument_id"] == target.instrument_id)
+    assert "positive_net_assets" in row["financial"]["growth"]["missing"]
+    reason = "issuer_capitalization_unverified"
+    assert row["financial"].get("recovery_input_gap") == (reason if with_price else None)
+    assert gaps["financial_coverage"]["recovery_input_gaps"] == ({reason: 1} if with_price else {})
+    normal = _read(path)
+    assert normal["financial_input_unresolved_count"] == gaps["subject_count"] == 2
+    assert normal["candidates"] == []
+
+
 @pytest.mark.parametrize(
     ("common_stock", "income", "with_price", "gap"),
     [
