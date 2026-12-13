@@ -91,14 +91,22 @@ uv run --offline --no-sync python -m tools.experiments.us_research_report calend
 
 ### 米国株テクニカルを隔離して計算する
 
-取得済みのpacketを同じ銘柄一覧で計算し直すだけなら、次の読取だけでよい。Alpacaには接続しない。
+保存済みのpacketは取得時と同じ銘柄一覧で再読する。Alpacaには接続しない。以下は通常の全件取得後の例。
 
 ```bash
 uv run --offline --no-sync python -m tools.experiments.us_technical_check \
   --packet "${PRIVATE_TECHNICAL:?取得済みのpacketを指定}" --current-listing-master "${CURRENT_LISTING_MASTER:?取得時と同じ一覧を指定}"
 ```
 
-必要な対象・立会日のpacketがない場合だけ、新しい保存先を指定して取得する。成功したら、そのpacketと同じ一覧で上の読取を実行する。
+再読の引数は曜日ではなく、packet内の `result.json` で決める。
+
+| 取得方法 | `result.json` の記録 | 再読に追加 | 取得に追加 |
+| --- | --- | --- | --- |
+| 通常 | 下の2項目がともにない | なし | なし |
+| 直近の完了立会を固定 | `closed_session_pin` が `true` | `--closed-session-pin` | `--closed-session-pin --asof YYYY-MM-DD`（直近完了のNY立会日） |
+| 1銘柄の試行 | `technical_sample` に `MIC=UUID` | `--technical-sample MIC=UUID`（記録と同じ値） | `--technical-sample MIC=UUID` |
+
+必要な対象・立会日のpacketがないときだけ、未使用の保存先を指定して取得する。通常取得以外は表の右端の引数を加える。
 
 ```bash
 uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acquire \
@@ -106,9 +114,9 @@ uv run --offline --no-sync python -m baibai_jobs.integration.source_handoff acqu
   --directory "${PRIVATE_TECHNICAL:?未使用の私有ディレクトリを指定}"
 ```
 
-手動で固定した分割調整済みのSIP系列は直近完了NY立会まで最大253立会を対象にできる。読む側は通信しない。全ページの受領が確定しないと採用しない。受領済みの一部に最新足がない場合は `missing_current` としてモデル・探索を保留し、取得できた銘柄は計算する。全銘柄で当日の足が欠けると、取得側が `no_current_prices` を返し、再読用のファイルは残さない。履歴が足りない個別指標は未算出。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
+直近のNY立会終了時点まで、最大253立会の分割調整済みSIP日足を使う。全ページの受領が前提となる。最新足が一部欠けた場合は `missing_current` に件数を示し、該当銘柄のテクニカルだけを保留する。最新足が一つもなければ、全件取得は `no_current_prices`、1銘柄の試行は `incomplete` を返し、どちらもpacketを残さない。
 
-1銘柄の試行では、現行一覧を変えずに取得・再読へ同じ `--technical-sample MIC=UUID` を渡し、`trial_complete` / `trial_admitted` を確認する。この結果は試行に限り、通常の日次入力には昇格させない。別の記号・分割基準の足はつながない。
+1銘柄の試行は一覧を変えず、取得で `trial_complete`、再読で `trial_admitted` を確認する。通常の日次入力には昇格させない。別の記号・分割基準の足はつながず、履歴が足りない指標は未算出とする。個社の株価だけで使える探索条件を試し、日本株の指数・円売買代金の条件や順位を流用しない。この隔離試験はDB/R2への書込や選抜の発行をしない。
 
 <a id="us-iex-live-acceptance"></a>
 ## Alpaca Paperの実接続を確認する
