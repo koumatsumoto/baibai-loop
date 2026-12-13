@@ -184,7 +184,7 @@ def test_unresolved_reports_gaps_from_both_routes_even_if_one_already_has_a_know
     )
     row = project_discovery_row("1234", models=models(data), metadata=metadata())
     assert row["missing"] == ["growth:" + issue for issue in result.missing]
-    # Negative equity now disqualifies both. Neither missing observations nor a forecast repair it.
+    # The annual loss rules out profit growth; negative equity rules out recovery.
     current(data, "balance")["metrics"]["net_assets"]["value"] = -1
     data["company_financials"]["financial"]["forecast_profit_yen"] = 10**9
     disqualified = evaluate(data)
