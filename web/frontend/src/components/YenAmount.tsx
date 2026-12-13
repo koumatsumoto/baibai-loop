@@ -4,17 +4,16 @@ import { pnlTone } from '../lib/portfolio'
 
 interface YenAmountProps {
   value: number | null
-  sign?: boolean
-  // Only profit and loss amounts use gain/loss colors.
   tone?: 'plain' | 'pnl'
   className?: string
 }
 
-export function YenAmount({ value, sign = false, tone = 'plain', className }: YenAmountProps) {
+export function YenAmount({ value, tone = 'plain', className }: YenAmountProps) {
   if (value === null) return <span className={cn('text-muted-foreground', className)}>{EMPTY}</span>
-  const prefix = sign && value > 0 ? '+' : ''
+  const pnl = tone === 'pnl'
+  const prefix = pnl && value > 0 ? '+' : ''
   return (
-    <span className={cn('font-mono tabular-nums', tone === 'pnl' && pnlTone(value), className)}>
+    <span className={cn('font-mono tabular-nums', pnl && pnlTone(value), className)}>
       {prefix}{formatYen(value)}
     </span>
   )
