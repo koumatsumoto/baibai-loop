@@ -279,18 +279,17 @@ uv run baibai-engine opportunity digest --assessment "$ASSESSMENT"
 (
   set -e
   uv run baibai-engine opportunity save --db "$OPPORTUNITY_DB" --assessment "$ASSESSMENT" --review "$REVIEW"
-  uv run baibai-engine opportunity list --db "$OPPORTUNITY_DB" --market "$MARKET"
+  uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET"
 )
 ```
 
-**正本に反映する範囲を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。このIDは照合用で、更新対象を絞る引数ではない。`--stage-reviewed` は作業ファイルにある指定市場の全評価を非公開の正本に統合する。`list` で対象IDが揃い、依頼外の評価がないことを確かめる。他の銘柄・株式クラスは正本に残る。
+**市場ごとに対象を確認する。** `save` が返した評価ID（査読した原稿の `digest`）を `ASSESSMENT_ID` に控える。予行に出るのは手元の評価だけ。`market` が対象市場で、`items` の件数と各 `assessment_id` が今回の依頼と一致することを確かめる。
 
-**正本に保存する。** 配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。以下の予行で見えるのは手元の評価だけ。成功したら同じ市場の正本に保存し、そのSHAを受け取る。
+**正本に保存する。** `--stage-reviewed` は評価IDで絞らず、指定市場の作業分をすべて非公開の正本に統合する。他の銘柄・株式クラスは正本に残る。配信まで行う場合は、先に `command -v gh >/dev/null && [[ -n ${GH_ACTIONS_TOKEN:+set} ]]` でCLIとトークンの有無を確認する（権限は別途確認）。確認した `OPPORTUNITY_DB` と `MARKET` を変えずに保存し、正本のSHAを受け取る。
 
 ```bash
 unset SOURCE_SHA
-uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" &&
-  SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
+SOURCE_SHA=$(uv run baibai-jobs publish-opportunities --store "$OPPORTUNITY_DB" --market "$MARKET" --stage-reviewed)
 ```
 
 **配信は市場単位。** `SOURCE_SHA` で固定した非公開正本 `opportunities/current/{jp,us}.json` から、指定市場の表示を全件作り直す。未配信の評価も含むため、`records[].review.assessment_sha256` で対象を確かめ、全件を配信してよい場合だけ進む。もう一方の市場を再公開する必要はない。
