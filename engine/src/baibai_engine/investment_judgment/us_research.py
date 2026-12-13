@@ -235,7 +235,8 @@ class _Comparison(_Record):
     horizon_et: date
     cash_basis: Literal["same_usd_no_interest_tax_or_fees"]
     base: _Scenario
-    downside: _Scenario
+    downside: _Scenario | None = Field(default=None, exclude_if=lambda value: value is None)
+    upside: _Scenario | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def _public_https(url: HttpUrl) -> bool:
@@ -350,14 +351,15 @@ class ReportDraft(_Record):
                 raise ValueError(
                     "official observation requires a matching listing-exchange citation"
                 )
-        comparison = self.comparison
-        if comparison is not None and (
+        cases = self.comparison
+        if cases is not None and (
             self.comparison_price is None
-            or comparison.horizon_et <= _exchange_date(self.cutoff_at)
-            or comparison.downside.total > comparison.base.total
+            or cases.horizon_et <= _exchange_date(self.cutoff_at)
+            or (cases.downside is not None and cases.downside.total > cases.base.total)
+            or (cases.upside is not None and cases.upside.total < cases.base.total)
         ):
             raise ValueError("cash comparison requires a price basis and coherent scenarios")
-        if comparison is None and not self.unresolved:
+        if cases is None and not self.unresolved:
             raise ValueError("missing price or comparison requires an explicit limitation")
         return self
 
@@ -771,7 +773,13 @@ def render(draft: ReportDraft, review: ReportReview) -> bytes:
             f"- {comparison.horizon_et} ETまで。無利息のUSD現金 USD {close.price_usd} / 株相当。"
             "税・費用・為替は含めず、約定・現金残高を仮定しません。"
         )
-        for label, scenario in (("基本", comparison.base), ("下振れ", comparison.downside)):
+        for label, scenario in (
+            ("基本", comparison.base),
+            ("上振れ", comparison.upside),
+            ("下振れ", comparison.downside),
+        ):
+            if scenario is None:
+                continue
             lines.append(
                 f"- {label}: 終価 USD {scenario.terminal_value_usd_per_share}、"
                 f"取得権のある分配 USD {scenario.eligible_distributions_usd_per_share}、"
