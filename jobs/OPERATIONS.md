@@ -756,7 +756,9 @@ uv run baibai-jobs edinet-archives-native commit-stage --bucket "${BUCKET:?元st
 uv run baibai-jobs rebuild-edinet-metrics --saved-input "${SAVED_INPUT_JSON:?}" --output "${NEW_SQLITE:?}" --asof "${ASOF:?}" --lookback-days "${LOOKBACK_DAYS:?}"
 ```
 
-手動TOB退出値の再計算には `maintain-market build-tender-offer-exits --saved-input <INPUT.json> --asof <DATE> --sqlite-path <MARKET.sqlite>` を使う。EDINETは保存pairの一覧と必要なtype=5だけを読み、別の一覧・SQL ZIP・最新headで補わない。JPX上場廃止一覧は指定のSQLiteから読むため、当時の結果を再計算するには同じJPX投影も用意する。EDINET原本の欠損・破損・decode失敗や、JPX一覧が未投影なら停止し、既存の退出値を保つ。投影済み一覧に対象が0件なら正常に0件へ置換する。`--asof`は提出日と上場廃止日のcutoffで、受領時点の再現ではない。`--saved-input`なしの旧SQL読取と明示refreshは別経路として残す。
+手動のTOB退出値は、成立した現金TOBの普通株1株あたりの参考価格で、実際の受取額ではない。`maintain-market build-tender-offer-exits --saved-input <INPUT.json> --asof <DATE> --sqlite-path <MARKET.sqlite>` は保存したEDINET一覧と必要なtype=5のZIPだけを使い、旧SQLや最新headで補わない。JPX上場廃止一覧は指定のSQLiteから読む。`--asof` は提出日と上場廃止日の上限で、受領時点を再現しない。
+
+必要なEDINET原本を読めない場合やJPX一覧が未投影の場合は、処理を止めて旧値を保つ。正常終了時は確定分だけで全件を置き換える。`resolved=0` でも候補（`candidates`）があれば、価格や成否が不明だった場合など、採用しなかった理由を `rejections` で確認する。
 
 手動TOB退出値と東証の資本政策一覧は任意の補助資料で、日次の銘柄評価の必須入力ではない。企業行動や株主の取得権が結論を変えるときに、該当する一次資料を確認する。
 
