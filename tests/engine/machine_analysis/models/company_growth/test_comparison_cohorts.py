@@ -22,7 +22,7 @@ from baibai_engine.machine_analysis.models.company_growth.reading import Company
 from baibai_engine.machine_analysis.screening.policies.economic_path_inputs import (
     _change,
     _growth_policy_inputs,
-    _recovery_available,
+    _recovery_pair,
 )
 from baibai_engine.machine_analysis.screening.policies.financial_growth import _interval_check
 from baibai_engine.primitives.json import canonical_json
@@ -403,22 +403,19 @@ def test_recovery_does_not_pair_other_same_date_native_or_pdf_provenance():
 
     native = comparisons(models(documents=documents, pdfs=()))
     pdf = comparisons(models(documents=documents))
-    assert _recovery_available(native, cohort_bound=True)
-    assert _recovery_available(pdf, cohort_bound=True)
-    assert not _recovery_available(
-        {**pdf, "operating_profit": native["operating_profit"]}, cohort_bound=True
-    )
-    assert not _recovery_available(
-        {**pdf, "operating_profit": {**pdf["operating_profit"], "source_sha256": "d" * 64}},
-        cohort_bound=True,
-    )
+    for changes in (native, pdf):
+        assert _recovery_pair(changes, cohort_bound=True) == (
+            changes["operating_profit"]["difference"],
+            changes["operating_margin"]["difference"],
+        )
+    mixed = {**pdf, "operating_profit": native["operating_profit"]}
+    assert _recovery_pair(mixed, cohort_bound=True) is None
+    other_pdf = {**pdf["operating_profit"], "source_sha256": "d" * 64}
+    assert _recovery_pair({**pdf, "operating_profit": other_pdf}, cohort_bound=True) is None
     other_cohort = deepcopy(native["operating_profit"]["native_prior_cohorts"])
     other_cohort[0][2] = "2026-06-30"
     mismatched = {**native["operating_profit"], "native_prior_cohorts": other_cohort}
-    assert not _recovery_available(
-        {**native, "operating_profit": mismatched},
-        cohort_bound=True,
-    )
+    assert _recovery_pair({**native, "operating_profit": mismatched}, cohort_bound=True) is None
     assert (
         _interval_check(native["operating_profit"], native["operating_margin"], cohort_bound=True)
         == "met"
