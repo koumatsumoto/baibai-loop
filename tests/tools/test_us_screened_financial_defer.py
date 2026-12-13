@@ -158,7 +158,15 @@ def test_financial_research_without_price_stays_private(tmp_path, capsys, monkey
     assert analysis["draft"]["cik"] == cik
     assert report_binding["draft_sha256"] == _wire_sha(analysis["draft"])
     assert main(["render", str(reviewed)]) == 0
-    private_report = capsys.readouterr().out.encode()
-    assert sha256(private_report).hexdigest() == analysis["rendered_sha256"]
+    private_report = capsys.readouterr().out
+    assert sha256(private_report.encode()).hexdigest() == analysis["rendered_sha256"]
+    for text in (
+        fact["fact_and_scope"],
+        raw["thesis"],
+        raw["strongest_countercase"],
+        raw["unresolved"][0],
+    ):
+        assert text in private_report
+    assert "現金との差 USD" not in private_report
 
     assert sha256(runs.read_bytes()).hexdigest() == original_runs
