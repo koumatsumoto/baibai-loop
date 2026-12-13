@@ -189,7 +189,7 @@ def market_basis_is_confirmed(
     finally:
         if owns_connection:
             conn.close()
-    received = {str(row[0]): row for row in bar_rows}
+    received = {str(row[0]): row for row in bar_rows} if conversions else {}
     for conversion in conversions:
         if conversion.ticker != ticker or not from_date < conversion.occurred_on <= through_date:
             continue
@@ -199,10 +199,11 @@ def market_basis_is_confirmed(
         ):
             return False
     for traded_at, adjustment_factor, ex_right_type in bar_rows:
-        if matches_share_conversion(
+        day = date.fromisoformat(str(traded_at))
+        if conversions and matches_share_conversion(
             conversions,
             ticker=ticker,
-            day=date.fromisoformat(str(traded_at)),
+            day=day,
             factor=adjustment_factor,
             kind=ex_right_type,
         ):
@@ -216,7 +217,7 @@ def market_basis_is_confirmed(
         if basis == "shares":
             event = JQuantsAdjustmentFactorEvent(
                 ticker=ticker,
-                traded_at=date.fromisoformat(str(traded_at)),
+                traded_at=day,
                 adjustment_factor=factor,
                 ex_right_type=ex_right_type,
             )
