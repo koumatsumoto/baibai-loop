@@ -19,7 +19,6 @@ from baibai_engine.machine_analysis.observations.financials.financial_documents 
 )
 from baibai_engine.machine_analysis.observations.financials.financial_periods import (
     period_days,
-    resolve_actual_conflicts,
 )
 from baibai_engine.machine_analysis.observations.financials.jquants_models import (
     JQuantsFinancialSummary,
@@ -42,23 +41,9 @@ class _ReportedDividend:
     source: dict[str, object] | None
 
 
-def _actual_dps_rows(
-    summaries: Sequence[JQuantsFinancialSummary],
-) -> list[JQuantsFinancialSummary]:
-    return sorted(
-        [
-            row
-            for row in resolve_actual_conflicts(summaries)
-            if row.dps_actual_annual is not None
-            or "dps_actual_annual" in row.unresolved_actual_fields
-        ],
-        key=_accounting_observation_key,
-        reverse=True,
-    )
-
-
-def _actual_dps_source(rows: Sequence[JQuantsFinancialSummary]) -> dict[str, object]:
-    selected = rows[0]
+def _actual_dps_source(
+    selected: JQuantsFinancialSummary, rows: Sequence[JQuantsFinancialSummary]
+) -> dict[str, object]:
     period = accounting_period_identity(selected)
     sources = latest_disclosure_candidates(
         [row for row in rows if accounting_period_identity(row) == period]
@@ -101,15 +86,20 @@ def _dividend_basis_requires_resolution(
 
 
 def _reported_dividend(
-    summaries: Sequence[JQuantsFinancialSummary],
+    normalized_summaries: Sequence[JQuantsFinancialSummary],
     ticker_bars: Sequence[JQuantsAdjustmentFactorEvent | JQuantsDailyBar],
     asof_date: date,
 ) -> _ReportedDividend:
-    rows = _actual_dps_rows(summaries)
-    if not rows:
+    # 実績の矛盾は正規化時に解決済み。株数の分割補正は報告された実績配当を変えない。
+    rows = [
+        row
+        for row in normalized_summaries
+        if row.dps_actual_annual is not None or "dps_actual_annual" in row.unresolved_actual_fields
+    ]
+    row = max(rows, key=_accounting_observation_key, default=None)
+    if row is None:
         return _ReportedDividend(None, "unavailable", None, None)
-    row = rows[0]
-    source = _actual_dps_source(rows)
+    source = _actual_dps_source(row, rows)
     amount = row.dps_actual_annual
     if (
         "dps_actual_annual" in row.unresolved_actual_fields
