@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { expect, it, vi } from 'vitest'
 
 import { AppLayout } from '../src/components/AppLayout'
+import { InfoHint } from '../src/components/InfoHint'
 import { LoadingPage } from '../src/components/LoadingIndicator'
 import { PageShell } from '../src/components/PageShell'
 import { PageState } from '../src/components/PageState'
@@ -42,6 +43,14 @@ it('shows the current loading message as text and treats the spinner as decorati
   expect(html).toContain(`>${label}</`)
   expect(html).toMatch(/aria-hidden="true"[^>]*motion-safe:animate-spin/)
   expect(html).not.toMatch(/<button\b|<a\b/)
+})
+
+it('uses the full-contrast focus outline on the information button', () => {
+  const html = renderToStaticMarkup(createElement(InfoHint, { label: '資産と損益', children: '内訳' }))
+  const button = html.match(/<button\b[^>]*>/)?.[0]
+  expect(button).toContain('aria-label="資産と損益の説明"')
+  expect(button).toMatch(/\bfocus-visible:outline-ring(?:\s|")/)
+  expect(button).toContain('focus-visible:outline-2')
 })
 
 it('keeps navigation outside a failed route boundary', () => {
