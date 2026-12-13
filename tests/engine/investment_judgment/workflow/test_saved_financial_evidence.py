@@ -30,7 +30,7 @@ def test_named_financial_evidence_keeps_source_scope_and_forecast_clock(tmp_path
     cash = {
         **deepcopy(CASH_FLOW),
         "edinet_reported_flows": {
-            "consolidation_basis": "nonconsolidated",
+            "consolidation_basis": "non_consolidated",
             "source_doc_id": "synthetic-edinet",
             "amounts": {
                 "operating_cash_flow": -900,
@@ -39,9 +39,11 @@ def test_named_financial_evidence_keeps_source_scope_and_forecast_clock(tmp_path
                 "financing_noncontrolling_dividends_cash_effect": None,
             },
         },
-        "edinet_failure_reasons": "metric_unavailable:capex,entity_scale_mismatch",
+        "edinet_failure_reasons": (
+            "non_consolidated_fallback,metric_unavailable:capex,entity_scale_mismatch"
+        ),
     }
-    model.payload["financial"].update(deepcopy(FORECAST), **cash, book_equity=deepcopy(BOOK))
+    model.payload["financial"] = {**deepcopy(FORECAST), **cash, "book_equity": deepcopy(BOOK)}
     model.payload.setdefault("earnings_price", {})["accounting_disclosures"] = [deepcopy(NOTICE)]
     publish_generation(fixed, path=source_path)
     before = source_path.read_bytes()
@@ -63,6 +65,7 @@ def test_named_financial_evidence_keeps_source_scope_and_forecast_clock(tmp_path
     assert raw["financial"]["earnings_forecast_source"] == FORECAST["earnings_forecast_source"]
     assert raw["financial"]["book_equity"] == BOOK
     assert raw["financial"]["edinet_reported_flows"] == cash["edinet_reported_flows"]
+    assert raw["financial"]["edinet_failure_reasons"] == cash["edinet_failure_reasons"]
     assert raw["earnings_price"]["accounting_disclosures"] == [NOTICE]
     # The time of the company forecast need not belong to the momentum window.
     momentum = detail["model_inputs"]["securities"][ticker]["models"]["technical_analysis"][
