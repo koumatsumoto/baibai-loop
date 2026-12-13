@@ -109,6 +109,9 @@ def retain_current_us_split_prices(
         with TemporaryDirectory(prefix="baibai-sip-roll-") as name:
             directory = Path(name)
             database = _download(store, directory, present)
+            # Skip the full-market replay if the transfer used up the publication window.
+            if not may_start():
+                return
             changed = advance_current_history(
                 database, captures=source.captures, calendar=window[0], cutoff_at=source.cutoff_at
             )
