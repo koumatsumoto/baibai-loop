@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from datetime import date
 from typing import Any
 
@@ -14,7 +13,6 @@ from baibai_engine.data_collection.providers.jquants.full_day_native import (
     FullDayContract,
     FullDayL1,
     read_full_day_requests,
-    verify_migrated_full_day_receipts,
 )
 from baibai_engine.storage.objects.r2 import ObjectStore
 
@@ -47,13 +45,4 @@ def read_margin_alert_requests(
         days=days,
         contract=_CONTRACT,
         attempt_type=MarginAlertsAttempt,
-    )
-
-
-def verify_migrated_margin_alert_receipts(
-    connection: sqlite3.Connection, request_ids: Sequence[str], fingerprints: Mapping[str, str]
-) -> set[str]:
-    """Mixed old stages may skip only alert originals preserved byte-for-byte."""
-    return verify_migrated_full_day_receipts(
-        connection, request_ids, fingerprints, attempt_type=MarginAlertsAttempt
     )

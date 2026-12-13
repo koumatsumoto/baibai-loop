@@ -1,4 +1,4 @@
-"""Bound only the shared market read, without changing fixed generation output."""
+"""Bound market reads and 60-session inputs without changing fixed generation output."""
 
 import sqlite3
 from contextlib import closing
@@ -115,12 +115,30 @@ def test_shared_price_window_keeps_models_exact_on_same_held_source(
                 )
             )
 
-        baseline = read(full_prepass=True)
+        with monkeypatch.context() as baseline_inputs:
+            baseline_inputs.setattr(
+                inputs,
+                "_activity_prices",
+                lambda bars, calendar: {b.traded_at: b.price for b in bars},
+            )
+            baseline = read(full_prepass=True)
         assert split_days[0] in shared_prices
         assert shared_prices[floor] == 110
         starts.clear()
         shared_prices.clear()
+        activity_prices = inputs._activity_prices
+        window = tuple(day for day in days if day.weekday() < 5)[-61:]
+        lengths = []
+
+        def bounded(bars, calendar):
+            prices = activity_prices(bars, calendar)
+            assert prices == {b.traded_at: b.price for b in bars if b.traded_at in window}
+            lengths.append(len(prices))
+            return prices
+
+        monkeypatch.setattr(inputs, "_activity_prices", bounded)
         result = read(full_prepass=False)
+        assert sorted(lengths) == sorted([61, 61, 9, 60, 61 if has_nikkei else 0])
         assert result.model_dump_json() == baseline.model_dump_json()
         assert starts == [(True, floor), (False, date.min)]
         assert min(shared_prices) == floor

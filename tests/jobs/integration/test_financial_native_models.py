@@ -349,7 +349,7 @@ def test_first_native_daily_publishes_models_and_upload_copy_without_financial_d
     )
     assert len(metadata_reads) == 3
     assert set(metadata_reads.values()) == {1}
-    assert Counter(key for key in store.head_keys if key in metadata_reads) == metadata_reads
+    assert set(metadata_reads).isdisjoint(store.head_keys)
     assert saved.inputs["edinet"] == edinet
     assert store.get_keys.count(FINANCIAL_HEAD_KEY) == 1
     assert saved.inputs["financial"].descriptor["head_sha256"] == before.content_id

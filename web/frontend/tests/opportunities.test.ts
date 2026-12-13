@@ -11,7 +11,7 @@ import { SectorIcon } from '../src/components/SectorIcon'
 import { OpportunityList } from '../src/pages/OpportunityPage'
 
 const item = {
-  assessment_id: 'assessment-synthetic', market: 'US', ticker: 'XXXX', share_class: '普通株',
+  assessment_id: 'assessment-synthetic', market: 'US', ticker: 'XXXX', share_class: 'common',
   currency: 'USD', as_of: '2026-12-09', quote_date: '2026-12-08', quote_price: '100.00',
   horizon_end: '2027-12-09', conclusion: 'undetermined',
   rationale: '<b>原典の留保</b>', countercase: '需要が弱い場合', revisit_when: '次の定期開示',
@@ -19,7 +19,7 @@ const item = {
     { label: '発行体の一次資料', public_url: 'https://www.sec.gov/Archives/edgar/data/1234/report.htm' },
     { label: '保存資料', public_url: 'https://bucket.r2.cloudflarestorage.com/private/path' },
   ],
-  current_value_per_share: '110.00', value_discount: '0.0909', value_upside: null,
+  current_value_per_share: '125', value_discount: '0.2', value_upside: '0.25',
   scenarios: [{
     label: '基本', terminal_value: '110', distributions: '0', profit_per_share: '10', return_fraction: '0.1',
   }],
@@ -36,9 +36,10 @@ describe('published opportunities', () => {
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item: saved.items[0] }))
     expect(html).toContain('割安の判断は未確定')
     expect(html).toContain('100.00 USD')
-    expect(html).toContain('110.00 USD')
-    expect(html).toContain('9.09%')
-    expect(html).toContain('10%')
+    expect(html).toContain('推定1株価値</dt><dd>125 USD</dd>')
+    expect(html).toContain('割安度（価値比）</dt><dd>20%</dd>')
+    expect(html).toContain('推定価値までの差（価格比）</dt><dd>25%</dd>')
+    expect(html).toContain('10 USD（10%）')
     expect(html).not.toMatch(/未算出|期待損益|期待収益率|利益となる確率/)
     expect(html).toContain('&lt;b&gt;原典の留保&lt;/b&gt;')
     expect(html).toContain('href="https://www.sec.gov/Archives/edgar/data/1234/report.htm"')
@@ -87,7 +88,7 @@ describe('published opportunities', () => {
     const html = renderToStaticMarkup(createElement(OpportunityDetail, { item }))
     const headings = [...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
     expect(headings.slice(0, 4)).toEqual(['割安の判断は未確定', '評価の根拠', '最大の反証', '見直す条件'])
-    expect(html).toMatch(/100.00 USD[\s\S]*110.00 USD[\s\S]*原典の留保[\s\S]*需要が弱い場合[\s\S]*次の定期開示[\s\S]*<figure/)
+    expect(html).toMatch(/100\.00 USD[\s\S]*125 USD[\s\S]*原典の留保[\s\S]*需要が弱い場合[\s\S]*次の定期開示[\s\S]*<figure/)
     expect(html).toContain('href="#countercase"')
     expect(html).toContain('id="countercase" tabindex="-1">最大の反証</h3>')
     expect(html.match(/需要が弱い場合/g)).toHaveLength(1)
@@ -265,7 +266,7 @@ describe('published opportunities', () => {
     const name = market === 'JP' ? company_name : 'A &amp; B &lt;Holdings&gt;'
     const list = renderToStaticMarkup(createElement(MemoryRouter, null,
       createElement(OpportunityList, { items: [entry], selected: entry.assessment_id })))
-    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: entry }))
+    const detail = renderToStaticMarkup(createElement(OpportunityDetail, { item: entry, shareClass: '普通株' }))
     expect(list).toContain('aria-current="page"')
     expect(list).toContain(`>${name}</span><span>${ticker} · 普通株</span>`)
     expect(detail).toContain(`>${name} · ${ticker} · 普通株<`)
@@ -275,7 +276,7 @@ describe('published opportunities', () => {
   it('distinguishes conclusions by shape and accessible text, independently of the discount or probability', () => {
     const items = (['supported', 'not_supported', 'undetermined'] as const).map((conclusion, index) => ({
       ...item, assessment_id: conclusion, conclusion, scenarios: [], current_value_per_share: index === 0 ? '100' : null,
-      value_discount: index === 0 ? '0' : null,
+      value_discount: index === 0 ? '0' : null, value_upside: index === 0 ? '0' : null,
     }))
     const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(OpportunityList, { items, selected: null })))
     const rows = html.split('<li>').slice(1)
@@ -325,7 +326,11 @@ describe('published opportunities', () => {
     const render = (entry: OpportunityItem) => renderToStaticMarkup(createElement(MemoryRouter, {
       initialEntries: ['/opportunities/us'],
     }, createElement(OpportunityList, { items: [entry], selected: null })))
-    const html = render({ ...item, expected_return: '0', value_discount: '0.20' })
+    const html = render({
+      ...item, expected_return: '0', expected_profit_per_share: '0',
+      probability_of_gain: '0', probability_kind: 'subjective', probability_basis: '価格は横ばいと仮定。',
+      scenarios: [{ label: '横ばい', terminal_value: '100', distributions: '0', probability: '1', profit_per_share: '0', return_fraction: '0' }],
+    })
     expect(html).toContain('基準価格 100.00 USD（<time dateTime="2026-12-08">2026-12-08</time>）')
     expect(html).toContain('評価 <time dateTime="2026-12-09">2026-12-09</time>')
     expect(html).toContain('→ <time dateTime="2027-12-09">2027-12-09</time>')
@@ -335,7 +340,7 @@ describe('published opportunities', () => {
     expect(html).toContain('期待収益率（期間累計） 0%')
     expect(html).not.toContain('シナリオ別の1株損益')
     expect(html).toContain('href="/opportunities/us?assessment=assessment-synthetic"')
-    const unknown = render({ ...item, expected_return: null, current_value_per_share: null, value_discount: null })
+    const unknown = render({ ...item, expected_return: null, current_value_per_share: null, value_discount: null, value_upside: null })
     expect(unknown).toContain('シナリオ別の1株損益（期間累計） 基本：10 USD（10%）')
     expect(unknown).not.toContain('次の定期開示')
     expect(unknown).not.toContain('期待収益率')
@@ -438,7 +443,8 @@ describe('published opportunities', () => {
     expect(parseOpportunityView({ ...frame, status: 'empty', items: [] }, 'us').status).toBe('empty')
     expect(() => parseOpportunityView({ ...frame, items: [] }, 'us')).toThrow('Invalid opportunity view')
     expect(opportunityReadFailure(new ApiError(404, 'Not Found'))).toBe('error')
-    expect(opportunityReadFailure(new ApiError(403, 'denied'))).toBe('unauthorized')
+    expect(opportunityReadFailure(new ApiError(401, 'unauthorized'))).toBe('unauthorized')
+    expect(opportunityReadFailure(new ApiError(403, 'denied'))).toBe('error')
     expect(opportunityReadFailure(new TypeError('malformed'))).toBe('error')
     expect(opportunityReadFailure(new ApiError(500, 'unreadable'))).toBe('error')
   })

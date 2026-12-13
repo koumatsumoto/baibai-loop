@@ -16,12 +16,12 @@ from pydantic import JsonValue
 
 from baibai_engine.data_collection.providers.jquants.full_day_native import (
     require_visible_full_day_scopes,
+    verify_migrated_full_day_receipts,
 )
 from baibai_engine.data_collection.providers.jquants.margin_alerts_native import (
     FixedMarginAlertsL1,
     MarginAlertsL1,
     read_margin_alert_requests,
-    verify_migrated_margin_alert_receipts,
 )
 from baibai_engine.machine_analysis.generation.contracts import InputSnapshot
 from baibai_engine.machine_analysis.generation.full_day_inputs import (
@@ -220,16 +220,8 @@ def model_input(
         scopes=scopes,
     )
     with closing(open_connection(market)) as connection, connection:
-        retained_ids = tuple(
-            row[0]
-            for row in connection.execute(
-                "SELECT DISTINCT request_id FROM jquants_source_pages WHERE source='margin_alerts'"
-            )
-        )
-        verify_migrated_margin_alert_receipts(
-            connection,
-            retained_ids,
-            {identity: receipt["fingerprint"] for identity, receipt in head["receipts"].items()},
+        verify_migrated_full_day_receipts(
+            connection, head["receipts"], fixed_type=FixedMarginAlertsL1
         )
         connection.execute("DELETE FROM source_coverage WHERE source=?", (MARGIN_ALERT_SOURCE,))
         connection.execute("DELETE FROM jquants_source_pages WHERE source='margin_alerts'")
