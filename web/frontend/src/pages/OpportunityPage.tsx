@@ -207,20 +207,21 @@ function OpportunityMarketPage({ market }: { market: OpportunityMarket }) {
 
   const detail = selected === null ? undefined : view?.items.find(item => item.assessment_id === selected)
   const shareClass = detail && view ? shareClassName(detail, view.items) : undefined
+  // Only a fragment needs a second focus pass when the requested report finishes loading.
+  const detailHash = detail ? location.hash : ''
   useEffect(() => {
     const previous = previousSelection.current
     previousSelection.current = selected
     if (selected !== null) {
       const panel = detailPanel.current
-      // A direct link can arrive before its published report is loaded.
-      if (!detail || !panel) return
-      const target = reportFocusTarget(panel, location.hash, navigation, previous === selected)
+      if (!panel) return
+      const target = reportFocusTarget(panel, detailHash, navigation, previous === selected)
       target?.focus({ preventScroll: true })
       target?.scrollIntoView({ block: 'start' })
     } else if (previous !== null) {
       document.getElementById(`candidate-${previous}`)?.focus()
     }
-  }, [location, navigation, selected, detail])
+  }, [location, navigation, selected, detailHash])
 
   return (
     <PageShell title={`割安評価 · ${current.label}`} width="reading">
